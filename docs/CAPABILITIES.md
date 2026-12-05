@@ -21,8 +21,8 @@ Status as of 2026-12-05 (night before the first in-game test). "Verified" means 
 | Current quest log: titles, objective have/need, complete, failed | ForeverLink `quests` on QUEST_LOG_UPDATE etc. (C_QuestLog.GetInfo / GetQuestObjectives; legacy GetQuestLogTitle path kept) | none live; Questie history from snapshot | ~1–3 s game → Worker | Empty log reports `count: 0` (known), never-received reports `status: unknown` |
 | Questie completed history | snapshot (Questie SavedVariables) | — | saved-file age | Unchanged, `questieCompletedCount` added to `quests` |
 | Profession ranks | ForeverLink `skills` (GetProfessions or GetSkillLineInfo) + native skill-up lines | — | ~1–3 s | |
-| Known recipes + reagents + output count | ForeverLink `recipes.<profession>` when that profession window opens | last capture kept in ForeverLink SavedVariables | at window open | Legacy API only lists rows visible under current filters/collapsed headers |
-| Bags (item counts, money) | ForeverLink `bags` on BAG_UPDATE_DELAYED / PLAYER_MONEY | BagBrother snapshot | ~1–3 s | Bank only after opening the bank this session |
+| Known recipes + reagents + output count | ForeverLink `recipes.<profession>` when that profession window opens | DungeonsForeverProf SavedVariables (learned recipes per profession, names from its enUS tables); the newer capture wins per profession. Verified in production 2026-12-05 | at window open | Legacy API only lists rows visible under current filters/collapsed headers |
+| Bags (item counts, money) | ForeverLink `bags` on BAG_UPDATE_DELAYED / PLAYER_MONEY | BagBrother snapshot (used by `craft_plan` when no live bags) | ~1–3 s | Bank only after opening the bank this session |
 | Own loot | ForeverLink `loot` from CHAT_MSG_LOOT, own-loot patterns only | — | ~1–3 s | Other players' loot ignored on purpose |
 | Boss encounters | ForeverLink `encounter` (ENCOUNTER_START/END) + combat log, de-duplicated | — | addon ~1–3 s; combat log varies | Trash kills not tracked |
 | Lockouts | ForeverLink `lockouts` (GetSavedInstanceInfo) | — | after RequestRaidInfo | |
