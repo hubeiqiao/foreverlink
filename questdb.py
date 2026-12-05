@@ -6,6 +6,8 @@ metadata. This reads them offline; nothing is sent to Blizzard or Questie.
 import base64
 import hashlib
 import json
+import shutil
+import subprocess
 import re
 import zlib
 from pathlib import Path
@@ -14,6 +16,7 @@ import cbor2
 
 ADDONS = Path('/Applications/World of Warcraft/_forever_/Interface/AddOns')
 TOC = ADDONS / 'QuestieDB/QuestieDB_Forever.toc'
+GEAR = ADDONS / 'DungeonsForeverGear/Core/Data'
 ZONES = ADDONS / 'Questie/Localization/lookups/lookupZones.lua'
 ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
 
@@ -110,6 +113,16 @@ def flat_ids(v):
     return out
 
 
+def gear(data=GEAR):
+    """DungeonsForeverGear item data (item level, slot, source, BiS rank), exported by its own Lua."""
+    luajit = shutil.which('luajit') or '/opt/homebrew/bin/luajit'
+    if not (data / 'Data_Gear.lua').exists() or not Path(luajit).exists():
+        return None
+    out = subprocess.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
+                         check=True, capture_output=True, timeout=60).stdout
+    return json.loads(out)
+
+
 def build(kv=None):
     st = Store(kv or load_toc())
     zones = zone_names()
@@ -198,7 +211,8 @@ def build(kv=None):
     build_id = st.kv.get('BUILD-COMMIT') or st.kv.get('BUILD-TIME')
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
-            'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz}}
+            'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
+            'gear': gear() if kv is None else None}
 
 
 if __name__ == '__main__':

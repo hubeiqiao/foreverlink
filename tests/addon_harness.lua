@@ -56,6 +56,7 @@ function GetSubZoneText() return "" end
 function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
 function IsInInstance() return false, "none" end
 function InCombatLockdown() return false end
+function GetInventoryItemID(_, slot) return ({ [2] = 15411, [11] = 19325 })[slot] end
 C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {

@@ -447,6 +447,17 @@ end
 
 local ItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() end
 
+-- Equipped item ids by inventory slot (1 head .. 19 tabard); empty slots are left out.
+local function collectEquip()
+  if not GetInventoryItemID then return nil, "no inventory API" end
+  local out = {}
+  for slot = 1, 19 do
+    local id = GetInventoryItemID("player", slot)
+    if id then out[#out + 1] = { slot, id } end
+  end
+  return { items = out }
+end
+
 -- Scanned prices come from Auctionator's own database (no scanning here).
 local function collectPrices()
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -474,7 +485,7 @@ end
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
-  lockouts = collectLockouts, prices = collectPrices, pos = collectPos,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip,
 }
 
 local schedule
@@ -526,6 +537,7 @@ local events = {
   AUCTION_HOUSE_CLOSED = "prices",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
+  PLAYER_EQUIPMENT_CHANGED = "equip",
 }
 
 -- Position: checked every 10 s, written only after moving 0.8 map units or changing map,
@@ -577,7 +589,7 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "pos", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "equip", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)

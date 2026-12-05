@@ -50,6 +50,12 @@ export const questToolNames = new Set(questTools.map(t => t.name))
 const bit = n => (n ? 2 ** (n - 1) : 0)
 const has = (mask, b) => !mask || !b || Math.floor(mask / b) % 2 === 1
 
+// Predicate: can this character take quest q at all (race and class masks)?
+export function questAllowedFor(db, snapChar, liveChar) {
+  const me = who(snapChar, liveChar)
+  return q => { const d = db?.quests?.[q]; return !!d && has(d.r, me.raceBit) && has(d.c, me.classBit) }
+}
+
 function who(snapChar, liveChar) {
   const p = liveChar?.sections?.player?.data
   return {

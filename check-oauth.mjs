@@ -71,16 +71,20 @@ try {
   assert.equal((await post('/live', { version: 2 }, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
   assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'craft_plan', 'quest_chain'])
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'craft_plan', 'quest_chain', 'gear_upgrades'])
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
   assert.equal(quests.result.structuredContent.count, 0)
   assert.equal(quests.result.structuredContent.status, 'known')
-  const questdb = {source: 't', quests: {1: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {}}
+  const questdb = {source: 't', quests: {1: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {},
+    gear: {version: 1, items: {9: ['测试项链', 3, 61, 1, 4, 0, 'Neck', '任务奖励|海加尔山', 1, 0]}, rank: {}}}
   assert.equal((await post('/questdb', questdb, authHeaders, 'PUT')).status, 401)
   assert.equal((await post('/questdb', {x: 1}, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
   assert.equal((await post('/questdb', questdb, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
   const chain = await (await post('/mcp', {jsonrpc:'2.0', id:4, method:'tools/call', params:{name:'quest_chain', arguments:{quest: 'only'}}}, authHeaders)).json()
   assert.equal(chain.result.structuredContent.target.name, 'Only Quest')
+  const gearOut = await (await post('/mcp', {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'gear_upgrades', arguments:{id: 'test'}}}, authHeaders)).json()
+  assert.equal(gearOut.result.structuredContent.status, 'unknown') // gear stored, but no equipment for this character
+  assert.match(gearOut.result.structuredContent.reason, /equipment/)
   console.log('Live state: Durable Object write/read, write-only credential, quests and quest_chain tools passed.')
   console.log('OAuth discovery, registration, owner consent, PKCE, KV read, and write credential separation passed.')
 } finally {
