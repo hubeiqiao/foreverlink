@@ -94,6 +94,16 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(x['name'], x['tier'], x['col']) for x in trees[0]['talents']], [('凶暴', 1, 1), ('狂野怒火', 2, 2)])
         self.assertEqual(tal['source'], 'C_ClassTalents')
 
+    def test_prices_split_by_auction_house(self):
+        st = self.state_from(as_general_log(addon_lines('ah')))
+        sec = st.snapshot()['characters']['id-Hunterx']['sections']
+        mins = lambda k: {p['id']: p.get('min') for p in sec[k]['data']['prices']}
+        self.assertEqual((sec['ah']['data']['market'], sec['ah']['data']['npc']), ('faction', 8670))
+        self.assertEqual(sec['pricesNeutral']['data']['market'], 'neutral')
+        self.assertEqual(mins('pricesNeutral'), {2452: None, 2453: 150, 3827: None})  # only what changed at Gadgetzan
+        self.assertTrue(next(p for p in sec['pricesNeutral']['data']['prices'] if p['id'] == 2452)['otherHouse'])
+        self.assertEqual(mins('prices'), {2452: 80, 2453: None, 3827: 900})  # 150 was the neutral price, not the faction one
+
     def test_empty_quest_log_is_known_not_missing(self):
         st = self.state_from(as_general_log(addon_lines('empty')))
         q = st.snapshot()['characters']['id-Hunterx']['sections']['quests']['data']

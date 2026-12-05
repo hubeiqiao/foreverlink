@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.1.0"
+local VERSION = "0.2.0"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -703,7 +703,33 @@ local function collectEquip()
   return { items = out }
 end
 
--- Scanned prices come from Auctionator's own database (no scanning here).
+-- Which auction house the player opened. Gadgetzan, Booty Bay and Everlook are the only auction
+-- houses in their zones, so the zone tells a neutral house from the player's faction house.
+local NEUTRAL_AH_MAPS = { [1446] = true, [1434] = true, [1452] = true, [71] = true, [210] = true, [224] = true, [83] = true }
+local NEUTRAL_AH_ZONES = { ["Tanaris"] = true, ["Stranglethorn Vale"] = true, ["Cape of Stranglethorn"] = true, ["Winterspring"] = true,
+  ["塔纳利斯"] = true, ["荆棘谷"] = true, ["荆棘谷海角"] = true, ["冬泉谷"] = true }
+local MAX_AH_VISITS = 40
+local function auctionOpened()
+  local ok, p = pcall(collectPos)
+  if not ok or type(p) ~= "table" then p = {} end
+  local neutral = (p.mapID and NEUTRAL_AH_MAPS[p.mapID]) or (p.zone and NEUTRAL_AH_ZONES[p.zone])
+  local v = { market = neutral and "neutral" or "faction", open = time(), zone = p.zone, subzone = p.subzone,
+    mapID = p.mapID, npc = dialogNpc(), who = UnitName and UnitName("player") or nil }
+  -- Account-wide so the companion can match each saved full scan to the house it came from.
+  db.ahVisits = db.ahVisits or {}
+  table.insert(db.ahVisits, v)
+  while #db.ahVisits > MAX_AH_VISITS do table.remove(db.ahVisits, 1) end
+  chardb.ahMarket = v.market
+  emit("ah", v, true)
+end
+local function auctionClosed()
+  local v = db.ahVisits and db.ahVisits[#db.ahVisits]
+  if v and not v.close then v.close = time(); emit("ah", v, true) end
+end
+
+-- Scanned prices come from Auctionator's own database (no scanning here). Auctionator keeps one
+-- price per item for the faction and the neutral house alike, so each read is labelled with the
+-- house last opened, and a value that was last seen at the other house is left out.
 local function collectPrices()
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
   if not (api and api.GetAuctionPriceByItemID) then return nil, "Auctionator not loaded" end
@@ -715,16 +741,26 @@ local function collectPrices()
       for _, m in ipairs(r.mats or {}) do wanted[m[1]] = true end
     end
   end
+  local market = chardb.ahMarket or "faction"
+  chardb.priceSeen = chardb.priceSeen or {}
+  local seen = chardb.priceSeen
+  seen.faction, seen.neutral = seen.faction or {}, seen.neutral or {}
+  local mine, other = seen[market], seen[market == "neutral" and "faction" or "neutral"]
   local out = {}
   for id in pairs(wanted) do
     local price = api.GetAuctionPriceByItemID(ADDON_NAME, id)
     local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON_NAME, id)
+    local elsewhere
+    if price then
+      if other[id] == price and mine[id] ~= price then price, age, elsewhere = nil, nil, true
+      else mine[id] = price end
+    end
     -- Forever exposes item info under C_Item; the old global is gone on this client.
     local name, _, _, _, _, _, _, _, _, _, vendor = ItemInfo(id)
-    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor } end
+    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor, otherHouse = elsewhere } end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
-  return { source = "Auctionator", prices = out }
+  return { source = "Auctionator", market = market, prices = out }
 end
 
 local collectors = {
@@ -779,7 +815,6 @@ local events = {
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
   BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
-  AUCTION_HOUSE_CLOSED = "prices",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   PLAYER_EQUIPMENT_CHANGED = "equip",
@@ -851,7 +886,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
-      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL" }) do
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
@@ -892,6 +927,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
   elseif event == "BOSS_KILL" then
     emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
+  elseif event == "AUCTION_HOUSE_SHOW" then
+    pcall(auctionOpened)
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    pcall(auctionClosed)
+    schedule("prices", 0.5)
   elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
     pcall(recordOffers, event)
   elseif event == "PLAYER_LOGOUT" then

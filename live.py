@@ -231,6 +231,8 @@ class State:
         elif kind == 'hello':
             c['client'] = {'data': body, **meta}
         else:
+            if kind == 'prices' and body.get('market') == 'neutral':
+                kind = 'pricesNeutral'  # neutral auction house reads stay apart from the faction house
             prev = c['sections'].get(kind)
             if prev and prev.get('eventTime', 0) > rec['eventTime']:
                 return

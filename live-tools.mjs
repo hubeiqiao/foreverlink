@@ -2,6 +2,7 @@
 // Every answer says how fresh it is and why data may be missing.
 
 const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
+const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
 const STALE_PRICE_DAYS = 3
 const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
 const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
@@ -52,7 +53,7 @@ export const liveTools = [
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
       includeLocationBound: {type: 'boolean', description: 'Also use recipes that only work at one place (for example smelting Dark Iron at the Black Forge). Default false.'},
-      sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor.'}}),
+      sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor', 'neutral'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor; neutral: profit buying reagents at the faction auction house and selling the result at the neutral one (Gadgetzan, Booty Bay, Everlook).'}}),
 ]
 export const liveToolNames = new Set(liveTools.map(t => t.name))
 
@@ -140,26 +141,30 @@ function itemNames(c, snapChar, args = {}, questdb = null) {
   return names
 }
 
-// Freshest auction price per item across saved Auctionator data, the DungeonsForeverProf full scan
-// (which also counts listed units) and live Auctionator reads.
-function priceBook(c, snapshot, snapChar, now) {
+// Freshest auction price per item for one auction house: the DungeonsForeverProf full scan (which also
+// counts listed units) and live Auctionator reads made at that house. Auctionator's saved database mixes
+// the faction and neutral houses, so it only fills items the faction house has no other price for.
+function priceBook(c, snapshot, snapChar, now, house = 'faction') {
   const book = {}
   const offer = (id, e) => {
     const cur = book[id]
     if (!cur || (e.ageDays ?? Infinity) < (cur.ageDays ?? Infinity) || (e.live && (e.ageDays ?? Infinity) <= (cur.ageDays ?? Infinity))) book[id] = {...e, listed: cur?.listed ?? e.listed}
     else if (e.listed !== undefined && cur.listed === undefined) cur.listed = e.listed
   }
-  const market = snapshot?.markets?.[snapChar?.market] || {}
-  for (const [k, v] of Object.entries(market)) {
-    if (!/^\d+$/.test(k)) continue
-    offer(k, {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null})
-  }
-  const scan = snapChar?.savedRecipes?.ahScan
+  const neutral = house === 'neutral'
+  const scan = snapChar?.savedRecipes?.[neutral ? 'ahScanNeutral' : 'ahScan']
   for (const [k, [p, q]] of Object.entries(scan?.prices || {})) {
     offer(k, {copper: p, source: 'DungeonsForeverProf full scan', ageDays: scan.at ? Math.round((now - scan.at) / 864) / 100 : null, ...(typeof q === 'number' ? {listed: q} : {})})
   }
-  for (const p of c?.sections?.prices?.data?.prices || []) {
+  for (const p of c?.sections?.[neutral ? 'pricesNeutral' : 'prices']?.data?.prices || []) {
     if (typeof p.min === 'number') offer(p.id, {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null, live: true})
+  }
+  if (!neutral) {
+    const market = snapshot?.markets?.[snapChar?.market] || {}
+    for (const [k, v] of Object.entries(market)) {
+      if (!/^\d+$/.test(k) || book[k]) continue
+      book[k] = {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null}
+    }
   }
   for (const v of Object.values(book)) { v.stale = v.ageDays === null || v.ageDays > STALE_PRICE_DAYS; delete v.live }
   return book
@@ -256,19 +261,21 @@ const CLASS_TREES = {
 function vendorFlips(live, snapshot, args, now) {
   const [id] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
-  const f = snapshot?.vendorFlips?.[snapChar?.market]
   const useZh = zh(args)
-  const buy = f ? {
+  const list = f => ({
     fullScanAt: iso(f.fullScanAt), auctionatorLatestDay: f.auctionatorLatestDay, itemsCompared: f.compared, found: f.found,
     items: f.items.map(x => ({item: x.item, name: (useZh && x.nameZh) || x.name || x.nameZh, auctionEach: x.auction, vendorSellEach: x.vendorSell,
       profitEach: x.profitEach, ...(x.listed != null ? {listedAtScan: x.listed} : {}), source: x.source, seen: x.seen})),
-  } : {status: 'unknown', reason: 'No auction scan in the saved data yet. Scan in game, then /reload so the scan is written to disk.'}
+  })
+  const f = snapshot?.vendorFlips?.[snapChar?.market], nf = snapshot?.vendorFlipsNeutral?.[snapChar?.market]
+  const buy = f ? list(f) : {status: 'unknown', reason: 'No auction scan in the saved data yet. Scan in game, then /reload so the scan is written to disk.'}
+  const buyNeutral = nf ? list(nf) : {status: 'unknown', reason: 'No full scan of a neutral auction house saved yet.'}
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now)
   const crafts = (plan.plans || []).filter(p => p.vendorBreakEven && p.copper.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents.map(r => ({name: r.name, need: r.need, unitCost: r.unitCost}))}))
-  return {character: id, buyAndVendor: buy, craftAndVendor: crafts,
+  return {character: id, buyAndVendor: buy, buyAtNeutralAndVendor: buyNeutral, craftAndVendor: crafts,
     notes: 'Copper amounts. Prices are the lowest listing at scan time, not a live view: check the price in game before buying. No auction cut applies when selling to a vendor. Scans reach this tool only after /reload, logout or exit.'}
 }
 
@@ -346,6 +353,7 @@ const RANKS = {
   profit: p => p.copper?.bestProfitBuyingAll,
   own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
   vendor: p => p.copper?.vendorProfitBuyingAll,
+  neutral: p => p.copper?.neutralProfitBuyingAll,
 }
 
 function craftPlan(live, snapshot, args, now) {
@@ -357,6 +365,7 @@ function craftPlan(live, snapshot, args, now) {
   const saved = bagSec ? null : savedBags(snapChar, snapshot)
   const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
   const book = priceBook(c, snapshot, snapChar, now)
+  const nbook = priceBook(c, snapshot, snapChar, now, 'neutral')
   const facts = vendorFacts(c, snapChar)
   const names = itemNames(c, snapChar, args)
   const rname = recipeNamer(snapChar, {})
@@ -424,9 +433,9 @@ function craftPlan(live, snapshot, args, now) {
         return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned), unitCost: cost, auction: priceOf(ah),
           resaleEach: ah ? ah.copper : facts[mid]?.sell ?? null, _full: full}
       })
-      const out = book[x.item], f = facts[x.item] || {}
+      const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
       const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
-        vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
       const missingPrices = [...reagents.filter(m => !m.unitCost).map(m => m.item), ...(out || f.sell ? [] : [x.item])]
       const stalePrices = [...reagents.filter(m => m.unitCost?.source === 'auction' && m.auction?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
       const raw = Object.values(reagents.reduce((acc, m) => rawOf(m.item, m.need, m._full, acc), {}))
@@ -443,13 +452,15 @@ function craftPlan(live, snapshot, args, now) {
         const sellReagentsNet = Math.floor(reagents.reduce((s, m) => s + (m.resaleEach || 0) * m.need, 0) * (1 - AH_CUT))
         const ahNet = out && !f.bop ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
         const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * makes * qty) : null
+        const neutralNet = nout && !f.bop ? Math.floor(nout.copper * makes * qty * (1 - NEUTRAL_AH_CUT)) : null
         const best = Math.max(ahNet ?? -Infinity, vendorNet ?? -Infinity)
         const outlet = ahNet !== null && ahNet >= (vendorNet ?? -Infinity) ? 'auction' : 'vendor'
         plan.copper = {buyMissingReagents: buyCost, allReagentsCost: reagentCost, sellReagentsInsteadNet: sellReagentsNet,
           sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
           profitVsSellingReagents: best - sellReagentsNet, bestProfitBuyingAll: best - reagentCost,
           profitIfBuyingAllReagents: ahNet === null ? null : ahNet - reagentCost,
-          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - reagentCost}
+          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - reagentCost,
+          ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: neutralNet - reagentCost} : {})}
         plan.verdict = best - reagentCost > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
           : best - sellReagentsNet > 0 ? 'craft_own_mats_only' : 'sell_reagents_instead'
         if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= reagentCost
@@ -468,8 +479,9 @@ function craftPlan(live, snapshot, args, now) {
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
+      neutralAuctionHouse: `neutralAuction and neutral* amounts are for selling at a neutral auction house (Gadgetzan, Booty Bay, Everlook), which keeps ${NEUTRAL_AH_CUT * 100}% of the sale; reagents are still priced at the faction house. Neutral prices come from scans made there only.${snapChar?.savedRecipes?.ahScanNeutral ? '' : ' No neutral scan saved yet.'}`,
       deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
-      prices: 'Auction prices are the lowest listing last seen (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',
+      prices: 'Auction prices are the lowest listing last seen at that auction house (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',
       reagents: 'Each reagent is costed at the cheapest of its auction minimum, a vendor that sells it, or crafting it yourself from your own known recipes (source craft, up to 4 levels deep, e.g. bars into tubes); rawMaterials lists what you then actually buy.',
       vendor: 'Vendor sale is instant and risk-free; vendorBreakEven true means buying every reagent and selling the result to a vendor does not lose money.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},

@@ -69,6 +69,40 @@ def ah_scan(db,faction):
   for i,r in src.items():
    if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
  return dict(at=best.get('completedAt'),prices=prices)
+CACHE=Path(__file__).resolve().parent/'ah-scans.json'
+def load_cache(path=None):
+ # Full scans kept per auction house between runs; JSON turns item ids into strings, so turn them back.
+ path=path or CACHE
+ try:c=json.loads(path.read_text())
+ except (OSError,ValueError):return {}
+ for k,slot in c.items():
+  if k=='known' or not isinstance(slot,dict):continue
+  for sc in slot.values():
+   if isinstance(sc,dict):sc['prices']={int(i):v for i,v in sc.get('prices',{}).items()}
+ return c
+def save_cache(c,path=None):
+ path=path or CACHE;tmp=path.with_suffix('.tmp')
+ tmp.write_text(json.dumps(c,separators=(',',':')));tmp.replace(path)
+def visits(fl):
+ # Auction house visits ForeverLink recorded: [{market: faction|neutral, open, close}].
+ v=fl.get('ahVisits') or {}
+ return [x for _,x in sorted(v.items()) if isinstance(x,dict)] if isinstance(v,dict) else []
+def scan_market(at,vs,known=None):
+ # Which house a full scan came from: a hand-labelled scan first, else the house that was open when it
+ # finished. Scans from before ForeverLink recorded visits count as the faction house.
+ if str(at) in (known or {}):return known[str(at)]
+ for v in reversed(vs):
+  o=v.get('open') or 0;c=v.get('close') or o+4*3600
+  if o-60<=at<=c+120:return 'neutral' if v.get('market')=='neutral' else 'faction'
+ return 'faction'
+def ah_scans(db,faction,vs,cache,key):
+ # Newest faction and neutral full scans. DungeonsForeverProf keeps one scan per faction and files a
+ # neutral scan under the player's faction, replacing the faction scan, so the cache keeps each house.
+ slot=cache.setdefault(key,{});cur=ah_scan(db,faction)
+ if cur and cur.get('at'):
+  m=scan_market(cur['at'],vs,cache.get('known'))
+  if (slot.get(m) or {}).get('at',0)<cur['at']:slot[m]=cur
+ return slot.get('faction'),slot.get('neutral')
 def talent_trees(path=None):
  # Class talent trees from DungeonsForeverClass: which tree each talent name belongs to, with row and column.
  path=path or addons/'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua'
@@ -101,7 +135,7 @@ def vendor_flips(scan,prices,facts,zh=None,en=None,limit=60):
    out.append(dict(item=i,nameZh=zh.get(i) or zh.get(str(i)),name=en.get(i) or en.get(str(i)),auction=a['copper'],vendorSell=f[0],profitEach=f[0]-a['copper'],**{k:a[k] for k in ('listed','source','seen')}))
  out.sort(key=lambda x:-x['profitEach'])
  return dict(fullScanAt=scan.get('at') if scan else None,auctionatorLatestDay=latest or None,compared=len(seen),found=len(out),items=out[:limit])
-def saved_recipes(db,names,who,facts=None,scan=None,zh=None):
+def saved_recipes(db,names,who,facts=None,scan=None,neutral=None,zh=None):
  zh=zh or {'spell':{},'item':{},'profession':{}}
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
  guids=[g for g,c in db.get('chars',{}).items() if isinstance(c,dict) and c.get('name')==who[0] and c.get('class')==who[1]]
@@ -119,11 +153,12 @@ def saved_recipes(db,names,who,facts=None,scan=None,zh=None):
   profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),nameZh=zh['profession'].get(slug),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
  items={i for i in items if isinstance(i,int)};facts=facts or {}
  extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
- if scan:extra['ahScan']=dict(at=scan['at'],source='DungeonsForeverProf full auction scan',prices={i:scan['prices'][i] for i in sorted(items) if i in scan['prices']})
+ for k,sc in (('ahScan',scan),('ahScanNeutral',neutral)):
+  if sc:extra[k]=dict(at=sc['at'],source='DungeonsForeverProf full auction scan',prices={i:sc['prices'][i] for i in sorted(items) if i in sc['prices']})
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={}
+ chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -133,8 +168,9 @@ def snapshot():
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
   a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
   if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
+  vs=visits(load('ForeverLink','ForeverLinkDB'))
   for fa in ('Alliance','Horde'):
-   if dfp and not scans.get(fa):scans[fa]=ah_scan(dfp,fa)
+   if dfp and fa not in scans:scans[fa]=ah_scans(dfp,fa,vs,cache,alias+fa)
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -152,12 +188,16 @@ def snapshot():
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,ah_scan(dfp,'Alliance' if c.get('faction') else 'Horde'),zh) if dfp else None))
+    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,*scans.get('Alliance' if c.get('faction') else 'Horde',(None,None)),zh) if dfp else None))
  if not chars:raise ValueError('No cached characters')
- flips={}
+ flips={};nflips={}
  for c in chars:
   if c['market'] and c['market'] not in flips and facts:
-   flips[c['market']]=vendor_flips(scans.get(c['faction']),markets[c['market']],facts,(zh or {}).get('item'),(names or {}).get('item'))
+   fs,ns=scans.get(c['faction'],(None,None))
+   flips[c['market']]=vendor_flips(fs,markets[c['market']],facts,(zh or {}).get('item'),(names or {}).get('item'))
+   # Auctionator files neutral and faction prices together, so neutral flips use the neutral full scan only.
+   if ns:nflips[c['market']]=vendor_flips(ns,{},facts,(zh or {}).get('item'),(names or {}).get('item'))
+ if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips,talentTrees={j:tt[j] for j in jobs if j in tt})
+ return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips,vendorFlipsNeutral=nflips,talentTrees={j:tt[j] for j in jobs if j in tt})
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

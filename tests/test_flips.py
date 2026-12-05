@@ -15,5 +15,29 @@ class FlipTest(unittest.TestCase):
         self.assertEqual((out['compared'], out['found'], out['auctionatorLatestDay']), (3, 3, '2026-12-06'))
 
 
+class AuctionHouseTest(unittest.TestCase):
+    def test_neutral_scan_does_not_replace_faction_scan(self):
+        import tempfile
+        from pathlib import Path
+        db = lambda at, price: {'prof': {'auctionFullScans': {'rules:Alliance': {'c': True, 'completedAt': at, 'items': {7: {'p': price, 'q': 3}}}}}}
+        vs = [{'market': 'faction', 'open': 900, 'close': 1000}, {'market': 'neutral', 'open': 1900, 'close': 2100}]
+        cache = {}
+        fac, neu = snapshot.ah_scans(db(950, 40), 'Alliance', vs, cache, 'a-Alliance')
+        self.assertEqual((fac['prices'], neu), ({7: [40, 3]}, None))
+        fac, neu = snapshot.ah_scans(db(2000, 55), 'Alliance', vs, cache, 'a-Alliance')  # scanned at Gadgetzan
+        self.assertEqual((fac['prices'][7], neu['prices'][7]), ([40, 3], [55, 3]))
+        cache['known'] = {'3000': 'neutral'}  # a scan labelled by hand, from before visits were recorded
+        fac, neu = snapshot.ah_scans(db(3000, 60), 'Alliance', [], cache, 'a-Alliance')
+        self.assertEqual((fac['at'], neu['at']), (950, 3000))
+        path = Path(tempfile.mkdtemp()) / 'ah-scans.json'
+        snapshot.save_cache(cache, path)
+        self.assertEqual(snapshot.load_cache(path)['a-Alliance']['faction']['prices'], {7: [40, 3]})  # ids are ints again
+
+    def test_visits_from_saved_variables(self):
+        self.assertEqual(snapshot.visits({'ahVisits': {2: {'market': 'neutral'}, 1: {'market': 'faction'}}}), [{'market': 'faction'}, {'market': 'neutral'}])
+        self.assertEqual(snapshot.scan_market(5000, [{'market': 'neutral', 'open': 4000}]), 'neutral')  # still open
+        self.assertEqual(snapshot.scan_market(5000, []), 'faction')
+
+
 if __name__ == '__main__':
     unittest.main()

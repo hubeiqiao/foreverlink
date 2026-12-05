@@ -150,8 +150,9 @@ C_Container = {
   end,
 }
 function GetNumSavedInstances() return 0 end
+local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
 Auctionator = { API = { v1 = {
-  GetAuctionPriceByItemID = function(_, id) return ({ [2453] = 120, [2452] = 85, [3827] = 900 })[id] end,
+  GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
   GetAuctionAgeByItemID = function(_, id) return 0 end,
 } } }
 C_TradeSkillUI = {
@@ -183,4 +184,21 @@ fire("QUEST_DETAIL") -- adds to the same NPC's list
 dialog = "Player-1-0000"
 fire("GOSSIP_SHOW") -- another player: ignored
 drain()
+if scenario == "ah" then
+  -- Faction house in Elwynn, then Gadgetzan's neutral house, then back to the faction house without a new scan.
+  local zone, map = "Elwynn Forest", 1429
+  GetRealZoneText = function() return zone end
+  C_Map.GetBestMapForUnit = function() return map end
+  local function visit(npc)
+    dialog = "Creature-0-1465-0-12-" .. npc .. "-0000AB"
+    fire("AUCTION_HOUSE_SHOW"); now = now + 60; fire("AUCTION_HOUSE_CLOSED"); drain(); now = now + 60
+  end
+  visit(8670)
+  ahPrices[2453] = 150 -- seen at the neutral house; the other items keep their faction values
+  zone, map = "Tanaris", 1446
+  visit(9856)
+  zone, map = "Elwynn Forest", 1429
+  ahPrices[2452] = 80 -- rescanned at the faction house; 2453 still holds the neutral value
+  visit(8670)
+end
 for _, l in ipairs(lines) do io.write(l, "\n") end
