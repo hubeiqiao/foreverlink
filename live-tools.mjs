@@ -13,8 +13,11 @@ const props = {
 // Classic profession names in Chinese (zhCN client terms).
 const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附魔', Engineering: '工程学', Herbalism: '草药学', Leatherworking: '制皮',
   Mining: '采矿', Skinning: '剥皮', Tailoring: '裁缝', Cooking: '烹饪', 'First Aid': '急救', Fishing: '钓鱼', Poisons: '毒药', Lockpicking: '开锁'}
+const PROF_EN = Object.fromEntries(Object.entries(PROF_ZH).map(([en, cn]) => [cn, en]))
 const zh = args => args.lang !== 'en'
-const profName = (prof, args) => (zh(args) && PROF_ZH[prof]) || prof
+// Live names follow the client locale (Chinese on this account); saved ones are English. Key by English, show in the asked language.
+const canonProf = prof => PROF_EN[prof] || prof
+const profName = (prof, args) => (zh(args) ? PROF_ZH[canonProf(prof)] : canonProf(prof)) || prof
 function recipeNamer(snapChar, args) {
   const byEn = {}
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) for (const r of p.recipes || []) if (r.nameZh) byEn[r.name] = r.nameZh
@@ -64,7 +67,7 @@ function pickCharacter(live, args, snapshot) {
 // Live ForeverLink recipes per profession, else the newer DungeonsForeverProf capture from SavedVariables.
 function recipeSets(c, snapChar) {
   const sets = {}
-  for (const [prof, r] of Object.entries(c?.recipes || {})) sets[prof] = {...r, source: r.source || 'general.log'}
+  for (const [prof, r] of Object.entries(c?.recipes || {})) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
     const cur = sets[p.name]
     if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue

@@ -56,7 +56,7 @@ function GetSubZoneText() return "" end
 function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
 function IsInInstance() return false, "none" end
 function InCombatLockdown() return false end
-function GetItemInfo(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end
+C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end, NewTicker = function() end }
 
 local questScenario = {

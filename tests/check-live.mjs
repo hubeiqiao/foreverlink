@@ -90,5 +90,11 @@ assert.equal(liveQuery(saved, closed, 'craft_plan', {sort: 'vendor'}, 1796450005
 const withLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'First Aid': {eventTime: 1796449999, source: 'general.log',
   data: {count: 0, recipes: []}}}}}}
 assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['急救'].count, 0)
+// A Chinese client reports '急救'; it must replace the saved 'First Aid' capture, not sit next to it.
+const zhLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'急救': {eventTime: 1796449999, source: 'general.log',
+  data: {count: 0, recipes: []}}}}}}
+const zr = liveQuery(saved, zhLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes
+assert.deepEqual(Object.keys(zr), ['急救'])
+assert.equal(zr['急救'].count, 0)
 console.log('saved fallback ok');
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

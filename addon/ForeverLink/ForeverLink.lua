@@ -423,6 +423,8 @@ local function collectLockouts()
   return { lockouts = out }
 end
 
+local ItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() end
+
 -- Scanned prices come from Auctionator's own database (no scanning here).
 local function collectPrices()
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -439,7 +441,8 @@ local function collectPrices()
   for id in pairs(wanted) do
     local price = api.GetAuctionPriceByItemID(ADDON_NAME, id)
     local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON_NAME, id)
-    local name, _, _, _, _, _, _, _, _, _, vendor = GetItemInfo(id)
+    -- Forever exposes item info under C_Item; the old global is gone on this client.
+    local name, _, _, _, _, _, _, _, _, _, vendor = ItemInfo(id)
     if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor } end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
