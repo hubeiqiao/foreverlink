@@ -322,6 +322,45 @@ function craftPlan(live, snapshot, args, now) {
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'
   const priceOf = p => (p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source, ...(p.listed !== undefined ? {listed: p.listed} : {})} : null)
+  // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
+  const makers = {}
+  for (const [prof, r] of Object.entries(sets)) for (const x of r.data.recipes || []) {
+    const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
+    if (x.item && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes: ((x.min || 1) + (x.max || x.min || 1)) / 2})
+  }
+  // Cheapest way to get one unit: vendor, auction minimum, or crafting it from cheaper parts (up to 4 levels).
+  const memo = new Map()
+  const unitCost = (item, depth = 0, path = new Set()) => {
+    const key = item
+    if (depth === 0 && memo.has(key)) return memo.get(key)
+    const ah = book[item], vbuy = facts[item]?.buy
+    let best = null
+    if (vbuy) best = {copper: vbuy, source: 'vendor'}
+    if (ah && (!best || ah.copper < best.copper)) best = {copper: ah.copper, source: 'auction'}
+    if (depth < 4 && !path.has(item)) {
+      const next = new Set(path).add(item)
+      for (const m of makers[item] || []) {
+        let sum = 0, parts = []
+        for (const [mid, n] of m.mats) {
+          const c = unitCost(mid, depth + 1, next)
+          if (!c) { sum = null; break }
+          sum += c.copper * n
+          parts.push({item: mid, per: n / m.makes, cost: c})
+        }
+        if (sum === null) continue
+        const each = Math.ceil(sum / m.makes)
+        if (!best || each < best.copper) best = {copper: each, source: 'craft', via: zh(args) ? rname(m.x) : m.x.name, parts}
+      }
+    }
+    if (depth === 0) memo.set(key, best)
+    return best
+  }
+  // Flatten a cost tree into the things actually bought (or already owned), per one unit.
+  const rawOf = (item, qtyEach, cost, acc) => {
+    if (cost?.source === 'craft') for (const p of cost.parts) rawOf(p.item, qtyEach * p.per, p.cost, acc)
+    else { const a = acc[item] ||= {item, name: names[item], need: 0, unitCost: cost ? {copper: cost.copper, source: cost.source} : null}; a.need += qtyEach }
+    return acc
+  }
   const plans = []
   const profTerm = String(args.profession || '').trim().toLowerCase()
   for (const [prof, r] of Object.entries(sets)) {
@@ -333,18 +372,22 @@ function craftPlan(live, snapshot, args, now) {
       const incomplete = mats.length !== (x.mats || []).length
       const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
       const reagents = mats.map(([mid, n]) => {
-        const need = n * qty, owned = have[mid] || 0, ah = book[mid], vbuy = facts[mid]?.buy
-        // Cheapest way to get one: auction minimum or a vendor that sells it.
-        const cost = vbuy && (!ah || vbuy <= ah.copper) ? {copper: vbuy, source: 'vendor'} : ah ? {copper: ah.copper, source: 'auction'} : null
+        const need = n * qty, owned = have[mid] || 0, ah = book[mid]
+        const full = unitCost(mid)
+        const cost = full ? {copper: full.copper, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
         return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned), unitCost: cost, auction: priceOf(ah),
-          resaleEach: ah ? ah.copper : facts[mid]?.sell ?? null}
+          resaleEach: ah ? ah.copper : facts[mid]?.sell ?? null, _full: full}
       })
       const out = book[x.item], f = facts[x.item] || {}
       const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
         vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
       const missingPrices = [...reagents.filter(m => !m.unitCost).map(m => m.item), ...(out || f.sell ? [] : [x.item])]
       const stalePrices = [...reagents.filter(m => m.unitCost?.source === 'auction' && m.auction?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
+      const raw = Object.values(reagents.reduce((acc, m) => rawOf(m.item, m.need, m._full, acc), {}))
+        .map(m => ({...m, need: Math.round(m.need * 100) / 100}))
+      for (const m of reagents) delete m._full
       const plan = {profession: profName(prof, args), recipe: zh(args) ? rname(x) : x.name, recipeSource: r.source, product, reagents,
+        ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
         missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (!missingPrices.length) {
@@ -379,7 +422,7 @@ function craftPlan(live, snapshot, args, now) {
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
       deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
       prices: 'Auction prices are the lowest listing last seen (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',
-      reagents: 'Each reagent is costed at the cheaper of its auction minimum and a vendor that sells it.',
+      reagents: 'Each reagent is costed at the cheapest of its auction minimum, a vendor that sells it, or crafting it yourself from your own known recipes (source craft, up to 4 levels deep, e.g. bars into tubes); rawMaterials lists what you then actually buy.',
       vendor: 'Vendor sale is instant and risk-free; vendorBreakEven true means buying every reagent and selling the result to a vendor does not lose money.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
     plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
