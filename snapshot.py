@@ -69,6 +69,25 @@ def ah_scan(db,faction):
   for i,r in src.items():
    if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
  return dict(at=best.get('completedAt'),prices=prices)
+def vendor_flips(scan,prices,facts,zh=None,en=None,limit=60):
+ # Items whose lowest auction listing is below what a vendor pays: the freshest of the DungeonsForeverProf
+ # full scan and Auctionator's last-seen minimum per item. Only the lowest listing is known.
+ zh=zh or {};en=en or {};seen={}
+ if scan:
+  at=dt.datetime.fromtimestamp(scan['at'],dt.timezone.utc).isoformat() if scan.get('at') else None
+  for i,(p,q) in scan['prices'].items():seen[i]=dict(copper=p,listed=q,source='DungeonsForeverProf full scan',seen=at)
+ latest=max((v.get('scanDay') or '' for v in (prices or {}).values()),default='')
+ for k,v in (prices or {}).items():
+  if not k.isdigit() or not v.get('scanDay'):continue
+  i=int(k)
+  if i not in seen or (seen[i]['seen'] or '')[:10]<v['scanDay']:seen[i]=dict(copper=v['copper'],listed=None,source='Auctionator',seen=v['scanDay'])
+ out=[]
+ for i,a in seen.items():
+  f=(facts or {}).get(i)
+  if f and f[0] and a['copper']<f[0]:
+   out.append(dict(item=i,nameZh=zh.get(i) or zh.get(str(i)),name=en.get(i) or en.get(str(i)),auction=a['copper'],vendorSell=f[0],profitEach=f[0]-a['copper'],**{k:a[k] for k in ('listed','source','seen')}))
+ out.sort(key=lambda x:-x['profitEach'])
+ return dict(fullScanAt=scan.get('at') if scan else None,auctionatorLatestDay=latest or None,compared=len(seen),found=len(out),items=out[:limit])
 def saved_recipes(db,names,who,facts=None,scan=None,zh=None):
  zh=zh or {'spell':{},'item':{},'profession':{}}
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
@@ -91,7 +110,7 @@ def saved_recipes(db,names,who,facts=None,scan=None,zh=None):
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None;facts=None;zh=None
+ chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={}
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -101,6 +120,8 @@ def snapshot():
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
   a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
   if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
+  for fa in ('Alliance','Horde'):
+   if dfp and not scans.get(fa):scans[fa]=ah_scan(dfp,fa)
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -120,5 +141,9 @@ def snapshot():
     done=q.get(n,{}).get('complete')
     chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,ah_scan(dfp,'Alliance' if c.get('faction') else 'Horde'),zh) if dfp else None))
  if not chars:raise ValueError('No cached characters')
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets)
+ flips={}
+ for c in chars:
+  if c['market'] and c['market'] not in flips and facts:
+   flips[c['market']]=vendor_flips(scans.get(c['faction']),markets[c['market']],facts,(zh or {}).get('item'),(names or {}).get('item'))
+ return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips)
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

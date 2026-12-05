@@ -133,4 +133,16 @@ console.log('saved fallback ok');
   assert.equal(only.plans.length, 0)
   if (prof) assert.ok(liveQuery(snapshot, live, 'craft_plan', {profession: prof}, now).plans.every(p => p.profession === prof))
 }
+{
+  const fs2 = structuredClone(snapshot)
+  const ch = fs2.characters[0]
+  fs2.vendorFlips = {[ch.market || 'm1']: {fullScanAt: 1796441255, auctionatorLatestDay: '2026-12-05', compared: 10, found: 1,
+    items: [{item: 8202, nameZh: '巫毒短裤', name: 'Voodoo Shorts', auction: 9011, vendorSell: 9022, profitEach: 11, listed: 7, source: 'DungeonsForeverProf full scan', seen: 'x'}]}}
+  ch.market = ch.market || 'm1'
+  const vf = liveQuery(fs2, live, 'vendor_flips', {id: ch.id}, now)
+  assert.equal(vf.buyAndVendor.items[0].name, '巫毒短裤')
+  assert.equal(vf.buyAndVendor.items[0].profitEach, 11)
+  assert.ok(Array.isArray(vf.craftAndVendor))
+  assert.equal(liveQuery({characters: []}, live, 'vendor_flips', {}, now).buyAndVendor.status, 'unknown')
+}
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

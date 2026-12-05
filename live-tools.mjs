@@ -44,6 +44,8 @@ export const liveTools = [
     {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
   tool('talents', 'Talents',
     'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names are as the game client shows them.'),
+  tool('vendor_flips', 'Vendor flips',
+    'Use when the player asks for risk-free gold: auction listings priced below what a vendor pays (buy and sell to a vendor), and known recipes where buying every reagent and selling the result to a vendor still makes money. Works from the auction scans the player already made (DungeonsForeverProf full scan, Auctionator); it never scans. Only the lowest listing per item is known, so the quantity at that price may be one.'),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
@@ -235,6 +237,25 @@ const CLASS_TREES = {
   DRUID: [['平衡', 'Balance'], ['野性战斗', 'Feral Combat'], ['恢复', 'Restoration']],
 }
 
+function vendorFlips(live, snapshot, args, now) {
+  const [id] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const f = snapshot?.vendorFlips?.[snapChar?.market]
+  const useZh = zh(args)
+  const buy = f ? {
+    fullScanAt: iso(f.fullScanAt), auctionatorLatestDay: f.auctionatorLatestDay, itemsCompared: f.compared, found: f.found,
+    items: f.items.map(x => ({item: x.item, name: (useZh && x.nameZh) || x.name || x.nameZh, auctionEach: x.auction, vendorSellEach: x.vendorSell,
+      profitEach: x.profitEach, ...(x.listed != null ? {listedAtScan: x.listed} : {}), source: x.source, seen: x.seen})),
+  } : {status: 'unknown', reason: 'No auction scan in the saved data yet. Scan in game, then /reload so the scan is written to disk.'}
+  const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now)
+  const crafts = (plan.plans || []).filter(p => p.vendorBreakEven && p.copper.vendorProfitBuyingAll > 0).map(p => ({
+    profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
+    reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
+    reagents: p.reagents.map(r => ({name: r.name, need: r.need, unitCost: r.unitCost}))}))
+  return {character: id, buyAndVendor: buy, craftAndVendor: crafts,
+    notes: 'Copper amounts. Prices are the lowest listing at scan time, not a live view: check the price in game before buying. No auction cut applies when selling to a vendor. Scans reach this tool only after /reload, logout or exit.'}
+}
+
 function talents(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.talents
@@ -380,6 +401,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'professions') return professions(live, snapshot, args, now)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
+  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now)
   if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now)
   throw Error('Invalid query')
