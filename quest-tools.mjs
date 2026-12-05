@@ -13,6 +13,26 @@ const ALIASES = [
   {words: ['blackwing', 'bwl', '黑翼', '黑翼之巢'], Alliance: 7761, Horde: 7761},
 ]
 
+// Places where the map coordinates are right but the NPC is not reachable by walking there.
+// Keyed by NPC id; add entries as they come up in play.
+const ACCESS_NOTES = {
+  10929: {zh: '在麦索瑞尔山顶，和山下洞穴坐标相同：进麦索瑞尔洞穴走到最深处，踩地上发光的符文传送上去。',
+    en: 'On top of Mazthoril, above the cave at the same coordinates: walk to the back of the Mazthoril cave and step on the glowing rune to teleport up.'},
+}
+const DIRS = {zh: ['东', '东南', '南', '西南', '西', '西北', '北', '东北'], en: ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast']}
+
+// Straight-line distance in map units (percent of the zone map) and compass direction from the player.
+function bearing(pos, zone, x, y, L) {
+  if (!pos || pos.x == null || x == null || x < 0) return {}
+  const here = [pos.map, pos.zone].filter(Boolean)
+  if (!zone || !(here.includes(zone) || here.includes(L.zone(zone)))) return {}
+  const dx = x - pos.x, dy = y - pos.y
+  const d = Math.round(Math.hypot(dx, dy) * 10) / 10
+  if (d < 0.5) return {distance: d, direction: L.zh ? '就在你所在位置' : 'where you are'}
+  const i = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8 // map y grows southward
+  return {distance: d, direction: DIRS[L.zh ? 'zh' : 'en'][i]}
+}
+
 export const questTools = [{
   name: 'quest_chain',
   title: 'Quest chain progress',
@@ -44,7 +64,9 @@ function place(db, ref, L) {
   const out = []
   for (const n of ref.npc || []) {
     const e = db.npcs[n]
-    if (e) out.push({npc: L.name(e), ...(e.t && !L.zh ? {title: e.t} : {}), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
+    const note = ACCESS_NOTES[n]?.[L.zh ? 'zh' : 'en']
+    if (e) out.push({npc: L.name(e), ...(e.t && !L.zh ? {title: e.t} : {}), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null,
+      ...bearing(L.pos, e.at?.[0], e.at?.[1], e.at?.[2], L), ...(note ? {access: note} : {})})
   }
   for (const o of ref.obj || []) {
     const e = db.objects[o]
@@ -66,7 +88,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const Q = db.quests
   const allowed = q => q && has(q.r, me.raceBit) && has(q.c, me.classBit)
   const useZh = args.lang !== 'en'
-  const L = {zh: useZh, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db.zonesZh?.[z]) || z : null),
+  const posSec = liveChar?.sections?.pos
+  const L = {zh: useZh, pos: posSec?.data || null, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db.zonesZh?.[z]) || z : null),
     objective: q => (useZh && q.zo) || q.o}
 
   // Find the target quest.
@@ -158,7 +181,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       completed: {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live quest log yet, so in-log quests show as available or locked.'},
-      chain: {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons.'},
+      chain: {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
+      position: posSec ? {...posSec.data, eventTime: posSec.eventTime ? new Date(posSec.eventTime * 1000).toISOString() : null}
+        : {status: 'unknown', note: 'No live position yet (needs the ForeverLink version with position reporting).'},
     },
   }
 }

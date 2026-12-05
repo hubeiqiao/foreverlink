@@ -65,6 +65,8 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(kinds.count('loot'), 1)  # another player's loot is not recorded
         self.assertEqual(kinds.count('encounter'), 1)
         self.assertEqual(st.data['probe']['seen'].keys() >= {'clog-nopad@general.log', 'clog-padded@general.log'}, True)
+        pos = c['sections']['pos']['data']
+        self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
 
     def test_empty_quest_log_is_known_not_missing(self):
         st = self.state_from(as_general_log(addon_lines('empty')))

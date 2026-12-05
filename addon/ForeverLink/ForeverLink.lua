@@ -240,6 +240,28 @@ local function collectPlayer()
   }
 end
 
+-- Player map position in map percent (0-100), on the zone map even inside caves.
+-- Positions are not available inside instances; that is reported, not guessed.
+local function collectPos()
+  if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil, "C_Map not available" end
+  local mapID = C_Map.GetBestMapForUnit("player")
+  if not mapID then return nil, "no map for player" end
+  local here = C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+  local id, info = mapID, here
+  -- Micro-dungeon or cave maps (mapType above Zone = 3): climb to the zone map so coordinates match quest data.
+  while info and info.mapType and info.mapType > 3 and info.parentMapID and info.parentMapID > 0 do
+    id = info.parentMapID
+    info = C_Map.GetMapInfo(id)
+  end
+  local p = C_Map.GetPlayerMapPosition(id, "player")
+  local x, y
+  if p then x, y = p:GetXY() end
+  local r = function(v) return v and math.floor(v * 1000 + 0.5) / 10 or nil end
+  return { mapID = id, map = info and info.name, x = r(x), y = r(y),
+    localMap = id ~= mapID and here and here.name or nil,
+    zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
+end
+
 local function objectivesFor(questID, logIndex)
   local list = {}
   if C_QuestLog and C_QuestLog.GetQuestObjectives then
@@ -452,7 +474,7 @@ end
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
-  lockouts = collectLockouts, prices = collectPrices,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos,
 }
 
 local schedule
@@ -503,7 +525,19 @@ local events = {
   UPDATE_INSTANCE_INFO = "lockouts",
   AUCTION_HOUSE_CLOSED = "prices",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player",
+  ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
 }
+
+-- Position: checked every 10 s, written only after moving 0.8 map units or changing map,
+-- so standing still costs nothing and each write stays a small record.
+local POS_STEP, lastPos = 0.8, nil
+local function posTick()
+  local ok, p = pcall(collectPos)
+  if not ok or not p or not p.x then return end
+  if lastPos and lastPos.mapID == p.mapID and math.abs(lastPos.x - p.x) + math.abs(lastPos.y - p.y) < POS_STEP then return end
+  lastPos = p
+  emit("pos", p)
+end
 
 local function setCombatLogging()
   if not (db.combatlog and LoggingCombat) then return end
@@ -543,7 +577,7 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
@@ -571,6 +605,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       -- Lets the companion tell "nothing changed" from "the log channel stopped".
       beating = true
       C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
+      C_Timer.NewTicker(10, posTick)
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
     for kind in pairs(pending) do pending[kind] = nil; schedule(kind, 0.2) end

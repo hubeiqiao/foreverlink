@@ -213,7 +213,9 @@ function dungeonLog(live, snapshot, args, now) {
   }))
   const player = c?.sections?.player
   const lock = c?.sections?.lockouts
+  const pos = c?.sections?.pos
   return {character: id, feed, location: player ? {...player.data.instance, zone: player.data.zone, ...sectionMeta(player, now)} : null,
+    position: pos ? {...pos.data, ...sectionMeta(pos, now)} : null,
     events, lockouts: lock ? {...sectionMeta(lock, now), list: lock.data.lockouts} : missing(c, 'lockouts', 'No lockout list received yet.'),
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }

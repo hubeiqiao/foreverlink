@@ -57,6 +57,12 @@ function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, fal
 function IsInInstance() return false, "none" end
 function InCombatLockdown() return false end
 C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
+-- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
+C_Map = {
+  GetBestMapForUnit = function() return 9001 end,
+  GetMapInfo = function(id) return ({ [9001] = { name = "麦索瑞尔", mapType = 5, parentMapID = 1452 }, [1452] = { name = "冬泉谷", mapType = 3, parentMapID = 1414 } })[id] end,
+  GetPlayerMapPosition = function(id) if id == 1452 then return { GetXY = function() return 0.5492, 0.5098 end } end end,
+}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end, NewTicker = function() end }
 
 local questScenario = {

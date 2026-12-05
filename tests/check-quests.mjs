@@ -46,6 +46,21 @@ const note = questChain(db, done2, null, {quest: 'note', lang: 'en'}, 1796450005
 assert.equal(note.next[0].pickUpFrom[0].droppedBy[0].npc, 'Warden')
 const lvl = questChain(db, {...done2, characters: [{...done2.characters[0], level: 49}]}, null, {quest: 'note'}, 1796450005, 'aaaa1111-h')
 assert.equal(lvl.steps.find(x => x.name === 'Note').state, 'needs_level')
+// With a live position in the same zone: distance and direction; an access note for Haleh-style spots.
+db.npcs[10929] = {n: 'Haleh', zn: '哈尔琳', at: ['Winterspring', 54.5, 51.2]}
+db.zonesZh.Winterspring = '冬泉谷'
+db.quests[6501] = {n: "The Dragon's Eye", zn: '巨龙之眼', l: 60, rl: 50, r: 77, s: {npc: [10929]}, f: {npc: [10929]}}
+const here = {characters: {'aaaa1111-h': {sections: {pos: {eventTime: 1796450000, data: {map: '冬泉谷', x: 54.9, y: 51.0}},
+  quests: {data: {quests: [{id: 6501, complete: true, objectives: []}]}}}}}}
+const h = questChain(db, snapshot, here, {quest: '巨龙之眼'}, 1796450005, 'aaaa1111-h').next[0].turnInTo[0]
+assert.equal(h.npc, '哈尔琳')
+assert.equal(h.distance, 0.4)
+assert.equal(h.direction, '就在你所在位置')
+assert.match(h.access, /符文/)
+here.characters['aaaa1111-h'].sections.pos.data = {map: '冬泉谷', x: 50, y: 60}
+assert.equal(questChain(db, snapshot, here, {quest: '巨龙之眼'}, 1796450005, 'aaaa1111-h').next[0].turnInTo[0].direction, '东北')
+here.characters['aaaa1111-h'].sections.pos.data = {map: '暴风城', x: 50, y: 60}
+assert.equal(questChain(db, snapshot, here, {quest: '巨龙之眼'}, 1796450005, 'aaaa1111-h').next[0].turnInTo[0].distance, undefined)
 assert.equal(questChain(null, snapshot, null, {quest: 'x'}).status, 'unknown')
 assert.equal(questChain(db, snapshot, null, {quest: 'nothing like this'}, 0, 'aaaa1111-h').status, 'not_found')
 console.log('quest chain ok:', r.steps.length, 'steps')
