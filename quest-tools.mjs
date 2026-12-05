@@ -20,6 +20,15 @@ const ACCESS_NOTES = {
   10929: {zh: '在麦索瑞尔山顶，和山下洞穴坐标相同：进麦索瑞尔洞穴走到最深处，踩地上发光的符文传送上去。',
     en: 'On top of Mazthoril, above the cave at the same coordinates: walk to the back of the Mazthoril cave and step on the glowing rune to teleport up.'},
 }
+// Prerequisites QuestieDB leaves out, confirmed in game. "Return to Jereman" was not offered at
+// level 59 before meeting Jereman, who is first reached in the Mount Hyjal story at "Heading Up the Mountain".
+const PREREQ_FIXES = {99670: {p1: [96931], zh: '前置是手动补的：Questie 数据里没有登记，游戏里没见过杰雷曼时接不到。', en: 'Prerequisite added by hand: QuestieDB lists none, but the quest is not offered before meeting Jereman.'}}
+const withFixes = quests => {
+  const out = {...quests}
+  for (const [q, fix] of Object.entries(PREREQ_FIXES)) if (out[q]) out[q] = {...out[q], p1: fix.p1}
+  return out
+}
+
 const DIRS = {zh: ['东', '东南', '南', '西南', '西', '西北', '北', '东北'], en: ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast']}
 
 // Straight-line distance in map units (percent of the zone map) and compass direction from the player.
@@ -92,7 +101,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
   const me = who(snapChar, liveChar)
-  const Q = db.quests
+  const Q = withFixes(db.quests)
   const allowed = q => q && has(q.r, me.raceBit) && has(q.c, me.classBit)
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
@@ -179,7 +188,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
-    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {})}
+    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
+      ...(PREREQ_FIXES[q] ? {note: PREREQ_FIXES[q][L.zh ? 'zh' : 'en']} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
     const d = Q[s.quest]

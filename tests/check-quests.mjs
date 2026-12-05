@@ -70,3 +70,11 @@ assert.equal(questChain(db, snapshot, here, {quest: '巨龙之眼'}, 1796450005,
 assert.equal(questChain(null, snapshot, null, {quest: 'x'}).status, 'unknown')
 assert.equal(questChain(db, snapshot, null, {quest: 'nothing like this'}, 0, 'aaaa1111-h').status, 'not_found')
 console.log('quest chain ok:', r.steps.length, 'steps')
+
+// QuestieDB lists no prerequisite for Return to Jereman (99670); the hand fix chains it after 96931.
+const jdb = {source: 't', quests: {96931: {n: 'Heading Up the Mountain', l: 58, rl: 54}, 99670: {n: 'Return to Jereman', zn: '再访杰雷曼', l: 60, rl: 54}},
+  npcs: {}, objects: {}, items: {}}
+const j = questChain(jdb, snapshot, null, {quest: '99670'}, 1796450005, 'aaaa1111-h')
+assert.deepEqual(j.steps.map(s => [s.quest, s.state]), [[96931, 'available'], [99670, 'locked']])
+assert.match(j.steps[1].note, /手动/)
+console.log('prerequisite fix ok')
