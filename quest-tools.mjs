@@ -179,6 +179,29 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   }
   for (const q of inLog.keys()) prove(q)
   const prereqOk = q => (!Q[q].p1?.length || Q[q].p1.some(isDone)) && (Q[q].pg || []).every(isDone)
+  // What quest givers actually offered when the player opened their dialog (ForeverLink "offers").
+  const offerSec = liveChar?.sections?.offers
+  const offers = new Map((offerSec?.data?.npcs || []).map(o => [o.npc, o]))
+  const when = t => (t ? new Date(t * 1000).toISOString() : null)
+  const offerCheck = (q, d) => {
+    const givers = d.s?.npc || []
+    const seen = givers.map(n => offers.get(n)).filter(Boolean)
+    const hit = seen.find(o => (o.q || []).includes(q))
+    if (hit) return {offered: true, at: when(hit.t), npc: hit.npc}
+    // Not offered only counts when every giver showed its full list at the current level, and the
+    // quest is not low enough to be hidden as trivial.
+    const full = givers.length && givers.every(n => offers.get(n)?.full)
+    if (!full || (me.level !== null && d.l && d.l < me.level - 5)) return null
+    const o = offers.get(givers[0])
+    const current = me.level === null || o.lvl >= me.level
+    return {offered: false, current, level: o.lvl, at: when(o.t), npc: givers[0]}
+  }
+  const offerNote = (seen, d) => {
+    const who = L.name(db.npcs[seen.npc]) || seen.npc
+    if (seen.offered) return L.zh ? `${who}在对话里提供了这个任务（${seen.at}），以游戏为准。` : `${who} offered this quest in game (${seen.at}); the game wins over quest data.`
+    if (seen.current) return L.zh ? `你 ${seen.level} 级时和${who}对话，没有提供这个任务（${seen.at}）。可能缺前置任务，或等级要求比数据写的高。` : `${who} did not offer this quest when you talked at level ${seen.level} (${seen.at}). A prerequisite or level gate is probably missing from the quest data.`
+    return L.zh ? `你 ${seen.level} 级时${who}没有提供这个任务，现在等级更高了，可以再去试试。` : `${who} did not offer it at level ${seen.level}; you have levelled since, so try again.`
+  }
   const steps = order.map(q => {
     const d = Q[q]
     let state
@@ -188,8 +211,14 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
+    let note = PREREQ_FIXES[q]?.[L.zh ? 'zh' : 'en'] || null
+    if (['available', 'locked', 'needs_level'].includes(state)) {
+      const seen = offerCheck(q, d)
+      if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
+      else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }
+    }
     return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
-      ...(PREREQ_FIXES[q] ? {note: PREREQ_FIXES[q][L.zh ? 'zh' : 'en']} : {})}
+      ...(note ? {note} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
     const d = Q[s.quest]
@@ -210,6 +239,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live quest log yet, so in-log quests show as available or locked.'},
       chain: {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
+      offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
+        note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite.'}
+        : {status: 'unknown', note: 'No NPC dialogs recorded yet (needs the ForeverLink version that records offered quests).'},
       position: posSec ? {...posSec.data, eventTime: posSec.eventTime ? new Date(posSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live position yet (needs the ForeverLink version with position reporting).'},
     },

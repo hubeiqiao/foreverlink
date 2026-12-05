@@ -56,6 +56,10 @@ function GetSubZoneText() return "" end
 function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
 function IsInInstance() return false, "none" end
 function InCombatLockdown() return false end
+local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
+function UnitGUID(unit) if unit == "npc" then return dialog end end
+C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
+function GetQuestID() return 92533 end
 function GetInventoryItemID(_, slot) return ({ [2] = 15411, [11] = 19325 })[slot] end
 C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
@@ -127,5 +131,9 @@ now = now + 5
 fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|rx2.")
 fire("CHAT_MSG_LOOT", "Otherguy receives loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|r.")
 fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1)
+fire("GOSSIP_SHOW")
+fire("QUEST_DETAIL") -- adds to the same NPC's list
+dialog = "Player-1-0000"
+fire("GOSSIP_SHOW") -- another player: ignored
 drain()
 for _, l in ipairs(lines) do io.write(l, "\n") end

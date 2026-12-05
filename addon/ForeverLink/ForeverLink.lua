@@ -447,6 +447,71 @@ end
 
 local ItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() end
 
+-- Quests an NPC actually offered when the player opened its dialog. Lets the assistant learn
+-- what quest data gets wrong (a missing prerequisite, a higher level gate). Reads only the
+-- dialog the player opened; nothing is clicked or requested.
+local MAX_OFFER_NPCS = 300
+local function dialogNpc()
+  local guid = UnitGUID and UnitGUID("npc")
+  if type(guid) ~= "string" then return nil end
+  local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+  if kind ~= "Creature" then return nil end
+  return tonumber(id)
+end
+
+-- full = the list is everything the NPC offers right now (gossip or greeting window);
+-- a single quest detail window only proves that one quest is offered.
+local function offeredQuests(event)
+  local ids = {}
+  if event == "GOSSIP_SHOW" then
+    if not (C_GossipInfo and C_GossipInfo.GetAvailableQuests) then return nil end
+    for _, q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+      if not q.questID then return nil end
+      ids[#ids + 1] = q.questID
+    end
+    return ids, true
+  elseif event == "QUEST_GREETING" then
+    if not (GetNumAvailableQuests and GetAvailableQuestInfo) then return nil end
+    for i = 1, GetNumAvailableQuests() do
+      local id = select(5, GetAvailableQuestInfo(i))
+      if not id then return nil end
+      ids[#ids + 1] = id
+    end
+    return ids, true
+  elseif event == "QUEST_DETAIL" then
+    local id = GetQuestID and GetQuestID()
+    if not id or id == 0 then return nil end
+    return { id }, false
+  end
+end
+
+local function recordOffers(event)
+  local npc = dialogNpc()
+  if not npc then return end
+  local ids, full = offeredQuests(event)
+  if not ids then return end
+  chardb.offers = chardb.offers or {}
+  local level = UnitLevel("player")
+  local prev = chardb.offers[npc]
+  local q = {}
+  if not full and prev and prev.lvl == level then
+    for _, id in ipairs(prev.q or {}) do q[#q + 1] = id end
+    full = prev.full
+  end
+  for _, id in ipairs(ids) do
+    local seen = false
+    for _, x in ipairs(q) do if x == id then seen = true break end end
+    if not seen then q[#q + 1] = id end
+  end
+  table.sort(q)
+  chardb.offers[npc] = { t = time(), lvl = level, q = q, full = full or false }
+  local list = {}
+  for id, e in pairs(chardb.offers) do list[#list + 1] = { npc = id, t = e.t, lvl = e.lvl, q = e.q, full = e.full } end
+  table.sort(list, function(a, b) return a.t > b.t end)
+  for i = #list, MAX_OFFER_NPCS + 1, -1 do chardb.offers[list[i].npc] = nil; list[i] = nil end
+  emit("offers", { npcs = list })
+end
+
 -- Equipped item ids by inventory slot (1 head .. 19 tabard); empty slots are left out.
 local function collectEquip()
   if not GetInventoryItemID then return nil, "no inventory API" end
@@ -602,7 +667,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if db.combatlog == nil then db.combatlog = true end
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT",
-      "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT" }) do
+      "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
@@ -643,6 +709,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
   elseif event == "BOSS_KILL" then
     emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
+  elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
+    pcall(recordOffers, event)
   elseif event == "PLAYER_LOGOUT" then
     -- nothing extra: db.last already holds the newest record of each kind
   else

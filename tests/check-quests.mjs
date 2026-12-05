@@ -78,3 +78,24 @@ const j = questChain(jdb, snapshot, null, {quest: '99670'}, 1796450005, 'aaaa111
 assert.deepEqual(j.steps.map(s => [s.quest, s.state]), [[96931, 'available'], [99670, 'locked']])
 assert.match(j.steps[1].note, /手动/)
 console.log('prerequisite fix ok')
+
+// Learning from NPC dialogs: a giver that listed its quests without this one marks it not_offered;
+// a giver that offered it overrides missing data.
+const odb = {source: 't', quests: {
+  10: {n: 'Shown Missing', l: 59, rl: 54, s: {npc: [700]}},
+  11: {n: 'Locked In Data', l: 59, rl: 54, p1: [99], s: {npc: [701]}},
+  99: {n: 'Unknown Pre', l: 59, rl: 54},
+  12: {n: 'Old Look', l: 60, rl: 54, s: {npc: [702]}}},
+  npcs: {700: {n: 'Giver', zn: '给任务的人'}}, objects: {}, items: {}}
+const ochar = {id: 'aaaa1111-h', job: 'HUNTER', race: 'NightElf', faction: 'Alliance', level: 59, questieCompleted: []}
+const olive = {characters: {'aaaa1111-h': {sections: {offers: {eventTime: 1796450000, data: {npcs: [
+  {npc: 700, t: 1796450000, lvl: 59, q: [5], full: true},
+  {npc: 701, t: 1796450000, lvl: 59, q: [11], full: false},
+  {npc: 702, t: 1796440000, lvl: 58, q: [], full: true}]}}}}}}
+const st = name => questChain(odb, {characters: [ochar]}, olive, {quest: name}, 1796450005, 'aaaa1111-h').steps.find(s => s.name === name)
+assert.equal(st('Shown Missing').state, 'not_offered')
+assert.match(st('Shown Missing').note, /给任务的人/)
+assert.equal(st('Locked In Data').state, 'available')
+assert.equal(st('Old Look').state, 'available') // looked at level 58, now 59
+assert.match(st('Old Look').note, /再去试试/)
+console.log('npc offers ok')
