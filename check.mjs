@@ -9,7 +9,7 @@ assert.equal((await call(e.READ_TOKEN,d,true)).status,401)
 assert.equal((await call(e.WRITE_TOKEN,d,true)).status,204)
 const rpc=async(method,params)=> (await (await call(e.READ_TOKEN,{id:1,method,params})).json()).result
 assert.ok((await rpc('initialize')).capabilities.tools)
-assert.equal((await rpc("tools/list")).tools.length,10)
+assert.equal((await rpc("tools/list")).tools.length,11)
 const c=d.characters[0],item=Object.keys(d.markets[c.market])[0]
 for(const name of ['summary','character','price']){
  const args={id:c.id,item}

@@ -68,6 +68,10 @@ class LiveTest(unittest.TestCase):
         pos = c['sections']['pos']['data']
         self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
         self.assertEqual(c['sections']['equip']['data']['items'], [[2, 15411], [11, 19325]])
+        rep = c['sections']['rep']['data']
+        self.assertEqual([(f['name'], f.get('group'), f['label'], f['value']) for f in rep['factions']],
+                         [('暴风城', '联盟', '尊敬', 15000), ('海加尔山', None, '友善', 4200)])
+        self.assertEqual(rep['collapsed'], ['其他'])
         offers = c['sections']['offers']['data']['npcs']
         self.assertEqual([(o['npc'], o['lvl'], o['q'], o['full']) for o in offers], [(40833, 58, [92533, 93127], True)])
 

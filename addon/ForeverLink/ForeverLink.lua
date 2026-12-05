@@ -447,6 +447,38 @@ end
 
 local ItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() end
 
+-- Reputation as the reputation panel shows it. Collapsed headers are reported, not expanded:
+-- expanding would change the player's UI state.
+local function collectRep()
+  local out, collapsed = {}, {}
+  local modern = C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex
+  local n = modern and C_Reputation.GetNumFactions() or (GetNumFactions and GetNumFactions())
+  if not n then return nil, "no reputation API" end
+  local header
+  for i = 1, n do
+    local name, standing, lo, hi, value, isHeader, isCollapsed, hasRep, id
+    if modern then
+      local f = C_Reputation.GetFactionDataByIndex(i) or {}
+      name, standing, lo, hi, value = f.name, f.reaction, f.currentReactionThreshold, f.nextReactionThreshold, f.currentStanding
+      isHeader, isCollapsed, hasRep, id = f.isHeader, f.isCollapsed, f.isHeaderWithRep, f.factionID
+    else
+      local _
+      name, _, standing, lo, hi, value, _, _, isHeader, isCollapsed, hasRep, _, _, id = GetFactionInfo(i)
+    end
+    if name then
+      if isHeader then
+        header = name
+        if isCollapsed then collapsed[#collapsed + 1] = name end
+      end
+      if not isHeader or hasRep then
+        out[#out + 1] = { id = id, name = name, group = header ~= name and header or nil, standing = standing,
+          label = standing and _G["FACTION_STANDING_LABEL" .. standing] or nil, value = value, min = lo, max = hi }
+      end
+    end
+  end
+  return { factions = out, collapsed = collapsed }
+end
+
 -- Quests an NPC actually offered when the player opened its dialog. Lets the assistant learn
 -- what quest data gets wrong (a missing prerequisite, a higher level gate). Reads only the
 -- dialog the player opened; nothing is clicked or requested.
@@ -550,7 +582,7 @@ end
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
-  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep,
 }
 
 local schedule
@@ -603,6 +635,7 @@ local events = {
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   PLAYER_EQUIPMENT_CHANGED = "equip",
+  UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
 }
 
 -- Position: checked every 10 s, written only after moving 0.8 map units or changing map,
@@ -654,7 +687,7 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "pos", "equip", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "equip", "rep", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)

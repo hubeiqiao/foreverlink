@@ -97,4 +97,13 @@ const zr = liveQuery(saved, zhLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 17
 assert.deepEqual(Object.keys(zr), ['急救'])
 assert.equal(zr['急救'].count, 0)
 console.log('saved fallback ok');
+{
+  const rl = {currentCharacter: 'r1', heartbeat: {at: 100}, characters: {r1: {sections: {rep: {eventTime: 90, source: 'general.log', data: {
+    factions: [{name: '暴风城', group: '联盟', label: '尊敬', value: 15000, min: 9000, max: 21000}, {name: '海加尔山', label: '友善', value: 4200, min: 3000, max: 9000}],
+    collapsed: ['其他']}}}, recipes: {}, events: [], errors: [], unavailable: {}}}}
+  const rr = liveQuery(null, rl, 'reputation', {faction: '海加尔'}, 100)
+  assert.deepEqual(rr.factions, [{faction: '海加尔山', standing: '友善', progress: {have: 1200, need: 6000, toNext: 4800}}])
+  assert.deepEqual(rr.collapsedGroups, ['其他'])
+  assert.equal(liveQuery(null, {characters: {r1: {sections: {}}}, currentCharacter: 'r1'}, 'reputation', {}, 100).status, 'unknown')
+}
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

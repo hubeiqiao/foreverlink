@@ -56,6 +56,16 @@ function GetSubZoneText() return "" end
 function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
 function IsInInstance() return false, "none" end
 function InCombatLockdown() return false end
+FACTION_STANDING_LABEL5 = "友善"
+FACTION_STANDING_LABEL6 = "尊敬"
+local factions = {
+  { "联盟", "", 6, 9000, 21000, 12000, false, false, true, false, false, false, false, 469 },
+  { "暴风城", "", 6, 9000, 21000, 15000, false, false, false, false, false, false, true, 72 },
+  { "海加尔山", "", 5, 3000, 9000, 4200, false, false, true, false, true, false, false, 9001 },
+  { "其他", "", 4, 0, 3000, 0, false, false, true, true, false, false, false, nil },
+}
+function GetNumFactions() return #factions end
+function GetFactionInfo(i) return unpack(factions[i]) end
 local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }

@@ -39,6 +39,9 @@ export const liveTools = [
   tool('dungeon_log', 'Dungeon and loot log',
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
+  tool('reputation', 'Reputation',
+    'Use when the player asks about reputation: standing with a faction, how far to the next level, or which factions are close. Names and standing labels are as the game client shows them.',
+    {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
@@ -220,6 +223,20 @@ function dungeonLog(live, snapshot, args, now) {
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }
 
+function reputation(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const sec = c?.sections?.rep
+  if (!sec) return {character: id, ...missing(c, 'rep', 'No reputation received yet (needs the ForeverLink version that reports reputation, then /reload).')}
+  const term = String(args.faction || '').trim().toLowerCase()
+  const factions = (sec.data.factions || []).filter(f => !term || String(f.name).toLowerCase().includes(term)).map(f => {
+    const span = f.max != null && f.min != null ? f.max - f.min : null
+    return {faction: f.name, ...(f.group ? {group: f.group} : {}), standing: f.label ?? f.standing,
+      progress: span ? {have: f.value - f.min, need: span, toNext: f.max - f.value} : null}
+  })
+  return {character: id, ...sectionMeta(sec, now), factions,
+    ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed, note: 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
+}
+
 function savedBags(snapChar, snapshot) {
   if (!snapChar?.bags) return null
   const have = {}
@@ -327,5 +344,6 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'professions') return professions(live, snapshot, args, now)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
+  if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now)
   throw Error('Invalid query')
 }
