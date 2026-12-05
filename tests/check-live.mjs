@@ -119,6 +119,15 @@ console.log('saved fallback ok');
   tn.characters.t1.sections.player = {eventTime: 90, data: {class: 'HUNTER'}}
   tn.characters.t1.sections.talents.data.groups[0].trees.forEach(t => { t.name = null })
   assert.deepEqual(liveQuery(null, tn, 'talents', {}, 100).groups[0].trees.map(t => t.tree), ['野兽控制', '射击', '生存'])
+  // Combined tree with every talent in the first bucket: names sort them back into their trees.
+  const tc = structuredClone(tn)
+  tc.characters.t1.sections.talents.data.groups[0].trees = [{name: null, points: 6, talents: [
+    {name: '狂野怒火', tier: 7, col: 9, rank: 1, max: 1}, {name: '致命攻击', tier: 1, col: 7, rank: 5, max: 5}]}, {name: null, points: 0, talents: []}, {name: null, points: 0, talents: []}]
+  const snapT = {characters: [], talentTrees: {HUNTER: [{name: '野兽控制', nameEn: 'Beast Mastery', nodes: {'狂野怒火': [7, 2, 1]}},
+    {name: '射击', nameEn: 'Marksmanship', nodes: {'致命攻击': [1, 3, 5]}}, {name: '生存', nameEn: 'Survival', nodes: {}}]}}
+  const rg = liveQuery(snapT, tc, 'talents', {}, 100).groups[0]
+  assert.equal(rg.build, '1/5/0')
+  assert.deepEqual(rg.trees[1].talents.map(x => [x.talent, x.row, x.column]), [['致命攻击', 1, 3]])
   tl.characters.t1.sections.legacy = {eventTime: 95, source: 'general.log', data: {available: 8, total: 8, trees: [{name: '专业', spent: 0, nodes: [
     {name: 'A', rank: 0, max: 5, x: 2400, y: 1750, desc: '效果A'}, {name: 'B', rank: 0, max: 2, x: 3300, y: 1750, needSpent: 5}, {name: 'C', rank: 0, max: 5, x: 3300, y: 850}]}]}}
   const lg = liveQuery(null, tl, 'talents', {}, 100).legacy

@@ -165,10 +165,25 @@ function priceBook(c, snapshot, snapChar, now) {
   return book
 }
 
+// Merchant discount from the legacy tree (以物易物 / Barter), read from its effect text.
+function vendorDiscount(c) {
+  for (const t of c?.sections?.legacy?.data?.trees || []) for (const n of t.nodes || []) {
+    const m = n.rank > 0 && String(n.desc || '').match(/商人出售物品的金币价格降低(\d+)%|vendor prices? (?:are )?reduced by (\d+)%/i)
+    if (m) {
+      const pct = Number(m[1] || m[2])
+      // The text may describe the full node; scale down when not every rank is bought.
+      const share = n.max > 0 ? Math.min(1, n.rank / n.max) : 1
+      return {fraction: pct * share / 100, from: n.name, rank: n.rank, maxRank: n.max}
+    }
+  }
+  return null
+}
+
 // Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
 function vendorFacts(c, snapChar) {
   const facts = {}
-  for (const [k, [sell, buy, bind]] of Object.entries(snapChar?.savedRecipes?.vendor || {})) facts[k] = {sell, buy: buy ?? null, bop: bind === 1}
+  const off = vendorDiscount(c)?.fraction || 0
+  for (const [k, [sell, buy, bind]] of Object.entries(snapChar?.savedRecipes?.vendor || {})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}
   for (const p of c?.sections?.prices?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
   return facts
 }
@@ -272,7 +287,26 @@ function talents(live, snapshot, args, now) {
   if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy}
   const d = sec.data
   const job = c?.sections?.player?.data?.class ?? snapshot?.characters?.find(x => x.id === id)?.job
-  const groups = (d.groups || []).map(g => ({group: g.group, active: g.group === d.active,
+  // Combined trait trees have no tree boundaries we can trust: sort talents into their class tree by name
+  // (DungeonsForeverClass data, uploaded with the snapshot).
+  const known = snapshot?.talentTrees?.[job]
+  const regroup = g => {
+    if (!known) return g
+    const all = g.trees.flatMap(t => t.talents)
+    const trees = known.map(k => ({name: zh(args) ? k.name : k.nameEn, points: 0, talents: []}))
+    const unmatched = []
+    for (const x of all) {
+      const i = known.findIndex(k => k.nodes[x.name])
+      if (i < 0) { unmatched.push(x); continue }
+      const [row, col] = known[i].nodes[x.name]
+      trees[i].points += x.rank
+      trees[i].talents.push({...x, tier: row, col})
+    }
+    if (unmatched.length > all.length / 2) return g
+    for (const t of trees) t.talents.sort((a, b) => a.tier - b.tier || a.col - b.col)
+    return {...g, trees, ...(unmatched.length ? {unmatched: unmatched.map(x => ({talent: x.name, rank: x.rank}))} : {})}
+  }
+  const groups = (d.groups || []).map(regroup).map(g => ({group: g.group, active: g.group === d.active, ...(g.unmatched ? {unmatched: g.unmatched} : {}),
     build: g.trees.map(t => t.points).join('/'),
     trees: g.trees.map((t, i) => ({tree: t.name ?? CLASS_TREES[job]?.[i]?.[zh(args) ? 0 : 1] ?? null, points: t.points,
       talents: t.talents.map(x => ({talent: x.name, rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
@@ -432,6 +466,7 @@ function craftPlan(live, snapshot, args, now) {
       vendorFlips: priced.filter(p => p.copper.vendorProfitBuyingAll > 0).length},
     bags: bagSec ? sectionMeta(bagSec, now) : saved ? saved.meta : missing(c, 'bags', 'No bag contents received yet.'),
     assumptions: {
+      merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
       deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
       prices: 'Auction prices are the lowest listing last seen (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',

@@ -36,4 +36,14 @@ assert.equal(nb.reagents[1].unitCost.source, 'auction')
 assert.ok(!liveQuery({characters: []}, live, 'craft_plan', {lang: 'en'}, now).plans.some(p => p.recipe === 'Smelt Dark Iron'))
 const wb = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Smelt', includeLocationBound: true, lang: 'en'}, now).plans[0]
 assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
+// Legacy merchant discount lowers vendor-bought reagent costs.
+{
+  const v = structuredClone(live)
+  v.characters.c1.recipes = {Engineering: {eventTime: now, source: 'general.log', data: {recipes: [recipe(20, 'Bolt', 4, [[6, 1]])]}}}
+  v.characters.c1.sections.legacy = {eventTime: now, data: {trees: [{name: '专业', nodes: [{name: '以物易物', rank: 2, max: 2, desc: '使所有商人出售物品的金币价格降低10%。'}]}]}}
+  const snap = {characters: [{id: 'c1', market: null, savedRecipes: {vendor: {6: [10, 1000, 0]}, professions: {}}}]}
+  const bolt = liveQuery(snap, v, 'craft_plan', {id: 'c1', recipe: 'Bolt', lang: 'en'}, now)
+  assert.deepEqual(bolt.plans[0].reagents[0].unitCost, {copper: 900, source: 'vendor'})
+  assert.match(bolt.assumptions.merchantDiscount, /^10% off/)
+}
 console.log('craft chain ok: gadget costs', g.copper.allReagentsCost)

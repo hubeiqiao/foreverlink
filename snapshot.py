@@ -69,6 +69,19 @@ def ah_scan(db,faction):
   for i,r in src.items():
    if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
  return dict(at=best.get('completedAt'),prices=prices)
+def talent_trees(path=None):
+ # Class talent trees from DungeonsForeverClass: which tree each talent name belongs to, with row and column.
+ path=path or addons/'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua'
+ out={};cls=None
+ if not path.exists():return out
+ for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
+  m=re.match(r'^    ([A-Z]+) = \{',line)
+  if m:cls=out.setdefault(m[1],[]);continue
+  m=re.match(r'^        \{ name = "([^"]+)", nameEn = "([^"]+)"',line)
+  if m and cls is not None:cls.append(dict(name=m[1],nameEn=m[2],nodes={}));continue
+  m=re.match(r'^\s+\{ n = "([^"]+)", max = (\d+), row = (\d+), col = (\d+)',line)
+  if m and cls:cls[-1]['nodes'][m[1]]=[int(m[3]),int(m[4]),int(m[2])]
+ return out
 def vendor_flips(scan,prices,facts,zh=None,en=None,limit=60):
  # Items whose lowest auction listing is below what a vendor pays: the freshest of the DungeonsForeverProf
  # full scan and Auctionator's last-seen minimum per item. Only the lowest listing is known.
@@ -145,5 +158,6 @@ def snapshot():
  for c in chars:
   if c['market'] and c['market'] not in flips and facts:
    flips[c['market']]=vendor_flips(scans.get(c['faction']),markets[c['market']],facts,(zh or {}).get('item'),(names or {}).get('item'))
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips)
+ jobs={c['job'] for c in chars};tt=talent_trees()
+ return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips,talentTrees={j:tt[j] for j in jobs if j in tt})
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))
