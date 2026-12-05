@@ -1,0 +1,362 @@
+"""Follow the WoW Forever log files while the game runs and publish live state.
+
+Sources, all written by the game client itself:
+  Logs/General.log      ForeverLink records (C_Log.LogMessage) and native skill-up lines
+  Logs/WoWCombatLog*.txt ENCOUNTER_START / ENCOUNTER_END (only when combat logging is on)
+  Logs/WoWChatLog.txt   probe markers only (chat logging is buffered by the client)
+  SavedVariables/ForeverLink.lua  last record of each kind, written at /reload or logout
+
+Nothing here reads process memory or sends input to the game.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+GAME = Path('/Applications/World of Warcraft/_forever_')
+RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
+PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
+SKILL = re.compile(r'\[Console\] Skill (\d+) increased from (\d+) to (\d+)')
+STAMP = re.compile(r'^(\d{1,2})/(\d{1,2})(?:/(\d{4}))? (\d{2}):(\d{2}):(\d{2})\.(\d+)')
+EVENT_KINDS = {'loot', 'encounter', 'bosskill'}
+MAX_EVENTS = 300
+MAX_LINE = 1 << 20
+
+
+def line_time(line, now):
+    """Epoch seconds of a log line's local timestamp, or None. The year is assumed current."""
+    m = STAMP.match(line)
+    if not m:
+        return None
+    mon, day, year, hh, mm, ss, frac = m.groups()
+    year = int(year) if year else time.localtime(now).tm_year
+    try:
+        t = time.mktime((year, int(mon), int(day), int(hh), int(mm), int(ss), 0, 0, -1))
+    except (OverflowError, ValueError):
+        return None
+    if t > now + 86400:  # a December line read in January
+        t = time.mktime((year - 1, int(mon), int(day), int(hh), int(mm), int(ss), 0, 0, -1))
+    return round(t + int(frac) / 10 ** len(frac), 3)
+
+
+class Tail:
+    """Reads complete new lines from a file that may be truncated, replaced or hold NUL holes.
+
+    Follows the pattern of Warcraft Recorder's CombatLogWatcher and Witchcraft's log carrier:
+    poll the size, parse only up to the last newline, restart when the file shrinks or is
+    replaced, and stop at a NUL byte (a region the client has not written yet).
+    """
+
+    def __init__(self, path, from_end=False):
+        self.path = Path(path)
+        self.offset = None
+        self.ident = None
+        self.from_end = from_end
+        self.carry = b''
+
+    def read(self):
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            self.offset, self.ident, self.carry = None, None, b''
+            return []
+        ident = (st.st_ino, st.st_dev)
+        if self.offset is None or ident != self.ident or st.st_size < self.offset:
+            self.offset = st.st_size if (self.from_end and self.offset is None and self.ident is None) else 0
+            self.ident, self.carry = ident, b''
+        if st.st_size <= self.offset:
+            return []
+        with open(self.path, 'rb') as f:
+            f.seek(self.offset)
+            data = f.read(min(st.st_size - self.offset, 8 << 20))
+        nul = data.find(b'\0')
+        if nul >= 0:
+            data = data[:nul]
+        cut = data.rfind(b'\n')
+        if cut < 0:
+            if len(self.carry) + len(data) > MAX_LINE:
+                self.offset += len(data)
+                self.carry = b''
+            return []
+        chunk = self.carry + data[:cut]
+        self.offset += cut + 1
+        self.carry = b''
+        return [x.decode('utf-8', 'replace').rstrip('\r') for x in chunk.split(b'\n')]
+
+
+class State:
+    def __init__(self, alias_fn, now=time.time):
+        self.now = now
+        self.alias_fn = alias_fn          # (name, realm) -> character id
+        self.data = {'version': 1, 'region': 'US', 'characters': {}, 'probe': {}, 'sources': {}}
+        self.parts = {}                   # (session, seq) -> {part: text}
+        self.session_char = {}            # session -> character id
+        self.pending = {}                 # session -> [record] waiting for a player record
+        self.seen = set()                 # (session, seq) already applied
+        self.current = None               # character id of the newest session
+        self.changed = False
+
+    def char(self, cid):
+        return self.data['characters'].setdefault(cid, {'sections': {}, 'recipes': {}, 'events': [], 'errors': [], 'unavailable': {}})
+
+    def touch_source(self, name, when):
+        self.data['sources'][name] = {'lastLineAt': when}
+
+    def feed_general(self, line):
+        now = self.now()
+        lt = line_time(line, now)
+        if 'FLKP' in line:
+            return
+        m = PROBE.search(line)
+        if m:
+            self.probe_seen('general.log', m, lt, now)
+            return
+        m = RECORD.search(line)
+        if m:
+            self.touch_source('general.log', lt or now)
+            self.record_part(m, 'general.log', lt, now)
+            return
+        m = SKILL.search(line)
+        if m and self.current:
+            skill, before, after = map(int, m.groups())
+            self.add_event(self.current, {'kind': 'skillup', 'data': {'skillId': skill, 'from': before, 'to': after},
+                                          'eventTime': lt, 'observedAt': now, 'source': 'general.log:console',
+                                          'key': f'skill:{skill}:{after}'})
+
+    def feed_chat(self, line):
+        now = self.now()
+        m = PROBE.search(line)
+        if m:
+            self.probe_seen('chatlog', m, line_time(line, now), now)
+
+    def feed_combat(self, line):
+        now = self.now()
+        parts = line.split('  ', 1)
+        if len(parts) != 2 or not parts[1].startswith(('ENCOUNTER_START,', 'ENCOUNTER_END,')):
+            return
+        f = next(csv_reader(parts[1]))
+        lt = line_time(line, now)
+        self.touch_source('combatlog', lt or now)
+        if not self.current or len(f) < 5:
+            return
+        phase = 'start' if f[0] == 'ENCOUNTER_START' else 'end'
+        data = {'phase': phase, 'id': int(f[1]), 'name': f[2], 'difficulty': int(f[3]), 'size': int(f[4])}
+        if phase == 'end' and len(f) > 5:
+            data['success'] = f[5] == '1'
+        self.add_event(self.current, {'kind': 'encounter', 'data': data, 'eventTime': lt, 'observedAt': now,
+                                      'source': 'combatlog', 'key': f'enc:{phase}:{data["id"]}:{int(lt or now) // 30}'})
+
+    def probe_seen(self, source, m, lt, now):
+        token, sink, sent = m.group(1), m.group(2), int(m.group(3))
+        p = self.data['probe']
+        if p.get('token') != token:
+            p.clear()
+            p.update({'token': token, 'sentAt': sent, 'seen': {}})
+        p['seen'][f'{sink}@{source}'] = {'lineTime': lt, 'observedAt': round(now, 3),
+                                          'secondsToDisk': round(now - sent, 1)}
+        self.changed = True
+
+    def record_part(self, m, source, lt, now):
+        session, seq, kind, part, total, t, chunk = m.groups()
+        key = (session, int(seq))
+        if key in self.seen:
+            return
+        parts = self.parts.setdefault(key, {})
+        parts[int(part)] = chunk
+        if len(parts) < int(total):
+            return
+        del self.parts[key]
+        self.seen.add(key)
+        try:
+            body = json.loads(''.join(parts[i] for i in range(1, int(total) + 1)))
+        except (ValueError, KeyError):
+            return
+        rec = {'session': session, 'seq': int(seq), 'kind': kind, 'eventTime': int(t), 'lineTime': lt,
+               'observedAt': round(now, 3), 'source': source, 'data': body}
+        self.apply(rec)
+
+    def apply(self, rec):
+        session, kind, body = rec['session'], rec['kind'], rec['data']
+        if kind == 'player' and body.get('name'):
+            cid = self.alias_fn(body['name'], body.get('realm') or '')
+            self.session_char[session] = cid
+            self.current = cid
+            for queued in self.pending.pop(session, []):
+                self.apply(queued)
+        cid = self.session_char.get(session)
+        if cid is None:
+            self.pending.setdefault(session, []).append(rec)
+            return
+        c = self.char(cid)
+        meta = {k: rec[k] for k in ('eventTime', 'lineTime', 'observedAt', 'source')}
+        if kind in EVENT_KINDS:
+            self.add_event(cid, {'kind': kind, 'data': body, **meta, 'key': f'{session}:{rec["seq"]}'})
+        elif kind == 'error':
+            c['errors'] = (c['errors'] + [{'data': body, **meta}])[-20:]
+        elif kind.endswith('.unavailable'):
+            c['unavailable'][kind[:-12]] = {'reason': body.get('reason'), **meta}
+        elif kind.startswith('recipes.'):
+            c['recipes'][kind[8:]] = {'data': body, **meta}
+        elif kind == 'hello':
+            c['client'] = {'data': body, **meta}
+        else:
+            prev = c['sections'].get(kind)
+            if prev and prev.get('eventTime', 0) > rec['eventTime']:
+                return
+            c['sections'][kind] = {'data': body, **meta}
+            c['unavailable'].pop(kind, None)
+        self.changed = True
+
+    def add_event(self, cid, ev):
+        events = self.char(cid)['events']
+        if any(e.get('key') == ev['key'] for e in events[-50:]):
+            return
+        # The combat log and the addon can both report one encounter: keep the first.
+        if ev['kind'] == 'encounter':
+            for e in events[-20:]:
+                if (e['kind'] == 'encounter' and e['data'].get('id') == ev['data'].get('id')
+                        and e['data'].get('phase') == ev['data'].get('phase')
+                        and abs((e.get('eventTime') or 0) - (ev.get('eventTime') or 0)) < 30):
+                    e.setdefault('alsoSeenIn', []).append(ev['source'])
+                    self.changed = True
+                    return
+        events.append(ev)
+        del events[:-MAX_EVENTS]
+        self.changed = True
+
+    def snapshot(self):
+        self.data['updatedAt'] = round(self.now(), 3)
+        self.data['currentCharacter'] = self.current
+        return self.data
+
+
+def csv_reader(text):
+    import csv
+    return csv.reader([text])
+
+
+def make_alias(game):
+    """Character ids compatible with snapshot.py: path alias + hash of name and BagBrother realm key."""
+    saved = next((game / 'WTF' / 'Account').glob('*/SavedVariables'), None)
+    if saved is None:
+        raise ValueError('No SavedVariables folder')
+    prefix = hashlib.sha256(str(saved).encode()).hexdigest()[:8] + '-'
+    realms = {}
+    try:
+        from snapshot import read  # same Lua parser the snapshot uses
+        for realm, chars in read(saved / 'BagBrother.lua').get('BrotherBags', {}).items():
+            if isinstance(chars, dict):
+                for name, c in chars.items():
+                    if isinstance(c, dict) and 'level' in c:
+                        realms[name] = realm
+    except (OSError, ValueError, ImportError):
+        pass
+
+    def alias(name, realm):
+        key = realms.get(name, realm)
+        return prefix + hashlib.sha256(f'{name} {key}'.encode()).hexdigest()[:8]
+    return alias, saved
+
+
+class Uploader:
+    def __init__(self, origin, get_token, min_interval=2.0):
+        if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
+            raise ValueError('Use the canonical HTTPS origin without a trailing slash')
+        self.origin, self.get_token, self.min_interval = origin, get_token, min_interval
+        self.last_sent, self.last_body, self.token = 0.0, None, None
+
+    def send(self, state):
+        body = json.dumps(state, sort_keys=True, separators=(',', ':')).encode()
+        if body == self.last_body:
+            return True
+        if time.time() - self.last_sent < self.min_interval:
+            return False
+        self.token = self.token or self.get_token()
+        req = urllib.request.Request(self.origin + '/live', body, {
+            'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
+            'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status != 204:
+                raise ValueError('Unexpected upload status')
+        self.last_sent, self.last_body = time.time(), body
+        return True
+
+
+def keychain_token(origin):
+    import subprocess
+    return subprocess.check_output(['/usr/bin/security', 'find-generic-password', '-s', 'Forever MCP snapshot upload',
+                                    '-a', origin, '-w'], stderr=subprocess.DEVNULL, text=True).rstrip('\n')
+
+
+def game_running(game):
+    import subprocess
+    exe = str(game / 'World of Warcraft.app/Contents/MacOS/World of Warcraft')
+    return subprocess.run(['/usr/bin/pgrep', '-f', exe], capture_output=True).returncode == 0
+
+
+def run(game, origin, state_file, interval=0.5, once=False):
+    alias, saved = make_alias(game)
+    state = State(alias)
+    logs = game / 'Logs'
+    general = Tail(logs / 'General.log')                # emptied at every client start: read it all
+    chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
+    combat = {}
+    uploader = Uploader(origin, lambda: keychain_token(origin)) if origin else None
+    backoff = 0.0
+    next_beat = 0.0
+    while True:
+        if time.time() >= next_beat:
+            # Heartbeat: lets the server tell "game closed" from "companion offline".
+            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game)}
+            state.changed = True
+            next_beat = time.time() + 60
+        for line in general.read():
+            state.feed_general(line)
+        for line in chat.read():
+            state.feed_chat(line)
+        for p in logs.glob('WoWCombatLog*.txt'):
+            if p not in combat:
+                combat[p] = Tail(p, from_end=bool(combat) or time.time() - p.stat().st_mtime > 3600)
+        for p, tail in list(combat.items()):
+            for line in tail.read():
+                state.feed_combat(line)
+        if state.changed:
+            snap = state.snapshot()
+            tmp = state_file.with_suffix('.tmp')
+            tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=1))
+            tmp.replace(state_file)
+            if uploader and time.time() >= backoff:
+                try:
+                    if uploader.send(snap):
+                        state.changed = False
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    code = getattr(e, 'code', None)
+                    print(f'live upload failed ({code or type(e).__name__}); retrying', file=sys.stderr, flush=True)
+                    backoff = time.time() + 15
+            elif not uploader:
+                state.changed = False
+        if once:
+            return state
+        time.sleep(interval)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('origin', nargs='?', help='Worker origin; omit to only write the local state file')
+    ap.add_argument('--game', type=Path, default=GAME)
+    ap.add_argument('--state', type=Path, default=Path.home() / 'Library/Application Support/ForeverMCP/live-state.json')
+    ap.add_argument('--once', action='store_true')
+    a = ap.parse_args()
+    os.umask(0o077)
+    a.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run(a.game, a.origin, a.state, once=a.once)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

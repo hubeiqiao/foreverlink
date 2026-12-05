@@ -1,0 +1,120 @@
+-- Runs ForeverLink.lua against stubbed WoW APIs and prints every line the
+-- sinks would write, so tests/test_pipeline.py can feed them to the parser.
+-- Usage: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua [scenario]
+local path, scenario = arg[1], arg[2] or "basic"
+local lines = {}
+local handlers, timers = {}, {}
+local now = 1796400000
+
+local function chatFrame(name, shown)
+  return {
+    name = name,
+    IsShown = function() return shown end,
+    AddMessage = function(self, text) lines[#lines + 1] = text end,
+    RemoveMessagesByPredicate = function() end,
+  }
+end
+DEFAULT_CHAT_FRAME = chatFrame("ChatFrame1", true)
+ChatFrame1 = DEFAULT_CHAT_FRAME
+ChatFrame10 = chatFrame("ChatFrame10", false)
+NUM_CHAT_WINDOWS = 10
+UIParent = {}
+SlashCmdList = {}
+LOOT_ITEM_SELF = "You receive loot: %s."
+LOOT_ITEM_PUSHED_SELF = "You receive item: %s."
+LOOT_ITEM_CREATED_SELF = "You create: %s."
+ChatFontNormal = {}
+function CreateFrame(kind)
+  local f = { events = {} }
+  function f:RegisterEvent(e) self.events[e] = true end
+  function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
+  function f:SetSize() end
+  function f:SetMaxLines() end
+  function f:SetFontObject() end
+  function f:Hide() end
+  function f:AddMessage(text) lines[#lines + 1] = text end
+  return f
+end
+function time() return now end
+function print(...) end
+function ConsoleEcho(text) lines[#lines + 1] = text end
+C_Log = { LogMessage = function(text) if text:sub(1,4) ~= "FLKP" then lines[#lines + 1] = text end end }
+local chatLogging = false
+function LoggingChat(v) if v ~= nil then chatLogging = v end return chatLogging end
+function LoggingCombat() return false end
+function GetBuildInfo() return "1.6.0", "99999", "Nov 25 2026", 16001 end
+function UnitFullName() return "Hunterx", "Dawnbringer" end
+function GetRealmName() return "Dawnbringer" end
+function UnitClass() return "Hunter", "HUNTER" end
+function UnitLevel() return 58 end
+function UnitXP() return 100 end
+function UnitXPMax() return 1000 end
+function UnitName() return "Hunterx" end
+function GetMoney() return 123456 end
+function GetRealZoneText() return "Stranglethorn Vale" end
+function GetSubZoneText() return "" end
+function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
+function IsInInstance() return false, "none" end
+function InCombatLockdown() return false end
+function GetItemInfo(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end
+C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end, NewTicker = function() end }
+
+local questScenario = {
+  basic = {
+    { title = "Stranglethorn Vale", isHeader = true },
+    { title = "Raptor Mastery | test", questID = 194, level = 40,
+      objectives = { { text = "Stranglethorn Raptor slain: 3/10", type = "monster", finished = false, numFulfilled = 3, numRequired = 10 } } },
+    { title = "Bloodscalp Insight", questID = 584, level = 41, complete = true,
+      objectives = { { text = "Shrunken Head: 1/1", type = "item", finished = true, numFulfilled = 1, numRequired = 1 } } },
+  },
+  empty = {},
+}
+local entries = questScenario[scenario] or questScenario.basic
+C_QuestLog = {
+  GetNumQuestLogEntries = function() return #entries end,
+  GetInfo = function(i) return entries[i] end,
+  IsComplete = function(id) for _, e in ipairs(entries) do if e.questID == id then return e.complete or false end end end,
+  IsFailed = function() return false end,
+  GetQuestObjectives = function(id) for _, e in ipairs(entries) do if e.questID == id then return e.objectives end end end,
+}
+function GetProfessions() return 1, nil, nil, 2, 3 end
+local profs = { { "Alchemy", 150, 225, 171 }, [2] = { "Fishing", 75, 150, 356 }, [3] = { "Cooking", 120, 150, 185 } }
+function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
+C_Container = {
+  GetContainerNumSlots = function(bag) return bag == 0 and 3 or 0 end,
+  GetContainerItemInfo = function(bag, slot)
+    local items = { { itemID = 2453, stackCount = 7 }, { itemID = 2452, stackCount = 4 }, { itemID = 2453, stackCount = 3 } }
+    return items[slot]
+  end,
+}
+function GetNumSavedInstances() return 0 end
+Auctionator = { API = { v1 = {
+  GetAuctionPriceByItemID = function(_, id) return ({ [2453] = 120, [2452] = 85, [3827] = 900 })[id] end,
+  GetAuctionAgeByItemID = function(_, id) return 0 end,
+} } }
+C_TradeSkillUI = {
+  GetAllRecipeIDs = function() return { 3171, 9999 } end,
+  GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
+  GetBaseProfessionInfo = function() return { professionName = "Alchemy", skillLevel = 150, maxSkillLevel = 225 } end,
+  GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
+    reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
+}
+
+local chunk = assert(loadfile(path))
+chunk("ForeverLink")
+local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
+local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
+fire("ADDON_LOADED", "ForeverLink")
+fire("PLAYER_ENTERING_WORLD")
+drain()
+fire("TRADE_SKILL_SHOW")
+drain()
+-- A duplicate update must not produce a second quests record.
+fire("QUEST_LOG_UPDATE")
+drain()
+now = now + 5
+fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|rx2.")
+fire("CHAT_MSG_LOOT", "Otherguy receives loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|r.")
+fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1)
+drain()
+for _, l in ipairs(lines) do io.write(l, "\n") end

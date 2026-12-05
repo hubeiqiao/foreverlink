@@ -11,7 +11,8 @@ const owner = 'a'.repeat(40)
 const write = 'b'.repeat(40)
 const fixture = { savedUTC: {}, characters: [{ id: 'test', job: 'HUNTER' }], markets: {} }
 const mf = new Miniflare({
-  modules: true, modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), kvNamespaces: ['DATA', 'OAUTH_KV'],
+  modules: true, compatibilityDate: '2025-06-01', modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), kvNamespaces: ['DATA', 'OAUTH_KV'],
+  durableObjects: { LIVE: { className: 'LiveState', useSQLite: true } },
   bindings: { OAUTH_ORIGIN: site, OWNER_TOKEN: owner, WRITE_TOKEN: write },
 })
 const get = (path, options) => mf.dispatchFetch(site + path, { redirect: 'manual', ...options })
@@ -63,6 +64,18 @@ try {
   const response = await post('/mcp', {jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'summary'}}, authHeaders)
   assert.equal(response.status, 200)
   assert.equal(JSON.parse((await response.json()).result.content[0].text).characters[0].job, 'HUNTER')
+  const liveState = { version: 1, region: 'US', currentCharacter: 'test', heartbeat: { at: Date.now() / 1000, gameRunning: true },
+    characters: { test: { sections: { quests: { data: { count: 0, quests: [] }, eventTime: Date.now() / 1000, observedAt: Date.now() / 1000, source: 'general.log' } },
+      recipes: {}, events: [], errors: [], unavailable: {} } } }
+  assert.equal((await post('/live', liveState, authHeaders, 'PUT')).status, 401)
+  assert.equal((await post('/live', { version: 2 }, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
+  assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+  const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'craft_plan'])
+  const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
+  assert.equal(quests.result.structuredContent.count, 0)
+  assert.equal(quests.result.structuredContent.status, 'known')
+  console.log('Live state: Durable Object write/read, write-only credential, and quests tool passed.')
   console.log('OAuth discovery, registration, owner consent, PKCE, KV read, and write credential separation passed.')
 } finally {
   await mf.dispose()

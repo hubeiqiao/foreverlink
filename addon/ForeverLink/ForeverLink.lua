@@ -1,0 +1,602 @@
+-- ForeverLink: publishes the player's own state as compact records that the
+-- client writes to its log files, so a local companion can read them live.
+-- Read-only: it never acts on the character, the auction house or other players.
+
+local ADDON_NAME = ...
+local VERSION = "0.1.0"
+local PREFIX = "FLK1"
+local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
+local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
+local seq = 0
+local lastHash = {}
+local pending = {}
+local frame = CreateFrame("Frame")
+local db, chardb
+local beating = false
+
+---------------------------------------------------------------------------
+-- JSON encoding (no "|" ever reaches the chat frame: it starts escape codes)
+---------------------------------------------------------------------------
+local function esc(s)
+  return (s:gsub('[%c"\\|]', function(c)
+    if c == '"' then return '\\"' end
+    if c == "\\" then return "\\\\" end
+    return string.format("\\u%04x", c:byte())
+  end))
+end
+
+local encode
+local function isArray(t)
+  local n = 0
+  for k in pairs(t) do
+    if type(k) ~= "number" or k < 1 or k % 1 ~= 0 then return false end
+    n = n + 1
+  end
+  return n == #t
+end
+
+encode = function(v, out)
+  local t = type(v)
+  if t == "nil" then out[#out + 1] = "null"
+  elseif t == "boolean" then out[#out + 1] = v and "true" or "false"
+  elseif t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then out[#out + 1] = "null"
+    elseif v % 1 == 0 and math.abs(v) < 2^53 then out[#out + 1] = string.format("%d", v)
+    else out[#out + 1] = string.format("%.4f", v) end
+  elseif t == "string" then out[#out + 1] = '"' .. esc(v) .. '"'
+  elseif t == "table" then
+    if isArray(v) then
+      out[#out + 1] = "["
+      for i = 1, #v do
+        if i > 1 then out[#out + 1] = "," end
+        encode(v[i], out)
+      end
+      out[#out + 1] = "]"
+    else
+      local keys = {}
+      for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+      table.sort(keys)
+      out[#out + 1] = "{"
+      for i, k in ipairs(keys) do
+        if i > 1 then out[#out + 1] = "," end
+        out[#out + 1] = '"' .. esc(k) .. '":'
+        local val = v[k]
+        if val == nil then val = v[tonumber(k)] end
+        encode(val, out)
+      end
+      out[#out + 1] = "}"
+    end
+  else out[#out + 1] = "null" end
+end
+
+local function json(v)
+  local out = {}
+  encode(v, out)
+  return table.concat(out)
+end
+
+---------------------------------------------------------------------------
+-- Sinks: each writes one text line somewhere the client may log.
+-- The probe decides which ones actually reach a log file on this client.
+---------------------------------------------------------------------------
+local ownFrame
+local sinks = {}
+
+-- Main channel. C_Log.LogMessage lines land in Logs/General.log as "[N][Lua] <text>".
+-- The client buffers about 96 KiB before writing, so after a batch we log padding that
+-- pushes the buffer to disk at once (technique from Witchcraft's LogCarrier, MIT,
+-- github.com/Geraldlol/witchcraft). /flk pad 0 turns the padding off for measurement.
+local PAD = "FLKP" .. string.rep("0", 3996)
+local padQueued = false
+local function flushPad()
+  padQueued = false
+  local n = db and db.padLines or 25
+  if n <= 0 or not (C_Log and C_Log.LogMessage) then return end
+  for _ = 1, n do C_Log.LogMessage(PAD) end
+end
+sinks.clog = function(line)
+  if not (C_Log and C_Log.LogMessage) then return false end
+  C_Log.LogMessage(line)
+  if not padQueued then
+    padQueued = true
+    C_Timer.After(0, flushPad)
+  end
+  return true
+end
+
+sinks.chat = function(line)
+  local cf = DEFAULT_CHAT_FRAME
+  if not cf then return false end
+  cf:AddMessage(line, 0.5, 0.5, 0.5)
+  -- Keep the visible chat clean when the client supports removal.
+  if cf.RemoveMessagesByPredicate then
+    cf:RemoveMessagesByPredicate(function(text) return type(text) == "string" and text:sub(1, #PREFIX) == PREFIX end)
+  end
+  return true
+end
+
+sinks.hiddenchat = function(line)
+  for i = (NUM_CHAT_WINDOWS or 10), 1, -1 do
+    local cf = _G["ChatFrame" .. i]
+    if cf and not cf:IsShown() and cf ~= DEFAULT_CHAT_FRAME then
+      cf:AddMessage(line)
+      return true
+    end
+  end
+  return false
+end
+
+sinks.frame = function(line)
+  if not ownFrame then
+    ownFrame = CreateFrame("ScrollingMessageFrame", nil, UIParent)
+    ownFrame:SetSize(1, 1)
+    ownFrame:SetMaxLines(50)
+    ownFrame:SetFontObject(ChatFontNormal or GameFontNormal)
+    ownFrame:Hide()
+  end
+  ownFrame:AddMessage(line)
+  return true
+end
+
+sinks.console = function(line)
+  if type(ConsoleEcho) ~= "function" then return false end
+  ConsoleEcho(line, false, "")
+  return true
+end
+
+-- Sends a whisper to your own character. Server traffic, so it is never on
+-- unless you enable it with /flk sink whisper.
+sinks.whisper = function(line)
+  if type(SendChatMessage) ~= "function" then return false end
+  local me = UnitName("player")
+  if not me then return false end
+  SendChatMessage(line, "WHISPER", nil, me)
+  return true
+end
+
+local function activeSinks()
+  local list = {}
+  for name in pairs(db.sinks) do
+    if db.sinks[name] and sinks[name] then list[#list + 1] = name end
+  end
+  table.sort(list)
+  return list
+end
+
+local function writeLine(sinkName, line)
+  local ok, res = pcall(sinks[sinkName], line)
+  return ok and res
+end
+
+-- Record line: FLK1 <session> <seq> <type> <part>/<total> <epoch> <payload chunk>
+local function emit(kind, payload, force)
+  local body = json(payload)
+  if not force and lastHash[kind] == body then return end
+  lastHash[kind] = body
+  seq = seq + 1
+  db.last = db.last or {}
+  db.last[kind] = { t = time(), body = body } -- SavedVariables fallback
+  local now = time()
+  for _, sinkName in ipairs(activeSinks()) do
+    local size = sinkName == "whisper" and 200 or CHUNK
+    local total = math.max(1, math.ceil(#body / size))
+    for part = 1, total do
+      local chunk = body:sub((part - 1) * size + 1, part * size)
+      writeLine(sinkName, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, seq, kind, part, total, now, chunk))
+    end
+  end
+end
+
+---------------------------------------------------------------------------
+-- Collectors. Each returns a table, or nil plus a reason when unavailable.
+---------------------------------------------------------------------------
+local function has(path)
+  local cur = _G
+  for part in path:gmatch("[^.]+") do
+    if type(cur) ~= "table" then return false end
+    cur = cur[part]
+  end
+  return cur ~= nil
+end
+
+local function itemIDFromLink(link)
+  return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+
+local function collectPlayer()
+  local name, realm = UnitFullName("player")
+  local inst = { GetInstanceInfo() }
+  local _, classFile = UnitClass("player")
+  return {
+    name = name, realm = realm or GetRealmName(), class = classFile,
+    level = UnitLevel("player"), money = GetMoney(),
+    zone = GetRealZoneText and GetRealZoneText() or nil,
+    subzone = GetSubZoneText and GetSubZoneText() or nil,
+    instance = { name = inst[1], type = inst[2], difficultyID = inst[3], difficulty = inst[4], instanceID = inst[8] },
+    xp = UnitXP("player"), xpMax = UnitXPMax("player"),
+  }
+end
+
+local function objectivesFor(questID, logIndex)
+  local list = {}
+  if C_QuestLog and C_QuestLog.GetQuestObjectives then
+    local objs = C_QuestLog.GetQuestObjectives(questID)
+    if type(objs) == "table" then
+      for _, o in ipairs(objs) do
+        list[#list + 1] = { text = o.text, type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
+      end
+      return list
+    end
+  end
+  if GetNumQuestLeaderBoards and GetQuestLogLeaderBoard and logIndex then
+    for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
+      local text, otype, finished = GetQuestLogLeaderBoard(i, logIndex)
+      local have, need = (text or ""):match("(%d+)%s*/%s*(%d+)")
+      list[#list + 1] = { text = text, type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
+    end
+  end
+  return list
+end
+
+local function collectQuests()
+  local quests = {}
+  local header
+  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+    for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+      local info = C_QuestLog.GetInfo(i)
+      if info and info.isHeader then header = info.title
+      elseif info and info.questID and info.questID > 0 and not info.isHidden then
+        local id = info.questID
+        quests[#quests + 1] = {
+          id = id, title = info.title, level = info.level, zone = header,
+          complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false,
+          failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false,
+          readyForTurnIn = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id) or nil,
+          objectives = objectivesFor(id, i),
+        }
+      end
+    end
+  elseif GetNumQuestLogEntries and GetQuestLogTitle then
+    for i = 1, GetNumQuestLogEntries() do
+      local title, level, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
+      if isHeader then header = title
+      elseif title and id then
+        quests[#quests + 1] = { id = id, title = title, level = level, zone = header, complete = isComplete == 1, failed = isComplete == -1, objectives = objectivesFor(id, i) }
+      end
+    end
+  else
+    return nil, "no quest log API"
+  end
+  return { count = #quests, quests = quests }
+end
+
+local function collectSkills()
+  local skills = {}
+  if GetProfessions and GetProfessionInfo then
+    for _, idx in pairs({ GetProfessions() }) do
+      if idx then
+        local name, _, rank, maxRank, _, _, skillLine, modifier = GetProfessionInfo(idx)
+        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, skillLine = skillLine, bonus = modifier, kind = "profession" }
+      end
+    end
+  end
+  if #skills == 0 and GetNumSkillLines and GetSkillLineInfo then
+    local header
+    for i = 1, GetNumSkillLines() do
+      local name, isHeader, _, rank, temp, modifier, maxRank = GetSkillLineInfo(i)
+      if isHeader then header = name
+      elseif name then
+        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, bonus = (modifier or 0) + (temp or 0), kind = header }
+      end
+    end
+  end
+  if #skills == 0 then return nil, "no skill API" end
+  return { skills = skills }
+end
+
+-- Reads the currently open profession window.
+local function collectRecipes()
+  local ui = C_TradeSkillUI
+  local profession, rank, maxRank
+  local recipes = {}
+  if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
+    if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return nil, "linked" end
+    if ui.IsTradeSkillGuild and ui.IsTradeSkillGuild() then return nil, "guild" end
+    local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
+    if type(base) == "table" then profession, rank, maxRank = base.professionName, base.skillLevel, base.maxSkillLevel end
+    for _, rid in ipairs(ui.GetAllRecipeIDs() or {}) do
+      local info = ui.GetRecipeInfo(rid)
+      if info and info.learned then
+        local r = { id = rid, name = info.name, mats = {} }
+        local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
+        if type(sch) == "table" then
+          r.item, r.min, r.max = sch.outputItemID, sch.quantityMin, sch.quantityMax
+          for _, slot in ipairs(sch.reagentSlotSchematics or {}) do
+            local c = slot.reagents and slot.reagents[1]
+            if not slot.optional and c and c.itemID then r.mats[#r.mats + 1] = { c.itemID, slot.quantityRequired } end
+          end
+        end
+        if #r.mats == 0 and ui.GetRecipeNumReagents then
+          for i = 1, ui.GetRecipeNumReagents(rid) or 0 do
+            local _, _, qty = ui.GetRecipeReagentInfo(rid, i)
+            local id = itemIDFromLink(ui.GetRecipeReagentItemLink(rid, i))
+            if id and qty then r.mats[#r.mats + 1] = { id, qty } end
+          end
+        end
+        if not r.item and ui.GetRecipeItemLink then r.item = itemIDFromLink(ui.GetRecipeItemLink(rid)) end
+        if not r.min and ui.GetRecipeNumItemsProduced then r.min, r.max = ui.GetRecipeNumItemsProduced(rid) end
+        recipes[#recipes + 1] = r
+      end
+    end
+  elseif GetNumTradeSkills and GetTradeSkillInfo then
+    if GetTradeSkillLine then profession, rank, maxRank = GetTradeSkillLine() end
+    for i = 1, GetNumTradeSkills() or 0 do
+      local name, kind = GetTradeSkillInfo(i)
+      if name and kind ~= "header" and kind ~= "subheader" then
+        local r = { name = name, item = itemIDFromLink(GetTradeSkillItemLink(i)), mats = {} }
+        r.min, r.max = GetTradeSkillNumMade(i)
+        for n = 1, GetTradeSkillNumReagents(i) or 0 do
+          local _, _, count = GetTradeSkillReagentInfo(i, n)
+          local id = itemIDFromLink(GetTradeSkillReagentItemLink(i, n))
+          if id and count then r.mats[#r.mats + 1] = { id, count } end
+        end
+        r.id = GetTradeSkillRecipeLink and tonumber((GetTradeSkillRecipeLink(i) or ""):match("enchant:(%d+)")) or nil
+        recipes[#recipes + 1] = r
+      end
+    end
+  else
+    return nil, "no trade skill API"
+  end
+  if not profession then return nil, "no open profession" end
+  return { profession = profession, rank = rank, max = maxRank, count = #recipes, recipes = recipes }
+end
+
+local function containerSlots(bag)
+  if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) end
+  return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+end
+
+local function containerItem(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if info then return info.itemID, info.stackCount end
+    return nil
+  end
+  local _, count, _, _, _, _, link, _, _, id = GetContainerItemInfo(bag, slot)
+  return id or itemIDFromLink(link), count
+end
+
+local function countBags(list)
+  local counts = {}
+  for _, bag in ipairs(list) do
+    for slot = 1, containerSlots(bag) or 0 do
+      local id, count = containerItem(bag, slot)
+      if id then counts[id] = (counts[id] or 0) + (count or 1) end
+    end
+  end
+  local out = {}
+  for id, n in pairs(counts) do out[#out + 1] = { id, n } end
+  table.sort(out, function(a, b) return a[1] < b[1] end)
+  return out
+end
+
+local function collectBags()
+  return { money = GetMoney(), items = countBags({ 0, 1, 2, 3, 4 }) }
+end
+
+local function collectBank()
+  local list = { -1 }
+  for b = 5, 11 do list[#list + 1] = b end
+  return { items = countBags(list) }
+end
+
+local function collectLockouts()
+  if not GetNumSavedInstances then return nil, "no lockout API" end
+  local out = {}
+  for i = 1, GetNumSavedInstances() do
+    local name, id, reset, diff, locked, _, _, isRaid, maxPlayers, diffName, numEnc, encProgress = GetSavedInstanceInfo(i)
+    if locked then out[#out + 1] = { name = name, resetIn = reset, difficulty = diffName, raid = isRaid, bosses = numEnc, killed = encProgress } end
+  end
+  return { lockouts = out }
+end
+
+-- Scanned prices come from Auctionator's own database (no scanning here).
+local function collectPrices()
+  local api = Auctionator and Auctionator.API and Auctionator.API.v1
+  if not (api and api.GetAuctionPriceByItemID) then return nil, "Auctionator not loaded" end
+  local wanted = {}
+  for _, pair in ipairs(collectBags().items) do wanted[pair[1]] = true end
+  for _, prof in pairs(chardb.recipes or {}) do
+    for _, r in ipairs(prof.recipes or {}) do
+      if r.item then wanted[r.item] = true end
+      for _, m in ipairs(r.mats or {}) do wanted[m[1]] = true end
+    end
+  end
+  local out = {}
+  for id in pairs(wanted) do
+    local price = api.GetAuctionPriceByItemID(ADDON_NAME, id)
+    local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON_NAME, id)
+    local name, _, _, _, _, _, _, _, _, _, vendor = GetItemInfo(id)
+    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor } end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  return { source = "Auctionator", prices = out }
+end
+
+local collectors = {
+  player = collectPlayer, quests = collectQuests, skills = collectSkills,
+  recipes = collectRecipes, bags = collectBags, bank = collectBank,
+  lockouts = collectLockouts, prices = collectPrices,
+}
+
+local schedule
+local function run(kind)
+  local ok, data, reason = pcall(collectors[kind])
+  if not ok then
+    -- Values can be restricted in combat on newer clients: retry afterwards.
+    pending[kind] = true
+    emit("error", { kind = kind, err = tostring(data):sub(1, 200), combat = InCombatLockdown() }, true)
+    return
+  end
+  if data == nil then
+    emit(kind .. ".unavailable", { reason = reason })
+    return
+  end
+  if kind == "recipes" then
+    chardb.recipes = chardb.recipes or {}
+    chardb.recipes[data.profession] = data
+    emit("recipes." .. data.profession, data)
+    schedule("prices", 2) -- reagent and product prices for the recipes just read
+    return
+  end
+  emit(kind, data)
+end
+
+-- Coalesce bursts of events into one read per kind.
+local scheduled = {}
+schedule = function(kind, delay)
+  if scheduled[kind] then return end
+  scheduled[kind] = true
+  C_Timer.After(delay or 0.5, function()
+    scheduled[kind] = nil
+    run(kind)
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local events = {
+  QUEST_LOG_UPDATE = "quests", QUEST_ACCEPTED = "quests", QUEST_REMOVED = "quests",
+  QUEST_TURNED_IN = "quests", UNIT_QUEST_LOG_CHANGED = "quests",
+  SKILL_LINES_CHANGED = "skills", CHAT_MSG_SKILL = "skills",
+  TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
+  NEW_RECIPE_LEARNED = "recipes",
+  BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
+  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank",
+  UPDATE_INSTANCE_INFO = "lockouts",
+  AUCTION_HOUSE_CLOSED = "prices",
+  PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player",
+}
+
+local function setCombatLogging()
+  if not (db.combatlog and LoggingCombat) then return end
+  local _, itype = IsInInstance()
+  local want = itype == "party" or itype == "raid"
+  if want and not LoggingCombat() then
+    LoggingCombat(true)
+    db.combatOwned = true
+  elseif not want and db.combatOwned and LoggingCombat() then
+    LoggingCombat(false)
+    db.combatOwned = nil
+  end
+end
+
+local function capabilities()
+  local caps = {}
+  for _, p in ipairs({ "C_QuestLog.GetQuestObjectives", "GetQuestLogLeaderBoard", "C_QuestLog.GetInfo",
+    "GetProfessions", "GetSkillLineInfo", "C_TradeSkillUI.GetAllRecipeIDs", "C_TradeSkillUI.GetRecipeSchematic",
+    "GetTradeSkillInfo", "GetCraftInfo", "C_Container.GetContainerItemInfo", "GetSavedInstanceInfo",
+    "ConsoleEcho", "C_Log.LogMessage", "LoggingChat", "LoggingCombat", "issecretvalue", "Auctionator.API.v1.GetAuctionPriceByItemID" }) do
+    caps[p] = has(p)
+  end
+  return caps
+end
+
+-- Writes one marker per channel. The companion reports which log files received
+-- which marker and how late. The unpadded C_Log marker goes first; the padded one
+-- follows 10 s later, so its arrival time shows whether padding is needed.
+local function probe()
+  local token = string.format("%s-%d", session, time())
+  local function mark(name) return string.format("%s PROBE %s sink=%s t=%d", PREFIX, token, name, time()) end
+  if C_Log and C_Log.LogMessage then pcall(C_Log.LogMessage, mark("clog-nopad")) end
+  for _, name in ipairs({ "chat", "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
+  if db.sinks.whisper then writeLine("whisper", mark("whisper")) end
+  C_Timer.After(10, function() writeLine("clog", mark("clog-padded")) end)
+  print("|cff88ccffForeverLink|r probe sent: " .. token)
+end
+
+local function fullSync()
+  for _, kind in ipairs({ "player", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+end
+
+frame:SetScript("OnEvent", function(_, event, arg1, ...)
+  if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+    ForeverLinkDB = ForeverLinkDB or {}
+    ForeverLinkCharDB = ForeverLinkCharDB or {}
+    db, chardb = ForeverLinkDB, ForeverLinkCharDB
+    db.sinks = db.sinks or { clog = true }
+    if db.chatlog == nil then db.chatlog = true end
+    if db.combatlog == nil then db.combatlog = true end
+    for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT",
+      "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT" }) do
+      pcall(frame.RegisterEvent, frame, e)
+    end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if db.chatlog and LoggingChat and not LoggingChat() then LoggingChat(true) end
+    setCombatLogging()
+    if RequestRaidInfo then RequestRaidInfo() end
+    emit("hello", { version = VERSION, build = select(4, GetBuildInfo()), sinks = activeSinks(), caps = capabilities(),
+      chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
+    C_Timer.After(2, probe)
+    C_Timer.After(3, fullSync)
+    if not beating and C_Timer.NewTicker then
+      -- Lets the companion tell "nothing changed" from "the log channel stopped".
+      beating = true
+      C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
+    end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    for kind in pairs(pending) do pending[kind] = nil; schedule(kind, 0.2) end
+  elseif event == "CHAT_MSG_LOOT" then
+    -- Only the player's own loot: the item link is kept, other players are skipped.
+    local ok, mine, id, count, lootName = pcall(function()
+      local msg = arg1
+      if type(msg) ~= "string" then return false end
+      local self = LOOT_ITEM_SELF and msg:find((LOOT_ITEM_SELF:gsub("%%s.*", "")), 1, true) == 1
+      local push = LOOT_ITEM_PUSHED_SELF and msg:find((LOOT_ITEM_PUSHED_SELF:gsub("%%s.*", "")), 1, true) == 1
+      local created = LOOT_ITEM_CREATED_SELF and msg:find((LOOT_ITEM_CREATED_SELF:gsub("%%s.*", "")), 1, true) == 1
+      if not (self or push or created) then return false end
+      return true, itemIDFromLink(msg), tonumber(msg:match("x(%d+)%.?$")) or 1, msg:match("|h%[(.-)%]|h")
+    end)
+    if ok and mine and id then
+      emit("loot", { id = id, name = lootName, count = count, at = time(), instance = select(1, GetInstanceInfo()) }, true)
+      schedule("bags", 1)
+    end
+  elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
+    local name, difficulty, size, success = ...
+    emit("encounter", { phase = event == "ENCOUNTER_START" and "start" or "end", id = arg1, name = name,
+      difficulty = difficulty, size = size, success = success == 1, at = time(), instance = select(1, GetInstanceInfo()) }, true)
+    if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
+  elseif event == "BOSS_KILL" then
+    emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
+  elseif event == "PLAYER_LOGOUT" then
+    -- nothing extra: db.last already holds the newest record of each kind
+  else
+    local kind = events[event]
+    if kind then
+      if kind == "player" then setCombatLogging() end
+      schedule(kind, kind == "recipes" and 1 or 0.5)
+    end
+  end
+end)
+frame:RegisterEvent("ADDON_LOADED")
+
+SLASH_FOREVERLINK1 = "/flk"
+SlashCmdList.FOREVERLINK = function(msg)
+  local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
+  if cmd == "probe" then probe()
+  elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
+  elseif cmd == "sink" and sinks[arg] then
+    db.sinks[arg] = not db.sinks[arg] or nil
+    print(string.format("|cff88ccffForeverLink|r sink %s %s", arg, db.sinks[arg] and "on" or "off"))
+  elseif cmd == "pad" and tonumber(arg) then
+    db.padLines = math.max(0, math.min(100, tonumber(arg)))
+    print("|cff88ccffForeverLink|r padding lines: " .. db.padLines)
+  elseif cmd == "sinks" then
+    print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
+  else
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
+  end
+end

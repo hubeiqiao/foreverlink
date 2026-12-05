@@ -1,0 +1,223 @@
+// Read-only MCP tools over the live state uploaded by live.py (ForeverLink addon records).
+// Every answer says how fresh it is and why data may be missing.
+
+const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
+const STALE_PRICE_DAYS = 3
+const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
+const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
+
+const props = {
+  id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
+}
+const tool = (name, title, description, extra = {}) => ({
+  name, title, description,
+  inputSchema: {type: 'object', properties: {...props, ...extra}, additionalProperties: false},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+})
+
+export const liveTools = [
+  tool('live_status', 'Live feed status',
+    'Use first when live data looks missing or old. Says whether the game, the Mac companion and the in-game addon are reporting, and when each section was last updated.'),
+  tool('quests', 'Current quest log',
+    'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
+  tool('professions', 'Professions and known recipes',
+    'Use for profession skill levels and learned recipes with their reagents. Recipes are captured whenever that profession window was last opened in game.'),
+  tool('dungeon_log', 'Dungeon and loot log',
+    "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
+    {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
+  tool('craft_plan', 'Crafting plan and profit',
+    'Use for what the player can craft, what reagents to buy, and whether selling reagents or crafted items earns more. Uses own bags and scanned auction prices; prices are last seen minimum listings, not sales.',
+    {recipe: {type: 'string', description: 'Part of a recipe name. Omit to rank all known recipes.'},
+      quantity: {type: 'number', description: 'How many crafts to plan, default 1.'}}),
+]
+export const liveToolNames = new Set(liveTools.map(t => t.name))
+
+const iso = t => (typeof t === 'number' && t > 0 ? new Date(t * 1000).toISOString() : null)
+const age = (t, now) => (typeof t === 'number' && t > 0 ? Math.max(0, Math.round(now - t)) : null)
+
+function pickCharacter(live, args) {
+  const id = args.id || live?.currentCharacter
+  if (!id) return [null, null]
+  return [id, live?.characters?.[id] || null]
+}
+
+function lastAddonRecord(c) {
+  let t = 0
+  for (const s of Object.values(c?.sections || {})) t = Math.max(t, s.observedAt || 0)
+  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, r.observedAt || 0)
+  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, e.observedAt || 0)
+  return t || null
+}
+
+export function feedStatus(live, c, now) {
+  if (!live) return {status: 'no_live_data', explain: 'The Mac companion has never uploaded live data.'}
+  const hb = live.heartbeat
+  const hbAge = age(hb?.at, now)
+  const addonAge = age(lastAddonRecord(c), now)
+  let status, explain
+  if (hbAge === null || hbAge > HEARTBEAT_OK) {
+    status = 'companion_offline'
+    explain = 'The Mac companion stopped reporting (Mac asleep, offline or not running). Data is from its last upload.'
+  } else if (!hb.gameRunning) {
+    status = 'game_closed'
+    explain = 'The game is not running. Data is from the last play session.'
+  } else if (addonAge === null || addonAge > ADDON_OK) {
+    status = 'addon_silent'
+    explain = 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).'
+  } else {
+    status = 'live'
+    explain = 'Game, addon and companion are all reporting.'
+  }
+  return {status, explain, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge, uploadedAt: iso(live.updatedAt)}
+}
+
+function sectionMeta(sec, now) {
+  if (!sec) return null
+  return {eventTime: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now), source: sec.source}
+}
+
+function missing(c, kind, hint) {
+  const u = c?.unavailable?.[kind]
+  return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
+}
+
+function itemNames(c) {
+  const names = {}
+  for (const p of c?.sections?.prices?.data?.prices || []) if (p.name) names[p.id] = p.name
+  for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name) names[e.data.id] = e.data.name
+  return names
+}
+
+function priceBook(c, snapshot, snapChar, now) {
+  const book = {}
+  const market = snapshot?.markets?.[snapChar?.market] || {}
+  for (const [k, v] of Object.entries(market)) {
+    if (!/^\d+$/.test(k)) continue
+    const days = v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null
+    book[k] = {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: days}
+  }
+  const live = c?.sections?.prices
+  for (const p of live?.data?.prices || []) {
+    if (typeof p.min === 'number') book[p.id] = {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null}
+    if (book[p.id]) book[p.id].vendor = p.vendor ?? null
+  }
+  for (const v of Object.values(book)) v.stale = v.ageDays === null || v.ageDays > STALE_PRICE_DAYS
+  return book
+}
+
+function quests(live, snapChar, args, now) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const sec = c?.sections?.quests
+  const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null}
+  if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
+  const list = sec.data.quests.map(q => {
+    const objectives = (q.objectives || []).map(o => ({
+      text: o.text, done: o.done,
+      ...(typeof o.need === 'number' ? {have: o.have, need: o.need, remaining: Math.max(0, o.need - (o.have || 0))} : {}),
+    }))
+    const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
+    return {id: q.id, title: q.title, level: q.level, zone: q.zone, state, objectives}
+  })
+  return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length,
+    readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
+}
+
+function professions(live, args, now) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const sec = c?.sections?.skills
+  const names = itemNames(c)
+  const recipes = Object.fromEntries(Object.entries(c?.recipes || {}).map(([prof, r]) => [prof, {
+    ...sectionMeta(r, now), rank: r.data.rank, max: r.data.max, count: r.data.count,
+    recipes: r.data.recipes.map(x => ({name: x.name, item: x.item, itemName: names[x.item], makes: x.min === x.max ? x.min : [x.min, x.max],
+      reagents: (x.mats || []).map(([mid, n]) => ({item: mid, name: names[mid], count: n}))})),
+  }]))
+  return {character: id, feed,
+    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills} : missing(c, 'skills', 'No skill list received yet.'),
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'}}
+}
+
+function dungeonLog(live, args, now) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
+  const names = itemNames(c)
+  const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => ({
+    kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source, ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {}),
+    ...(e.kind === 'loot' ? {item: e.data.id, name: e.data.name || names[e.data.id], count: e.data.count, instance: e.data.instance} : e.data),
+  }))
+  const player = c?.sections?.player
+  const lock = c?.sections?.lockouts
+  return {character: id, feed, location: player ? {...player.data.instance, zone: player.data.zone, ...sectionMeta(player, now)} : null,
+    events, lockouts: lock ? {...sectionMeta(lock, now), list: lock.data.lockouts} : missing(c, 'lockouts', 'No lockout list received yet.'),
+    coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
+}
+
+function craftPlan(live, snapshot, snapChar, args, now) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const qty = args.quantity > 0 ? Math.floor(args.quantity) : 1
+  const bagSec = c?.sections?.bags
+  const have = Object.fromEntries((bagSec?.data?.items || []).map(([i, n]) => [i, n]))
+  const book = priceBook(c, snapshot, snapChar, now)
+  const names = itemNames(c)
+  const filter = (args.recipe || '').toLowerCase()
+  const plans = []
+  for (const [prof, r] of Object.entries(c?.recipes || {})) {
+    for (const x of r.data.recipes) {
+      if (filter && !String(x.name).toLowerCase().includes(filter)) continue
+      if (!x.mats?.length) continue
+      const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
+      const reagents = x.mats.map(([mid, n]) => {
+        const need = n * qty, owned = have[mid] || 0, p = book[mid]
+        return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned),
+          unitPrice: p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source} : null}
+      })
+      const out = book[x.item]
+      const missingPrices = [...reagents.filter(m => !m.unitPrice).map(m => m.item), ...(out ? [] : [x.item])]
+      const stalePrices = [...reagents.filter(m => m.unitPrice?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
+      const plan = {profession: prof, recipe: x.name, product: {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty,
+        unitPrice: out ? {copper: out.copper, ageDays: out.ageDays, stale: out.stale, source: out.source} : null},
+      reagents, canCraftNow: Math.min(...x.mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
+      missingPrices, stalePrices}
+      if (!missingPrices.length) {
+        const reagentValue = reagents.reduce((s, m) => s + m.unitPrice.copper * m.need, 0)
+        const buyCost = reagents.reduce((s, m) => s + m.unitPrice.copper * m.toBuy, 0)
+        const sellProductsNet = Math.floor(out.copper * makes * qty * (1 - AH_CUT))
+        const sellReagentsNet = Math.floor(reagentValue * (1 - AH_CUT))
+        plan.copper = {buyMissingReagents: buyCost, sellReagentsInsteadNet: sellReagentsNet, sellProductsNet,
+          profitVsSellingReagents: sellProductsNet - sellReagentsNet, profitIfBuyingAllReagents: sellProductsNet - reagentValue}
+      }
+      plans.push(plan)
+    }
+  }
+  plans.sort((a, b) => (b.copper?.profitVsSellingReagents ?? -Infinity) - (a.copper?.profitVsSellingReagents ?? -Infinity))
+  return {character: id, feed, quantity: qty,
+    bags: bagSec ? sectionMeta(bagSec, now) : missing(c, 'bags', 'No bag contents received yet.'),
+    assumptions: {
+      auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
+      deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
+      prices: 'Minimum listing last seen by Auctionator, not a sale price. stale means older than 3 days or unknown age.',
+      bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
+    plans: plans.slice(0, args.recipe ? 20 : 15),
+    ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(c?.recipes || {}).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
+}
+
+export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000) {
+  const id = args.id || live?.currentCharacter
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
+  if (name === 'live_status') {
+    const [cid, c] = pickCharacter(live, args)
+    const sections = Object.fromEntries(Object.entries(c?.sections || {}).map(([k, s]) => [k, sectionMeta(s, now)]))
+    for (const [k, r] of Object.entries(c?.recipes || {})) sections['recipes:' + k] = sectionMeta(r, now)
+    return {character: cid, feed: feedStatus(live, c, now), sections, unavailable: c?.unavailable || {},
+      recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
+      characters: Object.keys(live?.characters || {})}
+  }
+  if (name === 'quests') return quests(live, snapChar, args, now)
+  if (name === 'professions') return professions(live, args, now)
+  if (name === 'dungeon_log') return dungeonLog(live, args, now)
+  if (name === 'craft_plan') return craftPlan(live, snapshot, snapChar, args, now)
+  throw Error('Invalid query')
+}

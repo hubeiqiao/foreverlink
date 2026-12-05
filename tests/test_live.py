@@ -1,0 +1,114 @@
+"""End-to-end test: addon (stubbed WoW API) -> General.log format -> live.py state.
+
+Run: python3 -m unittest tests/test_live.py  (needs luajit on PATH)
+"""
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import live
+
+ROOT = Path(__file__).resolve().parent.parent
+ADDON = ROOT / 'addon/ForeverLink/ForeverLink.lua'
+
+
+def addon_lines(scenario='basic'):
+    out = subprocess.run(['luajit', str(ROOT / 'tests/addon_harness.lua'), str(ADDON), scenario],
+                         check=True, capture_output=True, text=True).stdout
+    return [x for x in out.splitlines() if x]
+
+
+def as_general_log(lines):
+    stamp = time.strftime('%-m/%-d %H:%M:%S.123')
+    return ''.join(f'{stamp}  [N][Lua] {x}\r\n' for x in lines)
+
+
+def fake_alias(name, realm):
+    return f'id-{name}'
+
+
+class LiveTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.log = self.dir / 'General.log'
+
+    def state_from(self, text, chunks=1):
+        self.log.write_bytes(b'')
+        tail, st = live.Tail(self.log), live.State(fake_alias)
+        data = text.encode()
+        step = max(1, len(data) // chunks)
+        with open(self.log, 'ab') as f:
+            for i in range(0, len(data), step):
+                f.write(data[i:i + step])
+                f.flush()
+                for line in tail.read():
+                    st.feed_general(line)
+        return st
+
+    def test_quests_professions_recipes_bags_prices(self):
+        st = self.state_from(as_general_log(addon_lines()), chunks=7)  # split mid-line on purpose
+        c = st.snapshot()['characters']['id-Hunterx']
+        q = c['sections']['quests']['data']
+        self.assertEqual(q['count'], 2)
+        raptor = q['quests'][0]
+        self.assertEqual(raptor['title'], 'Raptor Mastery | test')
+        self.assertEqual(raptor['objectives'][0]['have'], 3)
+        self.assertEqual(raptor['objectives'][0]['need'], 10)
+        self.assertTrue(q['quests'][1]['complete'])
+        self.assertEqual(c['recipes']['Alchemy']['data']['recipes'][0]['mats'], [[2453, 1], [2452, 1]])
+        self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10})
+        prices = {p['id']: p['min'] for p in c['sections']['prices']['data']['prices']}
+        self.assertEqual(prices[3827], 900)  # product price refreshed after the recipe read
+        kinds = [e['kind'] for e in c['events']]
+        self.assertEqual(kinds.count('loot'), 1)  # another player's loot is not recorded
+        self.assertEqual(kinds.count('encounter'), 1)
+        self.assertEqual(st.data['probe']['seen'].keys() >= {'clog-nopad@general.log', 'clog-padded@general.log'}, True)
+
+    def test_empty_quest_log_is_known_not_missing(self):
+        st = self.state_from(as_general_log(addon_lines('empty')))
+        q = st.snapshot()['characters']['id-Hunterx']['sections']['quests']['data']
+        self.assertEqual(q, {'count': 0, 'quests': []})
+
+    def test_nul_hole_and_truncation(self):
+        lines = addon_lines()
+        text = as_general_log(lines).encode()
+        self.log.write_bytes(text[:200] + b'\0' * 50)
+        tail, st = live.Tail(self.log), live.State(fake_alias)
+        for line in tail.read():
+            st.feed_general(line)
+        self.assertNotIn('id-Hunterx', st.data['characters'])  # stopped at the hole
+        self.log.write_bytes(text)  # hole filled
+        for line in tail.read():
+            st.feed_general(line)
+        self.assertIn('quests', st.data['characters']['id-Hunterx']['sections'])
+        self.log.write_bytes(b'')  # client restart empties the file
+        self.assertEqual(tail.read(), [])
+        self.log.write_bytes(text)
+        st2 = live.State(fake_alias)
+        for line in tail.read():
+            st2.feed_general(line)
+        self.assertIn('quests', st2.data['characters']['id-Hunterx']['sections'])
+
+    def test_combat_log_encounter_deduplicated_with_addon(self):
+        st = self.state_from(as_general_log(addon_lines()))
+        stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.1234-5')
+        # The harness reports Onyxia at its fake clock; the combat log line uses the real clock,
+        # so align the addon event time first to model the same kill seen twice.
+        ev = [e for e in st.data['characters']['id-Hunterx']['events'] if e['kind'] == 'encounter'][0]
+        ev['eventTime'] = time.time()
+        st.feed_combat(f'{stamp}  ENCOUNTER_END,1084,"Onyxia",9,40,1,123456')
+        encs = [e for e in st.data['characters']['id-Hunterx']['events'] if e['kind'] == 'encounter']
+        self.assertEqual(len(encs), 1)
+        self.assertEqual(encs[0]['alsoSeenIn'], ['combatlog'])
+
+    def test_skill_console_line(self):
+        st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +
+                             '  [N][Console] Skill 171 increased from 150 to 151\r\n')
+        ev = st.data['characters']['id-Hunterx']['events'][-1]
+        self.assertEqual(ev['data'], {'skillId': 171, 'from': 150, 'to': 151})
+
+
+if __name__ == '__main__':
+    unittest.main()

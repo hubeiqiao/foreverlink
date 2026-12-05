@@ -1,7 +1,11 @@
-const tools=['summary','character','price'].map(name=>({
+import { liveTools, liveToolNames, liveQuery } from './live-tools.mjs'
+const MAX_LIVE_BYTES=1<<20
+const liveStub=env=>env.LIVE.get(env.LIVE.idFromName('owner'))
+const snapshotTools=['summary','character','price'].map(name=>({
  name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs. Missing means unknown.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
- inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true}
+ inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 }))
+const tools=[...snapshotTools,...liveTools]
 export function query(d,name,a={}){
  if(name==='summary')return {savedUTC:d.savedUTC,characters:d.characters.map(({id,job,level,copper,market,questieCompleted})=>({id,job,level,copper,market,questCount:questieCompleted?.length??null}))}
  const c=d.characters.find(x=>x.id===a.id)
@@ -12,9 +16,16 @@ export function query(d,name,a={}){
 }
 export default {async fetch(req,env){
  const path=new URL(req.url).pathname
- const write=path==='/snapshot'&&req.method==='PUT'
+ const write=(path==='/snapshot'||path==='/live')&&req.method==='PUT'
  const key=write?env.WRITE_TOKEN:env.READ_TOKEN
  if(!key||key.length<32||env.WRITE_TOKEN===env.READ_TOKEN||req.headers.get('Authorization')!=='Bearer '+key)return new Response(null,{status:401})
+ if(write&&path==='/live'){
+  const text=await req.text()
+  if(text.length>MAX_LIVE_BYTES)return new Response(null,{status:413})
+  let d;try{d=JSON.parse(text)}catch{return new Response(null,{status:400})}
+  if(d?.version!==1||typeof d.characters!=='object'||!env.LIVE)return new Response(null,{status:400})
+  await liveStub(env).put(text);return new Response(null,{status:204})
+ }
  if(write){const d=await req.json();if(!Array.isArray(d.characters)||!d.markets)return new Response(null,{status:400});await env.DATA.put('latest',JSON.stringify(d));return new Response(null,{status:204})}
  return handleMcp(req,env)
 }}
@@ -25,11 +36,18 @@ export async function handleMcp(req,env){
  if(m.id===undefined)return new Response(null,{status:202})
  const reply=x=>Response.json({jsonrpc:'2.0',id:m.id,...x},{headers:{'Cache-Control':'no-store'}})
  let result={}
- if(m.method==='initialize')result={protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'forever-us',version:'0.1.0'}}
+ if(m.method==='initialize')result={protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'forever-us',version:'0.2.0'}}
  else if(m.method==='tools/list')result={tools}
  else if(m.method==='tools/call'){
- try{const d=await env.DATA.get('latest','json');if(!d)throw Error('No snapshot')
- result={content:[{type:'text',text:JSON.stringify(query(d,m.params.name,m.params.arguments))}]}}
+ try{const d=await env.DATA.get('latest','json'),name=m.params?.name,args=m.params?.arguments||{}
+ if(liveToolNames.has(name)){
+  const raw=env.LIVE?await liveStub(env).get():null
+  const out=liveQuery(d,raw?JSON.parse(raw):null,name,args)
+  result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
+ }else{
+  if(!d)throw Error('No snapshot')
+  result={content:[{type:'text',text:JSON.stringify(query(d,name,args))}]}
+ }}
  catch{return reply({error:{code:-32602,message:'Check snapshot, character and arguments'}})}
  }else if(m.method!=='ping')return reply({error:{code:-32601,message:'Unknown method'}})
  return reply({result})

@@ -11,3 +11,11 @@ id = "d16cf0794ab7479fbee85f609a102b43"
 
 [vars]
 OAUTH_ORIGIN = "https://forever-us-private.hubeiqiao.workers.dev"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveState"
+
+[[migrations]]
+tag = "v1-live"
+new_sqlite_classes = ["LiveState"]
