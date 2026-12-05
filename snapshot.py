@@ -36,8 +36,38 @@ def items(d):
   m=re.fullmatch(r'(\d+)(?::[\d:-]*)?(?:;(\d+))?',str(s))
   if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
  return out
+addons=root.parent.parent/'Interface/AddOns'
+def locale_names(path=None):
+ # Name tables shipped with DungeonsForeverProf (enUS): recipe spell IDs and item IDs.
+ path=path or addons/'DungeonsForeverProf/Data/Locales/enUS.lua'
+ out={'spell':{},'item':{},'profession':{}};cur=None
+ if not path.exists():return out
+ for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
+  m=re.match(r'^  (\w+) = ',line)
+  if m:cur=m[1] if m[1] in out else None
+  if cur=='profession':
+   for k,n in re.findall(r'([\w-]+) = "((?:[^"\\]|\\.)*)"',line):out[cur][k]=n
+  elif cur:
+   for k,n in re.findall(r'\[(\d+)\] = "((?:[^"\\]|\\.)*)"',line):out[cur][int(k)]=n
+ return out
+def saved_recipes(db,names,who):
+ # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
+ guids=[g for g,c in db.get('chars',{}).items() if isinstance(c,dict) and c.get('name')==who[0] and c.get('class')==who[1]]
+ if len(guids)!=1:return None
+ cl=db.get('client',{}).get(guids[0],{});recs=cl.get('recipes',{});profs={};items=set()
+ for slug,ros in cl.get('recipeRosters',{}).items():
+  if not isinstance(ros,dict):continue
+  learned=[]
+  for sid in sorted(k for k in ros.get('ids',{}) if isinstance(k,int)):
+   r=recs.get(sid)
+   if not isinstance(r,dict) or not r.get('learned'):continue
+   mats=[[m[1],m[2]] for m in r.get('mats',{}).values() if isinstance(m,dict) and isinstance(m.get(1),int) and isinstance(m.get(2),int)]
+   items.update([r.get('item')]+[m[0] for m in mats])
+   learned.append(dict(spell=sid,name=names['spell'].get(sid,'Recipe %d'%sid),item=r.get('item'),min=r.get('outputMin',1),max=r.get('outputMax',r.get('outputMin',1)),mats=mats))
+  profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
+ return dict(source='DungeonsForeverProf SavedVariables',professions=profs,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={}
+ chars=[];markets={};saved={};names=None
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -45,7 +75,8 @@ def snapshot():
    return read(f).get(key,{})
   alias=hashlib.sha256(str(p).encode()).hexdigest()[:8]+'-'
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
-  a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE')
+  a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
+  if dfp and names is None:names=locale_names()
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -63,7 +94,7 @@ def snapshot():
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None))
+    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class'])) if dfp else None))
  if not chars:raise ValueError('No cached characters')
  return dict(region='US',savedUTC=saved,characters=chars,markets=markets)
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

@@ -42,4 +42,28 @@ assert.equal(feedStatus(live, c1, now + 400).status, 'companion_offline')
 assert.equal(feedStatus({...live, heartbeat: {at: now + 395, gameRunning: true}}, c1, now + 400).status, 'addon_silent')
 assert.equal(feedStatus({...live, heartbeat: {at: now, gameRunning: false}}, c1, now).status, 'game_closed')
 assert.equal(liveQuery(snapshot, null, 'quests', {id: 'x-1'}, now).status, 'unknown')
+
+// Game closed, no live recipes: fall back to DungeonsForeverProf recipes and BagBrother bags from the snapshot.
+const saved = {savedUTC: {'aaaa1111-BagBrother': '2026-12-04T23:37:00+00:00'}, markets: {m: {'2589': {copper: 10, scanDay: '2020-01-01'}, '2581': {copper: 50, scanDay: '2020-01-01'}}},
+  characters: [{id: 'aaaa1111-bbbb2222', level: 59, market: 'm', bags: {0: [{slot: 1, id: 2589, count: 7}], 1: [{slot: 1, id: 2589, count: 3}]},
+    savedRecipes: {source: 'DungeonsForeverProf SavedVariables', itemNames: {2589: 'Linen Cloth', 2581: 'Heavy Linen Bandage'},
+      professions: {'first-aid': {name: 'First Aid', observedAt: 1796440000, learnedCount: 1, windowCount: 3,
+        recipes: [{spell: 3276, name: 'Heavy Linen Bandage', item: 2581, min: 1, max: 1, mats: [[2589, 2]]}]}}}},
+    {id: 'aaaa1111-cccc3333', level: 6, bags: {}}]}
+const closed = {version: 1, characters: {}, heartbeat: {at: 1796450000, gameRunning: false}, currentCharacter: null}
+const sp = liveQuery(saved, closed, 'professions', {}, 1796450005)
+assert.equal(sp.character, 'aaaa1111-bbbb2222')
+assert.equal(sp.recipes['First Aid'].source, 'savedvariables:DungeonsForeverProf')
+assert.equal(sp.recipes['First Aid'].recipes[0].reagents[0].name, 'Linen Cloth')
+assert.equal(sp.skills.status, 'unknown')
+const sc = liveQuery(saved, closed, 'craft_plan', {recipe: 'bandage', quantity: 6}, 1796450005)
+assert.equal(sc.bags.source, 'savedvariables:BagBrother')
+assert.deepEqual(sc.plans[0].reagents.map(r => [r.need, r.have, r.toBuy]), [[12, 10, 2]])
+assert.equal(sc.plans[0].canCraftNow, 5)
+assert.equal(sc.plans[0].recipeSource, 'savedvariables:DungeonsForeverProf')
+// A newer live capture of the same profession wins over the saved one.
+const withLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'First Aid': {eventTime: 1796449999, source: 'general.log',
+  data: {count: 0, recipes: []}}}}}}
+assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['First Aid'].count, 0)
+console.log('saved fallback ok');
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

@@ -21,7 +21,7 @@ export const liveTools = [
   tool('quests', 'Current quest log',
     'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
   tool('professions', 'Professions and known recipes',
-    'Use for profession skill levels and learned recipes with their reagents. Recipes are captured whenever that profession window was last opened in game.'),
+    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time.'),
   tool('dungeon_log', 'Dungeon and loot log',
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
@@ -35,10 +35,31 @@ export const liveToolNames = new Set(liveTools.map(t => t.name))
 const iso = t => (typeof t === 'number' && t > 0 ? new Date(t * 1000).toISOString() : null)
 const age = (t, now) => (typeof t === 'number' && t > 0 ? Math.max(0, Math.round(now - t)) : null)
 
-function pickCharacter(live, args) {
-  const id = args.id || live?.currentCharacter
+// Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
+export function defaultCharacter(live, snapshot) {
+  if (live?.currentCharacter) return live.currentCharacter
+  const seen = x => Math.max(0, ...Object.values(x.savedRecipes?.professions || {}).map(p => p.observedAt || 0))
+  const best = [...(snapshot?.characters || [])].sort((a, b) => seen(b) - seen(a) || (b.level || 0) - (a.level || 0))[0]
+  return best?.id || null
+}
+
+function pickCharacter(live, args, snapshot) {
+  const id = args.id || defaultCharacter(live, snapshot)
   if (!id) return [null, null]
   return [id, live?.characters?.[id] || null]
+}
+
+// Live ForeverLink recipes per profession, else the newer DungeonsForeverProf capture from SavedVariables.
+function recipeSets(c, snapChar) {
+  const sets = {}
+  for (const [prof, r] of Object.entries(c?.recipes || {})) sets[prof] = {...r, source: r.source || 'general.log'}
+  for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
+    const cur = sets[p.name]
+    if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
+    sets[p.name] = {eventTime: p.observedAt, source: 'savedvariables:DungeonsForeverProf',
+      data: {count: p.learnedCount, recipes: p.recipes}}
+  }
+  return sets
 }
 
 // When the addon wrote it (log line time, else the addon's own clock). Not observedAt:
@@ -84,8 +105,8 @@ function missing(c, kind, hint) {
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
 }
 
-function itemNames(c) {
-  const names = {}
+function itemNames(c, snapChar) {
+  const names = {...(snapChar?.savedRecipes?.itemNames || {})}
   for (const p of c?.sections?.prices?.data?.prices || []) if (p.name) names[p.id] = p.name
   for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name) names[e.data.id] = e.data.name
   return names
@@ -126,18 +147,20 @@ function quests(live, snapChar, args, now) {
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
 }
 
-function professions(live, args, now) {
-  const [id, c] = pickCharacter(live, args)
+function professions(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
   const sec = c?.sections?.skills
-  const names = itemNames(c)
-  const recipes = Object.fromEntries(Object.entries(c?.recipes || {}).map(([prof, r]) => [prof, {
-    ...sectionMeta(r, now), rank: r.data.rank, max: r.data.max, count: r.data.count,
+  const names = itemNames(c, snapChar)
+  const recipes = Object.fromEntries(Object.entries(recipeSets(c, snapChar)).map(([prof, r]) => [prof, {
+    ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
     recipes: r.data.recipes.map(x => ({name: x.name, item: x.item, itemName: names[x.item], makes: x.min === x.max ? x.min : [x.min, x.max],
       reagents: (x.mats || []).map(([mid, n]) => ({item: mid, name: names[mid], count: n}))})),
   }]))
   return {character: id, feed,
-    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills} : missing(c, 'skills', 'No skill list received yet.'),
+    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills}
+      : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'}}
 }
 
@@ -157,17 +180,28 @@ function dungeonLog(live, args, now) {
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }
 
-function craftPlan(live, snapshot, snapChar, args, now) {
-  const [id, c] = pickCharacter(live, args)
+function savedBags(snapChar, snapshot) {
+  if (!snapChar?.bags) return null
+  const have = {}
+  for (const slots of Object.values(snapChar.bags)) for (const x of slots || []) have[x.id] = (have[x.id] || 0) + x.count
+  const t = Object.entries(snapshot?.savedUTC || {}).find(([k]) => k === snapChar.id.split('-')[0] + '-BagBrother')?.[1]
+  return {have, meta: {source: 'savedvariables:BagBrother', savedAt: t || null, note: 'Bags as of the last /reload, logout or exit.'}}
+}
+
+function craftPlan(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
   const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
   const bagSec = c?.sections?.bags
-  const have = Object.fromEntries((bagSec?.data?.items || []).map(([i, n]) => [i, n]))
+  const saved = bagSec ? null : savedBags(snapChar, snapshot)
+  const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
   const book = priceBook(c, snapshot, snapChar, now)
-  const names = itemNames(c)
+  const names = itemNames(c, snapChar)
+  const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
   const plans = []
-  for (const [prof, r] of Object.entries(c?.recipes || {})) {
+  for (const [prof, r] of Object.entries(sets)) {
     for (const x of r.data.recipes) {
       if (filter && !String(x.name).toLowerCase().includes(filter)) continue
       const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
@@ -182,7 +216,7 @@ function craftPlan(live, snapshot, snapChar, args, now) {
       const out = book[x.item]
       const missingPrices = [...reagents.filter(m => !m.unitPrice).map(m => m.item), ...(out ? [] : [x.item])]
       const stalePrices = [...reagents.filter(m => m.unitPrice?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
-      const plan = {profession: prof, recipe: x.name, product: {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty,
+      const plan = {profession: prof, recipe: x.name, recipeSource: r.source, product: {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty,
         unitPrice: out ? {copper: out.copper, ageDays: out.ageDays, stale: out.stale, source: out.source} : null},
       reagents, canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
       missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
@@ -199,30 +233,30 @@ function craftPlan(live, snapshot, snapChar, args, now) {
   }
   plans.sort((a, b) => (b.copper?.profitVsSellingReagents ?? -Infinity) - (a.copper?.profitVsSellingReagents ?? -Infinity))
   return {character: id, feed, quantity: qty,
-    bags: bagSec ? sectionMeta(bagSec, now) : missing(c, 'bags', 'No bag contents received yet.'),
+    bags: bagSec ? sectionMeta(bagSec, now) : saved ? saved.meta : missing(c, 'bags', 'No bag contents received yet.'),
     assumptions: {
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
       deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
       prices: 'Minimum listing last seen by Auctionator, not a sale price. stale means older than 3 days or unknown age.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
     plans: plans.slice(0, args.recipe ? 20 : 15),
-    ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(c?.recipes || {}).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
+    ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
 
 export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000) {
-  const id = args.id || live?.currentCharacter
+  const id = args.id || defaultCharacter(live, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   if (name === 'live_status') {
-    const [cid, c] = pickCharacter(live, args)
+    const [cid, c] = pickCharacter(live, args, snapshot)
     const sections = Object.fromEntries(Object.entries(c?.sections || {}).map(([k, s]) => [k, sectionMeta(s, now)]))
     for (const [k, r] of Object.entries(c?.recipes || {})) sections['recipes:' + k] = sectionMeta(r, now)
     return {character: cid, feed: feedStatus(live, c, now), sections, unavailable: c?.unavailable || {},
       recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }
-  if (name === 'quests') return quests(live, snapChar, args, now)
-  if (name === 'professions') return professions(live, args, now)
-  if (name === 'dungeon_log') return dungeonLog(live, args, now)
-  if (name === 'craft_plan') return craftPlan(live, snapshot, snapChar, args, now)
+  if (name === 'quests') return quests(live, snapChar, {...args, id}, now)
+  if (name === 'professions') return professions(live, snapshot, args, now)
+  if (name === 'dungeon_log') return dungeonLog(live, {...args, id}, now)
+  if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
   throw Error('Invalid query')
 }
