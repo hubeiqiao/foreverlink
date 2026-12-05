@@ -151,6 +151,17 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   // Character state.
   const logSec = liveChar?.sections?.quests
   const inLog = new Map((logSec?.data?.quests || []).map(q => [q.id, q]))
+  // A quest in the log proves its prerequisites were turned in, even before Questie's saved history catches up.
+  const inferred = new Set()
+  const prove = q => {
+    const d = Q[q]
+    if (!d) return
+    const alts = (d.p1 || []).filter(p => allowed(Q[p]))
+    for (const p of [...(d.pg || []), ...(alts.length === 1 ? alts : [])]) {
+      if (!doneIds.has(p)) { doneIds.add(p); inferred.add(p); prove(p) }
+    }
+  }
+  for (const q of inLog.keys()) prove(q)
   const prereqOk = q => (!Q[q].p1?.length || Q[q].p1.some(isDone)) && (Q[q].pg || []).every(isDone)
   const steps = order.map(q => {
     const d = Q[q]
@@ -161,7 +172,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
-    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state}
+    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
     const d = Q[s.quest]
