@@ -1,0 +1,10 @@
+*.json
+*.tmp
+.dev.vars*
+.wrangler/
+__pycache__/
+.venv/
+
+node_modules/
+*.log
+.DS_Store
