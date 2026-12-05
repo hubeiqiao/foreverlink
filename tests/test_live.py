@@ -147,13 +147,16 @@ class LiveTest(unittest.TestCase):
     def test_savedvariables_fallback(self):
         sv = self.dir / 'ForeverLink.lua'
         quests = '{\\"count\\":0,\\"quests\\":[]}'
+        recipes = '{\\"profession\\":\\"工程学\\",\\"recipes\\":[]}'
         player = '{\\"name\\":\\"Hunterx\\",\\"realm\\":\\"R\\"}'
         sv.write_text('ForeverLinkDB = {\n["last"] = {\n["quests"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
-                      '["player"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n},\n}\n' % (quests, player))
+                      '["recipes"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+                      '["player"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n},\n}\n' % (quests, recipes, player))
         st = live.State(fake_alias)
         live.apply_saved(st, sv)
         sec = st.data['characters']['id-Hunterx']['sections']['quests']
         self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
+        self.assertIn('工程学', st.data['characters']['id-Hunterx']['recipes'])  # UTF-8 survives the latin-1 reader
 
     def test_alias_matches_snapshot_id_for_name_realm_keys(self):
         import hashlib

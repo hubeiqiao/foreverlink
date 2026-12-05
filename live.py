@@ -280,8 +280,9 @@ def apply_saved(state, path):
         if kind in EVENT_KINDS or not isinstance(entry, dict) or 'body' not in entry:
             continue
         try:
-            body = json.loads(entry['body'])
-        except (TypeError, ValueError):
+            # snapshot.read returns Lua strings as latin-1 (other addons store binary); ForeverLink writes UTF-8 JSON.
+            body = json.loads(entry['body'].encode('latin-1').decode('utf-8'))
+        except (AttributeError, TypeError, ValueError):
             continue
         t = entry.get('t') or 0
         state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,
