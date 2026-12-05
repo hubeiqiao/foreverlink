@@ -43,10 +43,11 @@ export const liveTools = [
     'Use when the player asks about reputation: standing with a faction, how far to the next level, or which factions are close. Names and standing labels are as the game client shows them.',
     {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
   tool('talents', 'Talents',
-    'Use when the player asks about their talent build: points per tree, which talents and ranks are taken, unspent points, and the other spec when dual spec is used. Talent names are as the game client shows them.'),
+    'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names are as the game client shows them.'),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
+      profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
       sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor.'}}),
 ]
@@ -228,13 +229,22 @@ function dungeonLog(live, snapshot, args, now) {
 function talents(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.talents
-  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).')}
+  const leg = c?.sections?.legacy
+  const legacy = leg ? {...sectionMeta(leg, now), availablePoints: leg.data.available ?? null, totalPoints: leg.data.total ?? null,
+    trees: (leg.data.trees || []).map(t => {
+      const rows = [...new Set(t.nodes.map(n => n.y))].sort((a, b) => a - b)
+      const cols = [...new Set(t.nodes.map(n => n.x))].sort((a, b) => a - b)
+      return {tree: t.name, spent: t.spent, nodes: t.nodes.map(n => ({name: n.name ?? null, rank: n.rank, maxRank: n.max,
+        row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
+        effect: n.desc ?? null}))}
+    })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
+  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy}
   const d = sec.data
   const groups = (d.groups || []).map(g => ({group: g.group, active: g.group === d.active,
     build: g.trees.map(t => t.points).join('/'),
     trees: g.trees.map(t => ({tree: t.name, points: t.points,
       talents: t.talents.map(x => ({talent: x.name, rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
-  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups}
+  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy}
 }
 
 function reputation(live, snapshot, args, now) {
@@ -282,7 +292,9 @@ function craftPlan(live, snapshot, args, now) {
   const rank = RANKS[args.sort] ? args.sort : 'profit'
   const priceOf = p => (p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source, ...(p.listed !== undefined ? {listed: p.listed} : {})} : null)
   const plans = []
+  const profTerm = String(args.profession || '').trim().toLowerCase()
   for (const [prof, r] of Object.entries(sets)) {
+    if (profTerm && !prof.toLowerCase().includes(profTerm) && !String(profName(prof, {lang: 'zh'})).includes(profTerm)) continue
     for (const x of r.data.recipes) {
       if (filter && !String(x.name).toLowerCase().includes(filter) && !String(rname(x)).includes(args.recipe)) continue
       const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
@@ -339,7 +351,7 @@ function craftPlan(live, snapshot, args, now) {
       reagents: 'Each reagent is costed at the cheaper of its auction minimum and a vendor that sells it.',
       vendor: 'Vendor sale is instant and risk-free; vendorBreakEven true means buying every reagent and selling the result to a vendor does not lose money.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
-    plans: plans.slice(0, args.recipe ? 20 : 15),
+    plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
 

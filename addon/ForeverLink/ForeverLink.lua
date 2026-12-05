@@ -510,6 +510,57 @@ local function collectTalents()
   return out
 end
 
+-- Forever's legacy tree (C_Traits config type 3), the same reads DungeonsForeverClass makes:
+-- each node's rank, position, points needed in the tree, and its spell name and description.
+local LEGACY_TREES = { "专业", "冒险", "充裕" }
+local function collectLegacy()
+  local T = C_Traits
+  if not (T and T.GetConfigsByType and T.GetConfigInfo and T.GetTreeNodes and T.GetNodeInfo) then return nil, "no legacy tree API" end
+  local configs = T.GetConfigsByType(3)
+  local cid = type(configs) == "table" and configs[1]
+  if not cid then return nil, "no legacy tree config" end
+  local ci = T.GetConfigInfo(cid)
+  if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" then return nil, "no legacy trees" end
+  local out = { trees = {} }
+  for _, tid in ipairs(ci.treeIDs) do
+    local nodes = T.GetTreeNodes(tid)
+    if type(nodes) == "table" and #nodes > 0 and #out.trees < 3 then
+      local tree = { id = tid, name = LEGACY_TREES[#out.trees + 1], spent = 0, nodes = {} }
+      for _, nid in ipairs(nodes) do
+        local ni = T.GetNodeInfo(cid, nid)
+        if type(ni) == "table" then
+          local nd = { id = nid, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
+            x = (tonumber(ni.posX) or 0), y = (tonumber(ni.posY) or 0) }
+          for _, c in ipairs(ni.conditionIDs or {}) do
+            local cd = T.GetConditionInfo and T.GetConditionInfo(cid, c)
+            local need = type(cd) == "table" and tonumber(cd.spentAmountRequired) or 0
+            if need > (nd.needSpent or 0) then nd.needSpent = need end
+          end
+          local entry = type(ni.activeEntry) == "table" and ni.activeEntry.entryID
+          local e = entry and T.GetEntryInfo and T.GetEntryInfo(cid, entry)
+          local d = type(e) == "table" and e.definitionID and T.GetDefinitionInfo and T.GetDefinitionInfo(e.definitionID)
+          if type(d) == "table" and d.spellID then
+            nd.spell = d.spellID
+            local sp = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(d.spellID)
+            nd.name = type(sp) == "table" and sp.name or nil
+            local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(d.spellID)
+            if type(desc) == "string" and desc ~= "" then nd.desc = desc:sub(1, 400) end
+          end
+          tree.spent = tree.spent + nd.rank
+          tree.nodes[#tree.nodes + 1] = nd
+        end
+      end
+      table.sort(tree.nodes, function(a, b) return a.y < b.y or (a.y == b.y and a.x < b.x) end)
+      out.trees[#out.trees + 1] = tree
+    end
+  end
+  if T.GetTreeCurrencyInfo and out.trees[1] then
+    local cur = T.GetTreeCurrencyInfo(cid, out.trees[1].id, false)
+    if type(cur) == "table" and cur[1] then out.available, out.total = tonumber(cur[1].quantity), tonumber(cur[1].maxQuantity) end
+  end
+  return out
+end
+
 -- Quests an NPC actually offered when the player opened its dialog. Lets the assistant learn
 -- what quest data gets wrong (a missing prerequisite, a higher level gate). Reads only the
 -- dialog the player opened; nothing is clicked or requested.
@@ -613,7 +664,7 @@ end
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
-  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
 }
 
 local schedule
@@ -666,6 +717,7 @@ local events = {
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   PLAYER_EQUIPMENT_CHANGED = "equip",
+  TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
   UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
 }
@@ -719,7 +771,7 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)

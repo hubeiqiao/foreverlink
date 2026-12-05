@@ -114,5 +114,19 @@ console.log('saved fallback ok');
   assert.equal(tr.groups[0].build, '39/12/0')
   assert.equal(tr.groups[0].active, true)
   assert.equal(tr.groups[0].trees[0].talents[0].talent, '狂野怒火')
+  assert.equal(tr.legacy.status, 'unknown')
+  tl.characters.t1.sections.legacy = {eventTime: 95, source: 'general.log', data: {available: 8, total: 8, trees: [{name: '专业', spent: 0, nodes: [
+    {name: 'A', rank: 0, max: 5, x: 2400, y: 1750, desc: '效果A'}, {name: 'B', rank: 0, max: 2, x: 3300, y: 1750, needSpent: 5}, {name: 'C', rank: 0, max: 5, x: 3300, y: 850}]}]}}
+  const lg = liveQuery(null, tl, 'talents', {}, 100).legacy
+  assert.equal(lg.availablePoints, 8)
+  assert.deepEqual(lg.trees[0].nodes.map(n => [n.name, n.row, n.column]), [['A', 2, 1], ['B', 2, 2], ['C', 1, 2]])
+  assert.equal(lg.trees[0].nodes[1].needsPointsInTree, 5)
+}
+{
+  const any = liveQuery(snapshot, live, 'craft_plan', {}, now)
+  const prof = any.plans[0]?.profession
+  const only = liveQuery(snapshot, live, 'craft_plan', {profession: 'zzz-none'}, now)
+  assert.equal(only.plans.length, 0)
+  if (prof) assert.ok(liveQuery(snapshot, live, 'craft_plan', {profession: prof}, now).plans.every(p => p.profession === prof))
 }
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

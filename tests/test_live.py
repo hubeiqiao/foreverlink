@@ -74,6 +74,11 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(t['name'], t['points']) for t in g1], [('野兽控制', 6), ('射击', 5), ('生存', 0)])
         self.assertEqual([x['name'] for x in g1[0]['talents']], ['凶暴', '狂野怒火'])  # by tier
         self.assertEqual(sum(t['points'] for t in tal['groups'][1]['trees']), 0)
+        leg = c['sections']['legacy']['data']
+        self.assertEqual((leg['available'], leg['total'], len(leg['trees'])), (6, 8, 1))
+        t0 = leg['trees'][0]
+        self.assertEqual((t0['name'], t0['spent']), ('专业', 2))
+        self.assertEqual((t0['nodes'][1]['name'], t0['nodes'][1]['needSpent'], t0['nodes'][1]['desc']), ('商人好价', 5, '出售给商人的价格提高 2%。'))
         rep = c['sections']['rep']['data']
         self.assertEqual([(f['name'], f.get('group'), f['label'], f['value']) for f in rep['factions']],
                          [('暴风城', '联盟', '尊敬', 15000), ('海加尔山', None, '友善', 4200)])

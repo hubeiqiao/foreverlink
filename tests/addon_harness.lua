@@ -78,6 +78,18 @@ end
 function GetActiveTalentGroup() return 1 end
 function GetNumTalentGroups() return 2 end
 function UnitCharacterPoints() return 0 end
+C_Traits = {
+  GetConfigsByType = function(kind) return kind == 3 and { 77 } or {} end,
+  GetConfigInfo = function() return { treeIDs = { 900, 901 } } end,
+  GetTreeNodes = function(tid) return tid == 900 and { 1, 2 } or {} end,
+  GetNodeInfo = function(_, nid) return ({ [1] = { ranksPurchased = 2, maxRanks = 5, posX = 2400, posY = 1750, conditionIDs = {} },
+    [2] = { ranksPurchased = 0, maxRanks = 1, posX = 4200, posY = 1750, conditionIDs = { 5 }, activeEntry = { entryID = 50 } } })[nid] end,
+  GetConditionInfo = function() return { spentAmountRequired = 5 } end,
+  GetEntryInfo = function() return { definitionID = 60 } end,
+  GetDefinitionInfo = function() return { spellID = 1234 } end,
+  GetTreeCurrencyInfo = function() return { { quantity = 6, maxQuantity = 8 } } end,
+}
+C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetSpellDescription = function() return "出售给商人的价格提高 2%。" end }
 local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
