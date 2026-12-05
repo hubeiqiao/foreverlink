@@ -68,6 +68,10 @@ local questScenario = {
       objectives = { { text = "Shrunken Head: 1/1", type = "item", finished = true, numFulfilled = 1, numRequired = 1 } } },
   },
   empty = {},
+  utf8 = {
+    { title = string.rep("Jöe 雪", 200), questID = 7, level = 1,
+      objectives = { { text = "Ö: 1/2", type = "item", finished = false, numFulfilled = 1, numRequired = 2 } } },
+  },
 }
 local entries = questScenario[scenario] or questScenario.basic
 C_QuestLog = {
@@ -95,7 +99,7 @@ Auctionator = { API = { v1 = {
 C_TradeSkillUI = {
   GetAllRecipeIDs = function() return { 3171, 9999 } end,
   GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
-  GetBaseProfessionInfo = function() return { professionName = "Alchemy", skillLevel = 150, maxSkillLevel = 225 } end,
+  GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225 } end,
   GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
     reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
 }

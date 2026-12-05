@@ -41,11 +41,14 @@ function pickCharacter(live, args) {
   return [id, live?.characters?.[id] || null]
 }
 
+// When the addon wrote it (log line time, else the addon's own clock). Not observedAt:
+// a restarted companion re-reads old lines and would make a silent addon look live.
+const written = r => r?.lineTime || r?.eventTime || 0
 function lastAddonRecord(c) {
   let t = 0
-  for (const s of Object.values(c?.sections || {})) t = Math.max(t, s.observedAt || 0)
-  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, r.observedAt || 0)
-  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, e.observedAt || 0)
+  for (const s of Object.values(c?.sections || {})) t = Math.max(t, written(s))
+  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, written(r))
+  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, written(e))
   return t || null
 }
 
@@ -144,8 +147,8 @@ function dungeonLog(live, args, now) {
   const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
   const names = itemNames(c)
   const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => ({
-    kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source, ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {}),
     ...(e.kind === 'loot' ? {item: e.data.id, name: e.data.name || names[e.data.id], count: e.data.count, instance: e.data.instance} : e.data),
+    kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source, ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {}),
   }))
   const player = c?.sections?.player
   const lock = c?.sections?.lockouts
@@ -157,7 +160,7 @@ function dungeonLog(live, args, now) {
 function craftPlan(live, snapshot, snapChar, args, now) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
-  const qty = args.quantity > 0 ? Math.floor(args.quantity) : 1
+  const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
   const bagSec = c?.sections?.bags
   const have = Object.fromEntries((bagSec?.data?.items || []).map(([i, n]) => [i, n]))
   const book = priceBook(c, snapshot, snapChar, now)
@@ -167,9 +170,11 @@ function craftPlan(live, snapshot, snapChar, args, now) {
   for (const [prof, r] of Object.entries(c?.recipes || {})) {
     for (const x of r.data.recipes) {
       if (filter && !String(x.name).toLowerCase().includes(filter)) continue
-      if (!x.mats?.length) continue
+      const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
+      if (!mats.length) continue
+      const incomplete = mats.length !== (x.mats || []).length
       const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
-      const reagents = x.mats.map(([mid, n]) => {
+      const reagents = mats.map(([mid, n]) => {
         const need = n * qty, owned = have[mid] || 0, p = book[mid]
         return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned),
           unitPrice: p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source} : null}
@@ -179,8 +184,8 @@ function craftPlan(live, snapshot, snapChar, args, now) {
       const stalePrices = [...reagents.filter(m => m.unitPrice?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
       const plan = {profession: prof, recipe: x.name, product: {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty,
         unitPrice: out ? {copper: out.copper, ageDays: out.ageDays, stale: out.stale, source: out.source} : null},
-      reagents, canCraftNow: Math.min(...x.mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
-      missingPrices, stalePrices}
+      reagents, canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
+      missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (!missingPrices.length) {
         const reagentValue = reagents.reduce((s, m) => s + m.unitPrice.copper * m.need, 0)
         const buyCost = reagents.reduce((s, m) => s + m.unitPrice.copper * m.toBuy, 0)

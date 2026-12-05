@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -53,41 +54,54 @@ class Tail:
     replaced, and stop at a NUL byte (a region the client has not written yet).
     """
 
+    NUL_PATIENCE = 20  # polls (~10 s) before a NUL run that never fills is skipped
+
     def __init__(self, path, from_end=False):
         self.path = Path(path)
         self.offset = None
         self.ident = None
         self.from_end = from_end
-        self.carry = b''
+        self.resets = 0        # bumps when the file is replaced or truncated
+        self.nul_at, self.nul_polls = None, 0
 
     def read(self):
         try:
             st = self.path.stat()
         except FileNotFoundError:
-            self.offset, self.ident, self.carry = None, None, b''
+            self.offset, self.ident = None, None
             return []
         ident = (st.st_ino, st.st_dev)
         if self.offset is None or ident != self.ident or st.st_size < self.offset:
-            self.offset = st.st_size if (self.from_end and self.offset is None and self.ident is None) else 0
-            self.ident, self.carry = ident, b''
+            fresh = self.offset is None and self.ident is None
+            self.offset = st.st_size if (self.from_end and fresh) else 0
+            if not fresh:
+                self.resets += 1
+            self.ident, self.nul_at, self.nul_polls = ident, None, 0
         if st.st_size <= self.offset:
             return []
         with open(self.path, 'rb') as f:
             f.seek(self.offset)
             data = f.read(min(st.st_size - self.offset, 8 << 20))
         nul = data.find(b'\0')
-        if nul >= 0:
+        if nul == 0:
+            # A region the client has not written yet. If it stays NUL, skip it.
+            if self.nul_at == self.offset:
+                self.nul_polls += 1
+            else:
+                self.nul_at, self.nul_polls = self.offset, 1
+            if self.nul_polls >= self.NUL_PATIENCE:
+                self.offset += len(data) - len(data.lstrip(b'\0'))
+                self.nul_at, self.nul_polls = None, 0
+            return []
+        if nul > 0:
             data = data[:nul]
         cut = data.rfind(b'\n')
         if cut < 0:
-            if len(self.carry) + len(data) > MAX_LINE:
+            if len(data) > MAX_LINE:  # a line this long is not ours: drop it
                 self.offset += len(data)
-                self.carry = b''
             return []
-        chunk = self.carry + data[:cut]
         self.offset += cut + 1
-        self.carry = b''
-        return [x.decode('utf-8', 'replace').rstrip('\r') for x in chunk.split(b'\n')]
+        return [x.decode('utf-8', 'replace').rstrip('\r') for x in data[:cut].split(b'\n')]
 
 
 class State:
@@ -101,6 +115,13 @@ class State:
         self.seen = set()                 # (session, seq) already applied
         self.current = None               # character id of the newest session
         self.changed = False
+
+    def reset_sessions(self):
+        """The client restarted (General.log emptied): forget per-session bookkeeping."""
+        self.parts.clear()
+        self.session_char.clear()
+        self.pending.clear()
+        self.seen.clear()
 
     def char(self, cid):
         return self.data['characters'].setdefault(cid, {'sections': {}, 'recipes': {}, 'events': [], 'errors': [], 'unavailable': {}})
@@ -183,6 +204,8 @@ class State:
 
     def apply(self, rec):
         session, kind, body = rec['session'], rec['kind'], rec['data']
+        if not isinstance(body, dict):
+            return
         if kind == 'player' and body.get('name'):
             cid = self.alias_fn(body['name'], body.get('realm') or '')
             self.session_char[session] = cid
@@ -191,7 +214,9 @@ class State:
                 self.apply(queued)
         cid = self.session_char.get(session)
         if cid is None:
-            self.pending.setdefault(session, []).append(rec)
+            queue = self.pending.setdefault(session, [])
+            queue.append(rec)
+            del queue[:-200]
             return
         c = self.char(cid)
         meta = {k: rec[k] for k in ('eventTime', 'lineTime', 'observedAt', 'source')}
@@ -201,8 +226,8 @@ class State:
             c['errors'] = (c['errors'] + [{'data': body, **meta}])[-20:]
         elif kind.endswith('.unavailable'):
             c['unavailable'][kind[:-12]] = {'reason': body.get('reason'), **meta}
-        elif kind.startswith('recipes.'):
-            c['recipes'][kind[8:]] = {'data': body, **meta}
+        elif kind == 'recipes' and body.get('profession'):
+            c['recipes'][str(body['profession'])] = {'data': body, **meta}
         elif kind == 'hello':
             c['client'] = {'data': body, **meta}
         else:
@@ -228,6 +253,13 @@ class State:
                     return
         events.append(ev)
         del events[:-MAX_EVENTS]
+        self.changed = True
+
+    def trim(self):
+        """Shrink an upload the server refused as too large: drop the oldest history first."""
+        for c in self.data['characters'].values():
+            del c['events'][:-100]
+            del c['errors'][:-5]
         self.changed = True
 
     def snapshot(self):
@@ -277,13 +309,19 @@ class Uploader:
             return True
         if time.time() - self.last_sent < self.min_interval:
             return False
-        self.token = self.token or self.get_token()
+        if not self.token:
+            self.token = self.get_token()
         req = urllib.request.Request(self.origin + '/live', body, {
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            if resp.status != 204:
-                raise ValueError('Unexpected upload status')
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status != 204:
+                    raise ValueError('Unexpected upload status')
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                self.token = None  # rotated token: read the Keychain again next time
+            raise
         self.last_sent, self.last_body = time.time(), body
         return True
 
@@ -298,6 +336,14 @@ def game_running(game):
     import subprocess
     exe = str(game / 'World of Warcraft.app/Contents/MacOS/World of Warcraft')
     return subprocess.run(['/usr/bin/pgrep', '-f', exe], capture_output=True).returncode == 0
+
+
+def feed(fn, lines):
+    for line in lines:
+        try:
+            fn(line)
+        except Exception as e:  # one malformed line must not stop the follower
+            print(f'skipped a log line ({type(e).__name__})', file=sys.stderr, flush=True)
 
 
 def run(game, origin, state_file, interval=0.5, once=False):
@@ -316,16 +362,21 @@ def run(game, origin, state_file, interval=0.5, once=False):
             state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game)}
             state.changed = True
             next_beat = time.time() + 60
-        for line in general.read():
-            state.feed_general(line)
-        for line in chat.read():
-            state.feed_chat(line)
+        resets = general.resets
+        lines = general.read()
+        if general.resets != resets:
+            state.reset_sessions()
+        feed(state.feed_general, lines)
+        feed(state.feed_chat, chat.read())
         for p in logs.glob('WoWCombatLog*.txt'):
             if p not in combat:
-                combat[p] = Tail(p, from_end=bool(combat) or time.time() - p.stat().st_mtime > 3600)
+                try:
+                    old = time.time() - p.stat().st_mtime > 3600
+                except OSError:
+                    continue
+                combat[p] = Tail(p, from_end=bool(combat) or old)
         for p, tail in list(combat.items()):
-            for line in tail.read():
-                state.feed_combat(line)
+            feed(state.feed_combat, tail.read())
         if state.changed:
             snap = state.snapshot()
             tmp = state_file.with_suffix('.tmp')
@@ -335,9 +386,11 @@ def run(game, origin, state_file, interval=0.5, once=False):
                 try:
                     if uploader.send(snap):
                         state.changed = False
-                except (urllib.error.URLError, OSError, ValueError) as e:
+                except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
                     code = getattr(e, 'code', None)
                     print(f'live upload failed ({code or type(e).__name__}); retrying', file=sys.stderr, flush=True)
+                    if code == 413:
+                        state.trim()
                     backoff = time.time() + 15
             elif not uploader:
                 state.changed = False

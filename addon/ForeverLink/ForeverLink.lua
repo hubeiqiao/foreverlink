@@ -87,9 +87,11 @@ local sinks = {}
 -- pushes the buffer to disk at once (technique from Witchcraft's LogCarrier, MIT,
 -- github.com/Geraldlol/witchcraft). /flk pad 0 turns the padding off for measurement.
 local PAD = "FLKP" .. string.rep("0", 3996)
-local padQueued = false
+local PAD_GAP = 2 -- seconds: at most one padding burst per gap, so bursts of records share it
+local padQueued, lastPad = false, -100
 local function flushPad()
   padQueued = false
+  lastPad = GetTime and GetTime() or 0
   local n = db and db.padLines or 25
   if n <= 0 or not (C_Log and C_Log.LogMessage) then return end
   for _ = 1, n do C_Log.LogMessage(PAD) end
@@ -99,7 +101,8 @@ sinks.clog = function(line)
   C_Log.LogMessage(line)
   if not padQueued then
     padQueued = true
-    C_Timer.After(0, flushPad)
+    local since = (GetTime and GetTime() or 0) - lastPad
+    C_Timer.After(since >= PAD_GAP and 0 or PAD_GAP - since, flushPad)
   end
   return true
 end
@@ -169,8 +172,30 @@ local function writeLine(sinkName, line)
 end
 
 -- Record line: FLK1 <session> <seq> <type> <part>/<total> <epoch> <payload chunk>
+-- Splits text into pieces of at most size bytes without cutting a UTF-8 character.
+local function chunks(body, size)
+  local out, start = {}, 1
+  while start <= #body do
+    local stop = math.min(#body, start + size - 1)
+    while stop < #body and stop > start do
+      local b = body:byte(stop + 1)
+      if b < 128 or b >= 192 then break end -- next byte starts a character
+      stop = stop - 1
+    end
+    out[#out + 1] = body:sub(start, stop)
+    start = stop + 1
+  end
+  if #out == 0 then out[1] = "" end
+  return out
+end
+
 local function emit(kind, payload, force)
-  local body = json(payload)
+  local ok, body = pcall(json, payload)
+  if not ok then
+    -- Restricted values (newer clients, in combat) can fail to encode: retry after combat.
+    pending[kind] = true
+    return
+  end
   if not force and lastHash[kind] == body then return end
   lastHash[kind] = body
   seq = seq + 1
@@ -178,11 +203,9 @@ local function emit(kind, payload, force)
   db.last[kind] = { t = time(), body = body } -- SavedVariables fallback
   local now = time()
   for _, sinkName in ipairs(activeSinks()) do
-    local size = sinkName == "whisper" and 200 or CHUNK
-    local total = math.max(1, math.ceil(#body / size))
-    for part = 1, total do
-      local chunk = body:sub((part - 1) * size + 1, part * size)
-      writeLine(sinkName, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, seq, kind, part, total, now, chunk))
+    local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
+    for part, chunk in ipairs(list) do
+      writeLine(sinkName, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, seq, kind, part, #list, now, chunk))
     end
   end
 end
@@ -445,7 +468,7 @@ local function run(kind)
   if kind == "recipes" then
     chardb.recipes = chardb.recipes or {}
     chardb.recipes[data.profession] = data
-    emit("recipes." .. data.profession, data)
+    emit("recipes", data) -- the profession name travels in the payload (it may contain spaces)
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end

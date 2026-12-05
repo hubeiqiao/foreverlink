@@ -103,6 +103,32 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(len(encs), 1)
         self.assertEqual(encs[0]['alsoSeenIn'], ['combatlog'])
 
+    def test_profession_with_space_and_utf8_split_across_chunks(self):
+        lines = addon_lines('utf8')
+        quest_parts = [x for x in lines if ' quests ' in x]
+        self.assertGreater(len(quest_parts), 1)  # the long title really is split
+        st = self.state_from(as_general_log(lines))
+        c = st.snapshot()['characters']['id-Hunterx']
+        self.assertEqual(c['sections']['quests']['data']['quests'][0]['title'], 'Jöe 雪' * 200)
+        self.assertIn('First Aid', c['recipes'])
+
+    def test_nul_run_that_never_fills_is_skipped(self):
+        text = as_general_log(addon_lines()).encode()
+        self.log.write_bytes(b'\0' * 64 + text)
+        tail, st = live.Tail(self.log), live.State(fake_alias)
+        for _ in range(live.Tail.NUL_PATIENCE + 1):
+            for line in tail.read():
+                st.feed_general(line)
+        self.assertIn('quests', st.data['characters']['id-Hunterx']['sections'])
+
+    def test_truncation_counts_as_reset(self):
+        self.log.write_bytes(as_general_log(addon_lines()).encode())
+        tail = live.Tail(self.log)
+        tail.read()
+        self.log.write_bytes(b'')
+        tail.read()
+        self.assertEqual(tail.resets, 1)
+
     def test_skill_console_line(self):
         st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +
                              '  [N][Console] Skill 171 increased from 150 to 151\r\n')
