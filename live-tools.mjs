@@ -226,6 +226,15 @@ function dungeonLog(live, snapshot, args, now) {
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }
 
+// Class tree names in talent-window order, for clients that only expose one combined trait tree.
+const CLASS_TREES = {
+  WARRIOR: [['武器', 'Arms'], ['狂怒', 'Fury'], ['防护', 'Protection']], PALADIN: [['神圣', 'Holy'], ['防护', 'Protection'], ['惩戒', 'Retribution']],
+  HUNTER: [['野兽控制', 'Beast Mastery'], ['射击', 'Marksmanship'], ['生存', 'Survival']], ROGUE: [['刺杀', 'Assassination'], ['战斗', 'Combat'], ['敏锐', 'Subtlety']],
+  PRIEST: [['戒律', 'Discipline'], ['神圣', 'Holy'], ['暗影', 'Shadow']], SHAMAN: [['元素', 'Elemental'], ['增强', 'Enhancement'], ['恢复', 'Restoration']],
+  MAGE: [['奥术', 'Arcane'], ['火焰', 'Fire'], ['冰霜', 'Frost']], WARLOCK: [['痛苦', 'Affliction'], ['恶魔学识', 'Demonology'], ['毁灭', 'Destruction']],
+  DRUID: [['平衡', 'Balance'], ['野性战斗', 'Feral Combat'], ['恢复', 'Restoration']],
+}
+
 function talents(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.talents
@@ -240,9 +249,10 @@ function talents(live, snapshot, args, now) {
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
   if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy}
   const d = sec.data
+  const job = c?.sections?.player?.data?.class ?? snapshot?.characters?.find(x => x.id === id)?.job
   const groups = (d.groups || []).map(g => ({group: g.group, active: g.group === d.active,
     build: g.trees.map(t => t.points).join('/'),
-    trees: g.trees.map(t => ({tree: t.name, points: t.points,
+    trees: g.trees.map((t, i) => ({tree: t.name ?? CLASS_TREES[job]?.[i]?.[zh(args) ? 0 : 1] ?? null, points: t.points,
       talents: t.talents.map(x => ({talent: x.name, rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
   return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy}
 }

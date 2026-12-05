@@ -78,15 +78,28 @@ end
 function GetActiveTalentGroup() return 1 end
 function GetNumTalentGroups() return 2 end
 function UnitCharacterPoints() return 0 end
+-- Class talents in one trait tree (config 88, tree 950): three clusters of columns.
+local classNodes = {
+  [11] = { ranksPurchased = 5, maxRanks = 5, posX = 1000, posY = 100, name = "凶暴" },
+  [12] = { ranksPurchased = 1, maxRanks = 1, posX = 1300, posY = 700, name = "狂野怒火" },
+  [13] = { ranksPurchased = 5, maxRanks = 5, posX = 5000, posY = 100, name = "致命射击" },
+  [14] = { ranksPurchased = 0, maxRanks = 3, posX = 9000, posY = 100, name = "生存本能" },
+}
+if scenario == "traits" then
+  GetNumTalentTabs = nil
+  C_ClassTalents = { GetActiveConfigID = function() return 88 end }
+end
 C_Traits = {
   GetConfigsByType = function(kind) return kind == 3 and { 77 } or {} end,
-  GetConfigInfo = function() return { treeIDs = { 900, 901 } } end,
-  GetTreeNodes = function(tid) return tid == 900 and { 1, 2 } or {} end,
-  GetNodeInfo = function(_, nid) return ({ [1] = { ranksPurchased = 2, maxRanks = 5, posX = 2400, posY = 1750, conditionIDs = {} },
+  GetConfigInfo = function(cid) return cid == 88 and { treeIDs = { 950 } } or { treeIDs = { 900, 901 } } end,
+  GetTreeNodes = function(tid) return tid == 950 and { 11, 12, 13, 14 } or tid == 900 and { 1, 2 } or {} end,
+  GetNodeInfo = function(cid, nid)
+    if cid == 88 then local n = classNodes[nid]; return { ranksPurchased = n.ranksPurchased, maxRanks = n.maxRanks, posX = n.posX, posY = n.posY, entryIDs = { 1000 + nid } } end
+    return ({ [1] = { ranksPurchased = 2, maxRanks = 5, posX = 2400, posY = 1750, conditionIDs = {} },
     [2] = { ranksPurchased = 0, maxRanks = 1, posX = 4200, posY = 1750, conditionIDs = { 5 }, activeEntry = { entryID = 50 } } })[nid] end,
   GetConditionInfo = function() return { spentAmountRequired = 5 } end,
-  GetEntryInfo = function() return { definitionID = 60 } end,
-  GetDefinitionInfo = function() return { spellID = 1234 } end,
+  GetEntryInfo = function(_, eid) return { definitionID = eid > 1000 and eid or 60 } end,
+  GetDefinitionInfo = function(def) if def > 1000 then return { overrideName = classNodes[def - 1000].name } end return { spellID = 1234 } end,
   GetTreeCurrencyInfo = function() return { { quantity = 6, maxQuantity = 8 } } end,
 }
 C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetSpellDescription = function() return "出售给商人的价格提高 2%。" end }

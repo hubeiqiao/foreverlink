@@ -115,6 +115,10 @@ console.log('saved fallback ok');
   assert.equal(tr.groups[0].active, true)
   assert.equal(tr.groups[0].trees[0].talents[0].talent, '狂野怒火')
   assert.equal(tr.legacy.status, 'unknown')
+  const tn = structuredClone(tl)
+  tn.characters.t1.sections.player = {eventTime: 90, data: {class: 'HUNTER'}}
+  tn.characters.t1.sections.talents.data.groups[0].trees.forEach(t => { t.name = null })
+  assert.deepEqual(liveQuery(null, tn, 'talents', {}, 100).groups[0].trees.map(t => t.tree), ['野兽控制', '射击', '生存'])
   tl.characters.t1.sections.legacy = {eventTime: 95, source: 'general.log', data: {available: 8, total: 8, trees: [{name: '专业', spent: 0, nodes: [
     {name: 'A', rank: 0, max: 5, x: 2400, y: 1750, desc: '效果A'}, {name: 'B', rank: 0, max: 2, x: 3300, y: 1750, needSpent: 5}, {name: 'C', rank: 0, max: 5, x: 3300, y: 850}]}]}}
   const lg = liveQuery(null, tl, 'talents', {}, 100).legacy

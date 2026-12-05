@@ -501,8 +501,74 @@ local function talentGroup(group)
   return tabs
 end
 
+-- Newer clients (Forever included) keep class talents in one C_Traits tree: nodes are split into
+-- the three class trees by the two widest horizontal gaps, the way the talent window lays them out.
+local function traitTalents()
+  local T, CT = C_Traits, C_ClassTalents
+  local cid = CT.GetActiveConfigID()
+  local ci = cid and T.GetConfigInfo(cid)
+  if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" or not ci.treeIDs[1] then return nil, "no active talent config" end
+  local nodes = {}
+  for _, nid in ipairs(T.GetTreeNodes(ci.treeIDs[1]) or {}) do
+    local ni = T.GetNodeInfo(cid, nid)
+    local eid = type(ni) == "table" and ((ni.activeEntry and ni.activeEntry.entryID) or (ni.entryIDs and ni.entryIDs[1]))
+    local e = eid and T.GetEntryInfo(cid, eid)
+    local d = type(e) == "table" and e.definitionID and T.GetDefinitionInfo(e.definitionID)
+    if type(d) == "table" then
+      local name = d.overrideName
+      if not name and d.spellID and C_Spell and C_Spell.GetSpellInfo then
+        local sp = C_Spell.GetSpellInfo(d.spellID)
+        name = type(sp) == "table" and sp.name or nil
+      end
+      nodes[#nodes + 1] = { name = name, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
+        x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0 }
+    end
+  end
+  if #nodes == 0 then return nil, "no talent nodes" end
+  local xs, seen = {}, {}
+  for _, n in ipairs(nodes) do if not seen[n.x] then seen[n.x] = true; xs[#xs + 1] = n.x end end
+  table.sort(xs)
+  local gaps = {}
+  for i = 2, #xs do gaps[#gaps + 1] = { at = xs[i], size = xs[i] - xs[i - 1] } end
+  table.sort(gaps, function(a, b) return a.size > b.size end)
+  local cuts = {}
+  for i = 1, math.min(2, #gaps) do cuts[#cuts + 1] = gaps[i].at end
+  table.sort(cuts)
+  local trees = { { points = 0, talents = {} }, { points = 0, talents = {} }, { points = 0, talents = {} } }
+  for _, n in ipairs(nodes) do
+    local t = 1
+    for _, c in ipairs(cuts) do if n.x >= c then t = t + 1 end end
+    n.tree = t
+  end
+  for t = 1, 3 do
+    local ys, cols, sy, sx = {}, {}, {}, {}
+    for _, n in ipairs(nodes) do
+      if n.tree == t then
+        if not sy[n.y] then sy[n.y] = true; ys[#ys + 1] = n.y end
+        if not sx[n.x] then sx[n.x] = true; cols[#cols + 1] = n.x end
+      end
+    end
+    table.sort(ys); table.sort(cols)
+    local rowOf, colOf = {}, {}
+    for i, v in ipairs(ys) do rowOf[v] = i end
+    for i, v in ipairs(cols) do colOf[v] = i end
+    for _, n in ipairs(nodes) do
+      if n.tree == t then
+        trees[t].points = trees[t].points + n.rank
+        if n.rank > 0 then trees[t].talents[#trees[t].talents + 1] = { name = n.name, tier = rowOf[n.y], col = colOf[n.x], rank = n.rank, max = n.max } end
+      end
+    end
+    table.sort(trees[t].talents, function(a, b) return a.tier < b.tier or (a.tier == b.tier and a.col < b.col) end)
+  end
+  return { active = 1, source = "C_ClassTalents", unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil,
+    groups = { { group = 1, trees = trees } } }
+end
+
 local function collectTalents()
-  if not (GetNumTalentTabs and GetTalentInfo and GetNumTalents) then return nil, "no talent API" end
+  if not (GetNumTalentTabs and GetTalentInfo and GetNumTalents and GetNumTalentTabs() > 0) then
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetTreeNodes then return traitTalents() end
+    return nil, "no talent API"
+  end
   local active = GetActiveTalentGroup and GetActiveTalentGroup() or 1
   local groups = GetNumTalentGroups and GetNumTalentGroups() or 1
   local out = { active = active, unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil, groups = {} }

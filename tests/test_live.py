@@ -86,6 +86,14 @@ class LiveTest(unittest.TestCase):
         offers = c['sections']['offers']['data']['npcs']
         self.assertEqual([(o['npc'], o['lvl'], o['q'], o['full']) for o in offers], [(40833, 58, [92533, 93127], True)])
 
+    def test_talents_from_class_trait_tree(self):
+        st = self.state_from(as_general_log(addon_lines('traits')))
+        tal = st.snapshot()['characters']['id-Hunterx']['sections']['talents']['data']
+        trees = tal['groups'][0]['trees']
+        self.assertEqual([t['points'] for t in trees], [6, 5, 0])
+        self.assertEqual([(x['name'], x['tier'], x['col']) for x in trees[0]['talents']], [('凶暴', 1, 1), ('狂野怒火', 2, 2)])
+        self.assertEqual(tal['source'], 'C_ClassTalents')
+
     def test_empty_quest_log_is_known_not_missing(self):
         st = self.state_from(as_general_log(addon_lines('empty')))
         q = st.snapshot()['characters']['id-Hunterx']['sections']['quests']['data']
