@@ -42,6 +42,8 @@ export const liveTools = [
   tool('reputation', 'Reputation',
     'Use when the player asks about reputation: standing with a faction, how far to the next level, or which factions are close. Names and standing labels are as the game client shows them.',
     {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
+  tool('talents', 'Talents',
+    'Use when the player asks about their talent build: points per tree, which talents and ranks are taken, unspent points, and the other spec when dual spec is used. Talent names are as the game client shows them.'),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
@@ -223,6 +225,18 @@ function dungeonLog(live, snapshot, args, now) {
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }
 
+function talents(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const sec = c?.sections?.talents
+  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).')}
+  const d = sec.data
+  const groups = (d.groups || []).map(g => ({group: g.group, active: g.group === d.active,
+    build: g.trees.map(t => t.points).join('/'),
+    trees: g.trees.map(t => ({tree: t.name, points: t.points,
+      talents: t.talents.map(x => ({talent: x.name, rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
+  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups}
+}
+
 function reputation(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.rep
@@ -344,6 +358,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'professions') return professions(live, snapshot, args, now)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
+  if (name === 'talents') return talents(live, snapshot, {...args, id}, now)
   if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now)
   throw Error('Invalid query')
 }

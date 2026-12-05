@@ -479,6 +479,37 @@ local function collectRep()
   return { factions = out, collapsed = collapsed }
 end
 
+-- Talents per tree for the active group (and the other group when dual spec exists).
+-- GetTalentTabInfo's returns differ between client generations, so points are summed from ranks.
+local function talentGroup(group)
+  local tabs = {}
+  for tab = 1, GetNumTalentTabs() do
+    local a, b = GetTalentTabInfo(tab, false, false, group)
+    local name = type(a) == "string" and a or b
+    local list, spent = {}, 0
+    for i = 1, GetNumTalents(tab, false, false) do
+      local tname, _, tier, column, rank, maxRank = GetTalentInfo(tab, i, false, false, group)
+      if tname then
+        rank = rank or 0
+        spent = spent + rank
+        if rank > 0 then list[#list + 1] = { name = tname, tier = tier, col = column, rank = rank, max = maxRank } end
+      end
+    end
+    table.sort(list, function(x, y) return x.tier < y.tier or (x.tier == y.tier and x.col < y.col) end)
+    tabs[#tabs + 1] = { name = name, points = spent, talents = list }
+  end
+  return tabs
+end
+
+local function collectTalents()
+  if not (GetNumTalentTabs and GetTalentInfo and GetNumTalents) then return nil, "no talent API" end
+  local active = GetActiveTalentGroup and GetActiveTalentGroup() or 1
+  local groups = GetNumTalentGroups and GetNumTalentGroups() or 1
+  local out = { active = active, unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil, groups = {} }
+  for g = 1, groups do out.groups[#out.groups + 1] = { group = g, trees = talentGroup(g) } end
+  return out
+end
+
 -- Quests an NPC actually offered when the player opened its dialog. Lets the assistant learn
 -- what quest data gets wrong (a missing prerequisite, a higher level gate). Reads only the
 -- dialog the player opened; nothing is clicked or requested.
@@ -582,7 +613,7 @@ end
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
-  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents,
 }
 
 local schedule
@@ -635,6 +666,7 @@ local events = {
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   PLAYER_EQUIPMENT_CHANGED = "equip",
+  CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
   UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
 }
 
@@ -687,7 +719,7 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "pos", "equip", "rep", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)

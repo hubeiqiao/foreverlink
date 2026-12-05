@@ -66,6 +66,18 @@ local factions = {
 }
 function GetNumFactions() return #factions end
 function GetFactionInfo(i) return unpack(factions[i]) end
+-- Classic Era style: GetTalentTabInfo returns id first; two talent groups (dual spec).
+local trees = { { "野兽控制", { { "狂野怒火", 7, 2, 1, 1 }, { "凶暴", 2, 2, 5, 5 } } }, { "射击", { { "致命射击", 2, 3, 5, 5 } } }, { "生存", {} } }
+function GetNumTalentTabs() return #trees end
+function GetTalentTabInfo(tab) return 360 + tab, trees[tab][1], "", "", 0 end
+function GetNumTalents(tab) return #trees[tab][2] end
+function GetTalentInfo(tab, i, _, _, group)
+  local t = trees[tab][2][i]
+  return t[1], "", t[2], t[3], group == 2 and 0 or t[4], t[5]
+end
+function GetActiveTalentGroup() return 1 end
+function GetNumTalentGroups() return 2 end
+function UnitCharacterPoints() return 0 end
 local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }

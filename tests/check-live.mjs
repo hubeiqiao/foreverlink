@@ -106,4 +106,13 @@ console.log('saved fallback ok');
   assert.deepEqual(rr.collapsedGroups, ['其他'])
   assert.equal(liveQuery(null, {characters: {r1: {sections: {}}}, currentCharacter: 'r1'}, 'reputation', {}, 100).status, 'unknown')
 }
+{
+  const tl = {currentCharacter: 't1', characters: {t1: {sections: {talents: {eventTime: 90, source: 'general.log', data: {active: 1, unspent: 0, groups: [
+    {group: 1, trees: [{name: '野兽控制', points: 39, talents: [{name: '狂野怒火', tier: 7, col: 2, rank: 1, max: 1}]}, {name: '射击', points: 12, talents: []}, {name: '生存', points: 0, talents: []}]},
+    {group: 2, trees: [{name: '野兽控制', points: 0, talents: []}, {name: '射击', points: 0, talents: []}, {name: '生存', points: 0, talents: []}]}]}}}}}}
+  const tr = liveQuery(null, tl, 'talents', {}, 100)
+  assert.equal(tr.groups[0].build, '39/12/0')
+  assert.equal(tr.groups[0].active, true)
+  assert.equal(tr.groups[0].trees[0].talents[0].talent, '狂野怒火')
+}
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

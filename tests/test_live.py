@@ -68,6 +68,12 @@ class LiveTest(unittest.TestCase):
         pos = c['sections']['pos']['data']
         self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
         self.assertEqual(c['sections']['equip']['data']['items'], [[2, 15411], [11, 19325]])
+        tal = c['sections']['talents']['data']
+        self.assertEqual((tal['active'], tal['unspent']), (1, 0))
+        g1 = tal['groups'][0]['trees']
+        self.assertEqual([(t['name'], t['points']) for t in g1], [('野兽控制', 6), ('射击', 5), ('生存', 0)])
+        self.assertEqual([x['name'] for x in g1[0]['talents']], ['凶暴', '狂野怒火'])  # by tier
+        self.assertEqual(sum(t['points'] for t in tal['groups'][1]['trees']), 0)
         rep = c['sections']['rep']['data']
         self.assertEqual([(f['name'], f.get('group'), f['label'], f['value']) for f in rep['factions']],
                          [('暴风城', '联盟', '尊敬', 15000), ('海加尔山', None, '友善', 4200)])
