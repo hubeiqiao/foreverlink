@@ -140,6 +140,16 @@ class LiveTest(unittest.TestCase):
         sec = st.data['characters']['id-Hunterx']['sections']['quests']
         self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
 
+    def test_alias_matches_snapshot_id_for_name_realm_keys(self):
+        import hashlib
+        sv = self.dir / 'WTF/Account/1#1/SavedVariables'
+        sv.mkdir(parents=True)
+        (sv / 'BagBrother.lua').write_text('BrotherBags = {\n["PvP"] = {\n["Hunterx Moonstalker"] = {\n["level"] = 59,\n},\n},\n}\n')
+        alias, _ = live.make_alias(self.dir)
+        prefix = hashlib.sha256(str(sv).encode()).hexdigest()[:8] + '-'
+        # snapshot.py: sha256(BagBrother name + ' ' + realm key)
+        self.assertEqual(alias('Hunterx', 'Moonstalker'), prefix + hashlib.sha256(b'Hunterx Moonstalker PvP').hexdigest()[:8])
+
     def test_skill_console_line(self):
         st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +
                              '  [N][Console] Skill 171 increased from 150 to 151\r\n')

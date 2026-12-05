@@ -311,6 +311,10 @@ def make_alias(game):
         pass
 
     def alias(name, realm):
+        # BagBrother on Forever stores "Name Realm" under a shared realm key ("PvP"); older clients store "Name" under the realm.
+        full = f'{name} {realm}'
+        if full in realms:
+            return prefix + hashlib.sha256(f'{full} {realms[full]}'.encode()).hexdigest()[:8]
         key = realms.get(name, realm)
         return prefix + hashlib.sha256(f'{name} {key}'.encode()).hexdigest()[:8]
     return alias, saved
