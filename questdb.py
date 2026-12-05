@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import re
+import zlib
 from pathlib import Path
 
 import cbor2
@@ -48,15 +49,25 @@ class Store:
             return {i + 1: x for i, x in enumerate(v)}
         return v if isinstance(v, dict) else {}
 
-    def ids(self, entity):
-        import zlib
-        data = base64.b64decode(self.raw(f'{entity}-IDS'))
-        for wbits in (-15, 15, 31):  # C_EncodingUtil.DecompressString method 1 (deflate)
+    def packed(self, key):
+        # C_EncodingUtil.DecompressString method 1 (deflate), then CBOR.
+        data = base64.b64decode(self.raw(key))
+        for wbits in (-15, 15, 31):
             try:
-                return cbor2.loads(zlib.decompress(data, wbits))
+                return text(cbor2.loads(zlib.decompress(data, wbits)))
             except zlib.error:
                 pass
-        raise ValueError('Cannot read ' + entity + ' IDs')
+        raise ValueError('Cannot read ' + key)
+
+    def ids(self, entity):
+        return self.packed(f'{entity}-IDS')
+
+    def names(self, entity, locale='zhCN'):
+        # Localized names: block[0] is aligned with the entity's ID list.
+        if self.raw(f'l10n-{locale}-{entity}') is None:
+            return {}
+        block = self.packed(f'l10n-{locale}-{entity}')
+        return {i: n for i, n in zip(self.ids(entity), block[0]) if isinstance(n, str) and n}
 
 
 def text(v):
@@ -75,6 +86,18 @@ def zone_names(path=ZONES):
         for k, n in re.findall(r'\[(\d+)\]\s*=\s*"((?:[^"\\]|\\.)*)"', path.read_text(encoding='utf-8', errors='replace')):
             names.setdefault(int(k), n)
     return names
+
+
+def zone_names_zh():
+    # Questie zone translations: {"English name": "中文名"}.
+    out = {}
+    for f in (ADDONS / 'Questie/Localization/Translations/Zones').glob('*.lua'):
+        body = f.read_text(encoding='utf-8', errors='replace')
+        for en, block in re.findall(r'\["((?:[^"\\]|\\.)*)"\] = \{(.*?)\n    \}', body, re.S):
+            m = re.search(r'\["zhCN"\] = "((?:[^"\\]|\\.)*)"', block)
+            if m:
+                out[en] = m[1]
+    return out
 
 
 def flat_ids(v):
@@ -151,9 +174,31 @@ def build(kv=None):
             npcs.setdefault(n, 'Npc')
     out_npcs = {i: entity('Npc', i, 7) for i in npcs}
     out_objs = {i: entity('Object', i, 4) for i in objects}
+    # Chinese names (Questie's zhCN localization) next to the English ones.
+    zq = st.names('Quest')
+    zo = {}
+    if st.raw('l10n-zhCN-Quest') is not None:
+        block = st.packed('l10n-zhCN-Quest')
+        if len(block) > 1:
+            for i, lines in zip(st.ids('Quest'), block[1]):
+                if isinstance(lines, list):
+                    zo[i] = ' '.join(x for x in lines if isinstance(x, str))[:240]
+    for qid, q in quests.items():
+        if zq.get(qid):
+            q['zn'] = zq[qid]
+        if zo.get(qid):
+            q['zo'] = zo[qid]
+    for entity, table in (('Npc', out_npcs), ('Item', out_items), ('Object', out_objs)):
+        zn = st.names(entity)
+        for i, e in table.items():
+            if zn.get(i):
+                e['zn'] = zn[i]
+    used = {q.get('z') for q in quests.values()} | {e['at'][0] for t in (out_npcs, out_objs) for e in t.values() if e.get('at')}
+    zz = zone_names_zh()
     build_id = st.kv.get('BUILD-COMMIT') or st.kv.get('BUILD-TIME')
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'quests': quests,
-            'npcs': out_npcs, 'objects': out_objs, 'items': out_items}
+            'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
+            'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz}}
 
 
 if __name__ == '__main__':

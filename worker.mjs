@@ -54,7 +54,8 @@ export async function handleMcp(req,env){
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else if(liveToolNames.has(name)){
   const raw=env.LIVE?await liveStub(env).get():null
-  const out=liveQuery(d,raw?JSON.parse(raw):null,name,args)
+  const qdb=name==='quests'&&args.lang!=='en'?await env.DATA.get('questdb','json'):null
+  const out=liveQuery(d,raw?JSON.parse(raw):null,name,args,Date.now()/1000,qdb)
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else{
   if(!d)throw Error('No snapshot')

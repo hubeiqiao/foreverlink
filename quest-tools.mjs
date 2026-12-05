@@ -7,19 +7,20 @@ const MAX_STEPS = 40
 
 // Common names players use for attunement chains, mapped to the chain's last quest per faction.
 const ALIASES = [
-  {words: ['onyxia', 'ony', 'drakefire'], Alliance: 6502, Horde: 6602},
-  {words: ['molten core', 'attunement to the core'], Alliance: 7848, Horde: 7848},
-  {words: ['ubrs', 'upper blackrock', 'seal of ascension'], Alliance: 4742, Horde: 4742},
-  {words: ['blackwing', 'bwl'], Alliance: 7761, Horde: 7761},
+  {words: ['onyxia', 'ony', 'drakefire', '黑龙', '奥妮克希亚', '龙火护符'], Alliance: 6502, Horde: 6602},
+  {words: ['molten core', 'attunement to the core', '熔火之心', 'mc'], Alliance: 7848, Horde: 7848},
+  {words: ['ubrs', 'upper blackrock', 'seal of ascension', '黑上', '黑石塔上层', '晋升印章'], Alliance: 4742, Horde: 4742},
+  {words: ['blackwing', 'bwl', '黑翼', '黑翼之巢'], Alliance: 7761, Horde: 7761},
 ]
 
 export const questTools = [{
   name: 'quest_chain',
   title: 'Quest chain progress',
-  description: 'Use when the player asks how far they are in a quest chain or attunement (for example Onyxia, UBRS key, Molten Core, class quests) or where to go next. Pass an English quest name from any step, a quest ID, or onyxia / ubrs / molten core / blackwing. Returns every step for this character\'s race and class with done / in log / available / locked, and for the next steps the quest giver, zone and map coordinates.',
+  description: 'Use when the player asks how far they are in a quest chain or attunement (for example Onyxia, UBRS key, Molten Core, class quests) or where to go next. Pass a quest name (English or Chinese) from any step, a quest ID, or onyxia / ubrs / molten core / blackwing. Returns every step for this character\'s race and class with done / in log / available / locked, and for the next steps the quest giver, zone and map coordinates.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
-    quest: {type: 'string', description: 'English quest name (part is fine), quest ID, or onyxia / ubrs / molten core / blackwing.'},
+    quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or onyxia / ubrs / molten core / blackwing.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh (official Chinese quest, NPC, item and zone names); pass en only when the user writes in English. Use the returned names as they are instead of translating them.'},
   }, required: ['quest'], additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }]
@@ -38,20 +39,20 @@ function who(snapChar, liveChar) {
   }
 }
 
-function place(db, ref) {
+function place(db, ref, L) {
   if (!ref) return null
   const out = []
   for (const n of ref.npc || []) {
     const e = db.npcs[n]
-    if (e) out.push({npc: e.n, ...(e.t ? {title: e.t} : {}), zone: e.at?.[0] ?? null, x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
+    if (e) out.push({npc: L.name(e), ...(e.t && !L.zh ? {title: e.t} : {}), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
   }
   for (const o of ref.obj || []) {
     const e = db.objects[o]
-    if (e) out.push({object: e.n, zone: e.at?.[0] ?? null, x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
+    if (e) out.push({object: L.name(e), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
   }
   for (const i of ref.item || []) {
     const e = db.items[i]
-    if (e) out.push({item: e.n, droppedBy: (e.d || []).map(n => db.npcs[n]).filter(Boolean).map(x => ({npc: x.n, zone: x.at?.[0] ?? null}))})
+    if (e) out.push({item: L.name(e), droppedBy: (e.d || []).map(n => db.npcs[n]).filter(Boolean).map(x => ({npc: L.name(x), zone: L.zone(x.at?.[0])}))})
   }
   return out.slice(0, 4)
 }
@@ -64,6 +65,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const me = who(snapChar, liveChar)
   const Q = db.quests
   const allowed = q => q && has(q.r, me.raceBit) && has(q.c, me.classBit)
+  const useZh = args.lang !== 'en'
+  const L = {zh: useZh, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db.zonesZh?.[z]) || z : null),
+    objective: q => (useZh && q.zo) || q.o}
 
   // Find the target quest.
   const term = String(args.quest || '').trim().toLowerCase()
@@ -74,8 +78,10 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   }
   let candidates = []
   if (!target) {
-    for (const [qid, q] of Object.entries(Q)) if (allowed(q) && q.n?.toLowerCase().includes(term)) candidates.push(Number(qid))
-    candidates.sort((a, b) => (Q[b].n.toLowerCase() === term) - (Q[a].n.toLowerCase() === term) || (Q[a].l || 0) - (Q[b].l || 0))
+    const hit = q => q.n?.toLowerCase().includes(term) || (q.zn && q.zn.includes(term))
+    const exact = q => q.n?.toLowerCase() === term || q.zn === term
+    for (const [qid, q] of Object.entries(Q)) if (allowed(q) && hit(q)) candidates.push(Number(qid))
+    candidates.sort((a, b) => exact(Q[b]) - exact(Q[a]) || (Q[a].l || 0) - (Q[b].l || 0))
     target = candidates[0] ?? null
   }
   if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
@@ -132,20 +138,20 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
-    return {quest: q, name: d.n, level: d.l, minLevel: d.rl, zone: d.z, state}
+    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
     const d = Q[s.quest]
     const log = inLog.get(s.quest)
-    return {...s, objective: d.o,
-      ...(s.state === 'available' || s.state === 'needs_level' ? {pickUpFrom: place(db, d.s)} : {}),
-      turnInTo: place(db, d.f),
+    return {...s, objective: L.objective(d),
+      ...(s.state === 'available' || s.state === 'needs_level' ? {pickUpFrom: place(db, d.s, L)} : {}),
+      turnInTo: place(db, d.f, L),
       ...(log ? {progress: (log.objectives || []).map(o => ({text: o.text, done: o.done, have: o.have, need: o.need}))} : {})}
   })
   const questieSaved = snapshot?.savedUTC?.[String(id).split('-')[0] + '-Questie'] ?? null
   return {
-    character: id, level: me.level, target: {quest: target, name: Q[target].n},
-    ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: Q[q].n, level: Q[q].l}))} : {}),
+    character: id, level: me.level, target: {quest: target, name: L.name(Q[target])},
+    ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: L.name(Q[q]), level: Q[q].l}))} : {}),
     doneCount: steps.filter(s => s.state === 'done').length, stepCount: steps.length,
     next: focus, steps,
     sources: {

@@ -17,8 +17,11 @@ assert.equal(q.quests[0].objectives[0].remaining, 7)
 assert.equal(q.questieCompletedCount, 3)
 
 const p = liveQuery(snapshot, live, 'professions', {}, now)
-assert.equal(p.recipes.Alchemy.recipes[0].reagents[0].count, 1)
-assert.equal(p.skills.list[0].name, 'Alchemy')
+assert.equal(p.recipes['炼金术'].recipes[0].reagents[0].count, 1) // Chinese names by default
+assert.equal(p.skills.list[0].name, '炼金术')
+const pe = liveQuery(snapshot, live, 'professions', {lang: 'en'}, now)
+assert.equal(pe.skills.list[0].name, 'Alchemy')
+assert.ok(pe.recipes.Alchemy)
 
 const d = liveQuery(snapshot, live, 'dungeon_log', {sinceMinutes: 10 ** 9}, now)
 assert.equal(d.events.filter(e => e.kind === 'loot')[0].name, 'Bruiseweed')
@@ -49,17 +52,22 @@ assert.equal(liveQuery(snapshot, null, 'quests', {id: 'x-1'}, now).status, 'unkn
 const saved = {savedUTC: {'aaaa1111-BagBrother': '2026-12-04T23:37:00+00:00'}, markets: {m: {'2589': {copper: 10, scanDay: '2020-01-01'}, '2581': {copper: 50, scanDay: '2020-01-01'}}},
   characters: [{id: 'aaaa1111-bbbb2222', level: 59, market: 'm', bags: {0: [{slot: 1, id: 2589, count: 7}], 1: [{slot: 1, id: 2589, count: 3}]},
     savedRecipes: {source: 'DungeonsForeverProf SavedVariables', itemNames: {2589: 'Linen Cloth', 2581: 'Heavy Linen Bandage'},
+      itemNamesZh: {2589: '亚麻布', 2581: '厚亚麻绷带'},
       vendor: {2589: [1, null, 0], 2581: [60, null, 0], 9999: [500, null, 1], 3371: [1, 4, 0]},
       ahScan: {at: 1796440000, prices: {2589: [8, 900], 9999: [100000, 2]}},
       professions: {'first-aid': {name: 'First Aid', observedAt: 1796440000, learnedCount: 1, windowCount: 3,
-        recipes: [{spell: 3276, name: 'Heavy Linen Bandage', item: 2581, min: 1, max: 1, mats: [[2589, 2]]},
+        recipes: [{spell: 3276, name: 'Heavy Linen Bandage', nameZh: '厚亚麻绷带', item: 2581, min: 1, max: 1, mats: [[2589, 2]]},
           {spell: 1, name: 'Bound Thing', item: 9999, min: 1, max: 1, mats: [[3371, 1]]}]}}}},
     {id: 'aaaa1111-cccc3333', level: 6, bags: {}}]}
 const closed = {version: 1, characters: {}, heartbeat: {at: 1796450000, gameRunning: false}, currentCharacter: null}
 const sp = liveQuery(saved, closed, 'professions', {}, 1796450005)
 assert.equal(sp.character, 'aaaa1111-bbbb2222')
-assert.equal(sp.recipes['First Aid'].source, 'savedvariables:DungeonsForeverProf')
-assert.equal(sp.recipes['First Aid'].recipes[0].reagents[0].name, 'Linen Cloth')
+assert.equal(sp.recipes['急救'].source, 'savedvariables:DungeonsForeverProf')
+assert.equal(sp.recipes['急救'].recipes[0].reagents[0].name, '亚麻布')
+assert.equal(sp.recipes['急救'].recipes[0].name, '厚亚麻绷带')
+assert.equal(liveQuery(saved, closed, 'professions', {lang: 'en'}, 1796450005).recipes['First Aid'].recipes[0].reagents[0].name, 'Linen Cloth')
+// A Chinese recipe filter finds the recipe and the plan names it in Chinese.
+assert.equal(liveQuery(saved, closed, 'craft_plan', {recipe: '绷带'}, 1796450005).plans[0].recipe, '厚亚麻绷带')
 assert.equal(sp.skills.status, 'unknown')
 const sc = liveQuery(saved, closed, 'craft_plan', {recipe: 'bandage', quantity: 6}, 1796450005)
 assert.equal(sc.bags.source, 'savedvariables:BagBrother')
@@ -81,6 +89,6 @@ assert.equal(liveQuery(saved, closed, 'craft_plan', {sort: 'vendor'}, 1796450005
 // A newer live capture of the same profession wins over the saved one.
 const withLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'First Aid': {eventTime: 1796449999, source: 'general.log',
   data: {count: 0, recipes: []}}}}}}
-assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['First Aid'].count, 0)
+assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['急救'].count, 0)
 console.log('saved fallback ok');
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

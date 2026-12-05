@@ -37,16 +37,16 @@ def items(d):
   if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
  return out
 addons=root.parent.parent/'Interface/AddOns'
-def locale_names(path=None):
- # Name tables shipped with DungeonsForeverProf (enUS): recipe spell IDs and item IDs.
- path=path or addons/'DungeonsForeverProf/Data/Locales/enUS.lua'
+def locale_names(path=None,locale='enUS'):
+ # Name tables shipped with DungeonsForeverProf (enUS or zhCN): recipe spell IDs, item IDs, professions.
+ path=path or addons/f'DungeonsForeverProf/Data/Locales/{locale}.lua'
  out={'spell':{},'item':{},'profession':{}};cur=None
  if not path.exists():return out
  for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
   m=re.match(r'^  (\w+) = ',line)
   if m:cur=m[1] if m[1] in out else None
   if cur=='profession':
-   for k,n in re.findall(r'([\w-]+) = "((?:[^"\\]|\\.)*)"',line):out[cur][k]=n
+   for k,n in re.findall(r'\[?"?([\w-]+)"?\]? = "((?:[^"\\]|\\.)*)"',line):out[cur][k]=n
   elif cur:
    for k,n in re.findall(r'\[(\d+)\] = "((?:[^"\\]|\\.)*)"',line):out[cur][int(k)]=n
  return out
@@ -69,7 +69,8 @@ def ah_scan(db,faction):
   for i,r in src.items():
    if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
  return dict(at=best.get('completedAt'),prices=prices)
-def saved_recipes(db,names,who,facts=None,scan=None):
+def saved_recipes(db,names,who,facts=None,scan=None,zh=None):
+ zh=zh or {'spell':{},'item':{},'profession':{}}
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
  guids=[g for g,c in db.get('chars',{}).items() if isinstance(c,dict) and c.get('name')==who[0] and c.get('class')==who[1]]
  if len(guids)!=1:return None
@@ -82,14 +83,15 @@ def saved_recipes(db,names,who,facts=None,scan=None):
    if not isinstance(r,dict) or not r.get('learned'):continue
    mats=[[m[1],m[2]] for m in r.get('mats',{}).values() if isinstance(m,dict) and isinstance(m.get(1),int) and isinstance(m.get(2),int)]
    items.update([r.get('item')]+[m[0] for m in mats])
-   learned.append(dict(spell=sid,name=names['spell'].get(sid,'Recipe %d'%sid),item=r.get('item'),min=r.get('outputMin',1),max=r.get('outputMax',r.get('outputMin',1)),mats=mats))
-  profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
+   learned.append(dict(spell=sid,name=names['spell'].get(sid,'Recipe %d'%sid),nameZh=zh['spell'].get(sid),item=r.get('item'),min=r.get('outputMin',1),max=r.get('outputMax',r.get('outputMin',1)),mats=mats))
+  profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),nameZh=zh['profession'].get(slug),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
  items={i for i in items if isinstance(i,int)};facts=facts or {}
  extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
  if scan:extra['ahScan']=dict(at=scan['at'],source='DungeonsForeverProf full auction scan',prices={i:scan['prices'][i] for i in sorted(items) if i in scan['prices']})
+ extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None;facts=None
+ chars=[];markets={};saved={};names=None;facts=None;zh=None
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -98,7 +100,7 @@ def snapshot():
   alias=hashlib.sha256(str(p).encode()).hexdigest()[:8]+'-'
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
   a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
-  if dfp and names is None:names=locale_names();facts=item_facts()
+  if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -116,7 +118,7 @@ def snapshot():
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,ah_scan(dfp,'Alliance' if c.get('faction') else 'Horde')) if dfp else None))
+    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,ah_scan(dfp,'Alliance' if c.get('faction') else 'Horde'),zh) if dfp else None))
  if not chars:raise ValueError('No cached characters')
  return dict(region='US',savedUTC=saved,characters=chars,markets=markets)
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

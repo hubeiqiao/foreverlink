@@ -8,6 +8,17 @@ const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
 
 const props = {
   id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
+  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh (official Chinese item, recipe, quest and profession names); pass en only when the user writes in English. Use the returned names as they are instead of translating them.'},
+}
+// Classic profession names in Chinese (zhCN client terms).
+const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附魔', Engineering: '工程学', Herbalism: '草药学', Leatherworking: '制皮',
+  Mining: '采矿', Skinning: '剥皮', Tailoring: '裁缝', Cooking: '烹饪', 'First Aid': '急救', Fishing: '钓鱼', Poisons: '毒药', Lockpicking: '开锁'}
+const zh = args => args.lang !== 'en'
+const profName = (prof, args) => (zh(args) && PROF_ZH[prof]) || prof
+function recipeNamer(snapChar, args) {
+  const byEn = {}
+  for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) for (const r of p.recipes || []) if (r.nameZh) byEn[r.name] = r.nameZh
+  return x => (zh(args) && (x.nameZh || byEn[x.name])) || x.name
 }
 const tool = (name, title, description, extra = {}) => ({
   name, title, description,
@@ -27,7 +38,7 @@ export const liveTools = [
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
-    {recipe: {type: 'string', description: 'Part of a recipe name. Omit to rank all known recipes.'},
+    {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
       sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor.'}}),
 ]
@@ -106,10 +117,14 @@ function missing(c, kind, hint) {
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
 }
 
-function itemNames(c, snapChar) {
+function itemNames(c, snapChar, args = {}, questdb = null) {
   const names = {...(snapChar?.savedRecipes?.itemNames || {})}
   for (const p of c?.sections?.prices?.data?.prices || []) if (p.name) names[p.id] = p.name
   for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name) names[e.data.id] = e.data.name
+  if (zh(args)) {
+    for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] = e.zn
+    Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
+  }
   return names
 }
 
@@ -146,7 +161,7 @@ function vendorFacts(c, snapChar) {
   return facts
 }
 
-function quests(live, snapChar, args, now) {
+function quests(live, snapChar, args, now, questdb = null) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
   const sec = c?.sections?.quests
@@ -158,7 +173,9 @@ function quests(live, snapChar, args, now) {
       ...(typeof o.need === 'number' ? {have: o.have, need: o.need, remaining: Math.max(0, o.need - (o.have || 0))} : {}),
     }))
     const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
-    return {id: q.id, title: q.title, level: q.level, zone: q.zone, state, objectives}
+    const zq = zh(args) ? questdb?.quests?.[q.id] : null
+    return {id: q.id, title: zq?.zn || q.title, ...(zq?.zo ? {descriptionZh: zq.zo} : {}), level: q.level,
+      zone: (zh(args) && questdb?.zonesZh?.[q.zone]) || q.zone, state, objectives}
   })
   return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length,
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
@@ -169,25 +186,26 @@ function professions(live, snapshot, args, now) {
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
   const sec = c?.sections?.skills
-  const names = itemNames(c, snapChar)
-  const recipes = Object.fromEntries(Object.entries(recipeSets(c, snapChar)).map(([prof, r]) => [prof, {
+  const names = itemNames(c, snapChar, args)
+  const rname = recipeNamer(snapChar, args)
+  const recipes = Object.fromEntries(Object.entries(recipeSets(c, snapChar)).map(([prof, r]) => [profName(prof, args), {
     ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
-    recipes: r.data.recipes.map(x => ({name: x.name, item: x.item, itemName: names[x.item], makes: x.min === x.max ? x.min : [x.min, x.max],
+    recipes: r.data.recipes.map(x => ({name: rname(x), item: x.item, itemName: names[x.item], makes: x.min === x.max ? x.min : [x.min, x.max],
       reagents: (x.mats || []).map(([mid, n]) => ({item: mid, name: names[mid], count: n}))})),
   }]))
   return {character: id, feed,
-    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills}
+    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args)}))}
       : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'}}
 }
 
-function dungeonLog(live, args, now) {
+function dungeonLog(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
   const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
-  const names = itemNames(c)
+  const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
   const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => ({
-    ...(e.kind === 'loot' ? {item: e.data.id, name: e.data.name || names[e.data.id], count: e.data.count, instance: e.data.instance} : e.data),
+    ...(e.kind === 'loot' ? {item: e.data.id, name: (zh(args) && names[e.data.id]) || e.data.name || names[e.data.id], count: e.data.count, instance: e.data.instance} : e.data),
     kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source, ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {}),
   }))
   const player = c?.sections?.player
@@ -221,7 +239,8 @@ function craftPlan(live, snapshot, args, now) {
   const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
   const book = priceBook(c, snapshot, snapChar, now)
   const facts = vendorFacts(c, snapChar)
-  const names = itemNames(c, snapChar)
+  const names = itemNames(c, snapChar, args)
+  const rname = recipeNamer(snapChar, {})
   const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'
@@ -229,7 +248,7 @@ function craftPlan(live, snapshot, args, now) {
   const plans = []
   for (const [prof, r] of Object.entries(sets)) {
     for (const x of r.data.recipes) {
-      if (filter && !String(x.name).toLowerCase().includes(filter)) continue
+      if (filter && !String(x.name).toLowerCase().includes(filter) && !String(rname(x)).includes(args.recipe)) continue
       const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
       if (!mats.length) continue
       const incomplete = mats.length !== (x.mats || []).length
@@ -246,7 +265,7 @@ function craftPlan(live, snapshot, args, now) {
         vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
       const missingPrices = [...reagents.filter(m => !m.unitCost).map(m => m.item), ...(out || f.sell ? [] : [x.item])]
       const stalePrices = [...reagents.filter(m => m.unitCost?.source === 'auction' && m.auction?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
-      const plan = {profession: prof, recipe: x.name, recipeSource: r.source, product, reagents,
+      const plan = {profession: profName(prof, args), recipe: zh(args) ? rname(x) : x.name, recipeSource: r.source, product, reagents,
         canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
         missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (!missingPrices.length) {
@@ -288,7 +307,7 @@ function craftPlan(live, snapshot, args, now) {
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
 
-export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000) {
+export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, questdb = null) {
   const id = args.id || defaultCharacter(live, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   if (name === 'live_status') {
@@ -299,9 +318,9 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
       recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }
-  if (name === 'quests') return quests(live, snapChar, {...args, id}, now)
+  if (name === 'quests') return quests(live, snapChar, {...args, id}, now, questdb)
   if (name === 'professions') return professions(live, snapshot, args, now)
-  if (name === 'dungeon_log') return dungeonLog(live, {...args, id}, now)
+  if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
   throw Error('Invalid query')
 }
