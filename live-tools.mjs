@@ -51,6 +51,7 @@ export const liveTools = [
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
+      includeLocationBound: {type: 'boolean', description: 'Also use recipes that only work at one place (for example smelting Dark Iron at the Black Forge). Default false.'},
       sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor.'}}),
 ]
 export const liveToolNames = new Set(liveTools.map(t => t.name))
@@ -300,6 +301,13 @@ function savedBags(snapChar, snapshot) {
   return {have, meta: {source: 'savedvariables:BagBrother', savedAt: t || null, note: 'Bags as of the last /reload, logout or exit.'}}
 }
 
+// Recipes that only work at one spot in the world. Left out of plans and of self-crafted
+// intermediates unless asked for, so a plan never quietly depends on travelling there.
+const LOCATION_BOUND = [
+  {ids: [14891], names: ['Smelt Dark Iron', '熔炼黑铁'], zh: '黑石深渊的黑铁熔炉', en: 'the Black Forge in Blackrock Depths'},
+]
+const boundPlace = (x, rname) => LOCATION_BOUND.find(b => b.ids.includes(x.id) || b.names.includes(x.name) || b.names.includes(rname(x)))
+
 const RANKS = {
   profit: p => p.copper?.bestProfitBuyingAll,
   own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
@@ -324,7 +332,9 @@ function craftPlan(live, snapshot, args, now) {
   const priceOf = p => (p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source, ...(p.listed !== undefined ? {listed: p.listed} : {})} : null)
   // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
   const makers = {}
+  const withBound = !!args.includeLocationBound
   for (const [prof, r] of Object.entries(sets)) for (const x of r.data.recipes || []) {
+    if (!withBound && boundPlace(x, rname)) continue
     const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
     if (x.item && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes: ((x.min || 1) + (x.max || x.min || 1)) / 2})
   }
@@ -367,6 +377,8 @@ function craftPlan(live, snapshot, args, now) {
     if (profTerm && !prof.toLowerCase().includes(profTerm) && !String(profName(prof, {lang: 'zh'})).includes(profTerm)) continue
     for (const x of r.data.recipes) {
       if (filter && !String(x.name).toLowerCase().includes(filter) && !String(rname(x)).includes(args.recipe)) continue
+      const bound = boundPlace(x, rname)
+      if (bound && !withBound) continue
       const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
       if (!mats.length) continue
       const incomplete = mats.length !== (x.mats || []).length
@@ -388,6 +400,7 @@ function craftPlan(live, snapshot, args, now) {
       for (const m of reagents) delete m._full
       const plan = {profession: profName(prof, args), recipe: zh(args) ? rname(x) : x.name, recipeSource: r.source, product, reagents,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
+        ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
         canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
         missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (!missingPrices.length) {

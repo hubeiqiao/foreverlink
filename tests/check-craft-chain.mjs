@@ -29,4 +29,11 @@ assert.equal(g.reagents[0].unitCost.craftWith, 'Tube')
 assert.deepEqual(g.rawMaterials.map(m => [m.item, m.need]).sort(), [[1, 6], [5, 1]])
 assert.equal(g.copper.allReagentsCost, 650)
 assert.equal(g.copper.profitIfBuyingAllReagents, Math.floor(20000 * 0.95) - 650)
+// A recipe bound to one place is skipped, both as a plan and as an intermediate, unless asked for.
+live.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Dark Iron'
+const nb = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Gadget', lang: 'en'}, now).plans[0]
+assert.equal(nb.reagents[1].unitCost.source, 'auction')
+assert.ok(!liveQuery({characters: []}, live, 'craft_plan', {lang: 'en'}, now).plans.some(p => p.recipe === 'Smelt Dark Iron'))
+const wb = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Smelt', includeLocationBound: true, lang: 'en'}, now).plans[0]
+assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
 console.log('craft chain ok: gadget costs', g.copper.allReagentsCost)
