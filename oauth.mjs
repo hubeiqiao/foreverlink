@@ -60,7 +60,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.origin !== env.OAUTH_ORIGIN) return new Response(null, {status: 404})
-    if (url.pathname === '/snapshot' || url.pathname === '/live') return snapshotWorker.fetch(request, env)
+    if (url.pathname === '/snapshot' || url.pathname === '/live' || url.pathname === '/questdb') return snapshotWorker.fetch(request, env)
     if (url.pathname === '/mcp' && env.READ_TOKEN?.length >= 32 && request.headers.get('Authorization') === 'Bearer ' + env.READ_TOKEN) {
       return snapshotWorker.fetch(request, env)
     }

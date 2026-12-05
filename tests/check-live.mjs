@@ -31,10 +31,12 @@ assert.equal(plan.recipe, 'Mana Potion')
 assert.deepEqual(plan.reagents.map(r => [r.item, r.need, r.have, r.toBuy]), [[2453, 5, 10, 0], [2452, 5, 4, 1]])
 assert.equal(plan.canCraftNow, 4)
 // Live Auctionator prices (120, 85, product 900) win over the old saved snapshot (70).
-assert.equal(plan.reagents[1].unitPrice.copper, 85)
-assert.deepEqual(plan.copper, {buyMissingReagents: 85, sellReagentsInsteadNet: Math.floor((120 * 5 + 85 * 5) * 0.95),
-  sellProductsNet: Math.floor(900 * 5 * 0.95), profitVsSellingReagents: Math.floor(900 * 5 * 0.95) - Math.floor((120 * 5 + 85 * 5) * 0.95),
-  profitIfBuyingAllReagents: Math.floor(900 * 5 * 0.95) - (120 * 5 + 85 * 5)})
+assert.equal(plan.reagents[1].unitCost.copper, 85)
+assert.deepEqual(plan.copper, {buyMissingReagents: 85, allReagentsCost: 1025, sellReagentsInsteadNet: 973,
+  sellProductsNet: 4275, vendorProductsNet: 250, bestOutlet: 'auction', profitVsSellingReagents: 3302,
+  bestProfitBuyingAll: 3250, profitIfBuyingAllReagents: 3250, vendorProfitBuyingAll: -775})
+assert.equal(plan.verdict, 'buy_craft_auction')
+assert.equal(plan.vendorBreakEven, false)
 
 // Status transitions.
 const c1 = live.characters['x-1']
@@ -47,8 +49,11 @@ assert.equal(liveQuery(snapshot, null, 'quests', {id: 'x-1'}, now).status, 'unkn
 const saved = {savedUTC: {'aaaa1111-BagBrother': '2026-12-04T23:37:00+00:00'}, markets: {m: {'2589': {copper: 10, scanDay: '2020-01-01'}, '2581': {copper: 50, scanDay: '2020-01-01'}}},
   characters: [{id: 'aaaa1111-bbbb2222', level: 59, market: 'm', bags: {0: [{slot: 1, id: 2589, count: 7}], 1: [{slot: 1, id: 2589, count: 3}]},
     savedRecipes: {source: 'DungeonsForeverProf SavedVariables', itemNames: {2589: 'Linen Cloth', 2581: 'Heavy Linen Bandage'},
+      vendor: {2589: [1, null, 0], 2581: [60, null, 0], 9999: [500, null, 1], 3371: [1, 4, 0]},
+      ahScan: {at: 1796440000, prices: {2589: [8, 900], 9999: [100000, 2]}},
       professions: {'first-aid': {name: 'First Aid', observedAt: 1796440000, learnedCount: 1, windowCount: 3,
-        recipes: [{spell: 3276, name: 'Heavy Linen Bandage', item: 2581, min: 1, max: 1, mats: [[2589, 2]]}]}}}},
+        recipes: [{spell: 3276, name: 'Heavy Linen Bandage', item: 2581, min: 1, max: 1, mats: [[2589, 2]]},
+          {spell: 1, name: 'Bound Thing', item: 9999, min: 1, max: 1, mats: [[3371, 1]]}]}}}},
     {id: 'aaaa1111-cccc3333', level: 6, bags: {}}]}
 const closed = {version: 1, characters: {}, heartbeat: {at: 1796450000, gameRunning: false}, currentCharacter: null}
 const sp = liveQuery(saved, closed, 'professions', {}, 1796450005)
@@ -61,6 +66,18 @@ assert.equal(sc.bags.source, 'savedvariables:BagBrother')
 assert.deepEqual(sc.plans[0].reagents.map(r => [r.need, r.have, r.toBuy]), [[12, 10, 2]])
 assert.equal(sc.plans[0].canCraftNow, 5)
 assert.equal(sc.plans[0].recipeSource, 'savedvariables:DungeonsForeverProf')
+// The full scan (newer, with listing count) beats the 2020 Auctionator price for Linen Cloth.
+assert.deepEqual([sc.plans[0].reagents[0].unitCost.copper, sc.plans[0].reagents[0].auction.listed], [8, 900])
+// Bandage: 12 cloth at 8 = 96 copper; vendor pays 60 x 6 = 360, so it is a vendor flip; auction 50 x 6 x 0.95 = 285.
+assert.equal(sc.plans[0].copper.bestOutlet, 'vendor')
+assert.equal(sc.plans[0].verdict, 'buy_craft_vendor')
+assert.equal(sc.plans[0].vendorBreakEven, true)
+// A bind-on-pickup product is never priced at the auction house; a vendor-sold reagent costs its vendor price.
+const bound = liveQuery(saved, closed, 'craft_plan', {recipe: 'bound'}, 1796450005).plans[0]
+assert.equal(bound.product.bindOnPickup, true)
+assert.equal(bound.copper.sellProductsNet, null)
+assert.deepEqual(bound.reagents[0].unitCost, {copper: 4, source: 'vendor'})
+assert.equal(liveQuery(saved, closed, 'craft_plan', {sort: 'vendor'}, 1796450005).rankedBy, 'vendor')
 // A newer live capture of the same profession wins over the saved one.
 const withLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'First Aid': {eventTime: 1796449999, source: 'general.log',
   data: {count: 0, recipes: []}}}}}}

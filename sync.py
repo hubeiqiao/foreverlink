@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 from snapshot import snapshot
+import questdb
 
 SERVICE = 'Forever MCP snapshot upload'
 
@@ -20,17 +21,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def publish(origin, state, get_token, opener):
+def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
-    payload = json.dumps(snapshot(), sort_keys=True, separators=(',', ':')).encode()
+    payload = json.dumps(build(), sort_keys=True, separators=(',', ':')).encode()
     digest = hashlib.sha256(payload).hexdigest()
     if state.exists() and state.read_text() == digest:
         return False
     token = get_token()
     if len(token) < 32:
         raise ValueError('Upload token missing or invalid')
-    request = urllib.request.Request(origin + '/snapshot', payload, {
+    request = urllib.request.Request(origin + path, payload, {
         'Authorization': 'Bearer ' + token,
         'Content-Type': 'application/json',
         'User-Agent': 'ForeverMCP/1.0',
@@ -62,6 +63,11 @@ def main():
         state = options.state.with_suffix('.' + hashlib.sha256(options.origin.encode()).hexdigest()[:12])
         updated = publish(options.origin, state, keychain_token, urllib.request.build_opener(NoRedirect))
         print('Snapshot synchronized' if updated else 'Snapshot unchanged')
+        # Quest-chain data changes only when the QuestieDB addon updates; its digest gates the upload.
+        if questdb.TOC.exists():
+            quests = publish(options.origin, state.with_name(state.name + '.questdb'), keychain_token,
+                             urllib.request.build_opener(NoRedirect), '/questdb', questdb.build)
+            print('Quest data synchronized' if quests else 'Quest data unchanged')
     except urllib.error.HTTPError as error:
         print(f'Snapshot sync failed (HTTP {error.code})', file=sys.stderr)
         return 1

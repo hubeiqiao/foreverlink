@@ -1,0 +1,162 @@
+"""Compact quest-chain database for the quest_chain tool, decoded from the local QuestieDB addon.
+
+QuestieDB (GPL-3.0, bundled with Questie for Forever) stores CBOR rows as base64 in its TOC
+metadata. This reads them offline; nothing is sent to Blizzard or Questie.
+"""
+import base64
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import cbor2
+
+ADDONS = Path('/Applications/World of Warcraft/_forever_/Interface/AddOns')
+TOC = ADDONS / 'QuestieDB/QuestieDB_Forever.toc'
+ZONES = ADDONS / 'Questie/Localization/lookups/lookupZones.lua'
+ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
+
+
+def load_toc(path=TOC):
+    kv = {}
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            if line.startswith('## X-'):
+                k, _, v = line[5:].partition(': ')
+                kv[k] = v.strip()
+    return kv
+
+
+class Store:
+    def __init__(self, kv):
+        self.kv = kv
+
+    def raw(self, key):
+        v = self.kv.get(key)
+        if v and v.startswith('~') and re.fullmatch(r'~\d+~', v):
+            v = ''.join(self.kv[f'{key}-{i}'] for i in range(1, int(v.strip('~')) + 1))
+        return v
+
+    def get(self, key):
+        v = self.raw(key)
+        return None if v is None else text(cbor2.loads(base64.b64decode(v)))
+
+    def row(self, key):
+        # Scalar rows decode as a map {field: value}, or as a list when every slot is filled.
+        v = self.get(key)
+        if isinstance(v, list):
+            return {i + 1: x for i, x in enumerate(v)}
+        return v if isinstance(v, dict) else {}
+
+    def ids(self, entity):
+        import zlib
+        data = base64.b64decode(self.raw(f'{entity}-IDS'))
+        for wbits in (-15, 15, 31):  # C_EncodingUtil.DecompressString method 1 (deflate)
+            try:
+                return cbor2.loads(zlib.decompress(data, wbits))
+            except zlib.error:
+                pass
+        raise ValueError('Cannot read ' + entity + ' IDs')
+
+
+def text(v):
+    if isinstance(v, bytes):
+        return v.decode('utf-8', 'replace')
+    if isinstance(v, list):
+        return [text(x) for x in v]
+    if isinstance(v, dict):
+        return {text(k): text(x) for k, x in v.items()}
+    return v
+
+
+def zone_names(path=ZONES):
+    names = {}
+    if path.exists():
+        for k, n in re.findall(r'\[(\d+)\]\s*=\s*"((?:[^"\\]|\\.)*)"', path.read_text(encoding='utf-8', errors='replace')):
+            names.setdefault(int(k), n)
+    return names
+
+
+def flat_ids(v):
+    out = []
+    if isinstance(v, list):
+        for x in v:
+            out += flat_ids(x)
+    elif isinstance(v, int):
+        out.append(v)
+    return out
+
+
+def build(kv=None):
+    st = Store(kv or load_toc())
+    zones = zone_names()
+    quests, npcs, objects, items = {}, {}, {}, {}
+
+    def place(spawns):
+        # First spawn: {zoneId: [[x, y], ...]} -> [zoneName, x, y]
+        if isinstance(spawns, dict):
+            for z, pts in spawns.items():
+                if isinstance(pts, list) and pts and isinstance(pts[0], list) and len(pts[0]) >= 2 and pts[0][0] >= 0:
+                    return [zones.get(z, f'zone {z}'), round(pts[0][0], 1), round(pts[0][1], 1)]
+                return [zones.get(z, f'zone {z}'), None, None]
+        return None
+
+    for qid in st.ids('Quest'):
+        s = st.row(f'Quest-{qid}-S')
+        races = (s.get(6) or 0) & 0xFFFFFFFF
+        if races and not races & ALLIANCE and not races & HORDE:
+            continue
+        q = {'n': s.get(1), 'rl': s.get(4), 'l': s.get(5), 'r': races or None, 'c': s.get(7) or None,
+             'z': zones.get(s.get(17)) if isinstance(s.get(17), int) and s.get(17) > 0 else None,
+             'nx': s.get(22) or None}
+        pre1, preg = st.get(f'Quest-{qid}-13'), st.get(f'Quest-{qid}-12')
+        if pre1: q['p1'] = flat_ids(pre1)
+        if preg: q['pg'] = flat_ids(preg)
+        ex = st.get(f'Quest-{qid}-16')
+        if ex: q['ex'] = flat_ids(ex)
+        obj = st.get(f'Quest-{qid}-8')
+        if isinstance(obj, list):
+            q['o'] = ' '.join(x for x in obj if isinstance(x, str))[:240] or None
+        for field, key in ((2, 's'), (3, 'f')):
+            v = st.get(f'Quest-{qid}-{field}')
+            if isinstance(v, list):
+                v = {i + 1: x for i, x in enumerate(v)}
+            if isinstance(v, dict):
+                ref = {}
+                for kind, bucket, prefix in ((1, npcs, 'Npc'), (2, objects, 'Object'), (3, items, 'Item')):
+                    ids = flat_ids(v.get(kind))
+                    if ids:
+                        ref[{1: 'npc', 2: 'obj', 3: 'item'}[kind]] = ids
+                        for i in ids:
+                            bucket.setdefault(i, prefix)
+                if ref:
+                    q[key] = ref
+        quests[qid] = {k: v for k, v in q.items() if v is not None}
+
+    def entity(prefix, i, spawn_field):
+        s = st.row(f'{prefix}-{i}-S')
+        e = {'n': s.get(1)}
+        p = place(st.get(f'{prefix}-{i}-{spawn_field}'))
+        if p:
+            e['at'] = p
+        if prefix == 'Npc' and s.get(14):
+            e['t'] = s.get(14)
+        return e
+    out_items = {}
+    for i in items:
+        s = st.row(f'Item-{i}-S')
+        drops = flat_ids(st.get(f'Item-{i}-2'))[:3]  # npcDrops: who drops a quest-starting item
+        out_items[i] = {'n': s.get(1), **({'d': drops} if drops else {})}
+        for n in drops:
+            npcs.setdefault(n, 'Npc')
+    out_npcs = {i: entity('Npc', i, 7) for i in npcs}
+    out_objs = {i: entity('Object', i, 4) for i in objects}
+    build_id = st.kv.get('BUILD-COMMIT') or st.kv.get('BUILD-TIME')
+    return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'quests': quests,
+            'npcs': out_npcs, 'objects': out_objs, 'items': out_items}
+
+
+if __name__ == '__main__':
+    d = build()
+    raw = json.dumps(d, separators=(',', ':'), ensure_ascii=False)
+    print(len(d['quests']), 'quests', len(d['npcs']), 'npcs', len(raw), 'bytes', hashlib.sha256(raw.encode()).hexdigest()[:8])

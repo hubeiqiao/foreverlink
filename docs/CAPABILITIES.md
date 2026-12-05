@@ -20,6 +20,7 @@ Status as of 2026-12-05 (night before the first in-game test). "Verified" means 
 |---|---|---|---|---|
 | Current quest log: titles, objective have/need, complete, failed | ForeverLink `quests` on QUEST_LOG_UPDATE etc. (C_QuestLog.GetInfo / GetQuestObjectives; legacy GetQuestLogTitle path kept) | none live; Questie history from snapshot | ~1–3 s game → Worker | Empty log reports `count: 0` (known), never-received reports `status: unknown` |
 | Questie completed history | snapshot (Questie SavedVariables) | — | saved-file age | Unchanged, `questieCompletedCount` added to `quests` |
+| Quest chains and attunements (`quest_chain`) | live quest log for in-log steps | QuestieDB (Forever) data decoded from its TOC on the Mac (`questdb.py`, uploaded to KV `questdb` only when it changes) + Questie completed history | completed list: saved-file age | Filtered by race and class; quest giver, turn-in NPC and map coordinates (null inside instances). Verified in production 2026-12-05 (Onyxia chain 14/19) |
 | Profession ranks | ForeverLink `skills` (GetProfessions or GetSkillLineInfo) + native skill-up lines | — | ~1–3 s | |
 | Known recipes + reagents + output count | ForeverLink `recipes.<profession>` when that profession window opens | DungeonsForeverProf SavedVariables (learned recipes per profession, names from its enUS tables); the newer capture wins per profession. Verified in production 2026-12-05 | at window open | Legacy API only lists rows visible under current filters/collapsed headers |
 | Bags (item counts, money) | ForeverLink `bags` on BAG_UPDATE_DELAYED / PLAYER_MONEY | BagBrother snapshot (used by `craft_plan` when no live bags) | ~1–3 s | Bank only after opening the bank this session |
@@ -27,6 +28,8 @@ Status as of 2026-12-05 (night before the first in-game test). "Verified" means 
 | Boss encounters | ForeverLink `encounter` (ENCOUNTER_START/END) + combat log, de-duplicated | — | addon ~1–3 s; combat log varies | Trash kills not tracked |
 | Lockouts | ForeverLink `lockouts` (GetSavedInstanceInfo) | — | after RequestRaidInfo | |
 | Scanned AH prices | ForeverLink `prices` from Auctionator's database at login, AH close and after recipe reads | snapshot (Auctionator SavedVariables, minimum + scan day) | at AH close | Minimum listing seen, not a sale; age in days from Auctionator (nil after 21 days) |
+| AH full scan with listed quantity | — | DungeonsForeverProf full scan (`auctionFullScans`, minimum + units listed) | scan age | Freshest of the three price sources wins per item |
+| Vendor sell / vendor buy / bind on pickup | ForeverLink `prices.vendor` | DungeonsForeverProf item table (`Data/Entities.lua`) | static | Vendor-sold reagents are costed at the cheaper of vendor and auction; BoP products are never priced at auction |
 | AH cut | constant 5% (Auctionator's AfterAHCut) | — | — | Not confirmed for Forever |
 | Deposit | not computed | — | — | Depends on duration and vendor price; refunded on sale |
 | Actual sales | not available | — | — | No source |

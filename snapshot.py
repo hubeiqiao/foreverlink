@@ -50,7 +50,26 @@ def locale_names(path=None):
   elif cur:
    for k,n in re.findall(r'\[(\d+)\] = "((?:[^"\\]|\\.)*)"',line):out[cur][int(k)]=n
  return out
-def saved_recipes(db,names,who):
+def item_facts(path=None):
+ # DungeonsForeverProf item table: vendor sell price, vendor buy price (only vendor-sold items carry one), bind type (1 = bind on pickup).
+ path=path or addons/'DungeonsForeverProf/Data/Entities.lua';out={}
+ if not path.exists():return out
+ for i,body in re.findall(r'^\s*\[(\d+)\] = \{([^{}]*sellPriceCopper[^{}]*)\}',path.read_text(encoding='utf-8',errors='replace'),re.M):
+  f=dict((k,int(v)) for k,v in re.findall(r'(\w+) = (-?\d+)',body))
+  out[int(i)]=[f.get('sellPriceCopper',0),f.get('buyPriceCopper'),f.get('bindType',0)]
+ return out
+def ah_scan(db,faction):
+ # Newest DungeonsForeverProf full auction scan for this faction: {id: [minimum copper, listed quantity]}.
+ best=None
+ for k,v in db.get('prof',{}).get('auctionFullScans',{}).items():
+  if isinstance(v,dict) and str(k).endswith(':'+faction) and v.get('c') and (best is None or v.get('completedAt',0)>best.get('completedAt',0)):best=v
+ if not best:return None
+ prices={}
+ for src in (best.get('ref',{}),best.get('items',{})):
+  for i,r in src.items():
+   if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
+ return dict(at=best.get('completedAt'),prices=prices)
+def saved_recipes(db,names,who,facts=None,scan=None):
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
  guids=[g for g,c in db.get('chars',{}).items() if isinstance(c,dict) and c.get('name')==who[0] and c.get('class')==who[1]]
  if len(guids)!=1:return None
@@ -65,9 +84,12 @@ def saved_recipes(db,names,who):
    items.update([r.get('item')]+[m[0] for m in mats])
    learned.append(dict(spell=sid,name=names['spell'].get(sid,'Recipe %d'%sid),item=r.get('item'),min=r.get('outputMin',1),max=r.get('outputMax',r.get('outputMin',1)),mats=mats))
   profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
- return dict(source='DungeonsForeverProf SavedVariables',professions=profs,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
+ items={i for i in items if isinstance(i,int)};facts=facts or {}
+ extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
+ if scan:extra['ahScan']=dict(at=scan['at'],source='DungeonsForeverProf full auction scan',prices={i:scan['prices'][i] for i in sorted(items) if i in scan['prices']})
+ return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None
+ chars=[];markets={};saved={};names=None;facts=None
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -76,7 +98,7 @@ def snapshot():
   alias=hashlib.sha256(str(p).encode()).hexdigest()[:8]+'-'
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
   a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
-  if dfp and names is None:names=locale_names()
+  if dfp and names is None:names=locale_names();facts=item_facts()
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -94,7 +116,7 @@ def snapshot():
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class'])) if dfp else None))
+    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,ah_scan(dfp,'Alliance' if c.get('faction') else 'Horde')) if dfp else None))
  if not chars:raise ValueError('No cached characters')
  return dict(region='US',savedUTC=saved,characters=chars,markets=markets)
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

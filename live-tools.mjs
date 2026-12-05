@@ -26,9 +26,10 @@ export const liveTools = [
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Use for what the player can craft, what reagents to buy, and whether selling reagents or crafted items earns more. Uses own bags and scanned auction prices; prices are last seen minimum listings, not sales.',
+    'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name. Omit to rank all known recipes.'},
-      quantity: {type: 'number', description: 'How many crafts to plan, default 1.'}}),
+      quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
+      sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor.'}}),
 ]
 export const liveToolNames = new Set(liveTools.map(t => t.name))
 
@@ -112,21 +113,37 @@ function itemNames(c, snapChar) {
   return names
 }
 
+// Freshest auction price per item across saved Auctionator data, the DungeonsForeverProf full scan
+// (which also counts listed units) and live Auctionator reads.
 function priceBook(c, snapshot, snapChar, now) {
   const book = {}
+  const offer = (id, e) => {
+    const cur = book[id]
+    if (!cur || (e.ageDays ?? Infinity) < (cur.ageDays ?? Infinity) || (e.live && (e.ageDays ?? Infinity) <= (cur.ageDays ?? Infinity))) book[id] = {...e, listed: cur?.listed ?? e.listed}
+    else if (e.listed !== undefined && cur.listed === undefined) cur.listed = e.listed
+  }
   const market = snapshot?.markets?.[snapChar?.market] || {}
   for (const [k, v] of Object.entries(market)) {
     if (!/^\d+$/.test(k)) continue
-    const days = v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null
-    book[k] = {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: days}
+    offer(k, {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null})
   }
-  const live = c?.sections?.prices
-  for (const p of live?.data?.prices || []) {
-    if (typeof p.min === 'number') book[p.id] = {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null}
-    if (book[p.id]) book[p.id].vendor = p.vendor ?? null
+  const scan = snapChar?.savedRecipes?.ahScan
+  for (const [k, [p, q]] of Object.entries(scan?.prices || {})) {
+    offer(k, {copper: p, source: 'DungeonsForeverProf full scan', ageDays: scan.at ? Math.round((now - scan.at) / 864) / 100 : null, ...(typeof q === 'number' ? {listed: q} : {})})
   }
-  for (const v of Object.values(book)) v.stale = v.ageDays === null || v.ageDays > STALE_PRICE_DAYS
+  for (const p of c?.sections?.prices?.data?.prices || []) {
+    if (typeof p.min === 'number') offer(p.id, {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null, live: true})
+  }
+  for (const v of Object.values(book)) { v.stale = v.ageDays === null || v.ageDays > STALE_PRICE_DAYS; delete v.live }
   return book
+}
+
+// Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
+function vendorFacts(c, snapChar) {
+  const facts = {}
+  for (const [k, [sell, buy, bind]] of Object.entries(snapChar?.savedRecipes?.vendor || {})) facts[k] = {sell, buy: buy ?? null, bop: bind === 1}
+  for (const p of c?.sections?.prices?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
+  return facts
 }
 
 function quests(live, snapChar, args, now) {
@@ -188,6 +205,12 @@ function savedBags(snapChar, snapshot) {
   return {have, meta: {source: 'savedvariables:BagBrother', savedAt: t || null, note: 'Bags as of the last /reload, logout or exit.'}}
 }
 
+const RANKS = {
+  profit: p => p.copper?.bestProfitBuyingAll,
+  own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
+  vendor: p => p.copper?.vendorProfitBuyingAll,
+}
+
 function craftPlan(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -197,9 +220,12 @@ function craftPlan(live, snapshot, args, now) {
   const saved = bagSec ? null : savedBags(snapChar, snapshot)
   const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
   const book = priceBook(c, snapshot, snapChar, now)
+  const facts = vendorFacts(c, snapChar)
   const names = itemNames(c, snapChar)
   const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
+  const rank = RANKS[args.sort] ? args.sort : 'profit'
+  const priceOf = p => (p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source, ...(p.listed !== undefined ? {listed: p.listed} : {})} : null)
   const plans = []
   for (const [prof, r] of Object.entries(sets)) {
     for (const x of r.data.recipes) {
@@ -209,35 +235,54 @@ function craftPlan(live, snapshot, args, now) {
       const incomplete = mats.length !== (x.mats || []).length
       const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
       const reagents = mats.map(([mid, n]) => {
-        const need = n * qty, owned = have[mid] || 0, p = book[mid]
-        return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned),
-          unitPrice: p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source} : null}
+        const need = n * qty, owned = have[mid] || 0, ah = book[mid], vbuy = facts[mid]?.buy
+        // Cheapest way to get one: auction minimum or a vendor that sells it.
+        const cost = vbuy && (!ah || vbuy <= ah.copper) ? {copper: vbuy, source: 'vendor'} : ah ? {copper: ah.copper, source: 'auction'} : null
+        return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned), unitCost: cost, auction: priceOf(ah),
+          resaleEach: ah ? ah.copper : facts[mid]?.sell ?? null}
       })
-      const out = book[x.item]
-      const missingPrices = [...reagents.filter(m => !m.unitPrice).map(m => m.item), ...(out ? [] : [x.item])]
-      const stalePrices = [...reagents.filter(m => m.unitPrice?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
-      const plan = {profession: prof, recipe: x.name, recipeSource: r.source, product: {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty,
-        unitPrice: out ? {copper: out.copper, ageDays: out.ageDays, stale: out.stale, source: out.source} : null},
-      reagents, canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
-      missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
+      const out = book[x.item], f = facts[x.item] || {}
+      const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
+        vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
+      const missingPrices = [...reagents.filter(m => !m.unitCost).map(m => m.item), ...(out || f.sell ? [] : [x.item])]
+      const stalePrices = [...reagents.filter(m => m.unitCost?.source === 'auction' && m.auction?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
+      const plan = {profession: prof, recipe: x.name, recipeSource: r.source, product, reagents,
+        canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
+        missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (!missingPrices.length) {
-        const reagentValue = reagents.reduce((s, m) => s + m.unitPrice.copper * m.need, 0)
-        const buyCost = reagents.reduce((s, m) => s + m.unitPrice.copper * m.toBuy, 0)
-        const sellProductsNet = Math.floor(out.copper * makes * qty * (1 - AH_CUT))
-        const sellReagentsNet = Math.floor(reagentValue * (1 - AH_CUT))
-        plan.copper = {buyMissingReagents: buyCost, sellReagentsInsteadNet: sellReagentsNet, sellProductsNet,
-          profitVsSellingReagents: sellProductsNet - sellReagentsNet, profitIfBuyingAllReagents: sellProductsNet - reagentValue}
+        const reagentCost = reagents.reduce((s, m) => s + m.unitCost.copper * m.need, 0)
+        const buyCost = reagents.reduce((s, m) => s + m.unitCost.copper * m.toBuy, 0)
+        const sellReagentsNet = Math.floor(reagents.reduce((s, m) => s + (m.resaleEach || 0) * m.need, 0) * (1 - AH_CUT))
+        const ahNet = out && !f.bop ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
+        const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * makes * qty) : null
+        const best = Math.max(ahNet ?? -Infinity, vendorNet ?? -Infinity)
+        const outlet = ahNet !== null && ahNet >= (vendorNet ?? -Infinity) ? 'auction' : 'vendor'
+        plan.copper = {buyMissingReagents: buyCost, allReagentsCost: reagentCost, sellReagentsInsteadNet: sellReagentsNet,
+          sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
+          profitVsSellingReagents: best - sellReagentsNet, bestProfitBuyingAll: best - reagentCost,
+          profitIfBuyingAllReagents: ahNet === null ? null : ahNet - reagentCost,
+          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - reagentCost}
+        plan.verdict = best - reagentCost > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
+          : best - sellReagentsNet > 0 ? 'craft_own_mats_only' : 'sell_reagents_instead'
+        if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= reagentCost
       }
       plans.push(plan)
     }
   }
-  plans.sort((a, b) => (b.copper?.profitVsSellingReagents ?? -Infinity) - (a.copper?.profitVsSellingReagents ?? -Infinity))
-  return {character: id, feed, quantity: qty,
+  const score = p => RANKS[rank](p) ?? -Infinity
+  plans.sort((a, b) => score(b) - score(a))
+  const priced = plans.filter(p => p.copper)
+  return {character: id, feed, quantity: qty, rankedBy: rank,
+    counts: {recipes: plans.length, priced: priced.length,
+      profitableBuyingAll: priced.filter(p => p.copper.bestProfitBuyingAll > 0).length,
+      vendorFlips: priced.filter(p => p.copper.vendorProfitBuyingAll > 0).length},
     bags: bagSec ? sectionMeta(bagSec, now) : saved ? saved.meta : missing(c, 'bags', 'No bag contents received yet.'),
     assumptions: {
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
       deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
-      prices: 'Minimum listing last seen by Auctionator, not a sale price. stale means older than 3 days or unknown age.',
+      prices: 'Auction prices are the lowest listing last seen (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',
+      reagents: 'Each reagent is costed at the cheaper of its auction minimum and a vendor that sells it.',
+      vendor: 'Vendor sale is instant and risk-free; vendorBreakEven true means buying every reagent and selling the result to a vendor does not lose money.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
     plans: plans.slice(0, args.recipe ? 20 : 15),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
