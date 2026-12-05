@@ -524,7 +524,7 @@ local events = {
   BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
   AUCTION_HOUSE_CLOSED = "prices",
-  PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player",
+  PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
 }
 

@@ -11,6 +11,7 @@ const ALIASES = [
   {words: ['molten core', 'attunement to the core', '熔火之心', 'mc'], Alliance: 7848, Horde: 7848},
   {words: ['ubrs', 'upper blackrock', 'seal of ascension', '黑上', '黑石塔上层', '晋升印章'], Alliance: 4742, Horde: 4742},
   {words: ['blackwing', 'bwl', '黑翼', '黑翼之巢'], Alliance: 7761, Horde: 7761},
+  {words: ['scholomance', 'scholo', '通灵学院', '通灵', '骷髅钥匙'], Alliance: 5505, Horde: 5511},
 ]
 
 // Places where the map coordinates are right but the NPC is not reachable by walking there.
