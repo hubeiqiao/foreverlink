@@ -129,6 +129,17 @@ class LiveTest(unittest.TestCase):
         tail.read()
         self.assertEqual(tail.resets, 1)
 
+    def test_savedvariables_fallback(self):
+        sv = self.dir / 'ForeverLink.lua'
+        quests = '{\\"count\\":0,\\"quests\\":[]}'
+        player = '{\\"name\\":\\"Hunterx\\",\\"realm\\":\\"R\\"}'
+        sv.write_text('ForeverLinkDB = {\n["last"] = {\n["quests"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+                      '["player"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n},\n}\n' % (quests, player))
+        st = live.State(fake_alias)
+        live.apply_saved(st, sv)
+        sec = st.data['characters']['id-Hunterx']['sections']['quests']
+        self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
+
     def test_skill_console_line(self):
         st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +
                              '  [N][Console] Skill 171 increased from 150 to 151\r\n')

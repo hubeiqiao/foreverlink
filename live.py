@@ -268,6 +268,26 @@ class State:
         return self.data
 
 
+def apply_saved(state, path):
+    """Fallback when the live channel is not reaching disk: ForeverLink keeps the newest record
+    of each kind in SavedVariables, which the client writes at /reload, logout or exit."""
+    from snapshot import read
+    last = read(path).get('ForeverLinkDB', {}).get('last', {})
+    session = 'sv-%d' % int(path.stat().st_mtime)
+    kinds = sorted(last, key=lambda k: (k != 'player', k))  # player first: it names the character
+    for seq, kind in enumerate(kinds, 1):
+        entry = last[kind]
+        if kind in EVENT_KINDS or not isinstance(entry, dict) or 'body' not in entry:
+            continue
+        try:
+            body = json.loads(entry['body'])
+        except (TypeError, ValueError):
+            continue
+        t = entry.get('t') or 0
+        state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,
+                     'observedAt': round(state.now(), 3), 'source': 'savedvariables', 'data': body})
+
+
 def csv_reader(text):
     import csv
     return csv.reader([text])
@@ -356,6 +376,7 @@ def run(game, origin, state_file, interval=0.5, once=False):
     uploader = Uploader(origin, lambda: keychain_token(origin)) if origin else None
     backoff = 0.0
     next_beat = 0.0
+    saved_file, saved_mtime = saved / 'ForeverLink.lua', None
     while True:
         if time.time() >= next_beat:
             # Heartbeat: lets the server tell "game closed" from "companion offline".
@@ -368,6 +389,15 @@ def run(game, origin, state_file, interval=0.5, once=False):
             state.reset_sessions()
         feed(state.feed_general, lines)
         feed(state.feed_chat, chat.read())
+        try:
+            m = saved_file.stat().st_mtime
+            if m != saved_mtime:
+                saved_mtime = m
+                apply_saved(state, saved_file)
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f'could not read ForeverLink SavedVariables ({type(e).__name__})', file=sys.stderr, flush=True)
         for p in logs.glob('WoWCombatLog*.txt'):
             if p not in combat:
                 try:
