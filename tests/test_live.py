@@ -50,6 +50,38 @@ class LiveTest(unittest.TestCase):
                     st.feed_general(line)
         return st
 
+    def test_owned_auctions_change_only(self):
+        for scenario in ('sales', 'sales-legacy'):
+            with self.subTest(api=scenario):
+                lines = addon_lines(scenario)
+                self.assertEqual(sum(' auctions 1/' in line for line in lines), 2)
+                self.assertIn('"unitBuyout":500', next(line for line in lines if ' auctions 1/' in line))
+                c = self.state_from(as_general_log(lines)).snapshot()['characters']['id-Hunterx']
+                self.assertEqual(c['sections']['auctions']['data']['houses']['neutral']['items'], [])
+        self.assertEqual(sum(' auctions 1/' in line for line in addon_lines('sales-query')), 1)
+
+    def test_mail_sales_and_expirations(self):
+        c = self.state_from(as_general_log(addon_lines('sales'))).snapshot()['characters']['id-Hunterx']
+        rows = c['sections'].get('auctionResults', {}).get('data', {}).get('items', [])
+        self.assertEqual([row['status'] for row in rows], ['sold', 'expired', 'cancelled'])
+        self.assertEqual([rows[0][k] for k in ('item', 'quantity', 'gross', 'depositReturned', 'cut', 'net')],
+                         [3827, 2, 1000, 10, 50, 960])
+        self.assertEqual([rows[0]['house'], rows[1]['item'], rows[1]['quantity']], ['neutral', 2453, 3])
+
+    def test_mail_dedup_and_privacy(self):
+        lines = addon_lines('sales')
+        self.assertEqual(sum(' auctionResults 1/' in line for line in lines), 1)
+        for name in ('PrivateBuyer', 'PrivateSeller', 'PrivateBidder', 'PrivateSender'):
+            self.assertNotIn(name, '\n'.join(lines))
+
+    def test_posting_history_export(self):
+        from snapshot import auctionator_postings
+
+        now = 1796400000
+        row = {'time': now - 3600, 'price': 500, 'quantity': 2, 'bidder': 'PrivateBidder'}
+        history = {'3827': {1: row, 2: {**row, 'time': now - 31 * 86400}}, 'gr:3827:1': {1: row}}
+        self.assertEqual(auctionator_postings(history, now), {3827: [[now - 3600, 500, 2]]})
+
     def test_quests_professions_recipes_bags_prices(self):
         st = self.state_from(as_general_log(addon_lines()), chunks=7)  # split mid-line on purpose
         c = st.snapshot()['characters']['id-Hunterx']
@@ -280,6 +312,19 @@ class LiveTest(unittest.TestCase):
         sec = st.data['characters']['id-Hunterx']['sections']['quests']
         self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
         self.assertIn('工程学', st.data['characters']['id-Hunterx']['recipes'])  # UTF-8 survives the latin-1 reader
+
+    def test_saved_auctions_stay_with_their_owner(self):
+        sv = self.dir / 'ForeverLink.lua'
+        sv.write_text(r'''ForeverLinkDB = { ["last"] = {
+            ["player"] = { ["t"] = 1796400000, ["body"] = "{\"name\":\"Hunterx\",\"realm\":\"测试\"}" },
+            ["auctions"] = { ["t"] = 1796400000, ["owner"] = "Hunterx-测试", ["body"] = "{\"houses\":{}}" },
+            ["auctionResults"] = { ["t"] = 1796400000, ["owner"] = "Alt-R", ["body"] = "{\"items\":[]}" },
+        } }''')
+        st = live.State(fake_alias)
+        live.apply_saved(st, sv)
+        sections = st.data['characters']['id-Hunterx']['sections']
+        self.assertIn('auctions', sections)
+        self.assertNotIn('auctionResults', sections)
 
     def test_alias_matches_snapshot_id_for_name_realm_keys(self):
         import hashlib

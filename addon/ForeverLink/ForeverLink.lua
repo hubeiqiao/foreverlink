@@ -13,6 +13,10 @@ local pending = {}
 local frame = CreateFrame("Frame")
 local db, chardb
 local beating = false
+local function characterKey()
+  local name, realm = UnitFullName("player")
+  return name .. "-" .. (realm or GetRealmName())
+end
 
 ---------------------------------------------------------------------------
 -- JSON encoding (no "|" ever reaches the chat frame: it starts escape codes)
@@ -201,6 +205,7 @@ local function emit(kind, payload, force)
   seq = seq + 1
   db.last = db.last or {}
   if kind ~= "ahScan" then db.last[kind] = { t = time(), body = body } end -- SavedVariables fallback
+  if kind == "auctions" or kind == "auctionResults" then db.last[kind].owner = characterKey() end
   local now = time()
   local targets = kind == "ahScan" and {"clog"} or activeSinks()
   for _, sinkName in ipairs(targets) do
@@ -712,6 +717,157 @@ local NEUTRAL_AH_ZONES = { ["Tanaris"] = true, ["Stranglethorn Vale"] = true, ["
 local MAX_AH_VISITS = 40
 -- Only an auction house opened in this session labels prices; Auctionator's saved values may be from either house.
 local sessionMarket
+local openAuction, waitingForOwned, mailboxOpen
+local RESULT_LIMIT = 500
+local LOT_LOOKBACK = 3 * 86400 -- up to 48h listed, plus time for delivery and the inbox read
+
+local function modernOwned()
+  return not (Auctionator and Auctionator.Constants and Auctionator.Constants.IsLegacyAH and GetNumAuctionItems)
+    and C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo
+end
+
+local function readOwned(event)
+  local modern = not not modernOwned()
+  if not openAuction or event ~= (modern and "OWNED_AUCTIONS_UPDATED" or "AUCTION_OWNED_LIST_UPDATE") then return end
+  if not modern and not (GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemTimeLeft) then return end
+  local items, at = {}, time()
+  for i = 1, modern and C_AuctionHouse.GetNumOwnedAuctions() or GetNumAuctionItems("owner") do
+    local id, quantity, buyout, bucket
+    if modern then
+      local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
+      if not info then return end -- incomplete cache, wait for the next update
+      if info.status == 1 then
+        id, quantity, buyout = info.itemKey.itemID, info.quantity, info.buyoutAmount
+        local seconds = info.timeLeftSeconds
+        if seconds then bucket = seconds < 1800 and 1 or seconds < 7200 and 2 or seconds < 43200 and 3 or 4 end
+      end
+    else
+      local _, _, count, _, _, _, _, _, _, total, _, _, _, _, _, status, item = GetAuctionItemInfo("owner", i)
+      if status ~= 1 then
+        id = item or (GetAuctionItemLink and itemIDFromLink(GetAuctionItemLink("owner", i)))
+        if not id or not count then return end
+        quantity, buyout, bucket = count, count > 0 and total and total / count, GetAuctionItemTimeLeft("owner", i)
+      end
+    end
+    if id and quantity and quantity > 0 then
+      items[#items + 1] = {item = id, quantity = quantity, unitBuyout = buyout or 0, timeLeft = bucket}
+    end
+  end
+  waitingForOwned = false
+  table.sort(items, function(a, b)
+    if a.item ~= b.item then return a.item < b.item end
+    if a.quantity ~= b.quantity then return a.quantity < b.quantity end
+    if a.unitBuyout ~= b.unitBuyout then return a.unitBuyout < b.unitBuyout end
+    return (a.timeLeft or 0) < (b.timeLeft or 0)
+  end)
+  local houses = chardb.auctions or {}
+  chardb.auctions = houses
+  local lots, seen = {}, {}
+  local function keep(row, house, observed)
+    local key = table.concat({house, row.item, row.quantity, row.unitBuyout}, ":")
+    if seen[key] or #lots >= RESULT_LIMIT or observed < at - LOT_LOOKBACK then return end
+    seen[key] = true
+    lots[#lots + 1] = {item = row.item, quantity = row.quantity, unitBuyout = row.unitBuyout, house = house, at = observed}
+  end
+  for _, row in ipairs(items) do keep(row, sessionMarket, at) end
+  for _, row in ipairs(chardb.auctionLots or {}) do keep(row, row.house, row.at) end
+  chardb.auctionLots = lots
+  local previous = houses[sessionMarket]
+  if previous and json(previous.items) == json(items) then return end
+  houses[sessionMarket] = {at = at, items = items}
+  emit("auctions", {houses = houses})
+end
+
+local function auctionSubject(template, subject)
+  if not template or not subject then return false end
+  local pattern = template:gsub("%%%d+%$s", "%%s"):gsub("([^%w])", "%%%1"):gsub("%%%%s", ".+")
+  return subject:match("^" .. pattern .. "$") ~= nil
+end
+
+local function resultHouse(row)
+  local house, listedAt = "house-unknown", nil
+  for _, lot in ipairs(chardb.auctionLots or {}) do
+    if lot.at >= row.at - LOT_LOOKBACK and lot.item == row.item and lot.quantity == row.quantity
+      and (not row.gross or lot.unitBuyout * lot.quantity == row.gross) then
+      if listedAt and house ~= lot.house then return "house-unknown" end
+      house, listedAt = lot.house, math.max(listedAt or 0, lot.at)
+    end
+  end
+  return house, listedAt
+end
+
+local function invoiceItemID(name)
+  local id = C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemInfoInstant(name)
+  if id then return id end
+  local getName = C_Item and C_Item.GetItemNameByID or GetItemInfo
+  if not getName then return end
+  for _, lot in ipairs(chardb.auctionLots or {}) do
+    if getName(lot.item) == name then
+      if id and id ~= lot.item then return nil end
+      id = lot.item
+    end
+  end
+  return id
+end
+
+local function emitAuctionResults(owner)
+  local items = {}
+  for _, entry in ipairs(db.auctionResults or {}) do
+    if entry.owner == owner then items[#items + 1] = entry.result end
+  end
+  emit("auctionResults", {items = items})
+end
+
+local function readAuctionMail()
+  if not (mailboxOpen and GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
+  local at, owner, used = time(), characterKey(), {}
+  local records = db.auctionResults or {}
+  for i = 1, GetInboxNumItems() do
+    local _, _, _, subject, money, _, days, _, _, returned, _, canReply, gm = GetInboxHeaderInfo(i)
+    if type(days) == "number" and days > 0 and not (returned or canReply or gm) then
+      local invoice, name, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+      local row
+      local expired = auctionSubject(AUCTION_EXPIRED_MAIL_SUBJECT, subject)
+      local cancelled = auctionSubject(AUCTION_REMOVED_MAIL_SUBJECT, subject)
+      if (expired or cancelled) and GetInboxItem then
+        local itemName, id, _, quantity = GetInboxItem(i, 1)
+        if itemName then
+          row = {status = expired and "expired" or "cancelled", item = id or invoiceItemID(itemName), name = itemName,
+            quantity = quantity, depositLost = deposit}
+        end
+      elseif invoice == "seller" and name then
+        local gross = bid and bid > 0 and bid or buyout
+        local net = money and money > 0 and money or (gross and deposit and cut and gross + deposit - cut)
+        row = {status = "sold", item = invoiceItemID(name), name = name, quantity = count, gross = gross,
+          depositReturned = deposit, cut = cut, net = net}
+      end
+      if row then
+        -- No stable mail ID. Match by item and inferred expiration, one record per visible letter.
+        local key = json({row.status, row.name, row.quantity or 0, row.gross or 0})
+        local expires = at + days * 86400
+        local match, distance
+        for _, entry in ipairs(records) do
+          if not used[entry] and entry.owner == owner and entry.key == key then
+            local delta = math.abs(entry.expires - expires)
+            if delta <= 120 and (not distance or delta < distance) then match, distance = entry, delta end
+          end
+        end
+        if not match then
+          row.at = at
+          row.house, row.seenListedAt = resultHouse(row)
+          match = {owner = owner, key = key, expires = expires, result = row}
+          records[#records + 1] = match
+        end
+        used[match] = true
+      end
+    end
+  end
+  while #records > RESULT_LIMIT do table.remove(records, 1) end
+  db.auctionResults = records
+  chardb.auctionInboxSeen = true
+  emitAuctionResults(owner)
+end
+
 local function emitAuctionScan(openedAt)
   if not (db.sinks.clog and C_Log and C_Log.LogMessage) then return end
   local prof = type(DungeonsForeverProfDB) == "table" and DungeonsForeverProfDB.prof
@@ -748,6 +904,7 @@ local function emitAuctionScan(openedAt)
   db.lastAuctionScanAt = at
 end
 local function auctionOpened()
+  if openAuction then return end
   local ok, p = pcall(collectPos)
   if not ok or type(p) ~= "table" then p = {} end
   local neutral = (p.mapID and NEUTRAL_AH_MAPS[p.mapID]) or (p.zone and NEUTRAL_AH_ZONES[p.zone])
@@ -758,10 +915,18 @@ local function auctionOpened()
   table.insert(db.ahVisits, v)
   while #db.ahVisits > MAX_AH_VISITS do table.remove(db.ahVisits, 1) end
   sessionMarket = v.market
+  openAuction = v
   emit("ah", v, true)
+  if modernOwned() and C_AuctionHouse.QueryOwnedAuctions then
+    waitingForOwned = true
+    C_Timer.After(1, function()
+      if openAuction == v and waitingForOwned then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end
+    end)
+  end
 end
 local function auctionClosed()
-  local v = db.ahVisits and db.ahVisits[#db.ahVisits]
+  local v = openAuction
+  openAuction, waitingForOwned = nil, false
   if sessionMarket and v and not v.close then
     v.close = time()
     emit("ah", v, true)
@@ -917,6 +1082,8 @@ end
 
 local function fullSync()
   for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
+  if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
@@ -930,7 +1097,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
-      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }) do
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
+      "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
@@ -976,6 +1144,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     pcall(auctionClosed)
     schedule("prices", 0.5)
+  elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then
+    pcall(readOwned, event)
+  elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
+    mailboxOpen = event == "MAIL_SHOW"
+  elseif event == "MAIL_INBOX_UPDATE" then
+    pcall(readAuctionMail)
   elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
     pcall(recordOffers, event)
   elseif event == "PLAYER_LOGOUT" then

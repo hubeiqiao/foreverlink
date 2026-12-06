@@ -47,12 +47,43 @@ const checks = {
     assert.ok(h.warnings.some(w => w.code === 'source_disagreement'))
   },
   guard() {
-    assert.deepEqual(craft().warnings.map(w => w.code).sort(), ['insufficient_at_lowest', 'source_disagreement', 'stale_price'])
+    assert.deepEqual(craft().warnings.map(w => w.code).sort(), ['insufficient_at_lowest', 'sell_through_unknown', 'source_disagreement', 'stale_price'])
     assert.equal(craft().verdict, 'verify_prices')
     const flip = query('vendor_flips', {}).buyAndVendor.items.find(x => x.item === 1)
     assert.equal(flip.recommendBuy, false)
     assert.ok(flip.warnings.some(w => w.code === 'stale_price'))
     assert.equal(query('vendor_flips', {}).crossHouse[0].recommendBuy, false)
+  },
+  myAuctions() {
+    const own = structuredClone(live)
+    const sections = own.characters.joe.sections
+    sections.auctions = {data: {houses: {faction: {at: now, items: [{item: 1, quantity: 2, unitBuyout: 150, timeLeft: 3}]}}}}
+    sections.auctionResults = {data: {items: [
+      {item: 1, house: 'faction', status: 'sold', quantity: 2, gross: 300, net: 290, at: now - 100, seenListedAt: now - 1000},
+      {item: 1, house: 'faction', status: 'expired', quantity: 4, depositLost: 25, at: now - 50},
+      {item: 1, house: 'faction', status: 'cancelled', quantity: 2, at: now - 50},
+      {item: 1, house: 'house-unknown', status: 'sold', quantity: 6, net: 2000, at: now},
+    ]}}
+    const saved = {...snap, characters: [{...snap.characters[0], postingAccount: 'a'}],
+      auctionPostings: {a: {1: [[now - 3700, 150, 2]]}}}
+    const r = liveQuery(saved, own, 'my_auctions', {lang: 'en'}, now)
+    assert.equal(r.listings[0].vsLowestCopper, 50)
+    assert.equal(r.recentResults.length, 4)
+    const m = r.sellThrough.find(x => x.house === 'faction')
+    assert.deepEqual([m.listed, m.sold, m.expired, m.cancelled, m.sellThroughRate], [10, 2, 4, 2, 0.25])
+    assert.deepEqual([m.medianTimeToSellSeconds, m.netCopper, m.knownDepositsLostCopper, m.marketUnitsDropped], [3600, 290, 25, 4])
+    assert.equal(r.sellThrough.find(x => x.house === 'house-unknown').sellThroughRate, null)
+  },
+  craftSellThrough() {
+    assert.ok(craft().warnings.some(w => w.code === 'sell_through_unknown'))
+    const own = structuredClone(live)
+    own.characters.joe.sections.auctionResults = {data: {items: [
+      {item: 3, house: 'faction', status: 'expired', quantity: 3, at: now},
+      {item: 3, house: 'faction', status: 'sold', quantity: 1, net: 200, at: now},
+    ]}}
+    const p = liveQuery(snap, own, 'craft_plan', {recipe: 'Craft'}, now).plans[0]
+    assert.equal(p.product.sellThrough.faction.sellThroughRate, 0.25)
+    assert.ok(p.warnings.some(w => w.code === 'sell_through_low'))
   },
 }
 for (const key of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(checks)) {

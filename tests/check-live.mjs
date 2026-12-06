@@ -34,6 +34,9 @@ const withScan = structuredClone(live)
 withScan.characters['x-1'].sections.ahScan = {eventTime: now - 10, data: {
   at: now - 10, market: 'faction', items: [[2453, 120], [2452, 85], [3827, 900]]
     .map(([id, p]) => [id, p, 30, 30, p, [[p, 30]]])}}
+withScan.characters['x-1'].sections.auctionResults = {data: {items: [
+  {item: 3827, house: 'faction', status: 'sold', quantity: 5, net: 4275, at: now - 1},
+]}}
 const c = liveQuery(snapshot, withScan, 'craft_plan', {recipe: 'mana', quantity: 5}, now)
 const plan = c.plans[0]
 assert.equal(plan.recipe, 'Mana Potion')

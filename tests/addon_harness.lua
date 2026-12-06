@@ -151,6 +151,44 @@ C_Container = {
 }
 function GetNumSavedInstances() return 0 end
 local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
+local owned, queries = true, 0
+local legacy = scenario == "sales-legacy"
+if legacy then
+  function GetNumAuctionItems() return owned and 1 or 0 end
+  function GetAuctionItemInfo()
+    return "Potion", nil, 2, nil, nil, nil, nil, nil, nil, 1000, nil, "PrivateBidder", nil, nil, nil, 0, 3827
+  end
+  function GetAuctionItemTimeLeft() return 3 end
+elseif scenario == "sales" or scenario == "sales-query" then
+  C_AuctionHouse = {
+    QueryOwnedAuctions = function() queries = queries + 1 end,
+    GetNumOwnedAuctions = function() return owned and 1 or 0 end,
+    GetOwnedAuctionInfo = function()
+      return {itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 500, status = 1,
+        timeLeftSeconds = 18000, bidder = "PrivateBidder"}
+    end,
+  }
+end
+if scenario == "sales" then
+  AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled: %1$s."
+  function GetInboxNumItems() return 5 end
+  function GetInboxHeaderInfo(i)
+    local subject = (i == 2 or i == 3) and "Auction expired: Bruiseweed"
+      or i == 5 and "Auction cancelled: Potion." or "Other subject"
+    return nil, nil, i == 3 and "PrivateSender" or "Auction House", subject,
+      i == 1 and 960 or 0, 0, 30 - (now - 1796400005) / 86400, 1, false, false, false, i == 3
+  end
+  function GetInboxInvoiceInfo(i)
+    if i == 1 then return "seller", "Potion", "PrivateBuyer", 1000, 1000, 10, 50, nil, nil, nil, 2 end
+    if i == 4 then return "buyer", "Other item", "PrivateSeller", 200, 200 end
+  end
+  function C_Item.GetItemInfoInstant(name) if name == "Potion" then return 3827 end end
+  function GetInboxItem(i)
+    if i == 2 or i == 3 then return "Bruiseweed", 2453, nil, 3 end
+    if i == 5 then return "Potion", 3827, nil, 2 end
+  end
+end
 Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
   GetAuctionAgeByItemID = function(_, id) return 0 end,
@@ -209,5 +247,32 @@ if scenario == "ah" then
   zone, map = "Elwynn Forest", 1429
   ahPrices[2452] = 80 -- rescanned at the faction house; 2453 still holds the neutral value
   visit(8670)
+end
+if scenario == "sales" or legacy then
+  local event = legacy and "AUCTION_OWNED_LIST_UPDATE" or "OWNED_AUCTIONS_UPDATED"
+  fire("AUCTION_HOUSE_SHOW")
+  fire(event); drain()
+  fire(event); drain()
+  owned = false
+  fire(event); drain()
+  fire("AUCTION_HOUSE_CLOSED")
+  owned = true
+  fire(event); drain()
+  assert(queries == 0, "The auction UI already supplied the owned list")
+  if not legacy then
+    fire("MAIL_SHOW")
+    fire("MAIL_INBOX_UPDATE"); drain()
+    now = now + 60
+    fire("MAIL_INBOX_UPDATE"); drain()
+    fire("MAIL_CLOSED")
+  end
+end
+if scenario == "sales-query" then
+  fire("AUCTION_HOUSE_SHOW")
+  fire("AUCTION_HOUSE_SHOW")
+  drain()
+  assert(queries == 1, "One fallback query when the UI supplies no owned update")
+  fire("OWNED_AUCTIONS_UPDATED"); drain()
+  fire("AUCTION_HOUSE_CLOSED")
 end
 for _, l in ipairs(lines) do io.write(l, "\n") end

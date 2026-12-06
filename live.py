@@ -184,7 +184,11 @@ class State:
 
     def market_snapshot(self):
         c = self.data['characters'].get(self.current, {})
-        wanted = {i for i, _ in c.get('sections', {}).get('bags', {}).get('data', {}).get('items', [])}
+        sections = c.get('sections', {})
+        wanted = {i for i, _ in sections.get('bags', {}).get('data', {}).get('items', [])}
+        for house in sections.get('auctions', {}).get('data', {}).get('houses', {}).values():
+            wanted.update(row['item'] for row in house['items'])
+        wanted.update(row.get('item') for row in sections.get('auctionResults', {}).get('data', {}).get('items', []))
         for prof in c.get('recipes', {}).values():
             for recipe in prof['data'].get('recipes', []):
                 wanted.update(i for i, _ in recipe.get('mats', []))
@@ -382,6 +386,7 @@ def apply_saved(state, path):
     from snapshot import read
     last = read(path).get('ForeverLinkDB', {}).get('last', {})
     session = 'sv-%d' % int(path.stat().st_mtime)
+    owner = None
     kinds = sorted(last, key=lambda k: (k != 'player', k))  # player first: it names the character
     for seq, kind in enumerate(kinds, 1):
         entry = last[kind]
@@ -391,6 +396,10 @@ def apply_saved(state, path):
             # snapshot.read returns Lua strings as latin-1 (other addons store binary); ForeverLink writes UTF-8 JSON.
             body = json.loads(entry['body'].encode('latin-1').decode('utf-8'))
         except (AttributeError, TypeError, ValueError):
+            continue
+        if kind == 'player' and body.get('name'):
+            owner = (body['name'] + '-' + (body.get('realm') or '')).encode('utf-8').decode('latin-1')
+        if kind in ('auctions', 'auctionResults') and (owner is None or entry.get('owner') != owner):
             continue
         t = entry.get('t') or 0
         state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,

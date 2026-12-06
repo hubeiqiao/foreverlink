@@ -134,6 +134,22 @@ def auctionator_history(h,a,today):
  return sorted([day,p,None,amounts.get(day-18262)] for k,p in (h.items() if isinstance(h,dict) else ())
                if today-59 <= (day:=int(k)+18262) <= today and type(p)==int and p>0)
 
+def auctionator_postings(history, now):
+ # Keep base item keys only. Auctionator also writes variant keys for the same post.
+ postings={}
+ history=unpack(history)
+ if not isinstance(history,dict):return postings
+ for key,rows in history.items():
+  if not str(key).isdigit() or not isinstance(rows,dict):continue
+  entries=[]
+  for row in rows.values():
+   if not isinstance(row,dict):continue
+   at,price,quantity=(row.get(k) for k in ('time','price','quantity'))
+   if all(type(n)==int for n in (at,price,quantity)) and now-30*86400<=at<=now and price>=0 and quantity>0:
+    entries.append([at,price,quantity])
+  if entries:postings[int(key)]=sorted(entries)
+ return postings
+
 def saved_recipes(db,names,who,facts=None,zh=None):
  zh=zh or {'spell':{},'item':{},'profession':{}}
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
@@ -155,16 +171,19 @@ def saved_recipes(db,names,who,facts=None,zh=None):
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};history={};wanted={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
- today=(dt.datetime.now(dt.timezone.utc).date()-dt.date(1970,1,1)).days
+ chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};history={};postings={};wanted={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
+ now=int(dt.datetime.now(dt.timezone.utc).timestamp());today=now//86400
  for p in root.glob('*/SavedVariables'):
-  def load(name,key):
+  def load(name,key=None):
    f=p/(name+'.lua')
    if f.exists():saved[alias+name]=dt.datetime.fromtimestamp(f.stat().st_mtime,dt.timezone.utc).isoformat()
-   return read(f).get(key,{})
+   data=read(f)
+   return data if key is None else data.get(key,{})
   alias=hashlib.sha256(str(p).encode()).hexdigest()[:8]+'-'
   b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
-  a=load('Auctionator','AUCTIONATOR_PRICE_DATABASE');dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
+  auctionator=load('Auctionator');a=auctionator.get('AUCTIONATOR_PRICE_DATABASE',{})
+  postings[alias]=auctionator_postings(auctionator.get('AUCTIONATOR_POSTING_HISTORY',{}),now)
+  dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
   if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
   vs=visits(load('ForeverLink','ForeverLinkDB'))
   for fa in ('Alliance','Horde'):
@@ -196,12 +215,12 @@ def snapshot():
     bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)}
     wanted.setdefault(mid,set()).update(int(i) for i in (recipes or {}).get('vendor',{}))
     wanted[mid].update(x['id'] for bag in bags.values() for x in bag)
-    chars.append(dict(auctionMarket=alias+faction,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes))
+    chars.append(dict(auctionMarket=alias+faction,postingAccount=alias,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes))
  if not chars:raise ValueError('No cached characters')
  for mid,series in history.items():
   selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:HISTORY_ITEMS]
   history[mid]={i:series[i] for i in selected}
  if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
+ return dict(region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionPostings=postings,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

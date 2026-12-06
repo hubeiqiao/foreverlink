@@ -47,6 +47,7 @@ export const liveTools = [
     'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names are as the game client shows them.'),
   tool('vendor_flips', 'Vendor flips',
     'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
+  tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
   tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house.',
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
@@ -236,6 +237,80 @@ function auctionCost(p, need) {
     if (!need) return cost
   }
   return null
+}
+
+function ownAuctionData(live, id, c, snapshot, snapChar, now) {
+  const since = now - 30 * DAY
+  const houses = c?.sections?.auctions?.data?.houses || {}
+  const results = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.at >= since && r.at <= now)
+  const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
+  const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
+  const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
+    house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: 0,
+    knownDepositsLostCopper: null, unknownDeposits: 0, times: [],
+  }
+  for (const [house, {items}] of Object.entries(houses)) {
+    for (const r of items) metrics(house, r.item).open += r.quantity
+  }
+  const matched = new Map()
+  for (const r of results) {
+    const m = metrics(r.house, r.item, r.name)
+    m[r.status] += r.quantity ?? 0
+    if (r.status === 'sold') {
+      m.netCopper += r.net ?? 0
+      if (r.seenListedAt && r.quantity > 0 && r.gross > 0) {
+        const posts = (postings[r.item] || []).filter(([at, price, units]) =>
+          at >= Math.max(since, r.seenListedAt - 2 * DAY) && at <= r.seenListedAt &&
+          units === r.quantity && price * units === r.gross && r.at >= r.seenListedAt)
+        if (posts.length === 1) {
+          const post = posts[0]
+          matched.set(post, matched.has(post) ? null : [m, r.at - post[0]])
+        }
+      }
+    } else if (r.depositLost != null) m.knownDepositsLostCopper = (m.knownDepositsLostCopper ?? 0) + r.depositLost
+    else m.unknownDeposits++
+  }
+  for (const match of matched.values()) if (match) match[0].times.push(match[1])
+  for (const house of Object.values(byHouse)) for (const m of Object.values(house)) {
+    const resolved = m.sold + m.expired + m.cancelled
+    m.listed = m.open + resolved
+    m.sellThroughRate = m.house !== unknownHouse && resolved ? m.sold / resolved : null
+    const times = m.times.sort((a, b) => a - b), middle = Math.floor(times.length / 2)
+    m.medianTimeToSellSeconds = times.length ? (times[middle] + times[Math.floor((times.length - 1) / 2)]) / 2 : null
+    m.timingSamples = times.length
+    delete m.times
+    const quantities = (live?.priceHistory?.[id]?.[m.house]?.[m.item] || [])
+      .filter(([day, , , units]) => day >= dayOf(since) && day <= dayOf(now) && Number.isFinite(units))
+      .map(row => row[3])
+    m.marketUnitsDropped = quantities.length < 2 ? null
+      : quantities.slice(1).reduce((sum, q, i) => sum + Math.max(0, quantities[i] - q), 0)
+  }
+  return {houses, results, byHouse, postings, since}
+}
+
+function myAuctions(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const {houses, results, byHouse, postings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
+  const listings = Object.entries(houses).flatMap(([house, {at, items}]) => {
+    const book = priceBook(c, snapshot, snapChar, now, house)
+    return items.map(r => {
+      const quote = book[r.item]
+      const lowest = quote?.kind === 'lowest' && quote.house === house ? quote : null
+      return {...r, house, name: names[r.item], observedAt: iso(at), lowest,
+        vsLowestCopper: lowest && r.unitBuyout > 0 ? r.unitBuyout - lowest.copper : null,
+        warnings: warnings(r.item, quote)}
+    })
+  })
+  return {character: id, feed: feedStatus(live, c, now), listings,
+    listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
+    inbox: sectionMeta(c?.sections?.auctionResults, now),
+    recentResults: results.slice(-50).reverse().map(r => ({...r, name: names[r.item] || r.name})),
+    sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: names[m.item] || m.name}))),
+    accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
+      [item, rows.filter(([at]) => at >= since && at <= now).reduce((sum, row) => sum + row[2], 0)]).filter(([, units]) => units)),
+    notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house.'}
 }
 
 function priceHistory(live, snapshot, args, now) {
@@ -495,6 +570,7 @@ function craftPlan(live, snapshot, args, now) {
   const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'
+  const {byHouse} = ownAuctionData(live, id, c, snapshot, snapChar, now)
   const priceOf = p => p ? {...p} : null
   // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
   const makers = {}
@@ -567,14 +643,24 @@ function craftPlan(live, snapshot, args, now) {
       })
       const all = basket(reagents.map(m => m._full)), missing = basket(reagents.map(m => m._missing))
       const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
+      const sellThrough = Object.fromEntries(['faction', 'neutral'].flatMap(house => {
+        const m = byHouse[house][x.item]
+        return m?.sellThroughRate != null ? [[house, m]] : []
+      }))
       const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
-        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop,
+        ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
       const missingPrices = [...new Set([...reagents.filter(m => !m.unitCost).map(m => m.item),
         ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
       const raw = all.raw
       const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
         ...reagents.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
         ...(!f.bop ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
+      if (!f.bop && rank !== 'vendor') {
+        const house = rank === 'neutral' ? 'neutral' : 'faction'
+        const rate = sellThrough[house]?.sellThroughRate
+        if (rate == null || rate < 0.5) flags.push({code: rate == null ? 'sell_through_unknown' : 'sell_through_low', item: x.item, house})
+      }
       const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
       const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
       for (const m of reagents) { delete m._full; delete m._missing }
@@ -642,6 +728,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'professions') return professions(live, snapshot, args, now)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
   if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now)
+  if (name === 'my_auctions') return myAuctions(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
   if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now)
