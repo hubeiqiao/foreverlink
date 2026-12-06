@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.2.0"
+local VERSION = "0.2.1"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -709,6 +709,8 @@ local NEUTRAL_AH_MAPS = { [1446] = true, [1434] = true, [1452] = true, [71] = tr
 local NEUTRAL_AH_ZONES = { ["Tanaris"] = true, ["Stranglethorn Vale"] = true, ["Cape of Stranglethorn"] = true, ["Winterspring"] = true,
   ["塔纳利斯"] = true, ["荆棘谷"] = true, ["荆棘谷海角"] = true, ["冬泉谷"] = true }
 local MAX_AH_VISITS = 40
+-- Only an auction house opened in this session labels prices; Auctionator's saved values may be from either house.
+local sessionMarket
 local function auctionOpened()
   local ok, p = pcall(collectPos)
   if not ok or type(p) ~= "table" then p = {} end
@@ -719,7 +721,7 @@ local function auctionOpened()
   db.ahVisits = db.ahVisits or {}
   table.insert(db.ahVisits, v)
   while #db.ahVisits > MAX_AH_VISITS do table.remove(db.ahVisits, 1) end
-  chardb.ahMarket = v.market
+  sessionMarket = v.market
   emit("ah", v, true)
 end
 local function auctionClosed()
@@ -729,7 +731,7 @@ end
 
 -- Scanned prices come from Auctionator's own database (no scanning here). Auctionator keeps one
 -- price per item for the faction and the neutral house alike, so each read is labelled with the
--- house last opened, and a value that was last seen at the other house is left out.
+-- house last opened this session ("saved" before any), and a value last seen at the other house is left out.
 local function collectPrices()
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
   if not (api and api.GetAuctionPriceByItemID) then return nil, "Auctionator not loaded" end
@@ -741,18 +743,20 @@ local function collectPrices()
       for _, m in ipairs(r.mats or {}) do wanted[m[1]] = true end
     end
   end
-  local market = chardb.ahMarket or "faction"
+  local market = sessionMarket or "saved"
+  chardb.ahMarket = nil -- written by 0.2.0; it outlived the session that set it
   chardb.priceSeen = chardb.priceSeen or {}
   local seen = chardb.priceSeen
   seen.faction, seen.neutral = seen.faction or {}, seen.neutral or {}
-  local mine, other = seen[market], seen[market == "neutral" and "faction" or "neutral"]
+  local mine, other = seen[market] or {}, seen[market == "neutral" and "faction" or "neutral"]
   local out = {}
   for id in pairs(wanted) do
     local price = api.GetAuctionPriceByItemID(ADDON_NAME, id)
     local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON_NAME, id)
     local elsewhere
     if price then
-      if other[id] == price and mine[id] ~= price then price, age, elsewhere = nil, nil, true
+      if market == "saved" then -- not attributable to either house
+      elseif other[id] == price and mine[id] ~= price then price, age, elsewhere = nil, nil, true
       else mine[id] = price end
     end
     -- Forever exposes item info under C_Item; the old global is gone on this client.

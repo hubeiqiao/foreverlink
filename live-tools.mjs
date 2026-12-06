@@ -142,8 +142,9 @@ function itemNames(c, snapChar, args = {}, questdb = null) {
 }
 
 // Freshest auction price per item for one auction house: the DungeonsForeverProf full scan (which also
-// counts listed units) and live Auctionator reads made at that house. Auctionator's saved database mixes
-// the faction and neutral houses, so it only fills items the faction house has no other price for.
+// counts listed units) and live Auctionator reads made after opening that house. Auctionator's saved
+// database mixes the faction and neutral houses, so reads made before any house was opened, and the saved
+// snapshot, only fill items the faction house has no other price for.
 function priceBook(c, snapshot, snapChar, now, house = 'faction') {
   const book = {}
   const offer = (id, e) => {
@@ -156,10 +157,15 @@ function priceBook(c, snapshot, snapChar, now, house = 'faction') {
   for (const [k, [p, q]] of Object.entries(scan?.prices || {})) {
     offer(k, {copper: p, source: 'DungeonsForeverProf full scan', ageDays: scan.at ? Math.round((now - scan.at) / 864) / 100 : null, ...(typeof q === 'number' ? {listed: q} : {})})
   }
-  for (const p of c?.sections?.[neutral ? 'pricesNeutral' : 'prices']?.data?.prices || []) {
+  const sec = c?.sections?.[neutral ? 'pricesNeutral' : 'prices']
+  if (sec?.data?.market === house) for (const p of sec.data.prices || []) {
     if (typeof p.min === 'number') offer(p.id, {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null, live: true})
   }
   if (!neutral) {
+    for (const p of c?.sections?.pricesSaved?.data?.prices || []) {
+      if (typeof p.min !== 'number' || book[p.id]) continue
+      book[p.id] = {copper: p.min, source: 'Auctionator saved data (house unknown)', ageDays: p.ageDays ?? null}
+    }
     const market = snapshot?.markets?.[snapChar?.market] || {}
     for (const [k, v] of Object.entries(market)) {
       if (!/^\d+$/.test(k) || book[k]) continue
@@ -189,7 +195,7 @@ function vendorFacts(c, snapChar) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
   for (const [k, [sell, buy, bind]] of Object.entries(snapChar?.savedRecipes?.vendor || {})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}
-  for (const p of c?.sections?.prices?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
+  for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
   return facts
 }
 

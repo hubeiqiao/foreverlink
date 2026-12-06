@@ -231,8 +231,10 @@ class State:
         elif kind == 'hello':
             c['client'] = {'data': body, **meta}
         else:
-            if kind == 'prices' and body.get('market') == 'neutral':
-                kind = 'pricesNeutral'  # neutral auction house reads stay apart from the faction house
+            if kind == 'prices' and body.get('market') != 'faction':
+                # Neutral house reads stay apart from the faction house; reads made before any auction house
+                # was opened (or by addons older than 0.2.1) may mix both houses.
+                kind = 'pricesNeutral' if body.get('market') == 'neutral' else 'pricesSaved'
             prev = c['sections'].get(kind)
             if prev and prev.get('eventTime', 0) > rec['eventTime']:
                 return

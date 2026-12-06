@@ -59,8 +59,10 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(q['quests'][1]['complete'])
         self.assertEqual(c['recipes']['Alchemy']['data']['recipes'][0]['mats'], [[2453, 1], [2452, 1]])
         self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10})
-        prices = {p['id']: p['min'] for p in c['sections']['prices']['data']['prices']}
-        self.assertEqual(prices[3827], 900)  # product price refreshed after the recipe read
+        self.assertNotIn('prices', c['sections'])  # no auction house opened: the read cannot be told apart by house
+        saved = c['sections']['pricesSaved']['data']
+        self.assertEqual(saved['market'], 'saved')
+        self.assertEqual({p['id']: p['min'] for p in saved['prices']}[3827], 900)  # product price refreshed after the recipe read
         kinds = [e['kind'] for e in c['events']]
         self.assertEqual(kinds.count('loot'), 1)  # another player's loot is not recorded
         self.assertEqual(kinds.count('encounter'), 1)
@@ -103,6 +105,8 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(mins('pricesNeutral'), {2452: None, 2453: 150, 3827: None})  # only what changed at Gadgetzan
         self.assertTrue(next(p for p in sec['pricesNeutral']['data']['prices'] if p['id'] == 2452)['otherHouse'])
         self.assertEqual(mins('prices'), {2452: 80, 2453: None, 3827: 900})  # 150 was the neutral price, not the faction one
+        self.assertEqual(sec['pricesSaved']['data']['market'], 'saved')  # the login read came before any auction house
+        self.assertEqual(mins('pricesSaved'), {2452: 85, 2453: 120, 3827: 900})
 
     def test_empty_quest_log_is_known_not_missing(self):
         st = self.state_from(as_general_log(addon_lines('empty')))

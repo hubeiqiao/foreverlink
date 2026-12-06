@@ -12,7 +12,7 @@ const prices = [
 ]
 const recipe = (id, name, item, mats, min = 1) => ({id, name, item, min, max: min, mats})
 const live = {currentCharacter: 'c1', heartbeat: {at: now}, characters: {c1: {
-  sections: {prices: {eventTime: now, data: {prices}}, bags: {eventTime: now, data: {items: []}}},
+  sections: {prices: {eventTime: now, data: {market: 'faction', prices}}, bags: {eventTime: now, data: {items: []}}},
   recipes: {
     Mining: {eventTime: now, source: 'general.log', data: {recipes: [recipe(10, 'Smelt Bar', 2, [[1, 2]])]}},
     Engineering: {eventTime: now, source: 'general.log', data: {recipes: [
@@ -61,5 +61,20 @@ assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
   assert.equal(x.copper.allReagentsCost, 650)  // neutral bar price (1c) is not used for buying
   assert.equal(x.copper.neutralProfitBuyingAll, Math.floor(30000 * 0.85) - 650)
   assert.match(p.assumptions.neutralAuctionHouse, /15%/)
+}
+// Reads made before any auction house was opened this session may hold neutral prices: they only fill gaps.
+{
+  const s = structuredClone(live)
+  s.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Bar'
+  s.characters.c1.sections.pricesSaved = {eventTime: now, data: {market: 'saved', prices: [{id: 4, min: 1, ageDays: 0}, {id: 7, min: 33, ageDays: 0}]}}
+  s.characters.c1.sections.prices.data.prices = prices.filter(x => x.id !== 4)
+  const snap = {characters: [{id: 'c1', market: null, savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now - 864, prices: {4: [20000, 5]}}}}]}
+  const x = liveQuery(snap, s, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en'}, now).plans[0]
+  assert.equal(x.product.auction.copper, 20000)
+  // A 'prices' section not labelled as read at the faction house (older addons) does not count as faction prices either.
+  const o = structuredClone(s)
+  delete o.characters.c1.sections.pricesSaved
+  o.characters.c1.sections.prices.data = {prices: [...prices.filter(x => x.id !== 4), {id: 4, min: 1, ageDays: 0}]}
+  assert.equal(liveQuery(snap, o, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en'}, now).plans[0].product.auction.copper, 20000)
 }
 console.log('craft chain ok: gadget costs', g.copper.allReagentsCost)
