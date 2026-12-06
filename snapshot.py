@@ -59,7 +59,7 @@ def item_facts(path=None):
   out[int(i)]=[f.get('sellPriceCopper',0),f.get('buyPriceCopper'),f.get('bindType',0)]
  return out
 def ah_scan(db,faction):
- # Newest DungeonsForeverProf full auction scan for this faction: {id: [minimum copper, listed quantity]}.
+ # Price rows are [lowest, units at lowest, total units, reference, optional depth].
  best=None
  for k,v in db.get('prof',{}).get('auctionFullScans',{}).items():
   if isinstance(v,dict) and str(k).endswith(':'+faction) and v.get('c') and (best is None or v.get('completedAt',0)>best.get('completedAt',0)):best=v
@@ -67,8 +67,16 @@ def ah_scan(db,faction):
  prices={}
  for src in (best.get('ref',{}),best.get('items',{})):
   for i,r in src.items():
-   if isinstance(i,int) and isinstance(r,dict) and isinstance(r.get('p'),int) and r['p']>0:prices[i]=[r['p'],r.get('q') if isinstance(r.get('q'),int) else None]
+   if type(i)!=int or not isinstance(r,dict) or type(r.get('p'))!=int or r['p']<=0:continue
+   depth=[]
+   for j in range(1,6):
+    level=r['d'].get(j) if isinstance(r.get('d'),dict) else None
+    if not isinstance(level,dict) or not all(type(level.get(n))==int and level[n]>0 for n in (1,2)):break
+    depth.append([level[1],level[2]])
+   q=r.get('q') if type(r.get('q'))==int else None
+   prices[i]=[*depth[0],q,r['p'],depth] if depth else [None,None,q,r['p']]
  return dict(at=best.get('completedAt'),prices=prices)
+
 CACHE=Path(__file__).resolve().parent/'ah-scans.json'
 def load_cache(path=None):
  # Full scans kept per auction house between runs; JSON turns item ids into strings, so turn them back.
@@ -78,7 +86,7 @@ def load_cache(path=None):
  for k,slot in c.items():
   if k=='known' or not isinstance(slot,dict):continue
   for sc in slot.values():
-   if isinstance(sc,dict):sc['prices']={int(i):v for i,v in sc.get('prices',{}).items()}
+   if isinstance(sc,dict):sc['prices']={int(i):([None,None,v[1],v[0]] if len(v)==2 else v) for i,v in sc.get('prices',{}).items()}
  return c
 def save_cache(c,path=None):
  path=path or CACHE;tmp=path.with_suffix('.tmp')
@@ -100,8 +108,10 @@ def ah_scans(db,faction,vs,cache,key):
  # neutral scan under the player's faction, replacing the faction scan, so the cache keeps each house.
  slot=cache.setdefault(key,{});cur=ah_scan(db,faction)
  if cur and cur.get('at'):
-  m=scan_market(cur['at'],vs,cache.get('known'))
-  if (slot.get(m) or {}).get('at',0)<cur['at']:slot[m]=cur
+  known=cache.get('known',{})
+  cached=next((h for h in ('faction','neutral') if (slot.get(h) or {}).get('at')==cur['at']),None)
+  m=known.get(str(cur['at'])) or cached or scan_market(cur['at'],vs)
+  if (slot.get(m) or {}).get('at',0)<=cur['at']:slot[m]=cur
  return slot.get('faction'),slot.get('neutral')
 def talent_trees(path=None):
  # Class talent trees from DungeonsForeverClass: which tree each talent name belongs to, with row and column.
@@ -116,26 +126,13 @@ def talent_trees(path=None):
   m=re.match(r'^\s+\{ n = "([^"]+)", max = (\d+), row = (\d+), col = (\d+)',line)
   if m and cls:cls[-1]['nodes'][m[1]]=[int(m[3]),int(m[4]),int(m[2])]
  return out
-def vendor_flips(scan,prices,facts,zh=None,en=None,limit=60):
- # Items whose lowest auction listing is below what a vendor pays: the freshest of the DungeonsForeverProf
- # full scan and Auctionator's last-seen minimum per item. Only the lowest listing is known.
- zh=zh or {};en=en or {};seen={}
- if scan:
-  at=dt.datetime.fromtimestamp(scan['at'],dt.timezone.utc).isoformat() if scan.get('at') else None
-  for i,(p,q) in scan['prices'].items():seen[i]=dict(copper=p,listed=q,source='DungeonsForeverProf full scan',seen=at)
- latest=max((v.get('scanDay') or '' for v in (prices or {}).values()),default='')
- for k,v in (prices or {}).items():
-  if not k.isdigit() or not v.get('scanDay'):continue
-  i=int(k)
-  if i not in seen or (seen[i]['seen'] or '')[:10]<v['scanDay']:seen[i]=dict(copper=v['copper'],listed=None,source='Auctionator',seen=v['scanDay'])
- out=[]
- for i,a in seen.items():
-  f=(facts or {}).get(i)
-  if f and f[0] and a['copper']<f[0]:
-   out.append(dict(item=i,nameZh=zh.get(i) or zh.get(str(i)),name=en.get(i) or en.get(str(i)),auction=a['copper'],vendorSell=f[0],profitEach=f[0]-a['copper'],**{k:a[k] for k in ('listed','source','seen')}))
- out.sort(key=lambda x:-x['profitEach'])
- return dict(fullScanAt=scan.get('at') if scan else None,auctionatorLatestDay=latest or None,compared=len(seen),found=len(out),items=out[:limit])
-def saved_recipes(db,names,who,facts=None,scan=None,neutral=None,zh=None):
+def auctionator_history(h,a,today):
+ # Auctionator day zero is 2020-01-01; use Unix UTC days in the upload.
+ amounts={int(k):v for k,v in a.items()}
+ return sorted([day,p,None,amounts.get(day-18262)] for k,p in h.items()
+               if today-59 <= (day:=int(k)+18262) <= today and type(p)==int and p>0)
+
+def saved_recipes(db,names,who,facts=None,zh=None):
  zh=zh or {'spell':{},'item':{},'profession':{}}
  # Learned recipes per profession from DungeonsForeverProf, captured when each profession window was opened.
  guids=[g for g,c in db.get('chars',{}).items() if isinstance(c,dict) and c.get('name')==who[0] and c.get('class')==who[1]]
@@ -153,12 +150,11 @@ def saved_recipes(db,names,who,facts=None,scan=None,neutral=None,zh=None):
   profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),nameZh=zh['profession'].get(slug),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
  items={i for i in items if isinstance(i,int)};facts=facts or {}
  extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
- for k,sc in (('ahScan',scan),('ahScanNeutral',neutral)):
-  if sc:extra[k]=dict(at=sc['at'],source='DungeonsForeverProf full auction scan',prices={i:sc['prices'][i] for i in sorted(items) if i in sc['prices']})
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 def snapshot():
- chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
+ chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};history={};wanted={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
+ today=(dt.datetime.now(dt.timezone.utc).date()-dt.date(1970,1,1)).days
  for p in root.glob('*/SavedVariables'):
   def load(name,key):
    f=p/(name+'.lua')
@@ -170,7 +166,9 @@ def snapshot():
   if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
   vs=visits(load('ForeverLink','ForeverLinkDB'))
   for fa in ('Alliance','Horde'):
-   if dfp and fa not in scans:scans[fa]=ah_scans(dfp,fa,vs,cache,alias+fa)
+   if dfp:
+    fs,ns=ah_scans(dfp,fa,vs,cache,alias+fa)
+    scans[alias+fa]=dict(faction=fs,neutral=ns)
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
@@ -178,26 +176,30 @@ def snapshot():
     market=r+(' Alliance' if c.get('faction') else ' Horde')
     mid=alias+hashlib.sha256(market.encode()).hexdigest()[:8]
     if market in a and mid not in markets:
-     prices=markets[mid]={}
+     prices=markets[mid]={};history[mid]={}
      for k,v in unpack(a[market]).items():
       k=k.decode() if isinstance(k,bytes) else str(k)
       if not re.fullmatch('(?:gr:)?[0-9:]+',k):continue
       v=unpack(v);price=v.get(b'm',v.get('m'))
       h=v.get(b'h',v.get('h',{}))
+      if k.isdigit() and h:
+       series=auctionator_history(h,v.get(b'a',v.get('a',{})),today)
+       if series:history[mid][int(k)]=series
       if type(price)==int and price>0:
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    chars.append(dict(id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)},questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction='Alliance' if c.get('faction') else 'Horde',savedRecipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,*scans.get('Alliance' if c.get('faction') else 'Horde',(None,None)),zh) if dfp else None))
+    faction='Alliance' if c.get('faction') else 'Horde'
+    recipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,zh) if dfp else None
+    bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)}
+    wanted.setdefault(mid,set()).update(int(i) for i in (recipes or {}).get('vendor',{}))
+    wanted[mid].update(x['id'] for bag in bags.values() for x in bag)
+    chars.append(dict(auctionMarket=alias+faction,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes))
  if not chars:raise ValueError('No cached characters')
- flips={};nflips={}
- for c in chars:
-  if c['market'] and c['market'] not in flips and facts:
-   fs,ns=scans.get(c['faction'],(None,None))
-   flips[c['market']]=vendor_flips(fs,markets[c['market']],facts,(zh or {}).get('item'),(names or {}).get('item'))
-   # Auctionator files neutral and faction prices together, so neutral flips use the neutral full scan only.
-   if ns:nflips[c['market']]=vendor_flips(ns,{},facts,(zh or {}).get('item'),(names or {}).get('item'))
+ for mid,series in history.items():
+  selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:128]
+  history[mid]={i:series[i] for i in selected}
  if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets,vendorFlips=flips,vendorFlipsNeutral=nflips,talentTrees={j:tt[j] for j in jobs if j in tt})
+ return dict(region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))

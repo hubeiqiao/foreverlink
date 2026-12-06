@@ -1,7 +1,7 @@
 import { liveTools, liveToolNames, liveQuery, defaultCharacter } from './live-tools.mjs'
 import { questTools, questToolNames, questChain } from './quest-tools.mjs'
 import { gearTools, gearToolNames, gearUpgrades } from './gear-tools.mjs'
-const MAX_LIVE_BYTES=1<<20
+const MAX_LIVE_BYTES=4<<20
 const liveStub=env=>env.LIVE.get(env.LIVE.idFromName('owner'))
 const snapshotTools=['summary','character','price'].map(name=>({
  name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs. Missing means unknown.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
@@ -13,7 +13,9 @@ export function query(d,name,a={}){
  const c=d.characters.find(x=>x.id===a.id)
  if(!c)throw Error('Unknown character')
  if(name==='character')return c
- if(name==='price'&&/^(gr:)?[0-9:]+$/.test(a.item))return d.markets[c.market]?.[a.item]??{status:'unknown'}
+ if(name==='price'&&/^(gr:)?[0-9:]+$/.test(a.item)){
+  const p=d.markets[c.market]?.[a.item];return p?{...p,kind:'lowest',house:'house-unknown'}:{status:'unknown'}
+ }
  throw Error('Invalid query')
 }
 export default {async fetch(req,env){
@@ -22,8 +24,9 @@ export default {async fetch(req,env){
  const key=write?env.WRITE_TOKEN:env.READ_TOKEN
  if(!key||key.length<32||env.WRITE_TOKEN===env.READ_TOKEN||req.headers.get('Authorization')!=='Bearer '+key)return new Response(null,{status:401})
  if(write&&path==='/live'){
-  const text=await req.text()
-  if(text.length>MAX_LIVE_BYTES)return new Response(null,{status:413})
+  const body=await req.arrayBuffer()
+  if(body.byteLength>MAX_LIVE_BYTES)return new Response(null,{status:413})
+  const text=new TextDecoder().decode(body)
   let d;try{d=JSON.parse(text)}catch{return new Response(null,{status:400})}
   if(d?.version!==1||typeof d.characters!=='object'||!env.LIVE)return new Response(null,{status:400})
   await liveStub(env).put(text);return new Response(null,{status:204})

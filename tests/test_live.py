@@ -34,9 +34,9 @@ class LiveTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.log = self.dir / 'General.log'
 
-    def state_from(self, text, chunks=1):
+    def state_from(self, text, chunks=1, **options):
         self.log.write_bytes(b'')
-        tail, st = live.Tail(self.log), live.State(fake_alias)
+        tail, st = live.Tail(self.log), live.State(fake_alias, **options)
         data = text.encode()
         step = max(1, len(data) // chunks)
         with open(self.log, 'ab') as f:
@@ -112,6 +112,28 @@ class LiveTest(unittest.TestCase):
         st = self.state_from(as_general_log(addon_lines('empty')))
         q = st.snapshot()['characters']['id-Hunterx']['sections']['quests']['data']
         self.assertEqual(q, {'count': 0, 'quests': []})
+
+    def test_full_scans_chunked_once_and_filed_by_house(self):
+        lines = addon_lines('ah')
+        records = [line.split()[1:5] for line in lines if ' ahScan ' in line]
+        self.assertEqual(len({tuple(row[:2]) for row in records}), 2)
+        self.assertTrue(any(row[3].startswith('2/') for row in records))
+        st = self.state_from(as_general_log(lines), chunks=11)
+        sec = st.snapshot()['characters']['id-Hunterx']['sections']
+        for key, price in [('ahScan', 9596), ('ahScanNeutral', 8100)]:
+            self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
+
+    def test_history_persists_and_expires(self):
+        lines = as_general_log(addon_lines('ah'))
+        path = self.dir / 'ah-history.json.gz'
+        now = 1796400300
+        st = self.state_from(lines, now=lambda: now, history_path=path)
+        expected = [now // 86400, 9596, 231111, 55]
+        self.assertEqual(st.snapshot()['priceHistory']['id-Hunterx']['faction'][18334], [expected])
+        restored = live.State(fake_alias, now=lambda: now, history_path=path)
+        self.assertEqual(restored.snapshot()['priceHistory']['id-Hunterx']['faction'][18334], [expected])
+        expired = live.State(fake_alias, now=lambda: now + 60 * 86400, history_path=path)
+        self.assertEqual(expired.snapshot()['priceHistory'], {})
 
     def test_nul_hole_and_truncation(self):
         lines = addon_lines()

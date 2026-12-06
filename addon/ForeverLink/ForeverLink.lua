@@ -200,9 +200,10 @@ local function emit(kind, payload, force)
   lastHash[kind] = body
   seq = seq + 1
   db.last = db.last or {}
-  db.last[kind] = { t = time(), body = body } -- SavedVariables fallback
+  if kind ~= "ahScan" then db.last[kind] = { t = time(), body = body } end -- SavedVariables fallback
   local now = time()
-  for _, sinkName in ipairs(activeSinks()) do
+  local targets = kind == "ahScan" and {"clog"} or activeSinks()
+  for _, sinkName in ipairs(targets) do
     local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
     for part, chunk in ipairs(list) do
       writeLine(sinkName, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, seq, kind, part, #list, now, chunk))
@@ -711,6 +712,41 @@ local NEUTRAL_AH_ZONES = { ["Tanaris"] = true, ["Stranglethorn Vale"] = true, ["
 local MAX_AH_VISITS = 40
 -- Only an auction house opened in this session labels prices; Auctionator's saved values may be from either house.
 local sessionMarket
+local function emitAuctionScan(openedAt)
+  if not (db.sinks.clog and C_Log and C_Log.LogMessage) then return end
+  local prof = type(DungeonsForeverProfDB) == "table" and DungeonsForeverProfDB.prof
+  local scans = type(prof) == "table" and prof.auctionFullScans
+  if type(scans) ~= "table" then return end
+  local best, at = nil, db.lastAuctionScanAt or 0
+  for _, batch in pairs(scans) do
+    if type(batch) == "table" and (batch.c == true or batch.c == 1) and type(batch.completedAt) == "number"
+        and batch.completedAt >= openedAt and batch.completedAt > at then
+      best, at = batch, batch.completedAt
+    end
+  end
+  if not best then return end
+  local items, ref, covered = {}, {}, {}
+  for _, field in ipairs({"items", "ref"}) do
+    local rows = best[field]
+    for id, row in pairs(type(rows) == "table" and rows or {}) do
+      if type(id) == "number" and not covered[id] and type(row) == "table"
+          and type(row.p) == "number" and row.p > 0 and type(row.q) == "number" then
+        local depth, levels = {}, type(row.d) == "table" and row.d or {}
+        for i = 1, 5 do
+          local level = levels[i]
+          if type(level) ~= "table" or type(level[1]) ~= "number" or level[1] <= 0
+              or type(level[2]) ~= "number" or level[2] <= 0 then break end
+          depth[i] = {level[1], level[2]}
+        end
+        if #depth > 0 then items[#items + 1] = {id, depth[1][1], depth[1][2], row.q, row.p, depth}
+        else ref[#ref + 1] = {id, row.p, row.q} end
+        covered[id] = true
+      end
+    end
+  end
+  emit("ahScan", {at = at, market = sessionMarket, items = items, ref = ref})
+  db.lastAuctionScanAt = at
+end
 local function auctionOpened()
   local ok, p = pcall(collectPos)
   if not ok or type(p) ~= "table" then p = {} end
@@ -726,7 +762,11 @@ local function auctionOpened()
 end
 local function auctionClosed()
   local v = db.ahVisits and db.ahVisits[#db.ahVisits]
-  if v and not v.close then v.close = time(); emit("ah", v, true) end
+  if sessionMarket and v and not v.close then
+    v.close = time()
+    emit("ah", v, true)
+    pcall(emitAuctionScan, v.open)
+  end
 end
 
 -- Scanned prices come from Auctionator's own database (no scanning here). Auctionator keeps one

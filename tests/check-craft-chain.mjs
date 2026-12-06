@@ -12,7 +12,7 @@ const prices = [
 ]
 const recipe = (id, name, item, mats, min = 1) => ({id, name, item, min, max: min, mats})
 const live = {currentCharacter: 'c1', heartbeat: {at: now}, characters: {c1: {
-  sections: {prices: {eventTime: now, data: {market: 'faction', prices}}, bags: {eventTime: now, data: {items: []}}},
+  sections: {ahScan: {data: {at: now, market: 'faction', items: prices.map(p => [p.id, p.min, 100, 100, p.min, [[p.min, 100]]])}}, bags: {eventTime: now, data: {items: []}}},
   recipes: {
     Mining: {eventTime: now, source: 'general.log', data: {recipes: [recipe(10, 'Smelt Bar', 2, [[1, 2]])]}},
     Engineering: {eventTime: now, source: 'general.log', data: {recipes: [
@@ -50,10 +50,10 @@ assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
 {
   const n = structuredClone(live)
   n.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Bar'
-  n.characters.c1.sections.prices.data.prices = prices.filter(x => x.id !== 4)  // product priced by the faction full scan only
+  n.characters.c1.sections.ahScan.data.items = n.characters.c1.sections.ahScan.data.items.filter(x => x[0] !== 4)  // product priced by the faction full scan only
   n.characters.c1.sections.pricesNeutral = {eventTime: now, data: {market: 'neutral', prices: [{id: 4, min: 30000, ageDays: 0}, {id: 2, min: 1}]}}
   const snap = {markets: {m1: {4: {copper: 1, scanDay: '2026-12-05'}, 9: {copper: 77, scanDay: '2026-12-05'}}},
-    characters: [{id: 'c1', market: 'm1', savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now - 864, prices: {4: [20000, 5]}}, ahScanNeutral: {at: now - 864, prices: {3: [9999, 2]}}}}]}
+    characters: [{id: 'c1', market: 'm1', savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now + 1, prices: Object.fromEntries(prices.map(p => [p.id, [p.min, 100, 100, p.min, [[p.min, 100]]]]))}, ahScanNeutral: {at: now - 864, prices: {3: [9999, 2, 2, 9999, [[9999, 2]]]}}}}]}
   const p = liveQuery(snap, n, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en', sort: 'neutral'}, now)
   const x = p.plans[0]
   assert.equal(x.product.auction.copper, 20000)  // saved Auctionator's same-day 1c (maybe a neutral price) did not beat the full scan
@@ -67,14 +67,14 @@ assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
   const s = structuredClone(live)
   s.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Bar'
   s.characters.c1.sections.pricesSaved = {eventTime: now, data: {market: 'saved', prices: [{id: 4, min: 1, ageDays: 0}, {id: 7, min: 33, ageDays: 0}]}}
-  s.characters.c1.sections.prices.data.prices = prices.filter(x => x.id !== 4)
-  const snap = {characters: [{id: 'c1', market: null, savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now - 864, prices: {4: [20000, 5]}}}}]}
+  s.characters.c1.sections.ahScan.data.items = s.characters.c1.sections.ahScan.data.items.filter(x => x[0] !== 4)
+  const snap = {characters: [{id: 'c1', market: null, savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now + 1, prices: Object.fromEntries(prices.map(p => [p.id, [p.min, 100, 100, p.min, [[p.min, 100]]]]))}}}]}
   const x = liveQuery(snap, s, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en'}, now).plans[0]
   assert.equal(x.product.auction.copper, 20000)
   // A 'prices' section not labelled as read at the faction house (older addons) does not count as faction prices either.
   const o = structuredClone(s)
   delete o.characters.c1.sections.pricesSaved
-  o.characters.c1.sections.prices.data = {prices: [...prices.filter(x => x.id !== 4), {id: 4, min: 1, ageDays: 0}]}
+  o.characters.c1.sections.prices = {eventTime: now, data: {prices: [{id: 4, min: 1, ageDays: 0}]}}
   assert.equal(liveQuery(snap, o, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en'}, now).plans[0].product.auction.copper, 20000)
 }
 console.log('craft chain ok: gadget costs', g.copper.allReagentsCost)

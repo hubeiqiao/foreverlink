@@ -70,8 +70,24 @@ try {
   assert.equal((await post('/live', liveState, authHeaders, 'PUT')).status, 401)
   assert.equal((await post('/live', { version: 2 }, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
   assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+  if (process.argv.includes('--large-scan')) {
+    const items = Array.from({length: 7000}, (_, i) => [i + 1, 12345678, 23456, 123456, 23456789,
+      Array.from({length: 5}, (_, level) => [12345678 + level, 23456])])
+    for (const [key, market] of [['ahScan', 'faction'], ['ahScanNeutral', 'neutral']]) {
+      liveState.characters.test.sections[key] = {eventTime: liveState.heartbeat.at,
+        data: {at: liveState.heartbeat.at, market, items, ref: []}}
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(liveState))
+    assert.ok(bytes > 1 << 20)
+    assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+    const rpc = {jsonrpc: '2.0', id: 6, method: 'tools/call', params: {name: 'price_history', arguments: {item: 7000}}}
+    const result = (await (await post('/mcp', rpc, authHeaders)).json()).result.structuredContent
+    assert.equal(result.series.faction.latest.lowest, 12345678)
+    assert.equal(result.series.neutral.latest.depth.length, 5)
+    console.log('Large scan: two 7000-item houses round-tripped through Durable Object (' + bytes + ' bytes).')
+  }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'craft_plan', 'quest_chain', 'gear_upgrades'])
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades'])
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
   assert.equal(quests.result.structuredContent.count, 0)
   assert.equal(quests.result.structuredContent.status, 'known')

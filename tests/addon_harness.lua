@@ -189,14 +189,23 @@ if scenario == "ah" then
   local zone, map = "Elwynn Forest", 1429
   GetRealZoneText = function() return zone end
   C_Map.GetBestMapForUnit = function() return map end
-  local function visit(npc)
+  local function visit(npc, price)
     dialog = "Creature-0-1465-0-12-" .. npc .. "-0000AB"
-    fire("AUCTION_HOUSE_SHOW"); now = now + 60; fire("AUCTION_HOUSE_CLOSED"); drain(); now = now + 60
+    fire("AUCTION_HOUSE_SHOW")
+    if price then
+      DungeonsForeverProfDB = {prof = {auctionFullScans = {
+        older = {c = true, completedAt = now - 600}, incomplete = {c = false, completedAt = now + 1},
+        newest = {c = true, completedAt = now, ref = {[9] = {p = 700, q = 2}},
+          items = {[18334] = {p = 231111, q = 55, d = {{price, 2}, {price + 300, 53}}}}},
+      }}}
+      for id = 1, 100 do DungeonsForeverProfDB.prof.auctionFullScans.newest.ref[id] = {p = 700, q = 2} end
+    end
+    now = now + 60; fire("AUCTION_HOUSE_CLOSED"); drain(); now = now + 60
   end
-  visit(8670)
+  visit(8670, 9596)
   ahPrices[2453] = 150 -- seen at the neutral house; the other items keep their faction values
   zone, map = "Tanaris", 1446
-  visit(9856)
+  visit(9856, 8100)
   zone, map = "Elwynn Forest", 1429
   ahPrices[2452] = 80 -- rescanned at the faction house; 2453 still holds the neutral value
   visit(8670)

@@ -46,7 +46,10 @@ export const liveTools = [
   tool('talents', 'Talents',
     'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names are as the game client shows them.'),
   tool('vendor_flips', 'Vendor flips',
-    'Use when the player asks for risk-free gold: auction listings priced below what a vendor pays (buy and sell to a vendor), and known recipes where buying every reagent and selling the result to a vendor still makes money. Works from the auction scans the player already made (DungeonsForeverProf full scan, Auctionator); it never scans. Only the lowest listing per item is known, so the quantity at that price may be one.'),
+    'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
+  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house.',
+    {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
+      house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
     'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
@@ -141,39 +144,131 @@ function itemNames(c, snapChar, args = {}, questdb = null) {
   return names
 }
 
-// Freshest auction price per item for one auction house: the DungeonsForeverProf full scan (which also
-// counts listed units) and live Auctionator reads made after opening that house. Auctionator's saved
-// database mixes the faction and neutral houses, so reads made before any house was opened, and the saved
-// snapshot, only fill items the faction house has no other price for.
-function priceBook(c, snapshot, snapChar, now, house = 'faction') {
+const DAY = 86400
+const dayOf = t => Math.floor(t / DAY)
+const today = now => iso(dayOf(now) * DAY)?.slice(0, 10)
+const fullSource = 'DungeonsForeverProf full scan'
+const unknownHouse = 'house-unknown'
+
+function fullScan(c, snapshot, snapChar, house) {
+  const key = house === 'neutral' ? 'ahScanNeutral' : 'ahScan'
+  const saved = snapshot?.auctionScans?.[snapChar?.auctionMarket]?.[house] ?? snapChar?.savedRecipes?.[key]
+  const live = c?.sections?.[key]?.data
+  return live && live.at >= (saved?.at ?? 0) ? live : saved
+}
+
+function scanPrices(scan, house, now) {
   const book = {}
-  const offer = (id, e) => {
-    const cur = book[id]
-    if (!cur || (e.ageDays ?? Infinity) < (cur.ageDays ?? Infinity) || (e.live && (e.ageDays ?? Infinity) <= (cur.ageDays ?? Infinity))) book[id] = {...e, listed: cur?.listed ?? e.listed}
-    else if (e.listed !== undefined && cur.listed === undefined) cur.listed = e.listed
+  const add = (id, [lowest, unitsAtLowest, totalUnits, reference, depth = []]) => {
+    const ageSeconds = age(scan.at, now)
+    book[id] = {kind: lowest > 0 ? 'lowest' : 'reference', copper: lowest ?? reference, lowest, reference, depth,
+      unitsAtLowest, totalUnits, listed: totalUnits, source: fullSource, house, seen: iso(scan.at), ageSeconds,
+      ageDays: ageSeconds === null ? null : ageSeconds / DAY}
   }
-  const neutral = house === 'neutral'
-  const scan = snapChar?.savedRecipes?.[neutral ? 'ahScanNeutral' : 'ahScan']
-  for (const [k, [p, q]] of Object.entries(scan?.prices || {})) {
-    offer(k, {copper: p, source: 'DungeonsForeverProf full scan', ageDays: scan.at ? Math.round((now - scan.at) / 864) / 100 : null, ...(typeof q === 'number' ? {listed: q} : {})})
-  }
-  const sec = c?.sections?.[neutral ? 'pricesNeutral' : 'prices']
-  if (sec?.data?.market === house) for (const p of sec.data.prices || []) {
-    if (typeof p.min === 'number') offer(p.id, {copper: p.min, source: 'Auctionator (live addon read)', ageDays: p.ageDays ?? null, live: true})
-  }
-  if (!neutral) {
-    for (const p of c?.sections?.pricesSaved?.data?.prices || []) {
-      if (typeof p.min !== 'number' || book[p.id]) continue
-      book[p.id] = {copper: p.min, source: 'Auctionator saved data (house unknown)', ageDays: p.ageDays ?? null}
-    }
-    const market = snapshot?.markets?.[snapChar?.market] || {}
-    for (const [k, v] of Object.entries(market)) {
-      if (!/^\d+$/.test(k) || book[k]) continue
-      book[k] = {copper: v.copper, source: 'saved Auctionator snapshot', ageDays: v.scanDay ? Math.floor((now * 1000 - Date.parse(v.scanDay + 'T00:00:00Z')) / 864e5) : null}
-    }
-  }
-  for (const v of Object.values(book)) { v.stale = v.ageDays === null || v.ageDays > STALE_PRICE_DAYS; delete v.live }
+  for (const [id, row] of Object.entries(scan?.prices || {})) add(id, row.length === 2 ? [null, null, row[1], row[0]] : row)
+  for (const [id, reference, units] of scan?.ref || []) add(id, [null, null, units, reference])
+  for (const [id, ...row] of scan?.items || []) add(id, row)
   return book
+}
+
+function auctionatorBook(sec, house, now) {
+  const book = {}
+  for (const p of sec?.data?.prices || []) if (p.min > 0) {
+    const day = p.ageDays == null ? null : today(sec.eventTime - p.ageDays * DAY)
+    book[p.id] = {kind: 'lowest', copper: p.min, house, source: 'Auctionator (addon read)', day,
+      ageDays: day ? dayOf(now) - dayOf(Date.parse(day) / 1000) : null, ageSeconds: null}
+  }
+  return book
+}
+
+function houseUnknownPrices(c, snapshot, snapChar, now) {
+  const sec = c?.sections?.pricesSaved ?? (c?.sections?.prices?.data?.market == null ? c?.sections?.prices : null)
+  const book = auctionatorBook(sec, unknownHouse, now)
+  for (const [id, v] of Object.entries(snapshot?.markets?.[snapChar?.market] || {})) {
+    if (!/^\d+$/.test(id) || !(v.copper > 0) || (book[id] && (book[id].day ?? '') >= (v.scanDay ?? ''))) continue
+    book[id] = {kind: 'lowest', copper: v.copper, house: unknownHouse, source: 'Auctionator SavedVariables',
+      day: v.scanDay, ageDays: v.scanDay ? dayOf(now) - dayOf(Date.parse(v.scanDay) / 1000) : null, ageSeconds: null}
+  }
+  return book
+}
+
+function priceBook(c, snapshot, snapChar, now, house = 'faction') {
+  const book = scanPrices(fullScan(c, snapshot, snapChar, house), house, now)
+  const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
+  const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now)
+  for (const id of new Set([...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
+    const scan = book[id], local = tagged[id], fallback = unknown[id]
+    const pick = scan?.kind === 'lowest' ? scan
+      : local && (!scan || local.day === today(now)) ? local
+      : house === 'faction' && fallback && (!scan || fallback.day === today(now)) ? fallback : scan
+    if (!pick) continue
+    const disagreement = [local, fallback].some(other => scan && other && differs(scan, other)) ||
+      (local && fallback && differs(local, fallback))
+    book[id] = {...pick, comparison: disagreement ? 'source_disagreement' : undefined,
+      reference: scan?.reference ?? null, stale: pick.ageDays === null || pick.ageDays > STALE_PRICE_DAYS}
+  }
+  return book
+}
+
+const differs = (a, b) => Math.max(a.copper, b.copper) > 3 * Math.min(a.copper, b.copper)
+
+function warnings(item, p, need = 1, resale = true) {
+  if (!p) return []
+  const codes = [p.comparison]
+  if (p.kind === 'reference') codes.push('reference_only')
+  if (p.house === unknownHouse) codes.push('house_unknown')
+  if (resale && (p.ageSeconds == null || p.ageSeconds > 3600)) codes.push('stale_price')
+  if (p.unitsAtLowest != null && p.unitsAtLowest < need) codes.push('insufficient_at_lowest')
+  if (p.kind === 'lowest' && p.unitsAtLowest == null && need > 1) codes.push('unknown_depth')
+  return codes.filter(Boolean).map(code => ({code, item, house: p.house}))
+}
+
+function auctionCost(p, need) {
+  if (!need) return 0
+  if (p?.kind !== 'lowest') return null
+  if (!p.depth?.length) return need === 1 ? p.copper : null
+  let cost = 0
+  for (const [price, units] of p.depth) {
+    const take = Math.min(need, units)
+    cost += price * take
+    need -= take
+    if (!need) return cost
+  }
+  return null
+}
+
+function priceHistory(live, snapshot, args, now) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const en = {...snapshot?.auctionItems?.itemNames, ...itemNames(c, snapChar, {lang: 'en'})}
+  const cn = {...snapshot?.auctionItems?.itemNamesZh, ...itemNames(c, snapChar)}
+  const term = String(args.item ?? '').trim().toLowerCase()
+  const matches = [...new Set([en, cn].flatMap(names => Object.keys(names).filter(k => names[k].toLowerCase() === term)))]
+  const item = /^\d+$/.test(term) ? Number(term) : matches.length === 1 ? Number(matches[0]) : null
+  if (!item) return {status: matches.length > 1 ? 'ambiguous' : 'unknown', matches}
+  const days = Math.max(1, Math.min(60, Math.floor(args.days ?? 14)))
+  const oldest = dayOf(now) - days + 1
+  const series = {}, cautions = []
+  const houses = args.house && args.house !== 'both' ? [args.house] : ['faction', 'neutral']
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now)[item]
+  for (const house of [...houses, unknownHouse]) {
+    const unlabelled = house === unknownHouse
+    const scan = fullScan(c, snapshot, snapChar, house)
+    const latest = unlabelled ? unknown : scanPrices(scan, house, now)[item]
+    const used = unlabelled ? unknown : priceBook(c, snapshot, snapChar, now, house)[item]
+    const rows = (unlabelled ? snapshot?.auctionHistory?.[snapChar?.market]?.[item]
+      : live?.priceHistory?.[id]?.[house]?.[item]) || []
+    const anchor = rows.findLast(row => row[0] <= dayOf(now) - 7 && row[1] != null)
+    const current = rows.findLast(row => row[0] <= dayOf(now) && row[1] != null)
+    series[house] = {latest: latest ? {...latest, lowest: latest.kind === 'lowest' ? latest.copper : null} : null,
+      days: rows.filter(row => row[0] >= oldest && row[0] <= dayOf(now))
+        .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
+      change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
+      sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
+    cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
+  }
+  return {item, name: (zh(args) && cn[item]) || en[item] || cn[item] || null, series, warnings: cautions}
 }
 
 // Merchant discount from the legacy tree (以物易物 / Barter), read from its effect text.
@@ -191,10 +286,10 @@ function vendorDiscount(c) {
 }
 
 // Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
-function vendorFacts(c, snapChar) {
+function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
-  for (const [k, [sell, buy, bind]] of Object.entries(snapChar?.savedRecipes?.vendor || {})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}
+  for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}
   for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
   return facts
 }
@@ -265,24 +360,46 @@ const CLASS_TREES = {
 }
 
 function vendorFlips(live, snapshot, args, now) {
-  const [id] = pickCharacter(live, args, snapshot)
+  const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
-  const useZh = zh(args)
-  const list = f => ({
-    fullScanAt: iso(f.fullScanAt), auctionatorLatestDay: f.auctionatorLatestDay, itemsCompared: f.compared, found: f.found,
-    items: f.items.map(x => ({item: x.item, name: (useZh && x.nameZh) || x.name || x.nameZh, auctionEach: x.auction, vendorSellEach: x.vendorSell,
-      profitEach: x.profitEach, ...(x.listed != null ? {listedAtScan: x.listed} : {}), source: x.source, seen: x.seen})),
-  })
-  const f = snapshot?.vendorFlips?.[snapChar?.market], nf = snapshot?.vendorFlipsNeutral?.[snapChar?.market]
-  const buy = f ? list(f) : {status: 'unknown', reason: 'No auction scan in the saved data yet. Scan in game, then /reload so the scan is written to disk.'}
-  const buyNeutral = nf ? list(nf) : {status: 'unknown', reason: 'No full scan of a neutral auction house saved yet.'}
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
+  const faction = priceBook(c, snapshot, snapChar, now)
+  const neutral = priceBook(c, snapshot, snapChar, now, 'neutral')
+  const rank = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) || b.profitEach - a.profitEach).slice(0, 60)
+  const list = (book, house) => {
+    const rows = Object.entries(book)
+    if (!rows.length) return {status: 'unknown', items: []}
+    const items = []
+    for (const [key, p] of rows) {
+      const item = Number(key), vendorSellEach = facts[key]?.sell
+      if (p.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
+      const flags = warnings(item, p)
+      items.push({item, name: names[item], auctionEach: p.copper, kind: p.kind, house: p.house, vendorSellEach,
+        profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
+        seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
+    }
+    return {fullScanAt: iso(fullScan(c, snapshot, snapChar, house)?.at), itemsCompared: rows.length, found: items.length, items: rank(items)}
+  }
+  const crossHouse = []
+  for (const [buy, sell, cut] of [[faction, neutral, NEUTRAL_AH_CUT], [neutral, faction, AH_CUT]]) {
+    for (const [key, p] of Object.entries(buy)) {
+      const q = sell[key], item = Number(key)
+      if (p.kind !== 'lowest' || q?.kind !== 'lowest' || [p.house, q.house].includes(unknownHouse) || facts[key]?.bop) continue
+      const profitEach = Math.floor(q.copper * (1 - cut)) - p.copper
+      if (profitEach <= 0) continue
+      const flags = [...warnings(item, p), ...warnings(item, q)]
+      if (differs(p, q)) flags.push({item, code: 'source_disagreement', house: 'both'})
+      crossHouse.push({item, name: names[item], buy: p, sell: q, profitEach, warnings: flags, recommendBuy: flags.length === 0})
+    }
+  }
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now)
-  const crafts = (plan.plans || []).filter(p => p.vendorBreakEven && p.copper.vendorProfitBuyingAll > 0).map(p => ({
+  const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
-    reagents: p.reagents.map(r => ({name: r.name, need: r.need, unitCost: r.unitCost}))}))
-  return {character: id, buyAndVendor: buy, buyAtNeutralAndVendor: buyNeutral, craftAndVendor: crafts,
-    notes: 'Copper amounts. Prices are the lowest listing at scan time, not a live view: check the price in game before buying. No auction cut applies when selling to a vendor. Scans reach this tool only after /reload, logout or exit.'}
+    reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
+  return {character: id, buyAndVendor: list(faction, 'faction'), buyAtNeutralAndVendor: list(neutral, 'neutral'),
+    crossHouse: rank(crossHouse), craftAndVendor: crafts, notes: 'Per-unit estimates in copper from observed listings. Cross-house estimates include the sale cut and exclude deposits.'}
 }
 
 function talents(live, snapshot, args, now) {
@@ -372,13 +489,13 @@ function craftPlan(live, snapshot, args, now) {
   const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
   const book = priceBook(c, snapshot, snapChar, now)
   const nbook = priceBook(c, snapshot, snapChar, now, 'neutral')
-  const facts = vendorFacts(c, snapChar)
-  const names = itemNames(c, snapChar, args)
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
   const rname = recipeNamer(snapChar, {})
   const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'
-  const priceOf = p => (p ? {copper: p.copper, ageDays: p.ageDays, stale: p.stale, source: p.source, ...(p.listed !== undefined ? {listed: p.listed} : {})} : null)
+  const priceOf = p => p ? {...p} : null
   // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
   const makers = {}
   const withBound = !!args.includeLocationBound
@@ -387,38 +504,45 @@ function craftPlan(live, snapshot, args, now) {
     const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
     if (x.item && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes: ((x.min || 1) + (x.max || x.min || 1)) / 2})
   }
-  // Cheapest way to get one unit: vendor, auction minimum, or crafting it from cheaper parts (up to 4 levels).
-  const memo = new Map()
-  const unitCost = (item, depth = 0, path = new Set()) => {
-    const key = item
-    if (depth === 0 && memo.has(key)) return memo.get(key)
+  // Cost a requested quantity at each step, including whole intermediate crafts.
+  const purchase = (item, need, depth = 0, path = new Set()) => {
+    if (!need) return {total: 0}
     const ah = book[item], vbuy = facts[item]?.buy
-    let best = null
-    if (vbuy) best = {copper: vbuy, source: 'vendor'}
-    if (ah && (!best || ah.copper < best.copper)) best = {copper: ah.copper, source: 'auction'}
+    const total = auctionCost(ah, need)
+    let best = total === null ? null : {item, need, total, source: 'auction'}
+    if (vbuy && (!best || vbuy * need <= best.total)) best = {item, need, total: vbuy * need, source: 'vendor'}
     if (depth < 4 && !path.has(item)) {
       const next = new Set(path).add(item)
       for (const m of makers[item] || []) {
-        let sum = 0, parts = []
-        for (const [mid, n] of m.mats) {
-          const c = unitCost(mid, depth + 1, next)
-          if (!c) { sum = null; break }
-          sum += c.copper * n
-          parts.push({item: mid, per: n / m.makes, cost: c})
-        }
-        if (sum === null) continue
-        const each = Math.ceil(sum / m.makes)
-        if (!best || each < best.copper) best = {copper: each, source: 'craft', via: zh(args) ? rname(m.x) : m.x.name, parts}
+        const count = Math.ceil(need / m.makes)
+        const parts = m.mats.map(([mid, n]) => purchase(mid, n * count, depth + 1, next))
+        if (parts.some(p => !p)) continue
+        const sum = parts.reduce((s, p) => s + p.total, 0)
+        if (!best || sum < best.total) best = {total: sum, source: 'craft', via: zh(args) ? rname(m.x) : m.x.name, parts}
       }
     }
-    if (depth === 0) memo.set(key, best)
     return best
   }
-  // Flatten a cost tree into the things actually bought (or already owned), per one unit.
-  const rawOf = (item, qtyEach, cost, acc) => {
-    if (cost?.source === 'craft') for (const p of cost.parts) rawOf(p.item, qtyEach * p.per, p.cost, acc)
-    else { const a = acc[item] ||= {item, name: names[item], need: 0, unitCost: cost ? {copper: cost.copper, source: cost.source} : null}; a.need += qtyEach }
-    return acc
+  // Reprice the combined basket so two intermediate recipes cannot buy the same cheapest units.
+  const basket = orders => {
+    const acc = {}
+    const add = p => {
+      if (p?.parts) p.parts.forEach(add)
+      else if (p?.need) {
+        const a = acc[p.item + ':' + p.source] ||= {...p, need: 0}
+        a.need += p.need
+      }
+    }
+    orders.forEach(add)
+    const raw = Object.values(acc).map(p => {
+      const ah = p.source === 'auction' ? book[p.item] : null
+      const cost = ah ? auctionCost(ah, p.need) : facts[p.item].buy * p.need
+      return {item: p.item, name: names[p.item], need: p.need, costForNeed: cost,
+        unitCost: {source: p.source, copper: cost === null ? null : cost / p.need},
+        ...(ah ? {auction: priceOf(ah)} : {})}
+    })
+    return {raw, total: orders.some(p => !p) || raw.some(p => p.costForNeed === null)
+      ? null : raw.reduce((sum, p) => sum + p.costForNeed, 0)}
   }
   const plans = []
   const profTerm = String(args.profession || '').trim().toLowerCase()
@@ -434,62 +558,70 @@ function craftPlan(live, snapshot, args, now) {
       const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
       const reagents = mats.map(([mid, n]) => {
         const need = n * qty, owned = have[mid] || 0, ah = book[mid]
-        const full = unitCost(mid)
-        const cost = full ? {copper: full.copper, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
-        return {item: mid, name: names[mid], need, have: owned, toBuy: Math.max(0, need - owned), unitCost: cost, auction: priceOf(ah),
-          resaleEach: ah ? ah.copper : facts[mid]?.sell ?? null, _full: full}
+        const toBuy = Math.max(0, need - owned)
+        const full = purchase(mid, need), missing = purchase(mid, toBuy)
+        const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
+        return {item: mid, name: names[mid], need, have: owned, toBuy, unitCost: cost, auction: priceOf(ah),
+          costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
+          resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
       })
+      const all = basket(reagents.map(m => m._full)), missing = basket(reagents.map(m => m._missing))
       const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
       const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
         ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop}
-      const missingPrices = [...reagents.filter(m => !m.unitCost).map(m => m.item), ...(out || f.sell ? [] : [x.item])]
-      const stalePrices = [...reagents.filter(m => m.unitCost?.source === 'auction' && m.auction?.stale).map(m => m.item), ...(out?.stale ? [x.item] : [])]
-      const raw = Object.values(reagents.reduce((acc, m) => rawOf(m.item, m.need, m._full, acc), {}))
-        .map(m => ({...m, need: Math.round(m.need * 100) / 100}))
-      for (const m of reagents) delete m._full
+      const missingPrices = [...new Set([...reagents.filter(m => !m.unitCost).map(m => m.item),
+        ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
+      const raw = all.raw
+      const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
+        ...reagents.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
+        ...(!f.bop ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
+      const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
+      const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
+      for (const m of reagents) { delete m._full; delete m._missing }
       const plan = {profession: profName(prof, args), recipe: zh(args) ? rname(x) : x.name, recipeSource: r.source, product, reagents,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
         canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
-        missingPrices, stalePrices, ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
-      if (!missingPrices.length) {
-        const reagentCost = reagents.reduce((s, m) => s + m.unitCost.copper * m.need, 0)
-        const buyCost = reagents.reduce((s, m) => s + m.unitCost.copper * m.toBuy, 0)
+        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
+      if (all.total !== null && !incomplete) {
         const sellReagentsNet = Math.floor(reagents.reduce((s, m) => s + (m.resaleEach || 0) * m.need, 0) * (1 - AH_CUT))
         const ahNet = out && !f.bop ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
         const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * makes * qty) : null
         const neutralNet = nout && !f.bop ? Math.floor(nout.copper * makes * qty * (1 - NEUTRAL_AH_CUT)) : null
-        const best = Math.max(ahNet ?? -Infinity, vendorNet ?? -Infinity)
-        const outlet = ahNet !== null && ahNet >= (vendorNet ?? -Infinity) ? 'auction' : 'vendor'
-        plan.copper = {buyMissingReagents: buyCost, allReagentsCost: reagentCost, sellReagentsInsteadNet: sellReagentsNet,
+        const comparableAH = out?.kind === 'lowest' ? ahNet : null
+        const outlet = comparableAH !== null && comparableAH >= (vendorNet ?? -Infinity) ? 'auction' : vendorNet !== null ? 'vendor' : null
+        const best = outlet === 'auction' ? comparableAH : vendorNet
+        const profit = best === null ? null : best - all.total
+        plan.copper = {buyMissingReagents: missing.total, allReagentsCost: all.total, sellReagentsInsteadNet: sellReagentsNet,
           sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
-          profitVsSellingReagents: best - sellReagentsNet, bestProfitBuyingAll: best - reagentCost,
-          profitIfBuyingAllReagents: ahNet === null ? null : ahNet - reagentCost,
-          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - reagentCost,
-          ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: neutralNet - reagentCost} : {})}
-        plan.verdict = best - reagentCost > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
-          : best - sellReagentsNet > 0 ? 'craft_own_mats_only' : 'sell_reagents_instead'
-        if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= reagentCost
+          profitVsSellingReagents: best === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
+          profitIfBuyingAllReagents: comparableAH === null ? null : comparableAH - all.total,
+          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - all.total,
+          ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: nout.kind === 'lowest' ? neutralNet - all.total : null} : {})}
+        plan.verdict = cautions.length ? 'verify_prices'
+          : profit > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
+          : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
+        if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= all.total
       }
       plans.push(plan)
     }
   }
   const score = p => RANKS[rank](p) ?? -Infinity
-  plans.sort((a, b) => score(b) - score(a))
+  const recommends = p => !p.warnings.length && score(p) > 0
+  plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || score(b) - score(a))
   const priced = plans.filter(p => p.copper)
   return {character: id, feed, quantity: qty, rankedBy: rank,
     counts: {recipes: plans.length, priced: priced.length,
-      profitableBuyingAll: priced.filter(p => p.copper.bestProfitBuyingAll > 0).length,
-      vendorFlips: priced.filter(p => p.copper.vendorProfitBuyingAll > 0).length},
+      profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
+      vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
     bags: bagSec ? sectionMeta(bagSec, now) : saved ? saved.meta : missing(c, 'bags', 'No bag contents received yet.'),
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
-      neutralAuctionHouse: `neutralAuction and neutral* amounts are for selling at a neutral auction house (Gadgetzan, Booty Bay, Everlook), which keeps ${NEUTRAL_AH_CUT * 100}% of the sale; reagents are still priced at the faction house. Neutral prices come from scans made there only.${snapChar?.savedRecipes?.ahScanNeutral ? '' : ' No neutral scan saved yet.'}`,
-      deposit: 'Not included: it depends on duration and vendor price and is refunded when the item sells.',
-      prices: 'Auction prices are the lowest listing last seen at that auction house (freshest of Auctionator and the DungeonsForeverProf full scan), not sale prices; listed is how many units were up at that scan. stale means older than 3 days or unknown age.',
-      reagents: 'Each reagent is costed at the cheapest of its auction minimum, a vendor that sells it, or crafting it yourself from your own known recipes (source craft, up to 4 levels deep, e.g. bars into tubes); rawMaterials lists what you then actually buy.',
-      vendor: 'Vendor sale is instant and risk-free; vendorBreakEven true means buying every reagent and selling the result to a vendor does not lose money.',
+      neutralAuctionHouse: 'Neutral prices use that house only. The sale cut is 15%. Reagents use the faction price book.',
+      deposit: 'Excluded from estimates.',
+      prices: 'Lowest prices are observed listings. Reference-only selling estimates carry low confidence and are excluded from profit comparisons.',
+      reagents: 'Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
       bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
     plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
@@ -509,6 +641,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'quests') return quests(live, snapChar, {...args, id}, now, questdb)
   if (name === 'professions') return professions(live, snapshot, args, now)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now)
+  if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now)
   if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now)

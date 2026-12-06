@@ -9,6 +9,7 @@ Sources, all written by the game client itself:
 Nothing here reads process memory or sends input to the game.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -105,7 +106,7 @@ class Tail:
 
 
 class State:
-    def __init__(self, alias_fn, now=time.time):
+    def __init__(self, alias_fn, now=time.time, history_path=None):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
         self.data = {'version': 1, 'region': 'US', 'characters': {}, 'probe': {}, 'sources': {}}
@@ -115,6 +116,78 @@ class State:
         self.seen = set()                 # (session, seq) already applied
         self.current = None               # character id of the newest session
         self.changed = False
+        self.history_path = history_path
+        self.history = {}
+        self.history_dirty = False
+        if history_path:
+            try:
+                with gzip.open(history_path, 'rt') as f:
+                    self.history = json.load(f)
+            except FileNotFoundError:
+                pass
+            except (OSError, EOFError, ValueError):
+                print('could not read local auction history', file=sys.stderr)
+        newest = 0
+        for cid, houses in self.history.items():
+            for house, slot in houses.items():
+                sec = slot['latest']
+                self.char(cid)['sections']['ahScanNeutral' if house == 'neutral' else 'ahScan'] = sec
+                if sec['eventTime'] > newest:
+                    newest, self.current = sec['eventTime'], cid
+
+    def scan(self, cid, body, meta):
+        house, at = body.get('market'), body.get('at')
+        if house not in ('faction', 'neutral') or type(at) is not int or at <= 0:
+            return
+        slot = self.history.setdefault(cid, {}).setdefault(house, {'days': {}})
+        sec = {'data': body, **meta}
+        if at > slot.get('latest', {}).get('data', {}).get('at', 0):
+            slot['latest'] = sec
+            self.char(cid)['sections']['ahScanNeutral' if house == 'neutral' else 'ahScan'] = sec
+            self.history_dirty = True
+        if at // 86400 < int(self.now()) // 86400 - 59:
+            return
+        rows = slot['days'].setdefault(str(at // 86400), {})
+        quotes = [(i, None, p, q) for i, p, q in body['ref']]
+        quotes.extend((i, low, p, q) for i, low, _, q, p, _ in body['items'])
+        for i, low, ref, units in quotes:
+            k = str(i)
+            if at > rows.get(k, [0])[0]:
+                rows[k] = [at, low, ref, units]  # last observation per item per UTC day
+                self.history_dirty = True
+
+    def price_history(self):
+        cutoff = int(self.now()) // 86400 - 59
+        for houses in self.history.values():
+            for slot in houses.values():
+                for day in list(slot['days']):
+                    if int(day) < cutoff:
+                        del slot['days'][day]
+                        self.history_dirty = True
+        if self.history_dirty and self.history_path:
+            tmp = self.history_path.with_suffix('.tmp')
+            try:
+                with gzip.open(tmp, 'wt', compresslevel=3) as f:
+                    json.dump(self.history, f, separators=(',', ':'))
+                tmp.replace(self.history_path)
+                self.history_dirty = False
+            except OSError:
+                print('could not save local auction history; will retry', file=sys.stderr)
+        c = self.data['characters'].get(self.current, {})
+        wanted = {i for i, _ in c.get('sections', {}).get('bags', {}).get('data', {}).get('items', [])}
+        for prof in c.get('recipes', {}).values():
+            for recipe in prof['data'].get('recipes', []):
+                wanted.update(i for i, _ in recipe.get('mats', []))
+                wanted.add(recipe.get('item'))
+        out = {}
+        for house, slot in self.history.get(self.current, {}).items():
+            eligible = {int(i) for rows in slot['days'].values() for i, row in rows.items() if row[3] > 0}
+            series = {}
+            for i in sorted(eligible, key=lambda i: (i not in wanted, i))[:128]:
+                series[i] = [[int(d), *rows[str(i)][1:]] for d, rows in sorted(slot['days'].items()) if str(i) in rows]
+            if series:
+                out[house] = series
+        return {self.current: out} if out else {}
 
     def reset_sessions(self):
         """The client restarted (General.log emptied): forget per-session bookkeeping."""
@@ -230,6 +303,8 @@ class State:
             c['recipes'][str(body['profession'])] = {'data': body, **meta}
         elif kind == 'hello':
             c['client'] = {'data': body, **meta}
+        elif kind == 'ahScan':
+            self.scan(cid, body, meta)
         else:
             if kind == 'prices' and body.get('market') != 'faction':
                 # Neutral house reads stay apart from the faction house; reads made before any auction house
@@ -269,6 +344,7 @@ class State:
     def snapshot(self):
         self.data['updatedAt'] = round(self.now(), 3)
         self.data['currentCharacter'] = self.current
+        self.data['priceHistory'] = self.price_history()
         return self.data
 
 
@@ -377,7 +453,7 @@ def feed(fn, lines):
 
 def run(game, origin, state_file, interval=0.5, once=False):
     alias, saved = make_alias(game)
-    state = State(alias)
+    state = State(alias, history_path=Path(__file__).resolve().with_name('ah-history.json.gz'))
     logs = game / 'Logs'
     general = Tail(logs / 'General.log')                # emptied at every client start: read it all
     chat = Tail(logs / 'WoWChatLog.txt', from_end=True)

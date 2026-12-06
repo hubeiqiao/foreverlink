@@ -1,4 +1,5 @@
 *.json
+ah-history.json.gz
 *.tmp
 .dev.vars*
 .wrangler/

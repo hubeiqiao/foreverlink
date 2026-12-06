@@ -27,13 +27,18 @@ const d = liveQuery(snapshot, live, 'dungeon_log', {sinceMinutes: 10 ** 9}, now)
 assert.equal(d.events.filter(e => e.kind === 'loot')[0].name, 'Bruiseweed')
 assert.equal(d.events.filter(e => e.kind === 'encounter')[0].name, 'Onyxia')
 
-const c = liveQuery(snapshot, live, 'craft_plan', {recipe: 'mana', quantity: 5}, now)
+const early = liveQuery(snapshot, live, 'craft_plan', {recipe: 'mana', quantity: 5}, now).plans[0]
+assert.equal(early.reagents[1].costForNeed, null)
+assert.ok(early.warnings.some(w => w.code === 'unknown_depth'))
+const withScan = structuredClone(live)
+withScan.characters['x-1'].sections.ahScan = {eventTime: now - 10, data: {
+  at: now - 10, market: 'faction', items: [[2453, 120], [2452, 85], [3827, 900]]
+    .map(([id, p]) => [id, p, 30, 30, p, [[p, 30]]])}}
+const c = liveQuery(snapshot, withScan, 'craft_plan', {recipe: 'mana', quantity: 5}, now)
 const plan = c.plans[0]
 assert.equal(plan.recipe, 'Mana Potion')
-// 5 crafts need 5 of each reagent; bags hold 10 Bruiseweed (2453) and 4 of 2452.
 assert.deepEqual(plan.reagents.map(r => [r.item, r.need, r.have, r.toBuy]), [[2453, 5, 10, 0], [2452, 5, 4, 1]])
 assert.equal(plan.canCraftNow, 4)
-// Live Auctionator prices (120, 85, product 900) win over the old saved snapshot (70).
 assert.equal(plan.reagents[1].unitCost.copper, 85)
 assert.deepEqual(plan.copper, {buyMissingReagents: 85, allReagentsCost: 1025, sellReagentsInsteadNet: 973,
   sellProductsNet: 4275, vendorProductsNet: 250, bestOutlet: 'auction', profitVsSellingReagents: 3302,
@@ -54,7 +59,7 @@ const saved = {savedUTC: {'aaaa1111-BagBrother': '2026-12-04T23:37:00+00:00'}, m
     savedRecipes: {source: 'DungeonsForeverProf SavedVariables', itemNames: {2589: 'Linen Cloth', 2581: 'Heavy Linen Bandage'},
       itemNamesZh: {2589: '亚麻布', 2581: '厚亚麻绷带'},
       vendor: {2589: [1, null, 0], 2581: [60, null, 0], 9999: [500, null, 1], 3371: [1, 4, 0]},
-      ahScan: {at: 1796440000, prices: {2589: [8, 900], 9999: [100000, 2]}},
+      ahScan: {at: 1796440000, prices: {2589: [8, 900, 900, 12, [[8, 900]]], 9999: [100000, 2, 2, 100000, [[100000, 2]]]}},
       professions: {'first-aid': {name: 'First Aid', observedAt: 1796440000, learnedCount: 1, windowCount: 3,
         recipes: [{spell: 3276, name: 'Heavy Linen Bandage', nameZh: '厚亚麻绷带', item: 2581, min: 1, max: 1, mats: [[2589, 2]]},
           {spell: 1, name: 'Bound Thing', item: 9999, min: 1, max: 1, mats: [[3371, 1]]}]}}}},
@@ -78,7 +83,7 @@ assert.equal(sc.plans[0].recipeSource, 'savedvariables:DungeonsForeverProf')
 assert.deepEqual([sc.plans[0].reagents[0].unitCost.copper, sc.plans[0].reagents[0].auction.listed], [8, 900])
 // Bandage: 12 cloth at 8 = 96 copper; vendor pays 60 x 6 = 360, so it is a vendor flip; auction 50 x 6 x 0.95 = 285.
 assert.equal(sc.plans[0].copper.bestOutlet, 'vendor')
-assert.equal(sc.plans[0].verdict, 'buy_craft_vendor')
+assert.equal(sc.plans[0].verdict, 'verify_prices')
 assert.equal(sc.plans[0].vendorBreakEven, true)
 // A bind-on-pickup product is never priced at the auction house; a vendor-sold reagent costs its vendor price.
 const bound = liveQuery(saved, closed, 'craft_plan', {recipe: 'bound'}, 1796450005).plans[0]
@@ -145,13 +150,12 @@ console.log('saved fallback ok');
 {
   const fs2 = structuredClone(snapshot)
   const ch = fs2.characters[0]
-  fs2.vendorFlips = {[ch.market || 'm1']: {fullScanAt: 1796441255, auctionatorLatestDay: '2026-12-05', compared: 10, found: 1,
-    items: [{item: 8202, nameZh: '巫毒短裤', name: 'Voodoo Shorts', auction: 9011, vendorSell: 9022, profitEach: 11, listed: 7, source: 'DungeonsForeverProf full scan', seen: 'x'}]}}
-  ch.market = ch.market || 'm1'
+  fs2.auctionItems = {itemNamesZh: {8202: '巫毒短裤'}, vendor: {8202: [9022, null, 0]}}
+  ch.savedRecipes = {ahScan: {at: now - 5, prices: {8202: [9011, 7, 7, 9011, [[9011, 7]]]}}}
   const vf = liveQuery(fs2, live, 'vendor_flips', {id: ch.id}, now)
   assert.equal(vf.buyAndVendor.items[0].name, '巫毒短裤')
   assert.equal(vf.buyAndVendor.items[0].profitEach, 11)
   assert.ok(Array.isArray(vf.craftAndVendor))
-  assert.equal(liveQuery({characters: []}, live, 'vendor_flips', {}, now).buyAndVendor.status, 'unknown')
+  assert.equal(vf.buyAndVendor.items[0].recommendBuy, true)
 }
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)
