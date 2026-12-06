@@ -1,3 +1,4 @@
+import base64
 import json
 from pathlib import Path
 import shutil
@@ -5,6 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 import zlib
 
+import cbor2
+
+import questdb
 from character_context import read_character_context, read_static, load_goals, owner_instance_observations
 from snapshot import parse, read
 
@@ -12,6 +16,12 @@ from snapshot import parse, read
 NOW = 1800000000
 NAME = 'Restar Moonstalker'
 REALM = 'Test Realm'
+
+def toc_value(value, packed=False):
+    encoded = cbor2.dumps(value)
+    if packed:
+        encoded = zlib.compress(encoded)
+    return base64.b64encode(encoded).decode()
 
 
 def lua(value):
@@ -192,6 +202,29 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(runs['entries'], [{'instance': 'Depths', 'enter': NOW-1200, 'leave': NOW-900}])
         self.assertEqual(runs['owner_observation_at'], NOW-1000)
         self.assertFalse(runs['window']['complete'])
+
+    def test_questie_export_preserves_reputation_and_repeatable_flag(self):
+        kv = {
+            'Quest-IDS': toc_value([5402, 5102], packed=True),
+            'Quest-5402-S': toc_value({1: 'Scourgestones', 4: 50, 24: 3}),
+            'Quest-5402-26': toc_value([[529, 25], [92, -10]]),
+            'Quest-5102-S': toc_value({1: 'General Drakkisath’s Demise', 24: 2}),
+        }
+        quests = questdb.build(kv)['quests']
+        self.assertEqual(quests[5402]['rp'], [[529, 25], [92, -10]])
+        self.assertIs(quests[5402]['repeatable'], True)
+        self.assertNotIn('repeatable', quests[5102])
+        self.assertNotIn('rp', quests[5102])
+
+    def test_questie_reward_item_catalog_loads_unreferenced_localized_items(self):
+        kv = {
+            'Item-IDS': toc_value([10455, 15824, 15825], packed=True),
+            'l10n-zhCN-Item': toc_value([['测试物品甲', '测试物品乙', '测试物品丙']], packed=True),
+            'Item-10455-S': toc_value({1: 'Test reward'}),
+        }
+        english, chinese = questdb.item_catalog_names([10455, 15824, 99999], kv=kv)
+        self.assertEqual(english, {10455: 'Test reward'})
+        self.assertEqual(chinese, {10455: '测试物品甲', 15824: '测试物品乙'})
 
     def test_extract_static_tables_and_private_goals(self):
         base = 'DungeonsForeverFaction/Core/Data/'

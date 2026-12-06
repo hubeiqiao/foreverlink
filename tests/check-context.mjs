@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { contextQuery, contextToolNames } from '../context-tools.mjs'
 import { handleMcp } from '../worker.mjs'
 
@@ -45,6 +46,100 @@ const db = {quests: {5: {n: 'Cloth turn-in'}, 42: {n: 'Ready'}}, npcs: {66: {n: 
 const gear = {items: {10: ['Old helm', 2, 10, 1, 4, 2, 'Head', ''],
   20: ['New helm', 3, 50, 60, 4, 2, 'Head', 'Depths']}}
 const call = (name, args = {}) => contextQuery(snapshot, live, name, args, now, db, gear)
+
+test('Questie reputation merges turn-ins, filters eligibility and prefers the quest log', () => {
+  const save = structuredClone(snapshot)
+  const state = structuredClone(live)
+  save.characters[0].questieCompleted.push(5402, 6001)
+  save.rep_quests = [{ids: [5402], side: 'both', faction: 529, rep: {}, requirements: [{item: 25, qty: 2}]}]
+  state.characters[id].sections.quests.data.quests.push({id: 5402, title: 'Scourgestones'})
+  state.characters[id].sections.rep.data.factions.push({id: 576, name: 'Timbermaw Hold', standing: 4},
+    {id: 59, name: 'Thorium Brotherhood', standing: 4})
+  const quests = {...db.quests,
+    5402: {n: 'Scourgestones', rl: 50, repeatable: true, rp: [[529, 25], [92, -10]]},
+    8466: {n: 'Feathers', rl: 45, repeatable: true, rp: [[576, 50]]},
+    6642: {n: 'Dark Iron', rl: 60, repeatable: true, rp: [[59, 50]]},
+    6001: {n: 'Completed', rp: [[529, 5000]]},
+    6002: {n: 'High level', rl: 61, rp: [[529, 5000]]},
+    6003: {n: 'Wrong race', r: 178, rp: [[529, 5000]]},
+    6004: {n: 'Wrong class', c: 128, rp: [[529, 5000]]},
+  }
+  for (let i = 1; i <= 6; i++) quests[6100 + i] = {n: 'Eligible', rp: [[529, i * 100]]}
+  const result = contextQuery(save, state, 'reputation_plan', {lang: 'en'}, now, {...db, quests})
+  const dawn = result.factions.find(f => f.id === 529).quests
+  assert.deepEqual(dawn.map(q => q.quest), [5402, 6106, 6105, 6104, 6103])
+  assert.equal(dawn[0].repeatable, true)
+  assert.equal(dawn[0].in_log, true)
+  assert.equal(dawn[0].rep[92], -10)
+  assert.equal(dawn[0].requirements[0].owned, 12)
+  assert.equal(result.factions.find(f => f.id === 576).quests[0].quest, 8466)
+  assert.equal(result.factions.find(f => f.id === 59).quests[0].quest, 6642)
+  const onlyRepeatable = contextQuery(save, state, 'reputation_plan',
+    {faction: '529', repeatable_only: true}, now, {...db, quests})
+  assert.deepEqual(onlyRepeatable.factions[0].quests.map(q => q.quest), [5402])
+})
+
+test('Reputation faction aliases accept ally and exclude Horde rows', () => {
+  const save = structuredClone(snapshot)
+  save.rep_quests = [{ids: [51], side: 'ally', rep: {529: 100}},
+    {ids: [52], side: 'horde', rep: {529: 300}}]
+  const result = contextQuery(save, live, 'reputation_plan', {lang: 'en'}, now, db)
+  assert.deepEqual(result.factions[0].quests.map(q => q.quest), [51])
+})
+
+test('Ready turn-ins use known benefits and show the 5089 to 5102 unlock', () => {
+  const save = structuredClone(snapshot)
+  const state = structuredClone(live)
+  const quests = {...db.quests,
+    5089: {n: 'General Drakkisath’s Command', nx: 5102},
+    5102: {n: 'General Drakkisath’s Demise', zn: '达基萨斯将军之死', zo: '杀死达基萨斯将军。'.repeat(40)},
+    5001: {n: 'Reputation only', rp: [[529, 50]]},
+    5002: {n: 'Item only'},
+  }
+  save.quest_rewards[5102] = {choice_count: 3, items: [13966, 13968, 13965]}
+  save.quest_rewards[5002] = {choice_count: 0, items: [20]}
+  Object.assign(save.auctionItems.itemNamesZh, {13966: '暴君印记', 13968: '比斯巨兽之眼', 13965: '黑手饰物'})
+  state.characters[id].sections.quests.data.quests.push(...[5089, 5001, 5002].map(id => ({id, complete: true})))
+  const result = contextQuery(save, state, 'next_steps', {}, now, {...db, quests}, gear)
+  const steps = result.groups.flatMap(g => g.steps)
+  const ready = quest => steps.find(s => s.kind === 'turn_in' && s.quest === quest)
+  assert.equal(ready(5089).priority, 'unknown')
+  assert.equal(ready(5089).value.gold_copper, null)
+  assert.equal(ready(5001).priority, 'rep')
+  assert.equal(ready(5002).priority, 'gear')
+  assert.ok(ready(42).rank < ready(5089).rank)
+  assert.equal(ready(5089).unlocks.quest, 5102)
+  assert.equal(ready(5089).unlocks.name, '达基萨斯将军之死')
+  assert.ok(ready(5089).unlocks.objective.startsWith('杀死达基萨斯将军。'))
+  assert.ok(ready(5089).unlocks.objective.length <= 160)
+  assert.deepEqual(ready(5089).unlocks.rewards,
+    [13966, 13968, 13965].map(item => ({item, name: save.auctionItems.itemNamesZh[item], choice: true})))
+})
+
+test('Direct quest rewards use localized item names from the shared sources', () => {
+  const save = structuredClone(snapshot)
+  save.quest_rewards[42] = {choice_count: 3, items: [15824, 15825, 15827, 10455]}
+  const names = {15824: '测试物品甲', 15825: '测试物品乙', 15827: '测试物品丙', 10455: '测试物品丁'}
+  const catalog = {...gear.items}
+  for (const [id, name] of Object.entries(names)) catalog[id] = [name, 3, 50, 60, 4, 2, 'Head', '', 0, 0]
+  const result = contextQuery(save, live, 'next_steps', {}, now, db, {items: catalog})
+  const turnIn = result.groups.flatMap(g => g.steps).find(s => s.quest === 42)
+  assert.deepEqual(turnIn.value.items.map(({item, name}) => [item, name]),
+    [15824, 15825, 15827, 10455].map(item => [item, names[item]]))
+})
+
+test('Next steps ranks measured gear gains ahead of unknown comparisons', () => {
+  const state = structuredClone(live)
+  state.characters[id].sections.equip = {eventTime: now, data: {items: [[1, 10], [2, 280010]]}}
+  const catalog = {...gear.items, 21: ['Known gain', 3, 20, 60, 4, 2, 'Head', 'Depths'],
+    22: ['Unknown gain', 3, 63, 60, 4, 0, 'Neck', 'Depths']}
+  const result = contextQuery(snapshot, state, 'next_steps', {lang: 'en'}, now, db, {items: catalog})
+  const steps = result.groups.flatMap(g => g.steps)
+  const item = id => steps.find(s => s.kind === 'gear' && s.value.item.item === id)
+  assert.equal(item(22).value.item.item_level_gain, null)
+  assert.equal(item(22).value.item.current_unknown, true)
+  assert.ok(item(21).rank < item(22).rank)
+})
 
 const worth = call('net_worth')
 assert.equal(worth.character, id)

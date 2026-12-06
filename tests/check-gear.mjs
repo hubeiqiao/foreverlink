@@ -1,5 +1,6 @@
 // node tests/check-gear.mjs: gear_upgrades on synthetic items, equipment and a quest chain.
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { gearUpgrades } from '../gear-tools.mjs'
 
 // Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
@@ -42,6 +43,7 @@ assert.equal(slot('肩部').upgrades[0].chain.steps, 2)
 // Class mask skips the mage-only trinket; a BiS-ranked item sorts above a higher item level.
 assert.deepEqual(slot('饰品').upgrades.map(u => u.name), ['低装等BiS', '猎人饰品'])
 assert.deepEqual(slot('饰品').upgrades[0].bis, {bm: 1, mm: 3})
+assert.ok(slot('饰品').upgrades.every(u => u.gain === null && u.current_unknown === true))
 // Rewards of quests already turned in are left out unless asked; wands are not hunter weapons.
 assert.equal(slot('戒指'), undefined)
 assert.equal(gearUpgrades(gear, db, snapshot, null, {includeDoneQuests: true, slot: 'finger'}, 0, 'aaaa1111-h').slots[0].upgrades[0].name, '已做任务戒指')
@@ -59,4 +61,25 @@ assert.equal(lr.slots[0].current[0].name, '新项链')
 assert.deepEqual(lr.slots[0].upgrades.map(u => u.name), ['旧项链', '60级才能用'])
 
 assert.equal(gearUpgrades(null, db, snapshot, null, {}, 0, 'aaaa1111-h').status, 'unknown')
+
+test('Unknown equipped item levels yield null gain and a current_unknown flag', () => {
+  const newer = structuredClone(live)
+  newer.characters['aaaa1111-h'].sections.equip.data.items = [[2, 280010]]
+  const {slots: [neck]} = gearUpgrades(gear, db, snapshot, newer, {slot: 'neck'}, 0, 'aaaa1111-h')
+  assert.equal(neck.current[0].itemLevel, null)
+  assert.ok(neck.upgrades.length > 0)
+  assert.ok(neck.upgrades.every(u => u.gain === null && u.current_unknown === true))
+})
+
+test('A live item level supplies the baseline for an uncatalogued equipped item', () => {
+  const newer = structuredClone(live)
+  newer.characters['aaaa1111-h'].sections.equip.data.items = [[2, 280010, 62]]
+  const {slots: [neck]} = gearUpgrades(gear, db, snapshot, newer, {slot: 'neck'}, 0, 'aaaa1111-h')
+  assert.equal(neck.current[0].itemLevel, 62)
+  const candidate = neck.upgrades.find(u => u.item === 110)
+  assert.equal(candidate.gain, 3)
+  assert.notEqual(candidate.current_unknown, true)
+  assert.ok(!neck.upgrades.some(u => u.item === 101))
+})
+
 console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')

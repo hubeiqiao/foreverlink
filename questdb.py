@@ -113,6 +113,23 @@ def flat_ids(v):
     return out
 
 
+def item_catalog_names(item_ids, kv=None):
+    """Resolve only the requested item IDs from QuestieDB's localized catalog."""
+    if not item_ids or (kv is None and not TOC.is_file()):
+        return {}, {}
+    st = Store(load_toc() if kv is None else kv)
+    localized = st.names('Item')
+    english = {}
+    chinese = {}
+    for item in sorted(set(item_ids)):
+        name = st.row(f'Item-{item}-S').get(1)
+        if isinstance(name, str) and name:
+            english[item] = name
+        if item in localized:
+            chinese[item] = localized[item]
+    return english, chinese
+
+
 def gear(data=GEAR):
     """DungeonsForeverGear item data (item level, slot, source, BiS rank), exported by its own Lua."""
     luajit = shutil.which('luajit') or '/opt/homebrew/bin/luajit'
@@ -145,6 +162,14 @@ def build(kv=None):
         q = {'n': s.get(1), 'rl': s.get(4), 'l': s.get(5), 'r': races or None, 'c': s.get(7) or None,
              'z': zones.get(s.get(17)) if isinstance(s.get(17), int) and s.get(17) > 0 else None,
              'nx': s.get(22) or None}
+        # Questie uses specialFlags bit 1 for repeatable quests.
+        if (s.get(24) or 0) & 1:
+            q['repeatable'] = True
+        if s.get(32):
+            q['maxl'] = s[32]
+        rep = st.get(f'Quest-{qid}-26')  # reputationReward
+        if rep:
+            q['rp'] = rep
         pre1, preg = st.get(f'Quest-{qid}-13'), st.get(f'Quest-{qid}-12')
         if pre1: q['p1'] = flat_ids(pre1)
         if preg: q['pg'] = flat_ids(preg)

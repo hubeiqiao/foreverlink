@@ -39,6 +39,7 @@ export const contextTools = [
   }),
   tool('reputation_plan', 'Reputation plan', 'Find observed faction standing and reputation to the next level. Shows applicable turn-ins, reputation gains or losses, owned requirements and observed auction quotes.', {
     faction: {type: 'string', description: 'Match a faction name or numeric ID.'}, offset: page,
+    repeatable_only: {type: 'boolean', description: 'Show only quests Questie marks repeatable.'},
   }),
   tool('next_steps', 'Next steps by zone', 'Rank ready quest turn-ins, reputation quests, gear upgrades and attunement steps by the owner’s goals, grouped by zone or instance.'),
 ]
@@ -49,11 +50,11 @@ function countOwned(ctx, id, state) {
   return sum(Object.values(ctx.bindings[id] || {}), counts => state ? counts[state] : sum(Object.values(counts), n => n))
 }
 
-function makeNames(snapshot, char, c, args, db) {
+function makeNames(snapshot, char, c, args, db, gear) {
   const names = itemNames(c, char, args, db)
   const list = snapshot.auctionItems
-  return id => (args.lang !== 'en' && (list?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.zn)) ||
-    list?.itemNames?.[id] || db?.items?.[id]?.n || names[id] || KEY_NAMES[id] || null
+  return id => (args.lang !== 'en' && (list?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0] || names[id])) ||
+    list?.itemNames?.[id] || db?.items?.[id]?.n || names[id] || gear?.items?.[id]?.[0] || KEY_NAMES[id] || null
 }
 
 function quote(book, item) {
@@ -207,7 +208,42 @@ function npcInfo(snapshot, db, id, zh) {
     zone: locateZone(db, place, zh), x: n?.at?.[1] ?? saved?.x ?? null, y: n?.at?.[2] ?? saved?.y ?? null}
 }
 
-function reputationPlan({snapshot, ctx, char, c, args, db, name, book, zh}) {
+const factionSide = value => term(value) === 'ally' ? 'alliance' : term(value)
+
+function eligibleReputationQuests({snapshot, char, c, db}) {
+  const completed = new Set(char.questieCompleted || [])
+  const player = c?.sections?.player?.data
+  const level = player?.level ?? char.level
+  const faction = factionSide(player?.faction ?? char.faction)
+  const inLog = new Set((c?.sections?.quests?.data?.quests || []).map(q => q.id ?? q.questID))
+  const questAllowed = questAllowedFor(db, char, c)
+  const hints = new Map()
+  for (const row of snapshot.rep_quests || []) {
+    const side = factionSide(row.side)
+    if ((side && side !== 'both' && side !== faction) || (row.level > 0 && !(level >= row.level))) continue
+    for (const id of row.ids) {
+      const earlier = hints.get(id)
+      hints.set(id, earlier ? {...earlier, rep: {...earlier.rep, ...row.rep},
+        requirements: earlier.requirements?.length ? earlier.requirements : row.requirements} : row)
+    }
+  }
+  const ids = new Set(hints.keys())
+  for (const [id, q] of Object.entries(db?.quests || {})) if (q.rp?.length) ids.add(Number(id))
+  const eligible = new Map()
+  for (const id of ids) {
+    const info = db?.quests?.[id]
+    if (completed.has(id) && !info?.repeatable) continue
+    if (info && (!questAllowed(id) || (info.rl > 0 && !(level >= info.rl)) ||
+        (info.maxl > 0 && !(level <= info.maxl)))) continue
+    const hint = hints.get(id)
+    const rep = {...Object.fromEntries(info?.rp || []), ...hint?.rep}
+    eligible.set(id, {info, rep, hint, inLog: inLog.has(id)})
+  }
+  return eligible
+}
+
+function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
+  const {snapshot, ctx, c, args, db, name, book, zh} = view
   const savedAt = ctx.saved_at?.reputation
   const live = c?.sections?.rep
   const liveAt = iso(live?.eventTime)
@@ -218,12 +254,6 @@ function reputationPlan({snapshot, ctx, char, c, args, db, name, book, zh}) {
       snapshot.factions_en?.[k] === f.name)) || null
     if (!factions.has(id ?? f.name) || (liveAt || '') >= (savedAt || '')) factions.set(id ?? f.name, [{...f, id}, liveAt])
   }
-  const completed = new Set(char.questieCompleted || [])
-  const level = c?.sections?.player?.data?.level ?? char.level
-  const faction = term(char.faction)
-  const questOk = questAllowedFor(db, char, c)
-  const repQuests = (snapshot.rep_quests || []).filter(q => (!q.side || q.side === 'both' || q.side === faction) &&
-    (!q.level || level >= q.level))
   const rows = []
   for (const [f, at] of factions.values()) {
     const factionName = (zh ? snapshot.factions?.[f.id] : snapshot.factions_en?.[f.id]) || f.name
@@ -231,28 +261,28 @@ function reputationPlan({snapshot, ctx, char, c, args, db, name, book, zh}) {
       .some(v => term(v).includes(term(args.faction)))) continue
     const toNext = f.standing === 8 || !Number.isFinite(f.max) || f.max <= f.min ? null
       : Math.max(0, f.max - f.value)
-    const quests = []
-    for (const q of repQuests) {
-      const rep = q.rep?.[f.id] ?? null
-      if (rep == null ? q.faction !== f.id : rep <= 0) continue
-      const ids = q.ids.filter(id => !completed.has(id) && (!db?.quests?.[id] || questOk(id)))
-      if (!ids.length) continue
-      const quest = ids.find(id => c?.sections?.quests?.data?.quests?.some(row => row.id === id)) ?? ids[0]
-      const qdb = db?.quests?.[quest]
-      const turnIn = (qdb?.f?.npc || q.finish || []).map(id => npcInfo(snapshot, db, id, zh)).slice(0, 3)
-      const requirements = (q.requirements || []).slice(0, 5).map(r => ({
+    const matches = [...eligible].filter(([, q]) => {
+      const reward = q.rep[f.id]
+      if (args.repeatable_only && !q.info?.repeatable) return false
+      return reward == null ? q.hint?.faction === f.id : reward > 0
+    })
+    matches.sort(([, a], [, b]) => Number(b.inLog) - Number(a.inLog) ||
+      (b.rep[f.id] ?? 0) - (a.rep[f.id] ?? 0))
+    const quests = matches.slice(0, 5).map(([quest, {info, rep, hint, inLog}]) => {
+      const turnIn = (info?.f?.npc || hint?.finish || []).slice(0, 3).map(id => npcInfo(snapshot, db, id, zh))
+      const requirements = (hint?.requirements || []).slice(0, 5).map(r => ({
         item: r.item, name: name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item),
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
       const ready = requirements.length > 0 && requirements.every(r => r.owned != null && r.owned >= r.qty)
-      quests.push({quest, name: (zh && qdb?.zn) || qdb?.n || `Quest ${quest}`, rep_per_turn_in: rep, rep: q.rep,
-        zone: turnIn.find(n => n.zone)?.zone || locateZone(db, qdb?.z, zh), turn_in: turnIn,
-        start_npc_ids: (q.start || []).slice(0, 3), requirements, ...(ready ? {materials_owned: true} : {})})
-    }
-    quests.sort((a, b) => Boolean(b.materials_owned) - Boolean(a.materials_owned) ||
-      (b.rep_per_turn_in ?? 0) - (a.rep_per_turn_in ?? 0))
+      return {quest, name: (zh && info?.zn) || info?.n || `Quest ${quest}`, rep_per_turn_in: rep[f.id] ?? null, rep,
+        zone: turnIn.find(n => n.zone)?.zone || locateZone(db, info?.z, zh), turn_in: turnIn,
+        start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements,
+        ...(inLog ? {in_log: true} : {}), ...(info?.repeatable ? {repeatable: true} : {}),
+        ...(ready ? {materials_owned: true} : {})}
+    })
     const standing = (zh ? STANDINGS_ZH : STANDINGS)[f.standing - 1] ?? f.label ?? f.standing
-    rows.push({id: f.id, faction: factionName, standing, to_next: toNext, as_of: at ?? null, quests: quests.slice(0, 5)})
+    rows.push({id: f.id, faction: factionName, standing, to_next: toNext, as_of: at ?? null, quests})
   }
   rows.sort((a, b) => b.quests.length - a.quests.length || a.faction.localeCompare(b.faction))
   return {as_of: latest(savedAt, liveAt, ctx.saved_at?.bindings), status: rows.length ? 'known' : 'unknown',
@@ -261,28 +291,41 @@ function reputationPlan({snapshot, ctx, char, c, args, db, name, book, zh}) {
 
 const categoryOrder = ['gold', 'gear', 'rep', 'attunement']
 
+function questRewardItems(snapshot, quest, name) {
+  const reward = snapshot.quest_rewards?.[quest]
+  return (reward?.items || []).slice(0, 6).map((item, i) => ({
+    item, name: name(item), choice: i < reward.choice_count,
+  }))
+}
+
 function nextSteps(view) {
   const {snapshot, ctx, char, live, c, now, args, db, gear, name, zh} = view
   const candidates = []
   const current = c?.sections?.quests
   const done = new Set(char.questieCompleted || [])
-  const plan = reputationPlan({...view, args: {lang: args.lang, limit: 25}})
+  const eligible = eligibleReputationQuests(view)
+  const plan = reputationPlan({...view, args: {lang: args.lang, limit: 25}}, eligible)
   const repByQuest = new Map(plan.factions.flatMap(f => f.quests.map(q => [q.quest, q])))
   const readyIds = new Set()
   for (const q of current?.data?.quests || []) {
     const id = q.id ?? q.questID
-    if (!(q.complete || q.readyForTurnIn) || q.failed || done.has(id)) continue
-    readyIds.add(id)
     const info = db?.quests?.[id]
-    const rewards = snapshot.quest_rewards?.[id]
-    const items = (rewards?.items || []).slice(0, 6).map((item, i) => ({item, name: name(item), choice: i < rewards.choice_count}))
+    if (!(q.complete || q.readyForTurnIn) || q.failed || (done.has(id) && !info?.repeatable)) continue
+    readyIds.add(id)
+    const items = questRewardItems(snapshot, id, name)
     const rep = repByQuest.get(id)
+    const rewards = eligible.get(id)?.rep ?? Object.fromEntries(info?.rp || [])
     const gold = copper(q.rewardMoney ?? q.gold_copper)
-    const values = [...(gold > 0 ? ['gold'] : []), ...(items.length ? ['gear'] : []), ...(rep ? ['rep'] : [])]
+    const values = [...(gold > 0 ? ['gold'] : []), ...(items.length ? ['gear'] : []),
+      ...(Object.values(rewards).some(n => n > 0) ? ['rep'] : [])]
+    const followUp = db?.quests?.[info?.nx]
     candidates.push({kind: 'turn_in', quest: id, name: (zh && info?.zn) || info?.n || q.title,
       where: rep?.zone || locateZone(db, db?.npcs?.[info?.f?.npc?.[0]]?.at?.[0] || info?.z || q.zone, zh),
-      categories: values.length ? values : ['gold'], rankValue: gold ?? 0,
-      value: {gold_copper: gold, items, rep: rep?.rep ?? null}})
+      categories: values.length ? values : ['unknown'], rankValue: gold ?? 0,
+      value: {gold_copper: gold, items, rep: Object.keys(rewards).length ? rewards : null},
+      ...(info?.nx ? {unlocks: {quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || `Quest ${info.nx}`,
+        objective: ((zh && followUp?.zo) || followUp?.o || '').slice(0, 160) || null,
+        rewards: questRewardItems(snapshot, info.nx, name)}} : {})})
   }
   for (const q of repByQuest.values()) {
     if (readyIds.has(q.quest)) continue
@@ -308,11 +351,12 @@ function nextSteps(view) {
     const zone = q?.pickUpFrom?.[0]?.zone || q?.turnInTo?.[0]?.zone || db?.quests?.[u.quest]?.z ||
       (u.sourceKind === 'drop' ? source : null)
     candidates.push({kind: 'gear', name: name(u.item) || u.name, where: locateZone(db, zone, zh), categories: ['gear'],
-      rankValue: u.gain, value: {item: {item: u.item, name: name(u.item) || u.name, item_level_gain: u.gain}, source: u.source}})
+      rankValue: u.gain ?? -Infinity, value: {item: {item: u.item, name: name(u.item) || u.name, item_level_gain: u.gain,
+        ...(u.current_unknown ? {current_unknown: true} : {})}, source: u.source}})
   }
 
   const goals = snapshot.goals || {}
-  const priorities = [...new Set([...(Array.isArray(goals.priorities) ? goals.priorities : []).filter(p => categoryOrder.includes(p)), ...categoryOrder])]
+  const priorities = [...new Set([...(Array.isArray(goals.priorities) ? goals.priorities : []).filter(p => categoryOrder.includes(p)), ...categoryOrder, 'unknown'])]
   const priority = x => Math.min(...x.categories.map(category => priorities.indexOf(category)))
   candidates.sort((a, b) => priority(a) - priority(b) || (b.kind === 'turn_in') - (a.kind === 'turn_in') ||
     Boolean(b.ready) - Boolean(a.ready) || b.rankValue - a.rankValue)
@@ -343,7 +387,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   if (!char) return {character: args.id ?? null, status: 'unknown', feed, as_of: null,
     reason: 'This tool needs an owner character context snapshot.'}
   const view = {snapshot, ctx: char.context, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
-    name: makeNames(snapshot, char, c, args, db), book: {}}
+    name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) view.book = priceBook(c, snapshot, char, now)
   const run = {net_worth: netWorth, income, attunements, reputation_plan: reputationPlan, next_steps: nextSteps}[toolName]
   if (!run) throw Error('Unknown context tool')

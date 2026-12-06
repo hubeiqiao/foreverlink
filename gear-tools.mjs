@@ -83,7 +83,7 @@ function equipped(snapChar, liveChar, snapshot) {
   const savedKey = Object.keys(snapshot?.savedUTC || {}).find(k => k.endsWith('-BagBrother'))
   const savedAt = savedKey ? Date.parse(snapshot.savedUTC[savedKey]) / 1000 : 0
   if (sec?.data?.items && (sec.eventTime || 0) >= savedAt) {
-    return {items: sec.data.items.map(([slot, id]) => ({slot, id})), from: 'ForeverLink live equipment',
+    return {items: sec.data.items.map(([slot, id, itemLevel]) => ({slot, id, itemLevel})), from: 'ForeverLink live equipment',
       at: sec.eventTime ? new Date(sec.eventTime * 1000).toISOString() : null}
   }
   if (snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', at: savedKey ? snapshot.savedUTC[savedKey] : null,
@@ -113,10 +113,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 
   // Current items per slot group.
   const current = {}
-  for (const {slot, id: itemId} of eq.items) {
+  for (const {slot, id: itemId, itemLevel} of eq.items) {
     const g = INV[slot]
     if (!g) continue
-    ;(current[g] ||= []).push({...info(itemId), bis: bisRank(gear, job, g, itemId)})
+    const item = info(itemId)
+    if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
+    ;(current[g] ||= []).push({...item, bis: bisRank(gear, job, g, itemId)})
   }
   // A two-hander in the main hand also fills the off hand.
   const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand')
@@ -133,7 +135,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const cur = current[g] || []
     const n = g === 'finger' || g === 'trinket' ? 2 : 1
     if (cur.length < n) return 0 // empty slot
-    return Math.min(...cur.map(x => x.itemLevel ?? 0))
+    if (cur.some(x => !Number.isFinite(x.itemLevel) || x.itemLevel <= 0)) return null
+    return Math.min(...cur.map(x => x.itemLevel))
   }
 
   const bySlot = {}
@@ -149,16 +152,18 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const quest = r[8] || null
     if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     const base = g === 'main' && r[6] !== 'Two-Hand' && twoHand ? worst('main') : worst(g)
-    const gain = r[2] - base
+    const gain = base === null ? null : r[2] - base
     const bis = bisRank(gear, job, g, Number(itemId))
-    if (gain <= 0 && !bis) continue
+    if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
     ;(bySlot[g] ||= []).push({...info(Number(itemId)), slot: r[6], gain, bis, sourceKind: k, _rank: bestRank,
+      ...(base === null ? {current_unknown: true} : {}),
       ...(quest ? {quest, questState: done.has(quest) ? 'done' : inLog.has(quest) ? 'in_log' : null} : {}),
       ...(r[3] > (level || 0) ? {needsLevel: r[3]} : {})})
   }
   const perSlot = Math.max(1, Math.min(10, args.perSlot || 3))
-  const order = (a, b) => a._rank - b._rank || b.gain - a.gain || b.quality - a.quality
+  const order = (a, b) => Number(a.gain === null) - Number(b.gain === null) ||
+    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
   const slots = []
   for (const g of Object.keys(SLOT_ZH)) {
     if (wantSlots && !wantSlots.includes(g)) continue
