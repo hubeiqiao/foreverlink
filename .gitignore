@@ -1,5 +1,6 @@
 *.json
 ah-history.json.gz
+*-market.sent
 *.tmp
 .dev.vars*
 .wrangler/

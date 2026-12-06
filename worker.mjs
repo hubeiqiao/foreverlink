@@ -3,6 +3,10 @@ import { questTools, questToolNames, questChain } from './quest-tools.mjs'
 import { gearTools, gearToolNames, gearUpgrades } from './gear-tools.mjs'
 const MAX_LIVE_BYTES=4<<20
 const liveStub=env=>env.LIVE.get(env.LIVE.idFromName('owner'))
+const isRecord=d=>d!==null&&typeof d==='object'&&!Array.isArray(d)
+const validMarket=d=>isRecord(d.scans)&&isRecord(d.priceHistory)&&Object.values(d.scans).every(sections=>
+ isRecord(sections)&&Object.entries(sections).every(([key,sec])=>
+  (key==='ahScan'||key==='ahScanNeutral')&&isRecord(sec)&&isRecord(sec.data)))
 const snapshotTools=['summary','character','price'].map(name=>({
  name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs. Missing means unknown.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
  inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
@@ -20,16 +24,17 @@ export function query(d,name,a={}){
 }
 export default {async fetch(req,env){
  const path=new URL(req.url).pathname
- const write=(path==='/snapshot'||path==='/live'||path==='/questdb')&&req.method==='PUT'
+ const market=path==='/live/market'
+ const write=(path==='/snapshot'||path==='/live'||market||path==='/questdb')&&req.method==='PUT'
  const key=write?env.WRITE_TOKEN:env.READ_TOKEN
  if(!key||key.length<32||env.WRITE_TOKEN===env.READ_TOKEN||req.headers.get('Authorization')!=='Bearer '+key)return new Response(null,{status:401})
- if(write&&path==='/live'){
+ if(write&&(path==='/live'||market)){
   const body=await req.arrayBuffer()
   if(body.byteLength>MAX_LIVE_BYTES)return new Response(null,{status:413})
   const text=new TextDecoder().decode(body)
   let d;try{d=JSON.parse(text)}catch{return new Response(null,{status:400})}
-  if(d?.version!==1||typeof d.characters!=='object'||!env.LIVE)return new Response(null,{status:400})
-  await liveStub(env).put(text);return new Response(null,{status:204})
+  if(d?.version!==1||!(market?validMarket(d):isRecord(d.characters))||!env.LIVE)return new Response(null,{status:400})
+  await liveStub(env).put(d,market);return new Response(null,{status:204})
  }
  if(write&&path==='/questdb'){
   const text=await req.text()
@@ -56,18 +61,18 @@ export async function handleMcp(req,env){
  else if(m.method==='tools/call'){
  try{const d=await env.DATA.get('latest','json'),name=m.params?.name,args=m.params?.arguments||{}
  if(gearToolNames.has(name)){
-  const raw=env.LIVE?await liveStub(env).get():null,live=raw?JSON.parse(raw):null
+  const live=env.LIVE?await liveStub(env).get(false):null
   const [gear,qdb]=await Promise.all([env.DATA.get('gear','json'),env.DATA.get('questdb','json')])
   const out=gearUpgrades(gear,qdb,d,live,args,Date.now()/1000,defaultCharacter(live,d))
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else if(questToolNames.has(name)){
-  const raw=env.LIVE?await liveStub(env).get():null,live=raw?JSON.parse(raw):null
+  const live=env.LIVE?await liveStub(env).get(false):null
   const out=questChain(await env.DATA.get('questdb','json'),d,live,args,Date.now()/1000,defaultCharacter(live,d))
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else if(liveToolNames.has(name)){
-  const raw=env.LIVE?await liveStub(env).get():null
+  const live=env.LIVE?await liveStub(env).get():null
   const qdb=name==='quests'&&args.lang!=='en'?await env.DATA.get('questdb','json'):null
-  const out=liveQuery(d,raw?JSON.parse(raw):null,name,args,Date.now()/1000,qdb)
+  const out=liveQuery(d,live,name,args,Date.now()/1000,qdb)
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else{
   if(!d)throw Error('No snapshot')

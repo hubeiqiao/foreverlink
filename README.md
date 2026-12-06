@@ -20,6 +20,8 @@ For scheduled uploads create a macOS Keychain generic password item named `Forev
 
 SavedVariables only change at /reload or logout, so live data takes a different path. The `addon/ForeverLink` addon writes the player's own quest log, skills, recipes (when a profession window opens), bags, own loot, encounters, lockouts and Auctionator prices through `C_Log.LogMessage`, which the client writes to `Logs/General.log`. After each batch it logs about 100 KB of padding so the client flushes at once (the technique Witchcraft uses on Forever, MIT). `live.py` follows that file plus the combat log, and uploads to `PUT /live` with the same write token. The Worker keeps live state in a SQLite Durable Object, because Workers KV can lag up to 60 s between locations and allows 1,000 writes a day on the Free plan.
 
+The companion writes full auction scans and published price history to `live-market.json` and sends changes to `PUT /live/market`. A local `live-market.sent` receipt records the last successful upload for the configured origin.
+
 New read-only MCP tools: `live_status`, `quests`, `professions`, `dungeon_log`, `craft_plan`. Each returns `feed.status` (`live`, `game_closed`, `addon_silent`, `companion_offline`, `no_live_data`) and event times. See docs/CAPABILITIES.md for the field table and evidence.
 
 In game: `/flk` shows status, `/flk probe` writes one marker per channel (the companion records which log received it and how late), `/flk sync` re-sends everything, `/flk pad 0` turns padding off for measurement.

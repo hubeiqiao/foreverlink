@@ -2,11 +2,14 @@
 
 Run: python3 -m unittest tests/test_live.py  (needs luajit on PATH)
 """
+import json
 import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import live
 
@@ -134,6 +137,77 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(restored.snapshot()['priceHistory']['id-Hunterx']['faction'][18334], [expected])
         expired = live.State(fake_alias, now=lambda: now + 60 * 86400, history_path=path)
         self.assertEqual(expired.snapshot()['priceHistory'], {})
+
+    def test_heartbeat_does_not_upload_or_replace_market_file(self):
+        now = 1796400300
+        archive = self.dir / 'ah-history.json.gz'
+        state_class = live.State
+        st = self.state_from(as_general_log(addon_lines('ah')), now=lambda: now, history_path=archive)
+        state_file = self.dir / 'live-state.json'
+        market_file = self.dir / 'live-market.json'
+        requests, files = [], []
+
+        def put(req, **kwargs):
+            requests.append((req.selector, json.loads(req.data)))
+            return nullcontext(Mock(status=204))
+
+        def tick(_):
+            nonlocal now
+            files.append((json.loads(state_file.read_text()),
+                          market_file.stat().st_ino if market_file.exists() else None))
+            if len(files) == 3:
+                raise StopIteration
+            now += 60 if len(files) == 1 else 3
+            if len(files) == 2:
+                (self.dir / 'Logs/General.log').write_text(
+                    f'FLK1 fresh 1 player 1/1 {now} {{"name":"Hunterx"}}\n'
+                    f'FLK1 fresh 2 ahScan 1/1 {now} '
+                    f'{{"at":{now},"market":"faction","items":[],"ref":[[18334,12000,8]]}}\n')
+
+        (self.dir / 'Logs').mkdir()
+        with patch.object(live, 'State', return_value=st) as state_factory, \
+                patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                patch.object(live, 'game_running', return_value=True), patch.object(live, 'keychain_token', return_value='test'), \
+                patch('live.time.time', side_effect=lambda: now), patch('live.time.sleep', side_effect=tick), \
+                patch('live.urllib.request.urlopen', side_effect=put):
+            with self.assertRaises(StopIteration):
+                live.run(self.dir, 'https://forever.example', state_file)
+            state_factory.return_value = state_class(fake_alias, now=lambda: now, history_path=archive)
+            live.run(self.dir, 'https://forever.example', state_file, once=True)
+
+        self.assertEqual([path for path, _ in requests],
+                         ['/live', '/live/market', '/live', '/live', '/live/market', '/live'])
+        for snap, inode in files:
+            self.assertIsNotNone(inode)
+            self.assertNotIn('priceHistory', snap)
+            self.assertTrue({'ahScan', 'ahScanNeutral'}.isdisjoint(snap['characters']['id-Hunterx']['sections']))
+        self.assertEqual(files[0][1], files[1][1])
+        self.assertNotEqual(files[1][1], files[2][1])
+        self.assertEqual(market_file.stat().st_ino, files[2][1])
+        first, latest = requests[1][1], requests[4][1]
+        self.assertEqual(set(first['scans']['id-Hunterx']), {'ahScan', 'ahScanNeutral'})
+        self.assertEqual(latest['priceHistory']['id-Hunterx']['faction']['18334'][-1][2], 12000)
+        self.assertEqual(json.loads(market_file.read_text()), latest)
+
+    def test_snapshot_caches_history_until_its_inputs_change(self):
+        now = 1796400300
+        st = self.state_from(as_general_log(addon_lines('ah')), now=lambda: now)
+        with patch.object(st, 'price_history', wraps=st.price_history) as calculate:
+            first = st.snapshot()['priceHistory']
+            st.data['heartbeat'] = {'at': now + 60}
+            self.assertEqual(st.snapshot()['priceHistory'], first)
+            self.assertEqual(calculate.call_count, 1)
+            now += 60
+            st.scan('id-Hunterx', {'market': 'faction', 'at': now, 'items': [], 'ref': [[18334, 12000, 8]]},
+                    {'eventTime': now})
+            self.assertEqual(st.snapshot()['priceHistory']['id-Hunterx']['faction'][18334][-1][2], 12000)
+            self.assertEqual(calculate.call_count, 2)
+            now += 86400
+            st.snapshot()
+            self.assertEqual(calculate.call_count, 2)
+            now += 59 * 86400
+            self.assertEqual(st.snapshot()['priceHistory'], {})
+            self.assertEqual(calculate.call_count, 3)
 
     def test_nul_hole_and_truncation(self):
         lines = addon_lines()

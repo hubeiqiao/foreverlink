@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 
 const require = createRequire(import.meta.url)
 const { Miniflare } = require(process.env.FOREVER_MINIFLARE || 'miniflare')
@@ -10,8 +10,24 @@ const callback = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const owner = 'a'.repeat(40)
 const write = 'b'.repeat(40)
 const fixture = { savedUTC: {}, characters: [{ id: 'test', job: 'HUNTER' }], markets: {} }
+const bundle = resolve(process.argv[2])
 const mf = new Miniflare({
-  modules: true, compatibilityDate: '2025-06-01', modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), kvNamespaces: ['DATA', 'OAUTH_KV'],
+  modules: [
+    {type: 'ESModule', path: resolve(dirname(bundle), 'inspect-live.mjs'), contents: `
+      import worker, { LiveState as Base } from ${JSON.stringify('./' + basename(bundle))}
+      export default worker
+      export class LiveState extends Base {
+        writes() { return this.ctx.storage.sql.exec('SELECT total_changes() AS n').one().n }
+        seedLegacy(doc) {
+          const sql = this.ctx.storage.sql
+          sql.exec('DELETE FROM live')
+          sql.exec("INSERT INTO live (k, v) VALUES ('000000', ?)", JSON.stringify(doc))
+        }
+      }
+    `},
+    {type: 'ESModule', path: bundle},
+  ],
+  compatibilityDate: '2025-06-01', modulesRoot: dirname(bundle), kvNamespaces: ['DATA', 'OAUTH_KV'],
   durableObjects: { LIVE: { className: 'LiveState', useSQLite: true } },
   bindings: { OAUTH_ORIGIN: site, OWNER_TOKEN: owner, WRITE_TOKEN: write },
 })
@@ -73,18 +89,59 @@ try {
   if (process.argv.includes('--large-scan')) {
     const items = Array.from({length: 7000}, (_, i) => [i + 1, 12345678, 23456, 123456, 23456789,
       Array.from({length: 5}, (_, level) => [12345678 + level, 23456])])
+    const at = Math.floor(liveState.heartbeat.at), day = Math.floor(at / 86400)
+    const marketDoc = {version: 1, scans: {test: {}}, priceHistory: {test: {faction: {7000: [[day, 12345678, 23456789, 123456]]}}}}
     for (const [key, market] of [['ahScan', 'faction'], ['ahScanNeutral', 'neutral']]) {
-      liveState.characters.test.sections[key] = {eventTime: liveState.heartbeat.at,
-        data: {at: liveState.heartbeat.at, market, items, ref: []}}
+      marketDoc.scans.test[key] = {eventTime: at, data: {at, market, items, ref: []}}
     }
-    const bytes = Buffer.byteLength(JSON.stringify(liveState))
+    const bytes = Buffer.byteLength(JSON.stringify(marketDoc))
     assert.ok(bytes > 1 << 20)
-    assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+    const writeHeaders = {Authorization: 'Bearer ' + write}
+    const putMarket = (body, headers = writeHeaders) => post('/live/market', body, headers, 'PUT')
+    const emptyMarket = {version: 1, scans: {}, priceHistory: {}}
+    assert.equal((await putMarket(emptyMarket, authHeaders)).status, 401)
+    assert.equal((await putMarket({...emptyMarket, version: 2})).status, 400)
+    assert.equal((await putMarket({...emptyMarket, scans: null})).status, 400)
+    assert.equal((await putMarket({...marketDoc, padding: '海'.repeat(1 << 20)})).status, 413)
+    const ns = await mf.getDurableObjectNamespace('LIVE')
+    const stub = ns.get(ns.idFromName('owner'))
     const rpc = {jsonrpc: '2.0', id: 6, method: 'tools/call', params: {name: 'price_history', arguments: {item: 7000}}}
-    const result = (await (await post('/mcp', rpc, authHeaders)).json()).result.structuredContent
+    const readPrices = async () => (await (await post('/mcp', rpc, authHeaders)).json()).result.structuredContent
+    const legacyScan = {eventTime: at, data: {at, market: 'faction', items: [items.at(-1)], ref: []}}
+    const legacy = structuredClone(liveState)
+    legacy.characters.test.sections.ahScan = legacyScan
+    legacy.priceHistory = marketDoc.priceHistory
+    await stub.seedLegacy(legacy)
+    assert.equal((await readPrices()).series.faction.latest.lowest, 12345678)
+    assert.equal((await post('/live', liveState, writeHeaders, 'PUT')).status, 204)
+    const migrated = await readPrices()
+    assert.equal(migrated.series.faction.latest.lowest, 12345678)
+    assert.equal(migrated.series.faction.days[0].lowest, 12345678)
+
+    assert.equal((await putMarket(marketDoc)).status, 204)
+    const before = await stub.writes()
+    liveState.heartbeat.at += 60
+    assert.equal((await post('/live', liveState, writeHeaders, 'PUT')).status, 204)
+    assert.equal(await stub.writes() - before, 2, 'heartbeat deletes and inserts only the one state row')
+    assert.equal((await putMarket(marketDoc)).status, 204)
+    assert.equal(await stub.writes() - before, 2, 'identical market retries write no rows')
+
+    const result = await readPrices()
     assert.equal(result.series.faction.latest.lowest, 12345678)
     assert.equal(result.series.neutral.latest.depth.length, 5)
-    console.log('Large scan: two 7000-item houses round-tripped through Durable Object (' + bytes + ' bytes).')
+    assert.equal(result.series.faction.days[0].lowest, 12345678)
+
+    const beforeScan = await stub.writes()
+    const faction = marketDoc.scans.test.ahScan
+    faction.data.items = [...items.slice(0, -1), [7000, 12000000, 23456, 23456, 12000000, [[12000000, 23456]]]]
+    faction.data.at++
+    faction.eventTime++
+    marketDoc.priceHistory.test.faction[7000][0][1] = 12000000
+    assert.equal((await putMarket(marketDoc)).status, 204)
+    const scanWrites = await stub.writes() - beforeScan
+    assert.ok(scanWrites > 2, 'new scan replaces market rows')
+    assert.equal((await readPrices()).series.faction.latest.lowest, 12000000)
+    console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
   assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades'])

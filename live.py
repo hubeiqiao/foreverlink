@@ -27,6 +27,7 @@ PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
 SKILL = re.compile(r'\[Console\] Skill (\d+) increased from (\d+) to (\d+)')
 STAMP = re.compile(r'^(\d{1,2})/(\d{1,2})(?:/(\d{4}))? (\d{2}):(\d{2}):(\d{2})\.(\d+)')
 EVENT_KINDS = {'loot', 'encounter', 'bosskill'}
+SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
 MAX_LINE = 1 << 20
 
@@ -119,6 +120,8 @@ class State:
         self.history_path = history_path
         self.history = {}
         self.history_dirty = False
+        self.history_expires = None
+        self.market = self.market_inputs = None
         if history_path:
             try:
                 with gzip.open(history_path, 'rt') as f:
@@ -129,22 +132,22 @@ class State:
                 print('could not read local auction history', file=sys.stderr)
         newest = 0
         for cid, houses in self.history.items():
-            for house, slot in houses.items():
+            self.char(cid)
+            for slot in houses.values():
                 sec = slot['latest']
-                self.char(cid)['sections']['ahScanNeutral' if house == 'neutral' else 'ahScan'] = sec
                 if sec['eventTime'] > newest:
                     newest, self.current = sec['eventTime'], cid
 
     def scan(self, cid, body, meta):
         house, at = body.get('market'), body.get('at')
-        if house not in ('faction', 'neutral') or type(at) is not int or at <= 0:
+        if house not in SCAN_SECTIONS or type(at) is not int or at <= 0:
             return
         slot = self.history.setdefault(cid, {}).setdefault(house, {'days': {}})
         sec = {'data': body, **meta}
         if at > slot.get('latest', {}).get('data', {}).get('at', 0):
             slot['latest'] = sec
-            self.char(cid)['sections']['ahScanNeutral' if house == 'neutral' else 'ahScan'] = sec
             self.history_dirty = True
+            self.market_inputs = None
         if at // 86400 < int(self.now()) // 86400 - 59:
             return
         rows = slot['days'].setdefault(str(at // 86400), {})
@@ -155,30 +158,20 @@ class State:
             if at > rows.get(k, [0])[0]:
                 rows[k] = [at, low, ref, units]  # last observation per item per UTC day
                 self.history_dirty = True
+                self.market_inputs = None
 
-    def price_history(self):
-        cutoff = int(self.now()) // 86400 - 59
+    def price_history(self, wanted, day_now):
+        cutoff = day_now - 59
+        self.history_expires = None
         for houses in self.history.values():
             for slot in houses.values():
-                for day in list(slot['days']):
-                    if int(day) < cutoff:
-                        del slot['days'][day]
+                for key in list(slot['days']):
+                    day = int(key)
+                    if day < cutoff:
+                        del slot['days'][key]
                         self.history_dirty = True
-        if self.history_dirty and self.history_path:
-            tmp = self.history_path.with_suffix('.tmp')
-            try:
-                with gzip.open(tmp, 'wt', compresslevel=3) as f:
-                    json.dump(self.history, f, separators=(',', ':'))
-                tmp.replace(self.history_path)
-                self.history_dirty = False
-            except OSError:
-                print('could not save local auction history; will retry', file=sys.stderr)
-        c = self.data['characters'].get(self.current, {})
-        wanted = {i for i, _ in c.get('sections', {}).get('bags', {}).get('data', {}).get('items', [])}
-        for prof in c.get('recipes', {}).values():
-            for recipe in prof['data'].get('recipes', []):
-                wanted.update(i for i, _ in recipe.get('mats', []))
-                wanted.add(recipe.get('item'))
+                    elif self.history_expires is None or day + 60 < self.history_expires:
+                        self.history_expires = day + 60
         out = {}
         for house, slot in self.history.get(self.current, {}).items():
             eligible = {int(i) for rows in slot['days'].values() for i, row in rows.items() if row[3] > 0}
@@ -188,6 +181,35 @@ class State:
             if series:
                 out[house] = series
         return {self.current: out} if out else {}
+
+    def market_snapshot(self):
+        c = self.data['characters'].get(self.current, {})
+        wanted = {i for i, _ in c.get('sections', {}).get('bags', {}).get('data', {}).get('items', [])}
+        for prof in c.get('recipes', {}).values():
+            for recipe in prof['data'].get('recipes', []):
+                wanted.update(i for i, _ in recipe.get('mats', []))
+                wanted.add(recipe.get('item'))
+        day = int(self.now()) // 86400
+        # Character and bag/recipe inputs determine which items fit the history limit.
+        inputs = (self.current, wanted)
+        if self.market_inputs != inputs or (self.history_expires is not None and day >= self.history_expires):
+            market = {'version': 1, 'scans': {
+                cid: {SCAN_SECTIONS[house]: slot['latest'] for house, slot in houses.items()}
+                for cid, houses in self.history.items()
+            }, 'priceHistory': self.price_history(wanted, day)}
+            if market != self.market:
+                self.market = market
+            self.market_inputs = inputs
+        if self.history_dirty and self.history_path:
+            tmp = self.history_path.with_suffix('.tmp')
+            try:
+                with gzip.open(tmp, 'wt', compresslevel=3) as f:
+                    json.dump(self.history, f, separators=(',', ':'))
+                tmp.replace(self.history_path)
+                self.history_dirty = False
+            except OSError:
+                print('could not save local auction history; will retry', file=sys.stderr)
+        return self.market
 
     def reset_sessions(self):
         """The client restarted (General.log emptied): forget per-session bookkeeping."""
@@ -341,11 +363,17 @@ class State:
             del c['errors'][:-5]
         self.changed = True
 
-    def snapshot(self):
+    def snapshot(self, include_market=True):
         self.data['updatedAt'] = round(self.now(), 3)
         self.data['currentCharacter'] = self.current
-        self.data['priceHistory'] = self.price_history()
-        return self.data
+        if not include_market:
+            return self.data
+        market = self.market_snapshot()
+        characters = self.data['characters'].copy()
+        for cid, scans in market['scans'].items():
+            c = characters[cid]
+            characters[cid] = {**c, 'sections': {**c['sections'], **scans}}
+        return {**self.data, 'characters': characters, 'priceHistory': market['priceHistory']}
 
 
 def apply_saved(state, path):
@@ -402,21 +430,42 @@ def make_alias(game):
 
 
 class Uploader:
-    def __init__(self, origin, get_token, min_interval=2.0):
+    def __init__(self, origin, get_token, market_ack, min_interval=2.0):
         if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
             raise ValueError('Use the canonical HTTPS origin without a trailing slash')
         self.origin, self.get_token, self.min_interval = origin, get_token, min_interval
         self.last_sent, self.last_body, self.token = 0.0, None, None
+        self.market_ack = market_ack
+        try:
+            self.last_market_digest = market_ack.read_text().strip()
+        except OSError:
+            self.last_market_digest = None
 
-    def send(self, state):
+    def send(self, state, market_body, market_digest):
         body = json.dumps(state, sort_keys=True, separators=(',', ':')).encode()
-        if body == self.last_body:
+        market_changed = market_digest != self.last_market_digest
+        if body == self.last_body and not market_changed:
             return True
         if time.time() - self.last_sent < self.min_interval:
             return False
+        if body != self.last_body:
+            self.put('/live', body)
+            self.last_sent, self.last_body = time.time(), body
+        if market_changed:
+            self.put('/live/market', market_body)
+            self.last_market_digest = market_digest
+            tmp = self.market_ack.with_suffix('.sent.tmp')
+            try:
+                tmp.write_text(market_digest)
+                tmp.replace(self.market_ack)
+            except OSError:
+                print('could not save local market upload receipt', file=sys.stderr, flush=True)
+        return True
+
+    def put(self, path, body):
         if not self.token:
             self.token = self.get_token()
-        req = urllib.request.Request(self.origin + '/live', body, {
+        req = urllib.request.Request(self.origin + path, body, {
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
         try:
@@ -427,8 +476,6 @@ class Uploader:
             if e.code in (401, 403):
                 self.token = None  # rotated token: read the Keychain again next time
             raise
-        self.last_sent, self.last_body = time.time(), body
-        return True
 
 
 def keychain_token(origin):
@@ -458,7 +505,13 @@ def run(game, origin, state_file, interval=0.5, once=False):
     general = Tail(logs / 'General.log')                # emptied at every client start: read it all
     chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
     combat = {}
-    uploader = Uploader(origin, lambda: keychain_token(origin)) if origin else None
+    market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
+    uploader = Uploader(origin, lambda: keychain_token(origin), market_file.with_suffix('.sent')) if origin else None
+    last_market = None
+    try:
+        market_body = market_file.read_bytes()
+    except OSError:
+        market_body = None
     backoff = 0.0
     next_beat = 0.0
     saved_file, saved_mtime = saved / 'ForeverLink.lua', None
@@ -493,18 +546,28 @@ def run(game, origin, state_file, interval=0.5, once=False):
         for p, tail in list(combat.items()):
             feed(state.feed_combat, tail.read())
         if state.changed:
-            snap = state.snapshot()
+            snap = state.snapshot(include_market=False)
+            market = state.market_snapshot()
+            if market is not last_market:
+                body = json.dumps(market, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode()
+                if body != market_body:
+                    tmp = market_file.with_suffix('.tmp')
+                    tmp.write_bytes(body)
+                    tmp.replace(market_file)
+                    market_body = body
+                market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
+                last_market = market
             tmp = state_file.with_suffix('.tmp')
             tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=1))
             tmp.replace(state_file)
             if uploader and time.time() >= backoff:
                 try:
-                    if uploader.send(snap):
+                    if uploader.send(snap, market_body, market_digest):
                         state.changed = False
                 except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
                     code = getattr(e, 'code', None)
                     print(f'live upload failed ({code or type(e).__name__}); retrying', file=sys.stderr, flush=True)
-                    if code == 413:
+                    if code == 413 and e.url == origin + '/live':
                         state.trim()
                     backoff = time.time() + 15
             elif not uploader:
