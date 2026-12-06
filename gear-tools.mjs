@@ -91,7 +91,7 @@ function equipped(snapChar, liveChar, snapshot) {
   return null
 }
 
-export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null) {
+export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null) {
   if (!gear?.items) return {status: 'unknown', reason: 'Gear data not uploaded yet. The Mac sync job publishes it from the DungeonsForeverGear addon.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -149,7 +149,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (kind && k !== kind) continue
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === Number(itemId))) continue
-    const quest = r[8] || null
+    // The catalog can index a shared reward under the other faction's quest.
+    const quest = rewardQuests?.get(Number(itemId))?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
     if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     const base = g === 'main' && r[6] !== 'Two-Hand' && twoHand ? worst('main') : worst(g)
     const gain = base === null ? null : r[2] - base

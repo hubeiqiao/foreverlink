@@ -306,26 +306,49 @@ function nextSteps(view) {
   const eligible = eligibleReputationQuests(view)
   const plan = reputationPlan({...view, args: {lang: args.lang, limit: 25}}, eligible)
   const repByQuest = new Map(plan.factions.flatMap(f => f.quests.map(q => [q.quest, q])))
-  const readyIds = new Set()
-  for (const q of current?.data?.quests || []) {
+  const readyQuests = (current?.data?.quests || []).filter(q => {
+    const id = q.id ?? q.questID
+    return (q.complete || q.readyForTurnIn) && !q.failed && (!done.has(id) || db?.quests?.[id]?.repeatable)
+  })
+  const readyIds = new Set(readyQuests.map(q => q.id ?? q.questID))
+  const rewardQuests = new Map()
+  for (const quest of readyIds) {
+    const followUp = db?.quests?.[quest]?.nx
+    for (const item of snapshot.quest_rewards?.[followUp]?.items || []) {
+      if (!rewardQuests.has(item)) rewardQuests.set(item, [])
+      rewardQuests.get(item).push(followUp)
+    }
+  }
+  const upgrades = gearUpgrades(gear, db, snapshot, live,
+    {id: char.id, lang: args.lang, maxRequiredLevel: c?.sections?.player?.data?.level ?? char.level, perSlot: 2},
+    now, char.id, rewardQuests)
+  const gearOptions = (upgrades.slots || []).flatMap(slot => slot.upgrades)
+  const gearByItem = new Map(gearOptions.map(u => [u.item, u]))
+  for (const q of readyQuests) {
     const id = q.id ?? q.questID
     const info = db?.quests?.[id]
-    if (!(q.complete || q.readyForTurnIn) || q.failed || (done.has(id) && !info?.repeatable)) continue
-    readyIds.add(id)
     const items = questRewardItems(snapshot, id, name)
     const rep = repByQuest.get(id)
-    const rewards = eligible.get(id)?.rep ?? Object.fromEntries(info?.rp || [])
+    const rewards = {...Object.fromEntries(info?.rp || []), ...eligible.get(id)?.rep}
     const gold = copper(q.rewardMoney ?? q.gold_copper)
-    const values = [...(gold > 0 ? ['gold'] : []), ...(items.length ? ['gear'] : []),
-      ...(Object.values(rewards).some(n => n > 0) ? ['rep'] : [])]
     const followUp = db?.quests?.[info?.nx]
+    const followUpItems = questRewardItems(snapshot, info?.nx, name).map(item => {
+      const upgrade = gearByItem.get(item.item)
+      if (!upgrade) return item
+      return {...item, item_level_gain: upgrade.gain, bis: upgrade.bis,
+        ...(upgrade.current_unknown ? {current_unknown: true} : {})}
+    })
+    const values = [...(gold > 0 ? ['gold'] : []), ...(items.length || followUpItems.length ? ['gear'] : []),
+      ...(Object.values(rewards).some(n => n > 0) ? ['rep'] : [])]
     candidates.push({kind: 'turn_in', quest: id, name: (zh && info?.zn) || info?.n || q.title,
       where: rep?.zone || locateZone(db, db?.npcs?.[info?.f?.npc?.[0]]?.at?.[0] || info?.z || q.zone, zh),
       categories: values.length ? values : ['unknown'], rankValue: gold ?? 0,
+      unlockGain: Math.max(...followUpItems.map(item => item.item_level_gain ?? -Infinity)),
+      unlockBis: Math.min(...followUpItems.flatMap(item => Object.values(item.bis || {}))),
       value: {gold_copper: gold, items, rep: Object.keys(rewards).length ? rewards : null},
       ...(info?.nx ? {unlocks: {quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || `Quest ${info.nx}`,
         objective: ((zh && followUp?.zo) || followUp?.o || '').slice(0, 160) || null,
-        rewards: questRewardItems(snapshot, info.nx, name)}} : {})})
+        rewards: followUpItems}} : {})})
   }
   for (const q of repByQuest.values()) {
     if (readyIds.has(q.quest)) continue
@@ -342,9 +365,7 @@ function nextSteps(view) {
         ...(a.hidden_in_addon ? {hidden_in_addon: true} : {}), ...(s.owned != null ? {item: {item: s.wowhead, name: s.name, owned: s.owned}} : {})}})
   }
 
-  const upgrades = gearUpgrades(gear, db, snapshot, live,
-    {id: char.id, lang: args.lang, maxRequiredLevel: c?.sections?.player?.data?.level ?? char.level, perSlot: 2}, now, char.id)
-  for (const u of (upgrades.slots || []).flatMap(slot => slot.upgrades)) {
+  for (const u of gearOptions) {
     if (readyIds.has(u.quest)) continue
     const q = u.chain?.next
     const source = u.source?.split(/[·：:]/, 1)[0]
@@ -358,8 +379,13 @@ function nextSteps(view) {
   const goals = snapshot.goals || {}
   const priorities = [...new Set([...(Array.isArray(goals.priorities) ? goals.priorities : []).filter(p => categoryOrder.includes(p)), ...categoryOrder, 'unknown'])]
   const priority = x => Math.min(...x.categories.map(category => priorities.indexOf(category)))
+  const compareUnlocks = (a, b) => {
+    if (a.kind !== 'turn_in' || b.kind !== 'turn_in' || priorities[priority(a)] !== 'gear') return 0
+    return Number.isFinite(b.unlockGain) - Number.isFinite(a.unlockGain) ||
+      a.unlockBis - b.unlockBis || b.unlockGain - a.unlockGain
+  }
   candidates.sort((a, b) => priority(a) - priority(b) || (b.kind === 'turn_in') - (a.kind === 'turn_in') ||
-    Boolean(b.ready) - Boolean(a.ready) || b.rankValue - a.rankValue)
+    Boolean(b.ready) - Boolean(a.ready) || compareUnlocks(a, b) || b.rankValue - a.rankValue)
   const count = pageSize(args)
   const firstOfEachKind = new Map()
   for (const entry of candidates) if (!firstOfEachKind.has(entry.kind)) firstOfEachKind.set(entry.kind, entry)
@@ -370,14 +396,14 @@ function nextSteps(view) {
   }
   const groups = new Map()
   const ranked = candidates.filter(entry => selected.has(entry))
-  for (const [i, {where, categories, rankValue, ready, ...item}] of ranked.entries()) {
+  for (const [i, {where, categories, rankValue, ready, unlockGain, unlockBis, ...item}] of ranked.entries()) {
     const zone = where || 'Unknown location'
     if (!groups.has(zone)) groups.set(zone, {where: zone, steps: []})
     groups.get(zone).steps.push({rank: i + 1, ...item, priority: priorities[priority({categories})]})
   }
   return {as_of: latest(iso(current?.eventTime), plan.as_of, ctx.saved_at?.attune, upgrades.sources?.equipment?.at),
     priorities, count: candidates.length, groups: [...groups.values()],
-    ranking: 'Goal order, then ready quest turn-ins, owned requirements, and larger recorded value. Includes the highest-ranked step of each available kind when the limit allows.'}
+    ranking: 'Goal order, then ready quest turn-ins, owned requirements, and recorded value. Gear turn-ins consider unlocked upgrades. Includes the highest-ranked step of each available kind when the limit allows.'}
 }
 
 export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now() / 1000, db = null, gear = null) {

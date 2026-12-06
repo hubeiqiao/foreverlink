@@ -95,18 +95,20 @@ test('Ready turn-ins use known benefits and show the 5089 to 5102 unlock', () =>
     5102: {n: 'General Drakkisath’s Demise', zn: '达基萨斯将军之死', zo: '杀死达基萨斯将军。'.repeat(40)},
     5001: {n: 'Reputation only', rp: [[529, 50]]},
     5002: {n: 'Item only'},
+    5003: {n: 'Unknown reward'},
   }
   save.quest_rewards[5102] = {choice_count: 3, items: [13966, 13968, 13965]}
   save.quest_rewards[5002] = {choice_count: 0, items: [20]}
   Object.assign(save.auctionItems.itemNamesZh, {13966: '暴君印记', 13968: '比斯巨兽之眼', 13965: '黑手饰物'})
-  state.characters[id].sections.quests.data.quests.push(...[5089, 5001, 5002].map(id => ({id, complete: true})))
+  state.characters[id].sections.quests.data.quests.push(...[5089, 5001, 5002, 5003].map(id => ({id, complete: true})))
   const result = contextQuery(save, state, 'next_steps', {}, now, {...db, quests}, gear)
   const steps = result.groups.flatMap(g => g.steps)
   const ready = quest => steps.find(s => s.kind === 'turn_in' && s.quest === quest)
-  assert.equal(ready(5089).priority, 'unknown')
+  assert.equal(ready(5089).priority, 'gear')
   assert.equal(ready(5089).value.gold_copper, null)
   assert.equal(ready(5001).priority, 'rep')
   assert.equal(ready(5002).priority, 'gear')
+  assert.equal(ready(5003).priority, 'unknown')
   assert.ok(ready(42).rank < ready(5089).rank)
   assert.equal(ready(5089).unlocks.quest, 5102)
   assert.equal(ready(5089).unlocks.name, '达基萨斯将军之死')
@@ -114,6 +116,35 @@ test('Ready turn-ins use known benefits and show the 5089 to 5102 unlock', () =>
   assert.ok(ready(5089).unlocks.objective.length <= 160)
   assert.deepEqual(ready(5089).unlocks.rewards,
     [13966, 13968, 13965].map(item => ({item, name: save.auctionItems.itemNamesZh[item], choice: true})))
+})
+
+test('A ready turn-in with an unlocked BiS upgrade ranks in the top five', () => {
+  const save = structuredClone(snapshot)
+  const state = structuredClone(live)
+  save.goals.priorities = ['gold', 'gear', 'rep']
+  save.characters[0].equipment.push({slot: 13, id: 100}, {slot: 14, id: 101})
+  save.quest_rewards[5102] = {choice_count: 3, items: [13966, 13968, 13965]}
+  for (let quest = 5200; quest < 5206; quest++) {
+    save.quest_rewards[quest] = {choice_count: 0, items: [20]}
+    state.characters[id].sections.quests.data.quests.push({id: quest, title: 'Other gear turn-in', complete: true})
+  }
+  state.characters[id].sections.quests.data.quests.push({id: 5089, complete: true})
+  // The live log establishes readiness even when the recommendation eligibility filter excludes this quest.
+  const quests = {...db.quests, 5089: {n: 'Command', nx: 5102, rl: 61, rp: [[72, 100]]},
+    5102: {n: 'Demise', p1: [5089], r: 77}, 4974: {n: 'Horde turn-in', r: 178}}
+  const catalog = {items: {...gear.items,
+    100: ['First trinket', 3, 42, 60, 4, 0, 'Trinket', 'Depths'],
+    101: ['Second trinket', 3, 45, 60, 4, 0, 'Trinket', 'Depths'],
+    13965: ['Blackhand’s Breadth', 3, 63, 60, 4, 0, 'Trinket', '任务奖励', 4974]},
+  rank: {hunter: {bm: {trinket: [[13965, 1]]}}}}
+  const result = contextQuery(save, state, 'next_steps', {limit: 5, lang: 'en'}, now, {...db, quests}, catalog)
+  const step = result.groups.flatMap(g => g.steps).find(s => s.quest === 5089)
+  assert.ok(step?.rank <= 5, '5089 should appear in the first five steps')
+  assert.equal(step.priority, 'gear')
+  assert.deepEqual(step.value.items, [])
+  assert.deepEqual(step.value.rep, {72: 100})
+  assert.deepEqual(step.unlocks.rewards.find(r => r.item === 13965),
+    {item: 13965, name: 'Blackhand’s Breadth', choice: true, item_level_gain: 21, bis: {bm: 1}})
 })
 
 test('Direct quest rewards use localized item names from the shared sources', () => {
