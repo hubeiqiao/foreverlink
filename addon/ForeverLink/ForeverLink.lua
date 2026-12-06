@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.2.1"
+local VERSION = "0.2.2"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -737,6 +737,7 @@ local function readOwned(event)
       local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
       if not info then return end -- incomplete cache, wait for the next update
       if info.status == 1 then
+        -- buyoutAmount covers the whole auction on this client, as the legacy total does.
         id, quantity, buyout = info.itemKey.itemID, info.quantity, info.buyoutAmount
         local seconds = info.timeLeftSeconds
         if seconds then bucket = seconds < 1800 and 1 or seconds < 7200 and 2 or seconds < 43200 and 3 or 4 end
@@ -746,11 +747,13 @@ local function readOwned(event)
       if status ~= 1 then
         id = item or (GetAuctionItemLink and itemIDFromLink(GetAuctionItemLink("owner", i)))
         if not id or not count then return end
-        quantity, buyout, bucket = count, count > 0 and total and total / count, GetAuctionItemTimeLeft("owner", i)
+        quantity, buyout, bucket = count, total, GetAuctionItemTimeLeft("owner", i)
       end
     end
     if id and quantity and quantity > 0 then
-      items[#items + 1] = {item = id, quantity = quantity, unitBuyout = buyout or 0, timeLeft = bucket}
+      buyout = buyout or 0
+      items[#items + 1] = {item = id, quantity = quantity, buyout = buyout,
+        unitBuyout = math.floor(buyout / quantity + 0.5), timeLeft = bucket}
     end
   end
   waitingForOwned = false
@@ -767,7 +770,8 @@ local function readOwned(event)
     local key = table.concat({house, row.item, row.quantity, row.unitBuyout}, ":")
     if seen[key] or #lots >= RESULT_LIMIT or observed < at - LOT_LOOKBACK then return end
     seen[key] = true
-    lots[#lots + 1] = {item = row.item, quantity = row.quantity, unitBuyout = row.unitBuyout, house = house, at = observed}
+    lots[#lots + 1] = {item = row.item, quantity = row.quantity, buyout = row.buyout, unitBuyout = row.unitBuyout,
+      house = house, at = observed}
   end
   for _, row in ipairs(items) do keep(row, sessionMarket, at) end
   for _, row in ipairs(chardb.auctionLots or {}) do keep(row, row.house, row.at) end
@@ -788,7 +792,7 @@ local function resultHouse(row)
   local house, listedAt = "house-unknown", nil
   for _, lot in ipairs(chardb.auctionLots or {}) do
     if lot.at >= row.at - LOT_LOOKBACK and lot.item == row.item and lot.quantity == row.quantity
-      and (not row.gross or lot.unitBuyout * lot.quantity == row.gross) then
+      and (not row.gross or (lot.buyout or lot.unitBuyout * lot.quantity) == row.gross) then
       if listedAt and house ~= lot.house then return "house-unknown" end
       house, listedAt = lot.house, math.max(listedAt or 0, lot.at)
     end

@@ -164,7 +164,8 @@ elseif scenario == "sales" or scenario == "sales-query" then
     QueryOwnedAuctions = function() queries = queries + 1 end,
     GetNumOwnedAuctions = function() return owned and 1 or 0 end,
     GetOwnedAuctionInfo = function()
-      return {itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 500, status = 1,
+      -- This client reports the whole auction's buyout, not a unit price (arrows: 1400 for 75600 copper).
+      return {itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 1000, status = 1,
         timeLeftSeconds = 18000, bidder = "PrivateBidder"}
     end,
   }
