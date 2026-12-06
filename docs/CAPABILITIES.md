@@ -51,3 +51,17 @@ Status as of 2026-12-05 (night before the first in-game test). "Verified" means 
 - `addon_silent`: game running, no addon record for > 330 s (character select, addon disabled, or the log channel not reaching disk).
 - `companion_offline`: no companion heartbeat for > 150 s (Mac asleep, offline, or live.py stopped).
 - `no_live_data`: nothing ever uploaded.
+
+## Character context
+
+The snapshot reads Restar-Moonstalker’s local addon data. Live inputs use the same character ID. Amounts use copper and time buckets use UTC.
+
+| Tool | Sources | Interpretation |
+|---|---|---|
+| `net_worth` | Syndicator inventory and cash, newer ForeverLink or BagBrother cash, ForeverLink owned-auction observations, existing auction price book and vendor facts | Known cash plus last seen gross auction buyouts and priced, explicitly unbound stacks. Listing captures older than 48 hours are omitted. A recent auction quote takes precedence over vendor sell price. Unknown binding and unpriced stacks have no assigned value. The gold goal uses the estimated subtotal. ETA divides the seven-day ledger net by seven and reports the number of days with recorded events. |
+| `income` | Journalator SavedVariables and Archivist stores, DungeonsForever `instanceTrack`, optional NovaInstanceTracker, and matching owner-only ForeverLink loot or encounter events | Cash flows include auction deposits when posted, proceeds and returned deposits when collected, and repair, travel and training costs. Trades and personal mail retain time, kind and amount. Sessions split at gaps over 30 minutes. Instance rates require a known exit and ledger coverage. An account-wide entry needs independent owner attribution. Recent unattributed entries make the rolling five-entry estimate incomplete. |
+| `attunements` | Attune SavedVariables, installed definitions and locales, Questie completion and Syndicator counts | Uses saved progress and next steps. The UBRS key follows the Seal of Ascension side quests from Lower Blackrock Spire. Molten Core appears with its hidden-in-addon flag where the installed addon hides the chain. LuaJIT materializes the current class’s generated dungeon-set and class chains from the installed files. |
+| `reputation_plan` | ForeverLink reputation, Attune saved faction values, DungeonsForeverFaction quests and NPCs, Questie completion and Syndicator counts | Matches factions by ID when available. Live captures can omit collapsed groups. Quest rows honor level, faction and available Questie filters. Unknown material IDs, ownership, AH values and reputation amounts remain unknown. Owned counts can include items in the bank or mail. |
+| `next_steps` | Live quest readiness, saved quest item rewards, reputation and attunement context, and the existing gear upgrade query | Orders by configured priority, readiness and recorded value. Results keep a global rank and are grouped by destination. Quest coin is available only when the input has a coin reward. Gear gain is the existing item-level comparison. |
+
+The new tools use the current snapshot and live records through the existing read-only MCP routes. They add no in-game logging. `goals.json` is private and ignored by Git. `goals.example.json` documents its fields.

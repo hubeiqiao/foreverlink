@@ -27,3 +27,19 @@ New read-only MCP tools: `live_status`, `quests`, `professions`, `dungeon_log`, 
 In game: `/flk` shows status, `/flk probe` writes one marker per channel (the companion records which log received it and how late), `/flk sync` re-sends everything, `/flk pad 0` turns padding off for measurement.
 
 Install: copy `addon/ForeverLink` into `_forever_/Interface/AddOns`, copy `live.py` next to the runtime `snapshot.py`, generate the agent with `python3 launch_agent.py --live https://YOUR-WORKER > ~/Library/LaunchAgents/local.forever-mcp.live.plist` and bootstrap it. Tests: `luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua`, `python3 -m unittest tests/test_live.py`, `node tests/check-live.mjs <fixture from tests/make_live_fixture.py>`, and the Miniflare OAuth check above (it now covers `/live`).
+
+## Character context and goals
+
+The snapshot includes Restar-Moonstalker’s saved Journalator, Syndicator, Attune and attributable instance records. Keep `character_context.py`, `journalator_archive.py` and `attune_export.lua` next to the runtime `snapshot.py`. LuaJIT is used to materialize Attune’s generated dungeon-set and class chains. Save the game with `/reload`, logout or exit to refresh these sources.
+
+Copy `goals.example.json` to the ignored `goals.json` next to `snapshot.py` and edit it locally. The next snapshot includes the configured goal and priority order. Gold amounts are in copper.
+
+| Tool | What it answers |
+|---|---|
+| `net_worth` | Cash, last seen own auction buyouts, priced unbound inventory, progress toward the gold target and a seven-day income ETA |
+| `income` | Cash flows over the past 30 days by activity, UTC day, session and measured instance run, plus repair and taxi costs and the rolling five-entry estimate |
+| `attunements` | Saved progress, next steps and counts for keys and required items in the character’s storage |
+| `reputation_plan` | Standing and remaining reputation, eligible turn-ins, material counts and observed auction quotes |
+| `next_steps` | Ready turn-ins, reputation quests, gear upgrades and attunements ranked by goal and grouped by destination |
+
+These tools default to the snapshot’s owner. `feed` describes the live companion and `as_of` describes the newest relevant record, with individual source timestamps where available. See [the capability table](docs/CAPABILITIES.md#character-context).

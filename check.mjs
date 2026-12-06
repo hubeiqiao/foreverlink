@@ -1,4 +1,8 @@
 import w,{query} from './worker.mjs'
+import {contextToolNames} from './context-tools.mjs'
+import {liveToolNames} from './live-tools.mjs'
+import {questToolNames} from './quest-tools.mjs'
+import {gearToolNames} from './gear-tools.mjs'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 const d=JSON.parse(fs.readFileSync(process.argv[2]))
@@ -9,10 +13,12 @@ assert.equal((await call(e.READ_TOKEN,d,true)).status,401)
 assert.equal((await call(e.WRITE_TOKEN,d,true)).status,204)
 const rpc=async(method,params)=> (await (await call(e.READ_TOKEN,{id:1,method,params})).json()).result
 assert.ok((await rpc('initialize')).capabilities.tools)
-assert.equal((await rpc("tools/list")).tools.length,14)
-const c=d.characters[0],item=Object.keys(d.markets[c.market])[0]
+const listed = new Set((await rpc("tools/list")).tools.map(t => t.name))
+assert.deepEqual(listed, new Set(['summary', 'character', 'price', ...liveToolNames,
+ ...questToolNames, ...gearToolNames, ...contextToolNames]))
+const c=d.characters.find(c=>Object.keys(d.markets[c.market]||{}).length),item=Object.keys(d.markets[c.market])[0]
 for(const name of ['summary','character','price']){
  const args={id:c.id,item}
  assert.deepEqual(JSON.parse((await rpc('tools/call',{name,arguments:args})).content[0].text),query(d,name,args))
 }
-console.log(d.characters.map(c=>[c.job,c.level,c.equipment.length,c.questieCompleted?.length]),Object.values(d.markets).map(x=>Object.keys(x).length))
+console.log('snapshot queries passed', {characters: d.characters.length, markets: Object.keys(d.markets).length})

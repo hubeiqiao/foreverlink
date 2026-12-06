@@ -134,7 +134,7 @@ function missing(c, kind, hint) {
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
 }
 
-function itemNames(c, snapChar, args = {}, questdb = null) {
+export function itemNames(c, snapChar, args = {}, questdb = null) {
   const names = {...(snapChar?.savedRecipes?.itemNames || {})}
   for (const p of c?.sections?.prices?.data?.prices || []) if (p.name) names[p.id] = p.name
   for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name) names[e.data.id] = e.data.name
@@ -193,7 +193,7 @@ function houseUnknownPrices(c, snapshot, snapChar, now) {
   return book
 }
 
-function priceBook(c, snapshot, snapChar, now, house = 'faction') {
+export function priceBook(c, snapshot, snapChar, now, house = 'faction') {
   const book = scanPrices(fullScan(c, snapshot, snapChar, house), house, now)
   const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
   const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
@@ -361,7 +361,7 @@ function vendorDiscount(c) {
 }
 
 // Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
-function vendorFacts(c, snapChar, snapshot) {
+export function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
   for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}

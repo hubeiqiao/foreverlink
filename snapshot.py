@@ -1,8 +1,9 @@
 import re,json,datetime as dt,hashlib,sys
 from pathlib import Path
 import cbor2
+from character_context import OWNER, load_goals, owner_instance_observations, read_character_context, read_static
 root=Path('/Applications/World of Warcraft/_forever_/WTF/Account')
-def parse(b):
+def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
  def val(x):
   if x==b'{':
@@ -12,13 +13,18 @@ def parse(b):
      k=val(next(t))
      if next(t)!=b']' or next(t)!=b'=':raise ValueError()
      x=next(t)
+    elif re.fullmatch(rb'[A-Za-z_]\w*',x) and x not in (b'true',b'false',b'nil'):
+     k=x.decode()
+     if next(t)!=b'=':raise ValueError()
+     x=next(t)
     else:k=i;i+=1
     d[k]=val(x);x=next(t)
-    if x==b',':x=next(t)
+    if x in (b',',b';'):x=next(t)
    return d
   if x.startswith(b'"'):return re.sub(rb'\\(\d{1,3}|.)',lambda m:bytes([int(m[1])]) if m[1].isdigit() else {b'n':b'\n',b'r':b'\r',b't':b'\t',b'\n':b'\n'}.get(m[1],m[1]),x[1:-1],flags=re.S).decode('latin1')
   if x in (b'true',b'false',b'nil'):return {b'true':True,b'false':False,b'nil':None}[x]
   return float(x) if b'.' in x or b'e' in x.lower() else int(x)
+ if single_table:return val(next(t))
  d={}
  for x in t:
   if next(t)!=b'=':raise ValueError()
@@ -184,7 +190,7 @@ def snapshot():
   auctionator=load('Auctionator');a=auctionator.get('AUCTIONATOR_PRICE_DATABASE',{})
   postings[alias]=auctionator_postings(auctionator.get('AUCTIONATOR_POSTING_HISTORY',{}),now)
   dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
-  if dfp and names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
+  if names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
   vs=visits(load('ForeverLink','ForeverLinkDB'))
   for fa in ('Alliance','Horde'):
    if dfp:
@@ -215,12 +221,21 @@ def snapshot():
     bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)}
     wanted.setdefault(mid,set()).update(int(i) for i in (recipes or {}).get('vendor',{}))
     wanted[mid].update(x['id'] for bag in bags.values() for x in bag)
-    chars.append(dict(auctionMarket=alias+faction,postingAccount=alias,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes))
+    character=dict(auctionMarket=alias+faction,postingAccount=alias,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes)
+    if n==OWNER and (p.parent/'91'/OWNER.replace(' ','-')/'SavedVariables').is_dir():
+     companion=Path.home()/'Library/Application Support/ForeverMCP/live-state.json'
+     observations=owner_instance_observations(companion,character['id'])
+     character['context']=read_character_context(p,addons,read,r,faction,now,character['questieCompleted'],
+                                                  observations,job=character['job'],level=character['level'])
+    chars.append(character)
  if not chars:raise ValueError('No cached characters')
  for mid,series in history.items():
   selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:HISTORY_ITEMS]
   history[mid]={i:series[i] for i in selected}
  if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()
- return dict(region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionPostings=postings,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
+ data=read_static(addons,parse,(zh or {}).get('item',{}))
+ goals=load_goals(Path(__file__).resolve().with_name('goals.json'))
+ if goals is not None:data['goals']=goals
+ return dict(**data,region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionPostings=postings,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
 if __name__=='__main__': print(json.dumps(snapshot(),indent=2))
