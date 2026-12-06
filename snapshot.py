@@ -77,6 +77,7 @@ def ah_scan(db,faction):
    prices[i]=[*depth[0],q,r['p'],depth] if depth else [None,None,q,r['p']]
  return dict(at=best.get('completedAt'),prices=prices)
 
+HISTORY_ITEMS=3000  # Auctionator daily series uploaded per market, bags and recipe items first (about 100 bytes each)
 CACHE=Path(__file__).resolve().parent/'ah-scans.json'
 def load_cache(path=None):
  # Full scans kept per auction house between runs; JSON turns item ids into strings, so turn them back.
@@ -128,8 +129,9 @@ def talent_trees(path=None):
  return out
 def auctionator_history(h,a,today):
  # Auctionator day zero is 2020-01-01; use Unix UTC days in the upload.
- amounts={int(k):v for k,v in a.items()}
- return sorted([day,p,None,amounts.get(day-18262)] for k,p in h.items()
+ # Empty Lua tables decode as lists.
+ amounts={int(k):v for k,v in a.items()} if isinstance(a,dict) else {}
+ return sorted([day,p,None,amounts.get(day-18262)] for k,p in (h.items() if isinstance(h,dict) else ())
                if today-59 <= (day:=int(k)+18262) <= today and type(p)==int and p>0)
 
 def saved_recipes(db,names,who,facts=None,zh=None):
@@ -197,7 +199,7 @@ def snapshot():
     chars.append(dict(auctionMarket=alias+faction,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes))
  if not chars:raise ValueError('No cached characters')
  for mid,series in history.items():
-  selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:128]
+  selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:HISTORY_ITEMS]
   history[mid]={i:series[i] for i in selected}
  if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()

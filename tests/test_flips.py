@@ -7,6 +7,9 @@ class AuctionHouseTest(unittest.TestCase):
     def test_auctionator_history_import(self):
         self.assertEqual(snapshot.auctionator_history({b'2519': 99, 2520: 80}, {'2520': 4, 2521: 8}, 20782),
                          [[20781, 99, None, None], [20782, 80, None, 4]])
+        # An empty Lua table decodes as a list; Auctionator leaves such tables in real data.
+        self.assertEqual(snapshot.auctionator_history({2520: 80}, [], 20782), [[20782, 80, None, None]])
+        self.assertEqual(snapshot.auctionator_history([], {2520: 4}, 20782), [])
 
     def test_depth_and_reference_have_distinct_fields(self):
         batch = {'c': True, 'completedAt': 1000, 'ref': {9: {'p': 500, 'q': 7}},
