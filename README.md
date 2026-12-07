@@ -4,9 +4,9 @@
 
 <p align="center">
   <a href="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml"><img src="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9a45c" alt="MIT license"></a>
-  <a href="addon/ForeverLink/ForeverLink.toc"><img src="https://img.shields.io/badge/WoW%20Forever-1.60%20%C2%B7%20interface%2016001-1a2230" alt="WoW Forever 1.60, interface 16001"></a>
-  <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-8%20read--only%20tools-4fd1c5" alt="MCP, 8 read-only tools"></a>
+  <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT license"></a>
+  <a href="addon/ForeverLink/ForeverLink.toc"><img src="docs/assets/badges/forever.svg" alt="WoW Forever 1.60, interface 16001"></a>
+  <a href="https://modelcontextprotocol.io"><img src="docs/assets/badges/mcp.svg" alt="MCP, 8 read-only tools"></a>
 </p>
 
 <p align="center"><b>Your full WoW Forever character, in ChatGPT and other AI assistants.</b></p>
