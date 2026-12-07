@@ -33,6 +33,22 @@ class CombatHistory:
         self.active = {}
         self.pending = {}
 
+    def checkpoint(self):
+        return {'times': self.times, 'identity': self.identity, 'pending': self.pending, 'active': {
+            stream.name: {**encounter, 'abilities': list(encounter['abilities'].values())}
+            for stream, encounter in self.active.items()
+        }}
+
+    def restore(self, checkpoint, streams):
+        self.times = checkpoint['times']
+        self.identity = [tuple(mark) for mark in checkpoint['identity']]
+        self.pending = checkpoint['pending']
+        self.active = {
+            streams[name]: {**encounter, 'abilities': {(ability['pet'], ability['id']): ability
+                                                       for ability in encounter['abilities']}}
+            for name, encounter in checkpoint['active'].items()
+        }
+
     def mark(self, at, player=None, pet=None, instance=None):
         # A combat file can flush later than the general log, so match identity at event time.
         values = (player, pet, instance)

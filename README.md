@@ -141,6 +141,8 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 ## Troubleshooting
 
+**The companion is stuck on macOS or Linux.** Run `kill -USR1 <companion-pid>` to append Python stacks for all threads to `companion-stacks.log` beside `companion.log`.
+
 **Wrangler warns about missing OAuth scopes.** Run `npx wrangler whoami --json` and check `loggedIn`. A warning can appear while you are still signed in. If `loggedIn` is false, or deployment fails because it needs a scope you have not granted, run `npx wrangler login` and approve the requested Cloudflare permissions before retrying.
 
 **The first upload returns HTTP 500.** `python3 companion.py --once` retries network failures and HTTP 5xx responses up to twice, after 1 and 2 seconds. If the retries fail, use the final HTTP status and the Worker’s logs in the Cloudflare dashboard to diagnose the failure. For a 401, check that the configured Worker origin and local write key match the deployment.

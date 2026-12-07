@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -24,7 +25,7 @@ def addon_lines(scenario='basic'):
 
 
 def as_general_log(lines):
-    stamp = time.strftime('%-m/%-d %H:%M:%S.123')
+    stamp = time.strftime('%m/%d %H:%M:%S.123')
     return ''.join(f'{stamp}  [N][Lua] {x}\r\n' for x in lines)
 
 
@@ -49,6 +50,122 @@ class LiveTest(unittest.TestCase):
                 for line in tail.read():
                     st.feed_general(line)
         return st
+
+    def capture(self, game, now):
+        path = game / 'live-state.json'
+        seen = []
+        feed_general = live.State.feed_general
+
+        def observe(state, line):
+            seen.append(line)
+            feed_general(state, line)
+
+        with patch.object(live.State, 'feed_general', observe), \
+                patch.object(live, 'State', partial(live.State, now=lambda: now)), \
+                patch.object(live, 'make_alias', return_value=(fake_alias, game)), \
+                patch.object(live, 'game_running', return_value=True), \
+                patch('live.time.time', return_value=now):
+            state = live.run(game, None, path, once=True, player=Mock(id='id-Hunterx', region='US'))
+        return state, live.read_json(path), seen
+
+    def test_resume_matches_replay_across_partial_records_and_combat(self):
+        now = 1796400300
+        at = now - 30
+        before = addon_lines('ah') + [
+            f'FLK1 live 1 player 1/1 {at} {{"name":"Hunterx","zone":"Cavern","instance":{{"name":"Cavern","type":"party"}}}}',
+            f'FLK1 live 2 combatIdentity 1/1 {at} {{"player":"Player-1-1","instance":"Cavern"}}',
+            f'FLK1 live 3 bank 1/1 {at} {{"items":[[2589,40]]}}',
+            f'FLK1 live 5 loot 1/1 {at + 1} {{"id":2589,"count":2}}',
+            f'FLK1 later 1 repair 1/1 {at + 1} {{"missing":5}}',
+            f'FLK1 live 4 bags 1/2 {at + 2} {{"items":',
+        ]
+        after = [
+            before[-2],  # already queued, so a retry must not enqueue it again
+            f'FLK1 live 4 bags 2/2 {at + 2} [[2589,3]]}}',
+            f'FLK1 later 2 player 1/1 {at + 15} {{"name":"Hunterx","zone":"Cavern"}}',
+        ]
+        first, rest = as_general_log(before), as_general_log(after)
+
+        def combat(offset, payload):
+            stamp = time.strftime('%m/%d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            return f'{stamp}  {payload}\n'
+
+        start = combat(5, 'ENCOUNTER_START,1,"Boss",9,5')
+        damage = combat(6, 'SPELL_DAMAGE,Player-1-1,"Own",0x1,0x0,Creature-1,"Target",0x2,0x0,75,"Auto Shot",1,100,10,1,0,0,0,nil,nil,nil')
+        end = combat(10, 'ENCOUNTER_END,1,"Boss",9,5,1')
+        split = 26  # Stop in a physical log line as well as a multipart addon record.
+        for name, general, fight in [('resumed', first + rest[:split], start + damage),
+                                     ('cold', first + rest, start + damage + end)]:
+            logs = self.dir / name / 'Logs'
+            logs.mkdir(parents=True)
+            (logs / 'General.log').write_bytes(general.encode())
+            (logs / 'WoWCombatLog.txt').write_bytes(fight.encode())
+        game = self.dir / 'resumed'
+        self.capture(game, now)
+        for name, remaining in [('General.log', rest[split:]), ('WoWCombatLog.txt', end)]:
+            with (game / 'Logs' / name).open('ab') as f:
+                f.write(remaining.encode())
+        resumed, actual, seen = self.capture(game, now)
+        cold, expected, _ = self.capture(self.dir / 'cold', now)
+        self.assertEqual(seen, rest.splitlines())
+        self.assertEqual(actual, expected)
+        self.assertEqual(resumed.snapshot(), cold.snapshot())
+        self.assertEqual(resumed.history, cold.history)
+        self.assertEqual(resumed.players, cold.players)
+        self.assertEqual(resumed.active_session, 'later')
+        self.assertEqual(resumed.combat.identity, cold.combat.identity)
+        self.assertEqual(actual['combat']['encounters'][0]['damage'], 90)
+        self.assertTrue(actual['farm']['events'])
+        self.assertTrue(resumed.history)
+        self.assertEqual(actual['characters']['id-Hunterx']['sections']['bank']['data']['items'], [[2589, 40]])
+
+    def test_resume_reads_chat_appended_while_companion_was_offline(self):
+        now = 1796400300
+        (self.dir / 'Logs').mkdir()
+        chat = self.dir / 'Logs/WoWChatLog.txt'
+        chat.write_text(f'FLK1 PROBE old sink=chat t={now}\n')
+        self.assertEqual(self.capture(self.dir, now)[1]['probe'], {})
+        with chat.open('a') as f:
+            f.write(f'FLK1 PROBE fixture sink=chat t={now}\n')
+        probes = self.capture(self.dir, now)[1]['probe']
+        self.assertEqual(probes['token'], 'fixture')
+        self.assertIn('chat@chatlog', probes['seen'])
+
+    def test_resume_replays_rotated_truncated_and_rewritten_logs(self):
+        now = 1796400300
+        for change in ('rotation', 'truncation', 'rewrite', 'version', 'missing-state'):
+            with self.subTest(change=change):
+                game = self.dir / change
+                logs = game / 'Logs'
+                logs.mkdir(parents=True)
+                log = logs / 'General.log'
+                player = f'FLK1 live 1 player 1/1 {now} {{"name":"Hunterx"}}\n'
+                old = player + f'FLK1 live 2 old 1/1 {now} {{"name":"old"}}\n'
+                new = player + f'FLK1 live 2 new 1/1 {now} {{"name":"new"}}\n'
+                log.write_bytes(old.encode())
+                self.capture(game, now)
+                self.assertEqual(self.capture(game, now)[2], [])
+                if change == 'rotation':
+                    log.rename(log.with_suffix('.rotated'))
+                    new = old  # identical anchor and size, different inode
+                elif change == 'truncation':
+                    new = player
+                elif change != 'rewrite':
+                    new = old
+                    if change == 'version':
+                        path = game / 'live-state.json.checkpoint.gz'
+                        checkpoint = live.read_json(path, compressed=True)
+                        checkpoint['version'] -= 1
+                        live.write_json(path, checkpoint, compressed=True)
+                    else:
+                        (game / 'live-state.json').unlink()
+                if change in ('rotation', 'truncation', 'rewrite'):
+                    log.write_bytes(new.encode())
+                _, snap, seen = self.capture(game, now)
+                self.assertEqual(seen, new.splitlines())
+                sections = snap['characters']['id-Hunterx']['sections']
+                self.assertEqual('old' in sections, change in ('rotation', 'version', 'missing-state'))
+                self.assertEqual('new' in sections, change == 'rewrite')
 
     def test_bank_survives_sessions_and_companion_restart(self):
         now = 1796400010

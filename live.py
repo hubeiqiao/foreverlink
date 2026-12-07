@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.request
 import unicodedata
+import zlib
 from pathlib import Path
 from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
@@ -35,6 +36,7 @@ EVENT_KINDS = {'loot', 'encounter', 'bosskill', 'moneyLoot', 'death'}
 SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
 MAX_LINE = 1 << 20
+CHECKPOINT_VERSION = 1  # Bump when a change makes old parser state unsafe to resume.
 FARM_DAYS = 14
 FARM_BATCH = 1200
 COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
@@ -88,19 +90,40 @@ class Tail:
                 self.resets += 1
             return []
 
+    def matches(self, f, stat):
+        if self.offset is None or (stat.st_ino, stat.st_dev) != self.ident or stat.st_size < self.offset:
+            return False
+        if self.anchor:
+            f.seek(self.offset - len(self.anchor))
+            return f.read(len(self.anchor)) == self.anchor
+        return True
+
+    def checkpoint(self):
+        return {'identity': list(self.ident), 'offset': self.offset, 'anchor': self.anchor.hex(),
+                'gaps': self.gaps, 'nulAt': self.nul_at, 'nulPolls': self.nul_polls}
+
+    @classmethod
+    def resume(cls, path, cursor):
+        tail = cls(path)
+        tail.ident, tail.offset = tuple(cursor['identity']), cursor['offset']
+        tail.anchor = bytes.fromhex(cursor['anchor'])
+        if type(tail.offset) is not int or tail.offset < 0 or len(tail.anchor) != min(tail.offset, 256):
+            raise ValueError('invalid tail cursor')
+        with path.open('rb') as f:
+            if not tail.matches(f, os.fstat(f.fileno())):
+                raise ValueError('log has changed')
+        tail.started = True
+        tail.gaps, tail.nul_at, tail.nul_polls = cursor['gaps'], cursor['nulAt'], cursor['nulPolls']
+        return tail
+
     def _read(self, f):
         st = os.fstat(f.fileno())
-        ident = (st.st_ino, st.st_dev)
-        reset = self.offset is None or ident != self.ident or st.st_size < self.offset
-        if not reset and self.anchor:
-            f.seek(self.offset - len(self.anchor))
-            reset = f.read(len(self.anchor)) != self.anchor
-        if reset:
+        if not self.matches(f, st):
             if self.started and self.ident is not None:
                 self.resets += 1
             self.offset = st.st_size if self.from_end and not self.started else 0
             self.started = True
-            self.ident, self.nul_at, self.nul_polls = ident, None, 0
+            self.ident, self.nul_at, self.nul_polls = (st.st_ino, st.st_dev), None, 0
         f.seek(self.offset)
         data = f.read(min(max(st.st_size - self.offset, 0), 8 << 20))
         nul = data.find(b'\0')
@@ -127,7 +150,8 @@ class Tail:
 
 
 class State:
-    def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None, saved_state=None):
+    def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None, saved_state=None,
+                 checkpoint=None, combat_streams=None):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
         self.data = {'version': 1, 'region': None, 'characters': {}, 'probe': {}, 'sources': {}}
@@ -151,6 +175,9 @@ class State:
         self.history_expires = None
         self.history_coverage = {}
         self.market = self.market_inputs = None
+        if checkpoint is not None:
+            self.restore(checkpoint, combat_streams)
+            return
         characters = saved_state.get('characters') if isinstance(saved_state, dict) else None
         if isinstance(characters, dict):
             for cid, character in characters.items():
@@ -197,6 +224,31 @@ class State:
                 sec = slot['latest']
                 if sec['eventTime'] > newest:
                     newest, self.current = sec['eventTime'], cid
+
+    def checkpoint(self):
+        return {
+            'data': self.data, 'current': self.current, 'activeSession': self.active_session,
+            'activeAt': None if self.active_at == float('-inf') else self.active_at,
+            'parts': [[*key, started, header, list(parts.items())]
+                      for key, (started, header, parts) in self.parts.items()],
+            'seen': list(self.seen), 'sessionCharacters': self.session_char, 'pending': self.pending,
+            'farmEvents': self.farm_events, 'farmLocation': self.farm_location, 'players': self.players,
+            'combat': self.combat.checkpoint(), 'history': self.history, 'historyDirty': self.history_dirty,
+        }
+
+    def restore(self, checkpoint, combat_streams):
+        self.data = checkpoint['data']
+        self.current, self.active_session = checkpoint['current'], checkpoint['activeSession']
+        at = checkpoint['activeAt']
+        self.active_at = float('-inf') if at is None else at
+        self.parts = {(session, seq): (started, tuple(header), dict(parts))
+                      for session, seq, started, header, parts in checkpoint['parts']}
+        self.seen = dict.fromkeys(tuple(key) for key in checkpoint['seen'])
+        self.session_char, self.pending = checkpoint['sessionCharacters'], checkpoint['pending']
+        self.farm_events, self.farm_location = checkpoint['farmEvents'], checkpoint['farmLocation']
+        self.players = [tuple(player) for player in checkpoint['players']]
+        self.combat.restore(checkpoint['combat'], combat_streams)
+        self.history, self.history_dirty = checkpoint['history'], checkpoint['historyDirty']
 
     def scan(self, cid, body, meta):
         house, at = body.get('market'), body.get('at')
@@ -774,6 +826,27 @@ def feed(fn, lines):
             print(f'skipped a log line ({type(e).__name__})', file=sys.stderr, flush=True)
 
 
+def restore_checkpoint(path, scope, logs, alias, options):
+    try:
+        checkpoint = read_json(path, compressed=True)
+        if checkpoint is None or checkpoint['version'] != CHECKPOINT_VERSION or checkpoint['scope'] != scope:
+            return None
+        tails, combat = {}, {}
+        for name, cursor in checkpoint['tails'].items():
+            is_combat = name.startswith('WoWCombatLog') and name.endswith('.txt')
+            if name != Path(name).name or not (is_combat or name in ('General.log', 'WoWChatLog.txt')):
+                return None
+            tails[name] = Tail.resume(logs / name, cursor)
+            if is_combat:
+                combat[name] = tails[name].path
+        if not isinstance(checkpoint['state'], dict):
+            return None
+        state = State(alias, **options, checkpoint=checkpoint['state'], combat_streams=combat)
+        return state, tails, checkpoint['tails'], checkpoint['savedMtime']
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, zlib.error):
+        return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
+
+
 def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None):
     from forever_config import Config
     from sync import UPLOAD_ERRORS, upload_status, upload_token
@@ -785,14 +858,21 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     except (OSError, ValueError):
         print('could not read prior live state', file=sys.stderr)
         saved_state = None
-    state = State(alias, history_path=state_file.with_name('ah-history.json.gz'), farm_owner=player.id,
-                  saved_state=saved_state)
-    state.region_override = region
-    state.data['region'] = region or player.region
     logs = game / 'Logs'
-    general = Tail(logs / 'General.log')                # emptied at every client start: read it all
-    chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
-    combat = {}
+    scope = [str(logs.resolve()), str(saved.resolve()), player.id, origin, region, player.region]
+    checkpoint_path = state_file.with_name(state_file.name + '.checkpoint.gz')
+    options = {'history_path': state_file.with_name('ah-history.json.gz'), 'farm_owner': player.id,
+               'saved_state': saved_state}
+    restored = restore_checkpoint(checkpoint_path, scope, logs, alias, options) if isinstance(saved_state, dict) else None
+    if restored:
+        state, tails, last_cursors, saved_mtime = restored
+    else:
+        state, tails, last_cursors, saved_mtime = State(alias, **options), {}, None, None
+        state.data['region'] = region or player.region
+    state.region_override = region
+    general = tails.pop('General.log', None) or Tail(logs / 'General.log')
+    chat = tails.pop('WoWChatLog.txt', None) or Tail(logs / 'WoWChatLog.txt', from_end=True)
+    combat = {tail.path: tail for tail in tails.values()}
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
                         attempts=3 if once else 1) if origin else None
@@ -804,9 +884,10 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
         market_body = None
     backoff = 0.0
     next_beat = 0.0
-    saved_file, saved_mtime = saved / 'ForeverLink.lua', None
+    saved_file = saved / 'ForeverLink.lua'
     while True:
-        if time.time() >= next_beat:
+        heartbeat = time.time() >= next_beat
+        if heartbeat:
             # Heartbeat: lets the server tell "game closed" from "companion offline".
             state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, state.data['sources'].get('general.log', {}).get('lastLineAt'))}
             state.changed = True
@@ -819,6 +900,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
         feed(state.feed_general, lines)
         feed(state.feed_chat, chat.read())
+        previous_mtime = saved_mtime
         try:
             m = saved_file.stat().st_mtime
             if m != saved_mtime:
@@ -870,7 +952,18 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             if not uploader:
                 snap = local_history(dict(snap), local_picture, player.id, state.now())
                 local_picture = snap
+                state.farm_events.clear()
+                state.combat.pending.clear()
             write_json(state_file, snap)
+        cursors = {tail.path.name: tail.checkpoint() for tail in (general, chat, *combat.values())
+                   if tail.ident is not None}
+        if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
+            # Store parser state with its cursors before uploading. A retry can resend unacknowledged
+            # farm/combat rows because the Worker deduplicates them by owner and event key.
+            write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'scope': scope, 'tails': cursors,
+                                         'state': state.checkpoint(), 'savedMtime': saved_mtime}, compressed=True)
+            last_cursors = cursors
+        if state.changed:
             if uploader and time.time() >= backoff:
                 try:
                     if uploader.send(snap, market_body, market_digest):
@@ -886,8 +979,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         state.trim()
                     backoff = time.time() + 15
             elif not uploader:
-                state.farm_events.clear()
-                state.combat.pending.clear()
                 state.changed = False
         if once:
             return state

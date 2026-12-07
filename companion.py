@@ -1,9 +1,13 @@
 """Run snapshot refreshes and the live follower together."""
 import argparse
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr
+import faulthandler
+import io
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -68,6 +72,65 @@ def news_loop(state_dir, region, node):
         time.sleep(1800)
 
 
+def register_stack_dump(stack):
+    if os.name != 'posix' or not hasattr(signal, 'SIGUSR1'):
+        return
+    from launch_agent import log_file
+
+    path = log_file(sys.platform, Path.home()).with_name('companion-stacks.log')
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        log = stack.enter_context(path.open('a', encoding='utf-8'))
+        faulthandler.register(signal.SIGUSR1, file=log, all_threads=True)
+    except (OSError, RuntimeError) as error:
+        print(f'Could not register companion stack dumps ({type(error).__name__})', file=sys.stderr)
+    else:
+        stack.callback(faulthandler.unregister, signal.SIGUSR1)
+
+
+def snapshot_worker(config, player, attempts, result):
+    with result, redirect_stderr(io.StringIO()) as log:
+        failure = None
+        try:
+            refresh(config, player, attempts=attempts)
+        except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+            failure = upload_status(error)
+        result.send((failure, log.getvalue()))
+
+
+def refresh_snapshot(config, player, *, attempts=1):
+    started = time.monotonic()
+    context = multiprocessing.get_context('spawn')
+    receiver, sender = context.Pipe(duplex=False)
+    worker = context.Process(target=snapshot_worker, args=(config, player, attempts, sender), daemon=True)
+    try:
+        with receiver, sender:
+            worker.start()
+            sender.close()
+            try:
+                failure, log = receiver.recv()
+                if log:
+                    sys.stderr.write(log)
+            except EOFError:
+                failure = 'worker exited without a result'
+            finally:
+                worker.join()
+            if worker.exitcode:
+                failure = f'worker exit status {worker.exitcode}'
+    except OSError as error:
+        failure = upload_status(error)
+    finally:
+        if worker.pid is None or worker.exitcode is not None:
+            worker.close()
+        elapsed = time.monotonic() - started
+        if elapsed > 10:
+            sys.stderr.write(f'Snapshot refresh took {elapsed:.1f}s\n')
+    if failure is not None:
+        sys.stderr.write(f'Snapshot refresh failed ({failure})\n')
+    sys.stderr.flush()
+    return failure is None
+
+
 def run(args):
     try:
         config = load_config(args.config, local=args.local)
@@ -75,10 +138,11 @@ def run(args):
         message = str(error) if type(error) is ValueError else type(error).__name__
         print(f'Companion setup failed ({message})', file=sys.stderr)
         return 1
-    with file_lock(config.state_dir / 'companion.lock', wait=False) as acquired:
+    with file_lock(config.state_dir / 'companion.lock', wait=False) as acquired, ExitStack() as stack:
         if not acquired:
             print('Companion is already running for this state directory.', file=sys.stderr)
             return 0
+        register_stack_dump(stack)
         while True:
             try:
                 player = discover(config)
@@ -91,18 +155,11 @@ def run(args):
 
         def snapshot_loop():
             while True:
-                try:
-                    refresh(config, player, attempts=3 if args.once else 1)
-                    if args.once:
-                        return True
-                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-                    print(f'Snapshot refresh failed ({upload_status(error)})', file=sys.stderr)
-                    if args.once:
-                        return False
+                refresh_snapshot(config, player)
                 time.sleep(300)
 
         if args.once:
-            if not snapshot_loop():
+            if not refresh_snapshot(config, player, attempts=3):
                 return 1
         else:
             threading.Thread(target=snapshot_loop, daemon=True).start()

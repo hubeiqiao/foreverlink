@@ -3,6 +3,7 @@
 !package-lock.json
 !tests/eval/questions.json
 ah-history.json.gz
+*.checkpoint.gz
 *-market.sent
 *.tmp
 .dev.vars*

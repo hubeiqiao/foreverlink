@@ -18,6 +18,7 @@ from state_files import NoRedirect, file_lock, read_json, write_json
 import questdb
 
 SERVICE = 'Forever MCP snapshot upload'
+SNAPSHOT_LOCK_TIMEOUT = 120
 
 
 UPLOAD_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, HTTPException)
@@ -90,9 +91,15 @@ def upload_token(origin, configured=None):
     raise ValueError('Set write_token in the private Forever configuration.')
 
 
-def refresh(config, player, *, attempts=1):
+def refresh(config, player, *, attempts=1, manual=False):
     target = config.state_dir
-    with file_lock(target / 'snapshot.lock'):
+    def waiting():
+        print("Waiting for the companion's snapshot refresh…", file=sys.stderr, flush=True)
+
+    with file_lock(target / 'snapshot.lock', timeout=SNAPSHOT_LOCK_TIMEOUT if manual else None,
+                   on_wait=waiting if manual else None) as acquired:
+        if not acquired:
+            raise ValueError(f'Timed out after {SNAPSHOT_LOCK_TIMEOUT:g}s waiting for snapshot.lock. Try again shortly.')
         doc = snapshot(config, player)
         catalog = questdb.build(addons=config.game / 'Interface/AddOns')
         for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
@@ -120,13 +127,10 @@ def main():
     os.umask(0o077)
     try:
         config = load_config(args.config, local=args.local, origin=args.origin, legacy=bool(args.origin))
-        refresh(config, discover(config))
+        refresh(config, discover(config), manual=True)
         print('Saved snapshot ready' if not config.origin else 'Saved snapshot synchronized')
-    except urllib.error.HTTPError as error:
-        print(f'Snapshot sync failed (HTTP {error.code})', file=sys.stderr)
-        return 1
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        message = str(error) if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError) else type(error).__name__
+    except (*UPLOAD_ERRORS, ValueError, OSError, subprocess.SubprocessError) as error:
+        message = str(error) if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError) else upload_status(error)
         print(f'Snapshot sync failed ({message})', file=sys.stderr)
         return 1
     return 0

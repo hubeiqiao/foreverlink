@@ -284,9 +284,9 @@ def generated_attunes(folder, job, faction):
         return []
     helper = Path(__file__).with_name('attune_export.lua')
     try:
-        output = subprocess.run([lua, str(helper), str(folder), job, faction], check=True, timeout=5,
+        output = subprocess.run([lua, str(helper), str(folder), job, faction], check=True, timeout=30,
                                 capture_output=True, encoding='utf-8').stdout
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.CalledProcessError):
         return []
     return output.splitlines()
 
