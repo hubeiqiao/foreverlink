@@ -64,7 +64,7 @@ export const liveTools = [
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Use for which known recipes make money, what reagents to buy, whether to sell reagents or crafted items, and which crafts at least break even when sold to a vendor. Uses own bags, scanned auction prices with listing counts, vendor prices and bind-on-pickup flags; auction prices are last seen minimum listings, not sales.',
+    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags.',
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
@@ -659,12 +659,28 @@ function reputation(live, snapshot, args, now, db) {
     ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed.map(groupName), note: 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
 }
 
-function savedBags(snapChar, snapshot) {
-  if (!snapChar?.bags) return null
-  const have = {}
-  for (const slots of Object.values(snapChar.bags)) for (const x of slots || []) have[x.id] = (have[x.id] || 0) + x.count
-  const t = Object.entries(snapshot?.savedUTC || {}).find(([k]) => k === snapChar.id.split('-')[0] + '-BagBrother')?.[1]
-  return {have, meta: {source: 'savedvariables:BagBrother', savedAt: t || null, note: 'Bags as of the last /reload, logout or exit.'}}
+export function inventoryCapture(snapshot, snapChar, liveChar, kind, now) {
+  const sec = liveChar?.sections?.[kind]
+  const saved = snapChar?.[kind]
+  const savedAt = saved ? snapshot?.savedUTC?.[snapChar.id.split('-')[0] + '-BagBrother'] ?? null : null
+  const eventTime = iso(sec?.eventTime)
+  // BagBrother dates the save file as a whole. Keep the live capture on a tie.
+  const useLive = Array.isArray(sec?.data?.items) &&
+    (kind === 'bags' || !saved || compareInstants(eventTime, savedAt) >= 0)
+  if (!useLive && !saved) return null
+  const rows = useLive ? sec.data.items : Object.values(saved).flat().map(row => [row.id, row.count])
+  const counts = new Map()
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue
+    const [id, count] = row
+    if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0) {
+      counts.set(id, (counts.get(id) ?? 0) + count)
+    }
+  }
+  const meta = useLive
+    ? {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/' + kind, as_of: eventTime}
+    : {source: 'savedvariables:BagBrother', savedAt, src: 'SavedVariables:BagBrother/' + kind, as_of: savedAt}
+  return {counts, meta}
 }
 
 // Recipes that only work at one spot in the world. Left out of plans and of self-crafted
@@ -687,12 +703,17 @@ function craftPlan(live, snapshot, args, now, db) {
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
   const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
-  const bagSec = c?.sections?.bags
-  const saved = bagSec ? null : savedBags(snapChar, snapshot)
-  const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
-  const bank = c?.sections?.bank
-  for (const [i, n] of bank?.data?.items || []) have[i] = (have[i] || 0) + n
-  const stockKnown = !!(bagSec || saved)
+  const bags = inventoryCapture(snapshot, snapChar, c, 'bags', now)
+  const bank = inventoryCapture(snapshot, snapChar, c, 'bank', now)
+  const stockKnown = Boolean(bags || bank)
+  const stockSources = [bags?.meta, bank?.meta].filter(Boolean)
+  const stockStamp = {src: stockSources.map(meta => meta.src).join(' + ') || 'owner inventory',
+    as_of: stockSources.map(meta => meta.as_of).sort((a, b) => compareInstants(b, a))[0] ?? null}
+  const stock = item => {
+    const inBags = bags ? bags.counts.get(item) ?? 0 : null
+    const inBank = bank ? bank.counts.get(item) ?? 0 : null
+    return {bags: inBags, bank: inBank, total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) : null}
+  }
   const yieldOf = x => x.min > 0 ? ((x.min + (x.max ?? x.min)) / 2) : null
   const sets = recipeSets(c, snapChar)
   const wanted = Object.values(sets).flatMap(p => (p.data.recipes || []).flatMap(r => [r.item, ...(r.mats || []).map(m => m[0])]))
@@ -771,11 +792,11 @@ function craftPlan(live, snapshot, args, now, db) {
       const incomplete = mats.length !== (x.mats || []).length
       const makes = yieldOf(x)
       const reagents = mats.map(([mid, n]) => {
-        const need = n * qty, owned = stockKnown ? have[mid] || 0 : null, ah = book[mid]
-        const toBuy = owned === null ? null : Math.max(0, need - owned)
+        const need = n * qty, have = stock(mid), ah = book[mid]
+        const toBuy = have.total === null ? null : Math.max(0, need - have.total)
         const full = purchase(mid, need), missing = toBuy === null ? null : purchase(mid, toBuy)
         const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
-        return {item: mid, name: itemName(mid), need, have: owned, toBuy, unitCost: cost, auction: priceOf(ah),
+        return {item: mid, name: itemName(mid), need, have: {...have, ...stockStamp}, toBuy, unitCost: cost, auction: priceOf(ah),
           costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
           resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
       })
@@ -806,7 +827,7 @@ function craftPlan(live, snapshot, args, now, db) {
       const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source, product, reagents,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
-        canCraftNow: stockKnown && !incomplete ? Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))) : null,
+        canCraftNow: stockKnown && !incomplete ? Math.min(...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
         missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
       if (all.total !== null && !incomplete && makes !== null) {
         const sellReagentsNet = reagents.every(m => m.resaleEach != null)
@@ -840,7 +861,8 @@ function craftPlan(live, snapshot, args, now, db) {
     counts: {recipes: plans.length, priced: priced.length,
       profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
       vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
-    bags: bagSec ? sectionMeta(bagSec, now) : saved ? saved.meta : missing(c, 'bags', 'No bag contents received yet.'),
+    bags: bags?.meta ?? missing(c, 'bags', 'No bag contents received yet.'),
+    bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c, db, args)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
@@ -848,7 +870,9 @@ function craftPlan(live, snapshot, args, now, db) {
       deposit: 'Excluded from estimates.',
       prices: 'Lowest prices are observed listings. Reference-only selling estimates carry low confidence and are excluded from profit comparisons.',
       reagents: 'Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
-      bank: 'Reagents in the bank are not counted unless the bank was opened this session.'},
+      bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
+        : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
+        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
     plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }

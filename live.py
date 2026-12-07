@@ -127,7 +127,7 @@ class Tail:
 
 
 class State:
-    def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None):
+    def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None, saved_state=None):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
         self.data = {'version': 1, 'region': None, 'characters': {}, 'probe': {}, 'sources': {}}
@@ -151,6 +151,18 @@ class State:
         self.history_expires = None
         self.history_coverage = {}
         self.market = self.market_inputs = None
+        characters = saved_state.get('characters') if isinstance(saved_state, dict) else None
+        if isinstance(characters, dict):
+            for cid, character in characters.items():
+                if farm_owner and cid != farm_owner:
+                    continue
+                sections = character.get('sections') if isinstance(character, dict) else None
+                bank = sections.get('bank') if isinstance(sections, dict) else None
+                if (isinstance(bank, dict) and type(bank.get('eventTime')) in (int, float)
+                        and isinstance(bank.get('data'), dict) and isinstance(bank['data'].get('items'), list)):
+                    self.char(cid)['sections']['bank'] = bank
+                    if saved_state.get('currentCharacter') == cid:
+                        self.current = cid
         if history_path:
             try:
                 with gzip.open(history_path, 'rt') as f:
@@ -283,8 +295,6 @@ class State:
         self.combat.reset()
         self.current = self.active_session = None
         self.active_at = float('-inf')
-        for c in self.data['characters'].values():
-            c['sections'].pop('bank', None)
         self.farm_location = None
 
     def char(self, cid):
@@ -416,8 +426,7 @@ class State:
                     del self.players[:-MAX_EVENTS]
                 return
             if at >= self.active_at and (rec['source'] != 'savedvariables' or self.active_session is None):
-                if rec['source'] != 'savedvariables' and session != self.active_session:
-                    self.char(cid)['sections'].pop('bank', None)
+                if rec['source'] != 'savedvariables':
                     self.active_session = session
                 self.active_at, self.current = at, cid
             self.data['region'] = self.region_override or REGIONS.get(body.get('region')) or self.data['region']
@@ -447,8 +456,18 @@ class State:
         if self.farm_owner and cid != self.farm_owner:
             return
         c = self.char(cid)
-        if kind == 'bank' and (rec['source'] == 'savedvariables' or session != self.active_session):
+        if kind == 'bank.unavailable':  # A failed read leaves the last successful bank capture usable.
             return
+        if kind == 'bank':
+            if not isinstance(body.get('items'), list):
+                return
+            previous = c['sections'].get('bank')
+            if previous:
+                # Log timestamps can distinguish changes within the same addon second.
+                recorded = previous['eventTime']
+                before, after = previous.get('lineTime'), rec['lineTime']
+                if at < recorded or (at == recorded and (before is None or after is None or after <= before)):
+                    return
         if kind == 'quests':
             for quest in body.get('quests', []):
                 for obj in quest.get('objectives', []):
@@ -761,7 +780,13 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
 
     player = player or discover(Config(game, state_file.parent))
     alias, saved = make_alias(game, player)
-    state = State(alias, history_path=state_file.with_name('ah-history.json.gz'), farm_owner=player.id)
+    try:
+        saved_state = read_json(state_file)
+    except (OSError, ValueError):
+        print('could not read prior live state', file=sys.stderr)
+        saved_state = None
+    state = State(alias, history_path=state_file.with_name('ah-history.json.gz'), farm_owner=player.id,
+                  saved_state=saved_state)
     state.region_override = region
     state.data['region'] = region or player.region
     logs = game / 'Logs'
@@ -772,7 +797,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
                         attempts=3 if once else 1) if origin else None
     last_market = None
-    local_picture = read_json(state_file) if not uploader else None
+    local_picture = saved_state if not uploader and isinstance(saved_state, dict) else None
     try:
         market_body = market_file.read_bytes()
     except OSError:

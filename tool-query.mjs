@@ -1,7 +1,7 @@
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState, englishItem, inventoryCapture, itemNames} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
@@ -10,12 +10,13 @@ import {companionNames, companionQuery, companionTools} from './companion-tools.
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
-  description: {summary: 'Which character is available?', character: 'Show the character’s state, equipped items and their applied enchants.',
+  description: {summary: 'Which character is available?', character: 'Show character state, bank contents, equipped items and enchants. Use section "bank" or "bags" for an inventory list.',
     price: 'What was the last observed item price?'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
     ...(name === 'price' ? {item: {type: 'string'}} : {}),
-    ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string'}} : {}),
+    ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string',
+      description: 'For detail, return one section. Use bank or bags for a paginated item list, or equipment for equipped items.'}} : {}),
   }},
 }))
 
@@ -26,7 +27,7 @@ const newsTool = {
 
 const legacy = [newsTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Who am I, and what does the server know about my character?', views: {
+  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory.', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status',
   }},
   journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
@@ -99,6 +100,24 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     ...(news ? {recent_changes: news.changes} : {})}
 }
 
+function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
+  const capture = inventoryCapture(snapshot, cached, liveChar, kind, now)
+  if (!capture) return {status: 'unknown', items: [], count: null, as_of: null, why: `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
+  const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  const count = capture.counts.size
+  const end = Math.min(offset + 24, count)
+  const catalog = snapshot?.auctionItems
+  const zh = args.lang === 'zh'
+  const names = itemNames(liveChar, cached, args, db, {...catalog?.itemNames, ...(zh ? catalog?.itemNamesZh : {})})
+  const items = [...capture.counts.keys()].sort((a, b) => a - b).slice(offset, end).map(id => ({id,
+    name: (zh ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.n || db?.names?.items?.[id]
+      : englishItem(db, id, names[id], catalog?.itemNamesZh?.[id])) ?? null,
+    count: capture.counts.get(id),
+  }))
+  const {src, as_of} = capture.meta
+  return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}), src, as_of}
+}
+
 function queryTool(name, args, input, now) {
   const {snapshot: d, live, db, gear, farm, combat, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
@@ -115,14 +134,17 @@ function queryTool(name, args, input, now) {
   }
   if (name === 'character') {
     const cached = d?.characters?.find(c => c.id === id)
+    const liveChar = live?.characters?.[id]
+    const field = args.section
+    if (field === 'bank' || field === 'bags') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
     const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
-    const liveChar = live?.characters?.[id]
     const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
     if (state?.equip?.items) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
-    const raw = {...(cached ?? {id}), ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
+    const raw = {...(cached ?? {id}), bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
+      ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
     if (args.lang === 'en' && context) {
       raw.context = {...context}
@@ -131,7 +153,6 @@ function queryTool(name, args, input, now) {
       if (Array.isArray(context.runs?.entries)) raw.context.runs = {...context.runs, entries: context.runs.entries.map(r =>
         ({...r, instance: placeName(db, r.instance, r.instanceID, 'instances')}))}
     }
-    const field = args.section
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
     return raw

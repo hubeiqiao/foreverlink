@@ -95,6 +95,35 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual((character['id'], character['job'], character['level']), (player.id, 'HUNTER', 60))
                     self.assertIn('context', character)
 
+    def test_bagbrother_personal_bank_snapshot(self):
+        from snapshot import snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            (saved / 'BagBrother.lua').write_text('''BrotherBags = {
+                Realm = {
+                    Oak = {level=60, class="HUNTER",
+                        [0] = {items={"2589;3"}},
+                        [-1] = {items={"2589;20", "100:1503:0"}},
+                        [5] = {items={"2589;4"}},
+                        [6] = {items={}},
+                        [12] = {items={"999;99"}},
+                    },
+                    Ash = {level=20, [-1]={items={"999;50"}}},
+                },
+                account = {[12]={items={"999;100"}}},
+            }''')
+            config = Config(game, game / 'state', name='Oak', realm='Realm')
+            character, = snapshot(config)['characters']
+            self.assertEqual(character['bags'], {0: [{'slot': 1, 'id': 2589, 'count': 3}]})
+            self.assertEqual(character['bank'], {
+                -1: [{'slot': 1, 'id': 2589, 'count': 20}, {'slot': 2, 'id': 100, 'count': 1, 'enchant': 1503}],
+                5: [{'slot': 1, 'id': 2589, 'count': 4}],
+                6: [],
+            })
+
     def test_foreverlink_saved_player_uses_its_owner_envelope(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)

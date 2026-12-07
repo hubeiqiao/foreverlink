@@ -10,6 +10,8 @@ Each object in a tool result has `src` and `as_of`. Array primitives use the sou
 
 The serialized MCP tool reply is capped at 48 KiB, including both structured and text copies and room for the RPC wrapper. Oversized lists and maps produce an explicit `page` warning. Top-level list slices can continue with `offset`. For a large character request, select a narrower `section`. Nested maps and strings can be truncated without a nested continuation cursor.
 
+`character` detail includes bank inventory. Request `section: "bank"` or `section: "bags"` for a list of up to 24 distinct items ordered by ID. The section records `count`, `truncated`, `src` and `as_of`. Pass its `nextOffset` as `offset` to continue. `lang: "zh"` uses available Chinese names.
+
 ## Audit counterexamples
 
 The table accounts for all 47 `COUNTEREXAMPLE` rows. The first five rows cover the priority boundaries. A boundary may also appear later where other consumers needed a fix.
@@ -17,10 +19,10 @@ The table accounts for all 47 `COUNTEREXAMPLE` rows. The first five rows cover t
 | Audit IDs | Corrected behavior and local evidence |
 |---|---|
 | I05 | The addon and companion exclude peer-bearing objective text and exception strings. Macros carry resolved numeric spell references and unresolved counts. The property intercepts the actual serialized upload and searches it for a generated peer identifier. |
-| I01, I02, I04, I10, I11, I13, F16 | One owner is selected before projecting state. Live and saved producers normalize Unicode owner keys. Player identity fields are stripped from the upload. Ambiguous self-loot templates are ignored. Tagged saved data cannot activate an older player, and bank observations expire on session change. Configuration uses an allowlist. |
+| I01, I02, I04, I10, I11, I13, F16 | One owner is selected before projecting state. Live and saved producers normalize Unicode owner keys. Player identity fields are stripped from the upload. Ambiguous self-loot templates are ignored. Tagged saved data cannot activate an older player. The last bank capture stays scoped to its owner across sessions. Configuration uses an allowlist. |
 | A08, A11, F13, T07 | The Durable Object commits one quest-and-gear generation, including omitted gear. Stale writes fail before replacing newer data. Per-section ordering also covers recipes and availability. Receipts are written after success, scoped to destination and content. Cash and equipment use the selected account's clock. |
 | F01, F07, F09, F10, F11, F12, F18 | Truncated SavedVariables or missing quest shards preserve the prior complete publication. The tail follows open handles, detects file replacement and changed prefixes, and continues after permanent NUL gaps. Padding is recognized as framing. Multipart keys, queues and lifetime are bounded, and malformed caches are discarded or filtered. |
-| T15, T18, T22 | Current-session bank reagents count. Negative quest-giver evidence requires a complete observation at the current level for every giver. Every required material is evaluated before the display cap. |
+| T15, T18, T22 | Crafting counts reagents in the most recent observed bags and bank. Negative quest-giver evidence requires a complete observation at the current level for every giver. Every required material is evaluated before the display cap. |
 | A07, A16, A17 | Unsupported upload shapes return 400. The lockfile identifies the same pinned OAuth provider. The local integration test exercises the eight-name catalog and legacy calls. |
 | F02, F05, F06 | Distinct supported Lua keys survive parsing and unsupported boolean keys are rejected. Archivist decoding rejects extra compressed or decoded bytes. Overlapping stores count the maximum corroborated multiplicity across sources. |
 | F14, F15, F17 | A newer unavailable record supersedes the old section. Replay is coalesced over the retained event window. Equal-time depth wins over reference-only observations. |

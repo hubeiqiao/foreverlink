@@ -51,7 +51,7 @@ withScan.characters['x-1'].sections.auctionResults = {data: {items: [
 const c = liveQuery(snapshot, withScan, 'craft_plan', {recipe: 'mana', quantity: 5}, now)
 const plan = c.plans[0]
 assert.equal(plan.recipe, 'Mana Potion')
-assert.deepEqual(plan.reagents.map(r => [r.item, r.need, r.have, r.toBuy]), [[2453, 5, 10, 0], [2452, 5, 4, 1]])
+assert.deepEqual(plan.reagents.map(r => [r.item, r.need, r.have.total, r.toBuy]), [[2453, 5, 10, 0], [2452, 5, 4, 1]])
 assert.equal(plan.canCraftNow, 4)
 assert.equal(plan.reagents[1].unitCost.copper, 85)
 assert.deepEqual(plan.copper, {buyMissingReagents: 85, allReagentsCost: 1025, sellReagentsInsteadNet: 973,
@@ -90,7 +90,7 @@ assert.equal(liveQuery(saved, closed, 'craft_plan', {recipe: '绷带'}, 17964500
 assert.equal(sp.skills.status, 'unknown')
 const sc = liveQuery(saved, closed, 'craft_plan', {recipe: 'bandage', quantity: 6}, 1796450005)
 assert.equal(sc.bags.source, 'savedvariables:BagBrother')
-assert.deepEqual(sc.plans[0].reagents.map(r => [r.need, r.have, r.toBuy]), [[12, 10, 2]])
+assert.deepEqual(sc.plans[0].reagents.map(r => [r.need, r.have.bags, r.have.bank, r.have.total, r.toBuy]), [[12, 10, null, 10, 2]])
 assert.equal(sc.plans[0].canCraftNow, 5)
 assert.equal(sc.plans[0].recipeSource, 'savedvariables:DungeonsForeverProf')
 // The full scan (newer, with listing count) beats the 2020 Auctionator price for Linen Cloth.
