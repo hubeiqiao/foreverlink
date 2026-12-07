@@ -119,6 +119,13 @@ def read_names(addons):
         name = re.search(r'^\s*name\s*=\s*' + _STRING, header, re.M)
         if faction and name and english(name[1]):
             faction_ids[int(faction[1])] = lua_text(name[1])
+    # QuestieDB's faction enum (STORMPIKE_GUARD = 730) fills IDs AtlasLoot does not name.
+    small = {'of', 'the', 'and'}
+    for constant, faction in re.findall(r'^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*,', load(
+            'QuestieDB/src/corrections/enum/factions.lua'), re.M):
+        words = constant.lower().split('_')
+        name = ' '.join(w if i and w in small else w.capitalize() for i, w in enumerate(words))
+        faction_ids.setdefault(int(faction), {'Shen Dralar': "Shen'dralar"}.get(name, name))
     atlas = 'AtlasLootClassic_DungeonsAndRaids/Locales/constants.cn.lua'
     atlas_pairs = [(zh, en) for en, zh in re.findall(r'^\s*AL\[' + _STRING + r'\]\s*=\s*' + _STRING, load(atlas), re.M)]
     bosses = [(zh, en) for en, zh in re.findall(r'^\s*\{\s*' + _STRING + r',\s*' + _STRING +

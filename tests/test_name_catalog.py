@@ -7,6 +7,17 @@ from name_catalog import read_names
 
 
 class NameCatalogTests(unittest.TestCase):
+    def test_questie_faction_enum_fills_missing_faction_names(self):
+        with TemporaryDirectory() as tmp:
+            addons = Path(tmp)
+            path = addons / 'QuestieDB/src/corrections/enum/factions.lua'
+            path.parent.mkdir(parents=True)
+            path.write_text('constants.factionIDs = {\n  STORMPIKE_GUARD = 730,\n  BROTHERHOOD_OF_THE_HORSE = 2826,\n}\n',
+                            encoding='utf-8')
+            ids = read_names(addons)['factionIds']
+            self.assertEqual(ids[730], 'Stormpike Guard')
+            self.assertEqual(ids[2826], 'Brotherhood of the Horse')
+
     def test_reads_typed_english_names_and_only_unambiguous_aliases(self):
         with TemporaryDirectory() as tmp:
             addons = Path(tmp)
