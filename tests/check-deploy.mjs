@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {parse} from 'smol-toml'
+import {isWorkerName, parseWorkersDevOrigin, renderWranglerConfig, resolveAccountId} from '../deploy.mjs'
+
+const template = await readFile(new URL('../wrangler.example.toml', import.meta.url), 'utf8')
+const accountId = 'a'.repeat(32)
+const secondId = 'b'.repeat(32)
+const name = 'guild-mcp'
+const origin = 'https://guild-mcp.example-account.workers.dev'
+
+for (const valid of ['foreverlink', 'forever-mcp', '0', 'a'.repeat(63)]) assert.equal(isWorkerName(valid), true)
+for (const invalid of ['', '-guild', 'Guild', 'guild.mcp', 'guild/mcp', 'guild\n', 'a'.repeat(64)]) {
+  assert.equal(isWorkerName(invalid), false)
+}
+
+const rendered = parse(renderWranglerConfig(template, {name, ownerId: 'owner-0123abcd', origin, accountId}))
+assert.equal(rendered.name, name)
+assert.equal(rendered.account_id, accountId)
+assert.equal(rendered.vars.OAUTH_OWNER_ID, 'owner-0123abcd')
+assert.equal(rendered.vars.OAUTH_ORIGIN, origin)
+assert.deepEqual(rendered.kv_namespaces, parse(template).kv_namespaces)
+assert.deepEqual(rendered.durable_objects, parse(template).durable_objects)
+assert.deepEqual(rendered.triggers, parse(template).triggers)
+const defaults = parse(renderWranglerConfig(template, {ownerId: 'owner-00000000'}))
+assert.equal(defaults.name, 'foreverlink')
+assert.equal(new URL(defaults.vars.OAUTH_ORIGIN).hostname, 'foreverlink.invalid')
+assert.equal(defaults.account_id, undefined)
+
+const legacyConfig = template.replace('name = "foreverlink"', 'name = "forever-mcp"')
+  .replace('https://foreverlink.invalid', 'https://forever-mcp.invalid')
+const resumedConfig = parse(renderWranglerConfig(legacyConfig, {ownerId: 'owner-00000000', origin}))
+assert.equal(resumedConfig.name, 'forever-mcp')
+assert.equal(resumedConfig.vars.OAUTH_ORIGIN, origin)
+
+const deployOutput = `Uploaded guild-mcp (2.15 sec)
+Deployed guild-mcp triggers (0.91 sec)
+  ${origin}
+  schedule: */30 * * * *
+Current Version ID: 00000000-0000-4000-8000-000000000000`
+assert.equal(parseWorkersDevOrigin(deployOutput, name), origin)
+assert.equal(parseWorkersDevOrigin(deployOutput.replace(origin, `\x1b[32m${origin}\x1b[0m`), name), origin)
+assert.equal(parseWorkersDevOrigin(deployOutput.replace(origin, 'https://other.example-account.workers.dev'), name), null)
+assert.equal(parseWorkersDevOrigin(`${origin}/mcp\n${origin}.example.org\nhttps://preview-${name}.example-account.workers.dev`, name), null)
+assert.equal(parseWorkersDevOrigin('You need to register a workers.dev subdomain before publishing to workers.dev', name), null)
+
+const firstAccount = {id: accountId, name: 'Personal'}
+const secondAccount = {id: secondId, name: 'Work'}
+assert.equal(resolveAccountId({accounts: [firstAccount]}), accountId)
+assert.throws(() => resolveAccountId({accounts: [firstAccount, secondAccount]}), /--account-id.*CLOUDFLARE_ACCOUNT_ID/)
+assert.equal(resolveAccountId({accounts: [firstAccount, secondAccount]}, secondId), secondId)
+assert.equal(resolveAccountId({accounts: []}, accountId), accountId)
+
+console.log('Deploy setup checks passed.')

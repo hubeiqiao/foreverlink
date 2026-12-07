@@ -1,0 +1,298 @@
+{
+  "raids": [
+    {
+      "name": "Barrow Deeps",
+      "aliases": [
+        "The Barrow Deeps",
+        "BarrowDeeps"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036",
+        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+      ],
+      "raid_size": 10,
+      "boss_count": 8,
+      "level": 60,
+      "opens_at": "2026-12-09T23:00:00Z",
+      "lockout": "weekly",
+      "attunement": {
+        "status": "not_required",
+        "detail": "No entrance attunement is required.",
+        "source": [
+          "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+        ]
+      },
+      "gates": [
+        {
+          "faction": "The Watchers",
+          "after_bosses": 5,
+          "item": "Broach of the Wardens",
+          "detail": "Bosses drop fragments for the Broach. Forge it with enough Watchers reputation to open the door after the fifth boss.",
+          "source": [
+            "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Hyjal Summit",
+      "aliases": [
+        "Hyjal",
+        "HyjalSummit"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036",
+        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+      ],
+      "raid_size": 20,
+      "boss_count": 13,
+      "level": 60,
+      "opens_at": "2026-12-09T23:00:00Z",
+      "lockout": "weekly",
+      "attunement": {
+        "status": "not_required",
+        "detail": "No entrance attunement is required.",
+        "source": [
+          "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+        ]
+      }
+    },
+    {
+      "name": "Onyxia's Lair",
+      "aliases": [
+        "Onyxia",
+        "Ony",
+        "OnyxiasLairNew",
+        "OnyxiaForever",
+        "奥妮克希亚的巢穴"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036"
+      ],
+      "raid_size": 40,
+      "boss_count": 1,
+      "level": 60,
+      "opens_at": "2026-12-09T23:00:00Z",
+      "lockout": "weekly",
+      "attunement": {
+        "status": "required",
+        "item": 16309,
+        "item_name": "Drakefire Amulet",
+        "detail": "Every raid member must carry the Drakefire Amulet in their bags to enter (it does not need to be equipped). It is earned through a faction-specific questline that ends with General Drakkisath in Upper Blackrock Spire.",
+        "source": [
+          "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+        ]
+      }
+    },
+    {
+      "name": "Zul'Gurub",
+      "aliases": [
+        "ZG",
+        "祖尔格拉布"
+      ],
+      "status": "unconfirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ]
+    },
+    {
+      "name": "Ruins of Ahn'Qiraj",
+      "aliases": [
+        "AQ20",
+        "The Ruins of Ahn’Qiraj",
+        "安其拉废墟"
+      ],
+      "status": "unconfirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ]
+    },
+    {
+      "name": "Temple of Ahn'Qiraj",
+      "aliases": [
+        "AQ40",
+        "AQ",
+        "The Temple of Ahn’Qiraj",
+        "安其拉神殿"
+      ],
+      "status": "unconfirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ]
+    }
+  ],
+  "dungeons": [
+    {
+      "name": "Blackmaw Hold",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040/19"
+      ]
+    },
+    {
+      "name": "Shaper's Terrace",
+      "aliases": [
+        "The Shaper's Terrace",
+        "Shapers’ Terrace"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    },
+    {
+      "name": "Alcaz Prison",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    },
+    {
+      "name": "Upper Blackrock Spire",
+      "aliases": [
+        "UBRS",
+        "Seal of Ascension",
+        "黑石塔上层"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ]
+    },
+    {
+      "name": "Lower Blackrock Spire",
+      "aliases": [
+        "LBRS",
+        "黑石塔下层"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ]
+    },
+    {
+      "name": "Blackrock Depths",
+      "aliases": [
+        "BRD",
+        "黑石深渊"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    },
+    {
+      "name": "Blackfathom Deeps",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    },
+    {
+      "name": "Stratholme",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    },
+    {
+      "name": "The Drowned City",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+      ]
+    }
+  ],
+  "not_in_forever": [
+    {
+      "name": "Molten Core",
+      "aliases": [
+        "MC",
+        "Attunement to the Core",
+        "熔火之心",
+        "熔火之心的传送门"
+      ],
+      "status": "removed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://tech.yahoo.com/gaming/articles/big-world-warcraft-forever-interview-170000463.html",
+        "https://www.wowhead.com/tbc/news/chase-items-on-every-raid-boss-the-sun-interview-on-wow-forever-382892"
+      ],
+      "quest_ids": [
+        7848
+      ],
+      "why": "Outside the announced December launch lineup. Any later release needs separate verification."
+    },
+    {
+      "name": "Blackwing Lair",
+      "aliases": [
+        "BWL",
+        "Blackwing",
+        "Blackhand’s Command",
+        "黑翼之巢",
+        "黑手的命令"
+      ],
+      "status": "removed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://tech.yahoo.com/gaming/articles/big-world-warcraft-forever-interview-170000463.html"
+      ],
+      "quest_ids": [
+        7761
+      ],
+      "why": "Outside the announced December launch lineup. Any later release needs separate verification."
+    },
+    {
+      "name": "Naxxramas",
+      "aliases": [
+        "Naxx",
+        "The Dread Citadel",
+        "纳克萨玛斯",
+        "恐怖之城"
+      ],
+      "status": "removed",
+      "verified_at": "2026-12-07",
+      "source": [
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+      ],
+      "quest_ids": [
+        9121,
+        9122,
+        9123
+      ],
+      "why": "Outside the announced December launch lineup. Any later release needs separate verification."
+    }
+  ]
+}

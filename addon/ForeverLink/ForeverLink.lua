@@ -1,0 +1,1715 @@
+-- ForeverLink: publishes the player's own state as compact records that the
+-- client writes to its log files, so a local companion can read them live.
+-- Read-only: it never acts on the character, the auction house or other players.
+
+local ADDON_NAME = ...
+local VERSION = "0.4.2"
+local PREFIX = "FLK1"
+local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
+local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
+local seq = 0
+local lastHash = {}
+local pending = {}
+local frame = CreateFrame("Frame")
+local db, chardb
+local beating = false
+local function characterKey()
+  local name, realm = UnitFullName("player")
+  return name .. "-" .. ((realm and realm ~= "") and realm or GetRealmName())
+end
+
+---------------------------------------------------------------------------
+-- JSON encoding (no "|" ever reaches the chat frame: it starts escape codes)
+---------------------------------------------------------------------------
+local function esc(s)
+  return (s:gsub('[%c"\\|]', function(c)
+    if c == '"' then return '\\"' end
+    if c == "\\" then return "\\\\" end
+    return string.format("\\u%04x", c:byte())
+  end))
+end
+
+local encode
+local function isArray(t)
+  local n = 0
+  for k in pairs(t) do
+    if type(k) ~= "number" or k < 1 or k % 1 ~= 0 then return false end
+    n = n + 1
+  end
+  return n == #t
+end
+
+encode = function(v, out)
+  local t = type(v)
+  if t == "nil" then out[#out + 1] = "null"
+  elseif t == "boolean" then out[#out + 1] = v and "true" or "false"
+  elseif t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then out[#out + 1] = "null"
+    elseif v % 1 == 0 and math.abs(v) < 2^53 then out[#out + 1] = string.format("%d", v)
+    else out[#out + 1] = string.format("%.4f", v) end
+  elseif t == "string" then out[#out + 1] = '"' .. esc(v) .. '"'
+  elseif t == "table" then
+    if isArray(v) then
+      out[#out + 1] = "["
+      for i = 1, #v do
+        if i > 1 then out[#out + 1] = "," end
+        encode(v[i], out)
+      end
+      out[#out + 1] = "]"
+    else
+      local keys = {}
+      for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+      table.sort(keys)
+      out[#out + 1] = "{"
+      for i, k in ipairs(keys) do
+        if i > 1 then out[#out + 1] = "," end
+        out[#out + 1] = '"' .. esc(k) .. '":'
+        local val = v[k]
+        if val == nil then val = v[tonumber(k)] end
+        encode(val, out)
+      end
+      out[#out + 1] = "}"
+    end
+  else out[#out + 1] = "null" end
+end
+
+local function json(v)
+  local out = {}
+  encode(v, out)
+  return table.concat(out)
+end
+
+---------------------------------------------------------------------------
+-- Sinks: each writes one text line somewhere the client may log.
+-- The probe decides which ones actually reach a log file on this client.
+---------------------------------------------------------------------------
+local ownFrame
+local sinks = {}
+
+-- Main channel. C_Log.LogMessage lines land in Logs/General.log as "[N][Lua] <text>".
+-- The client buffers about 96 KiB before writing, so after a batch we log padding that
+-- pushes the buffer to disk at once (technique from Witchcraft's LogCarrier, MIT,
+-- github.com/Geraldlol/witchcraft). /flk pad 0 turns the padding off for measurement.
+local PAD = "FLKP" .. string.rep("0", 3996)
+local PAD_GAP = 2 -- seconds: at most one padding burst per gap, so bursts of records share it
+local padQueued, lastPad = false, -100
+local function flushPad()
+  padQueued = false
+  lastPad = GetTime and GetTime() or 0
+  local n = db and db.padLines or 25
+  if n <= 0 or not (C_Log and C_Log.LogMessage) then return end
+  for _ = 1, n do C_Log.LogMessage(PAD) end
+end
+sinks.clog = function(line)
+  if not (C_Log and C_Log.LogMessage) then return false end
+  C_Log.LogMessage(line)
+  if not padQueued then
+    padQueued = true
+    local since = (GetTime and GetTime() or 0) - lastPad
+    C_Timer.After(since >= PAD_GAP and 0 or PAD_GAP - since, flushPad)
+  end
+  return true
+end
+
+sinks.chat = function(line)
+  local cf = DEFAULT_CHAT_FRAME
+  if not cf then return false end
+  cf:AddMessage(line, 0.5, 0.5, 0.5)
+  -- Keep the visible chat clean when the client supports removal.
+  if cf.RemoveMessagesByPredicate then
+    cf:RemoveMessagesByPredicate(function(text) return type(text) == "string" and text:sub(1, #PREFIX) == PREFIX end)
+  end
+  return true
+end
+
+sinks.hiddenchat = function(line)
+  for i = (NUM_CHAT_WINDOWS or 10), 1, -1 do
+    local cf = _G["ChatFrame" .. i]
+    if cf and not cf:IsShown() and cf ~= DEFAULT_CHAT_FRAME then
+      cf:AddMessage(line)
+      return true
+    end
+  end
+  return false
+end
+
+sinks.frame = function(line)
+  if not ownFrame then
+    ownFrame = CreateFrame("ScrollingMessageFrame", nil, UIParent)
+    ownFrame:SetSize(1, 1)
+    ownFrame:SetMaxLines(50)
+    ownFrame:SetFontObject(ChatFontNormal or GameFontNormal)
+    ownFrame:Hide()
+  end
+  ownFrame:AddMessage(line)
+  return true
+end
+
+sinks.console = function(line)
+  if type(ConsoleEcho) ~= "function" then return false end
+  ConsoleEcho(line, false, "")
+  return true
+end
+
+-- Sends a whisper to your own character. Server traffic, so it is never on
+-- unless you enable it with /flk sink whisper.
+sinks.whisper = function(line)
+  if type(SendChatMessage) ~= "function" then return false end
+  local me = UnitName("player")
+  if not me then return false end
+  SendChatMessage(line, "WHISPER", nil, me)
+  return true
+end
+
+local function activeSinks()
+  local list = {}
+  for name in pairs(db.sinks) do
+    if db.sinks[name] and sinks[name] then list[#list + 1] = name end
+  end
+  table.sort(list)
+  return list
+end
+
+local function writeLine(sinkName, line)
+  local ok, res = pcall(sinks[sinkName], line)
+  return ok and res
+end
+
+-- Record line: FLK1 <session> <seq> <type> <part>/<total> <epoch> <payload chunk>
+-- Splits text into pieces of at most size bytes without cutting a UTF-8 character.
+local function chunks(body, size)
+  local out, start = {}, 1
+  while start <= #body do
+    local stop = math.min(#body, start + size - 1)
+    while stop < #body and stop > start do
+      local b = body:byte(stop + 1)
+      if b < 128 or b >= 192 then break end -- next byte starts a character
+      stop = stop - 1
+    end
+    out[#out + 1] = body:sub(start, stop)
+    start = stop + 1
+  end
+  if #out == 0 then out[1] = "" end
+  return out
+end
+
+local function emit(kind, payload, force)
+  local ok, body = pcall(json, payload)
+  if not ok then
+    -- Restricted values (newer clients, in combat) can fail to encode: retry after combat.
+    pending[kind] = true
+    return
+  end
+  if not force and lastHash[kind] == body then return end
+  lastHash[kind] = body
+  seq = seq + 1
+  db.last = db.last or {}
+  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" then
+    db.last[kind] = { t = time(), body = body, owner = characterKey(), session = session }
+  end
+  local now = time()
+  local targets = (kind == "ahScan" or kind == "combatIdentity") and {"clog"} or activeSinks()
+  for _, sinkName in ipairs(targets) do
+    local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
+    for part, chunk in ipairs(list) do
+      writeLine(sinkName, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, seq, kind, part, #list, now, chunk))
+    end
+  end
+end
+
+---------------------------------------------------------------------------
+-- Collectors. Each returns a table, or nil plus a reason when unavailable.
+---------------------------------------------------------------------------
+local function has(path)
+  local cur = _G
+  for part in path:gmatch("[^.]+") do
+    if type(cur) ~= "table" then return false end
+    cur = cur[part]
+  end
+  return cur ~= nil
+end
+
+local function api(fn, ...)
+  if type(fn) ~= "function" then return end
+  -- Keep nil holes in the API tuples, including GetItemInfo's bind type at position 14.
+  local ok, a, b, c, d, e, f, g, h, i, j, k, l, m, n = pcall(fn, ...)
+  if ok then return a, b, c, d, e, f, g, h, i, j, k, l, m, n end
+end
+
+local function itemIDFromLink(link)
+  return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+
+local function collectPlayer()
+  local name, realm = UnitFullName("player")
+  local inst = { GetInstanceInfo() }
+  local _, classFile = UnitClass("player")
+  local _, raceFile
+  if UnitRace then _, raceFile = UnitRace("player") end
+  return {
+    name = name, realm = (realm and realm ~= "") and realm or GetRealmName(), class = classFile,
+    race = raceFile, faction = api(UnitFactionGroup, "player"),
+    region = api(GetCurrentRegion),
+    level = UnitLevel("player"), money = GetMoney(),
+    zone = GetRealZoneText and GetRealZoneText() or nil,
+    subzone = GetSubZoneText and GetSubZoneText() or nil,
+    instance = { name = inst[1], type = inst[2], difficultyID = inst[3], difficulty = inst[4], instanceID = inst[8] },
+    xp = UnitXP("player"), xpMax = UnitXPMax("player"),
+  }
+end
+
+-- Player map position in map percent (0-100), on the zone map even inside caves.
+-- Positions are not available inside instances; that is reported, not guessed.
+local function collectPos()
+  if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil, "C_Map not available" end
+  local mapID = C_Map.GetBestMapForUnit("player")
+  if not mapID then return nil, "no map for player" end
+  local here = C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+  local id, info = mapID, here
+  -- Micro-dungeon or cave maps (mapType above Zone = 3): climb to the zone map so coordinates match quest data.
+  while info and info.mapType and info.mapType > 3 and info.parentMapID and info.parentMapID > 0 do
+    id = info.parentMapID
+    info = C_Map.GetMapInfo(id)
+  end
+  local p = C_Map.GetPlayerMapPosition(id, "player")
+  local x, y
+  if p then x, y = p:GetXY() end
+  local instance, instanceType, _, _, _, _, _, instanceID = api(GetInstanceInfo)
+  local inside = instanceType == "party" or instanceType == "raid"
+  local r = function(v) return v and math.floor(v * 1000 + 0.5) / 10 or nil end
+  return { mapID = id, map = info and info.name, x = r(x), y = r(y),
+    instance = inside and instance or nil, instanceType = instanceType, instanceID = inside and instanceID or nil,
+    localMap = id ~= mapID and here and here.name or nil,
+    zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
+end
+
+local function objectivesFor(questID, logIndex)
+  local list = {}
+  if C_QuestLog and C_QuestLog.GetQuestObjectives then
+    local objs = C_QuestLog.GetQuestObjectives(questID)
+    if type(objs) == "table" then
+      for _, o in ipairs(objs) do
+        list[#list + 1] = { type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
+      end
+      return list
+    end
+  end
+  if GetNumQuestLeaderBoards and GetQuestLogLeaderBoard and logIndex then
+    for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
+      local text, otype, finished = GetQuestLogLeaderBoard(i, logIndex)
+      local have, need = (text or ""):match("(%d+)%s*/%s*(%d+)")
+      list[#list + 1] = { type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
+    end
+  end
+  return list
+end
+
+local function collectQuests()
+  local quests = {}
+  local header
+  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+    for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+      local info = C_QuestLog.GetInfo(i)
+      if info and info.isHeader then header = info.title
+      elseif info and info.questID and info.questID > 0 and not info.isHidden then
+        local id = info.questID
+        quests[#quests + 1] = {
+          id = id, title = info.title, level = info.level, zone = header,
+          complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false,
+          failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false,
+          readyForTurnIn = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id) or nil,
+          objectives = objectivesFor(id, i),
+        }
+      end
+    end
+  elseif GetNumQuestLogEntries and GetQuestLogTitle then
+    for i = 1, GetNumQuestLogEntries() do
+      local title, level, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
+      if isHeader then header = title
+      elseif title and id then
+        quests[#quests + 1] = { id = id, title = title, level = level, zone = header, complete = isComplete == 1, failed = isComplete == -1, objectives = objectivesFor(id, i) }
+      end
+    end
+  else
+    return nil, "no quest log API"
+  end
+  return { count = #quests, quests = quests }
+end
+
+local RIDING = { Riding = true, ["Tiger Riding"] = true, ["Horse Riding"] = true,
+  ["Ram Riding"] = true, ["Mechanostrider Piloting"] = true, ["Wolf Riding"] = true,
+  ["Raptor Riding"] = true, ["Kodo Riding"] = true, UndeadHorsemanship = true,
+  ["骑术"] = true, ["骑乘"] = true, ["骑术：豹"] = true, ["豹骑术"] = true, ["虎骑术"] = true }
+
+local function collectSkills()
+  local skills = {}
+  if GetProfessions and GetProfessionInfo then
+    for _, idx in pairs({ GetProfessions() }) do
+      if idx then
+        local name, _, rank, maxRank, _, _, skillLine, modifier = GetProfessionInfo(idx)
+        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, skillLine = skillLine, bonus = modifier, kind = "profession" }
+      end
+    end
+  end
+  local legacy = #skills == 0
+  if GetNumSkillLines and GetSkillLineInfo then
+    local header
+    for i = 1, api(GetNumSkillLines) or 0 do
+      local name, isHeader, _, rank, temp, modifier, maxRank = api(GetSkillLineInfo, i)
+      if isHeader then header = name
+      elseif name and (legacy or RIDING[name]) then
+        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, bonus = (modifier or 0) + (temp or 0), kind = header }
+      end
+    end
+  end
+  if #skills == 0 then return nil, "no skill API" end
+  return { skills = skills }
+end
+
+-- Reads the currently open profession window.
+local function collectRecipes()
+  local ui = C_TradeSkillUI
+  local profession, rank, maxRank, skillLine
+  local recipes = {}
+  if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
+    if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return nil, "linked" end
+    if ui.IsTradeSkillGuild and ui.IsTradeSkillGuild() then return nil, "guild" end
+    local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
+    if type(base) == "table" then
+      profession, rank, maxRank, skillLine = base.professionName, base.skillLevel, base.maxSkillLevel, base.professionID
+    end
+    for _, rid in ipairs(ui.GetAllRecipeIDs() or {}) do
+      local info = ui.GetRecipeInfo(rid)
+      if info and info.learned then
+        local r = { id = rid, name = info.name, mats = {} }
+        local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
+        if type(sch) == "table" then
+          r.item, r.min, r.max = sch.outputItemID, sch.quantityMin, sch.quantityMax
+          for _, slot in ipairs(sch.reagentSlotSchematics or {}) do
+            local c = slot.reagents and slot.reagents[1]
+            if not slot.optional and c and c.itemID then r.mats[#r.mats + 1] = { c.itemID, slot.quantityRequired } end
+          end
+        end
+        if #r.mats == 0 and ui.GetRecipeNumReagents then
+          for i = 1, ui.GetRecipeNumReagents(rid) or 0 do
+            local _, _, qty = ui.GetRecipeReagentInfo(rid, i)
+            local id = itemIDFromLink(ui.GetRecipeReagentItemLink(rid, i))
+            if id and qty then r.mats[#r.mats + 1] = { id, qty } end
+          end
+        end
+        if not r.item and ui.GetRecipeItemLink then r.item = itemIDFromLink(ui.GetRecipeItemLink(rid)) end
+        if not r.min and ui.GetRecipeNumItemsProduced then r.min, r.max = ui.GetRecipeNumItemsProduced(rid) end
+        recipes[#recipes + 1] = r
+      end
+    end
+  elseif GetNumTradeSkills and GetTradeSkillInfo then
+    if GetTradeSkillLine then profession, rank, maxRank = GetTradeSkillLine() end
+    for i = 1, GetNumTradeSkills() or 0 do
+      local name, kind = GetTradeSkillInfo(i)
+      if name and kind ~= "header" and kind ~= "subheader" then
+        local r = { name = name, item = itemIDFromLink(GetTradeSkillItemLink(i)), mats = {} }
+        r.min, r.max = GetTradeSkillNumMade(i)
+        for n = 1, GetTradeSkillNumReagents(i) or 0 do
+          local _, _, count = GetTradeSkillReagentInfo(i, n)
+          local id = itemIDFromLink(GetTradeSkillReagentItemLink(i, n))
+          if id and count then r.mats[#r.mats + 1] = { id, count } end
+        end
+        r.id = GetTradeSkillRecipeLink and tonumber((GetTradeSkillRecipeLink(i) or ""):match("enchant:(%d+)")) or nil
+        recipes[#recipes + 1] = r
+      end
+    end
+  else
+    return nil, "no trade skill API"
+  end
+  if not profession then return nil, "no open profession" end
+  return { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
+end
+
+local function containerSlots(bag)
+  if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) end
+  return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+end
+
+local function containerItem(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if info then return info.itemID, info.stackCount end
+    return nil
+  end
+  local _, count, _, _, _, _, link, _, _, id = GetContainerItemInfo(bag, slot)
+  return id or itemIDFromLink(link), count
+end
+
+local function countBags(list)
+  local counts = {}
+  for _, bag in ipairs(list) do
+    for slot = 1, containerSlots(bag) or 0 do
+      local id, count = containerItem(bag, slot)
+      if id then counts[id] = (counts[id] or 0) + (count or 1) end
+    end
+  end
+  local out = {}
+  for id, n in pairs(counts) do out[#out + 1] = { id, n } end
+  table.sort(out, function(a, b) return a[1] < b[1] end)
+  return out
+end
+
+local function collectBags()
+  local items = countBags({ 0, 1, 2, 3, 4 }) -- equipment bags include quivers and ammo pouches
+  local slot = INVSLOT_AMMO or 0
+  local uses = api(UnitUsesAmmo, "player")
+  local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(api(GetInventoryItemLink, "player", slot))
+  local ammo
+  if type(id) == "number" and id > 0 then
+    local count = 0
+    for _, row in ipairs(items) do if row[1] == id then count = row[2]; break end end
+    ammo = { id = id, count = count, usesAmmo = uses }
+  elseif uses ~= nil then
+    ammo = { usesAmmo = uses }
+  end
+  return { money = GetMoney(), items = items, ammo = ammo }
+end
+
+local function collectBank()
+  local list = { -1 }
+  for b = 5, 11 do list[#list + 1] = b end
+  return { items = countBags(list) }
+end
+
+local function collectLockouts()
+  if not GetNumSavedInstances then return nil, "no lockout API" end
+  local out = {}
+  for i = 1, GetNumSavedInstances() do
+    local name, id, reset, diff, locked, _, _, isRaid, maxPlayers, diffName, numEnc, encProgress = GetSavedInstanceInfo(i)
+    if locked then out[#out + 1] = { name = name, resetIn = reset, difficulty = diffName, raid = isRaid, bosses = numEnc, killed = encProgress } end
+  end
+  return { lockouts = out }
+end
+
+local ItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() end
+
+-- Reputation as the reputation panel shows it. Collapsed headers are reported, not expanded:
+-- expanding would change the player's UI state.
+local function collectRep()
+  local out, collapsed = {}, {}
+  local modern = C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex
+  local n = modern and C_Reputation.GetNumFactions() or (GetNumFactions and GetNumFactions())
+  if not n then return nil, "no reputation API" end
+  local header, headerID
+  for i = 1, n do
+    local name, standing, lo, hi, value, isHeader, isCollapsed, hasRep, id
+    if modern then
+      local f = C_Reputation.GetFactionDataByIndex(i) or {}
+      name, standing, lo, hi, value = f.name, f.reaction, f.currentReactionThreshold, f.nextReactionThreshold, f.currentStanding
+      isHeader, isCollapsed, hasRep, id = f.isHeader, f.isCollapsed, f.isHeaderWithRep, f.factionID
+    else
+      local _
+      name, _, standing, lo, hi, value, _, _, isHeader, isCollapsed, hasRep, _, _, id = GetFactionInfo(i)
+    end
+    if name then
+      if isHeader then
+        header, headerID = name, id
+        if isCollapsed then collapsed[#collapsed + 1] = name end
+      end
+      if not isHeader or hasRep then
+        out[#out + 1] = { id = id, name = name, group = header ~= name and header or nil,
+          groupID = header ~= name and headerID or nil, standing = standing,
+          label = standing and _G["FACTION_STANDING_LABEL" .. standing] or nil, value = value, min = lo, max = hi }
+      end
+    end
+  end
+  return { factions = out, collapsed = collapsed }
+end
+
+-- Talents per tree for the active group (and the other group when dual spec exists).
+-- GetTalentTabInfo's returns differ between client generations, so points are summed from ranks.
+local function talentGroup(group)
+  local tabs = {}
+  for tab = 1, GetNumTalentTabs() do
+    local a, b = GetTalentTabInfo(tab, false, false, group)
+    local name = type(a) == "string" and a or b
+    local list, spent = {}, 0
+    for i = 1, GetNumTalents(tab, false, false) do
+      local tname, _, tier, column, rank, maxRank = GetTalentInfo(tab, i, false, false, group)
+      if tname then
+        rank = rank or 0
+        spent = spent + rank
+        if rank > 0 then list[#list + 1] = { name = tname, tier = tier, col = column, rank = rank, max = maxRank } end
+      end
+    end
+    table.sort(list, function(x, y) return x.tier < y.tier or (x.tier == y.tier and x.col < y.col) end)
+    tabs[#tabs + 1] = { name = name, points = spent, talents = list }
+  end
+  return tabs
+end
+
+-- Newer clients (Forever included) keep class talents in one C_Traits tree: nodes are split into
+-- the three class trees by the two widest horizontal gaps, the way the talent window lays them out.
+local function traitTalents()
+  local T, CT = C_Traits, C_ClassTalents
+  local cid = CT.GetActiveConfigID()
+  local ci = cid and T.GetConfigInfo(cid)
+  if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" or not ci.treeIDs[1] then return nil, "no active talent config" end
+  local nodes = {}
+  for _, nid in ipairs(T.GetTreeNodes(ci.treeIDs[1]) or {}) do
+    local ni = T.GetNodeInfo(cid, nid)
+    local eid = type(ni) == "table" and ((ni.activeEntry and ni.activeEntry.entryID) or (ni.entryIDs and ni.entryIDs[1]))
+    local e = eid and T.GetEntryInfo(cid, eid)
+    local d = type(e) == "table" and e.definitionID and T.GetDefinitionInfo(e.definitionID)
+    if type(d) == "table" then
+      local name = d.overrideName
+      if not name and d.spellID and C_Spell and C_Spell.GetSpellInfo then
+        local sp = C_Spell.GetSpellInfo(d.spellID)
+        name = type(sp) == "table" and sp.name or nil
+      end
+      nodes[#nodes + 1] = { name = name, spell = d.spellID, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
+        x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0 }
+    end
+  end
+  if #nodes == 0 then return nil, "no talent nodes" end
+  local xs, seen = {}, {}
+  for _, n in ipairs(nodes) do if not seen[n.x] then seen[n.x] = true; xs[#xs + 1] = n.x end end
+  table.sort(xs)
+  local gaps = {}
+  for i = 2, #xs do gaps[#gaps + 1] = { at = xs[i], size = xs[i] - xs[i - 1] } end
+  table.sort(gaps, function(a, b) return a.size > b.size end)
+  local cuts = {}
+  for i = 1, math.min(2, #gaps) do cuts[#cuts + 1] = gaps[i].at end
+  table.sort(cuts)
+  local trees = { { points = 0, talents = {} }, { points = 0, talents = {} }, { points = 0, talents = {} } }
+  for _, n in ipairs(nodes) do
+    local t = 1
+    for _, c in ipairs(cuts) do if n.x >= c then t = t + 1 end end
+    n.tree = t
+  end
+  for t = 1, 3 do
+    local ys, cols, sy, sx = {}, {}, {}, {}
+    for _, n in ipairs(nodes) do
+      if n.tree == t then
+        if not sy[n.y] then sy[n.y] = true; ys[#ys + 1] = n.y end
+        if not sx[n.x] then sx[n.x] = true; cols[#cols + 1] = n.x end
+      end
+    end
+    table.sort(ys); table.sort(cols)
+    local rowOf, colOf = {}, {}
+    for i, v in ipairs(ys) do rowOf[v] = i end
+    for i, v in ipairs(cols) do colOf[v] = i end
+    for _, n in ipairs(nodes) do
+      if n.tree == t then
+        trees[t].points = trees[t].points + n.rank
+        if n.rank > 0 then
+          trees[t].talents[#trees[t].talents + 1] = { name = n.name, spell = n.spell, tier = rowOf[n.y], col = colOf[n.x], rank = n.rank, max = n.max }
+        end
+      end
+    end
+    table.sort(trees[t].talents, function(a, b) return a.tier < b.tier or (a.tier == b.tier and a.col < b.col) end)
+  end
+  return { active = 1, source = "C_ClassTalents", unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil,
+    groups = { { group = 1, trees = trees } } }
+end
+
+local function collectTalents()
+  if not (GetNumTalentTabs and GetTalentInfo and GetNumTalents and GetNumTalentTabs() > 0) then
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetTreeNodes then return traitTalents() end
+    return nil, "no talent API"
+  end
+  local active = GetActiveTalentGroup and GetActiveTalentGroup() or 1
+  local groups = GetNumTalentGroups and GetNumTalentGroups() or 1
+  local out = { active = active, unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil, groups = {} }
+  for g = 1, groups do out.groups[#out.groups + 1] = { group = g, trees = talentGroup(g) } end
+  return out
+end
+
+-- Forever's legacy tree (C_Traits config type 3), the same reads DungeonsForeverClass makes:
+-- each node's rank, position, points needed in the tree, and its spell name and description.
+local LEGACY_TREES = { "专业", "冒险", "充裕" }
+local function collectLegacy()
+  local T = C_Traits
+  if not (T and T.GetConfigsByType and T.GetConfigInfo and T.GetTreeNodes and T.GetNodeInfo) then return nil, "no legacy tree API" end
+  local configs = T.GetConfigsByType(3)
+  local cid = type(configs) == "table" and configs[1]
+  if not cid then return nil, "no legacy tree config" end
+  local ci = T.GetConfigInfo(cid)
+  if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" then return nil, "no legacy trees" end
+  local out = { trees = {} }
+  for _, tid in ipairs(ci.treeIDs) do
+    local nodes = T.GetTreeNodes(tid)
+    if type(nodes) == "table" and #nodes > 0 and #out.trees < 3 then
+      local tree = { id = tid, name = LEGACY_TREES[#out.trees + 1], spent = 0, nodes = {} }
+      for _, nid in ipairs(nodes) do
+        local ni = T.GetNodeInfo(cid, nid)
+        if type(ni) == "table" then
+          local nd = { id = nid, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
+            x = (tonumber(ni.posX) or 0), y = (tonumber(ni.posY) or 0) }
+          for _, c in ipairs(ni.conditionIDs or {}) do
+            local cd = T.GetConditionInfo and T.GetConditionInfo(cid, c)
+            local need = type(cd) == "table" and tonumber(cd.spentAmountRequired) or 0
+            if need > (nd.needSpent or 0) then nd.needSpent = need end
+          end
+          local entry = type(ni.activeEntry) == "table" and ni.activeEntry.entryID
+          local e = entry and T.GetEntryInfo and T.GetEntryInfo(cid, entry)
+          local d = type(e) == "table" and e.definitionID and T.GetDefinitionInfo and T.GetDefinitionInfo(e.definitionID)
+          if type(d) == "table" and d.spellID then
+            nd.spell = d.spellID
+            local sp = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(d.spellID)
+            nd.name = type(sp) == "table" and sp.name or nil
+            local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(d.spellID)
+            if type(desc) == "string" and desc ~= "" then nd.desc = desc:sub(1, 400) end
+          end
+          tree.spent = tree.spent + nd.rank
+          tree.nodes[#tree.nodes + 1] = nd
+        end
+      end
+      table.sort(tree.nodes, function(a, b) return a.y < b.y or (a.y == b.y and a.x < b.x) end)
+      out.trees[#out.trees + 1] = tree
+    end
+  end
+  if T.GetTreeCurrencyInfo and out.trees[1] then
+    local cur = T.GetTreeCurrencyInfo(cid, out.trees[1].id, false)
+    if type(cur) == "table" and cur[1] then out.available, out.total = tonumber(cur[1].quantity), tonumber(cur[1].maxQuantity) end
+  end
+  return out
+end
+
+-- Quests an NPC actually offered when the player opened its dialog. Lets the assistant learn
+-- what quest data gets wrong (a missing prerequisite, a higher level gate). Reads only the
+-- dialog the player opened; nothing is clicked or requested.
+local MAX_OFFER_NPCS = 300
+local function dialogNpc()
+  local guid = UnitGUID and UnitGUID("npc")
+  if type(guid) ~= "string" then return nil end
+  local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+  if kind ~= "Creature" then return nil end
+  return tonumber(id)
+end
+
+-- full = the list is everything the NPC offers right now (gossip or greeting window);
+-- a single quest detail window only proves that one quest is offered.
+local function offeredQuests(event)
+  local ids = {}
+  if event == "GOSSIP_SHOW" then
+    if not (C_GossipInfo and C_GossipInfo.GetAvailableQuests) then return nil end
+    for _, q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+      if not q.questID then return nil end
+      ids[#ids + 1] = q.questID
+    end
+    return ids, true
+  elseif event == "QUEST_GREETING" then
+    if not (GetNumAvailableQuests and GetAvailableQuestInfo) then return nil end
+    for i = 1, GetNumAvailableQuests() do
+      local id = select(5, GetAvailableQuestInfo(i))
+      if not id then return nil end
+      ids[#ids + 1] = id
+    end
+    return ids, true
+  elseif event == "QUEST_DETAIL" then
+    local id = GetQuestID and GetQuestID()
+    if not id or id == 0 then return nil end
+    return { id }, false
+  end
+end
+
+local function recordOffers(event)
+  local npc = dialogNpc()
+  if not npc then return end
+  local ids, full = offeredQuests(event)
+  if not ids then return end
+  chardb.offers = chardb.offers or {}
+  local level = UnitLevel("player")
+  local prev = chardb.offers[npc]
+  local q = {}
+  if not full and prev and prev.lvl == level then
+    for _, id in ipairs(prev.q or {}) do q[#q + 1] = id end
+    full = prev.full
+  end
+  for _, id in ipairs(ids) do
+    local seen = false
+    for _, x in ipairs(q) do if x == id then seen = true break end end
+    if not seen then q[#q + 1] = id end
+  end
+  table.sort(q)
+  chardb.offers[npc] = { t = time(), lvl = level, q = q, full = full or false }
+  local list = {}
+  for id, e in pairs(chardb.offers) do list[#list + 1] = { npc = id, t = e.t, lvl = e.lvl, q = e.q, full = e.full } end
+  table.sort(list, function(a, b) return a.t > b.t end)
+  for i = #list, MAX_OFFER_NPCS + 1, -1 do chardb.offers[list[i].npc] = nil; list[i] = nil end
+  emit("offers", { npcs = list })
+end
+
+local EQUIP_TOOLTIP = "ForeverLinkEquipmentTooltip"
+local equipTooltip
+
+local function enchantTooltipText(slot, link)
+  local itemString = link:match("|H([^|]+)|h") or link
+  local plain, replaced = itemString:gsub("^(item:%d+:)%d+", "%10", 1)
+  if replaced == 0 then return end
+  equipTooltip = equipTooltip or api(CreateFrame, "GameTooltip", EQUIP_TOOLTIP, UIParent, "GameTooltipTemplate")
+  local tip = equipTooltip
+  if not tip then return end
+
+  api(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
+  api(tip.ClearLines, tip)
+  api(tip.SetHyperlink, tip, plain)
+  local baseline = {}
+  for i = 1, api(tip.NumLines, tip) or 0 do
+    local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+    local text = line and api(line.GetText, line)
+    if type(text) == "string" then baseline[text] = (baseline[text] or 0) + 1 end
+  end
+
+  local result
+  if next(baseline) then
+    api(tip.ClearLines, tip)
+    api(tip.SetInventoryItem, tip, "player", slot)
+    for i = 1, api(tip.NumLines, tip) or 0 do
+      local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+      local text = line and api(line.GetText, line)
+      if type(text) == "string" and (baseline[text] or 0) > 0 then
+        baseline[text] = baseline[text] - 1
+      elseif type(text) == "string" and #text > 0 and #text <= 200 then
+        -- Ignore inventory-only differences such as binding and durability. Require
+        -- a single extra green line, the standard color for a permanent enchant.
+        local r, g, b = api(line.GetTextColor, line)
+        if r and g and b and g > r and g > b then
+          if result then result = nil; break end
+          result = text
+        end
+      end
+    end
+  end
+  api(tip.Hide, tip)
+  return result
+end
+
+-- Equipped items by inventory slot (1 head .. 19 tabard); empty slots are left out.
+local function collectEquip(durabilityOnly)
+  if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
+  local out = {}
+  for slot = 1, 19 do
+    local link = api(GetInventoryItemLink, "player", slot)
+    local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
+    if id then
+      local cur, max = api(GetInventoryItemDurability, "player", slot)
+      local detail = { cur = cur, max = max }
+      if not durabilityOnly then
+        local field = type(link) == "string" and link:match("item:%d+:(%d*)[:|]")
+        local enchant = field and tonumber(field)
+        detail.enchantUnknown = not field or nil
+        if enchant and enchant > 0 then
+          detail.enchant = enchant
+          detail.enchantText = enchantTooltipText(slot, link)
+        end
+        local name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subclassID = api(ItemInfo, link or id)
+        detail.name = type(name) == "string" and name or type(link) == "string" and link:match("|h%[(.-)%]|h") or nil
+        if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
+        if slot == 18 and classID == 2 then detail.subclass = subclassID end
+      end
+      out[#out + 1] = { slot, id, next(detail) and detail or nil }
+    end
+  end
+  return { items = out }
+end
+
+local function collectRepair()
+  local copper, canRepair = api(GetRepairAllCost)
+  if type(copper) ~= "number" or (canRepair == false and copper > 0) then return nil, "no repair quote at this merchant" end
+  local equipment = collectEquip(true)
+  local missing
+  for _, item in ipairs(equipment and equipment.items or {}) do
+    local d = item[3]
+    if d and type(d.cur) == "number" and type(d.max) == "number" then
+      missing = (missing or 0) + math.max(0, d.max - d.cur)
+    end
+  end
+  return { copper = copper, missing = missing }
+end
+
+local function attackPower(fn)
+  local base, pos, neg = api(fn, "player")
+  if type(base) == "number" then return { base = base, pos = pos, neg = neg } end
+end
+
+local function collectStats()
+  local speed, min, max = api(UnitRangedDamage, "player")
+  local main, off = api(UnitAttackSpeed, "player")
+  local _, armor = api(UnitArmor, "player")
+  local attributes, resistances, ratingBonus = {}, {}, {}
+  for i, name in ipairs({ "strength", "agility", "stamina", "intellect", "spirit" }) do
+    local _, effective = api(UnitStat, "player", i)
+    attributes[name] = effective
+  end
+  for i, name in ipairs({ "holy", "fire", "nature", "frost", "shadow", "arcane" }) do
+    local _, effective = api(UnitResistance, "player", i)
+    resistances[name] = effective
+  end
+  for key, id in pairs({ meleeHit = CR_HIT_MELEE, rangedHit = CR_HIT_RANGED, spellHit = CR_HIT_SPELL,
+    meleeCrit = CR_CRIT_MELEE, rangedCrit = CR_CRIT_RANGED, spellCrit = CR_CRIT_SPELL,
+    meleeHaste = CR_HASTE_MELEE, rangedHaste = CR_HASTE_RANGED, spellHaste = CR_HASTE_SPELL,
+    defense = CR_DEFENSE_SKILL, expertise = CR_EXPERTISE, dodge = CR_DODGE, parry = CR_PARRY, block = CR_BLOCK }) do
+    ratingBonus[key] = api(GetCombatRatingBonus, id)
+  end
+  local data = {
+    rangedAP = attackPower(UnitRangedAttackPower), meleeAP = attackPower(UnitAttackPower),
+    rangedCrit = api(GetRangedCritChance), meleeCrit = api(GetCritChance), hitModifier = api(GetHitModifier),
+    rangedDamage = speed and { min = min, max = max, speed = speed } or nil,
+    attackSpeed = main and { main = main, off = off } or nil,
+    attributes = next(attributes) and attributes or nil, resistances = next(resistances) and resistances or nil,
+    armor = armor, healthMax = api(UnitHealthMax, "player"),
+    manaMax = api(UnitPowerMax, "player", 0) or api(UnitManaMax, "player"),
+    ratingBonus = next(ratingBonus) and ratingBonus or nil,
+  }
+  if next(data) then return data end
+  return nil, "no supported stat reads"
+end
+
+local function collectPet()
+  if select(2, api(UnitClass, "player")) ~= "HUNTER" then return nil, "hunter only" end
+  local present = api(UnitExists, "pet")
+  if not present or present == 0 then
+    if present ~= nil then return { present = false } end
+    return nil, "no pet presence API"
+  end
+  local pet = C_PetInfo or {}
+  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
+  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
+  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
+  if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
+  return { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
+    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
+    damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
+    trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
+    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints) }
+end
+
+local function collectAuras()
+  local modern = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+  if not (modern or UnitBuff) then return nil, "no player buff API" end
+  local buffs, clock = {}, api(GetTime)
+  local textureOnly = false
+  for i = 1, 64 do
+    local name, spellID, expires
+    if modern then
+      local ok, aura = pcall(modern, "player", i, "HELPFUL")
+      if not ok then modern = nil
+      elseif type(aura) == "table" then name, spellID, expires = aura.name, aura.spellId, aura.expirationTime end
+    end
+    if not modern then
+      if not UnitBuff then return nil, "no usable player buff API" end
+      local ok, a, _, c, _, _, f, g, _, _, j, k = pcall(UnitBuff, "player", i)
+      if not ok then return nil, "player buffs unavailable" end
+      name = a
+      if type(c) == "string" or type(g) == "number" then
+        spellID, expires = k, g -- legacy rank and icon precede count
+      else
+        spellID, expires = j, f
+      end
+    end
+    if name == nil then break end
+    if type(name) == "string" and not name:find("\\", 1, true) then
+      local remaining = type(expires) == "number" and expires > 0 and clock and math.max(0, math.ceil(expires - clock)) or nil
+      buffs[#buffs + 1] = { name = name, spellID = type(spellID) == "number" and spellID or nil, remainingSeconds = remaining }
+    else
+      textureOnly = true
+    end
+  end
+  if textureOnly then return nil, "player buff API returned textures without names" end
+  return { buffs = buffs }
+end
+
+local function collectMeta()
+  local data = { bindLocation = api(GetBindLocation) }
+  local skills = collectSkills()
+  for _, skill in ipairs(skills and skills.skills or {}) do
+    if (skill.skillLine == 762 or RIDING[skill.name]) and type(skill.rank) == "number" then
+      data.ridingRank = math.max(data.ridingRank or 0, skill.rank)
+    end
+  end
+  local currency = C_CurrencyInfo or {}
+  local count = api(currency.GetCurrencyListSize or GetCurrencyListSize)
+  if type(count) == "number" then
+    local rows = {}
+    for i = 1, math.min(count, 100) do
+      if currency.GetCurrencyListInfo then
+        local row = api(currency.GetCurrencyListInfo, i)
+        if type(row) == "table" and row.name and not row.isHeader then
+          rows[#rows + 1] = { id = row.currencyID, name = row.name, quantity = row.quantity }
+        end
+      else
+        local name, header, _, _, _, quantity = api(GetCurrencyListInfo, i)
+        if type(name) == "string" and not header and type(quantity) == "number" then
+          rows[#rows + 1] = { name = name, quantity = quantity }
+        end
+      end
+    end
+    data.currencies = rows
+  end
+  if next(data) then return data end
+  return nil, "no supported character metadata read"
+end
+
+-- Which auction house the player opened. Gadgetzan, Booty Bay and Everlook are the only auction
+-- houses in their zones, so the zone tells a neutral house from the player's faction house.
+local NEUTRAL_AH_MAPS = { [1446] = true, [1434] = true, [1452] = true, [71] = true, [210] = true, [224] = true, [83] = true }
+local NEUTRAL_AH_ZONES = { ["Tanaris"] = true, ["Stranglethorn Vale"] = true, ["Cape of Stranglethorn"] = true, ["Winterspring"] = true,
+  ["塔纳利斯"] = true, ["荆棘谷"] = true, ["荆棘谷海角"] = true, ["冬泉谷"] = true }
+local MAX_AH_VISITS = 40
+-- Only an auction house opened in this session labels prices; Auctionator's saved values may be from either house.
+local sessionMarket
+local openAuction, waitingForOwned, mailboxOpen
+local RESULT_LIMIT = 500
+local LOT_LOOKBACK = 3 * 86400 -- up to 48h listed, plus time for delivery and the inbox read
+
+local function modernOwned()
+  return not (Auctionator and Auctionator.Constants and Auctionator.Constants.IsLegacyAH and GetNumAuctionItems)
+    and C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo
+end
+
+local function readOwned(event)
+  local modern = not not modernOwned()
+  if not openAuction or event ~= (modern and "OWNED_AUCTIONS_UPDATED" or "AUCTION_OWNED_LIST_UPDATE") then return end
+  if not modern and not (GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemTimeLeft) then return end
+  local items, at = {}, time()
+  for i = 1, modern and C_AuctionHouse.GetNumOwnedAuctions() or GetNumAuctionItems("owner") do
+    local id, quantity, buyout, bucket
+    if modern then
+      local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
+      if not info then return end -- incomplete cache, wait for the next update
+      if info.status == 1 then
+        -- buyoutAmount covers the whole auction on this client, as the legacy total does.
+        id, quantity, buyout = info.itemKey.itemID, info.quantity, info.buyoutAmount
+        local seconds = info.timeLeftSeconds
+        if seconds then bucket = seconds < 1800 and 1 or seconds < 7200 and 2 or seconds < 43200 and 3 or 4 end
+      end
+    else
+      local _, _, count, _, _, _, _, _, _, total, _, _, _, _, _, status, item = GetAuctionItemInfo("owner", i)
+      if status ~= 1 then
+        id = item or (GetAuctionItemLink and itemIDFromLink(GetAuctionItemLink("owner", i)))
+        if not id or not count then return end
+        quantity, buyout, bucket = count, total, GetAuctionItemTimeLeft("owner", i)
+      end
+    end
+    if id and quantity and quantity > 0 then
+      buyout = buyout or 0
+      items[#items + 1] = {item = id, quantity = quantity, buyout = buyout,
+        unitBuyout = math.floor(buyout / quantity + 0.5), timeLeft = bucket}
+    end
+  end
+  waitingForOwned = false
+  table.sort(items, function(a, b)
+    if a.item ~= b.item then return a.item < b.item end
+    if a.quantity ~= b.quantity then return a.quantity < b.quantity end
+    if a.unitBuyout ~= b.unitBuyout then return a.unitBuyout < b.unitBuyout end
+    return (a.timeLeft or 0) < (b.timeLeft or 0)
+  end)
+  local houses = chardb.auctions or {}
+  chardb.auctions = houses
+  local lots, seen = {}, {}
+  local function keep(row, house, observed)
+    local key = table.concat({house, row.item, row.quantity, row.unitBuyout}, ":")
+    if seen[key] or #lots >= RESULT_LIMIT or observed < at - LOT_LOOKBACK then return end
+    seen[key] = true
+    lots[#lots + 1] = {item = row.item, quantity = row.quantity, buyout = row.buyout, unitBuyout = row.unitBuyout,
+      house = house, at = observed}
+  end
+  for _, row in ipairs(items) do keep(row, sessionMarket, at) end
+  for _, row in ipairs(chardb.auctionLots or {}) do keep(row, row.house, row.at) end
+  chardb.auctionLots = lots
+  local previous = houses[sessionMarket]
+  if previous and json(previous.items) == json(items) then return end
+  houses[sessionMarket] = {at = at, items = items}
+  emit("auctions", {houses = houses})
+end
+
+local function auctionSubject(template, subject)
+  if not template or not subject then return false end
+  local pattern = template:gsub("%%%d+%$s", "%%s"):gsub("([^%w])", "%%%1"):gsub("%%%%s", ".+")
+  return subject:match("^" .. pattern .. "$") ~= nil
+end
+
+local function resultHouse(row)
+  local house, listedAt = "house-unknown", nil
+  for _, lot in ipairs(chardb.auctionLots or {}) do
+    if lot.at >= row.at - LOT_LOOKBACK and lot.item == row.item and lot.quantity == row.quantity
+      and (not row.gross or (lot.buyout or lot.unitBuyout * lot.quantity) == row.gross) then
+      if listedAt and house ~= lot.house then return "house-unknown" end
+      house, listedAt = lot.house, math.max(listedAt or 0, lot.at)
+    end
+  end
+  return house, listedAt
+end
+
+local function invoiceItemID(name)
+  local id = C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemInfoInstant(name)
+  if id then return id end
+  local getName = C_Item and C_Item.GetItemNameByID or GetItemInfo
+  if not getName then return end
+  for _, lot in ipairs(chardb.auctionLots or {}) do
+    if getName(lot.item) == name then
+      if id and id ~= lot.item then return nil end
+      id = lot.item
+    end
+  end
+  return id
+end
+
+local function emitAuctionResults(owner)
+  local items = {}
+  for _, entry in ipairs(db.auctionResults or {}) do
+    if entry.owner == owner then items[#items + 1] = entry.result end
+  end
+  emit("auctionResults", {items = items})
+end
+
+local function readAuctionMail()
+  if not (mailboxOpen and GetInboxNumItems and GetInboxHeaderInfo and GetInboxInvoiceInfo) then return end
+  local at, owner, used = time(), characterKey(), {}
+  local records = db.auctionResults or {}
+  for i = 1, GetInboxNumItems() do
+    local _, _, _, subject, money, _, days, _, _, returned, _, canReply, gm = GetInboxHeaderInfo(i)
+    if type(days) == "number" and days > 0 and not (returned or canReply or gm) then
+      local invoice, name, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+      local row
+      local expired = auctionSubject(AUCTION_EXPIRED_MAIL_SUBJECT, subject)
+      local cancelled = auctionSubject(AUCTION_REMOVED_MAIL_SUBJECT, subject)
+      if (expired or cancelled) and GetInboxItem then
+        local itemName, id, _, quantity = GetInboxItem(i, 1)
+        if itemName then
+          row = {status = expired and "expired" or "cancelled", item = id or invoiceItemID(itemName), name = itemName,
+            quantity = quantity, depositLost = deposit}
+        end
+      elseif invoice == "seller" and name then
+        local gross = bid and bid > 0 and bid or buyout
+        local net = money and money > 0 and money or (gross and deposit and cut and gross + deposit - cut)
+        row = {status = "sold", item = invoiceItemID(name), name = name, quantity = count, gross = gross,
+          depositReturned = deposit, cut = cut, net = net}
+      end
+      if row then
+        -- No stable mail ID. Match by item and inferred expiration, one record per visible letter.
+        local key = json({row.status, row.name, row.quantity or 0, row.gross or 0})
+        local expires = at + days * 86400
+        local match, distance
+        for _, entry in ipairs(records) do
+          if not used[entry] and entry.owner == owner and entry.key == key then
+            local delta = math.abs(entry.expires - expires)
+            if delta <= 120 and (not distance or delta < distance) then match, distance = entry, delta end
+          end
+        end
+        if not match then
+          row.at = at
+          row.house, row.seenListedAt = resultHouse(row)
+          match = {owner = owner, key = key, expires = expires, result = row}
+          records[#records + 1] = match
+        end
+        used[match] = true
+      end
+    end
+  end
+  while #records > RESULT_LIMIT do table.remove(records, 1) end
+  db.auctionResults = records
+  chardb.auctionInboxSeen = true
+  emitAuctionResults(owner)
+end
+
+local function emitAuctionScan(openedAt)
+  if not (db.sinks.clog and C_Log and C_Log.LogMessage) then return end
+  local prof = type(DungeonsForeverProfDB) == "table" and DungeonsForeverProfDB.prof
+  local scans = type(prof) == "table" and prof.auctionFullScans
+  if type(scans) ~= "table" then return end
+  local best, at = nil, db.lastAuctionScanAt or 0
+  for _, batch in pairs(scans) do
+    if type(batch) == "table" and (batch.c == true or batch.c == 1) and type(batch.completedAt) == "number"
+        and batch.completedAt >= openedAt and batch.completedAt > at then
+      best, at = batch, batch.completedAt
+    end
+  end
+  if not best then return end
+  local items, ref, covered = {}, {}, {}
+  for _, field in ipairs({"items", "ref"}) do
+    local rows = best[field]
+    for id, row in pairs(type(rows) == "table" and rows or {}) do
+      if type(id) == "number" and not covered[id] and type(row) == "table"
+          and type(row.p) == "number" and row.p > 0 and type(row.q) == "number" then
+        local depth, levels = {}, type(row.d) == "table" and row.d or {}
+        for i = 1, 5 do
+          local level = levels[i]
+          if type(level) ~= "table" or type(level[1]) ~= "number" or level[1] <= 0
+              or type(level[2]) ~= "number" or level[2] <= 0 then break end
+          depth[i] = {level[1], level[2]}
+        end
+        if #depth > 0 then items[#items + 1] = {id, depth[1][1], depth[1][2], row.q, row.p, depth}
+        else ref[#ref + 1] = {id, row.p, row.q} end
+        covered[id] = true
+      end
+    end
+  end
+  emit("ahScan", {at = at, market = sessionMarket, items = items, ref = ref})
+  db.lastAuctionScanAt = at
+end
+local function auctionOpened()
+  if openAuction then return end
+  local ok, p = pcall(collectPos)
+  if not ok or type(p) ~= "table" then p = {} end
+  local neutral = (p.mapID and NEUTRAL_AH_MAPS[p.mapID]) or (p.zone and NEUTRAL_AH_ZONES[p.zone])
+  local v = { market = neutral and "neutral" or "faction", open = time(), zone = p.zone, subzone = p.subzone,
+    mapID = p.mapID, npc = dialogNpc(), who = UnitName and UnitName("player") or nil }
+  -- Account-wide so the companion can match each saved full scan to the house it came from.
+  db.ahVisits = db.ahVisits or {}
+  table.insert(db.ahVisits, v)
+  while #db.ahVisits > MAX_AH_VISITS do table.remove(db.ahVisits, 1) end
+  sessionMarket = v.market
+  openAuction = v
+  emit("ah", v, true)
+  if modernOwned() and C_AuctionHouse.QueryOwnedAuctions then
+    waitingForOwned = true
+    C_Timer.After(1, function()
+      if openAuction == v and waitingForOwned then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end
+    end)
+  end
+end
+local function auctionClosed()
+  local v = openAuction
+  openAuction, waitingForOwned = nil, false
+  if sessionMarket and v and not v.close then
+    v.close = time()
+    emit("ah", v, true)
+    pcall(emitAuctionScan, v.open)
+  end
+end
+
+-- Scanned prices come from Auctionator's own database (no scanning here). Auctionator keeps one
+-- price per item for the faction and the neutral house alike, so each read is labelled with the
+-- house last opened this session ("saved" before any), and a value last seen at the other house is left out.
+local function collectPrices()
+  local api = Auctionator and Auctionator.API and Auctionator.API.v1
+  if not (api and api.GetAuctionPriceByItemID) then return nil, "Auctionator not loaded" end
+  local wanted = {}
+  for _, pair in ipairs(collectBags().items) do wanted[pair[1]] = true end
+  for _, prof in pairs(chardb.recipes or {}) do
+    for _, r in ipairs(prof.recipes or {}) do
+      if r.item then wanted[r.item] = true end
+      for _, m in ipairs(r.mats or {}) do wanted[m[1]] = true end
+    end
+  end
+  local market = sessionMarket or "saved"
+  chardb.ahMarket = nil -- written by 0.2.0; it outlived the session that set it
+  chardb.priceSeen = chardb.priceSeen or {}
+  local seen = chardb.priceSeen
+  seen.faction, seen.neutral = seen.faction or {}, seen.neutral or {}
+  local mine, other = seen[market] or {}, seen[market == "neutral" and "faction" or "neutral"]
+  local out = {}
+  for id in pairs(wanted) do
+    local price = api.GetAuctionPriceByItemID(ADDON_NAME, id)
+    local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON_NAME, id)
+    local elsewhere
+    if price then
+      if market == "saved" then -- not attributable to either house
+      elseif other[id] == price and mine[id] ~= price then price, age, elsewhere = nil, nil, true
+      else mine[id] = price end
+    end
+    -- Forever exposes item info under C_Item; the old global is gone on this client.
+    local name, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = ItemInfo(id)
+    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor, bind = bind, otherHouse = elsewhere } end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  return { source = "Auctionator", market = market, prices = out }
+end
+
+local function readSpellName(id)
+  local name = api(GetSpellInfo, id)
+  if name then return name end
+  local info = api(C_Spell and C_Spell.GetSpellInfo, id)
+  return type(info) == "table" and info.name or nil
+end
+
+local function collectActionbars()
+  if not has("GetActionInfo") then return nil, "no action slot API" end
+  local slots = {}
+  for i = 1, 120 do
+    local kind, id = api(GetActionInfo, i)
+    if type(id) == "number" and (kind == "spell" or kind == "item" or kind == "macro") then
+      local name
+      if kind == "spell" then name = readSpellName(id)
+      elseif kind == "item" then name = api((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
+      end
+      slots[#slots + 1] = { slot = i, type = kind, id = id, name = name }
+    end
+  end
+  return { slots = slots }
+end
+
+local MACRO_LINES = { cast = true, castsequence = true, castrandom = true, use = true, userandom = true,
+  showtooltip = true, show = true, petattack = true, petfollow = true, stopcasting = true, startattack = true }
+local function macroBody(body, aliases)
+  local lines = {}
+  for line in body:gmatch("[^\r\n]+") do
+    local head, rest = line:match("^%s*([/#][^%s]+)%s*(.*)$")
+    local command = head and (aliases[head:lower()] or head:sub(2):lower())
+    if command and MACRO_LINES[command] then
+      -- Keep cast/use clauses and common unit tokens. Chat, scripts and named target commands stay local.
+      if command == "petattack" or command == "petfollow" or command == "startattack" or command == "stopcasting" then
+        line = "/" .. command
+      else
+        line = head:sub(1, 1) .. command .. (rest == "" and "" or " " .. rest)
+        local function selector(prefix, unit)
+          if unit:match("^party%d+$") or unit:match("^raid%d+$") or unit == "player" or unit == "pet" or unit == "focus"
+            or unit == "mouseover" or unit == "target" or unit == "targettarget" or unit == "cursor" then return prefix .. unit end
+          return prefix .. "redacted"
+        end
+        line = line:gsub("(@)([^,%]%s]+)", selector):gsub("(target=)([^,%]%s]+)", selector)
+        line = line:gsub("Player%-%d+%-%x+", "[redacted]"):gsub("Pet%-([%w%-]+)", "[redacted]")
+      end
+      lines[#lines + 1] = line
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
+local function collectMacros()
+  if not (has("GetNumMacros") and has("GetMacroInfo")) then return nil, "no macro API" end
+  local account, character = api(GetNumMacros)
+  if type(account) ~= "number" or type(character) ~= "number" then return nil, "macro counts unavailable" end
+  local items, aliases = {}, {}
+  for command in pairs(MACRO_LINES) do
+    for i = 1, 12 do
+      local alias = _G["SLASH_" .. command:upper() .. i]
+      if type(alias) == "string" then aliases[alias:lower()] = command end
+    end
+  end
+  for _, group in ipairs({ {0, account, "account"}, {MAX_ACCOUNT_MACROS or 120, character, "character"} }) do
+    for i = group[1] + 1, group[1] + math.min(group[2], 200) do
+      local name, icon, body = api(GetMacroInfo, i)
+      if type(name) == "string" and type(body) == "string" then
+        local spells, unresolved = {}, 0
+        for line in macroBody(body, aliases):gmatch("[^\n]+") do
+          local command, rest = line:match("^/(%a+) (.+)$")
+          if command == "cast" or command == "castrandom" or command == "castsequence" then
+            for token in rest:gsub("%b[]", ""):gsub("reset=%S+%s*", ""):gmatch("[^,;]+") do
+              local label = token:match("^%s*!?(.-)%s*$")
+              local stem, rank = label:match("^(.-)%s*%([^%d]*(%d+)%)$")
+              local lookup = stem or label
+              local info = api(C_Spell and C_Spell.GetSpellInfo, lookup)
+              local id = tonumber(lookup:match("spell:(%d+)")) or (type(info) == "table" and info.spellID)
+                or select(7, api(GetSpellInfo, lookup))
+              if type(id) == "number" and id > 0 then spells[#spells + 1] = { id = id, rank = tonumber(rank) }
+              elseif label ~= "" and label ~= "null" then unresolved = unresolved + 1 end
+            end
+          end
+        end
+        items[#items + 1] = { id = i, scope = group[3], icon = type(icon) == "number" and icon or nil,
+          spells = spells, unresolved = unresolved }
+      end
+    end
+  end
+  return { items = items }
+end
+
+local function collectSpellbook()
+  local book = C_SpellBook or {}
+  local modern = has("C_SpellBook.GetNumSpellBookSkillLines") and has("C_SpellBook.GetSpellBookSkillLineInfo")
+    and has("C_SpellBook.GetSpellBookItemInfo")
+  local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+  local spellType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+  local count = api(modern and book.GetNumSpellBookSkillLines or GetNumSpellTabs)
+  if type(count) ~= "number" then return nil, "no player spellbook API" end
+  local tabs = {}
+  for tab = 1, math.min(count, 32) do
+    local name, offset, size
+    if modern then
+      local row = api(book.GetSpellBookSkillLineInfo, tab)
+      if row and (not row.offSpecID or row.offSpecID == 0) then name, offset, size = row.name, row.itemIndexOffset, row.numSpellBookItems end
+    else
+      local label, _, first, length = api(GetSpellTabInfo, tab)
+      name, offset, size = label, first, length
+    end
+    if type(name) == "string" and type(offset) == "number" and type(size) == "number" then
+      local spells, byName = {}, {}
+      for slot = offset + 1, offset + math.min(size, 750) do
+        local id, label, subtext
+        if modern then
+          local row = api(book.GetSpellBookItemInfo, slot, bank)
+          if row and (not spellType or not row.itemType or row.itemType == spellType) and not row.isFutureSpell and not row.isOffSpec
+            and not api(book.IsSpellBookItemLowRank, slot, bank) then
+            id, label, subtext = row.spellID or row.actionID, row.name, row.subName
+            subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
+          end
+        else
+          local kind, spell = api(GetSpellBookItemInfo, slot, BOOKTYPE_SPELL or "spell")
+          if not kind or kind == "SPELL" then
+            local fallback
+            label, subtext, fallback = api(GetSpellBookItemName, slot, BOOKTYPE_SPELL or "spell")
+            id = spell or fallback
+          end
+        end
+        if type(id) == "number" and id > 0 then
+          label = label or readSpellName(id)
+          local rank = type(subtext) == "string" and tonumber(subtext:match("%d+")) or nil
+          local key = label or id
+          local index = byName[key] or (#spells + 1)
+          local old = spells[index]
+          if not old or (rank or 0) >= (old.rank or 0) then
+            spells[index] = { id = id, name = label, rank = rank }
+            byName[key] = index
+          end
+        end
+      end
+      tabs[#tabs + 1] = { name = name, spells = spells }
+    end
+  end
+  return { tabs = tabs }
+end
+
+local function collectPvp()
+  local today = api(GetPVPSessionStats)
+  local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
+  local week, weekHonor = api(GetPVPThisWeekStats)
+  local lifetime = api(GetPVPLifetimeStats)
+  local rankID = api(UnitPVPRank, "player")
+  local rankName, rank = api(GetPVPRankInfo, rankID)
+  local kills = { lifetime = lifetime, session = today, yesterday = yesterday, week = week }
+  local data = {
+    honorableKills = next(kills) and kills or nil, rank = rank or (rankID == 0 and 0 or nil), rankName = rankName,
+    rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor, yesterdayHonor = yesterdayHonor,
+    honor = api(UnitHonor, "player") or api(GetHonorCurrency), honorMax = api(UnitHonorMax, "player"),
+  }
+  if next(data) then return data end
+  return nil, "no honor API"
+end
+
+local function collectAchievements()
+  local total, completed = api(GetNumCompletedAchievements)
+  local points = api(GetTotalAchievementPoints)
+  if completed ~= nil or points ~= nil then return { completed = completed, total = total, points = points } end
+  return nil, "no achievement counts"
+end
+
+local function collectCollections()
+  local mounts = api(GetNumCompanions, "MOUNT")
+  local pets = api(GetNumCompanions, "CRITTER")
+  local _, battlePets = api(C_PetJournal and C_PetJournal.GetNumPets)
+  local mountIDs = api(C_MountJournal and C_MountJournal.GetMountIDs)
+  if type(mountIDs) == "table" and has("C_MountJournal.GetMountInfoByID") then
+    local known, collected = 0, 0
+    for _, id in ipairs(mountIDs) do
+      local present = select(11, api(C_MountJournal.GetMountInfoByID, id))
+      if type(present) == "boolean" then known = known + 1; if present then collected = collected + 1 end end
+    end
+    if known > 0 then mounts = collected end
+  end
+  local toys = api(C_ToyBox and C_ToyBox.GetNumLearnedToys)
+  local data = { mounts = mounts, companionPets = pets, battlePets = battlePets, toys = toys }
+  if next(data) then return data end
+  return nil, "no collection counts"
+end
+
+local function collectCombatIdentity()
+  local player = api(UnitGUID, "player")
+  if type(player) ~= "string" then return nil, "no player GUID API" end
+  local instance, kind = api(GetInstanceInfo)
+  return { player = player, pet = api(UnitGUID, "pet"), instance = (kind == "raid" or kind == "party") and instance or nil }
+end
+
+local collectors = {
+  player = collectPlayer, quests = collectQuests, skills = collectSkills,
+  recipes = collectRecipes, bags = collectBags, bank = collectBank,
+  lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
+  stats = collectStats, pet = collectPet, auras = collectAuras, meta = collectMeta, repair = collectRepair,
+  actionbars = collectActionbars, macros = collectMacros, spellbook = collectSpellbook, pvp = collectPvp,
+  achievements = collectAchievements, collections = collectCollections, combatIdentity = collectCombatIdentity,
+}
+
+local schedule
+local function run(kind)
+  if (kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "actionbars" or kind == "macros")
+    and api(InCombatLockdown) then
+    pending[kind] = true
+    return
+  end
+  local ok, data, reason = pcall(collectors[kind])
+  if not ok then
+    -- Values can be restricted in combat on newer clients: retry afterwards.
+    if kind ~= "repair" then pending[kind] = true end
+    emit("error", { kind = kind, err = "collector_failed", combat = api(InCombatLockdown) }, true)
+    return
+  end
+  if data == nil then
+    emit(kind .. ".unavailable", { reason = reason })
+    return
+  end
+  if kind == "recipes" then
+    chardb.recipes = chardb.recipes or {}
+    chardb.recipes[data.profession] = data
+    emit("recipes", data) -- the profession name travels in the payload (it may contain spaces)
+    schedule("prices", 2) -- reagent and product prices for the recipes just read
+    return
+  end
+  emit(kind, data, kind == "repair")
+end
+
+-- Coalesce bursts of events into one read per kind.
+local scheduled = {}
+schedule = function(kind, delay)
+  if scheduled[kind] then return end
+  scheduled[kind] = true
+  C_Timer.After(delay or 0.5, function()
+    scheduled[kind] = nil
+    run(kind)
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local events = {
+  QUEST_LOG_UPDATE = "quests", QUEST_ACCEPTED = "quests", QUEST_REMOVED = "quests",
+  QUEST_TURNED_IN = "quests", UNIT_QUEST_LOG_CHANGED = "quests",
+  SKILL_LINES_CHANGED = "skills", CHAT_MSG_SKILL = "skills",
+  TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
+  NEW_RECIPE_LEARNED = "recipes",
+  BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
+  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank",
+  UPDATE_INSTANCE_INFO = "lockouts",
+  PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
+  ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
+  PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
+  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
+  PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
+  ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
+  PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet",
+  CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta",
+  TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
+  CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
+  UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
+}
+
+-- Position: checked every 10 s, written only after moving 0.8 map units or changing map,
+-- so standing still costs nothing and each write stays a small record.
+local POS_STEP, lastPos = 0.8, nil
+local function posTick()
+  local ok, p = pcall(collectPos)
+  if not ok or not p or not p.x then return end
+  if lastPos and lastPos.mapID == p.mapID and math.abs(lastPos.x - p.x) + math.abs(lastPos.y - p.y) < POS_STEP then return end
+  lastPos = p
+  emit("pos", p)
+end
+
+local function setCombatLogging()
+  if not (db.combatlog and has("LoggingCombat") and has("IsInInstance")) then return end
+  local _, itype = api(IsInInstance)
+  if type(itype) ~= "string" then return end
+  local want = itype == "party" or itype == "raid"
+  local ok, active = pcall(LoggingCombat)
+  if not ok then return end
+  if want and not active then
+    if pcall(LoggingCombat, true) then db.combatOwned = true end
+  elseif not want and db.combatOwned and active then
+    if pcall(LoggingCombat, false) then db.combatOwned = nil end
+  end
+end
+
+local function capabilities()
+  local caps = {}
+  for _, p in ipairs({ "C_QuestLog.GetQuestObjectives", "GetQuestLogLeaderBoard", "C_QuestLog.GetInfo",
+    "GetProfessions", "GetSkillLineInfo", "C_TradeSkillUI.GetAllRecipeIDs", "C_TradeSkillUI.GetRecipeSchematic",
+    "GetTradeSkillInfo", "GetCraftInfo", "C_Container.GetContainerItemInfo", "GetSavedInstanceInfo",
+    "ConsoleEcho", "C_Log.LogMessage", "LoggingChat", "LoggingCombat", "issecretvalue", "Auctionator.API.v1.GetAuctionPriceByItemID",
+    "UnitRangedAttackPower", "UnitAttackPower", "GetRangedCritChance", "GetCritChance", "GetHitModifier",
+    "UnitRangedDamage", "UnitAttackSpeed", "UnitStat", "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax", "UnitManaMax",
+    "GetCombatRatingBonus", "GetInventoryItemLink", "GetInventoryItemDurability", "GetRepairAllCost",
+    "UnitCreatureFamily", "GetPetHappiness", "GetPetLoyalty", "GetPetTalentPoints", "GetPetTrainingPoints",
+    "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetTrainingPoints",
+    "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo",
+    "GetActionInfo", "GetNumMacros", "GetMacroInfo", "GetNumSpellTabs", "GetSpellTabInfo", "GetSpellBookItemInfo",
+    "C_SpellBook.GetNumSpellBookSkillLines", "C_SpellBook.GetSpellBookItemInfo", "C_SpellBook.IsSpellBookItemLowRank", "UnitUsesAmmo", "UnitGUID",
+    "GetPVPLifetimeStats", "GetPVPSessionStats", "GetPVPYesterdayStats", "GetPVPThisWeekStats", "UnitPVPRank", "GetPVPRankInfo",
+    "GetPVPRankProgress", "UnitHonor", "GetHonorCurrency", "GetNumCompletedAchievements", "GetTotalAchievementPoints",
+    "GetNumCompanions", "C_MountJournal.GetMountIDs", "C_MountJournal.GetMountInfoByID", "C_PetJournal.GetNumPets",
+    "C_ToyBox.GetNumLearnedToys" }) do
+    caps[p] = has(p)
+  end
+  return caps
+end
+
+-- Writes one marker per channel. The companion reports which log files received
+-- which marker and how late. The unpadded C_Log marker goes first; the padded one
+-- follows 10 s later, so its arrival time shows whether padding is needed.
+local function probe()
+  local token = string.format("%s-%d", session, time())
+  local function mark(name) return string.format("%s PROBE %s sink=%s t=%d", PREFIX, token, name, time()) end
+  if C_Log and C_Log.LogMessage then pcall(C_Log.LogMessage, mark("clog-nopad")) end
+  for _, name in ipairs({ "chat", "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
+  if db.sinks.whisper then writeLine("whisper", mark("whisper")) end
+  C_Timer.After(10, function() writeLine("clog", mark("clog-padded")) end)
+  print("|cff88ccffForeverLink|r probe sent: " .. token)
+end
+
+local function fullSync()
+  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
+    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections" }) do run(kind) end
+  if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
+  if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
+end
+
+-- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
+local function lootPattern(template, token, capture)
+  if type(template) ~= "string" then return end
+  local a, b = template:find("%%" .. token)
+  if not a then a, b = template:find("%%%d+%$" .. token) end
+  if not a then return end
+  local function literal(s) return (s:gsub("(%W)", "%%%1")) end
+  return literal(template:sub(1, a - 1)) .. capture .. literal(template:sub(b + 1))
+end
+
+local function ownLootMoney(msg)
+  if type(msg) ~= "string" then return end
+  local coins
+  for _, template in pairs({ YOU_LOOT_MONEY, LOOT_MONEY_SPLIT }) do
+    local pattern = lootPattern(template, "s", "(.+)")
+    if pattern and pattern ~= "(.+)" then coins = msg:match("^" .. pattern .. "$") end
+    if coins then break end
+  end
+  if not coins then return end
+  local copper = 0
+  for _, row in ipairs({ { GOLD_AMOUNT, 10000 }, { SILVER_AMOUNT, 100 }, { COPPER_AMOUNT, 1 } }) do
+    local pattern = lootPattern(row[1], "d", "(%d+)")
+    if pattern and pattern ~= "(%d+)" then copper = copper + (tonumber(coins:match(pattern)) or 0) * row[2] end
+  end
+  if copper > 0 then return copper end
+end
+
+frame:SetScript("OnEvent", function(_, event, arg1, ...)
+  if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+    ForeverLinkDB = ForeverLinkDB or {}
+    ForeverLinkCharDB = ForeverLinkCharDB or {}
+    db, chardb = ForeverLinkDB, ForeverLinkCharDB
+    db.sinks = db.sinks or { clog = true }
+    if db.chatlog == nil then db.chatlog = true end
+    if db.combatlog == nil then db.combatlog = true end
+    for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "PLAYER_DEAD",
+      "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
+      "MERCHANT_SHOW", "TIME_PLAYED_MSG",
+      "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
+      "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
+      pcall(frame.RegisterEvent, frame, e)
+    end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if db.chatlog and LoggingChat and not LoggingChat() then LoggingChat(true) end
+    setCombatLogging()
+    run("combatIdentity")
+    if RequestRaidInfo then RequestRaidInfo() end
+    emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
+      chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
+    C_Timer.After(2, probe)
+    C_Timer.After(3, fullSync)
+    if not beating and C_Timer.NewTicker then
+      -- Lets the companion tell "nothing changed" from "the log channel stopped".
+      beating = true
+      C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
+      C_Timer.NewTicker(10, posTick)
+    end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    for kind in pairs(pending) do pending[kind] = nil; schedule(kind, 0.2) end
+    schedule("stats", 0.5)
+    schedule("auras", 0.5)
+    schedule("pet", 0.5)
+  elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
+    schedule("equip", 1)
+    schedule("stats", 1)
+    schedule("bags", 1)
+  elseif event == "UNIT_AURA" and arg1 == "player" then
+    schedule("auras", 1)
+    schedule("stats", 1)
+  elseif (event == "UNIT_PET" and arg1 == "player") or
+    ((event == "UNIT_HAPPINESS" or event == "UNIT_LEVEL" or event == "UNIT_MAXHEALTH") and arg1 == "pet") then
+    schedule("pet", 1)
+    if event == "UNIT_PET" then run("combatIdentity") end
+  elseif event == "MERCHANT_SHOW" then
+    run("repair") -- read while the quote is available; never query from a deferred combat retry
+  elseif event == "TIME_PLAYED_MSG" then
+    local level = ...
+    if type(arg1) == "number" and type(level) == "number" then emit("played", { totalSeconds = arg1, levelSeconds = level }) end
+  elseif event == "PLAYER_DEAD" then
+    emit("death", { at = time() }, true)
+  elseif event == "CHAT_MSG_MONEY" then
+    local copper = ownLootMoney(arg1)
+    if copper then emit("moneyLoot", { copper = copper, at = time() }, true) end
+  elseif event == "CHAT_MSG_LOOT" then
+    -- Only the player's own loot: the item link is kept, other players are skipped.
+    local ok, mine, id, count, lootName = pcall(function()
+      local msg = arg1
+      if type(msg) ~= "string" then return false end
+      local sources = { { "loot", LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE },
+        { "push", LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE },
+        { "created", LOOT_ITEM_CREATED_SELF, LOOT_ITEM_CREATED_SELF_MULTIPLE } }
+      for _, row in ipairs(sources) do
+        for i = 2, 3 do
+          local prefix = type(row[i]) == "string" and row[i]:match("^(.-)%%")
+          if prefix and prefix ~= "" and msg:find(prefix, 1, true) == 1 then
+            return row[1], itemIDFromLink(msg), tonumber(msg:match("[xX×]%s*(%d+)%D*$")) or 1, msg:match("|h%[(.-)%]|h")
+          end
+        end
+      end
+      return false
+    end)
+    if ok and mine and id then
+      local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+      local _, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = api(info, id)
+      emit("loot", { id = id, name = lootName, count = count, at = time(), instance = api(GetInstanceInfo),
+        origin = mine, vendor = vendor, bind = bind }, true)
+      schedule("bags", 1)
+    end
+  elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
+    local name, difficulty, size, success = ...
+    emit("encounter", { phase = event == "ENCOUNTER_START" and "start" or "end", id = arg1, name = name,
+      difficulty = difficulty, size = size, success = success == 1, at = time(), instance = select(1, GetInstanceInfo()) }, true)
+    if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
+  elseif event == "BOSS_KILL" then
+    emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
+  elseif event == "AUCTION_HOUSE_SHOW" then
+    pcall(auctionOpened)
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    pcall(auctionClosed)
+    schedule("prices", 0.5)
+  elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then
+    pcall(readOwned, event)
+  elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
+    mailboxOpen = event == "MAIL_SHOW"
+  elseif event == "MAIL_INBOX_UPDATE" then
+    pcall(readAuctionMail)
+  elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
+    pcall(recordOffers, event)
+  elseif event == "PLAYER_LOGOUT" then
+    -- nothing extra: db.last already holds the newest record of each kind
+  else
+    local kind = events[event]
+    if kind then
+      if kind == "player" then setCombatLogging() end
+      schedule(kind, kind == "recipes" and 1 or 0.5)
+      if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
+      if kind == "skills" then schedule("meta", 1) end
+      if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end
+      if kind == "macros" or kind == "spellbook" then schedule("actionbars", 1) end
+    end
+  end
+end)
+frame:RegisterEvent("ADDON_LOADED")
+
+SLASH_FOREVERLINK1 = "/flk"
+SlashCmdList.FOREVERLINK = function(msg)
+  local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
+  if cmd == "probe" then probe()
+  elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
+  elseif cmd == "sink" and sinks[arg] then
+    db.sinks[arg] = not db.sinks[arg] or nil
+    print(string.format("|cff88ccffForeverLink|r sink %s %s", arg, db.sinks[arg] and "on" or "off"))
+  elseif cmd == "pad" and tonumber(arg) then
+    db.padLines = math.max(0, math.min(100, tonumber(arg)))
+    print("|cff88ccffForeverLink|r padding lines: " .. db.padLines)
+  elseif cmd == "sinks" then
+    print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
+  else
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
+  end
+end

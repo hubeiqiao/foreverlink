@@ -1,0 +1,57 @@
+import {buildToolResult, evidenceFor} from './evidence.mjs'
+import {executeTool} from './tool-query.mjs'
+
+export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
+export const instructions = 'Start with character using view sources. Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.'
+
+export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
+  'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
+
+export function cleanLive(doc) {
+  for (const c of Object.values(doc?.characters || {})) {
+    const sections = c?.sections || {}
+    const player = sections.player?.data
+    if (player) for (const field of ['name', 'realm', 'guid']) delete player[field]
+    for (const q of sections.quests?.data?.quests || []) for (const o of q.objectives || []) delete o.text
+    for (const e of c?.errors || []) e.data = {err: 'collector_failed'}
+    for (const u of Object.values(c?.unavailable || {})) u.reason = 'collector_unavailable'
+    for (const macro of sections.macros?.data?.items || []) {
+      delete macro.name
+      delete macro.body
+      if (typeof macro.icon !== 'number') delete macro.icon
+    }
+    for (const slot of sections.actionbars?.data?.slots || []) if (slot.type === 'macro') delete slot.name
+  }
+  return doc
+}
+
+export function mergeMarket(live, market) {
+  for (const [id, sections] of Object.entries(market?.scans ?? {})) {
+    if (!Object.hasOwn(live.characters, id)) continue
+    const character = live.characters[id]
+    character.sections = {...character.sections, ...sections}
+  }
+  if (market) {
+    live.priceHistory = market.priceHistory
+    live.historyCoverage = market.historyCoverage
+  }
+  return live
+}
+
+export function assembleState(snapshot, state, db = null, history = {}) {
+  const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+  const character = state?.characters?.[owner]
+  const live = state && cleanLive({
+    ...state,
+    characters: character ? {[owner]: character} : {},
+    currentCharacter: owner ?? null,
+  })
+  return {snapshot, db, gear: db?.gear, live, owner, ...history}
+}
+
+export function callTool(name, args, input, now = Date.now() / 1000) {
+  if (args.id && args.id !== input.owner) throw Error('Unknown character')
+  const out = executeTool(name, args, input, now)
+  const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset)
+}

@@ -1,0 +1,189 @@
+import {factionName, placeName} from './name-catalog.mjs'
+import {classicOrigin, guardForever} from './forever-content.mjs'
+import {relevantNews} from './forever-news.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState, englishItem, inventoryCapture, itemNames} from './live-tools.mjs'
+import {questTools, questChain} from './quest-tools.mjs'
+import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
+import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
+import {farmTool, farmReport} from './farm-tools.mjs'
+import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
+
+const snapshotTools = ['summary', 'character', 'price'].map(name => ({
+  name,
+  description: {summary: 'Which character is available?', character: 'Show character state, bank contents, equipped items and enchants. Use section "bank" or "bags" for an inventory list.',
+    price: 'What was the last observed item price?'}[name],
+  inputSchema: {type: 'object', properties: {
+    ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
+    ...(name === 'price' ? {item: {type: 'string'}} : {}),
+    ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string',
+      description: 'For detail, return one section. Use bank or bags for a paginated item list, or equipment for equipped items.'}} : {}),
+  }},
+}))
+
+const newsTool = {
+  name: 'official_news', description: 'Recent official Blizzard changes relevant to this character, with source links.',
+  inputSchema: {type: 'object', properties: {since: {type: 'string', description: 'First day to include (YYYY-MM-DD). Defaults to the past seven days.'}}},
+}
+
+const legacy = [newsTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
+const groups = {
+  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory.', views: {
+    sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status',
+  }},
+  journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
+    quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps', news: 'official_news',
+  }},
+  equipment: {question: 'What gear and enchants do I have, and which upgrades give the most per gold?', views: {
+    upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
+  }},
+  economy: {question: 'What is my gold position, and what can I buy, craft or sell?', views: {
+    wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
+    listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
+  }},
+  activity: {question: 'What happened during play, and which farming locations paid best?', views: {
+    farm: 'farm_report', dungeon: 'dungeon_log',
+  }},
+  readiness: {question: 'What is missing from my loadout or raid preparation?', views: {
+    raid: 'raid_ready', loadout: 'loadout_audit',
+  }},
+  combat: {question: 'How did I and my pet perform in completed encounters?', views: {encounters: 'my_combat'}},
+  professions: {question: 'What are my profession ranks and learned recipes?', views: {recipes: 'professions'}},
+}
+const byName = new Map(legacy.map(t => [t.name, t]))
+export const tools = Object.entries(groups).map(([name, {question, views}]) => ({
+  name, description: question + ' Start with character / sources for data freshness.',
+  inputSchema: {type: 'object', additionalProperties: false, properties: {
+    ...Object.assign({}, ...Object.values(views).map(v => byName.get(v).inputSchema.properties)),
+    view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},
+  }},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+}))
+const catalog = tools.map(t => ({...t, views: Object.fromEntries(Object.entries(groups[t.name].views)
+  .map(([view, key]) => [view, byName.get(key).description.split('. ')[0]]))}))
+
+export function resolveTool(name, args) {
+  const group = Object.hasOwn(groups, name) ? groups[name] : null
+  if (group && args.view != null) return Object.hasOwn(group.views, args.view) ? group.views[args.view] : null
+  if (byName.has(name)) return name
+  return group ? Object.values(group.views)[0] : null
+}
+
+export function query(d, name, a = {}) {
+  if (name === 'summary') return {savedUTC: d.savedUTC, characters: d.characters.map(({id, job, level, copper, market, questieCompleted}) =>
+    ({id, job, level, copper: Number.isSafeInteger(copper) && copper >= 0 ? copper : null, market,
+      questCount: questieCompleted?.length ?? null}))}
+  const c = d?.characters?.find(x => x.id === a.id)
+  if (!c) throw Error('Unknown character')
+  if (name === 'character') return c
+  if (name === 'price' && /^(gr:)?[0-9:]+$/.test(a.item)) {
+    const p = d.markets[c.market]?.[a.item]
+    return p ? {...p, kind: 'lowest', house: 'house-unknown'} : {status: 'unknown', copper: null, why: 'No matching Auctionator observation'}
+  }
+  throw Error('Invalid query')
+}
+
+export const needsNews = new Set(['official_news', 'gear_upgrades', 'raid_ready', 'loadout_audit', 'whoami'])
+export const needsEquipmentNames = new Set(['gear_upgrades', 'upgrade_per_gold', 'character', 'loadout_audit'])
+const classicViews = new Set(['whoami', 'character', 'summary', 'quest_chain', 'quests', 'attunements',
+  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'loadout_audit', 'pvp_status',
+  'my_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
+
+export function executeTool(name, args, input, now = Date.now() / 1000) {
+  const id = args.id ?? input.owner ?? defaultCharacter(input.live, input.snapshot)
+  const news = needsNews.has(name) ? relevantNews(input.news, input.snapshot, input.live, id, now,
+    {since: args.since, instance: args.instance ?? args.where, spec: args.spec, limit: name === 'official_news' ? 12 : 3}) : null
+  if (name === 'official_news') return {character: id ?? null, origin: 'blizzard-forums',
+    ...news, status: news.changes.length ? 'known' : 'no_relevant_changes',
+    ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
+  const result = guardForever(queryTool(name, args, input, now)) ?? {status: 'not_in_forever', forever_verified: false}
+  return {...result, ...(classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
+    ...(news ? {recent_changes: news.changes} : {})}
+}
+
+function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
+  const capture = inventoryCapture(snapshot, cached, liveChar, kind, now)
+  if (!capture) return {status: 'unknown', items: [], count: null, as_of: null, why: `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
+  const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  const count = capture.counts.size
+  const end = Math.min(offset + 24, count)
+  const catalog = snapshot?.auctionItems
+  const zh = args.lang === 'zh'
+  const names = itemNames(liveChar, cached, args, db, {...catalog?.itemNames, ...(zh ? catalog?.itemNamesZh : {})})
+  const items = [...capture.counts.keys()].sort((a, b) => a - b).slice(offset, end).map(id => ({id,
+    name: (zh ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.n || db?.names?.items?.[id]
+      : englishItem(db, id, names[id], catalog?.itemNamesZh?.[id])) ?? null,
+    count: capture.counts.get(id),
+  }))
+  const {src, as_of} = capture.meta
+  return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}), src, as_of}
+}
+
+function queryTool(name, args, input, now) {
+  const {snapshot: d, live, db, gear, farm, combat, histories} = input
+  const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
+  args = {lang: 'en', ...args, id}
+  if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
+    owner: id ?? combat?.id, encounters: combat?.encounters ?? [], histories, db, gear, tools: catalog,
+  })
+  if (name === 'farm_report') {
+    const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)
+    const upgrades = id ? upgradePerGold(gear, db, d, live, {id, lang: args.lang}, now, id) : null
+    out.upgrade_per_gold = upgrades?.upgrades?.length ? {status: 'available'} :
+      {status: upgrades?.status ?? 'unknown', reason: upgrades?.reason ?? 'No owner data for auction upgrades.'}
+    return out
+  }
+  if (name === 'character') {
+    const cached = d?.characters?.find(c => c.id === id)
+    const liveChar = live?.characters?.[id]
+    const field = args.section
+    if (field === 'bank' || field === 'bags') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
+    const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
+    if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
+    const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
+    if (state?.equip?.items) {
+      state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
+    }
+    const raw = {...(cached ?? {id}), bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
+      ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
+    const context = raw.context
+    if (args.lang === 'en' && context) {
+      raw.context = {...context}
+      if (Array.isArray(context.reputation)) raw.context.reputation = context.reputation.map(r =>
+        ({...r, name: factionName(d, db, r.id, r.name)}))
+      if (Array.isArray(context.runs?.entries)) raw.context.runs = {...context.runs, entries: context.runs.entries.map(r =>
+        ({...r, instance: placeName(db, r.instance, r.instanceID, 'instances')}))}
+    }
+    if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
+      : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
+    return raw
+  }
+  if (contextToolNames.has(name)) return contextQuery(d, live, name, args, now, db, gear)
+  if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id)
+  if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
+  if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
+  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db)
+  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
+  if (name === 'price') return priceNow(d, live, args, now, db)
+  return query(d, name, args)
+}
+
+// Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
+function priceNow(d, live, args, now, db) {
+  const saved = /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
+  if (saved && saved.status !== 'unknown') return saved
+  const h = liveQuery(d, live, 'price_history', {...args, days: 1}, now, db)
+  if (!h.item) return {status: h.status, matches: h.matches ?? [], value: null,
+    why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
+  const houses = Object.fromEntries(['faction', 'neutral'].map(house => {
+    const latest = h.series?.[house]?.latest
+    return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
+      totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
+  }))
+  const known = Object.values(houses).some(Boolean)
+  return {item: h.item, name: h.name, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+    ...(known ? {} : {value: null, why: 'No auction observation for this item in either house.'})}
+}
+
+export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',
+  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'character', 'talents', 'reputation',
+  'professions', 'craft_plan', 'vendor_flips', 'price', 'price_history', 'loadout_audit', 'my_auctions', 'dungeon_log', 'income', 'my_combat', 'net_worth', 'live_status'].includes(name)

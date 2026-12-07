@@ -1,0 +1,290 @@
+import {byKey, english, placeName, spellName} from './name-catalog.mjs'
+import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
+import { characterCash, characterState, defaultCharacter, feedStatus, itemNames, profName } from './live-tools.mjs'
+import {equipmentLoadout} from './gear-tools.mjs'
+
+const tool = (name, title, description, properties = {}) => ({
+  name, title, description,
+  inputSchema: {type: 'object', properties, additionalProperties: false},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+})
+const lang = {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'}
+export const companionTools = [
+  tool('whoami', 'Character and data sources', 'Orient a new client with the owner, available tools and their data freshness.'),
+  tool('loadout_audit', 'Hunter loadout audit', 'Review equipped gear and enchants, missing Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo.',
+    {lang, spec: {type: 'string', enum: ['bm', 'mm', 'surv'], description: 'Optional Hunter specialization override.'}}),
+  tool('raid_ready', 'Raid readiness', 'See announced Forever raids, entry requirements, reputation gates and observed character readiness.',
+    {lang, instance: {type: 'string', description: 'A Forever raid name, such as Barrow Deeps, Hyjal Summit or Onyxia.'}}),
+  tool('my_combat', 'My encounter performance', 'Read damage, DPS, abilities and deaths from completed encounters with attributable owner or pet activity.',
+    {lang, limit: {type: 'integer', minimum: 1, maximum: 20}, instance: {type: 'string'}}),
+  tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
+]
+export const companionNames = new Set(companionTools.map(t => t.name))
+
+const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
+const latest = values => values.filter(Boolean).sort().at(-1) ?? null
+const normalized = s => String(s ?? '').normalize('NFKC').trim().toLowerCase()
+const instanceKey = s => normalized(s).replace(/[^\p{L}\p{N}]/gu, '')
+const asOf = (c, ...kinds) => latest(kinds.map(k => iso(c?.sections?.[k]?.eventTime)))
+const localName = (row, args) => (args.lang !== 'en' && row?.nameZh) || row?.name || null
+
+const FAMILY_KEYS = {'猫科': 'cat', '猫': 'cat', '狼': 'wolf', '野猪': 'boar', '熊': 'bear', '蝙蝠': 'bat', '风蛇': 'windserpent',
+  '掠食者': 'ravager', '狐狸': 'fox', '猛禽': 'raptor', '蜘蛛': 'spider', '巨猩猩': 'gorilla', '海龟': 'turtle'}
+
+function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories, args}) {
+  const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
+    [name, {as_of: iso(s.eventTime), source: s.source}]))
+  for (const [name, s] of Object.entries(c?.recipes || {})) {
+    const profession = args.lang === 'en' ? profName(name, args, db, s.data?.skillLine) : name
+    liveSections['recipes:' + profession] = {as_of: iso(s.eventTime), source: s.source}
+  }
+  for (const [name, u] of Object.entries(c?.unavailable || {})) {
+    if (!c.sections?.[name] || u.eventTime >= c.sections[name].eventTime) {
+      liveSections[name] = {as_of: iso(u.eventTime), status: 'unavailable', reason: u.reason}
+    }
+  }
+  const [cash, cashAt] = characterCash(snapshot, char, c)
+  const p = c?.sections?.player?.data
+  const scans = snapshot?.auctionScans?.[char?.auctionMarket] || {}
+  const priceDays = Object.values(live?.priceHistory?.[id] || {}).flatMap(house =>
+    Object.values(house).flatMap(days => days.map(([day]) => day)))
+  return {
+    character: id ? {id, name: p?.name ?? null, realm: p?.realm ?? null, level: p?.level ?? char?.level ?? null,
+      class: p?.class ?? char?.job ?? null, race: char?.race ?? null, zone: (args.lang === 'en' ? placeName(db, p?.zone,
+        p?.zone === p?.instance?.name ? p?.instance?.instanceID : undefined, 'instances') : p?.zone) ?? null,
+      copper: cash, cash_as_of: cashAt, goals: snapshot?.goals ?? null} : null,
+    status: id ? 'known' : 'unknown', feed: feedStatus(live, c, now),
+    as_of: latest([cashAt, ...Object.values(liveSections).map(s => s.as_of), ...Object.values(snapshot?.savedUTC || {})]),
+    sources: {
+      live: liveSections, channels: Object.fromEntries(Object.entries(live?.sources || {}).map(([k, v]) => [k, iso(v.lastLineAt)])),
+      snapshotFiles: snapshot?.savedUTC ?? {}, characterSections: char?.context?.saved_at ?? {},
+      snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
+      savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
+      livePriceHistory: iso(Math.max(...priceDays) * 86400),
+      questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
+      gearDatabase: gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
+      combatAndFarmHistory: histories ?? null,
+    },
+    addon: c?.client ? {version: c.client.data?.version, build: c.client.data?.build, as_of: iso(c.client.eventTime),
+      caps: c.client.data?.caps} : null,
+    tools: tools.map(t => ({name: t.name, answers: t.description.split('. ')[0], ...(t.views ? {views: t.views} : {})})),
+  }
+}
+
+function macroReferences(body) {
+  return (body || '').split(/\r?\n/).flatMap(line => {
+    const [, action, text] = line.match(/^\s*\/(cast|castrandom|castsequence)\s+(.+)$/i) || []
+    if (!action) return []
+    return text.replace(/\[[^\]]*\]/g, '').replace(/\breset=\S+\s*/gi, '')
+      .split(/[;,]/).map(v => v.trim().replace(/^!/, '')).filter(v => v && v.toLowerCase() !== 'null')
+  })
+}
+
+function audit({snapshot, char, c, args, base, names, db, gear}) {
+  const sections = c?.sections || {}
+  const bars = sections.actionbars?.data?.slots
+  const macros = sections.macros?.data?.items
+  const tabs = sections.spellbook?.data?.tabs
+  const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
+  const out = {...base, as_of: latest([asOf(c, 'actionbars', 'macros', 'spellbook', 'bags'), eq?.source.at]),
+    ...(eq ? {equipment: eq.items} : {}),
+    ammo: withAmmo(sections.bags?.data?.ammo, names)}
+  if (!Array.isArray(tabs) || !Array.isArray(bars)) {
+    return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.'}
+  }
+
+  const catalog = snapshot?.knowledge?.spells || []
+  const rotations = snapshot?.knowledge?.rotations || {}
+  const families = new Map(), labels = new Map()
+  for (const family of catalog) {
+    for (const id of family.ids) families.set(id, family)
+    for (const name of [family.name, family.nameZh]) if (name) labels.set(normalized(name), family)
+  }
+  const key = id => families.get(id)?.ids[0] ?? id
+  const known = new Map(), knownNames = new Map()
+  for (const spell of tabs.flatMap(t => t.spells || [])) {
+    const family = labels.get(normalized(spell.name))?.ids[0] ?? key(spell.id)
+    if ((known.get(family)?.rank ?? -1) <= (spell.rank ?? 0)) known.set(family, spell)
+    if (spell.name) knownNames.set(normalized(spell.name), family)
+  }
+  const talents = sections.talents?.data
+  const trees = talents?.groups?.find(g => g.group === talents.active)?.trees || talents?.groups?.[0]?.trees || []
+  const order = trees.map((t, i) => [t.points || 0, ['bm', 'mm', 'surv'][i]]).sort((a, b) => b[0] - a[0])
+  const spec = args.spec ?? (order[0]?.[0] > (order[1]?.[0] ?? 0) ? order[0][1] : null)
+  const recommended = new Set([75, 5384, 136, 883, ...((spec ? rotations[spec] : null) ?? Object.values(rotations).flat())])
+  const using = new Set(), lowerRank = [], unknownMacroSpells = []
+  const name = (id, fallback) => localName(families.get(id), args) ??
+    (args.lang === 'en' ? spellName(db, id, fallback) : fallback) ?? null
+  for (const row of bars) {
+    if (row.type !== 'spell') continue
+    const family = families.get(row.id)?.ids[0] ?? knownNames.get(normalized(row.name)) ?? row.id
+    using.add(family)
+    const highest = known.get(family)
+    if (highest && row.id !== highest.id) {
+      lowerRank.push({slot: row.slot, used: row.id, highest: highest.id, name: name(row.id, highest.name)})
+    }
+  }
+  const boundMacros = new Set(bars.filter(row => row.type === 'macro').map(row => row.id))
+  for (const macro of macros || []) for (const reference of new Set(macroReferences(macro.body))) {
+    const [, spell, rank] = reference.match(/^(.*?)\s*\(\s*(?:rank|等级|等級)\s*(\d+)\s*\)$/i) || [null, reference, null]
+    const family = labels.get(normalized(spell))
+    const familyId = family?.ids[0] ?? knownNames.get(normalized(spell))
+    const highest = known.get(familyId)
+    if (!highest) {
+      unknownMacroSpells.push({macro: macro.name, spell: reference.slice(0, 120)})
+      continue
+    }
+    if (boundMacros.has(macro.id)) {
+      using.add(familyId)
+      if (rank && highest.rank > Number(rank)) {
+        lowerRank.push({macro: macro.name, usedRank: Number(rank), highest: highest.id, name: name(highest.id, highest.name)})
+      }
+    }
+  }
+  for (const macro of macros || []) {
+    if (macro.unresolved > 0) unknownMacroSpells.push({macro: macro.id, spell: null, unresolved: macro.unresolved})
+    if (!boundMacros.has(macro.id)) continue
+    for (const spell of macro.spells || []) {
+      const family = key(spell.id), highest = known.get(family)
+      if (!highest) { unknownMacroSpells.push({macro: macro.id, spell: name(spell.id)}); continue }
+      using.add(family)
+      if (spell.rank && highest.rank > spell.rank) lowerRank.push({macro: macro.id, usedRank: spell.rank,
+        highest: highest.id, name: name(highest.id, highest.name)})
+    }
+  }
+  return {...out, status: 'known', spec, sources: {spellbook: asOf(c, 'spellbook'), bars: asOf(c, 'actionbars'),
+    macros: asOf(c, 'macros'), knowledge: snapshot?.knowledge?.sources?.DungeonsForeverClass ?? null},
+    learned: known.size, occupiedSlots: bars.length, macroCount: macros?.length ?? null,
+    missing: [...recommended].filter(id => known.has(id) && !using.has(id))
+      .map(id => ({id: known.get(id).id, name: name(id, known.get(id).name)})).slice(0, 20),
+    unlearned: [...recommended].filter(id => families.has(id) && !known.has(id))
+      .map(id => ({id, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
+    lowerRank: lowerRank.slice(0, 20), unknownMacroSpells: unknownMacroSpells.slice(0, 20),
+  }
+}
+
+function withAmmo(ammo, names) {
+  return ammo ? {...ammo, ...(ammo.id ? {name: names[ammo.id] ?? null} : {})} : null
+}
+
+function reputationGate(gate, snapshot, char, c, raid, now) {
+  const factions = snapshot?.factions_en ?? {}
+  const matches = row => [row.name, factions[row.id]].some(name => normalized(name) === normalized(gate.faction))
+  const live = c?.sections?.rep
+  const observed = live?.data?.factions?.find(matches)
+  const saved = char?.context?.reputation?.find(matches)
+  const liveAt = iso(live?.eventTime)
+  const savedAt = char?.context?.saved_at?.reputation
+  const useLive = observed && (!saved || (liveAt || '') >= (savedAt || ''))
+  const record = useLive ? observed : saved
+  const pending = !record && gateBeforeOpen(raid, gate, now)
+  if (pending) return {...gate, standing: null, value: null, as_of: null, ...pending}
+  return {...gate, standing: record?.label ?? record?.standing ?? null, value: record?.value ?? null,
+    as_of: (useLive ? liveAt : saved && savedAt) ?? null,
+    ...(record ? useLive ? {origin: 'live-game'} : classicOrigin : {}),
+    gate_status: 'unconfirmed', why: 'The exact reputation threshold has not been verified.'}
+}
+
+function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
+  const date = iso(now).slice(0, 10)
+  const goalDates = snapshot?.goals?.raid_dates ?? []
+  const lockouts = c?.sections?.lockouts
+  const bindings = char?.context?.bindings
+  const owned = item => bindings?.[item] ? Object.values(bindings[item])
+    .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : null
+  const raids = foreverRaids.map(raid => ({
+    ...raidSummary(raid, now, owned), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c, raid, now)),
+    lockout_observed: lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name) ?? null,
+  }))
+  const upcoming = goalDates.map(r => typeof r === 'string' ? {date: r} : r)
+    .filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r?.date) && r.date >= date && (!r.instance || raids.some(
+      raid => raid.name === instanceInfo(r.instance)?.name &&
+        r.date >= raid.opens_at.slice(0, 10)))).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5)
+    .map(r => ({...r, ...(r.instance ? {instance: instanceInfo(r.instance).name} : {})}))
+  const requested = args.instance || upcoming.find(r => r.instance)?.instance
+  const excluded = blockedInstance(requested)
+  if (excluded) return {...base, ...unavailableInstance(excluded), raids, upcoming}
+  const profile = raids.find(r => r.name === instanceInfo(requested)?.name)
+  if (requested && !profile) return {...base, status: 'unverified_for_forever', forever_verified: false,
+    reason: 'The requested instance has no verified Forever raid entry.', raids, upcoming}
+  const state = characterState(live, id, now, false, args.lang === 'en' ? {db, snapshot} : null)
+  const ammo = withAmmo(state?.ammo, names)
+  const tracked = (c?.sections?.equip?.data?.items || []).flatMap(([slot, , d]) =>
+    Number.isFinite(d?.cur) && d.max > 0 ? [{slot, percent: Math.round(d.cur / d.max * 100)}] : [])
+  const durability = tracked.length ? {observedSlots: tracked.length, lowestPercent: Math.min(...tracked.map(i => i.percent)),
+    low: tracked.filter(i => i.percent < 50), repairQuote: state?.repair?.copper != null ? state.repair : null, as_of: asOf(c, 'equip')} : null
+  const pet = state?.pet?.present != null ? state.pet : null
+  const family = pet?.family && (FAMILY_KEYS[pet.family] ?? instanceKey(pet.family))
+  const abilities = family && snapshot?.knowledge?.petAbilities?.[family]
+  const level = c?.sections?.player?.data?.level ?? char?.level ?? null
+  const selected = profile ?? null
+  const meetsLevel = level == null || !selected ? null : level >= selected.level
+  const attunement = selected?.attunement ?? {status: 'unknown'}
+
+  return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
+    ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using goals.example.json as a template.'}),
+    level, meets_level: meetsLevel, attunement, durability, ammo,
+    pet: pet && {...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})},
+    as_of: asOf(c, 'equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'lockouts'),
+    resistances: state?.stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
+    checklist: [
+      {check: 'level', status: meetsLevel == null ? 'unknown' : meetsLevel ? 'ready' : 'needs_level'},
+      {check: 'attunement', status: attunement.status === 'required' && attunement.item
+        ? attunement.owned > 0 ? 'ready' : attunement.owned === 0 ? 'missing_item' : 'unknown' : attunement.status},
+      {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
+      {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
+        ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
+      {check: 'pet', status: pet?.present === false ? 'call_pet' :
+        pet?.happiness == null ? 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
+    ],
+    notes: 'Raid availability tracks the published launch window. Personal access and lockout eligibility require in-game evidence.',
+  }
+}
+
+function pvp({snapshot, c, base}) {
+  const sec = c?.sections?.pvp
+  if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture.'}
+  const next = Number.isFinite(sec.data.rank) ? snapshot?.knowledge?.ranks?.[sec.data.rank + 1] : null
+  return {...base, status: 'known', as_of: iso(sec.eventTime), ...sec.data,
+    nextRank: next ? {rank: sec.data.rank + 1, rankPoints: next.points, cumulativeRankPoints: next.cumulative} : null,
+    rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}
+}
+
+function combat({encounters, args, snapshot, base, db}) {
+  const spellNames = {}
+  const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
+  for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
+  const term = instanceKey(args.instance)
+  const requested = instanceInfo(args.instance)
+  const excluded = blockedInstance(args.instance)
+  if (excluded) return {...base, ...unavailableInstance(excluded), encounters: []}
+  const instance = r => args.lang === 'en' ? placeName(db, r.instance, r.instanceID, 'instances') : r.instance
+  const rows = encounters.filter(r => !blockedInstance(r.instance) &&
+    (!term || [r.instance, instance(r)].some(n => instanceKey(n).includes(term)) ||
+      (requested && instanceInfo(r.instance)?.name === requested.name)))
+    .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
+  const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
+  return {...base, status: rows.length ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime),
+    ...(rows.length ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    encounters: rows.map(r => ({...r, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
+      instance: instance(r),
+      endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration),
+      petDps: dps(r.petDamage, r.duration), abilities: r.abilities.map(a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name}))})),
+  }
+}
+
+export function companionQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, options = {}) {
+  const id = options.owner ?? snapshot?.characters?.find(c => c.context)?.id ?? defaultCharacter(live, snapshot)
+  const char = snapshot?.characters?.find(c => c.id === id)
+  const c = live?.characters?.[id]
+  const base = {character: id, feed: feedStatus(live, c, now)}
+  const names = itemNames(c, char, args, null,
+    {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh)})
+  const view = {tools: [], encounters: [], ...options, snapshot, live, args, now, id, char, c, base, names}
+  if (name === 'whoami') return onboarding(view)
+  if (name === 'loadout_audit') return audit(view)
+  if (name === 'raid_ready') return raidReady(view)
+  if (name === 'pvp_status') return pvp(view)
+  if (name === 'my_combat') return combat(view)
+  throw Error('Invalid companion query')
+}

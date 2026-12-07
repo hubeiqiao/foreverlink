@@ -1,0 +1,463 @@
+-- Runs ForeverLink.lua against stubbed WoW APIs and prints every line the
+-- sinks would write, so tests/test_pipeline.py can feed them to the parser.
+-- Usage: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua [scenario]
+local path, scenario = arg[1], arg[2] or "basic"
+local lines = {}
+local handlers, timers = {}, {}
+local now = 1796400000
+
+local function chatFrame(name, shown)
+  return {
+    name = name,
+    IsShown = function() return shown end,
+    AddMessage = function(self, text) lines[#lines + 1] = text end,
+    RemoveMessagesByPredicate = function() end,
+  }
+end
+DEFAULT_CHAT_FRAME = chatFrame("ChatFrame1", true)
+ChatFrame1 = DEFAULT_CHAT_FRAME
+ChatFrame10 = chatFrame("ChatFrame10", false)
+NUM_CHAT_WINDOWS = 10
+UIParent = {}
+SlashCmdList = {}
+LOOT_ITEM_SELF = "You receive loot: %s."
+LOOT_ITEM_PUSHED_SELF = "You receive item: %s."
+LOOT_ITEM_CREATED_SELF = "You create: %s."
+YOU_LOOT_MONEY = "You loot %s."
+LOOT_MONEY_SPLIT = "Your share of the loot is %s."
+GOLD_AMOUNT, SILVER_AMOUNT, COPPER_AMOUNT = "%d Gold", "%d Silver", "%d Copper"
+ChatFontNormal = {}
+function CreateFrame(kind, name)
+  if kind == "GameTooltip" then
+    if scenario == "legacy-state-apis" then error("Tooltip unavailable") end
+    local f = {}
+    function f:SetOwner(_, anchor) assert(anchor == "ANCHOR_NONE") end
+    function f:Hide() end
+    function f:ClearLines() self.count = 0 end
+    function f:NumLines() return self.count end
+    local function setLines(self, lines)
+      self.count = #lines
+      for i, line in ipairs(lines) do
+        local green = line:sub(1, 1) == "+"
+        _G[name .. "TextLeft" .. i] = {
+          GetText = function() return line end,
+          GetTextColor = function() return green and 0 or 1, 1, green and 0 or 1 end,
+        }
+      end
+    end
+    function f:SetInventoryItem(unit, slot)
+      assert(unit == "player" and slot == 2)
+      setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+    end
+    function f:SetHyperlink(link)
+      assert(link:find("item:15411:0:0", 1, true), "only the enchant field should change")
+      setLines(self, {"Fixture Necklace", "Binds when equipped", "+3 Stamina", "Durability 40 / 40"})
+    end
+    return f
+  end
+  local f = { events = {} }
+  function f:RegisterEvent(e) self.events[e] = true end
+  function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
+  function f:SetSize() end
+  function f:SetMaxLines() end
+  function f:SetFontObject() end
+  function f:Hide() end
+  function f:AddMessage(text) lines[#lines + 1] = text end
+  return f
+end
+function time() return now end
+function print(...) end
+function ConsoleEcho(text) lines[#lines + 1] = text end
+C_Log = { LogMessage = function(text) if text:sub(1,4) ~= "FLKP" then lines[#lines + 1] = text end end }
+local chatLogging = false
+function LoggingChat(v) if v ~= nil then chatLogging = v end return chatLogging end
+function LoggingCombat() return false end
+function GetBuildInfo() return "1.6.0", "99999", "Nov 25 2026", 16001 end
+function UnitFullName() return "Hunterx", "Dawnbringer" end
+function GetRealmName() return "Dawnbringer" end
+function UnitClass() return "Hunter", "HUNTER" end
+function UnitLevel() return 58 end
+function UnitXP() return 100 end
+function UnitXPMax() return 1000 end
+function UnitName() return "Hunterx" end
+function GetMoney() return 123456 end
+function GetRealZoneText() return "Stranglethorn Vale" end
+function GetSubZoneText() return "" end
+function GetInstanceInfo() return "Stranglethorn Vale", "none", 0, "", 5, 0, false, 0 end
+function IsInInstance() return false, "none" end
+function InCombatLockdown() return false end
+FACTION_STANDING_LABEL5 = "友善"
+FACTION_STANDING_LABEL6 = "尊敬"
+local factions = {
+  { "联盟", "", 6, 9000, 21000, 12000, false, false, true, false, false, false, false, 469 },
+  { "暴风城", "", 6, 9000, 21000, 15000, false, false, false, false, false, false, true, 72 },
+  { "海加尔山", "", 5, 3000, 9000, 4200, false, false, true, false, true, false, false, 9001 },
+  { "其他", "", 4, 0, 3000, 0, false, false, true, true, false, false, false, nil },
+}
+function GetNumFactions() return #factions end
+function GetFactionInfo(i) return unpack(factions[i]) end
+-- Classic Era style: GetTalentTabInfo returns id first; two talent groups (dual spec).
+local trees = { { "野兽控制", { { "狂野怒火", 7, 2, 1, 1 }, { "凶暴", 2, 2, 5, 5 } } }, { "射击", { { "致命射击", 2, 3, 5, 5 } } }, { "生存", {} } }
+function GetNumTalentTabs() return #trees end
+function GetTalentTabInfo(tab) return 360 + tab, trees[tab][1], "", "", 0 end
+function GetNumTalents(tab) return #trees[tab][2] end
+function GetTalentInfo(tab, i, _, _, group)
+  local t = trees[tab][2][i]
+  return t[1], "", t[2], t[3], group == 2 and 0 or t[4], t[5]
+end
+function GetActiveTalentGroup() return 1 end
+function GetNumTalentGroups() return 2 end
+function UnitCharacterPoints() return 0 end
+-- Class talents in one trait tree (config 88, tree 950): three clusters of columns.
+local classNodes = {
+  [11] = { ranksPurchased = 5, maxRanks = 5, posX = 1000, posY = 100, name = "凶暴" },
+  [12] = { ranksPurchased = 1, maxRanks = 1, posX = 1300, posY = 700, name = "狂野怒火" },
+  [13] = { ranksPurchased = 5, maxRanks = 5, posX = 5000, posY = 100, name = "致命射击" },
+  [14] = { ranksPurchased = 0, maxRanks = 3, posX = 9000, posY = 100, name = "生存本能" },
+}
+if scenario == "traits" then
+  GetNumTalentTabs = nil
+  C_ClassTalents = { GetActiveConfigID = function() return 88 end }
+end
+C_Traits = {
+  GetConfigsByType = function(kind) return kind == 3 and { 77 } or {} end,
+  GetConfigInfo = function(cid) return cid == 88 and { treeIDs = { 950 } } or { treeIDs = { 900, 901 } } end,
+  GetTreeNodes = function(tid) return tid == 950 and { 11, 12, 13, 14 } or tid == 900 and { 1, 2 } or {} end,
+  GetNodeInfo = function(cid, nid)
+    if cid == 88 then local n = classNodes[nid]; return { ranksPurchased = n.ranksPurchased, maxRanks = n.maxRanks, posX = n.posX, posY = n.posY, entryIDs = { 1000 + nid } } end
+    return ({ [1] = { ranksPurchased = 2, maxRanks = 5, posX = 2400, posY = 1750, conditionIDs = {} },
+    [2] = { ranksPurchased = 0, maxRanks = 1, posX = 4200, posY = 1750, conditionIDs = { 5 }, activeEntry = { entryID = 50 } } })[nid] end,
+  GetConditionInfo = function() return { spentAmountRequired = 5 } end,
+  GetEntryInfo = function(_, eid) return { definitionID = eid > 1000 and eid or 60 } end,
+  GetDefinitionInfo = function(def) if def > 1000 then return { overrideName = classNodes[def - 1000].name, spellID = 2000 + def } end return { spellID = 1234 } end,
+  GetTreeCurrencyInfo = function() return { { quantity = 6, maxQuantity = 8 } } end,
+}
+C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetSpellDescription = function() return "出售给商人的价格提高 2%。" end }
+local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
+function UnitGUID(unit) if unit == "npc" then return dialog end end
+C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
+function GetQuestID() return 92533 end
+function GetInventoryItemID(_, slot) return ({ [0] = 3030, [2] = 15411, [11] = 19325 })[slot] end
+local combat = false
+local attackPower, durability = 800, 35
+if scenario ~= "no-state-apis" then
+  function InCombatLockdown() return combat end
+  function UnitExists(unit) return unit == "pet" end
+  function UnitRangedAttackPower() return attackPower, 35, -10 end
+  function UnitAttackPower() return 400, 20, -5 end
+  function GetRangedCritChance() return 21.5 end
+  function GetCritChance() error("API is restricted") end
+  function GetHitModifier() return 4 end
+  function UnitRangedDamage() return 2.8, 150, 200 end
+  function UnitAttackSpeed() return 2.6, 1.8 end
+  function UnitStat(_, i) return 100, 100 + i * 2 end
+  function UnitArmor() return 2000, 2300, 300, 0 end
+  function UnitResistance(_, i) return 10, 10 + i end
+  function UnitHealthMax(unit) return unit == "pet" and 2400 or 3500 end
+  function UnitPowerMax() return 2100 end
+  CR_HIT_RANGED = 8
+  function GetCombatRatingBonus() return 2.5 end
+  function GetInventoryItemLink(_, slot)
+    return ({ [2] = "|Hitem:15411:1503:0|h[Neck]|h", [11] = "|Hitem:19325::0|h[Ring]|h" })[slot]
+  end
+  function GetInventoryItemDurability(_, slot) if slot == 2 then return durability, 40 end end
+  function GetRepairAllCost() return 250, true end
+  function UnitCreatureFamily() return "Cat" end
+  function UnitName(unit) return unit == "pet" and "Testcat" or "Hunterx" end
+  function GetPetHappiness() return 3, 125, 100 end
+  function GetPetLoyalty() return "Best Friend" end
+  function GetPetTrainingPoints() return 150, 20 end
+  function GetTime() return 100 end
+  C_UnitAuras = { GetAuraDataByIndex = function(unit, i)
+    assert(unit == "player")
+    if i == 1 then return {name = "Mongoose", spellId = 17538, expirationTime = 300} end
+  end }
+  if scenario == "legacy-state-apis" then
+    C_UnitAuras = nil
+    function UnitBuff(unit, i)
+      assert(unit == "player")
+      if i == 1 then return "Mongoose", "Rank 1", "icon", 1, nil, 600, 300, "player", nil, nil, 17538 end
+    end
+  end
+  function GetBindLocation() return "Darnassus" end
+  C_CurrencyInfo = {
+    GetCurrencyListSize = function() return 2 end,
+    GetCurrencyListInfo = function(i)
+      if i == 1 then return {name = "Tokens", isHeader = true} end
+      return {name = "Badge", currencyID = 7, quantity = 3}
+    end,
+  }
+  if scenario == "legacy-state-apis" then
+    C_CurrencyInfo = nil
+    function GetCurrencyListSize() return 2 end
+    function GetCurrencyListInfo(i)
+      if i == 1 then return "Tokens", true, true end
+      return "Badge", false, false, false, true, 3
+    end
+  end
+end
+C_Item = { GetItemInfo = function(id)
+  if type(id) == "string" then id = tonumber(id:match("item:(%d+)")) end
+  if id and id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50, nil, nil, 0 end
+end }
+-- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
+C_Map = {
+  GetBestMapForUnit = function() return 9001 end,
+  GetMapInfo = function(id) return ({ [9001] = { name = "麦索瑞尔", mapType = 5, parentMapID = 1452 }, [1452] = { name = "冬泉谷", mapType = 3, parentMapID = 1414 } })[id] end,
+  GetPlayerMapPosition = function(id) if id == 1452 then return { GetXY = function() return 0.5492, 0.5098 end } end end,
+}
+C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end, NewTicker = function() end }
+
+local questScenario = {
+  basic = {
+    { title = "Stranglethorn Vale", isHeader = true },
+    { title = "Raptor Mastery | test", questID = 194, level = 40,
+      objectives = { { text = "Stranglethorn Raptor slain: 3/10", type = "monster", finished = false, numFulfilled = 3, numRequired = 10 } } },
+    { title = "Bloodscalp Insight", questID = 584, level = 41, complete = true,
+      objectives = { { text = "Shrunken Head: 1/1", type = "item", finished = true, numFulfilled = 1, numRequired = 1 } } },
+  },
+  empty = {},
+  utf8 = {
+    { title = string.rep("Jöe 雪", 200), questID = 7, level = 1,
+      objectives = { { text = "Ö: 1/2", type = "item", finished = false, numFulfilled = 1, numRequired = 2 } } },
+  },
+}
+local entries = questScenario[scenario] or questScenario.basic
+C_QuestLog = {
+  GetNumQuestLogEntries = function() return #entries end,
+  GetInfo = function(i) return entries[i] end,
+  IsComplete = function(id) for _, e in ipairs(entries) do if e.questID == id then return e.complete or false end end end,
+  IsFailed = function() return false end,
+  GetQuestObjectives = function(id) for _, e in ipairs(entries) do if e.questID == id then return e.objectives end end end,
+}
+function GetProfessions() return 1, nil, nil, 2, 3 end
+local profs = { { "Alchemy", 150, 225, 171 }, [2] = { "Fishing", 75, 150, 356 }, [3] = { "Cooking", 120, 150, 185 } }
+function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
+function GetNumSkillLines() return 2 end
+function GetSkillLineInfo(i)
+  if i == 1 then return "Riding", false, false, 75, 0, 0, 150 end
+  return "Unrelated", false, false, 250, 0, 0, 300
+end
+if scenario ~= "no-state-apis" then
+  function GetActionInfo(slot)
+    if slot == 1 then return "spell", 75 end
+    if slot == 120 then return "macro", 121 end
+  end
+  function GetNumMacros() return 1, 1 end
+  SLASH_CAST2 = "/施放"
+  function GetMacroInfo(i)
+    if i == 1 then return "Shot", 42, "/cast Auto Shot\n/whisper PrivateOther secret" end
+    if i == 121 then return "Trap", 43, "/施放 [@PrivateOther] Freezing Trap" end
+  end
+  function GetSpellInfo(id) return ({[75] = "Auto Shot", [3044] = "Arcane Shot", [14281] = "Arcane Shot"})[id] end
+  function GetNumSpellTabs() return 1 end
+  function GetSpellTabInfo() return "Marksmanship", 1, 0, 3 end
+  function GetSpellBookItemInfo(i) return "SPELL", ({75, 3044, 14281})[i] end
+  function GetSpellBookItemName(i) return GetSpellInfo(({75, 3044, 14281})[i]), ({"", "Rank 1", "Rank 2"})[i] end
+  if scenario == "modern-loadout" then
+    GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo, GetSpellBookItemName = nil, nil, nil, nil
+    Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 2 } }
+    C_SpellBook = {
+      GetNumSpellBookSkillLines = function() return 1 end,
+      GetSpellBookSkillLineInfo = function() return {name = "Marksmanship", itemIndexOffset = 0, numSpellBookItems = 3} end,
+      GetSpellBookItemInfo = function(i)
+        local id = ({75, 3044, 14281})[i]
+        return {itemType = 2, spellID = id, name = GetSpellInfo(id), subName = ({"", "Rank 1", "Rank 2"})[i]}
+      end,
+    }
+  end
+  function GetPVPLifetimeStats() return 120, 0, 6 end
+  function GetPVPSessionStats() return 3, 0 end
+  function GetPVPYesterdayStats() return 9, 320 end
+  function GetPVPThisWeekStats() return 30, 850 end
+  function UnitPVPRank() return 9 end
+  function GetPVPRankInfo() return "Sergeant", 3 end
+  function GetPVPRankProgress() return 0.4 end
+  function GetNumCompletedAchievements() return 500, 20 end
+  function GetTotalAchievementPoints() return 100 end
+  C_PetJournal = { GetNumPets = function() return 100, 5 end }
+end
+C_Container = {
+  GetContainerNumSlots = function(bag) return bag == 0 and 4 or bag == 4 and 1 or 0 end,
+  GetContainerItemInfo = function(bag, slot)
+    if bag == 4 then return { itemID = 3030, stackCount = 70 } end
+    local items = { { itemID = 2453, stackCount = 7 }, { itemID = 2452, stackCount = 4 }, { itemID = 2453, stackCount = 3 },
+      { itemID = 3030, stackCount = 30 } }
+    return items[slot]
+  end,
+}
+function GetNumSavedInstances() return 0 end
+local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
+local owned, queries = true, 0
+local legacy = scenario == "sales-legacy"
+if legacy then
+  function GetNumAuctionItems() return owned and 1 or 0 end
+  function GetAuctionItemInfo()
+    return "Potion", nil, 2, nil, nil, nil, nil, nil, nil, 1000, nil, "PrivateBidder", nil, nil, nil, 0, 3827
+  end
+  function GetAuctionItemTimeLeft() return 3 end
+elseif scenario == "sales" or scenario == "sales-query" then
+  C_AuctionHouse = {
+    QueryOwnedAuctions = function() queries = queries + 1 end,
+    GetNumOwnedAuctions = function() return owned and 1 or 0 end,
+    GetOwnedAuctionInfo = function()
+      -- This client reports the whole auction's buyout, not a unit price (arrows: 1400 for 75600 copper).
+      return {itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 1000, status = 1,
+        timeLeftSeconds = 18000, bidder = "PrivateBidder"}
+    end,
+  }
+end
+if scenario == "sales" then
+  AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled: %1$s."
+  function GetInboxNumItems() return 5 end
+  function GetInboxHeaderInfo(i)
+    local subject = (i == 2 or i == 3) and "Auction expired: Bruiseweed"
+      or i == 5 and "Auction cancelled: Potion." or "Other subject"
+    return nil, nil, i == 3 and "PrivateSender" or "Auction House", subject,
+      i == 1 and 960 or 0, 0, 30 - (now - 1796400005) / 86400, 1, false, false, false, i == 3
+  end
+  function GetInboxInvoiceInfo(i)
+    if i == 1 then return "seller", "Potion", "PrivateBuyer", 1000, 1000, 10, 50, nil, nil, nil, 2 end
+    if i == 4 then return "buyer", "Other item", "PrivateSeller", 200, 200 end
+  end
+  function C_Item.GetItemInfoInstant(name) if name == "Potion" then return 3827 end end
+  function GetInboxItem(i)
+    if i == 2 or i == 3 then return "Bruiseweed", 2453, nil, 3 end
+    if i == 5 then return "Potion", 3827, nil, 2 end
+  end
+end
+Auctionator = { API = { v1 = {
+  GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
+  GetAuctionAgeByItemID = function(_, id) return 0 end,
+} } }
+local recipeReads = 0
+C_TradeSkillUI = {
+  GetAllRecipeIDs = function()
+    assert(not combat, "Recipe enumeration in combat")
+    recipeReads = recipeReads + 1
+    return { 3171, 9999 }
+  end,
+  GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
+  GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225, professionID = 171 } end,
+  GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
+    reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
+}
+
+if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
+local chunk = assert(loadfile(path))
+chunk("ForeverLink")
+local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
+local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
+fire("ADDON_LOADED", "ForeverLink")
+fire("PLAYER_ENTERING_WORLD")
+drain()
+fire("TRADE_SKILL_SHOW")
+drain()
+-- A duplicate update must not produce a second quests record.
+fire("QUEST_LOG_UPDATE")
+drain()
+now = now + 5
+fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|rx2.")
+fire("CHAT_MSG_LOOT", "Otherguy receives loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|r.")
+fire("CHAT_MSG_MONEY", "Your share of the loot is 1 Gold, 2 Silver, 3 Copper.")
+fire("CHAT_MSG_MONEY", "Otherguy loots 10 Gold.")
+fire("TIME_PLAYED_MSG", 50000, 9000)
+fire("MERCHANT_SHOW")
+fire("PLAYER_DEAD")
+fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1)
+fire("GOSSIP_SHOW")
+fire("QUEST_DETAIL") -- adds to the same NPC's list
+dialog = "Player-1-0000"
+fire("GOSSIP_SHOW") -- another player: ignored
+drain()
+if scenario ~= "no-state-apis" then
+  now = now + 5
+  combat, attackPower, durability = true, 900, 30
+  fire("UNIT_AURA", "target")
+  fire("UNIT_INVENTORY_CHANGED", "target")
+  drain()
+  fire("UNIT_AURA", "player")
+  fire("UNIT_INVENTORY_CHANGED", "player")
+  fire("UPDATE_INVENTORY_DURABILITY")
+  local before = recipeReads
+  fire("TRADE_SKILL_SHOW")
+  drain()
+  assert(recipeReads == before, "Trade skill event enumerated during combat")
+  combat = false
+  fire("PLAYER_REGEN_ENABLED")
+  drain()
+  assert(recipeReads > before, "Deferred recipe enumeration did not resume")
+end
+if scenario == "ah" then
+  -- Faction house in Elwynn, then Gadgetzan's neutral house, then back to the faction house without a new scan.
+  local zone, map = "Elwynn Forest", 1429
+  GetRealZoneText = function() return zone end
+  C_Map.GetBestMapForUnit = function() return map end
+  local function visit(npc, price)
+    dialog = "Creature-0-1465-0-12-" .. npc .. "-0000AB"
+    fire("AUCTION_HOUSE_SHOW")
+    if price then
+      DungeonsForeverProfDB = {prof = {auctionFullScans = {
+        older = {c = true, completedAt = now - 600}, incomplete = {c = false, completedAt = now + 1},
+        newest = {c = true, completedAt = now, ref = {[9] = {p = 700, q = 2}},
+          items = {[18334] = {p = 231111, q = 55, d = {{price, 2}, {price + 300, 53}}}}},
+      }}}
+      for id = 1, 100 do DungeonsForeverProfDB.prof.auctionFullScans.newest.ref[id] = {p = 700, q = 2} end
+    end
+    now = now + 60; fire("AUCTION_HOUSE_CLOSED"); drain(); now = now + 60
+  end
+  visit(8670, 9596)
+  ahPrices[2453] = 150 -- seen at the neutral house; the other items keep their faction values
+  zone, map = "Tanaris", 1446
+  visit(9856, 8100)
+  zone, map = "Elwynn Forest", 1429
+  ahPrices[2452] = 80 -- rescanned at the faction house; 2453 still holds the neutral value
+  visit(8670)
+end
+if scenario == "sales" or legacy then
+  local event = legacy and "AUCTION_OWNED_LIST_UPDATE" or "OWNED_AUCTIONS_UPDATED"
+  fire("AUCTION_HOUSE_SHOW")
+  fire(event); drain()
+  fire(event); drain()
+  owned = false
+  fire(event); drain()
+  fire("AUCTION_HOUSE_CLOSED")
+  owned = true
+  fire(event); drain()
+  assert(queries == 0, "The auction UI already supplied the owned list")
+  if not legacy then
+    fire("MAIL_SHOW")
+    fire("MAIL_INBOX_UPDATE"); drain()
+    now = now + 60
+    fire("MAIL_INBOX_UPDATE"); drain()
+    fire("MAIL_CLOSED")
+  end
+end
+if scenario == "sales-query" then
+  fire("AUCTION_HOUSE_SHOW")
+  fire("AUCTION_HOUSE_SHOW")
+  drain()
+  assert(queries == 1, "One fallback query when the UI supplies no owned update")
+  fire("OWNED_AUCTIONS_UPDATED"); drain()
+  fire("AUCTION_HOUSE_CLOSED")
+end
+local output = table.concat(lines, "\n")
+if scenario == "basic" then
+  local equipment = assert(output:match(" equip 1/[^\n]+"), "missing equipment")
+  assert(equipment:find('"name":"Item15411"', 1, true), "missing equipped item name")
+  assert(equipment:find('"enchantText":"+7 Fixture Agility"', 1, true), "missing applied enchant text")
+  assert(not equipment:find("Soulbound", 1, true), "inventory-only line is not an enchant")
+  assert(not equipment:find("enchantUnknown", 1, true), "empty enchant field means no enchant")
+end
+for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
+  assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)
+end
+for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections"}) do
+  local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
+  assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
+end
+assert(not output:find(" error 1/", 1, true), "unexpected collector error")
+assert(not output:find("Otherguy", 1, true), "another character leaked")
+assert(not output:find("PrivateOther", 1, true), "named macro target leaked")
+io.write(output, "\n")

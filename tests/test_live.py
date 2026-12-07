@@ -1,0 +1,707 @@
+"""End-to-end test: addon (stubbed WoW API) -> General.log format -> live.py state.
+
+Run: python3 -m unittest tests/test_live.py  (needs luajit on PATH)
+"""
+import json
+import subprocess
+import tempfile
+import time
+import unittest
+from contextlib import nullcontext
+from functools import partial
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import live
+
+ROOT = Path(__file__).resolve().parent.parent
+ADDON = ROOT / 'addon/ForeverLink/ForeverLink.lua'
+
+
+def addon_lines(scenario='basic'):
+    out = subprocess.run(['luajit', str(ROOT / 'tests/addon_harness.lua'), str(ADDON), scenario],
+                         check=True, capture_output=True, text=True).stdout
+    return [x for x in out.splitlines() if x]
+
+
+def as_general_log(lines):
+    stamp = time.strftime('%m/%d %H:%M:%S.123')
+    return ''.join(f'{stamp}  [N][Lua] {x}\r\n' for x in lines)
+
+
+def fake_alias(name, realm):
+    return f'id-{name}'
+
+
+class LiveTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.log = self.dir / 'General.log'
+
+    def state_from(self, text, chunks=1, **options):
+        self.log.write_bytes(b'')
+        tail, st = live.Tail(self.log), live.State(fake_alias, **options)
+        data = text.encode()
+        step = max(1, len(data) // chunks)
+        with open(self.log, 'ab') as f:
+            for i in range(0, len(data), step):
+                f.write(data[i:i + step])
+                f.flush()
+                for line in tail.read():
+                    st.feed_general(line)
+        return st
+
+    def capture(self, game, now):
+        path = game / 'live-state.json'
+        seen = []
+        feed_general = live.State.feed_general
+
+        def observe(state, line):
+            seen.append(line)
+            feed_general(state, line)
+
+        with patch.object(live.State, 'feed_general', observe), \
+                patch.object(live, 'State', partial(live.State, now=lambda: now)), \
+                patch.object(live, 'make_alias', return_value=(fake_alias, game)), \
+                patch.object(live, 'game_running', return_value=True), \
+                patch('live.time.time', return_value=now):
+            state = live.run(game, None, path, once=True, player=Mock(id='id-Hunterx', region='US'))
+        return state, live.read_json(path), seen
+
+    def test_resume_matches_replay_across_partial_records_and_combat(self):
+        now = 1796400300
+        at = now - 30
+        before = addon_lines('ah') + [
+            f'FLK1 live 1 player 1/1 {at} {{"name":"Hunterx","zone":"Cavern","instance":{{"name":"Cavern","type":"party"}}}}',
+            f'FLK1 live 2 combatIdentity 1/1 {at} {{"player":"Player-1-1","instance":"Cavern"}}',
+            f'FLK1 live 3 bank 1/1 {at} {{"items":[[2589,40]]}}',
+            f'FLK1 live 5 loot 1/1 {at + 1} {{"id":2589,"count":2}}',
+            f'FLK1 later 1 repair 1/1 {at + 1} {{"missing":5}}',
+            f'FLK1 live 4 bags 1/2 {at + 2} {{"items":',
+        ]
+        after = [
+            before[-2],  # already queued, so a retry must not enqueue it again
+            f'FLK1 live 4 bags 2/2 {at + 2} [[2589,3]]}}',
+            f'FLK1 later 2 player 1/1 {at + 15} {{"name":"Hunterx","zone":"Cavern"}}',
+        ]
+        first, rest = as_general_log(before), as_general_log(after)
+
+        def combat(offset, payload):
+            stamp = time.strftime('%m/%d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            return f'{stamp}  {payload}\n'
+
+        start = combat(5, 'ENCOUNTER_START,1,"Boss",9,5')
+        damage = combat(6, 'SPELL_DAMAGE,Player-1-1,"Own",0x1,0x0,Creature-1,"Target",0x2,0x0,75,"Auto Shot",1,100,10,1,0,0,0,nil,nil,nil')
+        end = combat(10, 'ENCOUNTER_END,1,"Boss",9,5,1')
+        split = 26  # Stop in a physical log line as well as a multipart addon record.
+        for name, general, fight in [('resumed', first + rest[:split], start + damage),
+                                     ('cold', first + rest, start + damage + end)]:
+            logs = self.dir / name / 'Logs'
+            logs.mkdir(parents=True)
+            (logs / 'General.log').write_bytes(general.encode())
+            (logs / 'WoWCombatLog.txt').write_bytes(fight.encode())
+        game = self.dir / 'resumed'
+        self.capture(game, now)
+        for name, remaining in [('General.log', rest[split:]), ('WoWCombatLog.txt', end)]:
+            with (game / 'Logs' / name).open('ab') as f:
+                f.write(remaining.encode())
+        resumed, actual, seen = self.capture(game, now)
+        cold, expected, _ = self.capture(self.dir / 'cold', now)
+        self.assertEqual(seen, rest.splitlines())
+        self.assertEqual(actual, expected)
+        self.assertEqual(resumed.snapshot(), cold.snapshot())
+        self.assertEqual(resumed.history, cold.history)
+        self.assertEqual(resumed.players, cold.players)
+        self.assertEqual(resumed.active_session, 'later')
+        self.assertEqual(resumed.combat.identity, cold.combat.identity)
+        self.assertEqual(actual['combat']['encounters'][0]['damage'], 90)
+        self.assertTrue(actual['farm']['events'])
+        self.assertTrue(resumed.history)
+        self.assertEqual(actual['characters']['id-Hunterx']['sections']['bank']['data']['items'], [[2589, 40]])
+
+    def test_resume_reads_chat_appended_while_companion_was_offline(self):
+        now = 1796400300
+        (self.dir / 'Logs').mkdir()
+        chat = self.dir / 'Logs/WoWChatLog.txt'
+        chat.write_text(f'FLK1 PROBE old sink=chat t={now}\n')
+        self.assertEqual(self.capture(self.dir, now)[1]['probe'], {})
+        with chat.open('a') as f:
+            f.write(f'FLK1 PROBE fixture sink=chat t={now}\n')
+        probes = self.capture(self.dir, now)[1]['probe']
+        self.assertEqual(probes['token'], 'fixture')
+        self.assertIn('chat@chatlog', probes['seen'])
+
+    def test_resume_replays_rotated_truncated_and_rewritten_logs(self):
+        now = 1796400300
+        for change in ('rotation', 'truncation', 'rewrite', 'version', 'missing-state'):
+            with self.subTest(change=change):
+                game = self.dir / change
+                logs = game / 'Logs'
+                logs.mkdir(parents=True)
+                log = logs / 'General.log'
+                player = f'FLK1 live 1 player 1/1 {now} {{"name":"Hunterx"}}\n'
+                old = player + f'FLK1 live 2 old 1/1 {now} {{"name":"old"}}\n'
+                new = player + f'FLK1 live 2 new 1/1 {now} {{"name":"new"}}\n'
+                log.write_bytes(old.encode())
+                self.capture(game, now)
+                self.assertEqual(self.capture(game, now)[2], [])
+                if change == 'rotation':
+                    log.rename(log.with_suffix('.rotated'))
+                    new = old  # identical anchor and size, different inode
+                elif change == 'truncation':
+                    new = player
+                elif change != 'rewrite':
+                    new = old
+                    if change == 'version':
+                        path = game / 'live-state.json.checkpoint.gz'
+                        checkpoint = live.read_json(path, compressed=True)
+                        checkpoint['version'] -= 1
+                        live.write_json(path, checkpoint, compressed=True)
+                    else:
+                        (game / 'live-state.json').unlink()
+                if change in ('rotation', 'truncation', 'rewrite'):
+                    log.write_bytes(new.encode())
+                _, snap, seen = self.capture(game, now)
+                self.assertEqual(seen, new.splitlines())
+                sections = snap['characters']['id-Hunterx']['sections']
+                self.assertEqual('old' in sections, change in ('rotation', 'version', 'missing-state'))
+                self.assertEqual('new' in sections, change == 'rewrite')
+
+    def test_bank_survives_sessions_and_companion_restart(self):
+        now = 1796400010
+        state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')
+
+        def emit(state, session, seq, kind, offset, data):
+            state.feed_general(f'FLK1 {session} {seq} {kind} 1/1 {now + offset} {json.dumps(data)}')
+
+        def bank(state):
+            return state.snapshot(include_market=False)['characters']['id-Fixture']['sections']['bank']
+
+        emit(state, 'A', 1, 'player', -10, {'name': 'Fixture'})
+        emit(state, 'A', 2, 'bank', -8, {'items': [[2589, 40]]})
+        original = bank(state)
+        emit(state, 'B', 1, 'player', -4, {'name': 'Fixture'})
+        self.assertEqual(bank(state), original)
+        emit(state, 'A', 3, 'bank', -9, {'items': [[2589, 2]]})
+        emit(state, 'B', 2, 'bank.unavailable', -3, {'reason': 'fixture'})
+        self.assertEqual(bank(state), original)
+        emit(state, 'alt', 1, 'player', -3, {'name': 'Other'})
+        emit(state, 'alt', 2, 'bank', -2, {'items': [[2589, 999]]})
+        self.assertNotIn('id-Other', state.data['characters'])
+        state.reset_sessions()
+        self.assertEqual(bank(state), original)
+        emit(state, 'C', 1, 'player', -1, {'name': 'Fixture'})
+
+        path = self.dir / 'live-state.json'
+        live.write_json(path, state.snapshot(include_market=False))
+        restarted = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture', saved_state=live.read_json(path))
+        self.assertEqual(bank(restarted), original)
+        player = Mock(id='id-Fixture', region='US')
+        with patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                patch.object(live, 'game_running', return_value=False):
+            restored = live.run(self.dir, None, path, once=True, player=player)
+        self.assertEqual(bank(restored), original)
+        self.assertEqual(restored.current, 'id-Fixture')
+        self.assertIsNone(restored.active_session)
+        other = live.State(fake_alias, now=lambda: now, farm_owner='id-Other', saved_state=live.read_json(path))
+        self.assertNotIn('id-Fixture', other.data['characters'])
+
+        saved = self.dir / 'ForeverLink.lua'
+        saved.write_text(f'''ForeverLinkDB = {{last = {{
+            player = {{t={now}, owner="Fixture-Realm", body="{{\\"name\\":\\"Fixture\\",\\"realm\\":\\"Realm\\"}}"}},
+            bank = {{t={now - 1}, owner="Fixture-Realm", body="{{\\"items\\":[]}}"}},
+        }}}}''')
+        live.apply_saved(restarted, saved)
+        self.assertEqual(bank(restarted)['data']['items'], [])
+        self.assertEqual(bank(restarted)['eventTime'], now - 1)
+        self.assertEqual(bank(restarted)['source'], 'savedvariables')
+        emit(restarted, 'D', 1, 'player', 0, {'name': 'Fixture'})
+        emit(restarted, 'D', 2, 'bank', -2, {'items': [[2589, 2]]})
+        self.assertEqual(bank(restarted)['data']['items'], [])
+
+    def test_owned_auctions_change_only(self):
+        for scenario in ('sales', 'sales-legacy'):
+            with self.subTest(api=scenario):
+                lines = addon_lines(scenario)
+                self.assertEqual(sum(' auctions 1/' in line for line in lines), 2)
+                self.assertIn('"unitBuyout":500', next(line for line in lines if ' auctions 1/' in line))
+                c = self.state_from(as_general_log(lines)).snapshot()['characters']['id-Hunterx']
+                self.assertEqual(c['sections']['auctions']['data']['houses']['neutral']['items'], [])
+        self.assertEqual(sum(' auctions 1/' in line for line in addon_lines('sales-query')), 1)
+
+    def test_character_state_and_owner_farm_events(self):
+        for scenario in ('basic', 'legacy-state-apis'):
+            with self.subTest(api=scenario):
+                now = 1796400010
+                st = self.state_from(as_general_log(addon_lines(scenario)), now=lambda: now,
+                                     farm_owner='id-Hunterx')
+                snap = st.snapshot()
+                sections = snap['characters']['id-Hunterx']['sections']
+                data = {k: s['data'] for k, s in sections.items()}
+                self.assertEqual(data['stats']['rangedAP'], {'base': 900, 'pos': 35, 'neg': -10})
+                self.assertEqual(data['stats']['rangedDamage'], {'min': 150, 'max': 200, 'speed': 2.8})
+                self.assertEqual(data['stats']['attributes']['agility'], 104)
+                self.assertEqual(data['stats']['ratingBonus']['rangedHit'], 2.5)
+                self.assertNotIn('meleeCrit', data['stats'])
+                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411'}
+                if scenario == 'basic':
+                    expected['enchantText'] = '+7 Fixture Agility'
+                self.assertEqual(data['equip']['items'][0], [2, 15411, expected])
+                self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325'}])
+                self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
+                self.assertEqual(data['pet']['name'], 'Testcat')
+                self.assertEqual(data['pet']['trainingPoints'], 130)
+                self.assertEqual(data['auras']['buffs'], [{'name': 'Mongoose', 'spellID': 17538, 'remainingSeconds': 200}])
+                self.assertEqual(data['played'], {'totalSeconds': 50000, 'levelSeconds': 9000})
+                self.assertEqual(data['meta']['ridingRank'], 75)
+                currency = {'name': 'Badge', 'quantity': 3}
+                if scenario == 'basic':
+                    currency['id'] = 7
+                self.assertEqual(data['meta']['currencies'], [currency])
+                farm = snap['farm']
+                self.assertEqual(farm['id'], 'id-Hunterx')
+                kinds = [e['kind'] for e in farm['events']]
+                self.assertTrue({'location', 'equip', 'loot', 'moneyLoot', 'death', 'repair', 'encounter'}.issubset(kinds))
+                self.assertEqual([e['data']['copper'] for e in farm['events'] if e['kind'] == 'moneyLoot'], [10203])
+                wear = next(e['data']['items'] for e in farm['events'] if e['kind'] == 'equip')
+                self.assertEqual(wear, [[2, 15411, 1503, 35, 40]])
+                self.assertNotIn('Hunterx', json.dumps(farm['events']))
+        other = self.state_from(as_general_log(addon_lines()), now=lambda: now, farm_owner='id-Other')
+        self.assertNotIn('farm', other.snapshot())
+
+    def test_optional_state_apis_missing(self):
+        st = self.state_from(as_general_log(addon_lines('no-state-apis')))
+        c = st.snapshot()['characters']['id-Hunterx']
+        self.assertTrue({'stats', 'pet', 'auras', 'repair'}.issubset(c['unavailable']))
+        self.assertEqual(c['sections']['equip']['data']['items'], [
+            [2, 15411, {'name': 'Item15411', 'enchantUnknown': True}],
+            [11, 19325, {'name': 'Item19325', 'enchantUnknown': True}],
+        ])
+
+    def test_mail_sales_and_expirations(self):
+        c = self.state_from(as_general_log(addon_lines('sales'))).snapshot()['characters']['id-Hunterx']
+        rows = c['sections'].get('auctionResults', {}).get('data', {}).get('items', [])
+        self.assertEqual([row['status'] for row in rows], ['sold', 'expired', 'cancelled'])
+        self.assertEqual([rows[0][k] for k in ('item', 'quantity', 'gross', 'depositReturned', 'cut', 'net')],
+                         [3827, 2, 1000, 10, 50, 960])
+        self.assertEqual([rows[0]['house'], rows[1]['item'], rows[1]['quantity']], ['neutral', 2453, 3])
+
+    def test_mail_dedup_and_privacy(self):
+        lines = addon_lines('sales')
+        self.assertEqual(sum(' auctionResults 1/' in line for line in lines), 1)
+        for name in ('PrivateBuyer', 'PrivateSeller', 'PrivateBidder', 'PrivateSender'):
+            self.assertNotIn(name, '\n'.join(lines))
+
+    def test_one_shot_retries_transient_live_upload_and_keeps_http_status(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from urllib.error import HTTPError, URLError
+
+        origin = 'https://forever.example'
+        for failures, expected_delay, terminal in [
+            ([500, 'network'], [1, 2], None), ([401], [], 401), ([503, 503, 503], [1, 2], 503),
+        ]:
+            with self.subTest(failures=failures):
+                steps = iter(failures)
+                requests = []
+
+                def put(req, **_kwargs):
+                    requests.append(req.selector)
+                    code = next(steps, None)
+                    if code == 'network':
+                        raise URLError('fixture socket error')
+                    if code:
+                        raise HTTPError(req.full_url, code, 'fixture error', {}, None)
+                    return nullcontext(Mock(status=204))
+
+                player = Mock(id='id-Hunterx', region='US')
+                path = self.dir / f'case-{failures[0]}/live-state.json'
+                path.parent.mkdir()
+                with patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                        patch.object(live, 'game_running', return_value=False), \
+                        patch('sync.upload_token', return_value='test'), \
+                        patch('live.urllib.request.build_opener', return_value=Mock(open=put)), \
+                        patch('live.time.sleep') as wait, redirect_stderr(StringIO()) as errors:
+                    if terminal:
+                        with self.assertRaises(HTTPError) as raised:
+                            live.run(self.dir, origin, path, player=player, once=True)
+                        self.assertEqual(raised.exception.code, terminal)
+                        raised.exception.close()
+                    else:
+                        live.run(self.dir, origin, path, player=player, once=True)
+                        self.assertEqual(requests, ['/live', '/live', '/live', '/live/market'])
+                        self.assertIn('HTTP 500', errors.getvalue())
+                    self.assertEqual([call.args[0] for call in wait.call_args_list], expected_delay)
+
+    def test_windows_game_detection_reads_each_tasklist_row(self):
+        background = '"Background.exe","80","Console","1","10 K"\n"Other.exe","81","Console","1","10 K"\n'
+        game = '"WowClassic.exe","82","Console","1","10 K"\n'
+        with patch.object(live.sys, 'platform', 'win32'), patch.object(live.subprocess, 'run') as command:
+            command.return_value = subprocess.CompletedProcess([], 0, stdout=background)
+            self.assertIs(live.game_running(self.dir), False)
+            command.return_value.stdout += game
+            self.assertIs(live.game_running(self.dir), True)
+
+    def test_posting_history_export(self):
+        from snapshot import auctionator_postings
+
+        now = 1796400000
+        row = {'time': now - 3600, 'price': 500, 'quantity': 2, 'bidder': 'PrivateBidder'}
+        history = {'3827': {1: row, 2: {**row, 'time': now - 31 * 86400}}, 'gr:3827:1': {1: row}}
+        self.assertEqual(auctionator_postings(history, now), {3827: [[now - 3600, 500, 2]]})
+
+    def test_quests_professions_recipes_bags_prices(self):
+        st = self.state_from(as_general_log(addon_lines()), chunks=7)  # split mid-line on purpose
+        c = st.snapshot()['characters']['id-Hunterx']
+        toc_version = next(line.split(':', 1)[1].strip()
+                           for line in ADDON.with_suffix('.toc').read_text().splitlines()
+                           if line.startswith('## Version:'))
+        self.assertEqual(c['client']['data']['version'], toc_version)
+        q = c['sections']['quests']['data']
+        self.assertEqual(q['count'], 2)
+        raptor = q['quests'][0]
+        self.assertEqual(raptor['title'], 'Raptor Mastery | test')
+        self.assertEqual(raptor['objectives'][0]['have'], 3)
+        self.assertEqual(raptor['objectives'][0]['need'], 10)
+        self.assertTrue(q['quests'][1]['complete'])
+        self.assertEqual(c['recipes']['Alchemy']['data']['recipes'][0]['mats'], [[2453, 1], [2452, 1]])
+        self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10, 3030: 100})
+        self.assertNotIn('prices', c['sections'])  # no auction house opened: the read cannot be told apart by house
+        saved = c['sections']['pricesSaved']['data']
+        self.assertEqual(saved['market'], 'saved')
+        self.assertEqual({p['id']: p['min'] for p in saved['prices']}[3827], 900)  # product price refreshed after the recipe read
+        kinds = [e['kind'] for e in c['events']]
+        self.assertEqual(kinds.count('loot'), 1)  # another player's loot is not recorded
+        self.assertEqual(kinds.count('encounter'), 1)
+        self.assertEqual(st.data['probe']['seen'].keys() >= {'clog-nopad@general.log', 'clog-padded@general.log'}, True)
+        pos = c['sections']['pos']['data']
+        self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
+        self.assertEqual([row[:2] for row in c['sections']['equip']['data']['items']], [[2, 15411], [11, 19325]])
+        tal = c['sections']['talents']['data']
+        self.assertEqual((tal['active'], tal['unspent']), (1, 0))
+        g1 = tal['groups'][0]['trees']
+        self.assertEqual([(t['name'], t['points']) for t in g1], [('野兽控制', 6), ('射击', 5), ('生存', 0)])
+        self.assertEqual([x['name'] for x in g1[0]['talents']], ['凶暴', '狂野怒火'])  # by tier
+        self.assertEqual(sum(t['points'] for t in tal['groups'][1]['trees']), 0)
+        leg = c['sections']['legacy']['data']
+        self.assertEqual((leg['available'], leg['total'], len(leg['trees'])), (6, 8, 1))
+        t0 = leg['trees'][0]
+        self.assertEqual((t0['name'], t0['spent']), ('专业', 2))
+        self.assertEqual((t0['nodes'][1]['name'], t0['nodes'][1]['needSpent'], t0['nodes'][1]['desc']), ('商人好价', 5, '出售给商人的价格提高 2%。'))
+        rep = c['sections']['rep']['data']
+        self.assertEqual([(f['name'], f.get('group'), f['label'], f['value']) for f in rep['factions']],
+                         [('暴风城', '联盟', '尊敬', 15000), ('海加尔山', None, '友善', 4200)])
+        self.assertEqual(rep['collapsed'], ['其他'])
+        self.assertEqual(rep['factions'][0]['groupID'], 469)
+        self.assertEqual(c['recipes']['Alchemy']['data']['skillLine'], 171)
+        offers = c['sections']['offers']['data']['npcs']
+        self.assertEqual([(o['npc'], o['lvl'], o['q'], o['full']) for o in offers], [(40833, 58, [92533, 93127], True)])
+
+    def test_talents_from_class_trait_tree(self):
+        st = self.state_from(as_general_log(addon_lines('traits')))
+        tal = st.snapshot()['characters']['id-Hunterx']['sections']['talents']['data']
+        trees = tal['groups'][0]['trees']
+        self.assertEqual([t['points'] for t in trees], [6, 5, 0])
+        self.assertEqual([(x['name'], x['tier'], x['col']) for x in trees[0]['talents']], [('凶暴', 1, 1), ('狂野怒火', 2, 2)])
+        self.assertEqual(tal['source'], 'C_ClassTalents')
+        self.assertEqual([x['spell'] for x in trees[0]['talents']], [3011, 3012])
+
+    def test_prices_split_by_auction_house(self):
+        st = self.state_from(as_general_log(addon_lines('ah')))
+        sec = st.snapshot()['characters']['id-Hunterx']['sections']
+        mins = lambda k: {p['id']: p.get('min') for p in sec[k]['data']['prices']}
+        self.assertEqual((sec['ah']['data']['market'], sec['ah']['data']['npc']), ('faction', 8670))
+        self.assertEqual(sec['pricesNeutral']['data']['market'], 'neutral')
+        self.assertEqual(mins('pricesNeutral'), {2452: None, 2453: 150, 3827: None})  # only what changed at Gadgetzan
+        self.assertTrue(next(p for p in sec['pricesNeutral']['data']['prices'] if p['id'] == 2452)['otherHouse'])
+        self.assertEqual(mins('prices'), {2452: 80, 2453: None, 3827: 900})  # 150 was the neutral price, not the faction one
+        self.assertEqual(sec['pricesSaved']['data']['market'], 'saved')  # the login read came before any auction house
+        self.assertEqual(mins('pricesSaved'), {2452: 85, 2453: 120, 3827: 900})
+
+    def test_empty_quest_log_is_known_not_missing(self):
+        st = self.state_from(as_general_log(addon_lines('empty')))
+        q = st.snapshot()['characters']['id-Hunterx']['sections']['quests']['data']
+        self.assertEqual(q, {'count': 0, 'quests': []})
+
+    def test_full_scans_chunked_once_and_filed_by_house(self):
+        lines = addon_lines('ah')
+        records = [line.split()[1:5] for line in lines if ' ahScan ' in line]
+        self.assertEqual(len({tuple(row[:2]) for row in records}), 2)
+        self.assertTrue(any(row[3].startswith('2/') for row in records))
+        st = self.state_from(as_general_log(lines), chunks=11)
+        sec = st.snapshot()['characters']['id-Hunterx']['sections']
+        for key, price in [('ahScan', 9596), ('ahScanNeutral', 8100)]:
+            self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
+
+    def test_history_persists_and_expires(self):
+        lines = as_general_log(addon_lines('ah'))
+        path = self.dir / 'ah-history.json.gz'
+        now = 1796400300
+        st = self.state_from(lines, now=lambda: now, history_path=path)
+        expected = [now // 86400, 9596, 231111, 55]
+        self.assertEqual(st.snapshot()['priceHistory']['id-Hunterx']['faction'][18334], [expected])
+        restored = live.State(fake_alias, now=lambda: now, history_path=path)
+        self.assertEqual(restored.snapshot()['priceHistory']['id-Hunterx']['faction'][18334], [expected])
+        expired = live.State(fake_alias, now=lambda: now + 60 * 86400, history_path=path)
+        self.assertEqual(expired.snapshot()['priceHistory'], {})
+
+    def test_heartbeat_does_not_upload_or_replace_market_file(self):
+        now = 1796400300
+        archive = self.dir / 'ah-history.json.gz'
+        state_class = live.State
+        st = self.state_from(as_general_log(addon_lines('ah')), now=lambda: now, history_path=archive)
+        state_file = self.dir / 'live-state.json'
+        market_file = self.dir / 'live-market.json'
+        requests, files = [], []
+
+        def put(req, **kwargs):
+            requests.append((req.selector, json.loads(req.data)))
+            return nullcontext(Mock(status=204))
+
+        def tick(_):
+            nonlocal now
+            files.append((json.loads(state_file.read_text()),
+                          market_file.stat().st_ino if market_file.exists() else None))
+            if len(files) == 3:
+                raise StopIteration
+            now += 60 if len(files) == 1 else 3
+            if len(files) == 2:
+                (self.dir / 'Logs/General.log').write_text(
+                    f'FLK1 fresh 1 player 1/1 {now} {{"name":"Hunterx"}}\n'
+                    f'FLK1 fresh 2 ahScan 1/1 {now} '
+                    f'{{"at":{now},"market":"faction","items":[],"ref":[[18334,12000,8]]}}\n')
+
+        (self.dir / 'Logs').mkdir()
+        with patch.object(live, 'State', return_value=st) as state_factory, \
+                patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                patch.object(live, 'game_running', return_value=True), patch('sync.upload_token', return_value='test'), \
+                patch('live.time.time', side_effect=lambda: now), patch('live.time.sleep', side_effect=tick), \
+                patch('live.urllib.request.build_opener', return_value=Mock(open=put)):
+            with self.assertRaises(StopIteration):
+                live.run(self.dir, 'https://forever.example', state_file, player=Mock(id='id-Hunterx', region='US'))
+            state_factory.return_value = state_class(fake_alias, now=lambda: now, history_path=archive)
+            live.run(self.dir, 'https://forever.example', state_file, player=Mock(id='id-Hunterx', region='US'), once=True)
+
+        self.assertEqual([path for path, _ in requests],
+                         ['/live', '/live/market', '/live', '/live', '/live/market', '/live'])
+        for snap, inode in files:
+            self.assertIsNotNone(inode)
+            self.assertNotIn('priceHistory', snap)
+            self.assertTrue({'ahScan', 'ahScanNeutral'}.isdisjoint(snap['characters']['id-Hunterx']['sections']))
+        self.assertEqual(files[0][1], files[1][1])
+        self.assertNotEqual(files[1][1], files[2][1])
+        self.assertEqual(market_file.stat().st_ino, files[2][1])
+        first, latest = requests[1][1], requests[4][1]
+        self.assertEqual(set(first['scans']['id-Hunterx']), {'ahScan', 'ahScanNeutral'})
+        self.assertEqual(latest['priceHistory']['id-Hunterx']['faction']['18334'][-1][2], 12000)
+        self.assertEqual(json.loads(market_file.read_text()), latest)
+
+    def test_snapshot_caches_history_until_its_inputs_change(self):
+        now = 1796400300
+        st = self.state_from(as_general_log(addon_lines('ah')), now=lambda: now)
+        with patch.object(st, 'price_history', wraps=st.price_history) as calculate:
+            first = st.snapshot()['priceHistory']
+            st.data['heartbeat'] = {'at': now + 60}
+            self.assertEqual(st.snapshot()['priceHistory'], first)
+            self.assertEqual(calculate.call_count, 1)
+            now += 60
+            st.scan('id-Hunterx', {'market': 'faction', 'at': now, 'items': [], 'ref': [[18334, 12000, 8]]},
+                    {'eventTime': now})
+            self.assertEqual(st.snapshot()['priceHistory']['id-Hunterx']['faction'][18334][-1][2], 12000)
+            self.assertEqual(calculate.call_count, 2)
+            now += 86400
+            st.snapshot()
+            self.assertEqual(calculate.call_count, 2)
+            now += 59 * 86400
+            self.assertEqual(st.snapshot()['priceHistory'], {})
+            self.assertEqual(calculate.call_count, 3)
+
+    def test_nul_hole_and_truncation(self):
+        lines = addon_lines()
+        text = as_general_log(lines).encode()
+        self.log.write_bytes(text[:200] + b'\0' * 50)
+        tail, st = live.Tail(self.log), live.State(fake_alias)
+        for line in tail.read():
+            st.feed_general(line)
+        self.assertNotIn('id-Hunterx', st.data['characters'])  # stopped at the hole
+        self.log.write_bytes(text)  # hole filled
+        for line in tail.read():
+            st.feed_general(line)
+        self.assertIn('quests', st.data['characters']['id-Hunterx']['sections'])
+        self.log.write_bytes(b'')  # client restart empties the file
+        self.assertEqual(tail.read(), [])
+        self.log.write_bytes(text)
+        st2 = live.State(fake_alias)
+        for line in tail.read():
+            st2.feed_general(line)
+        self.assertIn('quests', st2.data['characters']['id-Hunterx']['sections'])
+
+    def test_combat_log_encounter_deduplicated_with_addon(self):
+        st = self.state_from(as_general_log(addon_lines()))
+        stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.1234-5')
+        # The harness reports Onyxia at its fake clock; the combat log line uses the real clock,
+        # so align the addon event time first to model the same kill seen twice.
+        ev = [e for e in st.data['characters']['id-Hunterx']['events'] if e['kind'] == 'encounter'][0]
+        ev['eventTime'] = time.time()
+        st.feed_combat(f'{stamp}  ENCOUNTER_END,1084,"Onyxia",9,40,1,123456')
+        encs = [e for e in st.data['characters']['id-Hunterx']['events'] if e['kind'] == 'encounter']
+        self.assertEqual(len(encs), 1)
+        self.assertEqual(encs[0]['alsoSeenIn'], ['combatlog'])
+
+    def test_farm_combat_requires_owner_instance_evidence(self):
+        at = 1796400000
+        st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')
+
+        def player(seq, offset, name):
+            body = {'name': name, 'realm': 'R', 'zone': 'Cavern', 'instance': {'name': 'Cavern', 'type': 'party'}}
+            st.feed_general(f'FLK1 session {seq} player 1/1 {at + offset} {json.dumps(body)}')
+
+        def encounter(offset, id):
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            st.feed_combat(f'{stamp}  ENCOUNTER_START,{id},"Boss",9,5')
+
+        player(1, 10, 'Hunterx')
+        player(2, 60, 'Other')
+        encounter(5, 1)
+        encounter(30, 2)
+        encounter(90, 3)
+        events = [e for e in st.snapshot()['farm']['events'] if e['kind'] == 'encounter']
+        self.assertEqual([(e['eventTime'], e['data']) for e in events], [(at + 30, {'instance': 'Cavern'})])
+
+    def test_loadout_collectors_and_capabilities(self):
+        for scenario in ('basic', 'modern-loadout'):
+            st = self.state_from(as_general_log(addon_lines(scenario)))
+            c = st.snapshot()['characters']['id-Hunterx']
+            d = {k: row['data'] for k, row in c['sections'].items()}
+            self.assertEqual([r['slot'] for r in d['actionbars']['slots']], [1, 120])
+            self.assertEqual([r['scope'] for r in d['macros']['items']], ['account', 'character'])
+            self.assertNotIn('body', d['macros']['items'][1])
+            self.assertEqual(d['macros']['items'][1]['unresolved'], 1)
+            self.assertEqual([r['id'] for r in d['spellbook']['tabs'][0]['spells']], [75, 14281])
+            self.assertEqual(d['bags']['ammo'], {'id': 3030, 'count': 100})
+            self.assertEqual(d['pvp']['honorableKills'], {'lifetime': 120, 'session': 3, 'yesterday': 9, 'week': 30})
+            self.assertEqual(d['pvp']['rank'], 3)
+            self.assertEqual(d['achievements']['completed'], 20)
+            self.assertEqual(d['collections']['battlePets'], 5)
+            self.assertTrue(c['client']['data']['caps']['GetNumCompletedAchievements'])
+        other = self.state_from(as_general_log(addon_lines()), farm_owner='id-Other')
+        self.assertNotIn('id-Hunterx', other.snapshot()['characters'])
+
+    def test_own_combat_history_filters_others_and_counts_damage(self):
+        at = 1796400000
+        st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Hunterx","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"Player-1-1","pet":"Pet-1-2","instance":"Cavern"}' % at)
+
+        def fight(offset, payload):
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            st.feed_combat(f'{stamp}  {payload}')
+
+        fight(10, 'ENCOUNTER_START,1,"Boss",9,5')
+        fight(11, 'SPELL_DAMAGE,Player-1-1,"Own",0x1,0x0,Creature-1,"Target",0x2,0x0,75,"Auto Shot",1,100,10,1,0,0,0,nil,nil,nil')
+        advanced = ','.join(['Pet-1-3', 'Player-1-1'] + ['0'] * 17)
+        fight(12, f'SPELL_DAMAGE,Pet-1-3,"OtherPetLabel",0x1,0x0,Creature-1,"Target",0x2,0x0,17253,"Bite",1,{advanced},50,80,0,1,0,0,0,nil,nil,nil,ST')
+        fight(13, 'SPELL_DAMAGE,Player-1-9,"OtherName",0x1,0x0,Creature-1,"Target",0x2,0x0,99,"OtherSpell",1,200,0,1,0,0,0,nil,nil,nil')
+        fight(14, 'UNIT_DIED,0000000000000000,nil,0x0,0x0,Player-1-1,"Own",0x1,0x0,0')
+        fight(14, 'UNIT_DIED,0000000000000000,nil,0x0,0x0,Player-1-9,"OtherName",0x1,0x0,0')
+        fight(20, 'ENCOUNTER_END,1,"Boss",9,5,1')
+        snap = st.snapshot()
+        report, = snap['combat']['encounters']
+        self.assertEqual((report['damage'], report['petDamage'], report['deaths'], report['duration']), (90, 50, 1, 10))
+        self.assertEqual([a['id'] for a in report['abilities']], [75, 17253])
+        for secret in ('Player-1-', 'Pet-1-', 'OtherName', 'Target', 'OtherPetLabel', 'combatIdentity'):
+            self.assertNotIn(secret, json.dumps(snap))
+
+    def test_profession_with_space_and_utf8_split_across_chunks(self):
+        lines = addon_lines('utf8')
+        quest_parts = [x for x in lines if ' quests ' in x]
+        self.assertGreater(len(quest_parts), 1)  # the long title really is split
+        st = self.state_from(as_general_log(lines))
+        c = st.snapshot()['characters']['id-Hunterx']
+        self.assertEqual(c['sections']['quests']['data']['quests'][0]['title'], 'Jöe 雪' * 200)
+        self.assertIn('First Aid', c['recipes'])
+
+    def test_nul_run_that_never_fills_is_skipped(self):
+        text = as_general_log(addon_lines()).encode()
+        self.log.write_bytes(b'\0' * 64 + text)
+        tail, st = live.Tail(self.log), live.State(fake_alias)
+        for _ in range(live.Tail.NUL_PATIENCE + 1):
+            for line in tail.read():
+                st.feed_general(line)
+        self.assertIn('quests', st.data['characters']['id-Hunterx']['sections'])
+
+    def test_truncation_counts_as_reset(self):
+        self.log.write_bytes(as_general_log(addon_lines()).encode())
+        tail = live.Tail(self.log)
+        tail.read()
+        self.log.write_bytes(b'')
+        tail.read()
+        self.assertEqual(tail.resets, 1)
+
+    def test_savedvariables_fallback(self):
+        sv = self.dir / 'ForeverLink.lua'
+        quests = '{\\"count\\":0,\\"quests\\":[]}'
+        recipes = '{\\"profession\\":\\"工程学\\",\\"recipes\\":[]}'
+        player = '{\\"name\\":\\"Hunterx\\",\\"realm\\":\\"R\\"}'
+        sv.write_text('ForeverLinkDB = {\n["last"] = {\n["quests"] = {\n["owner"] = "Hunterx-R",\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+                      '["recipes"] = {\n["owner"] = "Hunterx-R",\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+                      '["player"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n},\n}\n' % (quests, recipes, player))
+        st = live.State(fake_alias)
+        live.apply_saved(st, sv)
+        sec = st.data['characters']['id-Hunterx']['sections']['quests']
+        self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
+        self.assertIn('工程学', st.data['characters']['id-Hunterx']['recipes'])  # UTF-8 survives the latin-1 reader
+
+    def test_equal_time_save_keeps_live_provenance(self):
+        st = live.State(fake_alias, farm_owner='id-Hunterx')
+        player = '{"name":"Hunterx","realm":"Realm"}'
+        st.feed_general('FLK1 own 1 player 1/1 100 ' + player)
+        path = self.dir / 'ForeverLink.lua'
+        path.write_text('ForeverLinkDB = { last = { player = { t = 100, body = ' + json.dumps(player) + ' } } }')
+        live.apply_saved(st, path)
+        self.assertEqual(st.snapshot()['characters']['id-Hunterx']['sections']['player']['source'], 'general.log')
+
+    def test_saved_equipment_retains_tooltip_fallbacks(self):
+        st = live.State(fake_alias, farm_owner='id-Fixture')
+        path = self.dir / 'ForeverLink.lua'
+        player = json.dumps(json.dumps({'name': 'Fixture', 'realm': 'FixtureRealm'}))
+        equip = {'items': [[2, 100, {'name': 'Fixture Item', 'enchant': 99, 'enchantText': '+7 Fixture Agility'}]]}
+        body = json.dumps(json.dumps(equip))
+        path.write_text(f'ForeverLinkDB = {{ last = {{ player = {{ t = 100, body = {player} }}, '
+                        f'equip = {{ t = 100, owner = "Fixture-FixtureRealm", body = {body} }} }} }}')
+        live.apply_saved(st, path)
+        sec = st.snapshot()['characters']['id-Fixture']['sections']['equip']
+        self.assertEqual((sec['data'], sec['source'], sec['eventTime']), (equip, 'savedvariables', 100))
+
+    def test_saved_auctions_stay_with_their_owner(self):
+        sv = self.dir / 'ForeverLink.lua'
+        sv.write_text(r'''ForeverLinkDB = { ["last"] = {
+            ["player"] = { ["t"] = 1796400000, ["body"] = "{\"name\":\"Hunterx\",\"realm\":\"测试\"}" },
+            ["auctions"] = { ["t"] = 1796400000, ["owner"] = "Hunterx-测试", ["body"] = "{\"houses\":{}}" },
+            ["auctionResults"] = { ["t"] = 1796400000, ["owner"] = "Alt-R", ["body"] = "{\"items\":[]}" },
+        } }''')
+        st = live.State(fake_alias)
+        live.apply_saved(st, sv)
+        sections = st.data['characters']['id-Hunterx']['sections']
+        self.assertIn('auctions', sections)
+        self.assertNotIn('auctionResults', sections)
+
+    def test_alias_matches_snapshot_id_for_name_realm_keys(self):
+        import hashlib
+        sv = self.dir / 'WTF/Account/fixture-account/SavedVariables'
+        sv.mkdir(parents=True)
+        (sv / 'BagBrother.lua').write_text('BrotherBags = {\n["PvP"] = {\n["Hunterx Testrealm"] = {\n["level"] = 59,\n},\n},\n}\n')
+        alias, _ = live.make_alias(self.dir)
+        prefix = hashlib.sha256(str(sv).encode()).hexdigest()[:8] + '-'
+        # snapshot.py: sha256(BagBrother name + ' ' + realm key)
+        self.assertEqual(alias('Hunterx', 'Testrealm'), prefix + hashlib.sha256(b'Hunterx Testrealm PvP').hexdigest()[:8])
+
+    def test_skill_console_line(self):
+        st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +
+                             '  [N][Console] Skill 171 increased from 150 to 151\r\n')
+        ev = st.data['characters']['id-Hunterx']['events'][-1]
+        self.assertEqual(ev['data'], {'skillId': 171, 'from': 150, 'to': 151})
+
+
+if __name__ == '__main__':
+    unittest.main()

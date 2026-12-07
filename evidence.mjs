@@ -1,0 +1,150 @@
+import {profName} from './live-tools.mjs'
+import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
+
+// Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
+const iso = value => {
+  if (typeof value === 'string') return /^\d{4}-\d\d-\d\d(?:$|T)/.test(value) && Number.isFinite(Date.parse(value)) ? value : null
+  return Number.isFinite(value) && value > 0 && value < 1e11 ? new Date(value * 1000).toISOString() : null
+}
+const chronology = a => a.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))
+const object = v => v && typeof v === 'object' && !Array.isArray(v)
+const token = v => typeof v === 'string' && v.length <= 120 ? v : null
+const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
+  (typeof o.from === 'string' && /^(ForeverLink|BagBrother|Questie|DungeonsForever|Journalator)/.test(o.from) ? token(o.from) : null)
+const timeOf = o => iso(o.as_of) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
+  iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
+const liveReads = {
+  quests: ['quests'], talents: ['talents', 'legacy'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
+  craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
+  price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
+  my_auctions: ['auctions', 'auctionResults', 'prices', 'ahScan'], loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
+  raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
+  reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], net_worth: ['bags', 'player', 'auctions', 'ahScan'],
+  next_steps: ['quests', 'equip', 'rep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
+  quest_chain: ['quests', 'pos', 'offers'], dungeon_log: ['player', 'lockouts'],
+  character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections', 'bags'],
+}
+const savedReads = {net_worth: ['bindings', 'ledger'], income: ['ledger', 'runs', 'nit'], farm_report: ['ledger', 'runs'],
+  raid_ready: ['reputation'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
+const useSnapshot = new Set(['summary', 'character', 'professions', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold',
+  'price', 'price_history', 'net_worth', 'next_steps', 'raid_ready', 'loadout_audit', 'whoami'])
+const useQuestDB = new Set(['quests', 'quest_chain', 'reputation_plan', 'next_steps', 'raid_ready', 'whoami'])
+
+export function evidenceFor(name, out, inputs, id, args) {
+  const {snapshot, live, db, gear} = inputs
+  const c = live?.characters?.[id]
+  const char = snapshot?.characters?.find(x => x.id === id)
+  const rows = new Map()
+  const put = (src, as_of) => rows.set(src, {src, as_of: iso(as_of)})
+  const inventoryOnly = name === 'character' && ['bank', 'bags'].includes(args?.section)
+  const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
+  for (const kind of ['bank', 'bags']) {
+    const capture = inventory?.[kind]
+    if (capture?.src) put(capture.src, capture.as_of)
+  }
+  for (const k of inventoryOnly ? [] : liveReads[name] || []) {
+    const sec = c?.sections?.[k] ?? c?.unavailable?.[k]
+    if (sec) put((sec.source || 'ForeverLink') + '/' + k, sec.eventTime)
+  }
+  if (name === 'craft_plan' || name === 'professions') {
+    for (const [k, r] of Object.entries(c?.recipes || {})) {
+      const profession = args?.lang === 'zh' ? k : profName(k, {lang: 'en'}, db, r.data?.skillLine)
+      put((r.source || 'ForeverLink') + '/recipes/' + profession, r.eventTime)
+    }
+    for (const [k, r] of Object.entries(char?.savedRecipes?.professions || {})) put('SavedVariables:DungeonsForeverProf/' + k, r.observedAt)
+  }
+  for (const k of savedReads[name] || []) {
+    const at = char?.context?.saved_at?.[k]
+    if (at) put('owner snapshot/' + k, at)
+  }
+  if (!inventoryOnly && useSnapshot.has(name)) {
+    for (const [k, at] of Object.entries(snapshot?.savedUTC || {})) if (k.endsWith('-BagBrother') && (!id || k.startsWith(id.split('-')[0]))) put('SavedVariables:BagBrother', at)
+  }
+  if (name === 'price' && out.scanDay) put('Auctionator SavedVariables/market minimum', out.scanDay)
+  if (useQuestDB.has(name) && db) put('QuestieDB', db.as_of)
+  if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
+  if (name === 'my_combat') put('Durable Object/owner encounter summaries', out.as_of)
+  if (name === 'farm_report') put('Durable Object/owner farm timeline', out.as_of)
+  for (const change of (name === 'official_news' ? out.changes : out.recent_changes) ?? []) put(change.url, change.posted_at)
+  if (name === 'loadout_audit' || name === 'raid_ready' || name === 'pvp_status') {
+    for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
+  }
+  if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
+  const explicitTime = timeOf(out)
+  const as_of = explicitTime ?? chronology([...rows.values()].map(r => r.as_of))[0] ?? null
+  const nameSources = needsCatalog(name) && db?.names?.sources
+  if (nameSources && (args?.lang !== 'zh' || needsEquipmentNames.has(name))) {
+    put(args?.lang === 'zh' ? 'Installed addon name catalog' : 'Installed addon English name catalog',
+      chronology(Object.values(nameSources).flatMap(Object.values))[0])
+  }
+  const observations = [...rows.values()]
+  return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'ForeverLink/' + name, as_of, observations}
+}
+
+const NULL_REASON = 'No supporting observation for this field'
+const MAX_RESPONSE = 48 * 1024
+const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
+export function buildToolResult(out, evidence, offset = 0) {
+  let truncated = false
+  const encoder = new TextEncoder()
+  // Keep the bounded inventory capture intact when candidates or other sections exceed the response budget.
+  const gearSlots = out.enchants && Array.isArray(out.slots) ? out.slots : []
+  const inventoryLists = [out.equipment, out.live?.equip?.items, out.enchants?.enchanted, out.enchants?.unenchanted,
+    ...gearSlots.map(slot => slot.current)].filter(Array.isArray)
+  const inventoryRows = inventoryLists.flat()
+  const inventory = new Set([out.enchants, out.live?.equip, gearSlots, ...gearSlots, ...inventoryLists, ...inventoryRows,
+    ...inventoryRows.map(row => row?.enchant)])
+  const limitString = t => {
+    if (t.length <= 2048) return t
+    truncated = true
+    return t.slice(0, 2048)
+  }
+  const visit = (v, inherited, cap, depth = 0) => {
+    if (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v))) return null
+    if (typeof v === 'number' && v === 0) return 0
+    if (typeof v === 'string') return limitString(v)
+    if (typeof v !== 'object') return v
+    if (depth > 16) { truncated = true; return null }
+    if (Array.isArray(v)) {
+      if (inventory.has(v)) return v.map(x => visit(x, inherited, cap, depth + 1))
+      const start = depth === 1 && v.length > cap ? offset : 0
+      if (start || v.length - start > cap) truncated = true
+      return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
+    }
+    const localSource = source(v)
+    const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
+    const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
+    const declaredTime = Object.hasOwn(v, 'as_of') || Object.hasOwn(v, 'eventTime') || Object.hasOwn(v, 'savedAt')
+    const at = timeOf(v) ?? (declaredTime ? null : localSource ? datedSource ?? null : inherited.as_of)
+    const src = localSource ?? inherited.src
+    const stamp = {src, as_of: at}
+    const keys = Object.keys(v)
+    const selected = depth > 1 && keys.length > cap && !inventory.has(v) ? keys.slice(0, cap) : keys
+    if (selected.length < keys.length) truncated = true
+    const entries = selected.filter(k => k !== 'src' && k !== 'as_of' && k !== 'why').map(k => {
+      const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
+      return [k, visit(v[k], localTime ? {...stamp, as_of: localTime} : stamp, cap, depth + 1)]
+    })
+    if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
+        !Object.hasOwn(v, 'value')) entries.push(['value', null])
+    if (!at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
+      stamp.why = token(v.why) || token(v.reason) || (!at ? 'No recorded source timestamp' : NULL_REASON)
+    }
+    return Object.fromEntries([...entries, ...Object.entries(stamp)])
+  }
+  for (const cap of [64, 24, 8, 2]) {
+    truncated = false
+    const normalized = visit(object(out) ? out : {value: out}, evidence, cap)
+    const observations = evidence.observations.slice(0, 24).map(r => r.as_of == null ? {...r, why: 'No recorded source timestamp'} : r)
+    const data = {...normalized, evidence: observations}
+    if (truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
+      offset, nextOffset: offset + cap, why: 'Response capped by size; select a section or continue a top-level list with offset'}
+    const text = JSON.stringify(data)
+    // The RPC response carries structured and text representations, including text escaping.
+    const result = {content: [{type: 'text', text}], structuredContent: data}
+    if (encoder.encode(JSON.stringify(result)).byteLength + 1024 <= MAX_RESPONSE) return result
+  }
+  const data = {src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
+    value: null, why: 'Select a narrower view or section to fit the response budget'}
+  return {structuredContent: data, content: [{type: 'text', text: JSON.stringify(data)}]}
+}

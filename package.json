@@ -1,0 +1,22 @@
+{
+  "name": "foreverlink",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "devDependencies": {
+    "smol-toml": "1.9.1",
+    "wrangler": "4.171.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "local": "node local-mcp.mjs",
+    "health": "node local-mcp.mjs --health",
+    "deploy": "node deploy.mjs"
+  }
+}

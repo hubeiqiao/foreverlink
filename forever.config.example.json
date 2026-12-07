@@ -1,0 +1,12 @@
+{
+  "mode": "local",
+  "wow_dir": null,
+  "account": null,
+  "character": { "name": null, "realm": null },
+  "region": null,
+  "state_dir": ".forever-state",
+  "python": null,
+  "official_news": true,
+  "news_node": null,
+  "worker_origin": null
+}

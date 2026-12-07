@@ -1,0 +1,1187 @@
+[
+  {
+    "id": 1,
+    "question": "我现在有多少现钱？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "wealth",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "cash_copper",
+        "equals": 1500000
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "question": "What is my epic-mount target in copper?",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "wealth",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "goal.target_copper",
+        "equals": 9000000
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "question": "AH 上还挂着多少铜的东西？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "wealth",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "auctions_copper",
+        "equals": 610
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "question": "How much is my unbound inventory worth?",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "wealth",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "inventory_copper",
+        "equals": 1600
+      }
+    ]
+  },
+  {
+    "id": 5,
+    "question": "跌打草的库存有多少？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "wealth",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "inventory",
+        "some": {
+          "item": 2453,
+          "qty": 8
+        }
+      }
+    ]
+  },
+  {
+    "id": 6,
+    "question": "任务给我赚了多少金币？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "income",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "by_kind.Questing",
+        "equals": 30000
+      }
+    ]
+  },
+  {
+    "id": 7,
+    "question": "How much did I spend on repairs?",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "income",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "repair_cost_copper",
+        "equals": 2000
+      }
+    ]
+  },
+  {
+    "id": 8,
+    "question": "最近现金净赚多少？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "income",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "net_copper",
+        "equals": 28000
+      }
+    ]
+  },
+  {
+    "id": 9,
+    "question": "Did any measured ledger days contribute?",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "income",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "by_day.length",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 10,
+    "question": "What is the last seen Bruiseweed price?",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "price",
+        "args": {
+          "item": "2453"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "copper",
+        "equals": 200
+      }
+    ]
+  },
+  {
+    "id": 11,
+    "question": "这笔草药报价能确定阵营拍卖行吗？",
+    "calls": [
+      {
+        "tool": "economy",
+        "view": "price",
+        "args": {
+          "item": "2453"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "house",
+        "equals": "house-unknown"
+      }
+    ]
+  },
+  {
+    "id": 12,
+    "question": "What am I wearing in the neck slot?",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "en",
+          "slot": "neck"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.current.0.item",
+        "equals": 100
+      }
+    ]
+  },
+  {
+    "id": 13,
+    "question": "这条新项链高了几个装等？",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "en",
+          "slot": "neck"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.gain",
+        "equals": 15
+      }
+    ]
+  },
+  {
+    "id": 14,
+    "question": "Is the necklace recommended by the MM BiS list?",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "en",
+          "slot": "neck"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.bis.mm",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 15,
+    "question": "这条项链要多少级能用？",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "en",
+          "slot": "neck"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.requiredLevel",
+        "equals": 58
+      }
+    ]
+  },
+  {
+    "id": 16,
+    "question": "有适合猎人的饰品吗？",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "zh",
+          "slot": "trinket"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.item",
+        "equals": 102
+      }
+    ]
+  },
+  {
+    "id": 17,
+    "question": "Which trinket is on my list?",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "zh",
+          "slot": "trinket"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.name",
+        "equals": "猎人饰品"
+      }
+    ]
+  },
+  {
+    "id": 18,
+    "question": "这个饰品的射击 BiS 排名？",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "upgrades",
+        "args": {
+          "lang": "zh",
+          "slot": "trinket"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "slots.0.upgrades.0.bis.mm",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 19,
+    "question": "What is the best available BoE upgrade?",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "value",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "upgrades.0.item",
+        "equals": 101
+      }
+    ]
+  },
+  {
+    "id": 20,
+    "question": "AH 项链标价多少？",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "value",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "upgrades.0.priceCopper",
+        "equals": 100000
+      }
+    ]
+  },
+  {
+    "id": 21,
+    "question": "How much item level does that BoE buy?",
+    "calls": [
+      {
+        "tool": "equipment",
+        "view": "value",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "upgrades.0.itemLevelGain",
+        "equals": 15
+      }
+    ]
+  },
+  {
+    "id": 22,
+    "question": "T0.5 套装任务做了多少？",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "attunements",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "attunements",
+        "some": {
+          "id": "T05",
+          "percent": 25
+        }
+      }
+    ]
+  },
+  {
+    "id": 23,
+    "question": "Can you confirm the dungeon-set chain is in the snapshot?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "attunements",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "attunements",
+        "some": {
+          "id": "T05",
+          "group": "DUNGEON"
+        }
+      }
+    ]
+  },
+  {
+    "id": 24,
+    "question": "T0.5 的中文名称是什么？",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "attunements",
+        "args": {
+          "lang": "zh"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "attunements",
+        "some": {
+          "id": "T05",
+          "name": "T0.5 套装"
+        }
+      }
+    ]
+  },
+  {
+    "id": 25,
+    "question": "Is Molten Core available in Forever?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "chain",
+        "args": {
+          "quest": "7848"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "status",
+        "equals": "not_in_forever"
+      }
+    ]
+  },
+  {
+    "id": 26,
+    "question": "Can I use the Blackwing Lair shortcut?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "chain",
+        "args": {
+          "quest": "Blackwing Lair"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "status",
+        "equals": "not_in_forever"
+      }
+    ]
+  },
+  {
+    "id": 27,
+    "question": "Can I get attuned to Naxxramas?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "chain",
+        "args": {
+          "quest": "Naxxramas"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "status",
+        "equals": "not_in_forever"
+      }
+    ]
+  },
+  {
+    "id": 28,
+    "question": "哪个任务现在能交？",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "quests",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "quests",
+        "some": {
+          "id": 90001,
+          "state": "ready_to_turn_in"
+        }
+      }
+    ]
+  },
+  {
+    "id": 29,
+    "question": "How many quests do I have in the current log?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "quests",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "count",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 30,
+    "question": "How much reputation is left until the next Argent Dawn standing?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "reputation",
+        "args": {
+          "faction": "Argent Dawn",
+          "lang": "en"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "factions.0.to_next",
+        "equals": 9000
+      }
+    ]
+  },
+  {
+    "id": 31,
+    "question": "我目前银色黎明是什么声望？",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "reputation",
+        "args": {
+          "faction": "Argent Dawn",
+          "lang": "en"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "factions.0.standing",
+        "equals": "Honored"
+      }
+    ]
+  },
+  {
+    "id": 32,
+    "question": "Which faction did you match?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "reputation",
+        "args": {
+          "faction": "Argent Dawn",
+          "lang": "en"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "factions.0.id",
+        "equals": 529
+      }
+    ]
+  },
+  {
+    "id": 33,
+    "question": "What are my observed fire resistance stats?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "resistances.fire",
+        "equals": 55
+      }
+    ]
+  },
+  {
+    "id": 34,
+    "question": "Do I need to repair my gear before Barrow Deeps?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "durability.low.0.slot",
+        "equals": 2
+      }
+    ]
+  },
+  {
+    "id": 35,
+    "question": "还剩多少发弹药？",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "ammo.count",
+        "equals": 400
+      }
+    ]
+  },
+  {
+    "id": 36,
+    "question": "How many rounds do I have in my current ammo stack?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "ammo.count",
+        "equals": 400
+      }
+    ]
+  },
+  {
+    "id": 37,
+    "question": "What is my standing with The Watchers?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "raid.gates.0.standing",
+        "equals": "Friendly"
+      }
+    ]
+  },
+  {
+    "id": 38,
+    "question": "Is my pet fully happy?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "pet.happiness",
+        "equals": 2
+      }
+    ]
+  },
+  {
+    "id": 39,
+    "question": "When is the locked door in Barrow Deeps?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "raid.gates.0.after_bosses",
+        "equals": 5
+      }
+    ]
+  },
+  {
+    "id": 40,
+    "question": "Does MC resolve to a raid I can plan for?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "MC"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "status",
+        "equals": "not_in_forever"
+      }
+    ]
+  },
+  {
+    "id": 41,
+    "question": "How many bosses does Barrow Deeps have?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {
+          "instance": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "raid.boss_count",
+        "equals": 8
+      }
+    ]
+  },
+  {
+    "id": 42,
+    "question": "猎人自动射击是不是没上技能栏？",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "loadout",
+        "args": {
+          "spec": "mm",
+          "lang": "zh"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "missing",
+        "some": {
+          "id": 75,
+          "name": "自动射击"
+        }
+      }
+    ]
+  },
+  {
+    "id": 43,
+    "question": "Is the Arcane Shot rank on my bar out of date?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "loadout",
+        "args": {
+          "spec": "mm"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "lowerRank",
+        "some": {
+          "used": 3044,
+          "highest": 14281
+        }
+      }
+    ]
+  },
+  {
+    "id": 44,
+    "question": "Which loadout are we auditing?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "loadout",
+        "args": {
+          "spec": "mm"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "spec",
+        "equals": "mm"
+      }
+    ]
+  },
+  {
+    "id": 45,
+    "question": "现在法术书里记录了几个最高级技能？",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "loadout",
+        "args": {
+          "spec": "mm"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "learned",
+        "equals": 2
+      }
+    ]
+  },
+  {
+    "id": 46,
+    "question": "我现在军衔几级？",
+    "calls": [
+      {
+        "tool": "character",
+        "view": "pvp",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "rank",
+        "equals": 3
+      }
+    ]
+  },
+  {
+    "id": 47,
+    "question": "What does the game report for rank progress?",
+    "calls": [
+      {
+        "tool": "character",
+        "view": "pvp",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "rankProgress",
+        "equals": 0.4
+      }
+    ]
+  },
+  {
+    "id": 48,
+    "question": "下一军衔要多少点？",
+    "calls": [
+      {
+        "tool": "character",
+        "view": "pvp",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "nextRank.rankPoints",
+        "equals": 1200
+      }
+    ]
+  },
+  {
+    "id": 49,
+    "question": "冬泉谷实际测了多久？",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "sample.minutes",
+        "equals": 30
+      }
+    ]
+  },
+  {
+    "id": 50,
+    "question": "Where did my measured farm session happen?",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "zones.0.zone",
+        "equals": "Winterspring"
+      }
+    ]
+  },
+  {
+    "id": 51,
+    "question": "每小时卖给商人算多少金币？",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "zones.0.goldPerHour.vendor",
+        "equals": 25.6
+      }
+    ]
+  },
+  {
+    "id": 52,
+    "question": "Is the farm sample below 30 minutes?",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "sample.lowConfidence",
+        "equals": false
+      }
+    ]
+  },
+  {
+    "id": 53,
+    "question": "我离坐骑目标还差多少铜？",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "vs_goal.remaining_copper",
+        "equals": 7500000
+      }
+    ]
+  },
+  {
+    "id": 54,
+    "question": "How many farm sessions did we measure?",
+    "calls": [
+      {
+        "tool": "activity",
+        "view": "farm",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "sample.measuredSessions",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 55,
+    "question": "What was my DPS on my last Barrow Deeps encounter?",
+    "calls": [
+      {
+        "tool": "combat",
+        "view": "encounters",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "encounters.0.dps",
+        "equals": 200
+      }
+    ]
+  },
+  {
+    "id": 56,
+    "question": "What was my pet DPS?",
+    "calls": [
+      {
+        "tool": "combat",
+        "view": "encounters",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "encounters.0.petDps",
+        "equals": 50
+      }
+    ]
+  },
+  {
+    "id": 57,
+    "question": "这场我死了几次？",
+    "calls": [
+      {
+        "tool": "combat",
+        "view": "encounters",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "encounters.0.deaths",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 58,
+    "question": "下一小时我应该先交哪个已经完成的任务？",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "next",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "groups",
+        "some": {
+          "steps.0.quest": 90001,
+          "steps.0.kind": "turn_in"
+        }
+      }
+    ]
+  },
+  {
+    "id": 59,
+    "question": "What level is this Hunter?",
+    "calls": [
+      {
+        "tool": "character",
+        "view": "overview",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "characters.0.level",
+        "equals": 60
+      }
+    ]
+  },
+  {
+    "id": 60,
+    "question": "已经学了几个炼金配方？",
+    "calls": [
+      {
+        "tool": "professions",
+        "view": "recipes",
+        "args": {
+          "lang": "zh"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "recipes.炼金术.recipes.length",
+        "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 61,
+    "question": "What raids can I do?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "raids.0.name",
+        "equals": "Barrow Deeps"
+      },
+      {
+        "path": "raids.1.name",
+        "equals": "Hyjal Summit"
+      },
+      {
+        "path": "raids.2.name",
+        "equals": "Onyxia's Lair"
+      },
+      {
+        "path": "raids.length",
+        "equals": 3
+      }
+    ]
+  },
+  {
+    "id": 62,
+    "question": "Do I need an attunement for Barrow Deeps?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "attunements",
+        "args": {
+          "search": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "raid_access.0.attunement.status",
+        "equals": "not_required"
+      }
+    ]
+  },
+  {
+    "id": 63,
+    "question": "What changed for my class this week?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "news",
+        "args": {
+          "since": "2026-12-04"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "changes",
+        "some": {
+          "author_role": "blue",
+          "url": "https://us.forums.blizzard.com/en/wow/t/2403040/19"
+        }
+      }
+    ]
+  }
+]

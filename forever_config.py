@@ -1,0 +1,222 @@
+"""Read private settings and discover a single player from local game saves."""
+from dataclasses import dataclass, field, replace
+import json
+import os
+import re
+from pathlib import Path
+import sys
+import unicodedata
+
+from character_context import character_id, number, realm_key, split_character_key, table, text
+
+DEFAULT_CONFIG = Path(__file__).resolve().with_name('forever.config.json')
+REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
+
+
+def default_game_dirs(platform, home, env):
+    if platform == 'darwin':
+        roots = [Path('/Applications'), home / 'Applications']
+    elif platform == 'win32':
+        roots = [Path(env.get('ProgramFiles(x86)', 'C:/Program Files (x86)')),
+                 Path(env.get('ProgramFiles', 'C:/Program Files'))]
+    else:
+        roots = [home / 'Games/battlenet/drive_c/Program Files (x86)',
+                 home / '.wine/drive_c/Program Files (x86)']
+    return [root / 'World of Warcraft/_forever_' for root in roots]
+
+
+def find_game(value=None, *, platform=sys.platform, home=None, env=None):
+    env = os.environ if env is None else env
+    override = env.get('FOREVER_WOW_DIR') or value
+    if override:
+        folder = Path(override).expanduser()
+        candidates = [folder / '_forever_', folder]
+    else:
+        candidates = default_game_dirs(platform, home or Path.home(), env)
+    for game in candidates:
+        if (game / 'Interface/AddOns').is_dir() or (game / 'WTF/Account').is_dir():
+            return game.resolve()
+    raise ValueError('WoW Forever folder not found. Set FOREVER_WOW_DIR or wow_dir in forever.config.json.')
+
+
+@dataclass(frozen=True)
+class Config:
+    game: Path
+    state_dir: Path
+    account: str | None = None
+    name: str | None = None
+    realm: str | None = None
+    region: str | None = None
+    origin: str | None = None
+    write_token: str | None = field(default=None, repr=False)
+    goals: Path | None = None
+    official_news: bool = True
+    news_node: Path | None = None
+
+
+def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
+    path = Path(path).expanduser().resolve()
+    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    character = data.get('character') or {}
+    state_dir = Path(data.get('state_dir') or '.forever-state').expanduser()
+    if legacy and not path.is_file() and sys.platform == 'darwin':
+        state_dir = Path.home() / 'Library/Application Support/ForeverMCP'
+    mode = data.get('mode', 'local')
+    if mode not in ('local', 'cloudflare'):
+        raise ValueError('Set mode to local or cloudflare.')
+    if mode == 'cloudflare' and not (local or origin or data.get('worker_origin')):
+        raise ValueError('Set worker_origin or finish npm run deploy.')
+    wow = data.get('wow_dir')
+    news_node = data.get('news_node')
+    origin = None if local else origin or (data.get('worker_origin') if data.get('mode') == 'cloudflare' else None)
+    return Config(Path(game).expanduser().resolve() if game else find_game(path.parent / Path(wow).expanduser() if wow else None),
+                  (path.parent / state_dir).resolve(), data.get('account'), character.get('name'),
+                  character.get('realm'), data.get('region'), origin, data.get('write_token'),
+                  path.with_name('goals.json'), data.get('official_news') is not False,
+                  (path.parent / Path(news_node).expanduser()).resolve() if news_node else None)
+
+
+@dataclass(frozen=True)
+class Player:
+    saved: Path
+    name: str
+    realm: str
+    key: str
+    bucket: str
+    region: str | None
+    info: dict = field(repr=False)
+
+    @property
+    def id(self):
+        return character_id(self.saved, self.key, self.bucket)
+
+    def matches(self, name, realm):
+        return unicodedata.normalize('NFC', name) == self.name and realm_key(realm) == realm_key(self.realm)
+
+
+def bag_keys(saved, read):
+    rows = table(read(saved / 'BagBrother.lua').get('BrotherBags'))
+    return [(text(key), str(text(bucket)), row) for bucket, chars in rows.items() for key, row in table(chars).items()
+            if isinstance(key, str) and type(bucket) in (str, int) and isinstance(row, dict) and 'level' in row]
+
+
+def saved_records(data):
+    return table(table(data.get('ForeverLinkDB')).get('last'))
+
+
+def saved_body(entry):
+    raw = table(entry).get('body')
+    try:
+        body = json.loads(text(raw))
+    except (TypeError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def player_body(entry):
+    """Decode ForeverLink 0.4.0's JSON payload and its name-realm owner envelope."""
+    data = saved_body(entry)
+    if data is None:
+        return {}
+    owner = text(entry.get('owner'))
+    if isinstance(owner, str) and owner:
+        name, realm = split_character_key(owner)
+        if not realm:
+            return {}
+        if data.get('name') and unicodedata.normalize('NFC', str(data['name'])) != unicodedata.normalize('NFC', name):
+            return {}
+        if data.get('realm') and realm_key(data['realm']) != realm_key(realm):
+            return {}
+        data = {**data, 'name': data.get('name') or name, 'realm': data.get('realm') or realm}
+    if not all(isinstance(data.get(field), str) and data[field].strip() for field in ('name', 'realm')):
+        return {}
+    return data
+
+
+def identity(saved, read):
+    entry = table(saved_records(read(saved / 'ForeverLink.lua')).get('player'))
+    data = player_body(entry)
+    return (data, number(entry.get('t'))) if data else ({}, 0)
+
+
+def client_region(game):
+    try:
+        settings = (game / 'WTF/Config.wtf').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    match = re.search(r'^SET portal "(US|EU|KR|TW|CN)"', settings, flags=re.M | re.I)
+    return match[1].upper() if match else None
+
+
+def discover(config):
+    from snapshot import read
+
+    root = config.game / 'WTF/Account'
+    candidates = []
+    region_hint = config.region or client_region(config.game)
+    for account in sorted(root.glob('*/')):
+        if config.account and account.name != config.account:
+            continue
+        saved = account / 'SavedVariables'
+        info, last_seen = identity(saved, read)
+        rows = bag_keys(saved, read)
+        region = config.region or REGIONS.get(info.get('region')) or region_hint
+        by_identity = {}
+        for key, bucket, row in rows:
+            name, realm = split_character_key(unicodedata.normalize('NFC', key))
+            realm = realm or bucket
+            pair = (name, realm_key(realm))
+            at = number(row.get('lastUpdate'))
+            if pair not in by_identity or at > by_identity[pair][1]:
+                by_identity[pair] = (Player(saved, name, realm, key, bucket, region, {}), at)
+
+        for folder in account.glob('*/*/SavedVariables'):
+            bucket = folder.parent.parent.name
+            name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
+            realm = suffix or bucket
+            file = folder / 'ForeverLink.lua'
+            has_save = file.is_file()
+            pair = (name, realm_key(realm))
+            if pair not in by_identity:
+                matches = [key for key, (player, _) in by_identity.items()
+                           if key[0] == name and realm_key(player.bucket) == realm_key(bucket)
+                           and (not suffix or player.realm == player.bucket)]
+                if len(matches) > 1:
+                    # A shared bucket cannot disambiguate the same name on different realms.
+                    continue
+                if matches and suffix:
+                    player, at = by_identity.pop(matches[0])
+                    by_identity[pair] = (replace(player, realm=realm), at)
+                elif matches:
+                    pair, = matches
+                elif not has_save:
+                    continue
+            player, at = by_identity.get(pair, (Player(saved, name, realm, name, bucket, region, {}), 0))
+            modified = (file if has_save else folder).stat().st_mtime
+            by_identity[pair] = (player, max(at, modified))
+
+        if info:
+            name, realm = unicodedata.normalize('NFC', info['name']), info['realm']
+            pair = (name, realm_key(realm))
+            if pair not in by_identity:
+                matches = [key for key, (player, _) in by_identity.items()
+                           if key[0] == name and player.realm == player.bucket and player.bucket.isdecimal()]
+                if len(matches) == 1:
+                    player, at = by_identity.pop(matches[0])
+                    by_identity[pair] = (replace(player, realm=realm), at)
+            player, at = by_identity.get(pair, (Player(saved, name, realm, name, realm, region, {}), 0))
+            by_identity[pair] = (replace(player, info=info), max(last_seen, at))
+
+        fallback = (saved / 'BagBrother.lua').stat().st_mtime if rows else 0
+        for player, at in by_identity.values():
+            if config.name and unicodedata.normalize('NFC', config.name) != player.name:
+                continue
+            if config.realm and realm_key(config.realm) not in {realm_key(player.realm), realm_key(player.bucket)}:
+                continue
+            candidates.append((at, fallback, player))
+    if not candidates:
+        raise ValueError('No matching character save. Log in with ForeverLink enabled, then run /reload.')
+    candidates.sort(key=lambda row: row[:2], reverse=True)
+    if len(candidates) > 1 and candidates[0][:2] == candidates[1][:2]:
+        raise ValueError('Character recency is ambiguous. Set account, character.name and character.realm in forever.config.json.')
+    return candidates[0][2]

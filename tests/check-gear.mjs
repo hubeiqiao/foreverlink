@@ -1,0 +1,191 @@
+// node tests/check-gear.mjs: gear_upgrades on synthetic items, equipment and a quest chain.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { gearUpgrades, upgradePerGold } from '../gear-tools.mjs'
+import { assembleState, callTool } from '../mcp-core.mjs'
+import { resolveTool } from '../tool-query.mjs'
+
+// Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
+const gear = {version: 1, items: {
+  100: ['旧项链', 2, 47, 40, 4, 0, 'Neck', '任务奖励|荆棘谷', 0, 0],
+  101: ['新项链', 3, 61, 58, 4, 0, 'Neck', '任务奖励|海加尔山', 7, 0],
+  102: ['板甲肩', 3, 63, 58, 4, 4, 'Shoulder', '首领掉落|黑石塔下层', 0, 0],
+  103: ['锁甲肩', 3, 61, 58, 4, 3, 'Shoulder', '任务奖励|海加尔山', 9, 0],
+  104: ['旧肩', 2, 57, 52, 4, 3, 'Shoulder', '', 0, 0],
+  105: ['法师饰品', 3, 62, 55, 4, 0, 'Trinket', '任务奖励|厄运之槌', 0, 128],
+  106: ['猎人饰品', 3, 59, 55, 4, 0, 'Trinket', '任务奖励|海加尔山', 0, 4],
+  107: ['已做任务戒指', 3, 61, 55, 4, 0, 'Finger', '任务奖励|海加尔山', 8, 0],
+  108: ['魔杖', 3, 62, 55, 2, 19, 'Ranged', '首领掉落|通灵学院', 0, 0],
+  109: ['低装等BiS', 3, 45, 40, 4, 0, 'Trinket', '怪物掉落|海加尔山', 0, 0],
+  111: ['部落项链', 4, 70, 55, 4, 0, 'Neck', '任务奖励|海加尔山', 20, 0],
+  110: ['60级才能用', 4, 65, 60, 4, 0, 'Neck', '首领掉落|黑石塔上层', 0, 0],
+}, rank: {hunter: {bm: {trinket: [[109, 1]], neck: [[100, 2]]}, mm: {trinket2: [[109, 3]]}}}}
+const db = {source: 'test', quests: {
+  7: {n: 'Horn', zn: '号角', l: 58, rl: 55, s: {npc: [1]}, f: {npc: [1]}, z: 'Hyjal'},
+  9: {n: 'Hermit', zn: '隐士', l: 58, rl: 55, p1: [7], s: {npc: [1]}, f: {npc: [1]}, z: 'Hyjal'},
+  8: {n: 'Ring', l: 58, rl: 55},
+  20: {n: 'Horde Neck', l: 58, rl: 55, r: 178}}, npcs: {1: {n: 'Giver', zn: '给任务的人', at: ['Hyjal', 50, 50]}}, objects: {}, items: {}, zonesZh: {Hyjal: '海加尔山'}}
+const snapshot = {savedUTC: {'aaaa1111-BagBrother': '2026-12-05T10:50:00Z'},
+  characters: [{id: 'aaaa1111-h', job: 'HUNTER', race: 'NightElf', faction: 'Alliance', level: 59, questieCompleted: [8],
+    equipment: [{slot: 2, id: 100}, {slot: 3, id: 104}, {slot: 13, id: 5}, {slot: 14, id: 6}]}]}
+
+const r = gearUpgrades(gear, db, snapshot, null, {}, 1796450005, 'aaaa1111-h')
+const slot = n => r.slots.find(s => s.slot === n)
+assert.equal(r.maxRequiredLevel, 60)
+assert.equal(slot('项链').current[0].bis.bm, 2)
+assert.deepEqual(slot('项链').upgrades.map(u => u.name), ['60级才能用', '新项链']) // bigger gain first
+assert.equal(slot('项链').upgrades.find(u => u.name === '60级才能用').needsLevel, 60)
+assert.ok(!slot('项链').upgrades.some(u => u.name === '部落项链')) // quest closed to this race
+const horn = slot('项链').upgrades.find(u => u.name === '新项链')
+assert.equal(horn.gain, 14)
+assert.equal(horn.chain.next.pickUpFrom[0].npc, '给任务的人')
+// Plate is not usable by hunters; mail is.
+assert.deepEqual(slot('肩部').upgrades.map(u => [u.name, u.armor]), [['锁甲肩', '锁甲']])
+assert.equal(slot('肩部').upgrades[0].chain.steps, 2)
+// Class mask skips the mage-only trinket; a BiS-ranked item sorts above a higher item level.
+assert.deepEqual(slot('饰品').upgrades.map(u => u.name), ['低装等BiS', '猎人饰品'])
+assert.deepEqual(slot('饰品').upgrades[0].bis, {bm: 1, mm: 3})
+assert.ok(slot('饰品').upgrades.every(u => u.gain === null && u.current_unknown === true))
+// Rewards of quests already turned in are left out unless asked; wands are not hunter weapons.
+assert.equal(slot('戒指'), undefined)
+assert.equal(gearUpgrades(gear, db, snapshot, null, {includeDoneQuests: true, slot: 'finger'}, 0, 'aaaa1111-h').slots[0].upgrades[0].name, '已做任务戒指')
+assert.equal(slot('远程'), undefined)
+// Filters.
+const hyjal = gearUpgrades(gear, db, snapshot, null, {where: '海加尔山', source: 'quest'}, 0, 'aaaa1111-h')
+assert.ok(hyjal.slots.flatMap(s => s.upgrades).every(u => u.source.includes('海加尔山') && u.sourceKind === 'quest'))
+assert.equal(gearUpgrades(gear, db, snapshot, null, {maxRequiredLevel: 59}, 0, 'aaaa1111-h').slots.find(s => s.slot === '项链').upgrades.length, 1)
+
+// Live equipment newer than the saved snapshot wins.
+const live = {characters: {'aaaa1111-h': {sections: {equip: {eventTime: Date.parse('2026-12-05T12:00:00Z') / 1000, data: {items: [[2, 101]]}}}}}}
+const lr = gearUpgrades(gear, db, snapshot, live, {slot: 'neck'}, 0, 'aaaa1111-h')
+assert.equal(lr.sources.equipment.from, 'ForeverLink live equipment')
+assert.equal(lr.slots[0].current[0].name, '新项链')
+assert.deepEqual(lr.slots[0].upgrades.map(u => u.name), ['旧项链', '60级才能用'])
+
+assert.equal(gearUpgrades(null, db, snapshot, null, {}, 0, 'aaaa1111-h').status, 'unknown')
+
+test('Unknown equipped item levels yield null gain and a current_unknown flag', () => {
+  const newer = structuredClone(live)
+  newer.characters['aaaa1111-h'].sections.equip.data.items = [[2, 280010]]
+  const {slots: [neck]} = gearUpgrades(gear, db, snapshot, newer, {slot: 'neck'}, 0, 'aaaa1111-h')
+  assert.equal(neck.current[0].itemLevel, null)
+  assert.ok(neck.upgrades.length > 0)
+  assert.ok(neck.upgrades.every(u => u.gain === null && u.current_unknown === true))
+})
+
+test('A live item level supplies the baseline for an uncatalogued equipped item', () => {
+  const newer = structuredClone(live)
+  newer.characters['aaaa1111-h'].sections.equip.data.items = [[2, 280010, 62]]
+  const {slots: [neck]} = gearUpgrades(gear, db, snapshot, newer, {slot: 'neck'}, 0, 'aaaa1111-h')
+  assert.equal(neck.current[0].itemLevel, 62)
+  const candidate = neck.upgrades.find(u => u.item === 110)
+  assert.equal(candidate.gain, 3)
+  assert.notEqual(candidate.current_unknown, true)
+  assert.ok(!neck.upgrades.some(u => u.item === 101))
+})
+
+test('Upgrade per gold ranks a recent lowest faction listing only with positive gain and BoE facts', () => {
+  const now = Date.parse(snapshot.savedUTC['aaaa1111-BagBrother']) / 1000 + 60, id = 'aaaa1111-h'
+  const snap = structuredClone(snapshot)
+  snap.characters[0].level = 60
+  snap.auctionItems = {vendor: {101: [0, null, 2], 103: [0, null, 2], 102: [0, null, 2], 110: [0, null, 1]}}
+  const sections = {equip: {eventTime: now, data: {items: [[2, 100, {enchant: 99, cur: 40, max: 40}], [3, 104]]}},
+    ahScan: {data: {at: now - 15, items: [[101, 50000, 1, 1, 50000], [103, 10000, 1, 1, 10000],
+      [102, 2000, 1, 1, 2000], [110, 1000, 1, 1, 1000]]}}}
+  const state = {characters: {[id]: {sections}}}
+  const result = upgradePerGold(gear, db, snap, state, {}, now, id)
+  assert.deepEqual(result.upgrades.map(r => [r.item, r.itemLevelGain, r.gainPerGold]), [[103, 4, 4], [101, 14, 2.8]])
+  assert.equal(result.equipment.find(row => row.slot === 2).enchant.id, 99)
+  assert.equal(upgradePerGold(gear, db, snap, state, {}, now + 86400, id).status, 'unknown')
+})
+
+test('Equipment and character views report applied enchants, names and capture provenance', () => {
+  const id = snapshot.characters[0].id
+  const at = live.characters[id].sections.equip.eventTime
+  const seen = new Date(at * 1000).toISOString()
+  const state = {characters: {[id]: {sections: {equip: {
+    source: 'general.log', eventTime: at, data: {items: [
+      [1, 280019], [2, 280009, {name: '试验项链'}], [7, 500, {enchant: 8488, name: 'Fixture Legs', enchantText: '+8 Fixture Power'}],
+      [8, 280017, {name: 'Incorrect fallback'}], [9, 501, {enchant: 1887, name: 'Fixture Cuffs', cur: 30, max: 40}],
+      [10, 502, {enchant: 8206, name: 'Fixture Gloves'}], [11, 503, {name: 'Fixture Ring'}],
+      [17, 504, {name: 'Fixture Held Item', equipLoc: 'INVTYPE_HOLDABLE'}],
+      [18, 505, {enchant: 664, name: 'Fixture Bow'}], [19, 506, {name: 'Fixture Tabard', enchantUnknown: true}],
+    ]},
+  }}}}}
+  const catalog = {...db, gear, names: {
+    items: {280019: 'Catalog Helm', 280009: 'Catalog Necklace', 280017: 'Catalog Boots'},
+    enchants: {
+      1887: {name: 'Fixture Glove Agility', spell: 11, slot: 'gloves', variants: {
+        bracer: {name: 'Fixture Bracer Agility', nameZh: '试验护腕敏捷', spell: 12, slot: 'bracer'},
+      }},
+      8206: {name: 'Fixture Greater Agility', spell: 13, slot: 'gloves'},
+      664: {name: 'Fixture Scope', spell: 14, slot: 'ranged'},
+    },
+  }}
+  const input = assembleState(snapshot, state, catalog)
+  const read = (tool, args, data = input) => callTool(resolveTool(tool, args), args, data, at + 1).structuredContent
+  const upgrades = read('equipment', {view: 'upgrades', perSlot: 1})
+  assert.deepEqual(upgrades.enchants.enchanted.map(row => row.slot), [7, 9, 10, 18])
+  assert.deepEqual(upgrades.enchants.unenchanted.map(row => row.slot), [1, 2, 8])
+  const current = upgrades.slots.flatMap(slot => slot.current)
+  assert.deepEqual(current.find(row => row.item === 501).enchant.name, 'Fixture Bracer Agility')
+  assert.equal(current.find(row => row.item === 501).itemLevel, null)
+  assert.equal(current.find(row => row.item === 500).enchant.text, '+8 Fixture Power')
+  assert.equal(current.find(row => row.item === 500).enchant.name, undefined)
+  assert.equal(current.find(row => row.item === 505).enchant.name, 'Fixture Scope')
+  assert.equal(current.find(row => row.item === 502).enchant.name, 'Fixture Greater Agility')
+  assert.equal(current.find(row => row.item === 506).enchant, undefined)
+  assert.equal(current.find(row => row.item === 280017).name, 'Catalog Boots')
+  assert.equal(current.find(row => row.item === 280017).enchant, 'none')
+  const value = read('equipment', {view: 'value'})
+  assert.equal(value.equipment.find(row => row.id === 280019).name, 'Catalog Helm')
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.as_of, seen)
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.src, 'general.log/equip')
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.source, 'ForeverLink live equipment')
+  for (const args of [{view: 'detail'}, {view: 'detail', includeLoadout: true, lang: 'zh'}]) {
+    const detail = read('character', args)
+    assert.equal(detail.equipment.find(row => row.id === 280009).name, args.lang === 'zh' ? '试验项链' : 'Catalog Necklace')
+    assert.equal(detail.live.equip.items.find(row => row.id === 501).enchant.name,
+      args.lang === 'zh' ? '试验护腕敏捷' : 'Fixture Bracer Agility')
+  }
+  assert.equal(read('readiness', {view: 'loadout'}).equipment.find(row => row.id === 505).enchant.name, 'Fixture Scope')
+
+  const saved = structuredClone(snapshot)
+  saved.characters[0].equipment = [{slot: 9, id: 501, enchant: 1887}, {slot: 1, id: 280019, enchant: null}, {slot: 8, id: 280017}]
+  const savedInput = assembleState(saved, null, catalog)
+  const fallback = read('equipment', {view: 'upgrades', perSlot: 1}, savedInput)
+  assert.deepEqual(fallback.enchants.unenchanted.map(row => row.slot), [1])
+  assert.equal(fallback.enchants.enchanted[0].slot, 9)
+  const savedDetail = read('character', {view: 'detail', section: 'equipment'}, savedInput).equipment
+  assert.equal(savedDetail[0].enchant.name, 'Fixture Bracer Agility')
+  assert.equal(savedDetail[0].enchant.src, 'SavedVariables:BagBrother')
+  assert.equal(savedDetail[0].enchant.as_of, snapshot.savedUTC['aaaa1111-BagBrother'])
+  assert.equal(savedDetail[2].enchant, undefined)
+
+  const held = structuredClone(input)
+  held.db.names.enchantSlots = ['offhand']
+  held.live.characters[id].sections.equip.data.items.find(row => row[0] === 18)[2] = {name: 'Fixture Wand', subclass: 19}
+  const heldSummary = read('equipment', {view: 'upgrades'}, held).enchants.unenchanted
+  assert.deepEqual(heldSummary.map(row => row.slot), [1, 2, 8, 17])
+  held.live.characters[id].sections.equip.data.items.find(row => row[0] === 18)[2] = {name: 'Fixture Bow', subclass: 2}
+  assert.deepEqual(read('equipment', {view: 'upgrades'}, held).enchants.unenchanted.map(row => row.slot), [1, 2, 8, 17, 18])
+})
+
+test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {
+  const id = snapshot.characters[0].id
+  const at = live.characters[id].sections.equip.eventTime
+  const equipment = Array.from({length: 19}, (_, i) => [i + 1, 600 + i, {name: 'Fixture Gear ' + i, enchant: 51}])
+  const state = {characters: {[id]: {sections: {equip: {eventTime: at, data: {items: equipment}}}}}}
+  const candidates = ['Head', 'Neck', 'Shoulder', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands',
+    'Finger', 'Trinket', 'Back', 'Main Hand', 'Off Hand', 'Ranged'].flatMap((slot, i) => Array.from({length: 10}, (_, j) =>
+    [700 + 10 * i + j, ['Fixture Candidate ' + j, 3, 61, 1, 4, 0, slot, 'Fixture boss with a long tooltip source']]))
+  const catalog = {...db, gear: {items: Object.fromEntries(candidates)},
+    names: {enchants: {51: {name: 'Fixture Enchant'}}}}
+  const input = assembleState(snapshot, state, catalog)
+  const result = callTool('gear_upgrades', {perSlot: 10}, input, at + 1).structuredContent
+  assert.equal(result.slots.flatMap(slot => slot.current).length, equipment.length)
+  assert.equal(result.enchants.enchanted.length, equipment.length)
+  assert.ok(result.slots.flatMap(slot => slot.current).every(row => row.name && row.enchant.name === 'Fixture Enchant'))
+})
+
+console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')

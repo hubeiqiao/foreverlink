@@ -1,0 +1,236 @@
+import {spawnSync} from 'node:child_process'
+import {randomBytes} from 'node:crypto'
+import {mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile} from 'node:fs/promises'
+import {dirname, join} from 'node:path'
+import {parseArgs, stripVTControlCharacters} from 'node:util'
+import {fileURLToPath, pathToFileURL} from 'node:url'
+import {parse} from 'smol-toml'
+
+const root = dirname(fileURLToPath(import.meta.url))
+const configFile = join(root, 'forever.config.json')
+const template = join(root, 'wrangler.example.toml')
+const wranglerFile = join(root, 'wrangler.toml')
+const placeholder = '0'.repeat(32)
+const pendingOrigin = 'https://foreverlink.invalid'
+const legacyPendingOrigin = 'https://forever-mcp.invalid'
+const wranglerDir = join(root, '.wrangler')
+const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
+const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, or --dry-run after --.'
+const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
+const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
+
+class DeployError extends Error {}
+
+export function isWorkerName(name) {
+  return typeof name === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(name)
+}
+
+function withAccountId(raw, accountId) {
+  return `account_id = ${JSON.stringify(accountId)}\n${raw}`
+}
+
+function withTemplateOrigin(raw, origin) {
+  return raw.replace(templateOriginLine, () => `OAUTH_ORIGIN = ${JSON.stringify(origin)}`)
+}
+
+export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin = pendingOrigin, accountId}) {
+  const rendered = withTemplateOrigin(raw, origin)
+    .replace(/^name = "foreverlink"$/m, () => `name = ${JSON.stringify(name)}`)
+    .replace(/^OAUTH_OWNER_ID = "owner"$/m, () => `OAUTH_OWNER_ID = ${JSON.stringify(ownerId)}`)
+  return accountId ? withAccountId(rendered, accountId) : rendered
+}
+
+export function parseWorkersDevOrigin(output, name) {
+  if (!isWorkerName(name)) return null
+  const pattern = new RegExp(`^https://${name}\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.workers\\.dev$`)
+  return stripVTControlCharacters(output).split('\n').map(line => line.trim()).find(line => pattern.test(line)) ?? null
+}
+
+export function resolveAccountId(identity, configuredId) {
+  if (configuredId) return configuredId
+  if (identity.accounts?.length > 1) {
+    throw new DeployError('Use npm run deploy -- --account-id <id> or set CLOUDFLARE_ACCOUNT_ID to choose a Cloudflare account.')
+  }
+  const accountId = identity.accounts?.[0]?.id
+  if (!accountId) throw new DeployError('Set CLOUDFLARE_ACCOUNT_ID or pass --account-id <id> to select a Cloudflare account.')
+  return accountId
+}
+
+function wrangler(args, {config = wranglerFile, accountId} = {}) {
+  const env = {...process.env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_SEND_METRICS: 'false'}
+  if (accountId) env.CLOUDFLARE_ACCOUNT_ID = accountId
+  const login = args[0] === 'login'
+  if (args[0] === 'deploy') {
+    // Wrangler 4.171.1 auto-registers workers.dev in agent sessions. Keep registration in the dashboard.
+    const agentMarkers = ['OPENCODE', 'OPENCODE_BIN_PATH', 'OPENCODE_SERVER', 'OPENCODE_APP_INFO', 'OPENCODE_MODES',
+      'CLAUDECODE', 'PAGER', 'ANTIGRAVITY_AGENT', 'ANTIGRAVITY_PROJECT_ID', 'GEMINI_CLI', 'CODEX_THREAD_ID',
+      'REPLIT_MODE', 'AIDER_API_KEY', 'npm_config_yes', 'CODEIUM_EDITOR_APP_ROOT', 'CRUSH', 'AGENT', 'AI_AGENT',
+      'AMP_CURRENT_THREAD_ID', 'AUGMENT_AGENT', 'QWEN_CODE', 'GIT_PAGER', 'PI_CODING_AGENT']
+    for (const marker of agentMarkers) delete env[marker]
+    if (env.HOME === '/home/jules' && env.USER === 'swebot') delete env.USER
+  }
+  const result = spawnSync(process.execPath, [wranglerCli, ...args, '--config', config], {
+    cwd: root, encoding: 'utf8', stdio: login ? 'inherit' : 'pipe', windowsHide: true, env,
+  })
+  if (result.error || result.status !== 0) {
+    if (args[0] === 'deploy' && /register a workers\.dev subdomain before publishing to workers\.dev|or register a workers\.dev subdomain here:/i.test(
+      stripVTControlCharacters(`${result.stdout ?? ''}\n${result.stderr ?? ''}`))) {
+      throw new DeployError('Enable a workers.dev subdomain in the Cloudflare dashboard under Workers & Pages, then rerun npm run deploy.')
+    }
+    const command = args[0] === 'kv' ? args.slice(0, 3).join(' ') : args[0]
+    throw new DeployError(`Wrangler failed at ${command}. Check your account, configuration and network.`)
+  }
+  return result.stdout ?? ''
+}
+
+function whoami() {
+  try { return JSON.parse(wrangler(['whoami', '--json'])) } catch { return null }
+}
+
+async function read(path) {
+  try { return await readFile(path, 'utf8') }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error }
+}
+
+async function replacePrivate(path, contents) {
+  const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp'
+  try {
+    await writeFile(temp, contents, {mode: 0o600, flag: 'wx'})
+    await rename(temp, path)
+  } finally {
+    await rm(temp, {force: true})
+  }
+}
+
+async function prepareNamespace(raw, config, accountId) {
+  const binding = config.kv_namespaces?.find(row => row.binding === 'OAUTH_KV')
+  if (!binding || !/^[a-f0-9]{32}$/i.test(binding.id)) throw new DeployError('Set the OAUTH_KV namespace binding in wrangler.toml.')
+  if (binding.id !== placeholder) return raw
+  const title = `${config.name}-OAUTH_KV`
+  const list = () => JSON.parse(wrangler(['kv', 'namespace', 'list'], {accountId}))
+  let namespace = list().find(row => row.title === title)
+  if (!namespace) {
+    wrangler(['kv', 'namespace', 'create', title, '--no-update-config'], {accountId})
+    namespace = list().find(row => row.title === title)
+  }
+  if (!/^[a-f0-9]{32}$/i.test(namespace?.id ?? '')) {
+    throw new DeployError('Set OAUTH_KV to the created namespace ID in wrangler.toml, then rerun.')
+  }
+  const pattern = new RegExp(`(binding\\s*=\\s*["']OAUTH_KV["'][^\\S\\r\\n]*\\r?\\n[ \\t]*id\\s*=\\s*["'])${placeholder}(?=["'])`)
+  const updated = raw.replace(pattern, (_, prefix) => prefix + namespace.id)
+  if (updated === raw) throw new DeployError('Keep the template’s OAUTH_KV binding and ID on consecutive lines or set its ID manually.')
+  await replacePrivate(wranglerFile, updated)
+  return updated
+}
+
+async function deploy({name, 'account-id': requestedAccount}) {
+  let raw = await read(wranglerFile)
+  const previous = JSON.parse(await read(configFile) ?? '{}')
+  if (raw === null) {
+    if (previous.worker_origin) throw new DeployError(wrongWorker)
+    raw = renderWranglerConfig(await readFile(template, 'utf8'), {
+      name, accountId: requestedAccount, ownerId: `owner-${randomBytes(4).toString('hex')}`,
+    })
+    await writeFile(wranglerFile, raw, {mode: 0o600, flag: 'wx'})
+  }
+  const config = parse(raw)
+  let origin = config.vars?.OAUTH_ORIGIN
+  const needsOrigin = origin === pendingOrigin || origin === legacyPendingOrigin
+  if (!isWorkerName(config.name) || !/^https:\/\/[a-z0-9.-]+$/.test(origin ?? '') ||
+    origin.endsWith('.your-subdomain.workers.dev') || !config.vars?.OAUTH_OWNER_ID ||
+    (needsOrigin && !templateOriginLine.test(raw))) {
+    throw new DeployError('Set name, OAUTH_ORIGIN and OAUTH_OWNER_ID in wrangler.toml first.')
+  }
+  if (name && name !== config.name) throw new DeployError('Use --name in a checkout without wrangler.toml to choose a different Worker name.')
+  if (origin.endsWith('.workers.dev') && !new URL(origin).hostname.startsWith(config.name + '.')) {
+    throw new DeployError('OAUTH_ORIGIN must match the Worker name and your workers.dev subdomain.')
+  }
+  if (previous.worker_origin && (needsOrigin || previous.worker_origin !== origin)) throw new DeployError(wrongWorker)
+  if (requestedAccount && config.account_id && requestedAccount !== config.account_id) {
+    throw new DeployError('Use the account_id already set in wrangler.toml or deploy from a separate checkout to change accounts.')
+  }
+  const generated = () => randomBytes(32).toString('base64url')
+  const writeToken = previous.write_token ?? generated()
+  const ownerToken = previous.owner_token ?? generated()
+  if ([writeToken, ownerToken].some(value => typeof value !== 'string' || value.length < 32 || value.length > 256) ||
+      writeToken === ownerToken) throw new DeployError('Set separate valid write_token and owner_token values in your private config.')
+
+  let identity = whoami()
+  if (identity?.loggedIn !== true) {
+    try { wrangler(['login']) } catch {}
+    identity = whoami()
+    if (identity?.loggedIn !== true) throw new DeployError('Sign in with npx wrangler login, then rerun npm run deploy.')
+  }
+  const accountId = resolveAccountId(identity, requestedAccount || config.account_id || process.env.CLOUDFLARE_ACCOUNT_ID)
+  if (!config.account_id && (needsOrigin || requestedAccount)) {
+    raw = withAccountId(raw, accountId)
+    await replacePrivate(wranglerFile, raw)
+  }
+  raw = await prepareNamespace(raw, config, accountId)
+
+  // Keep the same keys for a retry, and keep the companion on its previous mode until deployment succeeds.
+  const configured = {...previous, write_token: writeToken, owner_token: ownerToken}
+  if (!needsOrigin) configured.worker_origin = origin
+  await replacePrivate(configFile, JSON.stringify(configured, null, 2) + '\n')
+  const folder = await mkdtemp(join(wranglerDir, 'secrets-'))
+  try {
+    const secrets = join(folder, 'bindings.json')
+    await writeFile(secrets, JSON.stringify({WRITE_TOKEN: writeToken, OWNER_TOKEN: ownerToken}), {mode: 0o600, flag: 'wx'})
+    const deployArgs = ['deploy', '--secrets-file', secrets]
+    if (needsOrigin) {
+      // The .invalid origin rejects requests until the second deploy sets the real origin.
+      origin = parseWorkersDevOrigin(wrangler(deployArgs, {accountId}), config.name)
+      if (!origin) throw new DeployError('Wrangler did not report a workers.dev URL for the Worker. Check the workers.dev route and rerun npm run deploy.')
+      await replacePrivate(wranglerFile, withTemplateOrigin(raw, origin))
+    }
+    const output = wrangler(deployArgs, {accountId})
+    if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
+      throw new DeployError('Wrangler did not confirm a deployed version. Check your Worker configuration and rerun npm run deploy.')
+    }
+  } finally {
+    await rm(folder, {recursive: true, force: true})
+  }
+  await replacePrivate(configFile, JSON.stringify({...configured, worker_origin: origin, mode: 'cloudflare'}, null, 2) + '\n')
+  console.log(`MCP URL: ${origin}/mcp
+In ChatGPT on the web, open Plugins (or Apps), add a custom MCP server and select OAuth.
+Use dynamic client registration. If ChatGPT shows a callback, copy that exact URL into CHATGPT_REDIRECT_URI and rerun this command.
+Connect and enter owner_token from your private forever.config.json only on your Worker’s consent page.
+Run python3 companion.py to start the companion.`)
+}
+
+async function main(args) {
+  let options
+  try { options = parseArgs({args, options: {name: {type: 'string'}, 'account-id': {type: 'string'}, 'dry-run': {type: 'boolean'}}}).values }
+  catch { throw new DeployError(usage) }
+  if (options.name !== undefined && !isWorkerName(options.name)) {
+    throw new DeployError('Use a Worker name of 1–63 lowercase letters, digits or hyphens, starting with a letter or digit.')
+  }
+  if (options['account-id'] !== undefined && !/^[a-f0-9]{32}$/i.test(options['account-id'])) {
+    throw new DeployError('Use a 32-character hexadecimal Cloudflare account ID with --account-id.')
+  }
+  await mkdir(wranglerDir, {recursive: true})
+  if (options['dry-run']) {
+    const nameArgs = options.name ? ['--name', options.name] : []
+    wrangler(['deploy', '--dry-run', '--outdir', '.wrangler/dry-run', ...nameArgs], {config: template})
+    console.log('Wrangler dry run passed.')
+    return
+  }
+  const lock = join(wranglerDir, 'deploy-lock')
+  try { await mkdir(lock) }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new DeployError('Use one deploy per checkout and remove .wrangler/deploy-lock only if no deployment is running.')
+    throw error
+  }
+  try { await deploy(options) }
+  finally { await rmdir(lock) }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { await main(process.argv.slice(2)) }
+  catch (error) {
+    // Never forward Wrangler logs, TOML parse errors, or secret-bearing command output.
+    console.error(error instanceof DeployError
+      ? error.message : 'Deployment setup failed. Check your private config files and Wrangler installation.')
+    process.exitCode = 1
+  }
+}

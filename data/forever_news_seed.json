@@ -1,0 +1,12 @@
+[
+  {
+    "title": "WoW: Forever Hotfixes - December 4, 2026",
+    "url": "https://us.forums.blizzard.com/en/wow/t/2403040/19",
+    "author_role": "blue",
+    "posted_at": "2026-12-05T02:13:00Z",
+    "category": "WoW Forever Bug Report",
+    "changes": [
+      {"heading": "Hunter", "text": "Arcane Shot damage fell about 30% across ranks. At max rank, Hunter’s Mark went from 143 to 90 ranged attack power, and Trueshot Aura from 100 to 90. Lone Wolf fell from 20% to 15%. Volley has a 30-second cooldown. Strider Kick shares a cooldown with Aimed Shot and Multi-Shot. Summon Hawk damage fell about 25%.", "tags": ["hunter"]}
+    ]
+  }
+]

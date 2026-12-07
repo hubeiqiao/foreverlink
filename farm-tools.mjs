@@ -1,0 +1,268 @@
+import {locationNames} from './name-catalog.mjs'
+import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
+
+export const FARM_DAYS = 14
+const DAY = 86400
+const HOUR = 3600
+const IDLE = 600
+const MIN_SAMPLE = 1800
+const TARGET = 9000000
+const REPAIR_KINDS = new Set(['Repairing', 'VendorRepairs'])
+const RAW_KINDS = new Set(['Looting', 'LootContainers'])
+// Explicitly identifiable vendor supplies. Purchases can stock more than the current session uses.
+const SUPPLIES = new Set([2512, 2515, 2516, 2519, 3030, 3033, 8067, 8068, 8069, 11284, 11285,
+  118, 858, 929, 1710, 3928, 13446, 2455, 3385, 3827, 6149, 13443, 13444])
+const TRADEABLE = new Set([0, 2, 3])
+const iso = t => new Date(t * 1000).toISOString()
+const round = n => Math.round(n * 100) / 100
+const sum = (rows, get) => rows.reduce((n, row) => n + get(row), 0)
+
+export const farmTool = {
+  name: 'farm_report', title: 'Measured farm sessions',
+  description: 'Where the owner earned gold during observed play in the last 14 days. Compare vendor and estimated auction gold per hour, with session duration, costs, confidence and hours of play to the gold goal.',
+  inputSchema: {type: 'object', properties: {
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Item names default to English. Pass zh for available Chinese names.'},
+    limit: {type: 'integer', minimum: 1, maximum: 20, description: 'Maximum sessions and zones to return. Default 8.'},
+  }, additionalProperties: false},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+}
+
+function samePlace(a, b) {
+  if (!a || !b) return false
+  if (a.instance || b.instance) return a.instance === b.instance &&
+    (!a.instanceID || !b.instanceID || a.instanceID === b.instanceID)
+  return a.zone === b.zone && (!a.mapID || !b.mapID || a.mapID === b.mapID)
+}
+
+function ledgerEvents(ctx) {
+  return (ctx.ledger?.entries || []).flatMap(e => {
+    let kind
+    if (RAW_KINDS.has(e.kind) && e.gold_copper > 0) kind = 'ledgerMoney'
+    else if (e.kind === 'Questing') kind = 'quest'
+    else if (REPAIR_KINDS.has(e.kind) && e.gold_copper < 0) kind = 'paidRepair'
+    else if (e.kind === 'Vendoring' && e.source === 'purchase' && SUPPLIES.has(e.item) && e.gold_copper < 0) kind = 'supplies'
+    return kind ? [{eventTime: e.t, kind, data: {copper: e.gold_copper}}] : []
+  })
+}
+
+function windows(ctx, cutoff, now) {
+  const runs = (ctx.runs?.entries || []).filter(r => r.instance && r.enter < r.leave && r.leave >= cutoff && r.leave <= now)
+    .sort((a, b) => a.enter - b.enter)
+  // Shared and per-character sources can report overlapping copies. Keep one window for attribution.
+  const nonOverlapping = []
+  for (const run of runs) if (run.enter >= (nonOverlapping.at(-1)?.leave ?? cutoff - 30 * DAY)) nonOverlapping.push(run)
+  return nonOverlapping
+}
+
+function groupSessions(history, ctx, now) {
+  const cutoff = now - FARM_DAYS * DAY
+  const timeline = [...history, ...ledgerEvents(ctx)].filter(e => e.eventTime >= cutoff && e.eventTime <= now)
+    .sort((a, b) => a.eventTime - b.eventTime || Number(b.kind === 'location') - Number(a.kind === 'location'))
+  const runs = windows(ctx, cutoff, now)
+  const visits = new Map()
+  const deltas = [], quotes = [], costs = []
+  let previousGear = new Map()
+  let location, visit = 0, runIndex = 0
+  for (const {eventTime: at, kind, data = {}} of timeline) {
+    while (runs[runIndex]?.leave <= at) runIndex++
+    const run = runs[runIndex]?.enter <= at ? runs[runIndex] : null
+    if (kind === 'location') {
+      if (!samePlace(location, data)) visit++
+      location = data
+      continue
+    }
+    if (kind === 'equip') {
+      const next = new Map()
+      let lost = 0
+      for (const [slot, id, enchant, cur, max] of data.items || []) {
+        const old = previousGear.get(slot)
+        if (old?.id === id && old.enchant === enchant && old.max === max) lost += Math.max(0, old.cur - cur)
+        next.set(slot, {id, enchant, cur, max})
+      }
+      previousGear = next
+      if (lost > 0) deltas.push({at, lost})
+      continue
+    }
+    if (kind === 'repair') {
+      if (data.copper > 0 && data.missing > 0) quotes.push({at, perPoint: data.copper / data.missing})
+      continue
+    }
+    if (kind === 'paidRepair' || kind === 'supplies') {
+      costs.push({at, kind, copper: -data.copper})
+      continue
+    }
+    const ledger = kind === 'ledgerMoney' || kind === 'quest'
+    if (!['moneyLoot', 'loot', 'encounter', 'death', 'ledgerMoney', 'quest'].includes(kind)) continue
+    const place = run ? {zone: run.instance, instance: run.instance,
+      instanceID: location?.instance === run.instance ? location.instanceID : undefined} : location
+    if (!place?.zone && !place?.instance) continue
+    const key = run || visit
+    if (!visits.has(key)) visits.set(key, [])
+    visits.get(key).push({at, kind, data, place, run, ledger})
+  }
+  const sessions = []
+  for (const rows of visits.values()) {
+    const evidence = rows.filter(r => !r.ledger)
+    let nearby = 0, session = null
+    for (const {at, kind, data, place, run, ledger} of rows) {
+      while (evidence[nearby]?.at < at - IDLE) nearby++
+      // Ledger events have no zone. Attach them only in a known run or near live evidence in the same visit.
+      if (ledger && !run && !(evidence[nearby]?.at <= at + IDLE)) continue
+      if (!session || at - session.end > IDLE) {
+        session = {place, run, start: at, end: at, events: []}
+        sessions.push(session)
+      }
+      session.end = at
+      session.place = {...session.place, ...place}
+      session.events.push({at, kind, data})
+    }
+  }
+  sessions.sort((a, b) => a.start - b.start)
+  let costIndex = 0, deltaIndex = 0, quoteIndex = 0
+  for (const s of sessions) {
+    if (s.run && (s.end > s.start || s.run.leave - s.run.enter <= IDLE)) {
+      if (s.start - s.run.enter <= IDLE) s.start = Math.max(cutoff, s.run.enter)
+      if (s.run.leave - s.end <= IDLE) s.end = s.run.leave
+    }
+    s.costs = []
+    while (costs[costIndex]?.at <= s.end) {
+      const cost = costs[costIndex++]
+      if (cost.at >= s.start) s.costs.push(cost)
+    }
+    s.durabilityLost = 0
+    while (deltas[deltaIndex]?.at <= s.end) {
+      const delta = deltas[deltaIndex++]
+      if (delta.at >= s.start) s.durabilityLost += delta.lost
+    }
+    const distance = q => Math.abs((q?.at ?? Infinity) - s.end)
+    while (quotes[quoteIndex + 1] && distance(quotes[quoteIndex + 1]) <= distance(quotes[quoteIndex])) quoteIndex++
+    s.repairRate = distance(quotes[quoteIndex]) <= DAY ? quotes[quoteIndex].perPoint : null
+  }
+  return sessions
+}
+
+function rawCopper(rows) {
+  let total = 0, at = -Infinity, live = 0, ledger = 0
+  for (const row of rows) {
+    if (row.kind !== 'moneyLoot' && row.kind !== 'ledgerMoney') continue
+    if (row.at - at > 5) {
+      total += Math.max(live, ledger)
+      at = row.at
+      live = ledger = 0
+    }
+    if (row.kind === 'moneyLoot') live += row.data.copper
+    else ledger += row.data.copper
+  }
+  return total + Math.max(live, ledger)
+}
+
+function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, sales, now, db, zh}) {
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(count) || count <= 0) return null
+  const fact = facts[id]
+  const unitVendor = vendor ?? fact?.sell
+  const vendorCopper = Number.isFinite(unitVendor) ? unitVendor * count : null
+  const p = book[id]
+  const auction = TRADEABLE.has(bind ?? fact?.bind) && !fact?.bop && p?.kind === 'lowest' &&
+    p.house === 'faction' && !p.stale && p.copper > 0
+  const ahCopper = auction ? Math.floor(p.copper * count * (1 - AH_CUT)) : vendorCopper
+  const historyDays = (days[id] || []).filter(([day]) => day >= Math.floor((now - 30 * DAY) / DAY) && day <= Math.floor(now / DAY)).length
+  const sale = sales[id]
+  const resolved = sale ? sale.sold + sale.expired + sale.cancelled : 0
+  const sellThrough = !auction ? null : resolved >= 5
+    ? (sale.sellThroughRate < 0.5 ? 'low_observed_sell_through' : 'observed')
+    : historyDays < 3 ? 'limited_history' : 'unmeasured'
+  return {id, name: (zh ? db?.items?.[id]?.zn || names[id] || name : englishItem(db, id, names[id], name)) || null, count, vendorCopper, ahCopper, sellThrough}
+}
+
+function totals(rows) {
+  const items = new Map()
+  for (const r of rows) for (const item of r.items) {
+    const prev = items.get(item.id)
+    if (!prev) items.set(item.id, {...item})
+    else {
+      prev.count += item.count
+      for (const k of ['vendorCopper', 'ahCopper']) if (item[k] != null) prev[k] = (prev[k] ?? 0) + item[k]
+      prev.sellThrough ??= item.sellThrough
+    }
+  }
+  const seconds = sum(rows, r => r.seconds)
+  const {vendor, ah} = Object.fromEntries(['vendor', 'ah'].map(k => [k, sum(rows, r => r.copper[k])]))
+  const sorted = [...items.values()].sort((a, b) => Math.max(b.ahCopper, b.vendorCopper) - Math.max(a.ahCopper, a.vendorCopper))
+  return {
+    minutes: round(seconds / 60), goldPerHour: {
+      vendor: seconds ? round(vendor * HOUR / seconds / 10000) : null,
+      ah: seconds ? round(ah * HOUR / seconds / 10000) : null,
+    },
+    deaths: sum(rows, r => r.deaths),
+    unpricedItemTypes: sorted.filter(i => i.vendorCopper == null && i.ahCopper == null).length,
+    topItems: sorted.filter(i => i.vendorCopper > 0 || i.ahCopper > 0).slice(0, 5),
+  }
+}
+
+function valueSession(s, prices) {
+  const items = s.events.filter(e => e.kind === 'loot').map(e => valueLoot(e.data, prices)).filter(Boolean)
+  const rawLoot = rawCopper(s.events)
+  const quest = sum(s.events.filter(e => e.kind === 'quest'), e => e.data.copper)
+  const actual = sum(s.costs.filter(e => e.kind === 'paidRepair'), e => e.copper)
+  const estimated = s.repairRate == null ? 0 : Math.round(s.repairRate * s.durabilityLost)
+  const repairs = actual || estimated
+  const consumables = sum(s.costs.filter(e => e.kind === 'supplies'), e => e.copper)
+  const cash = rawLoot + quest - repairs - consumables
+  return {
+    ...s, items, seconds: s.end - s.start, deaths: s.events.filter(e => e.kind === 'death').length,
+    repairSource: actual ? 'ledger' : estimated ? 'durability_estimate' : null,
+    copper: {rawLoot, quest, repairs, consumables,
+      vendor: cash + sum(items, i => i.vendorCopper ?? 0), ah: cash + sum(items, i => i.ahCopper ?? 0)},
+  }
+}
+
+function goal(snapshot, c, char, zones, week) {
+  const target = snapshot?.goals?.gold_target_copper > 0 ? snapshot.goals.gold_target_copper : TARGET
+  const [cash] = characterCash(snapshot, char, c)
+  const remaining = cash == null ? null : Math.max(0, target - cash)
+  const rate = (rows, kind) => sum(rows, s => s.copper[kind]) * HOUR / sum(rows, s => s.seconds)
+  const hours = copperPerHour => remaining === 0 ? 0
+    : remaining != null && copperPerHour > 0 ? round(remaining / copperPerHour) : null
+  const outlets = toHours => Object.fromEntries(['vendor', 'ah'].map(k => [k, hours(toHours(k))]))
+  return {target_copper: target, cash_copper: cash, remaining_copper: remaining,
+    hours_at_best_rate: outlets(k => Math.max(...[...zones.values()].map(rows => rate(rows, k)))),
+    hours_at_7_day_average: outlets(k => rate(week, k)),
+  }
+}
+
+export function farmReport(snapshot, live, history, args = {}, now = Date.now() / 1000, id = null, db = null) {
+  const char = snapshot?.characters?.find(x => id ? x.id === id : x.context)
+  id ??= char?.id ?? null
+  const c = live?.characters?.[id]
+  const ctx = char?.context || {}
+  const feed = feedStatus(live, c, now)
+  const wanted = [...new Set(history.filter(e => e.kind === 'loot').map(e => e.data?.id))]
+  const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
+    names: itemNames(c, char, args, null, args.lang === 'en' ? snapshot?.auctionItems?.itemNames : {}), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
+    sales: ownAuctionData(live, id, c, snapshot, char, now).byHouse.faction, now}
+  const sessions = groupSessions(history, ctx, now).map(s => valueSession(s, prices))
+  const measured = sessions.filter(s => s.seconds > 0)
+  const seconds = sum(measured, s => s.seconds)
+  const zones = new Map()
+  for (const s of measured) {
+    const p = s.place
+    const key = p.instance ? `instance:${p.instance}` : `zone:${p.mapID ?? p.zone}`
+    if (!zones.has(key)) zones.set(key, [])
+    zones.get(key).push(s)
+  }
+  const bestFirst = (a, b) => (b.goldPerHour.ah ?? -Infinity) - (a.goldPerHour.ah ?? -Infinity) || b.minutes - a.minutes
+  const limit = Math.max(1, Math.min(20, args.limit || 8))
+  return {
+    character: id, status: sessions.length ? 'known' : 'unknown', feed,
+    ...(sessions.length ? {} : {reason: 'No recent owner farming activity with a known zone or instance.'}),
+    as_of: sessions.length ? iso(Math.max(...sessions.map(s => s.end))) : null,
+    sample: {days: FARM_DAYS, sessions: sessions.length, measuredSessions: measured.length, minutes: round(seconds / 60),
+      lowConfidence: seconds < MIN_SAMPLE, ...(seconds < MIN_SAMPLE ? {warning: 'Under 30 minutes of measured farming.'} : {})},
+    sessions: sessions.map(s => ({...(prices.zh ? s.place : locationNames(db, s.place)), start: iso(s.start), end: iso(s.end),
+      ...totals([s]), copper: s.copper, repairSource: s.repairSource, durabilityLost: s.durabilityLost})).sort(bestFirst).slice(0, limit),
+    zones: [...zones.values()].map(rows => ({...(prices.zh ? rows[0].place : locationNames(db, rows[0].place)), sessions: rows.length, ...totals(rows)})).sort(bestFirst).slice(0, limit),
+    vs_goal: goal(snapshot, c, char, zones, measured.filter(s => s.start >= now - 7 * DAY)),
+    ledger_as_of: ctx.saved_at?.ledger ?? null,
+    notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear.',
+  }
+}

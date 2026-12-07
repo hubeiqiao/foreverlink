@@ -1,0 +1,901 @@
+// Read-only MCP tools over the live state uploaded by live.py (ForeverLink addon records).
+// Every answer says how fresh it is and why data may be missing.
+
+import {blockedInstance, blockedQuest} from './forever-content.mjs'
+import {byKey, english, englishQuest, englishStanding, factionName, locationNames, placeName, spellName} from './name-catalog.mjs'
+
+export const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
+const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
+const STALE_PRICE_DAYS = 3
+const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
+const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
+
+const props = {
+  id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
+  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
+}
+// Classic profession names in Chinese (zhCN client terms).
+const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附魔', Engineering: '工程学', Herbalism: '草药学', Leatherworking: '制皮',
+  Mining: '采矿', Skinning: '剥皮', Tailoring: '裁缝', Cooking: '烹饪', 'First Aid': '急救', Fishing: '钓鱼', Poisons: '毒药', Lockpicking: '开锁'}
+const PROF_EN = Object.fromEntries(Object.entries(PROF_ZH).map(([en, cn]) => [cn, en]))
+const zh = args => args.lang !== 'en'
+// Live names follow the client locale (Chinese on this account); saved ones are English. Key by English, show in the asked language.
+const canonProf = prof => PROF_EN[prof] || prof
+export const profName = (prof, args, db, skillLine) => (zh(args) ? PROF_ZH[canonProf(prof)]
+  : english(db?.names?.skills?.[skillLine], byKey(db?.names?.professions, prof), canonProf(prof))) || prof
+function recipeNamer(snapChar, args, db) {
+  const saved = Object.values(snapChar?.savedRecipes?.professions || {}).flatMap(p => p.recipes || [])
+  if (zh(args)) {
+    const byEn = new Map(saved.filter(r => r.nameZh).map(r => [r.name, r.nameZh]))
+    return x => x.nameZh || byEn.get(x.name) || x.name
+  }
+  const bySpell = new Map(saved.filter(r => r.spell != null).map(r => [r.spell, r.name]))
+  return x => {
+    const id = x.id ?? x.spell
+    return english(db?.names?.recipes?.[id], bySpell.get(id), db?.names?.spells?.[id], x.name,
+      byKey(db?.names?.recipeAliases, x.name)) || x.name || x.nameZh
+  }
+}
+const tool = (name, title, description, extra = {}) => ({
+  name, title, description,
+  inputSchema: {type: 'object', properties: {...props, ...extra}, additionalProperties: false},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+})
+
+export const liveTools = [
+  tool('live_status', 'Live feed status',
+    'Use first when live data looks missing or old. Says whether the game, the companion and the in-game addon are reporting, and when each section was last updated.'),
+  tool('quests', 'Current quest log',
+    'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
+  tool('professions', 'Professions and known recipes',
+    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time.'),
+  tool('dungeon_log', 'Dungeon and loot log',
+    "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
+    {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
+  tool('reputation', 'Reputation',
+    'Use when the player asks about reputation: standing with a faction, how far to the next level, or which factions are close. Names and standing labels are in the requested language when a translation is available.',
+    {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
+  tool('talents', 'Talents',
+    'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names use available translations and fall back to the client language.'),
+  tool('vendor_flips', 'Vendor flips',
+    'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
+  tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
+  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house.',
+    {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
+      house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
+  tool('craft_plan', 'Crafting plan and profit',
+    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags.',
+    {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
+      profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
+      quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
+      includeLocationBound: {type: 'boolean', description: 'Also use recipes that only work at one place (for example smelting Dark Iron at the Black Forge). Default false.'},
+      sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor', 'neutral'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor; neutral: profit buying reagents at the faction auction house and selling the result at the neutral one (Gadgetzan, Booty Bay, Everlook).'}}),
+]
+export const liveToolNames = new Set(liveTools.map(t => t.name))
+
+const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
+const age = (t, now) => Number.isFinite(t) && t > 0 && t <= now ? Math.round(now - t) : null
+
+// Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
+export function defaultCharacter(live, snapshot) {
+  if (live?.currentCharacter) return live.currentCharacter
+  const seen = x => Math.max(0, ...Object.values(x.savedRecipes?.professions || {}).map(p => p.observedAt || 0))
+  const best = [...(snapshot?.characters || [])].sort((a, b) => seen(b) - seen(a) || (b.level || 0) - (a.level || 0))[0]
+  return best?.id || null
+}
+
+function pickCharacter(live, args, snapshot) {
+  const id = args.id || defaultCharacter(live, snapshot)
+  if (!id) return [null, null]
+  return [id, live?.characters?.[id] || null]
+}
+
+// Live ForeverLink recipes per profession, else the newer DungeonsForeverProf capture from SavedVariables.
+function recipeSets(c, snapChar) {
+  const sets = {}
+  for (const [prof, r] of Object.entries(c?.recipes || {})) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
+  for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
+    const cur = sets[p.name]
+    if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
+    sets[p.name] = {eventTime: p.observedAt, source: 'savedvariables:DungeonsForeverProf',
+      data: {count: p.learnedCount, recipes: p.recipes}}
+  }
+  return sets
+}
+
+// When the addon wrote it (log line time, else the addon's own clock). Not observedAt:
+// a restarted companion re-reads old lines and would make a silent addon look live.
+const written = r => r?.lineTime || r?.eventTime || 0
+function lastAddonRecord(c) {
+  let t = 0
+  for (const s of Object.values(c?.sections || {})) t = Math.max(t, written(s))
+  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, written(r))
+  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, written(e))
+  return t || null
+}
+
+export function feedStatus(live, c, now) {
+  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data.'}
+  const hb = live.heartbeat
+  const hbAge = age(hb?.at, now)
+  const addonAge = age(lastAddonRecord(c), now)
+  let status, explain
+  if (hbAge === null || hbAge > HEARTBEAT_OK) {
+    status = 'companion_offline'
+    explain = 'The companion stopped reporting. Data is from its last capture.'
+  } else if (hb.gameRunning === false) {
+    status = 'game_closed'
+    explain = 'The game is not running. Data is from the last play session.'
+  } else if (addonAge === null || addonAge > ADDON_OK) {
+    status = 'addon_silent'
+    explain = hb.gameRunning === true
+      ? 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).'
+      : 'The game process could not be confirmed and ForeverLink has not written recently.'
+  } else {
+    status = 'live'
+    explain = 'Game, addon and companion are all reporting.'
+  }
+  return {status, explain, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge, uploadedAt: iso(live.updatedAt)}
+}
+
+function sectionMeta(sec, now) {
+  if (!sec) return null
+  return {eventTime: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now), source: sec.source}
+}
+
+export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false, local = null) {
+  const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
+  if (!c) return null
+  const out = {feed: feedStatus(live, c, now)}
+  const kinds = ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections']
+  if (includeLoadout) kinds.push('actionbars', 'macros', 'spellbook')
+  for (const kind of kinds) {
+    const sec = c.sections?.[kind]
+    const unavailable = c.unavailable?.[kind]
+    if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
+      out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
+    } else if (sec) {
+      out[kind] = {...sec.data, ...sectionMeta(sec, now)}
+      if (kind === 'auras' && out.feed.status === 'live') {
+        const elapsed = out[kind].ageSeconds ?? 0
+        out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
+          : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+      }
+    }
+  }
+  if (local) {
+    const {db, snapshot} = local
+    const spell = (row, id = row.id) => ({...row, name: spellName(db, id, row.name)})
+    if (out.auras?.buffs) out.auras.buffs = out.auras.buffs.map(row => spell(row, row.spellID))
+    if (out.actionbars?.slots) out.actionbars.slots = out.actionbars.slots.map(row => {
+      if (row.type === 'spell') return spell(row)
+      if (row.type === 'item') return {...row, name: englishItem(db, row.id, snapshot?.auctionItems?.itemNames?.[row.id], row.name,
+        snapshot?.auctionItems?.itemNamesZh?.[row.id])}
+      return row
+    })
+    if (out.spellbook?.tabs) out.spellbook.tabs = out.spellbook.tabs.map(tab => ({
+      ...tab, name: english(byKey(db?.names?.labels, tab.name)) || tab.name, spells: tab.spells?.map(row => spell(row)),
+    }))
+  }
+  const bags = c.sections?.bags
+  if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now)}
+  return out
+}
+
+function compareInstants(left, right) {
+  const time = value => Date.parse(value) || 0
+  const fraction = value => (value?.match(/\.(\d{4,})(?:Z|[+-]\d\d:\d\d)$/i)?.[1] ?? '').slice(3).padEnd(9, '0')
+  return time(left) - time(right) || fraction(left).localeCompare(fraction(right))
+}
+
+export function characterCash(snapshot, char, c) {
+  const sources = [
+    [char?.context?.money, char?.context?.saved_at?.bindings],
+    [char?.copper, snapshot?.savedUTC?.[char?.id.split('-')[0] + '-BagBrother']],
+    ...['bags', 'player'].map(k => [c?.sections?.[k]?.data?.money, iso(c?.sections?.[k]?.eventTime)]),
+  ].filter(([v]) => Number.isSafeInteger(v) && v >= 0).sort((a, b) => compareInstants(b[1], a[1]))
+  return sources[0] || [null, null]
+}
+
+function missing(c, kind, hint) {
+  const u = c?.unavailable?.[kind]
+  return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
+}
+
+export function itemNames(c, snapChar, args = {}, questdb = null, base = {}) {
+  const names = {...base}
+  for (const [k, v] of Object.entries(snapChar?.savedRecipes?.itemNames || {})) {
+    if (!names[k] || (!zh(args) && (english(v) || !english(names[k])))) names[k] = v
+  }
+  // Live names come in the game client's locale: in English answers they only fill gaps.
+  const put = (id, name) => { if (name && (zh(args) || !/[\u3400-\u9fff]/.test(name) || !names[id])) names[id] = name }
+  for (const p of c?.sections?.prices?.data?.prices || []) put(p.id, p.name)
+  for (const e of c?.events || []) if (e.kind === 'loot') put(e.data?.id, e.data?.name)
+  if (zh(args)) {
+    for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] = e.zn
+    Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
+  } else {
+    for (const [i, name] of Object.entries(snapChar?.savedRecipes?.itemNamesZh || {})) names[i] ||= name
+  }
+  return names
+}
+
+// Resolve item IDs even when there is no live price or loot observation for that item.
+export function englishItem(db, id, ...fallbacks) {
+  return english(...fallbacks, db?.items?.[id]?.n, db?.names?.items?.[id]) || fallbacks.find(Boolean) || db?.items?.[id]?.zn
+}
+
+const DAY = 86400
+const dayOf = t => Math.floor(t / DAY)
+const today = now => iso(dayOf(now) * DAY)?.slice(0, 10)
+const fullSource = 'DungeonsForeverProf full scan'
+const unknownHouse = 'house-unknown'
+
+function fullScan(c, snapshot, snapChar, house) {
+  const key = house === 'neutral' ? 'ahScanNeutral' : 'ahScan'
+  const saved = snapshot?.auctionScans?.[snapChar?.auctionMarket]?.[house] ?? snapChar?.savedRecipes?.[key]
+  const live = c?.sections?.[key]?.data
+  return live && live.at >= (saved?.at ?? 0) ? live : saved
+}
+
+function scanPrices(scan, house, now) {
+  const book = {}
+  const add = (id, [lowest, unitsAtLowest, totalUnits, reference, depth = []]) => {
+    const ageSeconds = age(scan.at, now)
+    book[id] = {kind: lowest > 0 ? 'lowest' : 'reference', copper: lowest ?? reference, lowest, reference, depth,
+      unitsAtLowest, totalUnits, listed: totalUnits, source: fullSource, house, seen: iso(scan.at), ageSeconds,
+      ageDays: ageSeconds === null ? null : ageSeconds / DAY}
+  }
+  for (const [id, row] of Object.entries(scan?.prices || {})) add(id, row.length === 2 ? [null, null, row[1], row[0]] : row)
+  for (const [id, reference, units] of scan?.ref || []) add(id, [null, null, units, reference])
+  for (const [id, ...row] of scan?.items || []) add(id, row)
+  return book
+}
+
+function auctionatorBook(sec, house, now) {
+  const book = {}
+  for (const p of sec?.data?.prices || []) if (p.min > 0) {
+    const day = p.ageDays == null ? null : today(sec.eventTime - p.ageDays * DAY)
+    book[p.id] = {kind: 'lowest', copper: p.min, house, source: 'Auctionator (addon read)', day,
+      ageDays: day ? dayOf(now) - dayOf(Date.parse(day) / 1000) : null, ageSeconds: null}
+  }
+  return book
+}
+
+function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
+  const sec = c?.sections?.pricesSaved ?? (c?.sections?.prices?.data?.market == null ? c?.sections?.prices : null)
+  const book = auctionatorBook(sec, unknownHouse, now)
+  const market = snapshot?.markets?.[snapChar?.market] || {}
+  const pairs = wanted ? wanted.map(id => [id, market[id]]) : Object.entries(market)
+  for (const [id, v] of pairs) {
+    const at = Date.parse(v?.scanDay) / 1000
+    if (!/^\d+$/.test(id) || !(v?.copper > 0) || at > now || (book[id] && (book[id].day ?? '') >= (v.scanDay ?? ''))) continue
+    book[id] = {kind: 'lowest', copper: v.copper, house: unknownHouse, source: 'Auctionator SavedVariables',
+      day: v.scanDay, ageDays: v.scanDay ? dayOf(now) - dayOf(Date.parse(v.scanDay) / 1000) : null, ageSeconds: null}
+  }
+  return book
+}
+
+export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted = null) {
+  const book = scanPrices(fullScan(c, snapshot, snapChar, house), house, now)
+  const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
+  const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now, wanted)
+  for (const id of new Set(wanted ?? [...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
+    const scan = book[id], local = tagged[id], fallback = unknown[id]
+    const pick = scan?.kind === 'lowest' ? scan
+      : local && (!scan || local.day === today(now)) ? local
+      : house === 'faction' && fallback && (!scan || fallback.day === today(now)) ? fallback : scan
+    if (!pick) continue
+    const disagreement = [local, fallback].some(other => scan && other && differs(scan, other)) ||
+      (local && fallback && differs(local, fallback))
+    book[id] = {...pick, comparison: disagreement ? 'source_disagreement' : undefined,
+      reference: scan?.reference ?? null, stale: pick.ageDays === null || pick.ageDays > STALE_PRICE_DAYS}
+  }
+  return book
+}
+
+const differs = (a, b) => Math.max(a.copper, b.copper) > 3 * Math.min(a.copper, b.copper)
+
+function warnings(item, p, need = 1, resale = true) {
+  if (!p) return []
+  const codes = [p.comparison]
+  if (p.kind === 'reference') codes.push('reference_only')
+  if (p.house === unknownHouse) codes.push('house_unknown')
+  if (resale && (p.ageSeconds == null || p.ageSeconds > 3600)) codes.push('stale_price')
+  if (p.unitsAtLowest != null && p.unitsAtLowest < need) codes.push('insufficient_at_lowest')
+  if (p.kind === 'lowest' && p.unitsAtLowest == null && need > 1) codes.push('unknown_depth')
+  return codes.filter(Boolean).map(code => ({code, item, house: p.house}))
+}
+
+export function auctionCost(p, need) {
+  if (!need) return 0
+  if (p?.kind !== 'lowest') return null
+  if (!p.depth?.length) return need === 1 ? p.copper : null
+  let cost = 0
+  for (const [price, units] of p.depth) {
+    const take = Math.min(need, units)
+    cost += price * take
+    need -= take
+    if (!need) return cost
+  }
+  return null
+}
+
+export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
+  const since = now - 30 * DAY
+  const houses = c?.sections?.auctions?.data?.houses || {}
+  const results = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.at >= since && r.at <= now)
+  const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
+  const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
+  const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
+    house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: null, unknownProceeds: 0,
+    knownDepositsLostCopper: null, unknownDeposits: 0, times: [],
+  }
+  for (const [house, {items}] of Object.entries(houses)) {
+    for (const r of items) metrics(house, r.item).open += r.quantity
+  }
+  const matched = new Map()
+  for (const r of results) {
+    const m = metrics(r.house, r.item, r.name)
+    m[r.status] += r.quantity ?? 0
+    if (r.status === 'sold') {
+      if (Number.isSafeInteger(r.net)) m.netCopper = (m.netCopper ?? 0) + r.net
+      else m.unknownProceeds++
+      if (r.seenListedAt && r.quantity > 0 && r.gross > 0) {
+        const posts = (postings[r.item] || []).filter(([at, price, units]) =>
+          at >= Math.max(since, r.seenListedAt - 2 * DAY) && at <= r.seenListedAt &&
+          units === r.quantity && price * units === r.gross && r.at >= r.seenListedAt)
+        if (posts.length === 1) {
+          const post = posts[0]
+          matched.set(post, matched.has(post) ? null : [m, r.at - post[0]])
+        }
+      }
+    } else if (r.depositLost != null) m.knownDepositsLostCopper = (m.knownDepositsLostCopper ?? 0) + r.depositLost
+    else m.unknownDeposits++
+  }
+  for (const match of matched.values()) if (match) match[0].times.push(match[1])
+  for (const house of Object.values(byHouse)) for (const m of Object.values(house)) {
+    const resolved = m.sold + m.expired + m.cancelled
+    if (m.unknownProceeds) m.netCopper = null
+    m.listed = m.open + resolved
+    m.sellThroughRate = m.house !== unknownHouse && resolved ? m.sold / resolved : null
+    const times = m.times.sort((a, b) => a - b), middle = Math.floor(times.length / 2)
+    m.medianTimeToSellSeconds = times.length ? (times[middle] + times[Math.floor((times.length - 1) / 2)]) / 2 : null
+    m.timingSamples = times.length
+    delete m.times
+    const quantities = (live?.priceHistory?.[id]?.[m.house]?.[m.item] || [])
+      .filter(([day, , , units]) => day >= dayOf(since) && day <= dayOf(now) && Number.isFinite(units))
+      .map(row => row[3])
+    m.marketUnitsDropped = quantities.length < 2 ? null
+      : quantities.slice(1).reduce((sum, q, i) => sum + Math.max(0, quantities[i] - q), 0)
+  }
+  return {houses, results, byHouse, postings, since}
+}
+
+function myAuctions(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const {houses, results, byHouse, postings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
+  const name = (item, fallback) => zh(args) ? names[item] || fallback : englishItem(db, item, names[item], fallback, snapshot?.auctionItems?.itemNamesZh?.[item])
+  const listings = Object.entries(houses).flatMap(([house, {at, items}]) => {
+    const book = priceBook(c, snapshot, snapChar, now, house, items.map(r => r.item))
+    return items.map(r => {
+      const quote = book[r.item]
+      const lowest = quote?.kind === 'lowest' && quote.house === house ? quote : null
+      return {...r, house, name: zh(args) ? names[r.item] : name(r.item, r.name), observedAt: iso(at), lowest,
+        vsLowestCopper: lowest && r.unitBuyout > 0 ? r.unitBuyout - lowest.copper : null,
+        warnings: warnings(r.item, quote)}
+    })
+  })
+  return {character: id, feed: feedStatus(live, c, now), listings,
+    listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
+    inbox: sectionMeta(c?.sections?.auctionResults, now),
+    recentResults: results.slice(-50).reverse().map(r => ({...r, name: name(r.item, r.name)})),
+    sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
+    accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
+      [item, rows.filter(([at]) => at >= since && at <= now).reduce((sum, row) => sum + row[2], 0)]).filter(([, units]) => units)),
+    notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house.'}
+}
+
+function priceHistory(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const en = itemNames(c, snapChar, {lang: 'en'}, null, snapshot?.auctionItems?.itemNames)
+  const cn = itemNames(c, snapChar, {}, null, snapshot?.auctionItems?.itemNamesZh)
+  const term = String(args.item ?? '').trim().toLowerCase()
+  const matches = [...new Set([en, cn].flatMap(names => Object.keys(names).filter(k => names[k].toLowerCase() === term ||
+    (!zh(args) && db?.names?.items?.[k]?.toLowerCase() === term))))]
+  const item = /^\d+$/.test(term) ? Number(term) : matches.length === 1 ? Number(matches[0]) : null
+  if (!item) return {status: matches.length > 1 ? 'ambiguous' : 'unknown', matches}
+  const days = Math.max(1, Math.min(60, Math.floor(args.days ?? 14)))
+  const oldest = dayOf(now) - days + 1
+  const series = {}, cautions = []
+  const houses = args.house && args.house !== 'both' ? [args.house] : ['faction', 'neutral']
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now, [item])[item]
+  for (const house of [...houses, unknownHouse]) {
+    const unlabelled = house === unknownHouse
+    const scan = fullScan(c, snapshot, snapChar, house)
+    const latest = unlabelled ? unknown : scanPrices(scan, house, now)[item]
+    const used = unlabelled ? unknown : priceBook(c, snapshot, snapChar, now, house, [item])[item]
+    const rows = (unlabelled ? snapshot?.auctionHistory?.[snapChar?.market]?.[item]
+      : live?.priceHistory?.[id]?.[house]?.[item]) || []
+    const anchor = rows.findLast(row => row[0] <= dayOf(now) - 7 && row[1] != null)
+    const current = rows.findLast(row => row[0] <= dayOf(now) && row[1] != null)
+    series[house] = {latest: latest ? {...latest, lowest: latest.kind === 'lowest' ? latest.copper : null} : null,
+      days: rows.filter(row => row[0] >= oldest && row[0] <= dayOf(now))
+        .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
+      change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
+      sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
+    cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
+  }
+  return {item, name: (zh(args) ? cn[item] || en[item] : englishItem(db, item, en[item], cn[item])) || null, series, warnings: cautions,
+    coverage: live?.historyCoverage?.[id] ?? null}
+}
+
+// Merchant discount from the legacy tree (以物易物 / Barter), read from its effect text.
+function vendorDiscount(c, db, args = {}) {
+  for (const t of c?.sections?.legacy?.data?.trees || []) for (const n of t.nodes || []) {
+    const m = n.rank > 0 && String(n.desc || '').match(/商人出售物品的金币价格降低(\d+)%|vendor prices? (?:are )?reduced by (\d+)%/i)
+    if (m) {
+      const pct = Number(m[1] || m[2])
+      // The text may describe the full node; scale down when not every rank is bought.
+      const share = n.max > 0 ? Math.min(1, n.rank / n.max) : 1
+      return {fraction: pct * share / 100, from: zh(args) ? n.name : spellName(db, n.spell, n.name), rank: n.rank, maxRank: n.max}
+    }
+  }
+  return null
+}
+
+// Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
+export function vendorFacts(c, snapChar, snapshot) {
+  const facts = {}
+  const off = vendorDiscount(c)?.fraction || 0
+  for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1, bind}
+  for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') {
+    const bind = facts[p.id]?.bind ?? p.bind
+    facts[p.id] = {buy: null, ...facts[p.id], bind, bop: bind === 1, sell: p.vendor}
+  }
+  return facts
+}
+
+function quests(live, snapChar, args, now, questdb = null) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const sec = c?.sections?.quests
+  const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null}
+  if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
+  const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
+    const objectives = (q.objectives || []).map(o => ({
+      type: o.type ?? null, done: o.done ?? null,
+      have: o.have ?? null, need: o.need ?? null,
+      remaining: Number.isFinite(o.need) && Number.isFinite(o.have) ? Math.max(0, o.need - o.have) : null,
+    }))
+    const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
+    const id = q.id ?? q.questID
+    const zq = questdb?.quests?.[id]
+    return {id, title: zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title), ...(zh(args) && zq?.zo ? {descriptionZh: zq.zo} : {}), level: q.level,
+      zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state, objectives}
+  })
+  return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length,
+    readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
+}
+
+function professions(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
+  const feed = feedStatus(live, c, now)
+  const sec = c?.sections?.skills
+  const names = itemNames(c, snapChar, args)
+  const rname = recipeNamer(snapChar, args, db)
+  const itemName = id => zh(args) ? names[id] : englishItem(db, id, names[id], snapshot?.auctionItems?.itemNames?.[id], snapshot?.auctionItems?.itemNamesZh?.[id])
+  const recipes = Object.fromEntries(Object.entries(recipeSets(c, snapChar)).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
+    ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
+    recipes: r.data.recipes.map(x => ({name: rname(x), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
+      reagents: (x.mats || []).map(([mid, n]) => ({item: mid, name: itemName(mid), count: n}))})),
+  }]))
+  return {character: id, feed,
+    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
+      : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'}}
+}
+
+function dungeonLog(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args)
+  const feed = feedStatus(live, c, now)
+  const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
+  const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
+  const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => {
+    const data = zh(args) ? e.data : locationNames(db, e.data)
+    const {id, name, count, instance} = data
+    const event = e.kind === 'loot' ? {item: id, name: zh(args) ? names[id] || name
+      : englishItem(db, id, snapshot?.auctionItems?.itemNames?.[id], names[id], name, snapshot?.auctionItems?.itemNamesZh?.[id]), count, instance} : data
+    if (!zh(args) && ['bosskill', 'encounter'].includes(e.kind)) {
+      event.name = english(byKey(db?.names?.bosses, name)) || name
+    }
+    return {...event, kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source,
+      ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {})}
+  })
+  const player = c?.sections?.player
+  const lock = c?.sections?.lockouts
+  const pos = c?.sections?.pos
+  const location = player && {...player.data.instance, zone: player.data.zone}
+  if (location && !zh(args)) {
+    const rawName = location.name
+    location.name = placeName(db, rawName, location.instanceID, 'instances')
+    location.zone = location.zone === rawName ? location.name : placeName(db, location.zone)
+  }
+  const lockouts = lock?.data.lockouts?.map(r => zh(args) ? r : {...r, name: placeName(db, r.name, r.instanceID, 'instances')})
+  return {character: id, feed, location: location ? {...location, ...sectionMeta(player, now)} : null,
+    position: pos ? {...(zh(args) ? pos.data : locationNames(db, pos.data)), ...sectionMeta(pos, now)} : null,
+    events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts} : missing(c, 'lockouts', 'No lockout list received yet.'),
+    coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
+}
+
+// Class tree names in talent-window order, for clients that only expose one combined trait tree.
+const CLASS_TREES = {
+  WARRIOR: [['武器', 'Arms'], ['狂怒', 'Fury'], ['防护', 'Protection']], PALADIN: [['神圣', 'Holy'], ['防护', 'Protection'], ['惩戒', 'Retribution']],
+  HUNTER: [['野兽控制', 'Beast Mastery'], ['射击', 'Marksmanship'], ['生存', 'Survival']], ROGUE: [['刺杀', 'Assassination'], ['战斗', 'Combat'], ['敏锐', 'Subtlety']],
+  PRIEST: [['戒律', 'Discipline'], ['神圣', 'Holy'], ['暗影', 'Shadow']], SHAMAN: [['元素', 'Elemental'], ['增强', 'Enhancement'], ['恢复', 'Restoration']],
+  MAGE: [['奥术', 'Arcane'], ['火焰', 'Fire'], ['冰霜', 'Frost']], WARLOCK: [['痛苦', 'Affliction'], ['恶魔学识', 'Demonology'], ['毁灭', 'Destruction']],
+  DRUID: [['平衡', 'Balance'], ['野性战斗', 'Feral Combat'], ['恢复', 'Restoration']],
+}
+
+function vendorFlips(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id)
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
+  const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
+  const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
+    (c?.sections?.[k]?.data?.prices || []).map(p => p.id)), ...['faction', 'neutral'].flatMap(house => {
+    const scan = fullScan(c, snapshot, snapChar, house)
+    return [...Object.keys(scan?.prices || {}), ...(scan?.items || []).map(([id]) => id)]
+  })]
+  const faction = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
+  const neutral = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
+  const rank = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) || b.profitEach - a.profitEach).slice(0, 60)
+  const list = (book, house) => {
+    const rows = Object.entries(book)
+    if (!rows.length) return {status: 'unknown', items: []}
+    const items = []
+    for (const [key, p] of rows) {
+      const item = Number(key), vendorSellEach = facts[key]?.sell
+      if (p.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
+      const flags = warnings(item, p)
+      items.push({item, name: itemName(item), auctionEach: p.copper, kind: p.kind, house: p.house, vendorSellEach,
+        profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
+        seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
+    }
+    return {fullScanAt: iso(fullScan(c, snapshot, snapChar, house)?.at), itemsCompared: rows.length, found: items.length, items: rank(items)}
+  }
+  const crossHouse = []
+  for (const [buy, sell, cut] of [[faction, neutral, NEUTRAL_AH_CUT], [neutral, faction, AH_CUT]]) {
+    for (const [key, p] of Object.entries(buy)) {
+      const q = sell[key], item = Number(key)
+      if (p.kind !== 'lowest' || q?.kind !== 'lowest' || [p.house, q.house].includes(unknownHouse) || facts[key]?.bop) continue
+      const profitEach = Math.floor(q.copper * (1 - cut)) - p.copper
+      if (profitEach <= 0) continue
+      const flags = [...warnings(item, p), ...warnings(item, q)]
+      if (differs(p, q)) flags.push({item, code: 'source_disagreement', house: 'both'})
+      crossHouse.push({item, name: itemName(item), buy: p, sell: q, profitEach, warnings: flags, recommendBuy: flags.length === 0})
+    }
+  }
+  const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db)
+  const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
+    profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
+    reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
+    reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
+  return {character: id, buyAndVendor: list(faction, 'faction'), buyAtNeutralAndVendor: list(neutral, 'neutral'),
+    crossHouse: rank(crossHouse), craftAndVendor: crafts, notes: 'Per-unit estimates in copper from observed listings. Cross-house estimates include the sale cut and exclude deposits.'}
+}
+
+function talents(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const sec = c?.sections?.talents
+  const leg = c?.sections?.legacy
+  const legacy = leg ? {...sectionMeta(leg, now), availablePoints: leg.data.available ?? null, totalPoints: leg.data.total ?? null,
+    trees: (leg.data.trees || []).map(t => {
+      const rows = [...new Set(t.nodes.map(n => n.y))].sort((a, b) => a - b)
+      const cols = [...new Set(t.nodes.map(n => n.x))].sort((a, b) => a - b)
+      return {tree: (!zh(args) && byKey(db?.names?.legacyTrees, t.name)) || t.name, spent: t.spent, nodes: t.nodes.map(n => ({name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max,
+        row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
+        effect: n.desc ?? null}))}
+    })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
+  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy}
+  const d = sec.data
+  const job = c?.sections?.player?.data?.class ?? snapshot?.characters?.find(x => x.id === id)?.job
+  // Combined trait trees have no tree boundaries we can trust: sort talents into their class tree by name
+  // (DungeonsForeverClass data, uploaded with the snapshot).
+  const known = snapshot?.talentTrees?.[job]
+  const talentName = x => zh(args) ? x.name : spellName(db, x.spell ?? byKey(db?.names?.classTalents?.[job], x.name), x.name)
+  const treeName = (t, i) => {
+    if (zh(args)) return t.name ?? CLASS_TREES[job]?.[i]?.[0] ?? null
+    const knownTree = known?.find(k => k.name === t.name)?.nameEn
+    const defaultTree = CLASS_TREES[job]?.[i]
+    return english(t.name, knownTree, (t.name == null || defaultTree?.[0] === t.name) ? defaultTree?.[1] : null) ?? t.name ?? null
+  }
+  const regroup = g => {
+    if (!known) return g
+    const all = g.trees.flatMap(t => t.talents)
+    const trees = known.map(k => ({name: zh(args) ? k.name : k.nameEn, points: 0, talents: []}))
+    const unmatched = []
+    for (const x of all) {
+      const i = known.findIndex(k => k.nodes[x.name])
+      if (i < 0) { unmatched.push(x); continue }
+      const [row, col] = known[i].nodes[x.name]
+      trees[i].points += x.rank
+      trees[i].talents.push({...x, tier: row, col})
+    }
+    if (unmatched.length > all.length / 2) return g
+    for (const t of trees) t.talents.sort((a, b) => a.tier - b.tier || a.col - b.col)
+    return {...g, trees, ...(unmatched.length ? {unmatched: unmatched.map(x => ({talent: talentName(x), rank: x.rank}))} : {})}
+  }
+  const groups = (d.groups || []).map(regroup).map(g => ({group: g.group, active: g.group === d.active, ...(g.unmatched ? {unmatched: g.unmatched} : {}),
+    build: g.trees.map(t => t.points).join('/'),
+    trees: g.trees.map((t, i) => ({tree: treeName(t, i), points: t.points,
+      talents: t.talents.map(x => ({talent: talentName(x), rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
+  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy}
+}
+
+function reputation(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const sec = c?.sections?.rep
+  if (!sec) return {character: id, ...missing(c, 'rep', 'No reputation received yet (needs the ForeverLink version that reports reputation, then /reload).')}
+  const term = String(args.faction || '').trim().toLowerCase()
+  const rows = sec.data.factions || []
+  const groupIds = new Map(rows.filter(f => f.groupID != null).map(f => [f.group, f.groupID]))
+  const groupName = name => zh(args) ? name : factionName(snapshot, db, groupIds.get(name), name)
+  const factions = rows.flatMap(f => {
+    const faction = zh(args) ? f.name : factionName(snapshot, db, f.id, f.name)
+    if (term && !(zh(args) ? [f.name] : [f.name, faction, f.id]).some(n => String(n).toLowerCase().includes(term))) return []
+    const span = f.max != null && f.min != null ? f.max - f.min : null
+    return [{faction, ...(f.group ? {group: groupName(f.group)} : {}),
+      standing: (zh(args) ? undefined : englishStanding(f.standing)) ?? f.label ?? f.standing,
+      progress: span ? {have: f.value - f.min, need: span, toNext: f.max - f.value} : null}]
+  })
+  return {character: id, ...sectionMeta(sec, now), factions,
+    ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed.map(groupName), note: 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
+}
+
+export function inventoryCapture(snapshot, snapChar, liveChar, kind, now) {
+  const sec = liveChar?.sections?.[kind]
+  const saved = snapChar?.[kind]
+  const savedAt = saved ? snapshot?.savedUTC?.[snapChar.id.split('-')[0] + '-BagBrother'] ?? null : null
+  const eventTime = iso(sec?.eventTime)
+  // BagBrother dates the save file as a whole. Keep the live capture on a tie.
+  const useLive = Array.isArray(sec?.data?.items) &&
+    (kind === 'bags' || !saved || compareInstants(eventTime, savedAt) >= 0)
+  if (!useLive && !saved) return null
+  const rows = useLive ? sec.data.items : Object.values(saved).flat().map(row => [row.id, row.count])
+  const counts = new Map()
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue
+    const [id, count] = row
+    if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0) {
+      counts.set(id, (counts.get(id) ?? 0) + count)
+    }
+  }
+  const meta = useLive
+    ? {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/' + kind, as_of: eventTime}
+    : {source: 'savedvariables:BagBrother', savedAt, src: 'SavedVariables:BagBrother/' + kind, as_of: savedAt}
+  return {counts, meta}
+}
+
+// Recipes that only work at one spot in the world. Left out of plans and of self-crafted
+// intermediates unless asked for, so a plan never quietly depends on travelling there.
+const LOCATION_BOUND = [
+  {ids: [14891], names: ['Smelt Dark Iron', '熔炼黑铁'], zh: '黑石深渊的黑铁熔炉', en: 'the Black Forge in Blackrock Depths'},
+]
+const boundPlace = (x, ...namers) => LOCATION_BOUND.find(b => b.ids.includes(x.id ?? x.spell) ||
+  b.names.includes(x.name) || namers.some(name => b.names.includes(name(x))))
+
+const RANKS = {
+  profit: p => p.copper?.bestProfitBuyingAll,
+  own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
+  vendor: p => p.copper?.vendorProfitBuyingAll,
+  neutral: p => p.copper?.neutralProfitBuyingAll,
+}
+
+function craftPlan(live, snapshot, args, now, db) {
+  const [id, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
+  const feed = feedStatus(live, c, now)
+  const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
+  const bags = inventoryCapture(snapshot, snapChar, c, 'bags', now)
+  const bank = inventoryCapture(snapshot, snapChar, c, 'bank', now)
+  const stockKnown = Boolean(bags || bank)
+  const stockSources = [bags?.meta, bank?.meta].filter(Boolean)
+  const stockStamp = {src: stockSources.map(meta => meta.src).join(' + ') || 'owner inventory',
+    as_of: stockSources.map(meta => meta.as_of).sort((a, b) => compareInstants(b, a))[0] ?? null}
+  const stock = item => {
+    const inBags = bags ? bags.counts.get(item) ?? 0 : null
+    const inBank = bank ? bank.counts.get(item) ?? 0 : null
+    return {bags: inBags, bank: inBank, total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) : null}
+  }
+  const yieldOf = x => x.min > 0 ? ((x.min + (x.max ?? x.min)) / 2) : null
+  const sets = recipeSets(c, snapChar)
+  const wanted = Object.values(sets).flatMap(p => (p.data.recipes || []).flatMap(r => [r.item, ...(r.mats || []).map(m => m[0])]))
+  const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
+  const nbook = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
+  const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
+  const rname = recipeNamer(snapChar, args, db)
+  const chineseRecipe = recipeNamer(snapChar, {lang: 'zh'}, db)
+  const englishRecipe = recipeNamer(snapChar, {lang: 'en'}, db)
+  const filter = (args.recipe || '').toLowerCase()
+  const rank = RANKS[args.sort] ? args.sort : 'profit'
+  const {byHouse} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const priceOf = p => p ? {...p} : null
+  // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
+  const makers = {}
+  const withBound = !!args.includeLocationBound
+  for (const [prof, r] of Object.entries(sets)) for (const x of r.data.recipes || []) {
+    if (!withBound && boundPlace(x, chineseRecipe, englishRecipe)) continue
+    const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
+    const makes = yieldOf(x)
+    if (x.item && makes && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes})
+  }
+  // Cost a requested quantity at each step, including whole intermediate crafts.
+  const purchase = (item, need, depth = 0, path = new Set()) => {
+    if (!need) return {total: 0}
+    const ah = book[item], vbuy = facts[item]?.buy
+    const total = auctionCost(ah, need)
+    let best = total === null ? null : {item, need, total, source: 'auction'}
+    if (vbuy && (!best || vbuy * need <= best.total)) best = {item, need, total: vbuy * need, source: 'vendor'}
+    if (depth < 4 && !path.has(item)) {
+      const next = new Set(path).add(item)
+      for (const m of makers[item] || []) {
+        const count = Math.ceil(need / m.makes)
+        const parts = m.mats.map(([mid, n]) => purchase(mid, n * count, depth + 1, next))
+        if (parts.some(p => !p)) continue
+        const sum = parts.reduce((s, p) => s + p.total, 0)
+        if (!best || sum < best.total) best = {total: sum, source: 'craft', via: rname(m.x), parts}
+      }
+    }
+    return best
+  }
+  // Reprice the combined basket so two intermediate recipes cannot buy the same cheapest units.
+  const basket = orders => {
+    const acc = {}
+    const add = p => {
+      if (p?.parts) p.parts.forEach(add)
+      else if (p?.need) {
+        const a = acc[p.item + ':' + p.source] ||= {...p, need: 0}
+        a.need += p.need
+      }
+    }
+    orders.forEach(add)
+    const raw = Object.values(acc).map(p => {
+      const ah = p.source === 'auction' ? book[p.item] : null
+      const cost = ah ? auctionCost(ah, p.need) : facts[p.item].buy * p.need
+      return {item: p.item, name: itemName(p.item), need: p.need, costForNeed: cost,
+        unitCost: {source: p.source, copper: cost === null ? null : cost / p.need},
+        ...(ah ? {auction: priceOf(ah)} : {})}
+    })
+    return {raw, total: orders.some(p => !p) || raw.some(p => p.costForNeed === null)
+      ? null : raw.reduce((sum, p) => sum + p.costForNeed, 0)}
+  }
+  const plans = []
+  const profTerm = String(args.profession || '').trim().toLowerCase()
+  for (const [prof, r] of Object.entries(sets)) {
+    if (profTerm && !prof.toLowerCase().includes(profTerm) && !String(profName(prof, {lang: 'zh'})).includes(profTerm) &&
+        !String(profName(prof, {lang: 'en'}, db, r.data.skillLine)).toLowerCase().includes(profTerm)) continue
+    for (const x of r.data.recipes) {
+      if (filter && ![x.name, chineseRecipe(x), englishRecipe(x)].some(n => String(n ?? '').toLowerCase().includes(filter))) continue
+      const bound = boundPlace(x, chineseRecipe, englishRecipe)
+      if (bound && !withBound) continue
+      const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
+      if (!mats.length) continue
+      const incomplete = mats.length !== (x.mats || []).length
+      const makes = yieldOf(x)
+      const reagents = mats.map(([mid, n]) => {
+        const need = n * qty, have = stock(mid), ah = book[mid]
+        const toBuy = have.total === null ? null : Math.max(0, need - have.total)
+        const full = purchase(mid, need), missing = toBuy === null ? null : purchase(mid, toBuy)
+        const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
+        return {item: mid, name: itemName(mid), need, have: {...have, ...stockStamp}, toBuy, unitCost: cost, auction: priceOf(ah),
+          costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
+          resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
+      })
+      const all = basket(reagents.map(m => m._full)), missing = basket(reagents.map(m => m._missing))
+      const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
+      const sellThrough = Object.fromEntries(['faction', 'neutral'].flatMap(house => {
+        const m = byHouse[house][x.item]
+        return m?.sellThroughRate != null ? [[house, m]] : []
+      }))
+      const binding = f.bind == null ? null : f.bop
+      const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: binding,
+        ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
+      const missingPrices = [...new Set([...reagents.filter(m => !m.unitCost).map(m => m.item),
+        ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
+      const raw = all.raw
+      const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
+        ...reagents.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
+        ...(!f.bop ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
+      if (!f.bop && rank !== 'vendor') {
+        const house = rank === 'neutral' ? 'neutral' : 'faction'
+        const rate = sellThrough[house]?.sellThroughRate
+        if (rate == null || rate < 0.5) flags.push({code: rate == null ? 'sell_through_unknown' : 'sell_through_low', item: x.item, house})
+      }
+      const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
+      const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
+      for (const m of reagents) { delete m._full; delete m._missing }
+      const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source, product, reagents,
+        ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
+        ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
+        canCraftNow: stockKnown && !incomplete ? Math.min(...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
+        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
+      if (all.total !== null && !incomplete && makes !== null) {
+        const sellReagentsNet = reagents.every(m => m.resaleEach != null)
+          ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
+        const ahNet = out && binding === false ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
+        const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * makes * qty) : null
+        const neutralNet = nout && binding === false ? Math.floor(nout.copper * makes * qty * (1 - NEUTRAL_AH_CUT)) : null
+        const comparableAH = out?.kind === 'lowest' ? ahNet : null
+        const outlet = comparableAH !== null && comparableAH >= (vendorNet ?? -Infinity) ? 'auction' : vendorNet !== null ? 'vendor' : null
+        const best = outlet === 'auction' ? comparableAH : vendorNet
+        const profit = best === null ? null : best - all.total
+        plan.copper = {buyMissingReagents: missing.total, allReagentsCost: all.total, sellReagentsInsteadNet: sellReagentsNet,
+          sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
+          profitVsSellingReagents: best === null || sellReagentsNet === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
+          profitIfBuyingAllReagents: comparableAH === null ? null : comparableAH - all.total,
+          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - all.total,
+          ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: nout.kind === 'lowest' ? neutralNet - all.total : null} : {})}
+        plan.verdict = cautions.length ? 'verify_prices'
+          : profit > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
+          : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
+        if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= all.total
+      }
+      plans.push(plan)
+    }
+  }
+  const score = p => RANKS[rank](p) ?? -Infinity
+  const recommends = p => !p.warnings.length && score(p) > 0
+  plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || score(b) - score(a))
+  const priced = plans.filter(p => p.copper)
+  return {character: id, feed, quantity: qty, rankedBy: rank,
+    counts: {recipes: plans.length, priced: priced.length,
+      profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
+      vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
+    bags: bags?.meta ?? missing(c, 'bags', 'No bag contents received yet.'),
+    bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
+    assumptions: {
+      merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c, db, args)),
+      auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
+      neutralAuctionHouse: 'Neutral prices use that house only. The sale cut is 15%. Reagents use the faction price book.',
+      deposit: 'Excluded from estimates.',
+      prices: 'Lowest prices are observed listings. Reference-only selling estimates carry low confidence and are excluded from profit comparisons.',
+      reagents: 'Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
+      bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
+        : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
+        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
+    plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
+    ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
+}
+
+export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, questdb = null) {
+  const id = args.id || defaultCharacter(live, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === id) || null
+  if (name === 'live_status') {
+    const [cid, c] = pickCharacter(live, args, snapshot)
+    const sections = Object.fromEntries(Object.entries(c?.sections || {}).map(([k, s]) => [k, sectionMeta(s, now)]))
+    for (const [k, r] of Object.entries(c?.recipes || {})) sections['recipes:' + (zh(args) ? k : profName(k, args, questdb, r.data?.skillLine))] = sectionMeta(r, now)
+    return {character: cid, feed: feedStatus(live, c, now), sections, unavailable: c?.unavailable || {},
+      recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
+      characters: Object.keys(live?.characters || {})}
+  }
+  if (name === 'quests') return quests(live, snapChar, {...args, id}, now, questdb)
+  if (name === 'professions') return professions(live, snapshot, args, now, questdb)
+  if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'my_auctions') return myAuctions(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'craft_plan') return craftPlan(live, snapshot, args, now, questdb)
+  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'talents') return talents(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now, questdb)
+  throw Error('Invalid query')
+}

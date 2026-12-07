@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install dependencies
+        run: |
+          npm ci
+          python3 -m pip install -r requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y luajit
+      - name: Check MCP tools
+        run: |
+          for check in tests/check-*.mjs; do
+            if [ "$check" = tests/check-live.mjs ]; then
+              continue
+            fi
+            node "$check"
+          done
+          node tests/property/mcp.mjs
+      - name: Check Python companion
+        run: |
+          python3 -m unittest discover -s tests
+          python3 -m unittest tests/property/test_invariants.py
+      - name: Check addon
+        run: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua

@@ -1,0 +1,27 @@
+# npm run deploy creates wrangler.toml, discovers your workers.dev origin, and sets up OAuth.
+# For a custom domain, copy this file to wrangler.toml and set the Worker name, HTTPS origin, and owner ID.
+name = "foreverlink"
+main = "oauth.mjs"
+compatibility_date = "2025-06-01"
+workers_dev = true
+preview_urls = false
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "00000000000000000000000000000000"
+
+[vars]
+OAUTH_ORIGIN = "https://foreverlink.invalid"
+OAUTH_OWNER_ID = "owner"
+CHATGPT_REDIRECT_URI = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveState"
+
+[[migrations]]
+tag = "v1-live"
+new_sqlite_classes = ["LiveState"]
+
+[triggers]
+crons = ["*/30 * * * *"]

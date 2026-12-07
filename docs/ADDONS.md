@@ -1,0 +1,43 @@
+# Supported addons
+
+Install optional addons separately. ForeverLink reads installed addon files and creates lookup data in your private state or configured Worker. Keep addon catalogs, generated exports, SavedVariables and logs out of contributions. Check the license of the exact upstream files before redistributing any of that data. [QuestieDB licensing](https://github.com/Questie/QuestieDB/blob/master/LICENSE.md) · [DungeonsForever licensing](https://www.curseforge.com/wow/addons/dungeonsforever) · [Attune licensing](https://www.curseforge.com/wow/addons/attune)
+
+Install third-party addons from their CurseForge pages and select a file compatible with WoW Forever. The companion reads the listed files from your installation at runtime. This repository and its releases never redistribute third-party addon files, databases or your generated state. A self-hosted Worker receives parsed subsets for the selected tools. Live data from the ForeverLink addon is available without the recommended or optional addons.
+
+## Required
+
+| Addon | Data and tools | Install |
+| --- | --- | --- |
+| ForeverLink | Your live quests, professions and recipes, bags, equipment, talents, reputation, lockouts, owned loot, auction observations, pet and combat attribution. Supplies player identity for discovery and a SavedVariables fallback. | [Bundled in this repository](../addon/ForeverLink). Copy it into `_forever_/Interface/AddOns`. |
+
+## Recommended
+
+| Addon | Data and tools | Install |
+| --- | --- | --- |
+| BagBrother | Saved equipment, bags, money, level, race, faction and character discovery for `character`, `equipment` and related views. Bagnon or Bagnonium supplies the inventory addon around this library. | [Bagnon](https://www.curseforge.com/wow/addons/bagnon) · [BagBrother](https://www.curseforge.com/wow/addons/bagbrother) |
+| Questie and its Forever QuestieDB module | Saved completion for `journal`. The module’s catalog provides quest chains, prerequisites, NPCs, localized names and reputation rewards. Questie’s zone translations and QuestieDB’s map relationships also label captured locations. The catalog needs `cbor2`. | [Questie](https://www.curseforge.com/wow/addons/questie) |
+| Auctionator | Saved minimum listings, history and posting summaries for `economy`. Also gives the ForeverLink addon the price API for live market captures. Compressed saved price tables need `cbor2`. | [Auctionator](https://www.curseforge.com/wow/addons/auctionator) |
+| Journalator | Owner-attributed gold ledger and archive for `economy → income` and `activity → farm`. | [Journalator](https://www.curseforge.com/wow/addons/journalator) |
+| Syndicator | Saved bags, bank, mail and equipped item counts, binding, and cash for `economy → wealth`, `journal → attunements` and planning. | [Syndicator](https://www.curseforge.com/wow/addons/syndicator) |
+
+## Optional
+
+| Addon | Data and tools | Install |
+| --- | --- | --- |
+| EnglishLinks | English item, quest, spell and skill names by ID, including many Forever legacy spells. | Optional installed addon |
+| Leatrix Maps | Exact zhCN-to-English place aliases when a saved location has no usable ID. | Optional installed addon |
+| AtlasLootClassic_Factions | English faction names for entries that include a faction ID and a literal display name. | Included with AtlasLootClassic Continued |
+| Attune | Saved attunement progress, next steps, key items and reputation for `journal` and `readiness → raid`. LuaJIT adds generated dungeon-set and class chains. | [Attune](https://www.curseforge.com/wow/addons/attune) |
+| Nova Instance Tracker | Attributable saved instance visits and durations for `activity` and `economy → income`. | [Nova Instance Tracker](https://www.curseforge.com/wow/addons/nova-instance-tracker) |
+| AtlasLootClassic_DungeonsAndRaids | Selected endgame loot IDs and localized boss labels for raid preparation and combat summaries. Install the Forever flavor. | [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) |
+| Tamed | Hunter pet family ability references for readiness. | [Tamed](https://www.curseforge.com/wow/addons/tamed) |
+| DungeonsForever | **Forever-specific reader.** Attributable instance windows, dungeon and boss names, and translated game labels for `activity` and income. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverClass | **Forever-specific.** Hunter rotations and spell families for loadout, and talent tree data. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverFaction | **Forever-specific.** Faction definitions, requirements and NPC locations for reputation planning. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverGear | **Forever-specific.** Item levels, slots, localized drop sources and BiS ranks for gear and raid readiness. Requires LuaJIT on the companion’s PATH. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverProf | **Forever-specific.** Saved recipes, full scans, vendor and binding facts and localized names for professions and economy. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverPvP | **Forever-specific.** PvP rank point thresholds for `character → pvp`. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverQuest | **Forever-specific.** Quest reward IDs and names for `journal → next` and gear follow-ups. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverSpell | **Forever-specific.** Spell ranks and name aliases for the Hunter loadout audit. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+
+For the compressed QuestieDB and Auctionator sources, run `python3 -m pip install -r requirements.txt` in the Python environment used by the companion. Without `cbor2`, the saved quest catalog and compressed prices are unavailable, while uncompressed Auctionator data, Questie completion and live observations still work. Use LuaJIT from a trusted package source and include it on PATH before installing autostart if you need the Lua-based exporters.

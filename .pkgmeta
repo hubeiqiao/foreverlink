@@ -1,0 +1,21 @@
+# CurseForge package: only the in-game addon. The companion and Worker ship from GitHub.
+package-as: ForeverLink
+
+move-folders:
+  ForeverLink/addon/ForeverLink: ForeverLink
+
+ignore:
+  - .github
+  - data
+  - docs
+  - tests
+  - tools
+  - attune_export.lua
+  - gear_export.lua
+  - export.sh
+  - "*.md"
+  - "*.mjs"
+  - "*.py"
+  - "*.json"
+  - "*.toml"
+  - "*.txt"

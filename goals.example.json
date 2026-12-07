@@ -1,0 +1,8 @@
+{
+  "gold_target_copper": 9000000,
+  "deadline": null,
+  "raid_dates": [],
+  "hours_per_day": null,
+  "priorities": ["gold", "gear", "rep"],
+  "notes": ""
+}
