@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="t d">
+<title id="t">What ForeverLink can see</title>
+<desc id="d">Character &amp; gear: Equipped items &amp; enchants (live/saved/addon), Gear upgrades &amp; BiS rank (live/addon), Durability &amp; repair quote (live/saved), Combat stats &amp; resistances (live/saved), Buffs (live/saved), Talents &amp; legacy tree (live), Hunter pet (live/saved), Action bars, macros, spells (live/saved), Honor &amp; PvP rank (live/saved/addon), Played time, bind, riding (live/saved), Achievement &amp; collection counts (live/saved); Inventory &amp; bank: Bags &amp; money (live/addon), Personal bank (live/saved/addon), Ammo &amp; quiver stock (live/saved), Reagent counts for crafting (live/saved/addon), Mail &amp; binding counts (addon), Currencies (live/saved); Quests &amp; progression: Quest log &amp; objectives (live), Completed quest history (addon), Quest chains &amp; givers (live/addon), Quests NPCs actually offer (live), Next steps &amp; rewards (live/addon), Reputation standing (live), Reputation plan (live/addon), Attunements (addon), Raid lockouts (live); Professions &amp; crafting: Profession ranks (live), Known recipes &amp; reagents (live/addon), Full-scan market depth (live/addon), Craft plans (live/addon), Vendor price &amp; binding (live/addon); Economy &amp; auction house: Scanned AH prices (live/addon), 60-day price history (live/addon), Own auction listings (live/saved), Sales, expiries &amp; deposits (live/saved), Gold ledger &amp; income (live/addon), Net worth estimate (live/addon), Vendor flips (live/addon); Combat &amp; dungeons: Boss encounters (live), Personal &amp; pet damage (live), Own loot (live), Farm gold per hour (live/addon), Instance runs (addon), Raid readiness (live/saved)</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121822"/><stop offset="1" stop-color="#0c1017"/></linearGradient></defs>
+<rect width="1200" height="760" rx="22" fill="url(#bg)"/>
+<rect x="6" y="6" width="1188" height="748" rx="18" fill="none" stroke="#c9a45c" stroke-opacity="0.35"/>
+<circle cx="43" cy="53" r="7" fill="#4fd1c5"/>
+<text x="58" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#ece5d3">Live</text>
+<text x="102" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" fill="#8f99a9">ForeverLink addon events and game logs</text>
+<circle cx="392.20000000000005" cy="53" r="7" fill="#e0b860"/>
+<text x="407.20000000000005" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#ece5d3">Saved</text>
+<text x="460.20000000000005" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" fill="#8f99a9">ForeverLink SavedVariables or last capture</text>
+<circle cx="776.0" cy="53" r="7" fill="#a98bf5"/>
+<text x="791.0" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#ece5d3">Addon</text>
+<text x="844.0" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" fill="#8f99a9">Questie, Auctionator, Journalator and others</text>
+<rect x="28.0" y="92" width="369.3" height="365" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="48.0" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Character &amp; gear</text>
+<line x1="48.0" y1="138" x2="377.3" y2="138" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="48.0" y="163" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Equipped items &amp; enchants</text>
+<circle cx="321.3" cy="158" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="158" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="158" r="6.5" fill="#a98bf5"/>
+<rect x="38.0" y="172" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Gear upgrades &amp; BiS rank</text>
+<circle cx="321.3" cy="185" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="185" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="185" r="6.5" fill="#a98bf5"/>
+<text x="48.0" y="217" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Durability &amp; repair quote</text>
+<circle cx="321.3" cy="212" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="212" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="212" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="38.0" y="226" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="244" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Combat stats &amp; resistances</text>
+<circle cx="321.3" cy="239" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="239" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="239" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="48.0" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Buffs</text>
+<circle cx="321.3" cy="266" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="266" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="266" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="38.0" y="280" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="298" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Talents &amp; legacy tree</text>
+<circle cx="321.3" cy="293" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="293" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="293" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="48.0" y="325" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Hunter pet</text>
+<circle cx="321.3" cy="320" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="320" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="320" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="38.0" y="334" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Action bars, macros, spells</text>
+<circle cx="321.3" cy="347" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="347" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="347" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="48.0" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Honor &amp; PvP rank</text>
+<circle cx="321.3" cy="374" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="374" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="374" r="6.5" fill="#a98bf5"/>
+<rect x="38.0" y="388" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="406" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Played time, bind, riding</text>
+<circle cx="321.3" cy="401" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="401" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="401" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="48.0" y="433" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Achievement &amp; collection counts</text>
+<circle cx="321.3" cy="428" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="428" r="6.5" fill="#e0b860"/>
+<circle cx="369.3" cy="428" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="415.3" y="92" width="369.3" height="365" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="435.3" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Inventory &amp; bank</text>
+<line x1="435.3" y1="138" x2="764.7" y2="138" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="435.3" y="163" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Bags &amp; money</text>
+<circle cx="708.7" cy="158" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="158" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="158" r="6.5" fill="#a98bf5"/>
+<rect x="425.3" y="172" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Personal bank</text>
+<circle cx="708.7" cy="185" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="185" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="185" r="6.5" fill="#a98bf5"/>
+<text x="435.3" y="217" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Ammo &amp; quiver stock</text>
+<circle cx="708.7" cy="212" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="212" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="212" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="425.3" y="226" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="244" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Reagent counts for crafting</text>
+<circle cx="708.7" cy="239" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="239" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="239" r="6.5" fill="#a98bf5"/>
+<text x="435.3" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Mail &amp; binding counts</text>
+<circle cx="708.7" cy="266" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="732.7" cy="266" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="266" r="6.5" fill="#a98bf5"/>
+<rect x="425.3" y="280" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="298" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Currencies</text>
+<circle cx="708.7" cy="293" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="293" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="293" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="802.7" y="92" width="369.3" height="365" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="822.7" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Quests &amp; progression</text>
+<line x1="822.7" y1="138" x2="1152.0" y2="138" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="822.7" y="163" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Quest log &amp; objectives</text>
+<circle cx="1096.0" cy="158" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="158" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="158" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="812.7" y="172" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Completed quest history</text>
+<circle cx="1096.0" cy="185" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1120.0" cy="185" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="185" r="6.5" fill="#a98bf5"/>
+<text x="822.7" y="217" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Quest chains &amp; givers</text>
+<circle cx="1096.0" cy="212" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="212" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="212" r="6.5" fill="#a98bf5"/>
+<rect x="812.7" y="226" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="244" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Quests NPCs actually offer</text>
+<circle cx="1096.0" cy="239" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="239" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="239" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="822.7" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Next steps &amp; rewards</text>
+<circle cx="1096.0" cy="266" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="266" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="266" r="6.5" fill="#a98bf5"/>
+<rect x="812.7" y="280" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="298" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Reputation standing</text>
+<circle cx="1096.0" cy="293" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="293" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="293" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="822.7" y="325" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Reputation plan</text>
+<circle cx="1096.0" cy="320" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="320" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="320" r="6.5" fill="#a98bf5"/>
+<rect x="812.7" y="334" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Attunements</text>
+<circle cx="1096.0" cy="347" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1120.0" cy="347" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="347" r="6.5" fill="#a98bf5"/>
+<text x="822.7" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Raid lockouts</text>
+<circle cx="1096.0" cy="374" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="374" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="374" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="28.0" y="475" width="369.3" height="257" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="48.0" y="509" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Professions &amp; crafting</text>
+<line x1="48.0" y1="521" x2="377.3" y2="521" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="48.0" y="546" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Profession ranks</text>
+<circle cx="321.3" cy="541" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="541" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="541" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="38.0" y="555" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="573" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Known recipes &amp; reagents</text>
+<circle cx="321.3" cy="568" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="568" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="568" r="6.5" fill="#a98bf5"/>
+<text x="48.0" y="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Full-scan market depth</text>
+<circle cx="321.3" cy="595" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="595" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="595" r="6.5" fill="#a98bf5"/>
+<rect x="38.0" y="609" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="48.0" y="627" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Craft plans</text>
+<circle cx="321.3" cy="622" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="622" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="622" r="6.5" fill="#a98bf5"/>
+<text x="48.0" y="654" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Vendor price &amp; binding</text>
+<circle cx="321.3" cy="649" r="6.5" fill="#4fd1c5"/>
+<circle cx="345.3" cy="649" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="369.3" cy="649" r="6.5" fill="#a98bf5"/>
+<rect x="415.3" y="475" width="369.3" height="257" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="435.3" y="509" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Economy &amp; auction house</text>
+<line x1="435.3" y1="521" x2="764.7" y2="521" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="435.3" y="546" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Scanned AH prices</text>
+<circle cx="708.7" cy="541" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="541" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="541" r="6.5" fill="#a98bf5"/>
+<rect x="425.3" y="555" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="573" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">60-day price history</text>
+<circle cx="708.7" cy="568" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="568" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="568" r="6.5" fill="#a98bf5"/>
+<text x="435.3" y="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Own auction listings</text>
+<circle cx="708.7" cy="595" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="595" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="595" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="425.3" y="609" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="627" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Sales, expiries &amp; deposits</text>
+<circle cx="708.7" cy="622" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="622" r="6.5" fill="#e0b860"/>
+<circle cx="756.7" cy="622" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="435.3" y="654" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Gold ledger &amp; income</text>
+<circle cx="708.7" cy="649" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="649" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="649" r="6.5" fill="#a98bf5"/>
+<rect x="425.3" y="663" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="435.3" y="681" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Net worth estimate</text>
+<circle cx="708.7" cy="676" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="676" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="676" r="6.5" fill="#a98bf5"/>
+<text x="435.3" y="708" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Vendor flips</text>
+<circle cx="708.7" cy="703" r="6.5" fill="#4fd1c5"/>
+<circle cx="732.7" cy="703" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="756.7" cy="703" r="6.5" fill="#a98bf5"/>
+<rect x="802.7" y="475" width="369.3" height="257" rx="12" fill="#1a2230" stroke="#c9a45c" stroke-opacity="0.45" stroke-width="1.2"/>
+<text x="822.7" y="509" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#c9a45c">Combat &amp; dungeons</text>
+<line x1="822.7" y1="521" x2="1152.0" y2="521" stroke="#c9a45c" stroke-opacity="0.18"/>
+<text x="822.7" y="546" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Boss encounters</text>
+<circle cx="1096.0" cy="541" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="541" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="541" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="812.7" y="555" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="573" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Personal &amp; pet damage</text>
+<circle cx="1096.0" cy="568" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="568" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="568" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="822.7" y="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Own loot</text>
+<circle cx="1096.0" cy="595" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="595" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="595" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<rect x="812.7" y="609" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="627" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Farm gold per hour</text>
+<circle cx="1096.0" cy="622" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="622" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="622" r="6.5" fill="#a98bf5"/>
+<text x="822.7" y="654" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Instance runs</text>
+<circle cx="1096.0" cy="649" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1120.0" cy="649" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+<circle cx="1144.0" cy="649" r="6.5" fill="#a98bf5"/>
+<rect x="812.7" y="663" width="349.3" height="27" rx="6" fill="#ffffff" fill-opacity="0.025"/>
+<text x="822.7" y="681" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" fill="#ece5d3">Raid readiness</text>
+<circle cx="1096.0" cy="676" r="6.5" fill="#4fd1c5"/>
+<circle cx="1120.0" cy="676" r="6.5" fill="#e0b860"/>
+<circle cx="1144.0" cy="676" r="6" fill="none" stroke="#8f99a9" stroke-opacity="0.35" stroke-width="1.2"/>
+</svg>
