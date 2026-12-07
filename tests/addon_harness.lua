@@ -27,7 +27,34 @@ YOU_LOOT_MONEY = "You loot %s."
 LOOT_MONEY_SPLIT = "Your share of the loot is %s."
 GOLD_AMOUNT, SILVER_AMOUNT, COPPER_AMOUNT = "%d Gold", "%d Silver", "%d Copper"
 ChatFontNormal = {}
-function CreateFrame(kind)
+function CreateFrame(kind, name)
+  if kind == "GameTooltip" then
+    if scenario == "legacy-state-apis" then error("Tooltip unavailable") end
+    local f = {}
+    function f:SetOwner(_, anchor) assert(anchor == "ANCHOR_NONE") end
+    function f:Hide() end
+    function f:ClearLines() self.count = 0 end
+    function f:NumLines() return self.count end
+    local function setLines(self, lines)
+      self.count = #lines
+      for i, line in ipairs(lines) do
+        local green = line:sub(1, 1) == "+"
+        _G[name .. "TextLeft" .. i] = {
+          GetText = function() return line end,
+          GetTextColor = function() return green and 0 or 1, 1, green and 0 or 1 end,
+        }
+      end
+    end
+    function f:SetInventoryItem(unit, slot)
+      assert(unit == "player" and slot == 2)
+      setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+    end
+    function f:SetHyperlink(link)
+      assert(link:find("item:15411:0:0", 1, true), "only the enchant field should change")
+      setLines(self, {"Fixture Necklace", "Binds when equipped", "+3 Stamina", "Durability 40 / 40"})
+    end
+    return f
+  end
   local f = { events = {} }
   function f:RegisterEvent(e) self.events[e] = true end
   function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
@@ -130,7 +157,9 @@ if scenario ~= "no-state-apis" then
   function UnitPowerMax() return 2100 end
   CR_HIT_RANGED = 8
   function GetCombatRatingBonus() return 2.5 end
-  function GetInventoryItemLink(_, slot) return slot == 2 and "|Hitem:15411:1503:0|h[Neck]|h" end
+  function GetInventoryItemLink(_, slot)
+    return ({ [2] = "|Hitem:15411:1503:0|h[Neck]|h", [11] = "|Hitem:19325::0|h[Ring]|h" })[slot]
+  end
   function GetInventoryItemDurability(_, slot) if slot == 2 then return durability, 40 end end
   function GetRepairAllCost() return 250, true end
   function UnitCreatureFamily() return "Cat" end
@@ -167,7 +196,10 @@ if scenario ~= "no-state-apis" then
     end
   end
 end
-C_Item = { GetItemInfo = function(id) if id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50, nil, nil, 0 end end }
+C_Item = { GetItemInfo = function(id)
+  if type(id) == "string" then id = tonumber(id:match("item:(%d+)")) end
+  if id and id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50, nil, nil, 0 end
+end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {
   GetBestMapForUnit = function() return 9001 end,
@@ -411,6 +443,13 @@ if scenario == "sales-query" then
   fire("AUCTION_HOUSE_CLOSED")
 end
 local output = table.concat(lines, "\n")
+if scenario == "basic" then
+  local equipment = assert(output:match(" equip 1/[^\n]+"), "missing equipment")
+  assert(equipment:find('"name":"Item15411"', 1, true), "missing equipped item name")
+  assert(equipment:find('"enchantText":"+7 Fixture Agility"', 1, true), "missing applied enchant text")
+  assert(not equipment:find("Soulbound", 1, true), "inventory-only line is not an enchant")
+  assert(not equipment:find("enchantUnknown", 1, true), "empty enchant field means no enchant")
+end
 for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
   assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)
 end

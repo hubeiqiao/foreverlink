@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.1"
+local VERSION = "0.4.2"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -736,17 +736,75 @@ local function recordOffers(event)
   emit("offers", { npcs = list })
 end
 
--- Equipped item ids by inventory slot (1 head .. 19 tabard); empty slots are left out.
-local function collectEquip()
+local EQUIP_TOOLTIP = "ForeverLinkEquipmentTooltip"
+local equipTooltip
+
+local function enchantTooltipText(slot, link)
+  local itemString = link:match("|H([^|]+)|h") or link
+  local plain, replaced = itemString:gsub("^(item:%d+:)%d+", "%10", 1)
+  if replaced == 0 then return end
+  equipTooltip = equipTooltip or api(CreateFrame, "GameTooltip", EQUIP_TOOLTIP, UIParent, "GameTooltipTemplate")
+  local tip = equipTooltip
+  if not tip then return end
+
+  api(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
+  api(tip.ClearLines, tip)
+  api(tip.SetHyperlink, tip, plain)
+  local baseline = {}
+  for i = 1, api(tip.NumLines, tip) or 0 do
+    local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+    local text = line and api(line.GetText, line)
+    if type(text) == "string" then baseline[text] = (baseline[text] or 0) + 1 end
+  end
+
+  local result
+  if next(baseline) then
+    api(tip.ClearLines, tip)
+    api(tip.SetInventoryItem, tip, "player", slot)
+    for i = 1, api(tip.NumLines, tip) or 0 do
+      local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+      local text = line and api(line.GetText, line)
+      if type(text) == "string" and (baseline[text] or 0) > 0 then
+        baseline[text] = baseline[text] - 1
+      elseif type(text) == "string" and #text > 0 and #text <= 200 then
+        -- Ignore inventory-only differences such as binding and durability. Require
+        -- a single extra green line, the standard color for a permanent enchant.
+        local r, g, b = api(line.GetTextColor, line)
+        if r and g and b and g > r and g > b then
+          if result then result = nil; break end
+          result = text
+        end
+      end
+    end
+  end
+  api(tip.Hide, tip)
+  return result
+end
+
+-- Equipped items by inventory slot (1 head .. 19 tabard); empty slots are left out.
+local function collectEquip(durabilityOnly)
   if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
   local out = {}
   for slot = 1, 19 do
     local link = api(GetInventoryItemLink, "player", slot)
     local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
     if id then
-      local enchant = type(link) == "string" and tonumber(link:match("item:%d+:(%d+)")) or nil
       local cur, max = api(GetInventoryItemDurability, "player", slot)
-      out[#out + 1] = { slot, id, (enchant or cur or max) and { enchant = enchant, cur = cur, max = max } or nil }
+      local detail = { cur = cur, max = max }
+      if not durabilityOnly then
+        local field = type(link) == "string" and link:match("item:%d+:(%d*)[:|]")
+        local enchant = field and tonumber(field)
+        detail.enchantUnknown = not field or nil
+        if enchant and enchant > 0 then
+          detail.enchant = enchant
+          detail.enchantText = enchantTooltipText(slot, link)
+        end
+        local name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subclassID = api(ItemInfo, link or id)
+        detail.name = type(name) == "string" and name or type(link) == "string" and link:match("|h%[(.-)%]|h") or nil
+        if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
+        if slot == 18 and classID == 2 then detail.subclass = subclassID end
+      end
+      out[#out + 1] = { slot, id, next(detail) and detail or nil }
     end
   end
   return { items = out }
@@ -755,7 +813,7 @@ end
 local function collectRepair()
   local copper, canRepair = api(GetRepairAllCost)
   if type(copper) ~= "number" or (canRepair == false and copper > 0) then return nil, "no repair quote at this merchant" end
-  local equipment = collectEquip()
+  local equipment = collectEquip(true)
   local missing
   for _, item in ipairs(equipment and equipment.items or {}) do
     local d = item[3]

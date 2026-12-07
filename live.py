@@ -499,6 +499,7 @@ class State:
             prev = c['sections'].get(kind)
             if newer(prev) or newer(c['unavailable'].get(kind)):
                 return
+            # Keep the complete equip details for character tools in both capture paths.
             c['sections'][kind] = {'data': body, **meta}
             c['unavailable'].pop(kind, None)
             if kind in ('player', 'pos', 'equip', 'repair') and rec['source'] != 'savedvariables':
@@ -555,6 +556,7 @@ class State:
             self.farm_location = loc
             kind, body = 'location', loc
         elif kind == 'equip':
+            # The farm timeline needs only durability samples. The equipment section keeps names and enchant text.
             items = []
             for slot, item, *extra in body.get('items', []):
                 detail = extra[0] if extra else None

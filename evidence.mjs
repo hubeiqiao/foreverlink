@@ -1,5 +1,5 @@
 import {profName} from './live-tools.mjs'
-import {needsCatalog} from './tool-query.mjs'
+import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
@@ -17,7 +17,7 @@ const liveReads = {
   quests: ['quests'], talents: ['talents', 'legacy'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
   craft_plan: ['bags', 'bank', 'prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
-  my_auctions: ['auctions', 'auctionResults', 'prices', 'ahScan'], loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents'],
+  my_auctions: ['auctions', 'auctionResults', 'prices', 'ahScan'], loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
   reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], net_worth: ['bags', 'player', 'auctions', 'ahScan'],
   next_steps: ['quests', 'equip', 'rep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
@@ -66,9 +66,10 @@ export function evidenceFor(name, out, inputs, id, args) {
   if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
   const explicitTime = timeOf(out)
   const as_of = explicitTime ?? chronology([...rows.values()].map(r => r.as_of))[0] ?? null
-  const nameSources = args?.lang !== 'zh' && needsCatalog(name) && db?.names?.sources
-  if (nameSources) {
-    put('Installed addon English name catalog', chronology(Object.values(nameSources).flatMap(Object.values))[0])
+  const nameSources = needsCatalog(name) && db?.names?.sources
+  if (nameSources && (args?.lang !== 'zh' || needsEquipmentNames.has(name))) {
+    put(args?.lang === 'zh' ? 'Installed addon name catalog' : 'Installed addon English name catalog',
+      chronology(Object.values(nameSources).flatMap(Object.values))[0])
   }
   const observations = [...rows.values()]
   return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'Forever MCP/' + name, as_of, observations}
@@ -80,6 +81,13 @@ const hasNull = value => value === null || (Array.isArray(value) && value.some(h
 export function buildToolResult(out, evidence, offset = 0) {
   let truncated = false
   const encoder = new TextEncoder()
+  // Keep the bounded inventory capture intact when candidates or other sections exceed the response budget.
+  const gearSlots = out.enchants && Array.isArray(out.slots) ? out.slots : []
+  const inventoryLists = [out.equipment, out.live?.equip?.items, out.enchants?.enchanted, out.enchants?.unenchanted,
+    ...gearSlots.map(slot => slot.current)].filter(Array.isArray)
+  const inventoryRows = inventoryLists.flat()
+  const inventory = new Set([out.enchants, out.live?.equip, gearSlots, ...gearSlots, ...inventoryLists, ...inventoryRows,
+    ...inventoryRows.map(row => row?.enchant)])
   const limitString = t => {
     if (t.length <= 2048) return t
     truncated = true
@@ -92,6 +100,7 @@ export function buildToolResult(out, evidence, offset = 0) {
     if (typeof v !== 'object') return v
     if (depth > 16) { truncated = true; return null }
     if (Array.isArray(v)) {
+      if (inventory.has(v)) return v.map(x => visit(x, inherited, cap, depth + 1))
       const start = depth === 1 && v.length > cap ? offset : 0
       if (start || v.length - start > cap) truncated = true
       return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
@@ -104,7 +113,7 @@ export function buildToolResult(out, evidence, offset = 0) {
     const src = localSource ?? inherited.src
     const stamp = {src, as_of: at}
     const keys = Object.keys(v)
-    const selected = depth > 1 && keys.length > cap ? keys.slice(0, cap) : keys
+    const selected = depth > 1 && keys.length > cap && !inventory.has(v) ? keys.slice(0, cap) : keys
     if (selected.length < keys.length) truncated = true
     const entries = selected.filter(k => k !== 'src' && k !== 'as_of' && k !== 'why').map(k => {
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
@@ -112,7 +121,7 @@ export function buildToolResult(out, evidence, offset = 0) {
     })
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
-    if (!at || entries.some(([, x]) => hasNull(x))) {
+    if (!at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
       stamp.why = token(v.why) || token(v.reason) || (!at ? 'No recorded source timestamp' : NULL_REASON)
     }
     return Object.fromEntries([...entries, ...Object.entries(stamp)])

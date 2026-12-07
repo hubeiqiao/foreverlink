@@ -74,7 +74,11 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['stats']['attributes']['agility'], 104)
                 self.assertEqual(data['stats']['ratingBonus']['rangedHit'], 2.5)
                 self.assertNotIn('meleeCrit', data['stats'])
-                self.assertEqual(data['equip']['items'][0], [2, 15411, {'enchant': 1503, 'cur': 30, 'max': 40}])
+                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411'}
+                if scenario == 'basic':
+                    expected['enchantText'] = '+7 Fixture Agility'
+                self.assertEqual(data['equip']['items'][0], [2, 15411, expected])
+                self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325'}])
                 self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
                 self.assertEqual(data['pet']['name'], 'Testcat')
                 self.assertEqual(data['pet']['trainingPoints'], 130)
@@ -90,6 +94,8 @@ class LiveTest(unittest.TestCase):
                 kinds = [e['kind'] for e in farm['events']]
                 self.assertTrue({'location', 'equip', 'loot', 'moneyLoot', 'death', 'repair', 'encounter'}.issubset(kinds))
                 self.assertEqual([e['data']['copper'] for e in farm['events'] if e['kind'] == 'moneyLoot'], [10203])
+                wear = next(e['data']['items'] for e in farm['events'] if e['kind'] == 'equip')
+                self.assertEqual(wear, [[2, 15411, 1503, 35, 40]])
                 self.assertNotIn('Hunterx', json.dumps(farm['events']))
         other = self.state_from(as_general_log(addon_lines()), now=lambda: now, farm_owner='id-Other')
         self.assertNotIn('farm', other.snapshot())
@@ -98,7 +104,10 @@ class LiveTest(unittest.TestCase):
         st = self.state_from(as_general_log(addon_lines('no-state-apis')))
         c = st.snapshot()['characters']['id-Hunterx']
         self.assertTrue({'stats', 'pet', 'auras', 'repair'}.issubset(c['unavailable']))
-        self.assertEqual(c['sections']['equip']['data']['items'], [[2, 15411], [11, 19325]])
+        self.assertEqual(c['sections']['equip']['data']['items'], [
+            [2, 15411, {'name': 'Item15411', 'enchantUnknown': True}],
+            [11, 19325, {'name': 'Item19325', 'enchantUnknown': True}],
+        ])
 
     def test_mail_sales_and_expirations(self):
         c = self.state_from(as_general_log(addon_lines('sales'))).snapshot()['characters']['id-Hunterx']
@@ -482,6 +491,18 @@ class LiveTest(unittest.TestCase):
         path.write_text('ForeverLinkDB = { last = { player = { t = 100, body = ' + json.dumps(player) + ' } } }')
         live.apply_saved(st, path)
         self.assertEqual(st.snapshot()['characters']['id-Hunterx']['sections']['player']['source'], 'general.log')
+
+    def test_saved_equipment_retains_tooltip_fallbacks(self):
+        st = live.State(fake_alias, farm_owner='id-Fixture')
+        path = self.dir / 'ForeverLink.lua'
+        player = json.dumps(json.dumps({'name': 'Fixture', 'realm': 'FixtureRealm'}))
+        equip = {'items': [[2, 100, {'name': 'Fixture Item', 'enchant': 99, 'enchantText': '+7 Fixture Agility'}]]}
+        body = json.dumps(json.dumps(equip))
+        path.write_text(f'ForeverLinkDB = {{ last = {{ player = {{ t = 100, body = {player} }}, '
+                        f'equip = {{ t = 100, owner = "Fixture-FixtureRealm", body = {body} }} }} }}')
+        live.apply_saved(st, path)
+        sec = st.snapshot()['characters']['id-Fixture']['sections']['equip']
+        self.assertEqual((sec['data'], sec['source'], sec['eventTime']), (equip, 'savedvariables', 100))
 
     def test_saved_auctions_stay_with_their_owner(self):
         sv = self.dir / 'ForeverLink.lua'

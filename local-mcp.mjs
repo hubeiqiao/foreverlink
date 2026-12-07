@@ -9,7 +9,7 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError} from '@modelcontextprotocol/sdk/types.js'
 import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
-import {needsCatalog, needsNews, resolveTool, tools} from './tool-query.mjs'
+import {needsCatalog, needsEquipmentNames, needsNews, resolveTool, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
 import {newsRegion} from './forever-news.mjs'
 
@@ -32,7 +32,7 @@ async function readJson(path) {
   }
 }
 
-// Older catalog files can be used with --no-companion. Read the installed translations once per process.
+// Older catalog files can be used with --no-companion. Read the installed names and enchants once per process.
 let localNames
 function readLocalNames() {
   if (options['state-dir'] && !options.config) return null
@@ -42,7 +42,7 @@ function readLocalNames() {
     .then(({stdout}) => JSON.parse(stdout)).catch(() => null)
 }
 
-async function readState(name, now, englishNames = false) {
+async function readState(name, now, lang = 'zh') {
   const [snapshot, live, catalog, market] = await Promise.all([
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
@@ -62,8 +62,11 @@ async function readState(name, now, englishNames = false) {
   ]))
   const region = newsRegion(snapshot?.region ?? live?.region)
   const news = needsNews.has(name) ? await readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null) : null
-  const names = englishNames && needsCatalog(name) && !catalog?.names ? await readLocalNames() : null
-  const input = assembleState(snapshot, live && mergeMarket(live, market), names ? {...catalog, names} : catalog, {farm, combat, histories, news})
+  const needsNames = lang !== 'zh' && needsCatalog(name) && !catalog?.names
+  const needsEnchants = needsEquipmentNames.has(name) && !catalog?.names?.enchants
+  const names = needsNames || needsEnchants ? await readLocalNames() : null
+  const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
+  const input = assembleState(snapshot, live && mergeMarket(live, market), db, {farm, combat, histories, news})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm
@@ -115,7 +118,7 @@ async function main() {
     if (!name) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool or view')
     try {
       const now = Date.now() / 1000
-      return callTool(name, args, await readState(name, now, args.lang !== 'zh'), now)
+      return callTool(name, args, await readState(name, now, args.lang ?? 'en'), now)
     } catch {
       throw new McpError(ErrorCode.InvalidParams, 'Check snapshot, character and arguments')
     }

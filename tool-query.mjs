@@ -3,14 +3,14 @@ import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
 import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
-import {gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
+import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
 import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
-  description: {summary: 'Which character is available?', character: 'What is the character’s saved and live state?',
+  description: {summary: 'Which character is available?', character: 'Show the character’s state, equipped items and their applied enchants.',
     price: 'What was the last observed item price?'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
@@ -32,7 +32,7 @@ const groups = {
   journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
     quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps', news: 'official_news',
   }},
-  equipment: {question: 'What would improve my gear, and which upgrades give the most per gold?', views: {
+  equipment: {question: 'What gear and enchants do I have, and which upgrades give the most per gold?', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
   economy: {question: 'What is my gold position, and what can I buy, craft or sell?', views: {
@@ -82,6 +82,7 @@ export function query(d, name, a = {}) {
 }
 
 export const needsNews = new Set(['official_news', 'gear_upgrades', 'raid_ready', 'loadout_audit', 'whoami'])
+export const needsEquipmentNames = new Set(['gear_upgrades', 'upgrade_per_gold', 'character', 'loadout_audit'])
 const classicViews = new Set(['whoami', 'character', 'summary', 'quest_chain', 'quests', 'attunements',
   'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'loadout_audit', 'pvp_status',
   'my_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
@@ -116,7 +117,12 @@ function queryTool(name, args, input, now) {
     const cached = d?.characters?.find(c => c.id === id)
     const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
-    const raw = {...(cached ?? {id}), ...(state ? {live: state} : {})}
+    const liveChar = live?.characters?.[id]
+    const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
+    if (state?.equip?.items) {
+      state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
+    }
+    const raw = {...(cached ?? {id}), ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
     if (args.lang === 'en' && context) {
       raw.context = {...context}

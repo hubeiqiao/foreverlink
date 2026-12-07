@@ -4,9 +4,62 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from name_catalog import read_names
+from questdb import build
+from snapshot import items
 
 
 class NameCatalogTests(unittest.TestCase):
+    def test_enchant_names_and_slots_are_carried_into_quest_catalog(self):
+        with TemporaryDirectory() as tmp:
+            addons = Path(tmp)
+
+            def put(relative, content):
+                path = addons / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding='utf-8')
+
+            put('EnglishLinks/NameData.lua', '''ns.Names = {
+    ["spell"] = {
+        [71] = "Fixture Glove Enchant",
+    },
+}''')
+            put('DungeonsForeverProf/Data/Locales/enUS.lua', '''  spell = {
+    [72] = "Fixture Bracer Enchant",
+  },''')
+            put('DungeonsForeverProf/Data/Locales/zhCN.lua', '''  spell = {
+    [72] = "试验护腕附魔",
+  },''')
+            put('DungeonsForeverProf/Data/Recipes/enchanting.lua', '''return {
+  [71] = {
+    enchantSlot = "gloves",
+    reagents = { { itemID = 42, count = 2 } },
+    spellID = 71,
+    stats = { enchant_id = 51 },
+  },
+  [72] = { spellID = 72, stats = { enchant_id = 51 }, enchantSlot = "bracer" },
+}''')
+            put('DungeonsForeverProf/Data/Recipes/engineering.lua', '''return {
+  [73] = {
+    spellID = 73, enchantSlot = "ranged",
+    stats = {
+      enchant_id = 52,
+    },
+  },
+}''')
+            enchants = build(addons=addons)['names']['enchants']
+            self.assertEqual(enchants[51]['name'], 'Fixture Glove Enchant')
+            self.assertEqual(enchants[51]['variants']['bracer'],
+                             {'name': 'Fixture Bracer Enchant', 'spell': 72, 'slot': 'bracer', 'nameZh': '试验护腕附魔'})
+            self.assertEqual(enchants[52], {'name': None, 'spell': 73, 'slot': 'ranged'})
+
+    def test_bagbrother_enchant_field_preserves_explicit_none_and_legacy_unknown(self):
+        self.assertEqual(items({1: '501:51:0:0;2', 2: '502:0:0', 3: '503::0', 4: 504}), [
+            {'slot': 1, 'id': 501, 'count': 2, 'enchant': 51},
+            {'slot': 2, 'id': 502, 'count': 1, 'enchant': None},
+            {'slot': 3, 'id': 503, 'count': 1, 'enchant': None},
+            {'slot': 4, 'id': 504, 'count': 1},
+        ])
+
     def test_questie_faction_enum_fills_missing_faction_names(self):
         with TemporaryDirectory() as tmp:
             addons = Path(tmp)

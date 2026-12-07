@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../gear-tools.mjs'
+import { assembleState, callTool } from '../mcp-core.mjs'
+import { resolveTool } from '../tool-query.mjs'
 
 // Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
 const gear = {version: 1, items: {
@@ -83,7 +85,7 @@ test('A live item level supplies the baseline for an uncatalogued equipped item'
 })
 
 test('Upgrade per gold ranks a recent lowest faction listing only with positive gain and BoE facts', () => {
-  const now = 1796450005, id = 'aaaa1111-h'
+  const now = Date.parse(snapshot.savedUTC['aaaa1111-BagBrother']) / 1000 + 60, id = 'aaaa1111-h'
   const snap = structuredClone(snapshot)
   snap.characters[0].level = 60
   snap.auctionItems = {vendor: {101: [0, null, 2], 103: [0, null, 2], 102: [0, null, 2], 110: [0, null, 1]}}
@@ -93,7 +95,97 @@ test('Upgrade per gold ranks a recent lowest faction listing only with positive 
   const state = {characters: {[id]: {sections}}}
   const result = upgradePerGold(gear, db, snap, state, {}, now, id)
   assert.deepEqual(result.upgrades.map(r => [r.item, r.itemLevelGain, r.gainPerGold]), [[103, 4, 4], [101, 14, 2.8]])
+  assert.equal(result.equipment.find(row => row.slot === 2).enchant.id, 99)
   assert.equal(upgradePerGold(gear, db, snap, state, {}, now + 86400, id).status, 'unknown')
+})
+
+test('Equipment and character views report applied enchants, names and capture provenance', () => {
+  const id = snapshot.characters[0].id
+  const at = live.characters[id].sections.equip.eventTime
+  const seen = new Date(at * 1000).toISOString()
+  const state = {characters: {[id]: {sections: {equip: {
+    source: 'general.log', eventTime: at, data: {items: [
+      [1, 280019], [2, 280009, {name: '试验项链'}], [7, 500, {enchant: 8488, name: 'Fixture Legs', enchantText: '+8 Fixture Power'}],
+      [8, 280017, {name: 'Incorrect fallback'}], [9, 501, {enchant: 1887, name: 'Fixture Cuffs', cur: 30, max: 40}],
+      [10, 502, {enchant: 8206, name: 'Fixture Gloves'}], [11, 503, {name: 'Fixture Ring'}],
+      [17, 504, {name: 'Fixture Held Item', equipLoc: 'INVTYPE_HOLDABLE'}],
+      [18, 505, {enchant: 664, name: 'Fixture Bow'}], [19, 506, {name: 'Fixture Tabard', enchantUnknown: true}],
+    ]},
+  }}}}}
+  const catalog = {...db, gear, names: {
+    items: {280019: 'Catalog Helm', 280009: 'Catalog Necklace', 280017: 'Catalog Boots'},
+    enchants: {
+      1887: {name: 'Fixture Glove Agility', spell: 11, slot: 'gloves', variants: {
+        bracer: {name: 'Fixture Bracer Agility', nameZh: '试验护腕敏捷', spell: 12, slot: 'bracer'},
+      }},
+      8206: {name: 'Fixture Greater Agility', spell: 13, slot: 'gloves'},
+      664: {name: 'Fixture Scope', spell: 14, slot: 'ranged'},
+    },
+  }}
+  const input = assembleState(snapshot, state, catalog)
+  const read = (tool, args, data = input) => callTool(resolveTool(tool, args), args, data, at + 1).structuredContent
+  const upgrades = read('equipment', {view: 'upgrades', perSlot: 1})
+  assert.deepEqual(upgrades.enchants.enchanted.map(row => row.slot), [7, 9, 10, 18])
+  assert.deepEqual(upgrades.enchants.unenchanted.map(row => row.slot), [1, 2, 8])
+  const current = upgrades.slots.flatMap(slot => slot.current)
+  assert.deepEqual(current.find(row => row.item === 501).enchant.name, 'Fixture Bracer Agility')
+  assert.equal(current.find(row => row.item === 501).itemLevel, null)
+  assert.equal(current.find(row => row.item === 500).enchant.text, '+8 Fixture Power')
+  assert.equal(current.find(row => row.item === 500).enchant.name, null)
+  assert.equal(current.find(row => row.item === 505).enchant.name, 'Fixture Scope')
+  assert.equal(current.find(row => row.item === 502).enchant.name, 'Fixture Greater Agility')
+  assert.equal(current.find(row => row.item === 506).enchant, undefined)
+  assert.equal(current.find(row => row.item === 280017).name, 'Catalog Boots')
+  assert.equal(current.find(row => row.item === 280017).enchant, null)
+  const value = read('equipment', {view: 'value'})
+  assert.equal(value.equipment.find(row => row.id === 280019).name, 'Catalog Helm')
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.as_of, seen)
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.src, 'general.log/equip')
+  assert.equal(value.equipment.find(row => row.id === 501).enchant.source, 'ForeverLink live equipment')
+  for (const args of [{view: 'detail'}, {view: 'detail', includeLoadout: true, lang: 'zh'}]) {
+    const detail = read('character', args)
+    assert.equal(detail.equipment.find(row => row.id === 280009).name, args.lang === 'zh' ? '试验项链' : 'Catalog Necklace')
+    assert.equal(detail.live.equip.items.find(row => row.id === 501).enchant.name,
+      args.lang === 'zh' ? '试验护腕敏捷' : 'Fixture Bracer Agility')
+  }
+  assert.equal(read('readiness', {view: 'loadout'}).equipment.find(row => row.id === 505).enchant.name, 'Fixture Scope')
+
+  const saved = structuredClone(snapshot)
+  saved.characters[0].equipment = [{slot: 9, id: 501, enchant: 1887}, {slot: 1, id: 280019, enchant: null}, {slot: 8, id: 280017}]
+  const savedInput = assembleState(saved, null, catalog)
+  const fallback = read('equipment', {view: 'upgrades', perSlot: 1}, savedInput)
+  assert.deepEqual(fallback.enchants.unenchanted.map(row => row.slot), [1])
+  assert.equal(fallback.enchants.enchanted[0].slot, 9)
+  const savedDetail = read('character', {view: 'detail', section: 'equipment'}, savedInput).equipment
+  assert.equal(savedDetail[0].enchant.name, 'Fixture Bracer Agility')
+  assert.equal(savedDetail[0].enchant.src, 'SavedVariables:BagBrother')
+  assert.equal(savedDetail[0].enchant.as_of, snapshot.savedUTC['aaaa1111-BagBrother'])
+  assert.equal(savedDetail[2].enchant, undefined)
+
+  const held = structuredClone(input)
+  held.db.names.enchantSlots = ['offhand']
+  held.live.characters[id].sections.equip.data.items.find(row => row[0] === 18)[2] = {name: 'Fixture Wand', subclass: 19}
+  const heldSummary = read('equipment', {view: 'upgrades'}, held).enchants.unenchanted
+  assert.deepEqual(heldSummary.map(row => row.slot), [1, 2, 8, 17])
+  held.live.characters[id].sections.equip.data.items.find(row => row[0] === 18)[2] = {name: 'Fixture Bow', subclass: 2}
+  assert.deepEqual(read('equipment', {view: 'upgrades'}, held).enchants.unenchanted.map(row => row.slot), [1, 2, 8, 17, 18])
+})
+
+test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {
+  const id = snapshot.characters[0].id
+  const at = live.characters[id].sections.equip.eventTime
+  const equipment = Array.from({length: 19}, (_, i) => [i + 1, 600 + i, {name: 'Fixture Gear ' + i, enchant: 51}])
+  const state = {characters: {[id]: {sections: {equip: {eventTime: at, data: {items: equipment}}}}}}
+  const candidates = ['Head', 'Neck', 'Shoulder', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands',
+    'Finger', 'Trinket', 'Back', 'Main Hand', 'Off Hand', 'Ranged'].flatMap((slot, i) => Array.from({length: 10}, (_, j) =>
+    [700 + 10 * i + j, ['Fixture Candidate ' + j, 3, 61, 1, 4, 0, slot, 'Fixture boss with a long tooltip source']]))
+  const catalog = {...db, gear: {items: Object.fromEntries(candidates)},
+    names: {enchants: {51: {name: 'Fixture Enchant'}}}}
+  const input = assembleState(snapshot, state, catalog)
+  const result = callTool('gear_upgrades', {perSlot: 10}, input, at + 1).structuredContent
+  assert.equal(result.slots.flatMap(slot => slot.current).length, equipment.length)
+  assert.equal(result.enchants.enchanted.length, equipment.length)
+  assert.ok(result.slots.flatMap(slot => slot.current).every(row => row.name && row.enchant.name === 'Fixture Enchant'))
 })
 
 console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')

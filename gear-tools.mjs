@@ -1,4 +1,4 @@
-import {gearSource} from './name-catalog.mjs'
+import {enchantName, english, gearSource} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
@@ -8,7 +8,7 @@ import { englishItem, priceBook, vendorFacts } from './live-tools.mjs'
 export const gearTools = [{
   name: 'gear_upgrades',
   title: 'Gear upgrades',
-  description: 'Use when the player asks which items would upgrade their gear, what a zone, dungeon or quest line offers for them, or which equipped slot is weakest. Compares equipped items by item level and DungeonsForeverGear BiS rank (no stats), filtered to what this class can use. Quest rewards come with chain progress and where to pick up the next step.',
+  description: 'Show equipped gear, applied enchants, unenchanted eligible slots and upgrade candidates. Compares items by item level and DungeonsForeverGear BiS rank, filtered to what this class can use. Quest rewards come with chain progress and where to pick up the next step.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     where: {type: 'string', description: 'Zone, dungeon or boss name in Chinese as the game shows it (for example 海加尔山, 黑石塔下层). Part is fine.'},
@@ -22,7 +22,7 @@ export const gearTools = [{
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }, {
   name: 'upgrade_per_gold', title: 'Auction upgrades per gold',
-  description: 'Rank usable bind-on-equip upgrades by item-level gain per gold from the latest observed faction auction listings. Listing prices can change.',
+  description: 'Show equipped gear and enchants, and rank usable bind-on-equip upgrades by item-level gain per gold from recent faction listings. Listing prices can change.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character ID from summary. Omit for the owner.'},
     lang: {type: 'string', enum: ['zh', 'en']},
@@ -33,13 +33,13 @@ export const gearTools = [{
 export const gearToolNames = new Set(gearTools.map(t => t.name))
 
 // Inventory slot ids -> group compared together.
-const INV = {1: 'head', 2: 'neck', 3: 'shoulder', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'feet', 9: 'wrist', 10: 'hands',
-  11: 'finger', 12: 'finger', 13: 'trinket', 14: 'trinket', 15: 'back', 16: 'main', 17: 'off', 18: 'ranged'}
+const INV = {1: 'head', 2: 'neck', 3: 'shoulder', 4: 'shirt', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'feet', 9: 'wrist', 10: 'hands',
+  11: 'finger', 12: 'finger', 13: 'trinket', 14: 'trinket', 15: 'back', 16: 'main', 17: 'off', 18: 'ranged', 19: 'tabard'}
 const GEAR_SLOT = {Head: 'head', Neck: 'neck', Shoulder: 'shoulder', Chest: 'chest', Waist: 'waist', Legs: 'legs', Feet: 'feet',
   Wrist: 'wrist', Hands: 'hands', Finger: 'finger', Trinket: 'trinket', Back: 'back', 'Two-Hand': 'main', 'Main Hand': 'main',
   'One-Hand': 'main', 'Off Hand': 'off', 'Held In Off-hand': 'off', Shield: 'off', Ranged: 'ranged', Thrown: 'ranged', Relic: 'ranged'}
 const SLOT_ZH = {head: '头部', neck: '项链', shoulder: '肩部', chest: '胸部', waist: '腰部', legs: '腿部', feet: '脚', wrist: '手腕',
-  hands: '手', finger: '戒指', trinket: '饰品', back: '披风', main: '主手/双手', off: '副手', ranged: '远程'}
+  hands: '手', finger: '戒指', trinket: '饰品', back: '披风', main: '主手/双手', off: '副手', ranged: '远程', shirt: '衬衣', tabard: '战袍'}
 const ARMOR_ZH = {0: '其他', 1: '布甲', 2: '皮甲', 3: '锁甲', 4: '板甲', 6: '盾牌', 7: '圣契', 8: '神像', 9: '图腾'}
 const NO_ARMOR_TYPE = new Set(['Back', 'Neck', 'Finger', 'Trinket']) // every class wears these; cloaks are all cloth
 const ARMOR_EN = {0: 'misc', 1: 'cloth', 2: 'leather', 3: 'mail', 4: 'plate', 6: 'shield', 7: 'libram', 8: 'idol', 9: 'totem'}
@@ -61,6 +61,23 @@ const RANK_KEY = {head: ['head'], neck: ['neck'], shoulder: ['shoulder'], back: 
   hands: ['hands'], waist: ['waist'], legs: ['legs'], feet: ['feet'], finger: ['finger', 'finger2'], trinket: ['trinket', 'trinket2'],
   main: ['main'], off: ['off'], ranged: ['ranged']}
 const SLOT_ARG = {weapon: ['main', 'off'], ring: ['finger'], cloak: ['back']}
+// Translate inventory positions to the profession catalog's enchantSlot keys.
+const ENCHANT_SLOT = {1: 'head', 2: 'neck', 3: 'shoulder', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'boots',
+  9: 'bracer', 10: 'gloves', 11: 'ring', 12: 'ring', 15: 'cloak', 18: 'ranged'}
+const CLASSIC_ENCHANT_SLOTS = ['head', 'legs', 'chest', 'cloak', 'bracer', 'gloves', 'boots', 'weapon_1h', 'weapon_2h', 'shield', 'ranged']
+const SCOPE_WEAPONS = [2, 3, 18] // bow, gun, crossbow
+
+function enchantSlots(slot, row, detail) {
+  const loc = detail.equipLoc, type = row?.[6]
+  if (slot === 16) return [type === 'Two-Hand' || loc === 'INVTYPE_2HWEAPON' ? 'weapon_2h' : 'weapon_1h']
+  if (slot === 17) {
+    if (type === 'Shield' || loc === 'INVTYPE_SHIELD') return ['shield']
+    if (type === 'Held In Off-hand' || loc === 'INVTYPE_HOLDABLE') return ['offhand']
+    return row?.[4] === 2 || loc === 'INVTYPE_WEAPON' || loc === 'INVTYPE_WEAPONOFFHAND' ? ['weapon_1h'] : []
+  }
+  if (slot === 18 && !SCOPE_WEAPONS.includes(detail.subclass ?? (row?.[4] === 2 ? row[5] : null))) return []
+  return ENCHANT_SLOT[slot] ? [ENCHANT_SLOT[slot]] : []
+}
 
 function sourceKind(src) {
   if (src.startsWith('任务奖励')) return 'quest'
@@ -109,23 +126,75 @@ function bisRank(gear, job, slot, itemId) {
 }
 
 // Equipped items: live ForeverLink equip section when newer than the BagBrother snapshot.
-function equipped(snapChar, liveChar, snapshot) {
+function equipped(snapChar, liveChar, snapshot, liveOnly) {
   const sec = liveChar?.sections?.equip
   const savedKey = snapChar?.id ? snapChar.id.split('-')[0] + '-BagBrother' : null
   const savedAt = Date.parse(snapshot?.savedUTC?.[savedKey]) / 1000 || 0
-  if (sec?.data?.items && (sec.eventTime || 0) >= savedAt) {
-    return {items: sec.data.items.map(([slot, id, itemLevel]) => ({slot, id, itemLevel})), from: 'ForeverLink live equipment',
-      at: sec.eventTime ? new Date(sec.eventTime * 1000).toISOString() : null}
+  if (Array.isArray(sec?.data?.items) && (liveOnly || (sec.eventTime || 0) >= savedAt)) {
+    const from = sec.source === 'savedvariables' ? 'ForeverLink saved equipment' : 'ForeverLink live equipment'
+    const src = (sec.source || 'ForeverLink') + '/equip'
+    const at = sec.eventTime ? new Date(sec.eventTime * 1000).toISOString() : null
+    const items = sec.data.items.map(([slot, id, capture]) => {
+      const detail = typeof capture === 'number' ? {itemLevel: capture} : capture ?? {}
+      return {...detail, slot, id, ...(!detail.enchantUnknown ? {enchant: detail.enchant || null} : {})}
+    })
+    return {items, from, src, at}
   }
-  if (snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', at: snapshot?.savedUTC?.[savedKey] ?? null,
+  if (!liveOnly && snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', src: 'SavedVariables:BagBrother',
+    at: snapshot?.savedUTC?.[savedKey] ?? null,
     note: 'Saved at /reload, logout or exit; items swapped since then are not shown.'}
   return null
+}
+
+function itemName(gear, db, snapshot, char, id, lang, clientName) {
+  const items = snapshot?.auctionItems
+  const saved = char?.savedRecipes
+  const zh = db?.items?.[id]?.zn || items?.itemNamesZh?.[id] || saved?.itemNamesZh?.[id] || gear?.items?.[id]?.[0]
+  const en = englishItem(db, id, items?.itemNames?.[id], saved?.itemNames?.[id],
+    db?.items?.[id]?.n, db?.names?.items?.[id], english(gear?.items?.[id]?.[0]), clientName, zh)
+  if (lang === 'zh') return zh || (clientName && !english(clientName) ? clientName : null) || en || null
+  return en || null
+}
+
+export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 'en', liveOnly = false) {
+  const eq = equipped(snapChar, liveChar, snapshot, liveOnly)
+  if (!eq) return null
+  const stamp = {src: eq.src, as_of: eq.at}
+  const items = eq.items.map(detail => {
+    const {slot, id, count, cur, max, itemLevel, equipLoc, subclass, why} = detail
+    const keys = enchantSlots(slot, gear?.items?.[id], detail)
+    const enchantId = detail.enchant
+    const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
+      id: enchantId, name: enchantName(db, enchantId, lang, keys), source: eq.from, ...stamp,
+    } : enchantId === null ? null : undefined
+    if (enchant && !enchant.name && detail.enchantText) enchant.text = detail.enchantText
+    return {slot, id, name: itemName(gear, db, snapshot, snapChar, id, lang, detail.name),
+      ...(count != null ? {count} : {}), ...(cur != null ? {cur} : {}), ...(max != null ? {max} : {}),
+      ...(Number.isFinite(itemLevel) && itemLevel > 0 ? {itemLevel} : {}),
+      ...(equipLoc ? {equipLoc} : {}), ...(subclass != null ? {subclass} : {}),
+      ...(enchant !== undefined ? {enchant} : {}), ...(why ? {why} : {}), ...stamp}
+  })
+  const {from, at, note} = eq
+  return {items, source: {from, at, ...(note ? {note} : {}), ...stamp}}
+}
+
+function enchantSummary(items, db, gear, lang) {
+  const supported = new Set([...CLASSIC_ENCHANT_SLOTS, ...(db?.names?.enchantSlots ?? []), 'neck'])
+  const enchanted = [], unenchanted = []
+  for (const row of items) {
+    const {slot, id, enchant, src, as_of} = row
+    const slotName = lang === 'zh' ? SLOT_ZH[INV[slot]] : INV[slot]
+    if (enchant) enchanted.push({slot, slotName, enchant, src, as_of})
+    else if (enchant === null && id && enchantSlots(slot, gear?.items?.[id], row).some(key => supported.has(key))) {
+      unenchanted.push({slot, slotName, src, as_of})
+    }
+  }
+  return {enchanted, unenchanted}
 }
 
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
   const excluded = blockedInstance(args.where)
   if (excluded) return unavailableInstance(excluded)
-  if (!gear?.items) return {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
@@ -133,32 +202,35 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const job = p?.class ?? snapChar?.job ?? null
   const level = p?.level ?? snapChar?.level ?? null
   const zh = args.lang !== 'en'
-  const eq = equipped(snapChar, liveChar, snapshot)
+  const lang = zh ? 'zh' : 'en'
+  const eq = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
+  const noGear = {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
+  if (!eq && !gear?.items) return noGear
   if (!eq) return {character: id, status: 'unknown', reason: 'No equipment recorded for this character yet. /reload once so BagBrother or ForeverLink saves it.'}
+  const enchants = listings ? null : {...enchantSummary(eq.items, db, gear, lang), src: eq.source.src, as_of: eq.source.at}
 
-  const name = itemId => {
-    const fallback = gear.items[itemId]?.[0]
-    if (zh) return fallback || db?.items?.[itemId]?.zn || db?.items?.[itemId]?.n || null
-    return englishItem(db, itemId, snapshot?.auctionItems?.itemNames?.[itemId], snapChar?.savedRecipes?.itemNames?.[itemId],
-      db?.items?.[itemId]?.n, fallback, snapshot?.auctionItems?.itemNamesZh?.[itemId]) || null
-  }
+  const name = itemId => itemName(gear, db, snapshot, snapChar, itemId, lang)
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
-  const info = itemId => {
-    const r = gear.items[itemId]
-    if (!r) return {item: itemId, name: name(itemId), itemLevel: null}
-    return {item: itemId, name: name(itemId), itemLevel: r[2], quality: r[1], requiredLevel: r[3],
+  const info = (itemId, displayName = name(itemId)) => {
+    const r = gear?.items?.[itemId]
+    if (!r) return {item: itemId, name: displayName, itemLevel: null}
+    return {item: itemId, name: displayName, itemLevel: r[2], quality: r[1], requiredLevel: r[3],
       ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}), source: source(itemId, r[7]) || null, ...(zh ? {} : {src: 'DungeonsForeverGear'})}
   }
 
   // Current items per slot group.
   const current = {}
-  for (const {slot, id: itemId, itemLevel} of eq.items) {
+  for (const {slot, id: itemId, itemLevel, name, enchant, src, as_of} of eq.items) {
     const g = INV[slot]
     if (!g) continue
-    const item = info(itemId)
+    const item = info(itemId, name)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
-    ;(current[g] ||= []).push({...item, bis: bisRank(gear, job, g, itemId)})
+    ;(current[g] ||= []).push({...item, slot, ...(enchant !== undefined ? {enchant} : {}),
+      bis: gear ? bisRank(gear, job, g, itemId) : null, src, as_of})
   }
+  if (!gear?.items) return {character: id, ...noGear,
+    ...(listings ? {equipment: eq.items} : {enchants, slots: Object.entries(current).map(([g, items]) =>
+      ({slot: zh ? SLOT_ZH[g] : g, current: items, upgrades: []}))}), sources: {equipment: eq.source}}
   // A two-hander in the main hand also fills the off hand.
   const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand')
 
@@ -222,7 +294,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     candidates.sort(order)
     if (candidates.length > perSlot) candidates.pop()
   }
-  if (listings) return {character: id, status: 'known', upgrades: auctionUpgrades
+  if (listings) return {character: id, status: 'known', equipment: eq.items, sources: {equipment: eq.source}, upgrades: auctionUpgrades
     .sort((a, b) => b.gainPerGold - a.gainPerGold || a.priceCopper - b.priceCopper || a.item - b.item)
     .slice(0, Math.max(1, Math.min(10, args.limit || 5)))}
   const slots = []
@@ -250,9 +322,9 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   return {
     character: id, class: job, level, maxRequiredLevel: maxReq,
     ...(where ? {where} : {}), ...(kind ? {source: kind} : {}),
-    slots,
+    enchants, slots,
     sources: {
-      equipment: {from: eq.from, at: eq.at, ...(eq.note ? {note: eq.note} : {})},
+      equipment: eq.source,
       items: {from: 'DungeonsForeverGear addon data', version: gear.version,
         note: 'Item level, slot, armor type, source and BiS rank only, no stats: gain is item level above the weaker equipped item in that slot. Check the tooltip for the stats your spec needs before choosing.'},
       completed: {from: 'Questie completed-quest history', note: 'Quests turned in since the last /reload still show as not done.'},
@@ -269,8 +341,12 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) =>
     facts[item]?.bind === 2 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
     p.ageSeconds != null && p.ageSeconds <= 86400))
-  if (!Object.keys(listings).length) return {character: id, status: 'unknown',
-    reason: 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.'}
+  if (!Object.keys(listings).length) {
+    const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
+    return {character: id, status: 'unknown',
+      reason: 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.',
+      ...(eq ? {equipment: eq.items, sources: {equipment: eq.source}} : {})}
+  }
   const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, listings)
   if (out.upgrades && !out.upgrades.length) return {...out, reason: 'No observed listings with a positive, measurable item-level gain.'}
   return out

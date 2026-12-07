@@ -1,6 +1,7 @@
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCash, characterState, defaultCharacter, feedStatus, itemNames, profName } from './live-tools.mjs'
+import {equipmentLoadout} from './gear-tools.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -10,7 +11,7 @@ const tool = (name, title, description, properties = {}) => ({
 const lang = {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'}
 export const companionTools = [
   tool('whoami', 'Character and data sources', 'Orient a new client with the owner, available tools and their data freshness.'),
-  tool('loadout_audit', 'Hunter loadout audit', 'Find missing recommended Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo.',
+  tool('loadout_audit', 'Hunter loadout audit', 'Review equipped gear and enchants, missing Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo.',
     {lang, spec: {type: 'string', enum: ['bm', 'mm', 'surv'], description: 'Optional Hunter specialization override.'}}),
   tool('raid_ready', 'Raid readiness', 'See announced Forever raids, entry requirements, reputation gates and observed character readiness.',
     {lang, instance: {type: 'string', description: 'A Forever raid name, such as Barrow Deeps, Hyjal Summit or Onyxia.'}}),
@@ -79,12 +80,14 @@ function macroReferences(body) {
   })
 }
 
-function audit({snapshot, c, args, base, names, db}) {
+function audit({snapshot, char, c, args, base, names, db, gear}) {
   const sections = c?.sections || {}
   const bars = sections.actionbars?.data?.slots
   const macros = sections.macros?.data?.items
   const tabs = sections.spellbook?.data?.tabs
-  const out = {...base, as_of: asOf(c, 'actionbars', 'macros', 'spellbook', 'bags'),
+  const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
+  const out = {...base, as_of: latest([asOf(c, 'actionbars', 'macros', 'spellbook', 'bags'), eq?.source.at]),
+    ...(eq ? {equipment: eq.items} : {}),
     ammo: withAmmo(sections.bags?.data?.ammo, names)}
   if (!Array.isArray(tabs) || !Array.isArray(bars)) {
     return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.'}

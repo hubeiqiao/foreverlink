@@ -8,6 +8,15 @@ from character_context import stamp
 _CJK = re.compile(r'[\u3400-\u9fff]')
 _STRING = r'"((?:[^"\\]|\\.)*)"'
 _ID_NAME = re.compile(r'\[(\d+)\]\s*=\s*' + _STRING)
+_RECIPE_ROW = re.compile(r'^(?P<indent>[ \t]*)\[\d+\]\s*=\s*\{'
+                         r'([^\n]*\},?[ \t]*$|[ \t]*\n.*?^(?P=indent)\},?[ \t]*$)', re.M | re.S)
+
+# Item-use SpellEffect rows for the Classic scope and Forever armor kit. Profession
+# exports have the crafting recipes but omit the enchant IDs applied by the products.
+_ITEM_ENCHANTS = {
+    664: (12460, 10548, 'ranged'),
+    8488: (1254768, 252463, 'armor_kit'),
+}
 
 
 def lua_text(value):
@@ -56,6 +65,43 @@ def zone_translations(body):
             yield en, name[1]
 
 
+def recipe_enchants(addons, load, spells, prof_en, prof_zh):
+    results, slots = {}, set()
+
+    def record(enchant, spell, slot, item=None):
+        en = next((value for value in (prof_en['spell'].get(spell), spells.get(spell),
+                                       prof_en['item'].get(item)) if english(value)), None)
+        zh = prof_zh['spell'].get(spell) or prof_zh['item'].get(item)
+        row = {'name': en, 'spell': spell, 'slot': slot}
+        if zh:
+            row['nameZh'] = zh
+        existing = results.setdefault(enchant, row)
+        if existing is not row and slot and existing['slot'] != slot:
+            existing.setdefault('variants', {}).setdefault(slot, row)
+
+    data_dir = addons / 'DungeonsForeverProf/Data'
+    paths = [*(data_dir / 'Recipes').rglob('*.lua'), data_dir / 'Commerce.lua',
+             *data_dir.glob('Entities*.lua'), *(data_dir / 'Entities').rglob('*.lua')]
+    for path in sorted(paths):
+        if not path.is_file():
+            continue
+        body = load(path.relative_to(addons).as_posix())
+        slots.update(re.findall(r'\benchantSlot\s*=\s*' + _STRING, body))
+        if 'enchant_id' not in body:
+            continue
+        for entry in _RECIPE_ROW.finditer(body):
+            row = entry[2]
+            stat = re.search(r'\bstats\s*=\s*\{[^{}]*\benchant_id\s*=\s*(\d+)', row)
+            spell = re.search(r'\bspellID\s*=\s*(\d+)', row)
+            slot = re.search(r'\benchantSlot\s*=\s*' + _STRING, row)
+            if stat and spell and int(stat[1]) > 0:
+                record(int(stat[1]), int(spell[1]), slot[1] if slot else None)
+    for enchant, (spell, item, slot) in _ITEM_ENCHANTS.items():
+        if enchant not in results and (spell in spells or item in prof_en['item'] or item in prof_zh['item']):
+            record(enchant, spell, slot, item)
+    return results, sorted(slots)
+
+
 def read_names(addons):
     sources = {}
 
@@ -73,6 +119,7 @@ def read_names(addons):
     prof_path = 'DungeonsForeverProf/Data/Locales/'
     prof_en = profession_names(load(prof_path + 'enUS.lua'))
     prof_zh = profession_names(load(prof_path + 'zhCN.lua'))
+    enchants, enchant_slots = recipe_enchants(addons, load, links.get('spell', {}), prof_en, prof_zh)
 
     # Class and localized name resolve pre-spell-ID talent captures. Drop ambiguous rows.
     talent_ids = defaultdict(lambda: defaultdict(set))
@@ -136,6 +183,7 @@ def read_names(addons):
     label_names = aliases(labels.items())
     return {
         'items': links.get('item', {}), 'quests': links.get('quest', {}), 'spells': links.get('spell', {}),
+        'enchants': enchants, 'enchantSlots': enchant_slots,
         'skills': links.get('profession', {}),
         'recipeAliases': aliases((zh, prof_en['spell'].get(i)) for i, zh in prof_zh['spell'].items()),
         'recipes': {i: n for i, n in prof_en['spell'].items() if english(n)},
@@ -152,10 +200,10 @@ def read_names(addons):
 
 if __name__ == '__main__':
     import sys
-    from forever_config import load_config
+    from forever_config import DEFAULT_CONFIG, load_config
 
     try:
-        game = load_config(sys.argv[1], local=True).game
+        game = load_config(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CONFIG, local=True).game
     except (OSError, ValueError):
         raise SystemExit(1)
     print(json.dumps(read_names(game / 'Interface/AddOns'), ensure_ascii=False, separators=(',', ':')))

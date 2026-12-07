@@ -47,3 +47,10 @@ export function gearSource(db, item, value) {
 export function spellName(db, id, fallback) {
   return english(db?.names?.spells?.[id]) || fallback
 }
+
+export function enchantName(db, id, lang = 'en', slots = []) {
+  const record = byKey(db?.names?.enchants, id)
+  if (!record) return null
+  const variant = slots.map(slot => byKey(record.variants, slot)).find(Boolean) ?? record
+  return (lang === 'zh' ? variant.nameZh || variant.name : variant.name) || null
+}

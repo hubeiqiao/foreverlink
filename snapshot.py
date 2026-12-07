@@ -56,7 +56,13 @@ def items(d):
  out=[]
  for slot,s in d.items():
   m=re.fullmatch(r'(\d+)(?::[\d:-]*)?(?:;(\d+))?',str(s))
-  if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
+  if m and isinstance(slot,int):
+   row=dict(slot=slot,id=int(m[1]),count=int(m[2] or 1))
+   # BagBrother may collapse short links to a bare item ID, losing the enchant field.
+   fields=m[0].split(';',1)[0].split(':',2)
+   if len(fields)>1 and (not fields[1] or fields[1].isdigit()):
+    row['enchant']=int(fields[1] or 0) or None
+   out.append(row)
   elif type(slot) is int and s is not None:out.append(dict(slot=slot,id=None,count=None,why='Unsupported item representation'))
  return out
 def item_facts(path):
@@ -283,11 +289,12 @@ def snapshot(config=None, player=None):
     data = read_static(addons, parse, zh['item'])
     data['knowledge'] = read_knowledge(addons, parse)
     reward_items = {item for row in data['quest_rewards'].values() for item in row['items']}
-    missing_names = {item for item in reward_items if item not in names['item'] or item not in zh['item']}
-    reward_en, reward_zh = item_catalog_names(missing_names, addons=addons)
-    for item, name in reward_en.items():
+    equipped_items = {row['id'] for row in character['equipment'] if row['id'] is not None}
+    missing_names = {item for item in reward_items | equipped_items if item not in names['item'] or item not in zh['item']}
+    catalog_en, catalog_zh = item_catalog_names(missing_names, addons=addons)
+    for item, name in catalog_en.items():
         names['item'].setdefault(item, name)
-    for item, name in reward_zh.items():
+    for item, name in catalog_zh.items():
         zh['item'].setdefault(item, name)
     goals = load_goals(config.goals or DEFAULT_CONFIG.with_name('goals.json'))
     if goals is not None:
