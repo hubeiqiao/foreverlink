@@ -3,7 +3,7 @@ import argparse
 import csv
 import getpass
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import plistlib
 import subprocess
 import sys
@@ -15,28 +15,54 @@ from forever_config import DEFAULT_CONFIG
 LABEL = 'local.forever-mcp.companion'
 
 
-def launchd_plist(args, log, path=None):
-    entry = {
+def autostart_path(executable, platform):
+    if platform == 'win32':
+        root = PureWindowsPath(os.environ.get('SystemRoot') or r'C:\Windows')
+        directories = [PureWindowsPath(executable).parent, root / 'System32', root]
+        separator = ';'
+    else:
+        directories = [Path(executable).parent, Path('/usr/bin'), Path('/bin'), Path('/usr/sbin'), Path('/sbin')]
+        homebrew = Path('/opt/homebrew/bin')
+        if platform == 'darwin' and homebrew.is_dir():
+            directories.append(homebrew)
+        separator = ':'
+    return separator.join(dict.fromkeys(map(str, directories)))
+
+
+def log_file(platform, home):
+    if platform == 'darwin':
+        directory = home / 'Library/Logs'
+    elif platform == 'win32':
+        directory = Path(os.environ.get('LOCALAPPDATA') or home / 'AppData/Local')
+    else:
+        directory = Path(os.environ.get('XDG_STATE_HOME') or '')
+        if not directory.is_absolute():
+            directory = home / '.local/state'
+    return directory / 'forever-mcp/companion.log'
+
+
+def launchd_plist(args, log):
+    return plistlib.dumps({
         'Label': LABEL, 'ProgramArguments': args, 'RunAtLoad': True, 'KeepAlive': True,
-        'ThrottleInterval': 30, 'ProcessType': 'Background', 'StandardErrorPath': log,
-    }
-    if path:
-        entry['EnvironmentVariables'] = {'PATH': path}
-    return plistlib.dumps(entry)
+        'ThrottleInterval': 30, 'ProcessType': 'Background', 'StandardErrorPath': str(log),
+        'EnvironmentVariables': {'PATH': autostart_path(args[0], 'darwin')},
+    })
 
 
-def systemd_unit(args, path=None):
+def systemd_unit(args, log):
     def quote(arg):
         return '"' + arg.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
 
     command = ' '.join(quote(arg.replace('$', '$$')) for arg in args)
-    environment = 'Environment=' + quote('PATH=' + path) + '\n' if path else ''
+    environment = quote('PATH=' + autostart_path(args[0], 'linux'))
+    log = str(log).replace('%', '%%')
     return ('[Unit]\nDescription=Forever MCP companion\n'
-            f'[Service]\nType=simple\n{environment}ExecStart={command}\nRestart=always\nRestartSec=30\n'
+            f'[Service]\nType=simple\nEnvironment={environment}\nExecStart={command}\n'
+            f'StandardError=append:{log}\nUMask=0077\nRestart=always\nRestartSec=30\n'
             '[Install]\nWantedBy=default.target\n')
 
 
-def windows_task(args, user=None):
+def windows_task(args, log, user=None):
     task = ET.Element('Task', {'version': '1.2', 'xmlns': 'http://schemas.microsoft.com/windows/2004/02/mit/task'})
     trigger = ET.SubElement(ET.SubElement(task, 'Triggers'), 'LogonTrigger')
     principal = ET.SubElement(ET.SubElement(task, 'Principals'), 'Principal', {'id': 'Player'})
@@ -54,7 +80,7 @@ def windows_task(args, user=None):
     actions = ET.SubElement(task, 'Actions', {'Context': 'Player'})
     command = ET.SubElement(actions, 'Exec')
     ET.SubElement(command, 'Command').text = args[0]
-    ET.SubElement(command, 'Arguments').text = subprocess.list2cmdline(args[1:])
+    ET.SubElement(command, 'Arguments').text = subprocess.list2cmdline([*args[1:], '--autostart-log', str(log)])
     return ET.tostring(task, encoding='unicode')
 
 
@@ -74,12 +100,13 @@ def main():
             '--config', str(options.config.expanduser().resolve())]
     if options.local:
         args.append('--local')
-    path = os.environ.get('PATH')
+    log = log_file(sys.platform, Path.home())
+    if options.install:
+        log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.platform == 'darwin':
         plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
         domain = f'gui/{os.getuid()}'
-        log = plist.parent / (LABEL + '.log')
-        rendered = launchd_plist(args, str(log), path)
+        rendered = launchd_plist(args, log)
         if options.install or options.uninstall:
             subprocess.run(['launchctl', 'bootout', f'{domain}/{LABEL}'], capture_output=True)
             if options.install:
@@ -99,18 +126,18 @@ def main():
             sid = next(csv.reader(who.splitlines()))[1]
             with tempfile.TemporaryDirectory() as tmp:
                 xml = Path(tmp) / 'task.xml'
-                xml.write_text(windows_task(args, sid), encoding='utf-16')
+                xml.write_text(windows_task(args, log, sid), encoding='utf-16')
                 subprocess.run(['schtasks', '/Create', '/TN', task, '/XML', str(xml), '/F'], check=True)
             subprocess.run(['schtasks', '/Run', '/TN', task], check=True)
         else:
-            print(windows_task(args, getpass.getuser()))
+            print(windows_task(args, log, getpass.getuser()))
     else:
         unit = LABEL + '.service'
         config_home = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
         file = config_home / 'systemd/user' / unit
         if options.install:
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(systemd_unit(args, path), encoding='utf-8')
+            file.write_text(systemd_unit(args, log), encoding='utf-8')
             subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
             subprocess.run(['systemctl', '--user', 'enable', unit], check=True)
             subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
@@ -119,7 +146,7 @@ def main():
             file.unlink(missing_ok=True)
             subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
         else:
-            print(systemd_unit(args, path), end='')
+            print(systemd_unit(args, log), end='')
 
 
 if __name__ == '__main__':

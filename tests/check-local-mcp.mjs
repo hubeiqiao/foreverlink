@@ -61,6 +61,27 @@ try {
     assert.equal(report.character, 'unresolved')
     assert.equal(report.snapshot, false)
   }
+  await writeFile(join(stateDir, 'latest.json'), JSON.stringify(snapshot))
+  live.characters[owner].sections.player.eventTime = now - 3600
+  live.heartbeat.gameRunning = false
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  const closed = health()
+  assert.equal(closed.status, 0)
+  const closedStatus = JSON.parse(closed.stdout)
+  assert.equal(closedStatus.game, 'closed')
+  assert.equal(closedStatus.capture, 'stale')
+  assert.match(closedStatus.hint, /log in.*\/reload/i)
+
+  live.heartbeat.at = now - 3600
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  assert.equal(health().status, 1, 'closed game does not hide a stale companion heartbeat')
+  live.heartbeat = {at: now, gameRunning: true}
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  assert.equal(health().status, 1, 'capture is stale while the game is running')
+  live.heartbeat.gameRunning = false
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  await rm(join(stateDir, 'latest.json'))
+  assert.equal(health().status, 1, 'closed game does not hide a missing snapshot')
   console.log('Local stdio and Worker agree on tool list, identity, quests, character, and owner scope')
 } finally {
   await client.close()

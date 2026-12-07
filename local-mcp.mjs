@@ -66,15 +66,20 @@ async function main() {
       Number.isSafeInteger(character.level) && character.level > 0
     const capture = input.live?.characters?.[input.owner]?.sections?.player
     const liveLog = capture?.source === 'general.log'
-    const heartbeatAge = now - (input.live?.heartbeat?.at ?? 0)
+    const heartbeat = input.live?.heartbeat
+    const game = heartbeat?.gameRunning === false ? 'closed' : heartbeat?.gameRunning === true ? 'running' : 'unknown'
+    const heartbeatAge = now - (heartbeat?.at ?? 0)
     const freshHeartbeat = heartbeatAge >= -60 && heartbeatAge < 150
     const captureAge = now - capture?.eventTime
     const recentCapture = captureAge >= -60 && captureAge < 330
-    console.log(JSON.stringify({snapshot: saved, character: saved ? 'resolved' : 'unresolved',
-      capture: liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
+    const staleCapture = Number.isFinite(captureAge) && captureAge >= 330
+    const closedWithStaleCapture = game === 'closed' && staleCapture
+    console.log(JSON.stringify({snapshot: saved, character: saved ? 'resolved' : 'unresolved', game,
+      capture: staleCapture ? 'stale' : liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
       captureAgeSeconds: Number.isFinite(captureAge) ? Math.max(0, Math.round(captureAge)) : null,
-      companionHeartbeat: freshHeartbeat}))
-    if (!saved || !recentCapture || !freshHeartbeat) process.exitCode = 1
+      companionHeartbeat: freshHeartbeat,
+      ...(saved && freshHeartbeat && closedWithStaleCapture ? {hint: 'Log in and run /reload for a fresh capture.'} : {})}))
+    if (!saved || !freshHeartbeat || (!recentCapture && !closedWithStaleCapture)) process.exitCode = 1
     return
   }
 

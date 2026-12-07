@@ -1,5 +1,6 @@
 """Run snapshot refreshes and the live follower together."""
 import argparse
+from contextlib import redirect_stderr
 import os
 from pathlib import Path
 import subprocess
@@ -19,8 +20,22 @@ def main():
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
     parser.add_argument('--local', action='store_true', help='Skip all uploads, even with a Cloudflare configuration')
     parser.add_argument('--once', action='store_true', help='Capture one saved snapshot and one log batch')
+    parser.add_argument('--autostart-log', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     os.umask(0o077)
+    if not args.autostart_log:
+        return run(args)
+
+    # Task Scheduler's Exec action has no environment or stderr settings.
+    from launch_agent import autostart_path
+
+    os.environ['PATH'] = autostart_path(sys.executable, sys.platform)
+    args.autostart_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with args.autostart_log.open('a', encoding='utf-8', buffering=1) as log, redirect_stderr(log):
+        return run(args)
+
+
+def run(args):
     try:
         config = load_config(args.config, local=args.local)
     except (OSError, ValueError, TypeError) as error:

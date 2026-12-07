@@ -128,6 +128,6 @@ The inspection covered installed code/data files, TOC declarations and SavedVari
 | NovaInstanceTracker | Instance tracking and character/party observations | Reuses existing owner-attributed instance windows. No additional records exported. |
 | BooksForever | Book locations, reading progress and settings | Skipped. Current companion tools have no book lookup. |
 
-### 0.4.0 in-game verification
+### 0.4.x in-game verification
 
-Confirm action slot and macro indices, spellbook rank/subtext behavior, quiver stock and ammo-free weapons, rank and honor return values, achievement/collection counts, action/spell/PvP event delivery, and combat identity refresh on summoning/dismissing a pet. The installed HunterSuite, SpellRank and PvP UI code supplies evidence for the expected API shapes. The read-only log smoke can verify damage row layout. The first 0.4.0 gameplay capture is needed to verify personal attribution and the client API probes end to end.
+ForeverLink 0.4.1 adds race, faction, and region to the player capture and falls back to the game’s realm name when the full-name API returns an empty realm. Confirm action slot and macro indices, spellbook rank/subtext behavior, quiver stock and ammo-free weapons, rank and honor return values, achievement/collection counts, action/spell/PvP event delivery, and combat identity refresh on summoning/dismissing a pet. The installed HunterSuite, SpellRank and PvP UI code supplies evidence for the expected API shapes. The read-only log smoke can verify damage row layout. A gameplay capture is needed to verify personal attribution and the client API probes end to end.

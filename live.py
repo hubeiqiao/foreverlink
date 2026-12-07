@@ -9,6 +9,7 @@ Sources, all written by the game client itself:
 Nothing here reads process memory or sends input to the game.
 """
 import argparse
+import csv
 import gzip
 import hashlib
 import json
@@ -630,7 +631,6 @@ def apply_saved(state, path):
 
 
 def csv_reader(text):
-    import csv
     return csv.reader([text])
 
 
@@ -714,7 +714,7 @@ def game_running(game, observed_at=None):
             response = subprocess.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True, timeout=5)
             if response.returncode == 0:
                 return any(row and row[0].lower() in {'wow.exe', 'wowclassic.exe', 'wowforever.exe', 'wowclassicforever.exe'}
-                           for row in csv_reader(response.stdout))
+                           for row in csv.reader(response.stdout.splitlines()))
         else:
             response = subprocess.run(['ps', '-ax', '-o', 'command='], capture_output=True, text=True, timeout=5)
             if response.returncode == 0 and any(line.lstrip().startswith(str(game) + os.sep)

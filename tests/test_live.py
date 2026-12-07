@@ -114,6 +114,15 @@ class LiveTest(unittest.TestCase):
         for name in ('PrivateBuyer', 'PrivateSeller', 'PrivateBidder', 'PrivateSender'):
             self.assertNotIn(name, '\n'.join(lines))
 
+    def test_windows_game_detection_reads_each_tasklist_row(self):
+        background = '"Background.exe","80","Console","1","10 K"\n"Other.exe","81","Console","1","10 K"\n'
+        game = '"WowClassic.exe","82","Console","1","10 K"\n'
+        with patch.object(live.sys, 'platform', 'win32'), patch.object(live.subprocess, 'run') as command:
+            command.return_value = subprocess.CompletedProcess([], 0, stdout=background)
+            self.assertIs(live.game_running(self.dir), False)
+            command.return_value.stdout += game
+            self.assertIs(live.game_running(self.dir), True)
+
     def test_posting_history_export(self):
         from snapshot import auctionator_postings
 
@@ -125,6 +134,10 @@ class LiveTest(unittest.TestCase):
     def test_quests_professions_recipes_bags_prices(self):
         st = self.state_from(as_general_log(addon_lines()), chunks=7)  # split mid-line on purpose
         c = st.snapshot()['characters']['id-Hunterx']
+        toc_version = next(line.split(':', 1)[1].strip()
+                           for line in ADDON.with_suffix('.toc').read_text().splitlines()
+                           if line.startswith('## Version:'))
+        self.assertEqual(c['client']['data']['version'], toc_version)
         q = c['sections']['quests']['data']
         self.assertEqual(q['count'], 2)
         raptor = q['quests'][0]

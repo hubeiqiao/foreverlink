@@ -114,9 +114,59 @@ class SetupTests(unittest.TestCase):
         import xml.etree.ElementTree as ET
 
         args = ['/path with space/python', '/repo % space/companion.py', '--local']
-        self.assertEqual(plistlib.loads(launchd_plist(args, '/out.log'))['ProgramArguments'], args)
-        self.assertIn('ExecStart="/path with space/python" "/repo %% space/companion.py" "--local"', systemd_unit(args))
-        task = ET.fromstring(windows_task([r'C:\Program Files\Python\pythonw.exe', r'C:\My Repo\companion.py', '--local']))
+        log = '/state dir/%project/companion.log'
+        fixed = '/path with space:/usr/bin:/bin:/usr/sbin:/sbin'
+        with patch.dict(os.environ, {'PATH': '/interactive/private-tools'}):
+            with patch('launch_agent.Path.is_dir', return_value=True):
+                plist = plistlib.loads(launchd_plist(args, log))
+                self.assertEqual(plist['ProgramArguments'], args)
+                self.assertEqual(plist['StandardErrorPath'], log)
+                self.assertEqual(plist['EnvironmentVariables']['PATH'], fixed + ':/opt/homebrew/bin')
+            with patch('launch_agent.Path.is_dir', return_value=False):
+                self.assertEqual(plistlib.loads(launchd_plist(args, log))['EnvironmentVariables']['PATH'], fixed)
+            unit = systemd_unit(args, log)
+            self.assertIn('ExecStart="/path with space/python" "/repo %% space/companion.py" "--local"', unit)
+            self.assertIn('Environment="PATH=' + fixed + '"', unit)
+            self.assertIn('StandardError=append:/state dir/%%project/companion.log', unit)
+            self.assertNotIn('/interactive/private-tools', unit)
+
+        command = r'C:\Program Files\Python\pythonw.exe'
+        windows_log = r'C:\State Dir\forever-mcp\companion.log'
+        task = ET.fromstring(windows_task([command, r'C:\My Repo\companion.py', '--local'], windows_log))
         self.assertTrue(task.findall('.//{*}LogonTrigger'))
-        self.assertEqual(task.find('.//{*}Command').text, r'C:\Program Files\Python\pythonw.exe')
-        self.assertEqual(task.find('.//{*}Arguments').text, '"C:\\My Repo\\companion.py" --local')
+        self.assertEqual(task.find('.//{*}Command').text, command)
+        self.assertEqual(task.find('.//{*}Arguments').text,
+                         r'"C:\My Repo\companion.py" --local --autostart-log "C:\State Dir\forever-mcp\companion.log"')
+
+    def test_autostart_log_directories_and_windows_path(self):
+        from launch_agent import autostart_path, log_file
+
+        home = Path('/home/demo')
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(log_file('darwin', home), home / 'Library/Logs/forever-mcp/companion.log')
+            self.assertEqual(log_file('linux', home), home / '.local/state/forever-mcp/companion.log')
+            with patch.dict(os.environ, {'XDG_STATE_HOME': '/state', 'LOCALAPPDATA': '/windows/state',
+                                         'SystemRoot': r'D:\Windows', 'PATH': 'private-tools'}):
+                self.assertEqual(log_file('linux', home), Path('/state/forever-mcp/companion.log'))
+                self.assertEqual(log_file('win32', home), Path('/windows/state/forever-mcp/companion.log'))
+                self.assertEqual(autostart_path(r'C:\Python\pythonw.exe', 'win32'),
+                                 r'C:\Python;D:\Windows\System32;D:\Windows')
+
+    def test_windows_autostart_applies_path_and_records_stderr(self):
+        import sys
+        import companion
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'state dir/companion.log'
+
+            def run(_args):
+                self.assertEqual(os.environ['PATH'], r'C:\Python;C:\Windows\System32;C:\Windows')
+                print('fixture diagnostic', file=sys.stderr)
+                return 1
+
+            with patch.dict(os.environ, {'PATH': 'private-tools', 'SystemRoot': r'C:\Windows'}), \
+                    patch.object(sys, 'platform', 'win32'), patch.object(sys, 'executable', r'C:\Python\pythonw.exe'), \
+                    patch.object(sys, 'argv', ['companion.py', '--autostart-log', str(log)]), \
+                    patch('companion.run', side_effect=run):
+                self.assertEqual(companion.main(), 1)
+            self.assertEqual(log.read_text(encoding='utf-8'), 'fixture diagnostic\n')
