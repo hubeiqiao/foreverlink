@@ -1,3 +1,4 @@
+import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, instanceInfo, raidSummary} from './forever-content.mjs'
 import { characterCash, feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
@@ -175,19 +176,45 @@ function attuneStep(step, ctx, name, zh) {
     ...(item ? {owned: countOwned(ctx, item)} : {})}
 }
 
-function attunements({ctx, args, name, zh}) {
+function attunementEvidence(a, db, snapshot) {
+  const entry = instanceInfo(a.name) ?? instanceInfo(a.nameZh)
+  const identifiers = (a.next || []).map(s => s.wowhead)
+  const catalog = db?.source === 'QuestieDB (Forever) TOC data'
+  const verified = entry?.kind === 'dungeon' && entry.status === 'confirmed' && catalog &&
+    (identifiers.some(id => db.quests?.[id] || db.items?.[id]) ||
+     a.key_items?.some(id => db.items?.[id] || snapshot.quest_rewards &&
+       Object.values(snapshot.quest_rewards).some(row => row.items?.includes(id))))
+  return verified ? {...classicOrigin, forever_verified: true, source: entry.source}
+    : {...classicOrigin, status: 'unverified_for_forever', why: 'Classic addon progress does not establish Forever requirements or availability.'}
+}
+
+function supportedAttune(a) {
+  if ([a.name, a.nameZh].some(blockedInstance)) return false
+  const raid = instanceInfo(a.name) ?? instanceInfo(a.nameZh)
+  return raid?.attunement?.status !== 'not_required'
+}
+
+function attunements({ctx, args, name, zh, db, snapshot, now}) {
   const search = term(args.search)
-  const list = (ctx.attune || []).filter(a => [a.name, a.nameZh, a.group, a.id].some(s => term(s).includes(search)))
+  const list = (ctx.attune || []).filter(a => supportedAttune(a) &&
+    [a.name, a.nameZh, a.group, a.id].some(s => term(s).includes(search)))
     .sort((a, b) => (b.group === 'KEYS' || b.group === 'RAIDS') - (a.group === 'KEYS' || a.group === 'RAIDS') ||
       (b.percent > 0 && b.percent < 100) - (a.percent > 0 && a.percent < 100) ||
       (a.percent === 100) - (b.percent === 100) || b.percent - a.percent)
+  const raidAccess = foreverRaids.filter(r => !search || [r.name, ...r.aliases].some(n => term(n).includes(search)))
+    .map(r => raidSummary(r, now))
   return {as_of: latest(ctx.saved_at?.attune, ctx.saved_at?.bindings),
     attune_as_of: ctx.saved_at?.attune ?? null, inventory_as_of: ctx.saved_at?.bindings ?? null,
-    status: ctx.attune?.length ? 'known' : 'unknown', count: list.length,
-    attunements: limit(list, args).map(a => ({id: a.id, name: (zh && a.nameZh) || a.name, group: a.group, percent: a.percent,
-      next: a.next.slice(0, 4).map(s => attuneStep(s, ctx, name, zh)),
-      ...(a.key_items ? {key_items: a.key_items} : {}), ...(a.hidden_in_addon ? {hidden_in_addon: true} : {})})),
-    key_items: Object.keys(KEY_NAMES).map(Number).map(item => ({item, name: name(item), owned: countOwned(ctx, item)})),
+    status: raidAccess.length || list.length ? 'known' : 'unknown', count: list.length, raid_access: raidAccess,
+    attunements: limit(list, args).map(a => {
+      const evidence = attunementEvidence(a, db, snapshot)
+      return {id: a.id, name: (zh && a.nameZh) || a.name, group: a.group, ...evidence,
+        ...(a.group === 'RAIDS' && !evidence.forever_verified ? {addon_percent: a.percent} : {percent: a.percent}),
+        next: (a.group === 'RAIDS' ? [] : a.next || []).filter(s => !blockedQuest(s.wowhead, s.name) && !blockedInstance(s.location))
+          .slice(0, 4).map(s => ({...attuneStep(s, ctx, name, zh), ...classicOrigin})),
+        ...(a.key_items ? {key_items: a.key_items} : {}), ...(a.hidden_in_addon ? {hidden_in_addon: true} : {})}
+    }),
+    key_items: Object.keys(KEY_NAMES).map(Number).map(item => ({item, name: name(item), owned: countOwned(ctx, item), ...classicOrigin})),
   }
 }
 
@@ -306,7 +333,8 @@ function nextSteps(view) {
   const repByQuest = new Map(plan.factions.flatMap(f => f.quests.map(q => [q.quest, q])))
   const readyQuests = (current?.data?.quests || []).filter(q => {
     const id = q.id ?? q.questID
-    return (q.complete || q.readyForTurnIn) && !q.failed && (!done.has(id) || db?.quests?.[id]?.repeatable)
+    return !blockedQuest(id, q.title) && !blockedInstance(q.zone) &&
+      (q.complete || q.readyForTurnIn) && !q.failed && (!done.has(id) || db?.quests?.[id]?.repeatable)
   })
   const readyIds = new Set(readyQuests.map(q => q.id ?? q.questID))
   const rewardQuests = new Map()
@@ -354,9 +382,11 @@ function nextSteps(view) {
       rankValue: q.rep_per_turn_in ?? 0, ready: q.materials_owned,
       value: {rep: q.rep, requirements: q.requirements}})
   }
-  for (const a of ctx.attune || []) for (const raw of a.next.slice(0, 2)) {
+  for (const a of (ctx.attune || []).filter(a => supportedAttune(a) && attunementEvidence(a, db, snapshot).forever_verified))
+    for (const raw of a.next.slice(0, 2)) {
     const s = attuneStep(raw, ctx, name, zh)
-    if (['Quest', 'Turn In'].includes(s.type) && readyIds.has(s.wowhead)) continue
+    if (blockedQuest(s.wowhead, s.name) || blockedInstance(s.location) ||
+        (['Quest', 'Turn In'].includes(s.type) && readyIds.has(s.wowhead))) continue
     candidates.push({kind: 'attunement', name: s.name, where: s.location, categories: ['attunement'],
       rankValue: a.percent, value: {attunement: (zh && a.nameZh) || a.name, percent: a.percent,
         type: s.type, wowhead: s.wowhead, ...(s.cost_copper != null ? {cost_copper: s.cost_copper} : {}),
@@ -408,6 +438,9 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   const char = snapshot?.characters?.find(c => c.context && (!args.id || args.id === c.id))
   const c = live?.characters?.[char?.id]
   const feed = feedStatus(live, c, now)
+  if (!char && toolName === 'attunements') {
+    return {character: args.id ?? null, feed, ...attunements({ctx: {}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
+  }
   if (!char) return {character: args.id ?? null, status: 'unknown', feed, as_of: null,
     reason: 'This tool needs an owner character context snapshot.'}
   const view = {snapshot, ctx: char.context, char, live, c, args, now, db, gear, zh: args.lang !== 'en',

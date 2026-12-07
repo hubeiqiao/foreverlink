@@ -18,6 +18,7 @@ const options = {
       export default worker
       export class LiveState extends Base {
         writes() { return this.ctx.storage.sql.exec('SELECT total_changes() AS n').one().n }
+        seedNews(doc) { this.replace('n', JSON.stringify(doc)) }
         seedLegacy(doc) {
           const sql = this.ctx.storage.sql
           this.liveCache.clear()
@@ -278,6 +279,14 @@ try {
 
   const ns = await mf.getDurableObjectNamespace('LIVE')
   const stub = ns.get(ns.idFromName('owner'))
+  const news = ns.get(ns.idFromName('official-news-US'))
+  const fixtureNewsUrl = 'https://us.forums.blizzard.com/en/wow/t/987654321/1'
+  await news.seedNews({checkedAt: Date.now(), posts: [{title: 'Fixture hotfix', url: fixtureNewsUrl,
+    author_role: 'blue', category: 'WoW: Forever', posted_at: new Date().toISOString(),
+    changes: [{heading: 'Hunter', text: 'Synthetic change', tags: ['hunter']}]}]})
+  assert.equal((await call('journal', {view: 'news'})).structuredContent.changes[0].url, fixtureNewsUrl)
+  assert.equal((await call('readiness', {view: 'raid'})).structuredContent.recent_changes[0].url, fixtureNewsUrl)
+  assert.equal(await stub.officialNews(), null)
   assert.equal((await stub.getFarm('test')).events.length, 3, 'retained across state replacement, deduplicated and filtered')
   const bulk = Array.from({length: 8200}, (_, i) => farmEvent('bulk:' + i, at + 1, 'death', {}))
   assert.equal((await post('/live', {...liveState, farm: {id: 'test', events: bulk}}, headers, 'PUT')).status, 204)

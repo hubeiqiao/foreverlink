@@ -89,17 +89,19 @@ def load_goals(path):
     if isinstance(goals.get('priorities'), list):
         result['priorities'] = [x for x in goals['priorities'] if x in ('gold', 'gear', 'rep', 'attunements')]
     if isinstance(goals.get('raid_dates'), list):
+        content = json.loads(Path(__file__).with_name('data').joinpath('forever_content.json').read_text(encoding='utf-8'))
+        names = {name.casefold(): entry['name'] for entry in content['raids']
+                 if entry['status'] == 'confirmed' for name in (entry['name'], *entry['aliases'])}
         dates = []
         for row in goals['raid_dates'][:64]:
             day = row if isinstance(row, str) else table(row).get('date')
             if not isinstance(day, str) or not date.fullmatch(day):
                 continue
             instance = table(row).get('instance')
-            if instance in ('MC', 'BWL', 'AQ20', 'AQ40', 'Naxx', 'Onyxia', 'Hyjal', 'Molten Core', 'Blackwing Lair',
-                            'Naxxramas', "Onyxia's Lair", 'Mount Hyjal', '熔火之心', '黑翼之巢', '纳克萨玛斯', '海加尔山'):
-                dates.append({'date': day, 'instance': instance})
-            else:
+            if not instance:
                 dates.append(day)
+            elif isinstance(instance, str) and (raid := names.get(instance.strip().casefold())):
+                dates.append({'date': day, 'instance': raid})
         result['raid_dates'] = dates
     return result
 

@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
 import {assembleState, callTool, cleanLive, mergeMarket, needsMarket} from './mcp-core.mjs'
-import {needsCatalog} from './tool-query.mjs'
+import {needsCatalog, needsNews} from './tool-query.mjs'
+import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 
@@ -106,12 +107,34 @@ export class LiveState extends DurableObject {
     return true
   }
 
+  officialNews() {
+    return this.read('n*')
+  }
+
+  async refreshOfficialNews(region) {
+    if (!this.newsRefresh) {
+      this.newsRefresh = refreshNews({region, state: JSON.parse(this.officialNews() ?? '{}'),
+        save: cache => this.ctx.storage.transactionSync(() => this.replace('n', JSON.stringify(cache))),
+      })
+    }
+    try {
+      await this.newsRefresh
+    } finally {
+      this.newsRefresh = null
+    }
+  }
+
   async callTool(name, args) {
     const [snapshot, db] = await Promise.all([this.document('snapshot'),
       needsCatalog(name) ? this.document('catalog') : null])
     const state = this.get(needsMarket.has(name))
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+    const region = newsRegion(snapshot?.region ?? state?.region)
+    const newsDocument = needsNews.has(name) && this.env.LIVE
+      ? await this.env.LIVE.get(this.env.LIVE.idFromName('official-news-' + region)).officialNews().catch(() => null)
+      : null
     const input = assembleState(snapshot, state, db, {
+      news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,

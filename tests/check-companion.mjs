@@ -6,7 +6,7 @@ const id = 'synthetic-owner'
 const sec = data => ({data, eventTime: now - 10, source: 'general.log'})
 const char = {id, job: 'HUNTER', level: 60, copper: 12345, questieCompleted: [],
   context: {saved_at: {attune: new Date((now - 100) * 1000).toISOString()}}}
-const snapshot = {characters: [char], goals: {raid_dates: ['2026-12-09']}, knowledge: {
+const snapshot = {characters: [char], goals: {raid_dates: [{date: '2026-12-09', instance: 'Barrow Deeps'}]}, knowledge: {
   spells: [
     {ids: [75], name: 'Auto Shot', nameZh: '自动射击'},
     {ids: [3044, 14281], name: 'Arcane Shot', nameZh: '奥术射击'},
@@ -41,16 +41,15 @@ const {goals, ...withoutGoals} = snapshot
 const unscheduled = companionQuery(withoutGoals, live, 'raid_ready', {}, now)
 assert.deepEqual(unscheduled.upcoming, [])
 assert.match(unscheduled.scheduleHint, /raid_dates.*goals\.json/)
-const raid = call('raid_ready', {instance: 'MC'})
+const raid = call('raid_ready', {instance: 'Barrow Deeps'})
 assert.equal(raid.scheduleHint, undefined)
-assert.equal(raid.attunement.quest, 7848)
+assert.equal(raid.attunement.status, 'not_required')
 assert.equal(raid.resistances.fire, 50)
 assert.equal(raid.durability.low[0].slot, 2)
-assert.equal(raid.consumables.find(x => x.item === 13457).need, 2)
-assert.equal(raid.consumables.find(x => x.item === 13457).ahCopper, 600)
 assert.equal(raid.pet.happiness, 2)
-assert.ok(!raid.worldBuffs.missing.some(x => x.id === 22888))
-assert.equal(raid.loot.itemsIndexed, 2)
+assert.equal(raid.buffs[0].spellID, 22888)
+assert.equal(raid.raids[0].gates[0].gate_status, 'unconfirmed')
+assert.equal(call('raid_ready', {instance: 'MC'}).status, 'not_in_forever')
 assert.equal(call('pvp_status').rankProgress, 0.4)
 const combat = call('my_combat', {}, {encounters: [{id: 1, eventTime: now - 1, duration: 10, damage: 1000, petDamage: 300, deaths: 1, abilities: []}]})
 assert.equal(combat.encounters[0].dps, 100)

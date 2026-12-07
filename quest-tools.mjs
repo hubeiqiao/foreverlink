@@ -1,3 +1,4 @@
+import {blockedQuest, blockedInstance, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // quest_chain: where the character stands in a quest chain, using QuestieDB data decoded locally
 // (questdb.py), the Questie completed-quest history (snapshot) and the live quest log (ForeverLink).
 
@@ -8,9 +9,7 @@ const MAX_STEPS = 40
 // Common names players use for attunement chains, mapped to the chain's last quest per faction.
 const ALIASES = [
   {words: ['onyxia', 'ony', 'drakefire', '黑龙', '奥妮克希亚', '龙火护符'], Alliance: 6502, Horde: 6602},
-  {words: ['molten core', 'attunement to the core', '熔火之心', 'mc'], Alliance: 7848, Horde: 7848},
   {words: ['ubrs', 'upper blackrock', 'seal of ascension', '黑上', '黑石塔上层', '晋升印章'], Alliance: 4742, Horde: 4742},
-  {words: ['blackwing', 'bwl', '黑翼', '黑翼之巢'], Alliance: 7761, Horde: 7761},
   {words: ['scholomance', 'scholo', '通灵学院', '通灵', '骷髅钥匙'], Alliance: 5505, Horde: 5511},
 ]
 
@@ -66,10 +65,10 @@ function bearing(pos, zone, x, y, L) {
 export const questTools = [{
   name: 'quest_chain',
   title: 'Quest chain progress',
-  description: 'Use when the player asks how far they are in a quest chain or attunement (for example Onyxia, UBRS key, Molten Core, class quests) or where to go next. Pass a quest name (English or Chinese) from any step, a quest ID, or onyxia / ubrs / molten core / blackwing. Returns every step for this character\'s race and class with done / in log / available / locked, and for the next steps the quest giver, zone and map coordinates.',
+  description: 'Use when the player asks how far they are in a quest chain or attunement (for example the UBRS key or a class quest) or where to go next. Pass a quest name (English or Chinese) from any step, a quest ID, or ubrs. Returns every step for this character\'s race and class with done / in log / available / locked, and for the next steps the quest giver, zone and map coordinates.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
-    quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or onyxia / ubrs / molten core / blackwing.'},
+    quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or ubrs.'},
     lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
   }, required: ['quest'], additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
@@ -82,7 +81,11 @@ const has = (mask, b) => !mask || (!!b && Math.floor(mask / b) % 2 === 1)
 // Predicate: can this character take quest q at all (race and class masks)?
 export function questAllowedFor(db, snapChar, liveChar) {
   const me = who(snapChar, liveChar)
-  return q => { const d = db?.quests?.[q]; return !!d && has(d.r, me.raceBit) && has(d.c, me.classBit) }
+  return q => {
+    const d = db?.quests?.[q]
+    return !!d && !blockedQuest(q, d.n) && !blockedInstance(d.zn) && !blockedInstance(d.z) &&
+      has(d.r, me.raceBit) && has(d.c, me.classBit)
+  }
 }
 
 function who(snapChar, liveChar) {
@@ -116,13 +119,15 @@ function place(db, ref, L) {
 }
 
 export function questChain(db, snapshot, live, args, now = Date.now() / 1000, defaultId = null) {
+  const excluded = blockedQuest(args.quest, args.quest)
+  if (excluded) return unavailableInstance(excluded)
   if (!db?.quests) return {status: 'unknown', reason: 'Quest data is unavailable. The companion reads it from QuestieDB when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
   const me = who(snapChar, liveChar)
   const {quests: Q, followers: next, exactNames} = primeQuestIndex(db, false)
-  const allowed = q => q && has(q.r, me.raceBit) && has(q.c, me.classBit)
+  const allowed = q => q && ![q.n, q.zn, q.z].some(blockedInstance) && has(q.r, me.raceBit) && has(q.c, me.classBit)
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
   const L = {zh: useZh, pos: posSec?.data || null, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db.zonesZh?.[z]) || z : null),
@@ -144,6 +149,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     candidates.sort((a, b) => exact(Q[b]) - exact(Q[a]) || (Q[a].l || 0) - (Q[b].l || 0))
     target = candidates[0] ?? null
   }
+  const targetExcluded = blockedQuest(target, Q[target]?.n) ?? blockedInstance(Q[target]?.zn) ?? blockedInstance(Q[target]?.z)
+  if (targetExcluded) return unavailableInstance(targetExcluded)
   if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
 
   const doneIds = new Set(snapChar?.questieCompleted || [])
@@ -234,7 +241,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
       else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }
     }
-    return {quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
+    return {...classicOrigin, quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
       ...(note ? {note} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {

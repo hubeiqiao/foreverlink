@@ -1,6 +1,8 @@
 // Read-only MCP tools over the live state uploaded by live.py (ForeverLink addon records).
 // Every answer says how fresh it is and why data may be missing.
 
+import {blockedInstance, blockedQuest} from './forever-content.mjs'
+
 export const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
 const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
 const STALE_PRICE_DAYS = 3
@@ -426,7 +428,7 @@ function quests(live, snapChar, args, now, questdb = null) {
   const sec = c?.sections?.quests
   const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null}
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
-  const list = sec.data.quests.map(q => {
+  const list = sec.data.quests.filter(q => !blockedQuest(q.id, q.title) && !blockedInstance(q.zone)).map(q => {
     const objectives = (q.objectives || []).map(o => ({
       type: o.type ?? null, done: o.done ?? null,
       have: o.have ?? null, need: o.need ?? null,

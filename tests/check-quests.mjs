@@ -61,7 +61,8 @@ assert.match(h.access, /符文/)
 db.quests[6502] = {n: 'Drakefire Amulet', zn: '龙火护符', l: 60, rl: 50, r: 77, p1: [6501], f: {npc: [10929]}}
 const after = {characters: {'aaaa1111-h': {sections: {quests: {data: {quests: [{id: 6502, objectives: []}]}}}}}}
 const ac = questChain(db, snapshot, after, {quest: '龙火护符'}, 1796450005, 'aaaa1111-h')
-assert.deepEqual(ac.steps.find(x => x.quest === 6501), {quest: 6501, name: '巨龙之眼', level: 60, minLevel: 50, state: 'done', zone: null, inferredFrom: 'later step in quest log'})
+assert.deepEqual(ac.steps.find(x => x.quest === 6501), {quest: 6501, name: '巨龙之眼', level: 60, minLevel: 50,
+  state: 'done', zone: null, inferredFrom: 'later step in quest log', origin: 'classic-addon-data', forever_verified: false})
 assert.equal(ac.next[0].name, '龙火护符')
 here.characters['aaaa1111-h'].sections.pos.data = {map: '冬泉谷', x: 50, y: 60}
 assert.equal(questChain(db, snapshot, here, {quest: '巨龙之眼'}, 1796450005, 'aaaa1111-h').next[0].turnInTo[0].direction, '东北')

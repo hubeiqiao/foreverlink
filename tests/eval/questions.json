@@ -448,7 +448,7 @@
   },
   {
     "id": 25,
-    "question": "熔火之心传送门在哪一步？",
+    "question": "Is Molten Core available in Forever?",
     "calls": [
       {
         "tool": "journal",
@@ -460,50 +460,46 @@
     ],
     "facts": [
       {
-        "path": "steps",
-        "some": {
-          "quest": 7848,
-          "state": "ready_to_turn_in"
-        }
+        "path": "status",
+        "equals": "not_in_forever"
       }
     ]
   },
   {
     "id": 26,
-    "question": "What quest unlocks the Molten Core shortcut?",
+    "question": "Can I use the Blackwing Lair shortcut?",
     "calls": [
       {
         "tool": "journal",
         "view": "chain",
         "args": {
-          "quest": "7848"
+          "quest": "Blackwing Lair"
         }
       }
     ],
     "facts": [
       {
-        "path": "target.quest",
-        "equals": 7848
+        "path": "status",
+        "equals": "not_in_forever"
       }
     ]
   },
   {
     "id": 27,
-    "question": "What is the Chinese name of my MC attunement quest?",
+    "question": "Can I get attuned to Naxxramas?",
     "calls": [
       {
         "tool": "journal",
         "view": "chain",
         "args": {
-          "quest": "7848",
-          "lang": "zh"
+          "quest": "Naxxramas"
         }
       }
     ],
     "facts": [
       {
-        "path": "target.name",
-        "equals": "熔火之心的传送门"
+        "path": "status",
+        "equals": "not_in_forever"
       }
     ]
   },
@@ -521,7 +517,7 @@
       {
         "path": "quests",
         "some": {
-          "id": 7848,
+          "id": 90001,
           "state": "ready_to_turn_in"
         }
       }
@@ -606,13 +602,13 @@
   },
   {
     "id": 33,
-    "question": "熔火之心前我有多少火抗？",
+    "question": "What are my observed fire resistance stats?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
@@ -625,13 +621,13 @@
   },
   {
     "id": 34,
-    "question": "Do I need to repair my gear before MC?",
+    "question": "Do I need to repair my gear before Barrow Deeps?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
@@ -650,7 +646,7 @@
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
@@ -663,43 +659,39 @@
   },
   {
     "id": 36,
-    "question": "How many rounds should I buy on this prep plan?",
+    "question": "How many rounds do I have in my current ammo stack?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
     "facts": [
       {
-        "path": "ammo.need",
-        "equals": 600
+        "path": "ammo.count",
+        "equals": 400
       }
     ]
   },
   {
     "id": 37,
-    "question": "需要再买几瓶强效火焰防护药水？",
+    "question": "What is my standing with The Watchers?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
     "facts": [
       {
-        "path": "consumables",
-        "some": {
-          "item": 13457,
-          "need": 2,
-          "ahCopper": 600
-        }
+        "path": "raid.gates.0.standing",
+        "equals": "Friendly"
       }
     ]
   },
@@ -711,7 +703,7 @@
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
@@ -724,28 +716,26 @@
   },
   {
     "id": 39,
-    "question": "缺屠龙者的咆哮吗？",
+    "question": "When is the locked door in Barrow Deeps?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
     "facts": [
       {
-        "path": "worldBuffs.missing",
-        "some": {
-          "id": 22888
-        }
+        "path": "raid.gates.0.after_bosses",
+        "equals": 5
       }
     ]
   },
   {
     "id": 40,
-    "question": "What instance does MC resolve to?",
+    "question": "Does MC resolve to a raid I can plan for?",
     "calls": [
       {
         "tool": "readiness",
@@ -757,27 +747,27 @@
     ],
     "facts": [
       {
-        "path": "instance",
-        "equals": "Molten Core"
+        "path": "status",
+        "equals": "not_in_forever"
       }
     ]
   },
   {
     "id": 41,
-    "question": "这次团本物品索引里有几个条目？",
+    "question": "How many bosses does Barrow Deeps have?",
     "calls": [
       {
         "tool": "readiness",
         "view": "raid",
         "args": {
-          "instance": "MC"
+          "instance": "Barrow Deeps"
         }
       }
     ],
     "facts": [
       {
-        "path": "loot.itemsIndexed",
-        "equals": 2
+        "path": "raid.boss_count",
+        "equals": 8
       }
     ]
   },
@@ -1019,7 +1009,7 @@
   },
   {
     "id": 55,
-    "question": "我打鲁西弗隆的 DPS 是多少？",
+    "question": "What was my DPS on my last Barrow Deeps encounter?",
     "calls": [
       {
         "tool": "combat",
@@ -1082,7 +1072,7 @@
       {
         "path": "groups",
         "some": {
-          "steps.0.quest": 7848,
+          "steps.0.quest": 90001,
           "steps.0.kind": "turn_in"
         }
       }
@@ -1121,6 +1111,76 @@
       {
         "path": "recipes.炼金术.recipes.length",
         "equals": 1
+      }
+    ]
+  },
+  {
+    "id": 61,
+    "question": "What raids can I do?",
+    "calls": [
+      {
+        "tool": "readiness",
+        "view": "raid",
+        "args": {}
+      }
+    ],
+    "facts": [
+      {
+        "path": "raids.0.name",
+        "equals": "Barrow Deeps"
+      },
+      {
+        "path": "raids.1.name",
+        "equals": "Hyjal Summit"
+      },
+      {
+        "path": "raids.2.name",
+        "equals": "Onyxia's Lair"
+      },
+      {
+        "path": "raids.length",
+        "equals": 3
+      }
+    ]
+  },
+  {
+    "id": 62,
+    "question": "Do I need an attunement for Barrow Deeps?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "attunements",
+        "args": {
+          "search": "Barrow Deeps"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "raid_access.0.attunement.status",
+        "equals": "not_required"
+      }
+    ]
+  },
+  {
+    "id": 63,
+    "question": "What changed for my class this week?",
+    "calls": [
+      {
+        "tool": "journal",
+        "view": "news",
+        "args": {
+          "since": "2026-12-04"
+        }
+      }
+    ],
+    "facts": [
+      {
+        "path": "changes",
+        "some": {
+          "author_role": "blue",
+          "url": "https://us.forums.blizzard.com/en/wow/t/2403040/19"
+        }
       }
     ]
   }

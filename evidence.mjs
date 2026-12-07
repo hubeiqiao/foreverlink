@@ -9,20 +9,20 @@ const token = v => typeof v === 'string' && v.length <= 120 ? v : null
 const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
   (typeof o.from === 'string' && /^(ForeverLink|BagBrother|Questie|DungeonsForever|Journalator)/.test(o.from) ? token(o.from) : null)
 const timeOf = o => iso(o.as_of) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
-  iso(o.savedAt) || iso(o.endedAt) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
+  iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
   quests: ['quests'], talents: ['talents', 'legacy'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
   craft_plan: ['bags', 'bank', 'prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
   my_auctions: ['auctions', 'auctionResults', 'prices', 'ahScan'], loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents'],
-  raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'quests', 'repair', 'ahScan'],
+  raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
   reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], net_worth: ['bags', 'player', 'auctions', 'ahScan'],
   next_steps: ['quests', 'equip', 'rep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
   quest_chain: ['quests', 'pos', 'offers'], dungeon_log: ['player', 'lockouts'],
   character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections', 'bags'],
 }
 const savedReads = {net_worth: ['bindings', 'ledger'], income: ['ledger', 'runs', 'nit'], farm_report: ['ledger', 'runs'],
-  raid_ready: ['attune', 'bindings'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
+  raid_ready: ['reputation'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
 const useSnapshot = new Set(['summary', 'character', 'professions', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold',
   'price', 'price_history', 'net_worth', 'next_steps', 'raid_ready', 'loadout_audit', 'whoami'])
 const useQuestDB = new Set(['quests', 'quest_chain', 'reputation_plan', 'next_steps', 'raid_ready', 'whoami'])
@@ -53,6 +53,7 @@ export function evidenceFor(name, out, inputs, id) {
   if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
   if (name === 'my_combat') put('Durable Object/owner encounter summaries', out.as_of)
   if (name === 'farm_report') put('Durable Object/owner farm timeline', out.as_of)
+  for (const change of (name === 'official_news' ? out.changes : out.recent_changes) ?? []) put(change.url, change.posted_at)
   if (name === 'loadout_audit' || name === 'raid_ready' || name === 'pvp_status') {
     for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
   }

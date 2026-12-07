@@ -6,7 +6,7 @@ import {fixture} from './fixture.mjs'
 
 const questions = JSON.parse(fs.readFileSync(new URL('./questions.json', import.meta.url), 'utf8'))
 const url = process.argv[2]
-const now = Math.floor(Date.now() / 1000)
+const now = url ? Math.floor(Date.now() / 1000) : Date.parse('2026-12-10T00:00:00Z') / 1000
 const {id, snapshot, live, db, market} = fixture(now)
 const runtime = structuredClone(live)
 Object.assign(runtime.characters[id].sections, market.scans[id])

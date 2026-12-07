@@ -3,6 +3,7 @@ import argparse
 from contextlib import redirect_stderr
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,6 +33,17 @@ def main():
     args.autostart_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with args.autostart_log.open('a', encoding='utf-8', buffering=1) as log, redirect_stderr(log):
         return run(args)
+
+
+def news_loop(state_dir, region, node):
+    script = Path(__file__).with_name('news-refresh.mjs')
+    while True:
+        try:
+            subprocess.run([node, str(script), '--state-dir', str(state_dir), '--region', region or 'US'],
+                           check=True, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f'Official news refresh failed ({type(error).__name__})', file=sys.stderr)
+        time.sleep(1800)
 
 
 def run(args):
@@ -72,6 +84,14 @@ def run(args):
                 return 1
         else:
             threading.Thread(target=snapshot_loop, daemon=True).start()
+            if config.official_news and not config.origin:
+                node = config.news_node or os.environ.get('FOREVER_NEWS_NODE') or shutil.which('node')
+                if not node and sys.platform == 'win32':
+                    candidate = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'nodejs/node.exe'
+                    node = str(candidate) if candidate.is_file() else None
+                if node:
+                    threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
+                                     daemon=True).start()
         try:
             live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
                      player=player, token=config.write_token, region=config.region)

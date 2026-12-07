@@ -1,3 +1,5 @@
+import {classicOrigin, guardForever} from './forever-content.mjs'
+import {relevantNews} from './forever-news.mjs'
 import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
@@ -16,13 +18,18 @@ const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   }},
 }))
 
-const legacy = [...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
+const newsTool = {
+  name: 'official_news', description: 'Recent official Blizzard changes relevant to this character, with source links.',
+  inputSchema: {type: 'object', properties: {since: {type: 'string', description: 'First day to include (YYYY-MM-DD). Defaults to the past seven days.'}}},
+}
+
+const legacy = [newsTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
   character: {question: 'Who am I, and what does the server know about my character?', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status',
   }},
   journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
-    quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps',
+    quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps', news: 'official_news',
   }},
   equipment: {question: 'What would improve my gear, and which upgrades give the most per gold?', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
@@ -73,7 +80,24 @@ export function query(d, name, a = {}) {
   throw Error('Invalid query')
 }
 
+export const needsNews = new Set(['official_news', 'gear_upgrades', 'raid_ready', 'loadout_audit', 'whoami'])
+const classicViews = new Set(['whoami', 'character', 'summary', 'quest_chain', 'quests', 'attunements',
+  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'loadout_audit', 'pvp_status',
+  'my_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
+
 export function executeTool(name, args, input, now = Date.now() / 1000) {
+  const id = args.id ?? input.owner ?? defaultCharacter(input.live, input.snapshot)
+  const news = needsNews.has(name) ? relevantNews(input.news, input.snapshot, input.live, id, now,
+    {since: args.since, instance: args.instance ?? args.where, spec: args.spec, limit: name === 'official_news' ? 12 : 3}) : null
+  if (name === 'official_news') return {character: id ?? null, origin: 'blizzard-forums',
+    ...news, status: news.changes.length ? 'known' : 'no_relevant_changes',
+    ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
+  const result = guardForever(queryTool(name, args, input, now)) ?? {status: 'not_in_forever', forever_verified: false}
+  return {...result, ...(classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
+    ...(news ? {recent_changes: news.changes} : {})}
+}
+
+function queryTool(name, args, input, now) {
   const {snapshot: d, live, db, gear, farm, combat, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
   args = {lang: 'en', ...args, id}
@@ -106,5 +130,5 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   return query(d, name, args)
 }
 
-export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'quests', 'quest_chain',
+export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',
   'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan'].includes(name)

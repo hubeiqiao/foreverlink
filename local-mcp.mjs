@@ -8,8 +8,9 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError} from '@modelcontextprotocol/sdk/types.js'
 import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
-import {needsCatalog, resolveTool, tools} from './tool-query.mjs'
+import {needsCatalog, needsNews, resolveTool, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
+import {newsRegion} from './forever-news.mjs'
 
 const {values: options} = parseArgs({options: {
   config: {type: 'string'}, 'state-dir': {type: 'string'}, 'no-companion': {type: 'boolean'}, health: {type: 'boolean'},
@@ -48,7 +49,9 @@ async function readState(name, now) {
   const histories = Object.fromEntries([['farm', farm.events], ['combat', combat.encounters]].map(([kind, rows]) => [
     kind, {count: rows.length, as_of: rows.length ? new Date(rows.at(-1).eventTime * 1000).toISOString() : null},
   ]))
-  const input = assembleState(snapshot, live && mergeMarket(live, market), catalog, {farm, combat, histories})
+  const region = newsRegion(snapshot?.region ?? live?.region)
+  const news = needsNews.has(name) ? await readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null) : null
+  const input = assembleState(snapshot, live && mergeMarket(live, market), catalog, {farm, combat, histories, news})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm
@@ -88,7 +91,7 @@ async function main() {
   if (!options['no-companion'] && !options['state-dir']) {
     const command = python.replace(/^~(?=\/|\\)/, homedir())
     companion = spawn(command, [resolve(here, 'companion.py'), '--local', '--config', configPath],
-      {stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true})
+      {stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, env: {...process.env, FOREVER_NEWS_NODE: process.execPath}})
     companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
     companion.on('exit', code => { if (code) console.error('Companion exited. Check Forever’s setup and restart the MCP server.') })
   }

@@ -18,7 +18,7 @@ const snapshot = {
         {t: now-31000, kind: 'Questing', quest: 42, gold_copper: 700}], daily: {}},
       runs: {entries: [{instance: 'Depths', enter: now-1500, leave: now-600},
         {instance: 'Depths', enter: now-450}], window: {entries: 2, minutes_until_next_slot: 0, complete: true}},
-      attune: [{id: '20', name: 'Molten Core', percent: 50,
+      attune: [{id: '20', name: 'Seal of Ascension', group: 'KEYS', percent: 50,
         next: [{type: 'Item', name: 'Seal of Ascension', location: 'Depths', wowhead: 12344}]}],
       reputation: [{id: 529, name: 'Argent Dawn', standing: 4, min: 0, max: 3000, value: 1000}],
     }}, {id: 'test-alt', copper: 9999}],
@@ -42,7 +42,8 @@ const live = {currentCharacter: 'test-alt', characters: {[id]: {sections: {
   rep: {eventTime: now, data: {factions: [{id: 529, name: 'Argent Dawn', label: 'Friendly', min: 3000,
     max: 9000, value: 3300}]}},
 }}}}
-const db = {quests: {5: {n: 'Cloth turn-in'}, 42: {n: 'Ready'}}, npcs: {66: {n: 'Keeper', at: ['Depths', 20, 30]}}}
+const db = {source: 'QuestieDB (Forever) TOC data', items: {12344: {n: 'Seal of Ascension'}},
+  quests: {5: {n: 'Cloth turn-in'}, 42: {n: 'Ready'}}, npcs: {66: {n: 'Keeper', at: ['Depths', 20, 30]}}}
 const gear = {items: {10: ['Old helm', 2, 10, 1, 4, 2, 'Head', ''],
   20: ['New helm', 3, 50, 60, 4, 2, 'Head', 'Depths']}}
 const call = (name, args = {}) => contextQuery(snapshot, live, name, args, now, db, gear)

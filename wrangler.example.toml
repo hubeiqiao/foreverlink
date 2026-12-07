@@ -22,3 +22,6 @@ class_name = "LiveState"
 [[migrations]]
 tag = "v1-live"
 new_sqlite_classes = ["LiveState"]
+
+[triggers]
+crons = ["*/30 * * * *"]

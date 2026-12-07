@@ -16,7 +16,12 @@ const live = {currentCharacter: owner, characters: {[owner]: {
   sections: {quests: {data: {count: 0, quests: []}}, player: {data: {name: 'Hidden', realm: 'Private'}}},
 }}}
 const histories = {farm: {count: 0, as_of: null}, combat: {count: 0, as_of: null}}
-const input = assembleState(snapshot, live, null, {histories})
+const news = {checkedAt: Date.now(), posts: [{title: 'Fixture hotfix',
+  url: 'https://us.forums.blizzard.com/en/wow/t/987654321/1', author_role: 'blue', category: 'WoW: Forever',
+  posted_at: new Date(Date.now() - 60_000).toISOString(),
+  changes: [{heading: 'Hunter', text: 'Synthetic change', tags: ['hunter']}],
+}]}
+const input = assembleState(snapshot, live, null, {histories, news})
 const env = {LIVE: {idFromName: name => name, get: () => ({callTool: (name, args) => callTool(name, args, input)})}}
 let id = 0
 async function worker(method, params) {
@@ -29,13 +34,15 @@ const client = new Client({name: 'fixture', version: '1.0.0'})
 try {
   await writeFile(join(stateDir, 'latest.json'), JSON.stringify(snapshot))
   await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  await writeFile(join(stateDir, 'forever-news-US.json'), JSON.stringify(news))
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir],
     stderr: 'inherit',
   }))
   assert.deepEqual(await client.listTools(), (await worker('tools/list')).result)
-  for (const [name, args] of [['whoami', {}], ['journal', {view: 'quests'}], ['character', {view: 'detail'}]]) {
+  for (const [name, args] of [['whoami', {}], ['journal', {view: 'quests'}], ['character', {view: 'detail'}],
+    ['journal', {view: 'news'}], ['readiness', {view: 'raid'}]]) {
     const actual = await client.callTool({name, arguments: args})
     assert.deepEqual(actual, (await worker('tools/call', {name, arguments: args})).result, name)
     assert.doesNotMatch(JSON.stringify(actual), /Hidden|Private/)
@@ -82,7 +89,7 @@ try {
   await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
   await rm(join(stateDir, 'latest.json'))
   assert.equal(health().status, 1, 'closed game does not hide a missing snapshot')
-  console.log('Local stdio and Worker agree on tool list, identity, quests, character, and owner scope')
+  console.log('Local stdio and Worker agree on tool list, identity, quests, character, news, raids, and owner scope')
 } finally {
   await client.close()
   await rm(stateDir, {recursive: true, force: true})

@@ -7,6 +7,8 @@ import {gearUpgrades} from '../../gear-tools.mjs'
 import {questAllowedFor, questChain} from '../../quest-tools.mjs'
 import {contextQuery} from '../../context-tools.mjs'
 import {auctionCost, characterCash, feedStatus, liveQuery} from '../../live-tools.mjs'
+import registry from '../../data/forever_content.json' with {type: 'json'}
+import {blockedInstance} from '../../forever-content.mjs'
 
 const NOW = 1796403000
 function rng(seed) {
@@ -44,7 +46,7 @@ test('observed_or_unknown and checkout_contract across all advertised views and 
     for (const key of ['bags', 'equip', 'quests', 'pvp', 'ahScan', 'auras', 'spellbook']) {
       if (random(3) === 0) delete c.sections[key]
     }
-    const params = {item: '2453', quest: '7848', instance: 'MC', limit: 4}
+    const params = {item: '2453', quest: '90001', instance: 'Barrow Deeps', limit: 4}
     for (const t of tools) for (const view of t.inputSchema.properties.view.enum) {
       const legacy = resolveTool(t.name, {view})
       assert.ok(legacy)
@@ -56,7 +58,7 @@ test('observed_or_unknown and checkout_contract across all advertised views and 
       seen.add(legacy)
     }
   }
-  assert.equal(seen.size, 27)
+  assert.equal(seen.size, 28)
 })
 
 test('unknown branches keep a null value and its reason after removing source documents', () => {
@@ -66,13 +68,43 @@ test('unknown branches keep a null value and its reason after removing source do
     for (const field of ['live', 'db', 'gear', 'farm', 'combat', 'snapshot']) if (random(2) || i === 0) f[field] = null
     for (const group of tools) for (const view of group.inputSchema.properties.view.enum) {
       const key = resolveTool(group.name, {view})
-      const out = call(f, key, {item: '2453', quest: '7848', instance: 'MC'})
+      const out = call(f, key, {item: '2453', quest: '90001', instance: 'Barrow Deeps'})
       const result = buildToolResult(out, evidenceFor(key, out, f, f.id)).structuredContent
       walk(result)
       if (result.status === 'unknown') {
         assert.ok(Object.values(result).includes(null), key)
         assert.equal(typeof result.why, 'string', key)
       }
+    }
+  }
+})
+
+test('excluded instances never leak as actionable results from any tool view', () => {
+  const fields = ['name', 'instance', 'zone', 'where', 'source', 'target', 'requested_instance', 'text']
+  function check(value) {
+    if (!value || typeof value !== 'object') return
+    if (value.status !== 'not_in_forever') {
+      for (const field of fields) assert.equal(blockedInstance(value[field]), undefined, field)
+      Object.values(value).forEach(check)
+    } else {
+      assert.equal(value.forever_verified, false)
+      assert.notEqual(value.availability, 'available')
+    }
+  }
+  for (const [i, row] of registry.not_in_forever.entries()) for (const alias of [row.name, ...row.aliases]) {
+    const f = sample(i), char = f.snapshot.characters[0]
+    f.snapshot.goals.raid_dates.push({date: '2026-12-11', instance: alias})
+    char.context.attune.push({name: alias, group: 'RAIDS', percent: 25, next: []})
+    char.context.runs.entries.push({instance: alias, enter: NOW - 1000, exit: NOW - 600})
+    f.gear.items[101][7] = 'Drop | ' + alias
+    f.combat.encounters[0].instance = alias
+    f.news = {posts: [{author_role: 'blue', posted_at: new Date((NOW - 10) * 1000).toISOString(),
+      title: 'Synthetic raid changes', url: 'https://us.forums.blizzard.com/en/wow/t/987654321/1',
+      changes: [{text: alias + ' is available', tags: ['hunter']}, {text: 'Test class tuning', tags: ['hunter']}]}]}
+    for (const {name, inputSchema} of tools) for (const view of inputSchema.properties.view.enum) {
+      const key = resolveTool(name, {view})
+      check(call(f, key, {quest: alias, item: '2453', instance: alias}))
+      check(call(f, key, {quest: '90001', item: '2453'}))
     }
   }
 })
@@ -123,24 +155,24 @@ test('readiness_uses_all_evidence and bounded traversal for mixed-level quest gi
   for (let i = 0; i < 28; i++) {
     const f = sample(i), c = f.live.characters[f.id], char = f.snapshot.characters[0]
     delete c.sections.quests
-    f.db.quests[7848].s.npc = [1, 2]
+    f.db.quests[90001].s.npc = [1, 2]
     const offset = random(8) + 1
     c.sections.offers = {eventTime: NOW - 10, data: {npcs: [
       {npc: 1, q: [], full: true, lvl: 60, t: NOW - 10},
       {npc: 2, q: [], full: true, lvl: 60 - offset, t: NOW - 9},
     ]}}
-    for (let j = 100; j < 240; j++) f.db.quests[j] = {n: 'step ' + j, p1: [7848]}
-    const q = questChain(f.db, f.snapshot, f.live, {id: f.id, quest: '7848'}, NOW)
-    assert.equal(q.steps.find(s => s.quest === 7848).state, 'available')
+    for (let j = 100; j < 240; j++) f.db.quests[j] = {n: 'step ' + j, p1: [90001]}
+    const q = questChain(f.db, f.snapshot, f.live, {id: f.id, quest: '90001'}, NOW)
+    assert.equal(q.steps.find(s => s.quest === 90001).state, 'available')
     assert.ok(q.steps.length <= 40)
     assert.equal(questAllowedFor({quests: {1: {r: 77, c: 4}}}, {}, null)(1), false)
-    f.db.quests[7848].rp = [[529, 150]]
+    f.db.quests[90001].rp = [[529, 150]]
     const missing = random(11)
     const requirements = Array.from({length: 11}, (_, j) => ({item: j + 10, qty: 2}))
-    f.snapshot.rep_quests = [{faction: 529, ids: [7848], rep: {529: 150}, requirements, side: i % 2 ? 'A' : 'Alliance'}]
+    f.snapshot.rep_quests = [{faction: 529, ids: [90001], rep: {529: 150}, requirements, side: i % 2 ? 'A' : 'Alliance'}]
     for (const [j, requirement] of requirements.entries()) char.context.bindings[requirement.item] = {bags: {unknown: j === missing ? 1 : 3}}
     const plan = call(f, 'reputation_plan')
-    const entry = plan.factions[0].quests.find(x => x.quest === 7848)
+    const entry = plan.factions[0].quests.find(x => x.quest === 90001)
     assert.ok(entry)
     assert.notEqual(entry.materials_owned, true)
     assert.equal(entry.requirementsTotal, 11)
@@ -156,8 +188,8 @@ test('catalog_and_ranking preserves unknown equipped levels and ready follow-up 
     assert.equal(out.slots[0].upgrades.find(r => r.item === 101).gain, null)
     const follow = 8200 + i
     char.context.reputation = []
-    f.db.quests[7848].nx = follow
-    f.db.quests[follow] = {n: 'Next', p1: [7848]}
+    f.db.quests[90001].nx = follow
+    f.db.quests[follow] = {n: 'Next', p1: [90001]}
     f.snapshot.quest_rewards = {[follow]: {items: [101], choice_count: 0}}
     const next = call(f, 'next_steps').groups.flatMap(g => g.steps).find(s => s.kind === 'turn_in')
     assert.equal(next.unlocks.quest, follow)

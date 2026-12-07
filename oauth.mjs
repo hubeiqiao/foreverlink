@@ -166,6 +166,12 @@ function authorize(allowedRedirect, redirect) {
 }
 
 export default {
+  scheduled(_event, env, ctx) {
+    if (!env.LIVE) return
+    ctx.waitUntil(Promise.all(['US', 'EU'].map(region =>
+      env.LIVE.get(env.LIVE.idFromName('official-news-' + region)).refreshOfficialNews(region))))
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.origin !== env.OAUTH_ORIGIN) return new Response(null, {status: 404})

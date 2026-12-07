@@ -87,7 +87,7 @@ The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redi
 | Tool | Views |
 | --- | --- |
 | `character` | sources, overview, detail, status, talents, pvp |
-| `journal` | quests, chain, attunements, standing, reputation, next |
+| `journal` | quests, chain, attunements, standing, reputation, next, news |
 | `equipment` | upgrades, value |
 | `economy` | wealth, income, price, history, listings, flips, craft |
 | `activity` | farm, dungeon |
@@ -97,10 +97,20 @@ The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redi
 
 English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
 
+## Forever vs Classic data
+
+Installed addons can contain Classic Era raid chains, loot tables, and quest definitions. Results with `origin: "classic-addon-data"` and `forever_verified: false` are references to those inputs. A saved Attune percentage for an unverified raid is shown as `addon_percent` and does not establish your Forever progress. Dungeon keys can be corroborated by the installed Forever quest or item catalog.
+
+The [Forever content registry](data/forever_content.json) tracks sources, verification dates, and known access requirements. Raid readiness uses the published December 9 lineup of Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Barrow Deeps and Hyjal Summit need no entrance attunement. The Barrow Deeps section shows your observed standing with The Watchers when captured. Onyxia’s personal access remains unconfirmed, with Blizzard’s published Drakefire Amulet guidance linked. [Blizzard launch guide](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [Launch attunement interview](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
+
+Ask for `journal` → `news` to see linked changes relevant to your character. Pass `since` as `YYYY-MM-DD` to change the default seven-day window. Gear upgrades, loadout, raid readiness, and character sources include up to three recent relevant posts. The companion and the Worker use public Blizzard forum JSON and cache short excerpts for up to 60 days. A missing feed can leave only the dated seed or no matching changes.
+
+The local news refresh runs while the companion is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [wrangler.example.toml](wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
+
 ## Privacy and limits
 
 - **Character scope.** One character’s records are selected locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
-- **Local mode.** The companion only reads game files and writes local state. The stdio client receives tool results, and it may send those results to the model provider you configured.
+- **Local mode.** Game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
 - **Cloudflare mode.** The companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - **Freshness.** SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from ForeverLink typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - **Estimates.** Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
@@ -113,7 +123,7 @@ English is the default for localized lookup names. Where a view supports it, pas
 
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 
-**Can I add raid dates or a gold target?** Copy `goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"MC"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
+**Can I add raid dates or a gold target?** Copy `goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
 
 ## Troubleshooting
 

@@ -50,6 +50,8 @@ class Config:
     origin: str | None = None
     write_token: str | None = field(default=None, repr=False)
     goals: Path | None = None
+    official_news: bool = True
+    news_node: Path | None = None
 
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
@@ -65,11 +67,13 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
     if mode == 'cloudflare' and not (local or origin or data.get('worker_origin')):
         raise ValueError('Set worker_origin or finish npm run deploy.')
     wow = data.get('wow_dir')
+    news_node = data.get('news_node')
     origin = None if local else origin or (data.get('worker_origin') if data.get('mode') == 'cloudflare' else None)
     return Config(Path(game).expanduser().resolve() if game else find_game(path.parent / Path(wow).expanduser() if wow else None),
                   (path.parent / state_dir).resolve(), data.get('account'), character.get('name'),
                   character.get('realm'), data.get('region'), origin, data.get('write_token'),
-                  path.with_name('goals.json'))
+                  path.with_name('goals.json'), data.get('official_news') is not False,
+                  (path.parent / Path(news_node).expanduser()).resolve() if news_node else None)
 
 
 @dataclass(frozen=True)

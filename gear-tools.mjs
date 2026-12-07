@@ -1,3 +1,4 @@
+import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
@@ -121,6 +122,8 @@ function equipped(snapChar, liveChar, snapshot) {
 }
 
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
+  const excluded = blockedInstance(args.where)
+  if (excluded) return unavailableInstance(excluded)
   if (!gear?.items) return {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -185,7 +188,9 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === Number(itemId))) continue
     // The catalog can index a shared reward under the other faction's quest.
+    if (blockedInstance(r[7])) continue
     const quest = rewardQuests?.get(Number(itemId))?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
+    if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
     if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     const base = baseBySlot[g]
     const gain = base === null || !Number.isFinite(r[2]) ? null : r[2] - base
@@ -203,7 +208,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const candidates = bySlot[g] ??= []
     const score = {gain, _rank: bestRank, quality: r[1]}
     if (candidates.length === perSlot && order(score, candidates.at(-1)) >= 0) continue
-    candidates.push({...info(Number(itemId)), slot: r[6], ...score, bis, sourceKind: k,
+    candidates.push({...info(Number(itemId)), ...classicOrigin, slot: r[6], ...score, bis, sourceKind: k,
       ...(base === null ? {current_unknown: true} : {}),
       ...(quest ? {quest, questState: done.has(quest) ? 'done' : inLog.has(quest) ? 'in_log' : null} : {}),
       ...(r[3] > (level || 0) ? {needsLevel: r[3]} : {})})
