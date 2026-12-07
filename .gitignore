@@ -1,4 +1,7 @@
 *.json
+!package.json
+!package-lock.json
+!tests/eval/questions.json
 ah-history.json.gz
 *-market.sent
 *.tmp

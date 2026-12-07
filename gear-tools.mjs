@@ -70,10 +70,29 @@ function sourceKind(src) {
 
 function usable(row, job) {
   const can = CAN[job]
-  if (!can) return true
+  if (!can) return false
   const [, , , , cls, sub, , , , mask] = row
   if (mask && CLASS_ID[job] && Math.floor(mask / 2 ** (CLASS_ID[job] - 1)) % 2 !== 1) return false
   return cls === 4 ? can.a.includes(sub) : can.w.includes(sub)
+}
+
+const gearIndexes = new WeakMap()
+
+export function primeGearIndex(gear) {
+  if (!gear?.items) return null
+  if (gearIndexes.has(gear)) return gearIndexes.get(gear)
+  const bySlot = new Map()
+  const entries = Object.entries(gear.items).flatMap(([id, row]) => {
+    const slot = GEAR_SLOT[row[6]]
+    if (!slot) return []
+    const entry = [id, row, slot, sourceKind(row[7] || '')]
+    if (!bySlot.has(slot)) bySlot.set(slot, [])
+    bySlot.get(slot).push(entry)
+    return [entry]
+  })
+  const index = {entries, bySlot}
+  gearIndexes.set(gear, index)
+  return index
 }
 
 // Best BiS rank per spec for this class, e.g. {bm: 1, mm: 2}.
@@ -90,13 +109,13 @@ function bisRank(gear, job, slot, itemId) {
 // Equipped items: live ForeverLink equip section when newer than the BagBrother snapshot.
 function equipped(snapChar, liveChar, snapshot) {
   const sec = liveChar?.sections?.equip
-  const savedKey = Object.keys(snapshot?.savedUTC || {}).find(k => k.endsWith('-BagBrother'))
-  const savedAt = savedKey ? Date.parse(snapshot.savedUTC[savedKey]) / 1000 : 0
+  const savedKey = snapChar?.id ? snapChar.id.split('-')[0] + '-BagBrother' : null
+  const savedAt = Date.parse(snapshot?.savedUTC?.[savedKey]) / 1000 || 0
   if (sec?.data?.items && (sec.eventTime || 0) >= savedAt) {
     return {items: sec.data.items.map(([slot, id, itemLevel]) => ({slot, id, itemLevel})), from: 'ForeverLink live equipment',
       at: sec.eventTime ? new Date(sec.eventTime * 1000).toISOString() : null}
   }
-  if (snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', at: savedKey ? snapshot.savedUTC[savedKey] : null,
+  if (snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', at: snapshot?.savedUTC?.[savedKey] ?? null,
     note: 'Saved at /reload, logout or exit; items swapped since then are not shown.'}
   return null
 }
@@ -148,25 +167,28 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (cur.some(x => !Number.isFinite(x.itemLevel) || x.itemLevel <= 0)) return null
     return Math.min(...cur.map(x => x.itemLevel))
   }
+  const baseBySlot = Object.fromEntries(Object.keys(SLOT_ZH).map(g => [g, worst(g)]))
+  const perSlot = Math.max(1, Math.min(10, Math.floor(args.perSlot || 3)))
+  const order = (a, b) => Number(a.gain === null) - Number(b.gain === null) ||
+    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
 
   const bySlot = {}
   const auctionUpgrades = []
+  const index = listings ? null : primeGearIndex(gear)
   const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
-    : Object.entries(gear.items)
-  for (const [itemId, r] of entries) {
-    const g = GEAR_SLOT[r[6]]
-    if (!g || (wantSlots && !wantSlots.includes(g))) continue
+    : wantSlots ? wantSlots.flatMap(g => index.bySlot.get(g) || []) : index.entries
+  for (const [itemId, r, g = GEAR_SLOT[r[6]], k = sourceKind(r[7] || '')] of entries) {
+    if (!g || (listings && wantSlots && !wantSlots.includes(g))) continue
     if (r[3] > maxReq || !usable(r, job)) continue
-    if (where && !r[7].includes(where)) continue
-    const k = sourceKind(r[7])
+    if (where && !r[7]?.includes(where)) continue
     if (kind && k !== kind) continue
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === Number(itemId))) continue
     // The catalog can index a shared reward under the other faction's quest.
     const quest = rewardQuests?.get(Number(itemId))?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
     if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
-    const base = g === 'main' && r[6] !== 'Two-Hand' && twoHand ? worst('main') : worst(g)
-    const gain = base === null ? null : r[2] - base
+    const base = baseBySlot[g]
+    const gain = base === null || !Number.isFinite(r[2]) ? null : r[2] - base
     if (listings) {
       if (gain > 0) {
         const p = listings[itemId]
@@ -178,21 +200,23 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const bis = bisRank(gear, job, g, Number(itemId))
     if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
-    ;(bySlot[g] ||= []).push({...info(Number(itemId)), slot: r[6], gain, bis, sourceKind: k, _rank: bestRank,
+    const candidates = bySlot[g] ??= []
+    const score = {gain, _rank: bestRank, quality: r[1]}
+    if (candidates.length === perSlot && order(score, candidates.at(-1)) >= 0) continue
+    candidates.push({...info(Number(itemId)), slot: r[6], ...score, bis, sourceKind: k,
       ...(base === null ? {current_unknown: true} : {}),
       ...(quest ? {quest, questState: done.has(quest) ? 'done' : inLog.has(quest) ? 'in_log' : null} : {}),
       ...(r[3] > (level || 0) ? {needsLevel: r[3]} : {})})
+    candidates.sort(order)
+    if (candidates.length > perSlot) candidates.pop()
   }
   if (listings) return {character: id, status: 'known', upgrades: auctionUpgrades
     .sort((a, b) => b.gainPerGold - a.gainPerGold || a.priceCopper - b.priceCopper || a.item - b.item)
     .slice(0, Math.max(1, Math.min(10, args.limit || 5)))}
-  const perSlot = Math.max(1, Math.min(10, args.perSlot || 3))
-  const order = (a, b) => Number(a.gain === null) - Number(b.gain === null) ||
-    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
   const slots = []
   for (const g of Object.keys(SLOT_ZH)) {
     if (wantSlots && !wantSlots.includes(g)) continue
-    const list = (bySlot[g] || []).sort(order).slice(0, perSlot)
+    const list = bySlot[g] || []
     if (!list.length && !(current[g] || []).length) continue
     slots.push({slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], upgrades: list.map(({_rank, ...x}) => x)})
   }
@@ -229,7 +253,8 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   const char = snapshot?.characters?.find(c => c.id === id)
   const c = live?.characters?.[id]
   const facts = vendorFacts(c, char, snapshot)
-  const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now)).filter(([item, p]) =>
+  const wanted = Object.keys(facts).filter(item => facts[item].bind === 2)
+  const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) =>
     facts[item]?.bind === 2 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
     p.ageSeconds != null && p.ageSeconds <= 86400))
   if (!Object.keys(listings).length) return {character: id, status: 'unknown',

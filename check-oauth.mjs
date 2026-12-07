@@ -20,6 +20,7 @@ const mf = new Miniflare({
         writes() { return this.ctx.storage.sql.exec('SELECT total_changes() AS n').one().n }
         seedLegacy(doc) {
           const sql = this.ctx.storage.sql
+          this.liveCache.clear()
           sql.exec('DELETE FROM live')
           sql.exec("INSERT INTO live (k, v) VALUES ('000000', ?)", JSON.stringify(doc))
         }
@@ -76,7 +77,15 @@ try {
   assert.ok(refresh_token)
   const authHeaders = {Authorization: 'Bearer ' + access_token}
   assert.equal((await post('/snapshot', fixture, authHeaders, 'PUT')).status, 401)
-  assert.equal((await post('/snapshot', fixture, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+  const writeHeaders = {Authorization: 'Bearer ' + write}
+  const newest = {...fixture, generation: Date.now()}
+  assert.equal((await post('/snapshot', newest, writeHeaders, 'PUT')).status, 204)
+  for (const bad of [{...newest, characters: [null]}, {...newest, markets: []}, {...newest, characters: [...fixture.characters, {id: 'alt'}]}]) {
+    assert.equal((await post('/snapshot', bad, writeHeaders, 'PUT')).status, 400)
+  }
+  assert.equal((await post('/snapshot', {...newest, generation: newest.generation - 1,
+    characters: [{id: 'test', job: 'STALE'}]}, writeHeaders, 'PUT')).status, 409)
+  assert.equal((await post('/snapshot', {...newest, characters: [{id: 'test', job: 'CONFLICT'}]}, writeHeaders, 'PUT')).status, 409)
   const response = await post('/mcp', {jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'summary'}}, authHeaders)
   assert.equal(response.status, 200)
   assert.equal(JSON.parse((await response.json()).result.content[0].text).characters[0].job, 'HUNTER')
@@ -86,6 +95,7 @@ try {
   assert.equal((await post('/live', liveState, authHeaders, 'PUT')).status, 401)
   assert.equal((await post('/live', { version: 2 }, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
   assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
+  assert.equal((await post('/live', {...liveState, currentCharacter: 'alt', characters: {alt: liveState.characters.test}}, writeHeaders, 'PUT')).status, 409)
   if (process.argv.includes('--large-scan')) {
     const items = Array.from({length: 7000}, (_, i) => [i + 1, 12345678, 23456, 123456, 23456789,
       Array.from({length: 5}, (_, level) => [12345678 + level, 23456])])
@@ -144,14 +154,17 @@ try {
     console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'my_auctions', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold', 'net_worth', 'income', 'attunements', 'reputation_plan', 'next_steps', 'farm_report', 'whoami', 'loadout_audit', 'raid_ready', 'my_combat', 'pvp_status'])
-  assert.ok(listed.result.tools.every(t => t.description.includes('whoami')))
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions'])
+  assert.ok(listed.result.tools.every(t => t.description.includes('character / sources')))
+  const oversizedId = await (await post('/mcp', {jsonrpc: '2.0', id: '测'.repeat(60000), method: 'tools/list'}, authHeaders)).text()
+  assert.ok(Buffer.byteLength(oversizedId) < 240)
+  assert.equal(JSON.parse(oversizedId).error.code, -32600)
   const auctions = await (await post('/mcp', {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'my_auctions'}}, authHeaders)).json()
   assert.deepEqual(auctions.result.structuredContent.listings, [])
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
   assert.equal(quests.result.structuredContent.count, 0)
   assert.equal(quests.result.structuredContent.status, 'known')
-  const questdb = {source: 't', quests: {1: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {},
+  const questdb = {source: 't', generation: Date.now(), quests: {1: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {},
     gear: {version: 1, items: {9: ['测试项链', 3, 61, 1, 4, 0, 'Neck', '任务奖励|海加尔山', 1, 0]}, rank: {}}}
   assert.equal((await post('/questdb', questdb, authHeaders, 'PUT')).status, 401)
   assert.equal((await post('/questdb', {x: 1}, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
@@ -161,6 +174,9 @@ try {
   const gearOut = await (await post('/mcp', {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'gear_upgrades', arguments:{id: 'test'}}}, authHeaders)).json()
   assert.equal(gearOut.result.structuredContent.status, 'unknown') // gear stored, but no equipment for this character
   assert.match(gearOut.result.structuredContent.reason, /equipment/)
+  const nx = {...questdb, generation: questdb.generation + 1, gear: null, quests: {1: {n: 'New Only Quest', l: 10}}}
+  assert.equal((await post('/questdb', nx, writeHeaders, 'PUT')).status, 204)
+  assert.equal((await post('/questdb', questdb, writeHeaders, 'PUT')).status, 409)
   const at = Math.floor(Date.now() / 1000) - 10
   const headers = {Authorization: 'Bearer ' + write}
   const farmEvent = (key, eventTime, kind, data) => ({key, eventTime, kind, data})
@@ -182,6 +198,9 @@ try {
   }
   const call = async (name, args = {}) => (await (await post('/mcp',
     {jsonrpc: '2.0', id: 8, method: 'tools/call', params: {name, arguments: args}}, authHeaders)).json()).result
+  assert.equal((await call('quest_chain', {quest: 'only'})).structuredContent.target.name, 'New Only Quest')
+  assert.match((await call('gear_upgrades')).structuredContent.reason, /Gear data not uploaded/i)
+  assert.equal((await post('/live', {...liveState, heartbeat: {...liveState.heartbeat, at: at - 60}}, headers, 'PUT')).status, 409)
   const farmResult = (await call('farm_report')).structuredContent
   assert.equal(farmResult.sample.minutes, 5)
   assert.deepEqual(farmResult.sessions.map(s => [s.copper.rawLoot, s.deaths]), [[10000, 1]])
@@ -189,10 +208,13 @@ try {
   const char = JSON.parse((await call('character', {id: 'test'})).content[0].text)
   assert.equal(char.live.stats.rangedCrit, 25)
   assert.equal(char.live.macros, undefined)
-  assert.equal(JSON.parse((await call('character', {id: 'test', includeLoadout: true})).content[0].text).live.macros.items.length, 1)
+  const macros = (await call('character', {id: 'test', includeLoadout: true})).structuredContent.live.macros.items
+  assert.equal(macros.length, 1)
+  assert.equal(macros[0].body, undefined)
+  assert.equal(macros[0].name, undefined)
   const info = (await call('whoami')).structuredContent
   assert.equal(info.sources.combatAndFarmHistory.combat.count, 1)
-  assert.equal(info.tools.find(x => x.name === 'my_combat').name, 'my_combat')
+  assert.ok(info.tools.find(x => x.name === 'combat').views.encounters)
   assert.equal((await call('pvp_status')).structuredContent.rank, 3)
   const fights = (await call('my_combat')).structuredContent.encounters
   assert.deepEqual(fights.map(r => [r.dps, r.petDps]), [[55, 20]])

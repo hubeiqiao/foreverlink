@@ -167,7 +167,7 @@ if scenario ~= "no-state-apis" then
     end
   end
 end
-C_Item = { GetItemInfo = function(id) if id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end end }
+C_Item = { GetItemInfo = function(id) if id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50, nil, nil, 0 end end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {
   GetBestMapForUnit = function() return 9001 end,
@@ -299,14 +299,20 @@ Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
   GetAuctionAgeByItemID = function(_, id) return 0 end,
 } } }
+local recipeReads = 0
 C_TradeSkillUI = {
-  GetAllRecipeIDs = function() return { 3171, 9999 } end,
+  GetAllRecipeIDs = function()
+    assert(not combat, "Recipe enumeration in combat")
+    recipeReads = recipeReads + 1
+    return { 3171, 9999 }
+  end,
   GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
   GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225 } end,
   GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
     reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
 }
 
+if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
 local chunk = assert(loadfile(path))
 chunk("ForeverLink")
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
@@ -342,10 +348,14 @@ if scenario ~= "no-state-apis" then
   fire("UNIT_AURA", "player")
   fire("UNIT_INVENTORY_CHANGED", "player")
   fire("UPDATE_INVENTORY_DURABILITY")
+  local before = recipeReads
+  fire("TRADE_SKILL_SHOW")
   drain()
+  assert(recipeReads == before, "Trade skill event enumerated during combat")
   combat = false
   fire("PLAYER_REGEN_ENABLED")
   drain()
+  assert(recipeReads > before, "Deferred recipe enumeration did not resume")
 end
 if scenario == "ah" then
   -- Faction house in Elwynn, then Gadgetzan's neutral house, then back to the faction house without a new scan.

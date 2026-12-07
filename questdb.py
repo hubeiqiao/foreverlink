@@ -39,7 +39,13 @@ class Store:
     def raw(self, key):
         v = self.kv.get(key)
         if v and v.startswith('~') and re.fullmatch(r'~\d+~', v):
-            v = ''.join(self.kv[f'{key}-{i}'] for i in range(1, int(v.strip('~')) + 1))
+            count = int(v.strip('~'))
+            if not 1 <= count <= len(self.kv):
+                raise ValueError('Incomplete QuestieDB shard set')
+            parts = [self.kv.get(f'{key}-{i}') for i in range(1, count + 1)]
+            if any(not isinstance(part, str) for part in parts):
+                raise ValueError('Incomplete QuestieDB shard set')
+            v = ''.join(parts)
         return v
 
     def get(self, key):

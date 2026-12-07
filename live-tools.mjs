@@ -61,8 +61,8 @@ export const liveTools = [
 ]
 export const liveToolNames = new Set(liveTools.map(t => t.name))
 
-const iso = t => (typeof t === 'number' && t > 0 ? new Date(t * 1000).toISOString() : null)
-const age = (t, now) => (typeof t === 'number' && t > 0 ? Math.max(0, Math.round(now - t)) : null)
+const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
+const age = (t, now) => Number.isFinite(t) && t > 0 && t <= now ? Math.round(now - t) : null
 
 // Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
 export function defaultCharacter(live, snapshot) {
@@ -154,12 +154,18 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
   return out
 }
 
+function compareInstants(left, right) {
+  const time = value => Date.parse(value) || 0
+  const fraction = value => (value?.match(/\.(\d{4,})(?:Z|[+-]\d\d:\d\d)$/i)?.[1] ?? '').slice(3).padEnd(9, '0')
+  return time(left) - time(right) || fraction(left).localeCompare(fraction(right))
+}
+
 export function characterCash(snapshot, char, c) {
   const sources = [
     [char?.context?.money, char?.context?.saved_at?.bindings],
     [char?.copper, snapshot?.savedUTC?.[char?.id.split('-')[0] + '-BagBrother']],
     ...['bags', 'player'].map(k => [c?.sections?.[k]?.data?.money, iso(c?.sections?.[k]?.eventTime)]),
-  ].filter(([v]) => Number.isFinite(v)).sort((a, b) => (b[1] || '').localeCompare(a[1] || ''))
+  ].filter(([v]) => Number.isSafeInteger(v) && v >= 0).sort((a, b) => compareInstants(b[1], a[1]))
   return sources[0] || [null, null]
 }
 
@@ -216,23 +222,26 @@ function auctionatorBook(sec, house, now) {
   return book
 }
 
-function houseUnknownPrices(c, snapshot, snapChar, now) {
+function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
   const sec = c?.sections?.pricesSaved ?? (c?.sections?.prices?.data?.market == null ? c?.sections?.prices : null)
   const book = auctionatorBook(sec, unknownHouse, now)
-  for (const [id, v] of Object.entries(snapshot?.markets?.[snapChar?.market] || {})) {
-    if (!/^\d+$/.test(id) || !(v.copper > 0) || (book[id] && (book[id].day ?? '') >= (v.scanDay ?? ''))) continue
+  const market = snapshot?.markets?.[snapChar?.market] || {}
+  const pairs = wanted ? wanted.map(id => [id, market[id]]) : Object.entries(market)
+  for (const [id, v] of pairs) {
+    const at = Date.parse(v?.scanDay) / 1000
+    if (!/^\d+$/.test(id) || !(v?.copper > 0) || at > now || (book[id] && (book[id].day ?? '') >= (v.scanDay ?? ''))) continue
     book[id] = {kind: 'lowest', copper: v.copper, house: unknownHouse, source: 'Auctionator SavedVariables',
       day: v.scanDay, ageDays: v.scanDay ? dayOf(now) - dayOf(Date.parse(v.scanDay) / 1000) : null, ageSeconds: null}
   }
   return book
 }
 
-export function priceBook(c, snapshot, snapChar, now, house = 'faction') {
+export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted = null) {
   const book = scanPrices(fullScan(c, snapshot, snapChar, house), house, now)
   const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
   const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
-  const unknown = houseUnknownPrices(c, snapshot, snapChar, now)
-  for (const id of new Set([...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now, wanted)
+  for (const id of new Set(wanted ?? [...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
     const scan = book[id], local = tagged[id], fallback = unknown[id]
     const pick = scan?.kind === 'lowest' ? scan
       : local && (!scan || local.day === today(now)) ? local
@@ -280,7 +289,7 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
   const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
   const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
-    house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: 0,
+    house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: null, unknownProceeds: 0,
     knownDepositsLostCopper: null, unknownDeposits: 0, times: [],
   }
   for (const [house, {items}] of Object.entries(houses)) {
@@ -291,7 +300,8 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
     const m = metrics(r.house, r.item, r.name)
     m[r.status] += r.quantity ?? 0
     if (r.status === 'sold') {
-      m.netCopper += r.net ?? 0
+      if (Number.isSafeInteger(r.net)) m.netCopper = (m.netCopper ?? 0) + r.net
+      else m.unknownProceeds++
       if (r.seenListedAt && r.quantity > 0 && r.gross > 0) {
         const posts = (postings[r.item] || []).filter(([at, price, units]) =>
           at >= Math.max(since, r.seenListedAt - 2 * DAY) && at <= r.seenListedAt &&
@@ -307,6 +317,7 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   for (const match of matched.values()) if (match) match[0].times.push(match[1])
   for (const house of Object.values(byHouse)) for (const m of Object.values(house)) {
     const resolved = m.sold + m.expired + m.cancelled
+    if (m.unknownProceeds) m.netCopper = null
     m.listed = m.open + resolved
     m.sellThroughRate = m.house !== unknownHouse && resolved ? m.sold / resolved : null
     const times = m.times.sort((a, b) => a - b), middle = Math.floor(times.length / 2)
@@ -328,7 +339,7 @@ function myAuctions(live, snapshot, args, now) {
   const {houses, results, byHouse, postings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
   const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
   const listings = Object.entries(houses).flatMap(([house, {at, items}]) => {
-    const book = priceBook(c, snapshot, snapChar, now, house)
+    const book = priceBook(c, snapshot, snapChar, now, house, items.map(r => r.item))
     return items.map(r => {
       const quote = book[r.item]
       const lowest = quote?.kind === 'lowest' && quote.house === house ? quote : null
@@ -360,12 +371,12 @@ function priceHistory(live, snapshot, args, now) {
   const oldest = dayOf(now) - days + 1
   const series = {}, cautions = []
   const houses = args.house && args.house !== 'both' ? [args.house] : ['faction', 'neutral']
-  const unknown = houseUnknownPrices(c, snapshot, snapChar, now)[item]
+  const unknown = houseUnknownPrices(c, snapshot, snapChar, now, [item])[item]
   for (const house of [...houses, unknownHouse]) {
     const unlabelled = house === unknownHouse
     const scan = fullScan(c, snapshot, snapChar, house)
     const latest = unlabelled ? unknown : scanPrices(scan, house, now)[item]
-    const used = unlabelled ? unknown : priceBook(c, snapshot, snapChar, now, house)[item]
+    const used = unlabelled ? unknown : priceBook(c, snapshot, snapChar, now, house, [item])[item]
     const rows = (unlabelled ? snapshot?.auctionHistory?.[snapChar?.market]?.[item]
       : live?.priceHistory?.[id]?.[house]?.[item]) || []
     const anchor = rows.findLast(row => row[0] <= dayOf(now) - 7 && row[1] != null)
@@ -377,7 +388,8 @@ function priceHistory(live, snapshot, args, now) {
       sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
-  return {item, name: (zh(args) && cn[item]) || en[item] || cn[item] || null, series, warnings: cautions}
+  return {item, name: (zh(args) && cn[item]) || en[item] || cn[item] || null, series, warnings: cautions,
+    coverage: live?.historyCoverage?.[id] ?? null}
 }
 
 // Merchant discount from the legacy tree (以物易物 / Barter), read from its effect text.
@@ -399,7 +411,10 @@ export function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
   for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1, bind}
-  for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
+  for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') {
+    const bind = facts[p.id]?.bind ?? p.bind
+    facts[p.id] = {buy: null, ...facts[p.id], bind, bop: bind === 1, sell: p.vendor}
+  }
   return facts
 }
 
@@ -411,8 +426,9 @@ function quests(live, snapChar, args, now, questdb = null) {
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const list = sec.data.quests.map(q => {
     const objectives = (q.objectives || []).map(o => ({
-      text: o.text, done: o.done,
-      ...(typeof o.need === 'number' ? {have: o.have, need: o.need, remaining: Math.max(0, o.need - (o.have || 0))} : {}),
+      type: o.type ?? null, done: o.done ?? null,
+      have: o.have ?? null, need: o.need ?? null,
+      remaining: Number.isFinite(o.need) && Number.isFinite(o.have) ? Math.max(0, o.need - o.have) : null,
     }))
     const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
     const zq = zh(args) ? questdb?.quests?.[q.id] : null
@@ -473,8 +489,13 @@ function vendorFlips(live, snapshot, args, now) {
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const facts = vendorFacts(c, snapChar, snapshot)
   const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
-  const faction = priceBook(c, snapshot, snapChar, now)
-  const neutral = priceBook(c, snapshot, snapChar, now, 'neutral')
+  const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
+    (c?.sections?.[k]?.data?.prices || []).map(p => p.id)), ...['faction', 'neutral'].flatMap(house => {
+    const scan = fullScan(c, snapshot, snapChar, house)
+    return [...Object.keys(scan?.prices || {}), ...(scan?.items || []).map(([id]) => id)]
+  })]
+  const faction = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
+  const neutral = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
   const rank = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) || b.profitEach - a.profitEach).slice(0, 60)
   const list = (book, house) => {
     const rows = Object.entries(book)
@@ -596,12 +617,17 @@ function craftPlan(live, snapshot, args, now) {
   const bagSec = c?.sections?.bags
   const saved = bagSec ? null : savedBags(snapChar, snapshot)
   const have = bagSec ? Object.fromEntries((bagSec.data?.items || []).map(([i, n]) => [i, n])) : saved?.have || {}
-  const book = priceBook(c, snapshot, snapChar, now)
-  const nbook = priceBook(c, snapshot, snapChar, now, 'neutral')
+  const bank = c?.sections?.bank
+  for (const [i, n] of bank?.data?.items || []) have[i] = (have[i] || 0) + n
+  const stockKnown = !!(bagSec || saved)
+  const yieldOf = x => x.min > 0 ? ((x.min + (x.max ?? x.min)) / 2) : null
+  const sets = recipeSets(c, snapChar)
+  const wanted = Object.values(sets).flatMap(p => (p.data.recipes || []).flatMap(r => [r.item, ...(r.mats || []).map(m => m[0])]))
+  const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
+  const nbook = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
   const facts = vendorFacts(c, snapChar, snapshot)
   const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
   const rname = recipeNamer(snapChar, {})
-  const sets = recipeSets(c, snapChar)
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'
   const {byHouse} = ownAuctionData(live, id, c, snapshot, snapChar, now)
@@ -612,7 +638,8 @@ function craftPlan(live, snapshot, args, now) {
   for (const [prof, r] of Object.entries(sets)) for (const x of r.data.recipes || []) {
     if (!withBound && boundPlace(x, rname)) continue
     const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
-    if (x.item && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes: ((x.min || 1) + (x.max || x.min || 1)) / 2})
+    const makes = yieldOf(x)
+    if (x.item && makes && mats.length && mats.length === (x.mats || []).length) (makers[x.item] ||= []).push({prof, x, mats, makes})
   }
   // Cost a requested quantity at each step, including whole intermediate crafts.
   const purchase = (item, need, depth = 0, path = new Set()) => {
@@ -665,11 +692,11 @@ function craftPlan(live, snapshot, args, now) {
       const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
       if (!mats.length) continue
       const incomplete = mats.length !== (x.mats || []).length
-      const makes = ((x.min || 1) + (x.max || x.min || 1)) / 2
+      const makes = yieldOf(x)
       const reagents = mats.map(([mid, n]) => {
-        const need = n * qty, owned = have[mid] || 0, ah = book[mid]
-        const toBuy = Math.max(0, need - owned)
-        const full = purchase(mid, need), missing = purchase(mid, toBuy)
+        const need = n * qty, owned = stockKnown ? have[mid] || 0 : null, ah = book[mid]
+        const toBuy = owned === null ? null : Math.max(0, need - owned)
+        const full = purchase(mid, need), missing = toBuy === null ? null : purchase(mid, toBuy)
         const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
         return {item: mid, name: names[mid], need, have: owned, toBuy, unitCost: cost, auction: priceOf(ah),
           costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
@@ -681,8 +708,9 @@ function craftPlan(live, snapshot, args, now) {
         const m = byHouse[house][x.item]
         return m?.sellThroughRate != null ? [[house, m]] : []
       }))
-      const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes * qty, auction: priceOf(out),
-        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: !!f.bop,
+      const binding = f.bind == null ? null : f.bop
+      const product = {item: x.item, name: names[x.item], perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: binding,
         ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
       const missingPrices = [...new Set([...reagents.filter(m => !m.unitCost).map(m => m.item),
         ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
@@ -701,20 +729,21 @@ function craftPlan(live, snapshot, args, now) {
       const plan = {profession: profName(prof, args), recipe: zh(args) ? rname(x) : x.name, recipeSource: r.source, product, reagents,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
-        canCraftNow: Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))),
+        canCraftNow: stockKnown && !incomplete ? Math.min(...mats.map(([mid, n]) => Math.floor((have[mid] || 0) / n))) : null,
         missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
-      if (all.total !== null && !incomplete) {
-        const sellReagentsNet = Math.floor(reagents.reduce((s, m) => s + (m.resaleEach || 0) * m.need, 0) * (1 - AH_CUT))
-        const ahNet = out && !f.bop ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
+      if (all.total !== null && !incomplete && makes !== null) {
+        const sellReagentsNet = reagents.every(m => m.resaleEach != null)
+          ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
+        const ahNet = out && binding === false ? Math.floor(out.copper * makes * qty * (1 - AH_CUT)) : null
         const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * makes * qty) : null
-        const neutralNet = nout && !f.bop ? Math.floor(nout.copper * makes * qty * (1 - NEUTRAL_AH_CUT)) : null
+        const neutralNet = nout && binding === false ? Math.floor(nout.copper * makes * qty * (1 - NEUTRAL_AH_CUT)) : null
         const comparableAH = out?.kind === 'lowest' ? ahNet : null
         const outlet = comparableAH !== null && comparableAH >= (vendorNet ?? -Infinity) ? 'auction' : vendorNet !== null ? 'vendor' : null
         const best = outlet === 'auction' ? comparableAH : vendorNet
         const profit = best === null ? null : best - all.total
         plan.copper = {buyMissingReagents: missing.total, allReagentsCost: all.total, sellReagentsInsteadNet: sellReagentsNet,
           sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
-          profitVsSellingReagents: best === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
+          profitVsSellingReagents: best === null || sellReagentsNet === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
           profitIfBuyingAllReagents: comparableAH === null ? null : comparableAH - all.total,
           vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - all.total,
           ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: nout.kind === 'lowest' ? neutralNet - all.total : null} : {})}

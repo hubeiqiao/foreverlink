@@ -1,9 +1,40 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
+import {buildToolResult, evidenceFor} from './evidence.mjs'
+import {executeTool, needsCatalog} from './tool-query.mjs'
+import {primeQuestIndex} from './quest-tools.mjs'
+import {primeGearIndex} from './gear-tools.mjs'
+
+const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
+  : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
+const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
+const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
+  'my_auctions', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
+
+function cleanLive(doc) {
+  for (const c of Object.values(doc?.characters || {})) {
+    const sections = c?.sections || {}
+    const player = sections.player?.data
+    if (player) for (const field of ['name', 'realm', 'guid']) delete player[field]
+    for (const q of sections.quests?.data?.quests || []) for (const o of q.objectives || []) delete o.text
+    for (const e of c?.errors || []) e.data = {err: 'collector_failed'}
+    for (const u of Object.values(c?.unavailable || {})) u.reason = 'collector_unavailable'
+    for (const macro of sections.macros?.data?.items || []) {
+      delete macro.name
+      delete macro.body
+      if (typeof macro.icon !== 'number') delete macro.icon
+    }
+    for (const slot of sections.actionbars?.data?.slots || []) if (slot.type === 'macro') delete slot.name
+  }
+  return doc
+}
 
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair'])
 const utf8 = new TextEncoder()
-const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.eventTime, data: e.data} : null
+const farmFields = {location: ['zone', 'mapID', 'instance', 'instanceID'], loot: ['id', 'count', 'name', 'instance', 'vendor', 'bind'],
+  moneyLoot: ['copper'], encounter: ['instance'], death: [], equip: ['items'], repair: ['copper', 'missing']}
+const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.eventTime,
+  data: Object.fromEntries(farmFields[e.kind].filter(k => Object.hasOwn(e.data ?? {}, k)).map(k => [k, e.data[k]]))} : null
 const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 && Array.isArray(e.abilities) ? {
   ...Object.fromEntries(['id', 'encounter', 'difficulty', 'instance', 'start', 'eventTime', 'duration', 'success',
     'damage', 'petDamage', 'deaths', 'petDeaths', 'ownerEvents'].map(k => [k, e[k]])),
@@ -38,6 +69,8 @@ function takeMarket(state) {
 export class LiveState extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
+    this.documents = new Map()
+    this.liveCache = new Map()
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
     for (const {table} of histories) {
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (
@@ -47,14 +80,85 @@ export class LiveState extends DurableObject {
       ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${index} ON ${table} (at)`)
     }
   }
-  put(doc, market = false) {
+  async document(kind) {
+    if (this.documents.has(kind)) return this.documents.get(kind)
+    const json = this.read(kind === 'snapshot' ? 'p*' : 'q*')
+    let doc = json ? JSON.parse(json) : null
+    if (!doc && this.env.DATA) {
+      if (kind === 'snapshot') doc = await this.env.DATA.get('latest', 'json')
+      else {
+        const atomic = await this.env.DATA.get('catalog', 'json')
+        if (atomic) doc = atomic
+        else {
+          const [db, gear] = await Promise.all([this.env.DATA.get('questdb', 'json'), this.env.DATA.get('gear', 'json')])
+          if (db) doc = {...db, gear: db.gear ?? (db.generation != null && gear?.generation === db.generation ? gear : null)}
+        }
+      }
+    }
+    if (kind === 'snapshot' && doc?.characters?.length > 1) {
+      const owner = doc.characters.filter(c => c?.context)
+      doc = {...doc, characters: owner.length === 1 ? owner : []}
+    }
+    if (!this.documents.has(kind)) {
+      if (kind === 'catalog') {
+        primeQuestIndex(doc)
+        primeGearIndex(doc?.gear)
+      }
+      this.documents.set(kind, doc)
+    }
+    return this.documents.get(kind)
+  }
+
+  async putDocument(kind, doc) {
+    if (kind !== 'snapshot' && kind !== 'catalog') throw Error('Unknown document kind')
+    await this.document(kind)
+    const current = this.documents.get(kind)
+    const version = generation(doc, kind), prior = generation(current, kind)
+    if (current && version < prior) return false
+    if (current && version && version === prior && doc.generation != null && current.generation != null) {
+      return JSON.stringify(doc) === JSON.stringify(current)
+    }
+    if (kind === 'catalog') {
+      primeQuestIndex(doc)
+      primeGearIndex(doc.gear)
+    }
+    this.ctx.storage.transactionSync(() => this.replace(kind === 'snapshot' ? 'p' : 'q', JSON.stringify(doc)))
+    this.documents.set(kind, doc)
+    return true
+  }
+
+  async callTool(name, args) {
+    const [snapshot, db] = await Promise.all([this.document('snapshot'),
+      needsCatalog(name) ? this.document('catalog') : null])
+    const state = this.get(needsMarket.has(name))
+    const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+    if (args.id && args.id !== owner) throw Error('Unknown character')
+    const ownerChar = state?.characters?.[owner]
+    const live = state && {...state, characters: ownerChar ? {[owner]: ownerChar} : {}, currentCharacter: owner ?? null}
+    const input = {snapshot, db, gear: db?.gear, live,
+      farm: name === 'farm_report' ? this.getFarm(owner) : null,
+      combat: name === 'my_combat' ? this.getCombat(owner) : null,
+      histories: name === 'whoami' ? this.historyStatus(owner) : null,
+    }
+    const out = executeTool(name, args, input)
+    const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+    return buildToolResult(out, evidenceFor(name, out, input, args.id ?? owner), offset)
+  }
+
+  async put(doc, market = false) {
+    const snapshot = await this.document('snapshot')
+    const owner = snapshot?.characters?.[0]?.id ?? this.get(false)?.currentCharacter
+    const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
+    if (owner && ids.some(id => id !== owner)) return false
     const { sql } = this.ctx.storage
-    this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync(() => {
       if (market) {
-        this.putMarket(doc)
-        return
+        return this.putMarket(doc)
       }
       const embedded = takeMarket(doc)
+      const previous = this.get(false)
+      if (latestAt(doc) < latestAt(previous)) return false
+      cleanLive(doc)
       if (embedded) this.putMarket(embedded)
       for (const spec of histories) {
         const history = doc[spec.field]
@@ -71,6 +175,8 @@ export class LiveState extends DurableObject {
         sql.exec("DELETE FROM live WHERE k GLOB '[0-9]*'")
       }
       this.replace('s', JSON.stringify(doc))
+      this.liveCache.clear()
+      this.liveCache.set(false, doc)
     })
   }
 
@@ -115,8 +221,25 @@ export class LiveState extends DurableObject {
   }
 
   putMarket(doc) {
+    const old = this.read('m*')
+    if (old) {
+      const previous = JSON.parse(old)
+      if (previous.generation != null && doc.generation == null) {
+        doc = {...doc, generation: previous.generation, priceHistory: previous.priceHistory,
+          historyCoverage: previous.historyCoverage}
+      } else if (generation(doc) < generation(previous)) return false
+      for (const [id, rows] of Object.entries(previous.scans || {})) {
+        const next = doc.scans[id] ??= {}
+        for (const [section, value] of Object.entries(rows)) {
+          if ((next[section]?.data?.at ?? 0) < (value?.data?.at ?? 0)) next[section] = value
+        }
+      }
+    }
     const json = JSON.stringify(doc)
-    if (this.read('m*') !== json) this.replace('m', json)
+    if (old !== json) {
+      this.replace('m', json)
+      this.liveCache.delete(true)
+    }
   }
 
   replace(prefix, json) {
@@ -138,14 +261,15 @@ export class LiveState extends DurableObject {
   }
 
   get(includeMarket = true) {
+    if (this.liveCache.has(includeMarket)) return this.liveCache.get(includeMarket)
     const state = this.read('s*')
     const json = state ?? this.read('[0-9]*')
     if (!json) return null
-    const doc = JSON.parse(json)
+    const doc = cleanLive(JSON.parse(json))
     const market = includeMarket ? this.read('m*') : null
     if (market) {
       if (!state) takeMarket(doc)
-      const {scans, priceHistory} = JSON.parse(market)
+      const {scans, priceHistory, historyCoverage} = JSON.parse(market)
       for (const [id, sections] of Object.entries(scans)) {
         if (Object.hasOwn(doc.characters, id)) {
           const c = doc.characters[id]
@@ -153,7 +277,9 @@ export class LiveState extends DurableObject {
         }
       }
       doc.priceHistory = priceHistory
+      doc.historyCoverage = historyCoverage
     }
+    this.liveCache.set(includeMarket, doc)
     return doc
   }
 }

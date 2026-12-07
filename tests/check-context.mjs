@@ -36,7 +36,7 @@ const snapshot = {
   quest_rewards: {42: {choice_count: 0, items: [20]}},
 }
 const live = {currentCharacter: 'test-alt', characters: {[id]: {sections: {
-  auctions: {data: {houses: {faction: {at: now-2, items: [{item: 25, quantity: 2, unitBuyout: 80}]}}}},
+  auctions: {data: {houses: {faction: {at: now-2, items: [{item: 25, quantity: 2, buyout: 160, unitBuyout: 80}]}}}},
   quests: {eventTime: now-1, data: {quests: [{id: 42, title: 'Ready', readyForTurnIn: true, zone: 'Depths', rewardMoney: 700},
     {id: 43, title: 'Failed', readyForTurnIn: true, failed: true}]}},
   rep: {eventTime: now, data: {factions: [{id: 529, name: 'Argent Dawn', label: 'Friendly', min: 3000,
@@ -189,7 +189,7 @@ assert.equal(income.repair_cost_copper, 20)
 assert.equal(income.taxi_cost_copper, 50)
 assert.equal(income.by_day.length, 2)
 assert.equal(income.sessions.length, 2)
-assert.equal(income.runs.find(r => r.leave).copper_per_hour, 2800)
+assert.equal(income.runs.find(r => r.leave).copper_per_hour, null) // no observed_from coverage in this fixture
 assert.equal(income.runs.find(r => !r.leave).copper_per_hour, null)
 assert.equal(contextQuery(snapshot, live, 'income', {}, now + 3600).window.entries, 0)
 
@@ -222,7 +222,8 @@ const rpc = async (method, params) => (await handleMcp(new Request('https://exam
   method: 'POST', body: JSON.stringify({id: 1, method, params}),
 }), {DATA: {get: async key => ({latest: snapshot, questdb: db, gear})[key]}})).json()
 const listed = await rpc('tools/list')
-assert.ok([...contextToolNames].every(name => listed.result.tools.some(t => t.name === name && t.annotations.readOnlyHint)))
+assert.ok(listed.result.tools.some(t => t.name === 'readiness' && t.annotations.readOnlyHint))
+assert.ok([...contextToolNames].every(name => !listed.result.tools.some(t => t.name === name)))
 const called = await rpc('tools/call', {name: 'attunements'})
 assert.equal(called.result.structuredContent.character, id)
 console.log('context tools passed')

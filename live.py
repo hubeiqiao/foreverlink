@@ -19,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import unicodedata
 from pathlib import Path
 from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
@@ -70,45 +71,56 @@ class Tail:
         self.from_end = from_end
         self.resets = 0        # bumps when the file is replaced or truncated
         self.nul_at, self.nul_polls = None, 0
+        self.gaps = 0
+        self.anchor = b''
+        self.started = False
 
     def read(self):
         try:
-            st = self.path.stat()
+            with self.path.open('rb') as f:
+                return self._read(f)
         except FileNotFoundError:
-            self.offset, self.ident = None, None
-            return []
-        ident = (st.st_ino, st.st_dev)
-        if self.offset is None or ident != self.ident or st.st_size < self.offset:
-            fresh = self.offset is None and self.ident is None
-            self.offset = st.st_size if (self.from_end and fresh) else 0
-            if not fresh:
+            if self.ident is not None:
+                self.offset, self.ident = None, None
                 self.resets += 1
+            return []
+
+    def _read(self, f):
+        st = os.fstat(f.fileno())
+        ident = (st.st_ino, st.st_dev)
+        reset = self.offset is None or ident != self.ident or st.st_size < self.offset
+        if not reset and self.anchor:
+            f.seek(self.offset - len(self.anchor))
+            reset = f.read(len(self.anchor)) != self.anchor
+        if reset:
+            if self.started and self.ident is not None:
+                self.resets += 1
+            self.offset = st.st_size if self.from_end and not self.started else 0
+            self.started = True
             self.ident, self.nul_at, self.nul_polls = ident, None, 0
-        if st.st_size <= self.offset:
-            return []
-        with open(self.path, 'rb') as f:
-            f.seek(self.offset)
-            data = f.read(min(st.st_size - self.offset, 8 << 20))
+        f.seek(self.offset)
+        data = f.read(min(max(st.st_size - self.offset, 0), 8 << 20))
         nul = data.find(b'\0')
-        if nul == 0:
-            # A region the client has not written yet. If it stays NUL, skip it.
-            if self.nul_at == self.offset:
-                self.nul_polls += 1
-            else:
-                self.nul_at, self.nul_polls = self.offset, 1
+        readable = data if nul < 0 else data[:nul]
+        cut = readable.rfind(b'\n') + 1
+        if not cut and nul >= 0:
+            hole = self.offset + nul
+            if self.nul_at != hole:
+                self.nul_at, self.nul_polls = hole, 0
+            self.nul_polls += 1
             if self.nul_polls >= self.NUL_PATIENCE:
-                self.offset += len(data) - len(data.lstrip(b'\0'))
+                self.offset += len(data) - len(data[nul:].lstrip(b'\0'))
+                self.gaps += 1
                 self.nul_at, self.nul_polls = None, 0
-            return []
-        if nul > 0:
-            data = data[:nul]
-        cut = data.rfind(b'\n')
-        if cut < 0:
-            if len(data) > MAX_LINE:  # a line this long is not ours: drop it
-                self.offset += len(data)
-            return []
-        self.offset += cut + 1
-        return [x.decode('utf-8', 'replace').rstrip('\r') for x in data[:cut].split(b'\n')]
+        elif not cut and len(data) > MAX_LINE:
+            self.offset += len(data)
+            self.gaps += 1
+        else:
+            self.offset += cut
+        start = max(0, self.offset - 256)
+        f.seek(start)
+        self.anchor = f.read(self.offset - start)
+        return [x.decode('utf-8', 'replace').rstrip('\r') for x in readable[:cut].split(b'\n') if x]
 
 
 class State:
@@ -119,8 +131,10 @@ class State:
         self.parts = {}                   # (session, seq) -> {part: text}
         self.session_char = {}            # session -> character id
         self.pending = {}                 # session -> [record] waiting for a player record
-        self.seen = set()                 # (session, seq) already applied
+        self.seen = {}                 # (session, seq) already applied
         self.current = None               # character id of the newest session
+        self.active_at = float("-inf")
+        self.active_session = None
         self.farm_owner = farm_owner
         self.farm_events = {}
         self.combat = CombatHistory()
@@ -131,11 +145,31 @@ class State:
         self.history = {}
         self.history_dirty = False
         self.history_expires = None
+        self.history_coverage = {}
         self.market = self.market_inputs = None
         if history_path:
             try:
                 with gzip.open(history_path, 'rt') as f:
-                    self.history = json.load(f)
+                    picture = json.load(f)
+                    if not isinstance(picture, dict):
+                        raise ValueError('invalid history')
+                    self.history = {
+                        cid: {house: slot for house, slot in houses.items()
+                              if house in SCAN_SECTIONS and isinstance(slot, dict)
+                              and isinstance(slot.get('days'), dict) and isinstance(slot.get('latest'), dict)
+                              and isinstance(slot['latest'].get('eventTime'), (int, float))}
+                        for cid, houses in picture.items() if isinstance(houses, dict)
+                        and (not self.farm_owner or cid == self.farm_owner)
+                    }
+                    for houses in self.history.values():
+                        for slot in houses.values():
+                            slot['days'] = {
+                                day: {i: row for i, row in rows.items() if i.isascii() and i.isdigit()
+                                      and isinstance(row, list) and len(row) == 4
+                                      and type(row[0]) is int and type(row[3]) is int}
+                                for day, rows in slot['days'].items() if day.isascii() and day.isdigit()
+                                and isinstance(rows, dict)
+                            }
             except FileNotFoundError:
                 pass
             except (OSError, EOFError, ValueError):
@@ -152,20 +186,23 @@ class State:
         house, at = body.get('market'), body.get('at')
         if house not in SCAN_SECTIONS or type(at) is not int or at <= 0:
             return
+        if at > self.now() + 60:
+            return
         slot = self.history.setdefault(cid, {}).setdefault(house, {'days': {}})
         sec = {'data': body, **meta}
         if at > slot.get('latest', {}).get('data', {}).get('at', 0):
             slot['latest'] = sec
             self.history_dirty = True
             self.market_inputs = None
-        if at // 86400 < int(self.now()) // 86400 - 59:
+        if not int(self.now()) // 86400 - 59 <= at // 86400 <= int(self.now()) // 86400:
             return
         rows = slot['days'].setdefault(str(at // 86400), {})
         quotes = [(i, None, p, q) for i, p, q in body['ref']]
         quotes.extend((i, low, p, q) for i, low, _, q, p, _ in body['items'])
         for i, low, ref, units in quotes:
             k = str(i)
-            if at > rows.get(k, [0])[0]:
+            old = rows.get(k, [0, None])
+            if at > old[0] or (at == old[0] and low is not None and old[1] is None):
                 rows[k] = [at, low, ref, units]  # last observation per item per UTC day
                 self.history_dirty = True
                 self.market_inputs = None
@@ -173,11 +210,12 @@ class State:
     def price_history(self, wanted, day_now):
         cutoff = day_now - 59
         self.history_expires = None
+        self.history_coverage = {}
         for houses in self.history.values():
             for slot in houses.values():
                 for key in list(slot['days']):
                     day = int(key)
-                    if day < cutoff:
+                    if day < cutoff or day > day_now:
                         del slot['days'][key]
                         self.history_dirty = True
                     elif self.history_expires is None or day + 60 < self.history_expires:
@@ -186,7 +224,11 @@ class State:
         for house, slot in self.history.get(self.current, {}).items():
             eligible = {int(i) for rows in slot['days'].values() for i, row in rows.items() if row[3] > 0}
             series = {}
-            for i in sorted(eligible, key=lambda i: (i not in wanted, i))[:128]:
+            limit = min(512, max(128, len(eligible & wanted)))
+            selected = sorted(eligible, key=lambda i: (i not in wanted, i))[:limit]
+            self.history_coverage[house] = {'limit': limit, 'wanted': len(eligible & wanted),
+                                            'missingWanted': len((eligible & wanted) - set(selected))}
+            for i in selected:
                 series[i] = [[int(d), *rows[str(i)][1:]] for d, rows in sorted(slot['days'].items()) if str(i) in rows]
             if series:
                 out[house] = series
@@ -211,8 +253,10 @@ class State:
                 cid: {SCAN_SECTIONS[house]: slot['latest'] for house, slot in houses.items()}
                 for cid, houses in self.history.items()
             }, 'priceHistory': self.price_history(wanted, day)}
-            if market != self.market:
-                self.market = market
+            if self.history_coverage:
+                market['historyCoverage'] = {self.current: self.history_coverage}
+            if market != {k: v for k, v in (self.market or {}).items() if k != 'generation'}:
+                self.market = {**market, 'generation': time.time_ns() // 1_000_000}
             self.market_inputs = inputs
         if self.history_dirty and self.history_path:
             tmp = self.history_path.with_suffix('.tmp')
@@ -233,19 +277,21 @@ class State:
         self.seen.clear()
         self.players.clear()
         self.combat.reset()
+        self.current = self.active_session = None
+        self.active_at = float('-inf')
+        for c in self.data['characters'].values():
+            c['sections'].pop('bank', None)
         self.farm_location = None
 
     def char(self, cid):
         return self.data['characters'].setdefault(cid, {'sections': {}, 'recipes': {}, 'events': [], 'errors': [], 'unavailable': {}})
 
     def touch_source(self, name, when):
-        self.data['sources'][name] = {'lastLineAt': when}
+        self.data['sources'].setdefault(name, {})['lastLineAt'] = when
 
     def feed_general(self, line):
         now = self.now()
         lt = line_time(line, now)
-        if 'FLKP' in line:
-            return
         m = PROBE.search(line)
         if m:
             self.probe_seen('general.log', m, lt, now)
@@ -260,7 +306,7 @@ class State:
             skill, before, after = map(int, m.groups())
             self.add_event(self.current, {'kind': 'skillup', 'data': {'skillId': skill, 'from': before, 'to': after},
                                           'eventTime': lt, 'observedAt': now, 'source': 'general.log:console',
-                                          'key': f'skill:{skill}:{after}'})
+                                          'key': f'skill:{skill}:{after}:{lt}'})
 
     def feed_chat(self, line):
         now = self.now()
@@ -283,7 +329,7 @@ class State:
         if kind not in ENCOUNTERS:
             return
         self.touch_source('combatlog', lt or now)
-        if not self.current or len(f) < 5:
+        if len(f) < 5:
             return
         phase = 'start' if f[0] == 'ENCOUNTER_START' else 'end'
         data = {'phase': phase, 'id': int(f[1]), 'name': f[2], 'difficulty': int(f[3]), 'size': int(f[4])}
@@ -293,6 +339,8 @@ class State:
         if player and player[2]:
             data['instance'] = player[2]
         cid = player[1] if player else self.current
+        if cid is None:
+            return
         self.add_event(cid, {'kind': 'encounter', 'data': data, 'eventTime': lt, 'observedAt': now,
                              'source': 'combatlog', 'key': f'enc:{phase}:{data["id"]}:{int(lt or now)}'},
                        farm=bool(data.get('instance')))
@@ -309,15 +357,34 @@ class State:
 
     def record_part(self, m, source, lt, now):
         session, seq, kind, part, total, t, chunk = m.groups()
+        part, total = int(part), int(total)
+        max_parts = 4096 if kind == 'ahScan' else 768
+        if not 1 <= part <= total <= max_parts or len(chunk) > 1600 or len(session) > 64 or len(kind) > 40:
+            return
         key = (session, int(seq))
         if key in self.seen:
             return
-        parts = self.parts.setdefault(key, {})
-        parts[int(part)] = chunk
-        if len(parts) < int(total):
+        cutoff = now - 60
+        self.parts = {k: r for k, r in self.parts.items() if r[0] >= cutoff}
+        # Bound simultaneous claims on the input buffer, including interrupted scan batches.
+        reserved = sum(r[1][1] * 1600 for r in self.parts.values())
+        while key not in self.parts and (len(self.parts) >= 64 or reserved + total * 1600 > 8 << 20):
+            _, old, _ = self.parts.pop(next(iter(self.parts)))
+            reserved -= old[1] * 1600
+        _, header, parts = self.parts.setdefault(key, (now, (kind, total, t), {}))
+        if header != (kind, total, t) or (part in parts and parts[part] != chunk):
+            self.parts.pop(key)
+            self.seen[key] = None
+            if len(self.seen) > 16384:
+                del self.seen[next(iter(self.seen))]
+            return
+        parts[part] = chunk
+        if len(parts) < total:
             return
         del self.parts[key]
-        self.seen.add(key)
+        self.seen[key] = None
+        if len(self.seen) > 16384:
+            del self.seen[next(iter(self.seen))]
         try:
             body = json.loads(''.join(parts[i] for i in range(1, int(total) + 1)))
         except (ValueError, KeyError):
@@ -330,11 +397,26 @@ class State:
         session, kind, body = rec['session'], rec['kind'], rec['data']
         if not isinstance(body, dict):
             return
+        at = rec['eventTime']
         if kind == 'player' and body.get('name'):
             cid = self.alias_fn(body['name'], body.get('realm') or '')
             self.session_char[session] = cid
-            if rec['source'] != 'savedvariables' or not self.players:
-                self.current = cid
+            if len(self.session_char) > 128:
+                del self.session_char[next(iter(self.session_char))]
+            if self.farm_owner and cid != self.farm_owner:
+                self.pending.pop(session, None)
+                if rec['source'] != 'savedvariables' and at >= self.active_at:
+                    self.active_at, self.current = at, None
+                    self.combat.mark(at)
+                    self.players.append((at, None, None))
+                    del self.players[:-MAX_EVENTS]
+                return
+            if at >= self.active_at and (rec['source'] != 'savedvariables' or self.active_session is None):
+                if rec['source'] != 'savedvariables' and session != self.active_session:
+                    self.char(cid)['sections'].pop('bank', None)
+                    self.active_session = session
+                self.active_at, self.current = at, cid
+            body = {k: v for k, v in body.items() if k not in ('name', 'realm', 'guid')}
             if rec['source'] != 'savedvariables':
                 if cid != self.farm_owner:
                     self.combat.mark(rec['eventTime'])
@@ -350,24 +432,51 @@ class State:
             queue = self.pending.setdefault(session, [])
             queue.append(rec)
             del queue[:-200]
+            if len(self.pending) > 32:
+                del self.pending[next(iter(self.pending))]
             return
         if kind == 'combatIdentity':
             if cid == self.farm_owner and rec['source'] != 'savedvariables':
                 self.combat.mark(rec['eventTime'], body.get('player'), body.get('pet'), body.get('instance'))
             return
-        if self.farm_owner and cid != self.farm_owner and kind.removesuffix('.unavailable') in COMPANION_SECTIONS:
+        if self.farm_owner and cid != self.farm_owner:
             return
         c = self.char(cid)
+        if kind == 'bank' and (rec['source'] == 'savedvariables' or session != self.active_session):
+            return
+        if kind == 'quests':
+            for quest in body.get('quests', []):
+                for obj in quest.get('objectives', []):
+                    obj.pop('text', None)
+                    if obj.get('type') not in ('monster', 'item', 'object', 'event', 'log', 'spell', 'player', 'money', 'progressbar', 'reputation'):
+                        obj.pop('type', None)
+        if kind == 'macros' and self.farm_owner:
+            body = {'items': [{k: m[k] for k in ('id', 'scope', 'icon', 'spells', 'unresolved') if k in m and
+                              (k not in ('icon',) or type(m[k]) is int)} for m in body.get('items', [])]}
+        if kind == 'actionbars' and self.farm_owner:
+            for slot in body.get('slots', []):
+                if slot.get('type') == 'macro':
+                    slot.pop('name', None)
         meta = {k: rec[k] for k in ('eventTime', 'lineTime', 'observedAt', 'source')}
         if kind in EVENT_KINDS:
             self.add_event(cid, {'kind': kind, 'data': body, **meta, 'key': f'{session}:{rec["seq"]}'})
         elif kind == 'error':
-            c['errors'] = (c['errors'] + [{'data': body, **meta}])[-20:]
+            c['errors'] = (c['errors'] + [{'data': {'err': 'collector_failed'}, **meta}])[-20:]
         elif kind.endswith('.unavailable'):
-            c['unavailable'][kind[:-12]] = {'reason': body.get('reason'), **meta}
+            section = kind[:-12]
+            if max(c['sections'].get(section, {}).get('eventTime', 0),
+                   c['unavailable'].get(section, {}).get('eventTime', 0)) > at:
+                return
+            c['sections'].pop(section, None)
+            c['unavailable'][section] = {'reason': 'collector_unavailable', **meta}
         elif kind == 'recipes' and body.get('profession'):
-            c['recipes'][str(body['profession'])] = {'data': body, **meta}
+            key = str(body['profession'])
+            if c['recipes'].get(key, {}).get('eventTime', 0) > at:
+                return
+            c['recipes'][key] = {'data': body, **meta}
         elif kind == 'hello':
+            if c.get('client', {}).get('eventTime', 0) > at:
+                return
             c['client'] = {'data': body, **meta}
         elif kind == 'ahScan':
             self.scan(cid, body, meta)
@@ -377,7 +486,7 @@ class State:
                 # was opened (or by addons older than 0.2.1) may mix both houses.
                 kind = 'pricesNeutral' if body.get('market') == 'neutral' else 'pricesSaved'
             prev = c['sections'].get(kind)
-            if prev and prev.get('eventTime', 0) > rec['eventTime']:
+            if max((prev or {}).get('eventTime', 0), c['unavailable'].get(kind, {}).get('eventTime', 0)) > at:
                 return
             c['sections'][kind] = {'data': body, **meta}
             c['unavailable'].pop(kind, None)
@@ -387,15 +496,19 @@ class State:
 
     def add_event(self, cid, ev, farm=True):
         events = self.char(cid)['events']
-        if any(e.get('key') == ev['key'] for e in events[-50:]):
+        if any(e.get('key') == ev['key'] for e in events):
             return
         # The combat log and the addon can both report one encounter: keep the first.
         if ev['kind'] == 'encounter':
-            for e in events[-20:]:
+            for e in events:
                 if (e['kind'] == 'encounter' and e['data'].get('id') == ev['data'].get('id')
                         and e['data'].get('phase') == ev['data'].get('phase')
                         and abs((e.get('eventTime') or 0) - (ev.get('eventTime') or 0)) < 30):
-                    e.setdefault('alsoSeenIn', []).append(ev['source'])
+                    if ev['source'] == e['source']:
+                        continue
+                    seen = e.setdefault('alsoSeenIn', [])
+                    if ev['source'] not in seen:
+                        seen.append(ev['source'])
                     self.changed = True
                     return
         events.append(ev)
@@ -476,7 +589,8 @@ class State:
         for cid, scans in market['scans'].items():
             c = characters[cid]
             characters[cid] = {**c, 'sections': {**c['sections'], **scans}}
-        return {**snap, 'characters': characters, 'priceHistory': market['priceHistory']}
+        return {**snap, 'characters': characters, 'priceHistory': market['priceHistory'],
+                'historyCoverage': market.get('historyCoverage', {})}
 
 
 def apply_saved(state, path):
@@ -498,8 +612,7 @@ def apply_saved(state, path):
             continue
         if kind == 'player' and body.get('name'):
             owner = (body['name'] + '-' + (body.get('realm') or '')).encode('utf-8').decode('latin-1')
-        if (kind.removesuffix('.unavailable') in OWNER_SECTIONS and not (kind == 'equip' and 'owner' not in entry)
-                and (owner is None or entry.get('owner') != owner)):
+        if kind != 'player' and (owner is None or entry.get('owner') != owner):
             continue
         t = entry.get('t') or 0
         state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,
@@ -513,28 +626,25 @@ def csv_reader(text):
 
 def make_alias(game):
     """Character ids compatible with snapshot.py: path alias + hash of name and BagBrother realm key."""
-    saved = next((game / 'WTF' / 'Account').glob('*/SavedVariables'), None)
+    from snapshot import read, owner_saved
+    from character_context import character_id, realm_key, text
+    root = game / 'WTF' / 'Account'
+    saved = owner_saved(root) or next(iter(sorted(root.glob('*/SavedVariables'))), None)
     if saved is None:
         raise ValueError('No SavedVariables folder')
-    prefix = hashlib.sha256(str(saved).encode()).hexdigest()[:8] + '-'
-    realms = {}
-    try:
-        from snapshot import read  # same Lua parser the snapshot uses
-        for realm, chars in read(saved / 'BagBrother.lua').get('BrotherBags', {}).items():
-            if isinstance(chars, dict):
-                for name, c in chars.items():
-                    if isinstance(c, dict) and 'level' in c:
-                        realms[name] = realm
-    except (OSError, ValueError, ImportError):
-        pass
+    keys = []
+    for realm, chars in read(saved / 'BagBrother.lua').get('BrotherBags', {}).items():
+        if isinstance(chars, dict):
+            keys.extend((text(name), text(realm)) for name, c in chars.items() if isinstance(c, dict) and 'level' in c)
 
     def alias(name, realm):
-        # BagBrother on Forever stores "Name Realm" under a shared realm key ("PvP"); older clients store "Name" under the realm.
-        full = f'{name} {realm}'
-        if full in realms:
-            return prefix + hashlib.sha256(f'{full} {realms[full]}'.encode()).hexdigest()[:8]
-        key = realms.get(name, realm)
-        return prefix + hashlib.sha256(f'{name} {key}'.encode()).hexdigest()[:8]
+        name = unicodedata.normalize('NFC', name)
+        full = unicodedata.normalize('NFC', f'{name} {realm}')
+        for key, bucket in keys:
+            normalized = unicodedata.normalize('NFC', key)
+            if normalized == full or (normalized == name and realm_key(realm) == realm_key(bucket)):
+                return character_id(saved, key, bucket)
+        return character_id(saved, name, realm)
     return alias, saved
 
 
@@ -636,6 +746,8 @@ def run(game, origin, state_file, interval=0.5, once=False):
         lines = general.read()
         if general.resets != resets:
             state.reset_sessions()
+        if general.gaps:
+            state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
         feed(state.feed_general, lines)
         feed(state.feed_chat, chat.read())
         try:
@@ -668,6 +780,17 @@ def run(game, origin, state_file, interval=0.5, once=False):
             market = state.market_snapshot()
             if market is not last_market:
                 body = json.dumps(market, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode()
+                if last_market is None and market_body:
+                    try:
+                        prior = json.loads(market_body)
+                        current = json.loads(body)
+                        if isinstance(prior, dict) and 'generation' in prior and {
+                            k: v for k, v in prior.items() if k != 'generation'
+                        } == {k: v for k, v in current.items() if k != 'generation'}:
+                            market['generation'] = prior['generation']
+                            body = market_body
+                    except (ValueError, UnicodeError):
+                        pass
                 if body != market_body:
                     tmp = market_file.with_suffix('.tmp')
                     tmp.write_bytes(body)

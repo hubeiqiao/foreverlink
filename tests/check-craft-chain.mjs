@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { liveQuery } from '../live-tools.mjs'
 
 const now = 1796450000
+const knownBinding = {4: [null, null, 0]}
 const prices = [
   {id: 1, min: 100, ageDays: 0},   // ore
   {id: 2, min: 500, ageDays: 0},   // bar on the auction house (smelting 2 ore is cheaper)
@@ -21,7 +22,7 @@ const live = {currentCharacter: 'c1', heartbeat: {at: now}, characters: {c1: {
     ]}},
   }, events: [], errors: [], unavailable: {}}}}
 
-const r = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Gadget', lang: 'en'}, now)
+const r = liveQuery({characters: [], auctionItems: {vendor: knownBinding}}, live, 'craft_plan', {recipe: 'Gadget', lang: 'en'}, now)
 const g = r.plans[0]
 // Bar: smelt 2 ore = 200 < 500 on AH. Tube: 2 bars (400) + flux 50 = 450 < 5000.
 assert.deepEqual(g.reagents.map(m => [m.item, m.unitCost.copper, m.unitCost.source]), [[3, 450, 'craft'], [2, 200, 'craft']])
@@ -31,10 +32,10 @@ assert.equal(g.copper.allReagentsCost, 650)
 assert.equal(g.copper.profitIfBuyingAllReagents, Math.floor(20000 * 0.95) - 650)
 // A recipe bound to one place is skipped, both as a plan and as an intermediate, unless asked for.
 live.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Dark Iron'
-const nb = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Gadget', lang: 'en'}, now).plans[0]
+const nb = liveQuery({characters: [], auctionItems: {vendor: knownBinding}}, live, 'craft_plan', {recipe: 'Gadget', lang: 'en'}, now).plans[0]
 assert.equal(nb.reagents[1].unitCost.source, 'auction')
-assert.ok(!liveQuery({characters: []}, live, 'craft_plan', {lang: 'en'}, now).plans.some(p => p.recipe === 'Smelt Dark Iron'))
-const wb = liveQuery({characters: []}, live, 'craft_plan', {recipe: 'Smelt', includeLocationBound: true, lang: 'en'}, now).plans[0]
+assert.ok(!liveQuery({characters: [], auctionItems: {vendor: knownBinding}}, live, 'craft_plan', {lang: 'en'}, now).plans.some(p => p.recipe === 'Smelt Dark Iron'))
+const wb = liveQuery({characters: [], auctionItems: {vendor: knownBinding}}, live, 'craft_plan', {recipe: 'Smelt', includeLocationBound: true, lang: 'en'}, now).plans[0]
 assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
 // Legacy merchant discount lowers vendor-bought reagent costs.
 {
@@ -52,7 +53,7 @@ assert.equal(wb.onlyAt, 'the Black Forge in Blackrock Depths')
   n.characters.c1.recipes.Mining.data.recipes[0].name = 'Smelt Bar'
   n.characters.c1.sections.ahScan.data.items = n.characters.c1.sections.ahScan.data.items.filter(x => x[0] !== 4)  // product priced by the faction full scan only
   n.characters.c1.sections.pricesNeutral = {eventTime: now, data: {market: 'neutral', prices: [{id: 4, min: 30000, ageDays: 0}, {id: 2, min: 1}]}}
-  const snap = {markets: {m1: {4: {copper: 1, scanDay: '2026-12-05'}, 9: {copper: 77, scanDay: '2026-12-05'}}},
+  const snap = {auctionItems: {vendor: knownBinding}, markets: {m1: {4: {copper: 1, scanDay: '2026-12-05'}, 9: {copper: 77, scanDay: '2026-12-05'}}},
     characters: [{id: 'c1', market: 'm1', savedRecipes: {vendor: {}, professions: {}, ahScan: {at: now + 1, prices: Object.fromEntries(prices.map(p => [p.id, [p.min, 100, 100, p.min, [[p.min, 100]]]]))}, ahScanNeutral: {at: now - 864, prices: {3: [9999, 2, 2, 9999, [[9999, 2]]]}}}}]}
   const p = liveQuery(snap, n, 'craft_plan', {id: 'c1', recipe: 'Gadget', lang: 'en', sort: 'neutral'}, now)
   const x = p.plans[0]

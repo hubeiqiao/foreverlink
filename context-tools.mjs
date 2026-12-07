@@ -1,6 +1,6 @@
 import { characterCash, feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
-import { questAllowedFor } from './quest-tools.mjs'
+import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
 const DAY = 86400
 const HOUR = 3600
@@ -15,7 +15,7 @@ const sum = (rows, get) => rows.reduce((n, row) => n + (get(row) ?? 0), 0)
 const pageSize = args => Math.min(25, Math.max(1, Math.floor(args.limit || 12)))
 const offset = args => Math.max(0, Math.floor(args.offset || 0))
 const limit = (rows, args) => rows.slice(offset(args), offset(args) + pageSize(args))
-const latest = (...times) => times.filter(Boolean).sort().at(-1) ?? null
+const latest = (...times) => times.filter(t => Number.isFinite(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null
 const term = v => String(v || '').trim().toLowerCase()
 const language = {type: 'string', enum: ['zh', 'en'], description: 'Item and place name language. Defaults to zh.'}
 
@@ -51,7 +51,7 @@ function countOwned(ctx, id, state) {
 }
 
 function makeNames(snapshot, char, c, args, db, gear) {
-  const names = itemNames(c, char, args, db)
+  const names = itemNames(c, char, args)
   const list = snapshot.auctionItems
   return id => (args.lang !== 'en' && (list?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0] || names[id])) ||
     list?.itemNames?.[id] || db?.items?.[id]?.n || names[id] || gear?.items?.[id]?.[0] || KEY_NAMES[id] || null
@@ -67,8 +67,9 @@ function netWorth({snapshot, ctx, char, c, now, args, name, book}) {
   const houses = c?.sections?.auctions?.data?.houses || {}
   const active = Object.fromEntries(Object.entries(houses).filter(([, h]) => h.at <= now && h.at > now - 2 * DAY))
   const listings = Object.values(active).flatMap(h => h.items || [])
-  const auctions = Object.keys(active).length
-    ? sum(listings, r => r.quantity > 0 && r.unitBuyout > 0 ? r.quantity * r.unitBuyout : 0) : null
+  const exactLot = r => Number.isSafeInteger(r.buyout) && r.buyout >= 0 ? r.buyout
+    : r.quantity === 1 && Number.isSafeInteger(r.unitBuyout) && r.unitBuyout >= 0 ? r.unitBuyout : null
+  const auctions = Object.keys(active).length && listings.every(r => exactLot(r) !== null) ? sum(listings, exactLot) : null
   const vendor = vendorFacts(c, char, snapshot)
   let unpriced = 0
   const items = []
@@ -120,6 +121,7 @@ function runWindow(runs, now) {
 
 function income({ctx, now, args}) {
   const entries = (ctx.ledger?.entries || []).filter(e => e.t >= now - 30 * DAY && e.t <= now).sort((a, b) => a.t - b.t)
+  const ledgerKnown = !!ctx.ledger && (entries.length > 0 || !!ctx.ledger.observed_from) && !ctx.ledger.unreadable_archives
   const byKind = {}
   const byDay = new Map()
   const sessions = []
@@ -148,14 +150,14 @@ function income({ctx, now, args}) {
   return {
     as_of: latest(ctx.saved_at?.ledger, ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
     ledger_as_of: ctx.saved_at?.ledger ?? null, runs_as_of: latest(ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
-    status: ctx.ledger ? 'known' : 'unknown', net_copper: ctx.ledger ? sum(entries, e => e.gold_copper) : null,
+    status: ledgerKnown ? 'known' : 'unknown', net_copper: ledgerKnown ? sum(entries, e => e.gold_copper) : null,
     by_kind: byKind, by_day: limit([...byDay.values()].reverse(), args),
-    repair_cost_copper: ctx.ledger ? -(byKind.Repairing ?? 0) - (byKind.VendorRepairs ?? 0) : null,
-    taxi_cost_copper: ctx.ledger ? -(byKind.Taxis ?? 0) : null,
+    repair_cost_copper: ledgerKnown ? -(byKind.Repairing ?? 0) - (byKind.VendorRepairs ?? 0) : null,
+    taxi_cost_copper: ledgerKnown ? -(byKind.Taxis ?? 0) : null,
     sessions: limit(sessions.reverse(), args).map(s => ({...s, start: iso(s.start), end: iso(s.end)})),
     runs: limit(runs, args).map(r => {
       const duration = r.leave <= now && r.leave > r.enter ? r.leave - r.enter : null
-      const covered = ctx.ledger && !ctx.ledger.unreadable_archives && (ctx.ledger.observed_from ?? 0) <= r.enter
+      const covered = ledgerKnown && Number.isFinite(ctx.ledger.observed_from) && ctx.ledger.observed_from <= r.enter
       const net = covered && duration ? (runTotals.get(r) ?? 0) : null
       return {instance: r.instance, enter: iso(r.enter), leave: iso(r.leave), net_copper: net,
         copper_per_hour: net != null ? copper(net * HOUR / duration) : null}
@@ -203,7 +205,7 @@ function npcInfo(snapshot, db, id, zh) {
     zone: locateZone(db, place, zh), x: n?.at?.[1] ?? saved?.x ?? null, y: n?.at?.[2] ?? saved?.y ?? null}
 }
 
-const factionSide = value => term(value) === 'ally' ? 'alliance' : term(value)
+const factionSide = value => ({a: 'alliance', ally: 'alliance', h: 'horde'}[term(value)] ?? term(value))
 
 function eligibleReputationQuests({snapshot, char, c, db}) {
   const completed = new Set(char.questieCompleted || [])
@@ -223,7 +225,7 @@ function eligibleReputationQuests({snapshot, char, c, db}) {
     }
   }
   const ids = new Set(hints.keys())
-  for (const [id, q] of Object.entries(db?.quests || {})) if (q.rp?.length) ids.add(Number(id))
+  for (const id of primeQuestIndex(db, false)?.repIds || []) ids.add(id)
   const eligible = new Map()
   for (const id of ids) {
     const info = db?.quests?.[id]
@@ -265,14 +267,15 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
       (b.rep[f.id] ?? 0) - (a.rep[f.id] ?? 0))
     const quests = matches.slice(0, 5).map(([quest, {info, rep, hint, inLog}]) => {
       const turnIn = (info?.f?.npc || hint?.finish || []).slice(0, 3).map(id => npcInfo(snapshot, db, id, zh))
-      const requirements = (hint?.requirements || []).slice(0, 5).map(r => ({
+      const requirements = (hint?.requirements || []).map(r => ({
         item: r.item, name: name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item),
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
       const ready = requirements.length > 0 && requirements.every(r => r.owned != null && r.owned >= r.qty)
-      return {quest, name: (zh && info?.zn) || info?.n || `Quest ${quest}`, rep_per_turn_in: rep[f.id] ?? null, rep,
+      return {quest, name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
         zone: turnIn.find(n => n.zone)?.zone || locateZone(db, info?.z, zh), turn_in: turnIn,
-        start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements,
+        start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements: requirements.slice(0, 5),
+        ...(requirements.length > 5 ? {requirementsTotal: requirements.length} : {}),
         ...(inLog ? {in_log: true} : {}), ...(info?.repeatable ? {repeatable: true} : {}),
         ...(ready ? {materials_owned: true} : {})}
     })
@@ -341,7 +344,7 @@ function nextSteps(view) {
       unlockGain: Math.max(...followUpItems.map(item => item.item_level_gain ?? -Infinity)),
       unlockBis: Math.min(...followUpItems.flatMap(item => Object.values(item.bis || {}))),
       value: {gold_copper: gold, items, rep: Object.keys(rewards).length ? rewards : null},
-      ...(info?.nx ? {unlocks: {quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || `Quest ${info.nx}`,
+      ...(info?.nx ? {unlocks: {quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || null,
         objective: ((zh && followUp?.zo) || followUp?.o || '').slice(0, 160) || null,
         rewards: followUpItems}} : {})})
   }
@@ -392,7 +395,7 @@ function nextSteps(view) {
   const groups = new Map()
   const ranked = candidates.filter(entry => selected.has(entry))
   for (const [i, {where, categories, rankValue, ready, unlockGain, unlockBis, ...item}] of ranked.entries()) {
-    const zone = where || 'Unknown location'
+    const zone = where || null
     if (!groups.has(zone)) groups.set(zone, {where: zone, steps: []})
     groups.get(zone).steps.push({rank: i + 1, ...item, priority: priorities[priority({categories})]})
   }
@@ -409,7 +412,11 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     reason: 'This tool needs an owner character context snapshot.'}
   const view = {snapshot, ctx: char.context, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
-  if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) view.book = priceBook(c, snapshot, char, now)
+  if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {
+    const wanted = toolName === 'net_worth' ? Object.keys(char.context.bindings || {})
+      : (snapshot.rep_quests || []).flatMap(r => (r.requirements || []).map(p => p.item))
+    view.book = priceBook(c, snapshot, char, now, 'faction', wanted)
+  }
   const run = {net_worth: netWorth, income, attunements, reputation_plan: reputationPlan, next_steps: nextSteps}[toolName]
   if (!run) throw Error('Unknown context tool')
   return {character: char.id, feed, ...run(view)}

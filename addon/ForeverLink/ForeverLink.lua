@@ -205,12 +205,7 @@ local function emit(kind, payload, force)
   seq = seq + 1
   db.last = db.last or {}
   if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" then
-    db.last[kind] = { t = time(), body = body }
-  end
-  if kind == "auctions" or kind == "auctionResults" or kind == "equip" or kind == "repair" or kind == "stats"
-    or kind == "pet" or kind == "auras" or kind == "played" or kind == "meta" or kind == "actionbars"
-    or kind == "macros" or kind == "spellbook" or kind == "pvp" or kind == "achievements" or kind == "collections" then
-    db.last[kind].owner = characterKey()
+    db.last[kind] = { t = time(), body = body, owner = characterKey(), session = session }
   end
   local now = time()
   local targets = (kind == "ahScan" or kind == "combatIdentity") and {"clog"} or activeSinks()
@@ -290,7 +285,7 @@ local function objectivesFor(questID, logIndex)
     local objs = C_QuestLog.GetQuestObjectives(questID)
     if type(objs) == "table" then
       for _, o in ipairs(objs) do
-        list[#list + 1] = { text = o.text, type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
+        list[#list + 1] = { type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
       end
       return list
     end
@@ -299,7 +294,7 @@ local function objectivesFor(questID, logIndex)
     for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
       local text, otype, finished = GetQuestLogLeaderBoard(i, logIndex)
       local have, need = (text or ""):match("(%d+)%s*/%s*(%d+)")
-      list[#list + 1] = { text = text, type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
+      list[#list + 1] = { type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
     end
   end
   return list
@@ -1145,8 +1140,8 @@ local function collectPrices()
       else mine[id] = price end
     end
     -- Forever exposes item info under C_Item; the old global is gone on this client.
-    local name, _, _, _, _, _, _, _, _, _, vendor = ItemInfo(id)
-    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor, otherHouse = elsewhere } end
+    local name, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = ItemInfo(id)
+    if price or vendor or name then out[#out + 1] = { id = id, name = name, min = price, ageDays = age, vendor = vendor, bind = bind, otherHouse = elsewhere } end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
   return { source = "Auctionator", market = market, prices = out }
@@ -1168,7 +1163,7 @@ local function collectActionbars()
       local name
       if kind == "spell" then name = readSpellName(id)
       elseif kind == "item" then name = api((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
-      else name = api(GetMacroInfo, id) end
+      end
       slots[#slots + 1] = { slot = i, type = kind, id = id, name = name }
     end
   end
@@ -1217,7 +1212,24 @@ local function collectMacros()
     for i = group[1] + 1, group[1] + math.min(group[2], 200) do
       local name, icon, body = api(GetMacroInfo, i)
       if type(name) == "string" and type(body) == "string" then
-        items[#items + 1] = { id = i, scope = group[3], name = name, icon = icon, body = macroBody(body, aliases) }
+        local spells, unresolved = {}, 0
+        for line in macroBody(body, aliases):gmatch("[^\n]+") do
+          local command, rest = line:match("^/(%a+) (.+)$")
+          if command == "cast" or command == "castrandom" or command == "castsequence" then
+            for token in rest:gsub("%b[]", ""):gsub("reset=%S+%s*", ""):gmatch("[^,;]+") do
+              local label = token:match("^%s*!?(.-)%s*$")
+              local stem, rank = label:match("^(.-)%s*%([^%d]*(%d+)%)$")
+              local lookup = stem or label
+              local info = api(C_Spell and C_Spell.GetSpellInfo, lookup)
+              local id = tonumber(lookup:match("spell:(%d+)")) or (type(info) == "table" and info.spellID)
+                or select(7, api(GetSpellInfo, lookup))
+              if type(id) == "number" and id > 0 then spells[#spells + 1] = { id = id, rank = tonumber(rank) }
+              elseif label ~= "" and label ~= "null" then unresolved = unresolved + 1 end
+            end
+          end
+        end
+        items[#items + 1] = { id = i, scope = group[3], icon = type(icon) == "number" and icon or nil,
+          spells = spells, unresolved = unresolved }
       end
     end
   end
@@ -1340,7 +1352,8 @@ local collectors = {
 
 local schedule
 local function run(kind)
-  if (kind == "stats" or kind == "auras") and api(InCombatLockdown) then
+  if (kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "actionbars" or kind == "macros")
+    and api(InCombatLockdown) then
     pending[kind] = true
     return
   end
@@ -1348,7 +1361,7 @@ local function run(kind)
   if not ok then
     -- Values can be restricted in combat on newer clients: retry afterwards.
     if kind ~= "repair" then pending[kind] = true end
-    emit("error", { kind = kind, err = tostring(data):sub(1, 200), combat = api(InCombatLockdown) }, true)
+    emit("error", { kind = kind, err = "collector_failed", combat = api(InCombatLockdown) }, true)
     return
   end
   if data == nil then
@@ -1413,15 +1426,16 @@ local function posTick()
 end
 
 local function setCombatLogging()
-  if not (db.combatlog and LoggingCombat) then return end
-  local _, itype = IsInInstance()
+  if not (db.combatlog and has("LoggingCombat") and has("IsInInstance")) then return end
+  local _, itype = api(IsInInstance)
+  if type(itype) ~= "string" then return end
   local want = itype == "party" or itype == "raid"
-  if want and not LoggingCombat() then
-    LoggingCombat(true)
-    db.combatOwned = true
-  elseif not want and db.combatOwned and LoggingCombat() then
-    LoggingCombat(false)
-    db.combatOwned = nil
+  local ok, active = pcall(LoggingCombat)
+  if not ok then return end
+  if want and not active then
+    if pcall(LoggingCombat, true) then db.combatOwned = true end
+  elseif not want and db.combatOwned and active then
+    if pcall(LoggingCombat, false) then db.combatOwned = nil end
   end
 end
 
@@ -1517,7 +1531,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     setCombatLogging()
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
-    emit("hello", { version = VERSION, build = select(4, GetBuildInfo()), sinks = activeSinks(), caps = capabilities(),
+    emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
       chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
     C_Timer.After(2, probe)
     C_Timer.After(3, fullSync)

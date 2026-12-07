@@ -155,7 +155,7 @@ function rawCopper(rows) {
   return total + Math.max(live, ledger)
 }
 
-function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, sales, now}) {
+function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, sales, now, db, zh}) {
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(count) || count <= 0) return null
   const fact = facts[id]
   const unitVendor = vendor ?? fact?.sell
@@ -170,7 +170,7 @@ function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, s
   const sellThrough = !auction ? null : resolved >= 5
     ? (sale.sellThroughRate < 0.5 ? 'low_observed_sell_through' : 'observed')
     : historyDays < 3 ? 'limited_history' : 'unmeasured'
-  return {id, name: names[id] || name || null, count, vendorCopper, ahCopper, sellThrough}
+  return {id, name: (zh && db?.items?.[id]?.zn) || names[id] || name || null, count, vendorCopper, ahCopper, sellThrough}
 }
 
 function totals(rows) {
@@ -235,8 +235,9 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const c = live?.characters?.[id]
   const ctx = char?.context || {}
   const feed = feedStatus(live, c, now)
-  const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now),
-    names: itemNames(c, char, args, db), days: live?.priceHistory?.[id]?.faction || {},
+  const wanted = [...new Set(history.filter(e => e.kind === 'loot').map(e => e.data?.id))]
+  const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
+    names: itemNames(c, char, args), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
     sales: ownAuctionData(live, id, c, snapshot, char, now).byHouse.faction, now}
   const sessions = groupSessions(history, ctx, now).map(s => valueSession(s, prices))
   const measured = sessions.filter(s => s.seconds > 0)

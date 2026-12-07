@@ -28,6 +28,26 @@ const withFixes = quests => {
   for (const [q, fix] of Object.entries(PREREQ_FIXES)) if (out[q]) out[q] = {...out[q], p1: fix.p1}
   return out
 }
+const questIndexes = new WeakMap()
+export function primeQuestIndex(db, cache = true) {
+  if (!db?.quests) return null
+  if (questIndexes.has(db)) return questIndexes.get(db)
+  const quests = withFixes(db.quests), followers = new Map(), exactNames = new Map(), repIds = []
+  for (const [id, q] of Object.entries(quests)) {
+    if (q.rp?.length) repIds.push(Number(id))
+    for (const parent of [...(q.p1 || []), ...(q.pg || [])]) {
+      if (!followers.has(parent)) followers.set(parent, new Set())
+      followers.get(parent).add(Number(id))
+    }
+    for (const name of new Set([q.n, q.zn].filter(Boolean).map(n => n.toLowerCase()))) {
+      if (!exactNames.has(name)) exactNames.set(name, [])
+      exactNames.get(name).push(Number(id))
+    }
+  }
+  const index = {quests, followers, exactNames, repIds}
+  if (cache) questIndexes.set(db, index)
+  return index
+}
 
 const DIRS = {zh: ['东', '东南', '南', '西南', '西', '西北', '北', '东北'], en: ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast']}
 
@@ -57,7 +77,7 @@ export const questTools = [{
 export const questToolNames = new Set(questTools.map(t => t.name))
 
 const bit = n => (n ? 2 ** (n - 1) : 0)
-const has = (mask, b) => !mask || !b || Math.floor(mask / b) % 2 === 1
+const has = (mask, b) => !mask || (!!b && Math.floor(mask / b) % 2 === 1)
 
 // Predicate: can this character take quest q at all (race and class masks)?
 export function questAllowedFor(db, snapChar, liveChar) {
@@ -101,7 +121,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
   const me = who(snapChar, liveChar)
-  const Q = withFixes(db.quests)
+  const {quests: Q, followers: next, exactNames} = primeQuestIndex(db, false)
   const allowed = q => q && has(q.r, me.raceBit) && has(q.c, me.classBit)
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
@@ -119,22 +139,17 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   if (!target) {
     const hit = q => q.n?.toLowerCase().includes(term) || (q.zn && q.zn.includes(term))
     const exact = q => q.n?.toLowerCase() === term || q.zn === term
-    for (const [qid, q] of Object.entries(Q)) if (allowed(q) && hit(q)) candidates.push(Number(qid))
+    candidates = (exactNames.get(term) || []).filter(q => allowed(Q[q]))
+    if (!candidates.length) for (const [qid, q] of Object.entries(Q)) if (allowed(q) && hit(q)) candidates.push(Number(qid))
     candidates.sort((a, b) => exact(Q[b]) - exact(Q[a]) || (Q[a].l || 0) - (Q[b].l || 0))
     target = candidates[0] ?? null
   }
   if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
 
   const doneIds = new Set(snapChar?.questieCompleted || [])
+  const completionObserved = Array.isArray(snapChar?.questieCompleted)
   const isDone = q => doneIds.has(q)
 
-  // Chain = prerequisites of the target (recursively) + quests that follow from it.
-  const next = {}
-  for (const [qid, q] of Object.entries(Q)) {
-    if (!allowed(q)) continue
-    for (const p of [...(q.p1 || []), ...(q.pg || [])]) (next[p] ||= new Set()).add(Number(qid))
-    if (q.nx) (next[q.nx] ||= new Set())
-  }
   const chain = new Set()
   const back = [target]
   while (back.length && chain.size < MAX_STEPS) {
@@ -148,7 +163,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const fwd = [target]
   while (fwd.length && chain.size < MAX_STEPS) {
     const q = fwd.shift()
-    for (const n of [...(next[q] || []), ...(Q[q]?.nx ? [Q[q].nx] : [])]) {
+    for (const n of [...(next.get(q) || []), ...(Q[q]?.nx ? [Q[q].nx] : [])]) {
+      if (chain.size >= MAX_STEPS) break
       if (!chain.has(n) && allowed(Q[n])) { chain.add(n); fwd.push(n) }
     }
   }
@@ -193,7 +209,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     const full = givers.length && givers.every(n => offers.get(n)?.full)
     if (!full || (me.level !== null && d.l && d.l < me.level - 5)) return null
     const o = offers.get(givers[0])
-    const current = me.level === null || o.lvl >= me.level
+    const current = me.level !== null && seen.every(g => g.lvl === me.level && g.t > 0 && g.t <= now && now - g.t <= 7 * 86400)
     return {offered: false, current, level: o.lvl, at: when(o.t), npc: givers[0]}
   }
   const offerNote = (seen, d) => {
@@ -208,11 +224,12 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     if (isDone(q)) state = 'done'
     else if ((d.ex || []).some(isDone)) state = 'skipped_other_branch'
     else if (inLog.has(q)) state = inLog.get(q).complete || inLog.get(q).readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
+    else if (!completionObserved) state = 'unknown'
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
     let note = PREREQ_FIXES[q]?.[L.zh ? 'zh' : 'en'] || null
-    if (['available', 'locked', 'needs_level'].includes(state)) {
+    if (['available', 'locked', 'needs_level', 'unknown'].includes(state)) {
       const seen = offerCheck(q, d)
       if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
       else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }

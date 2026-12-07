@@ -340,7 +340,8 @@ class LiveTest(unittest.TestCase):
             d = {k: row['data'] for k, row in c['sections'].items()}
             self.assertEqual([r['slot'] for r in d['actionbars']['slots']], [1, 120])
             self.assertEqual([r['scope'] for r in d['macros']['items']], ['account', 'character'])
-            self.assertIn('/cast [@redacted] Freezing Trap', d['macros']['items'][1]['body'])
+            self.assertNotIn('body', d['macros']['items'][1])
+            self.assertEqual(d['macros']['items'][1]['unresolved'], 1)
             self.assertEqual([r['id'] for r in d['spellbook']['tabs'][0]['spells']], [75, 14281])
             self.assertEqual(d['bags']['ammo'], {'id': 3030, 'count': 100})
             self.assertEqual(d['pvp']['honorableKills'], {'lifetime': 120, 'session': 3, 'yesterday': 9, 'week': 30})
@@ -349,7 +350,7 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(d['collections']['battlePets'], 5)
             self.assertTrue(c['client']['data']['caps']['GetNumCompletedAchievements'])
         other = self.state_from(as_general_log(addon_lines()), farm_owner='id-Other')
-        self.assertNotIn('macros', other.snapshot()['characters']['id-Hunterx']['sections'])
+        self.assertNotIn('id-Hunterx', other.snapshot()['characters'])
 
     def test_own_combat_history_filters_others_and_counts_damage(self):
         at = 1796400000
@@ -407,8 +408,8 @@ class LiveTest(unittest.TestCase):
         quests = '{\\"count\\":0,\\"quests\\":[]}'
         recipes = '{\\"profession\\":\\"工程学\\",\\"recipes\\":[]}'
         player = '{\\"name\\":\\"Hunterx\\",\\"realm\\":\\"R\\"}'
-        sv.write_text('ForeverLinkDB = {\n["last"] = {\n["quests"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
-                      '["recipes"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+        sv.write_text('ForeverLinkDB = {\n["last"] = {\n["quests"] = {\n["owner"] = "Hunterx-R",\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
+                      '["recipes"] = {\n["owner"] = "Hunterx-R",\n["t"] = 1796400000,\n["body"] = "%s",\n},\n'
                       '["player"] = {\n["t"] = 1796400000,\n["body"] = "%s",\n},\n},\n}\n' % (quests, recipes, player))
         st = live.State(fake_alias)
         live.apply_saved(st, sv)

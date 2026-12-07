@@ -10,7 +10,7 @@ const snap = {characters: [{id: 'joe', market: 'm', savedRecipes: {itemNamesZh: 
   ahScan: {at: now - 4000, prices: {1: [79, 50], 2: [19, 50]}}}}],
   markets: {m: {1: {copper: 450, scanDay: '2026-12-05'}}}, auctionHistory: {m: {1: [[day, 450, null, 5]]}}}
 const live = {currentCharacter: 'joe', characters: {joe: {sections: {ahScan: {data: faction}, ahScanNeutral: {data: neutral}},
-  recipes: {Engineering: {data: {recipes: [{id: 1, item: 3, name: 'Craft', mats: [[1, 3]]}, {id: 2, item: 3, name: 'Reference', mats: [[2, 1]]}]}}}}},
+  recipes: {Engineering: {data: {recipes: [{id: 1, item: 3, name: 'Craft', min: 1, mats: [[1, 3]]}, {id: 2, item: 3, name: 'Reference', min: 1, mats: [[2, 1]]}]}}}}},
   priceHistory: {joe: {faction: {1: [[day - 7, 80, 100, 10], [day, 100, 5000, 6]]}, neutral: {1: [[day, 470, 470, 1]]}}}}
 const query = (name, args) => liveQuery(snap, live, name, args, now)
 const craft = () => query('craft_plan', {recipe: 'Craft'}).plans[0]

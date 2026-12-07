@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import unicodedata
 import zlib
 
 from journalator_archive import decode_archive
@@ -47,6 +48,17 @@ def number(value):
 def realm_key(value):
     return re.sub(r"[\s'-]", '', str(value)).casefold()
 
+def character_id(saved, name, realm):
+    def digest(value):
+        import hashlib
+        return hashlib.sha256(value.encode('utf-8')).hexdigest()[:8]
+    return digest(str(saved)) + '-' + digest(unicodedata.normalize('NFC', f'{name} {realm}'))
+
+
+def owner_key(name, realm):
+    owner_name, owner_realm = OWNER.rsplit(' ', 1)
+    return text(name) == OWNER or (text(name) == owner_name and realm_key(text(realm)) == realm_key(owner_realm))
+
 
 def load_goals(path):
     if not path.is_file():
@@ -55,7 +67,32 @@ def load_goals(path):
         goals = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    return goals if isinstance(goals, dict) else None
+    if not isinstance(goals, dict):
+        return None
+    result = {}
+    for key in ('gold_target_copper', 'hours_per_day'):
+        value = goals.get(key)
+        if type(value) in (int, float) and math.isfinite(value) and value > 0:
+            result[key] = value
+    date = re.compile(r'\d{4}-\d{2}-\d{2}')
+    if isinstance(goals.get('deadline'), str) and date.fullmatch(goals['deadline']):
+        result['deadline'] = goals['deadline']
+    if isinstance(goals.get('priorities'), list):
+        result['priorities'] = [x for x in goals['priorities'] if x in ('gold', 'gear', 'rep', 'attunements')]
+    if isinstance(goals.get('raid_dates'), list):
+        dates = []
+        for row in goals['raid_dates'][:64]:
+            day = row if isinstance(row, str) else table(row).get('date')
+            if not isinstance(day, str) or not date.fullmatch(day):
+                continue
+            instance = table(row).get('instance')
+            if instance in ('MC', 'BWL', 'AQ20', 'AQ40', 'Naxx', 'Onyxia', 'Hyjal', 'Molten Core', 'Blackwing Lair',
+                            'Naxxramas', "Onyxia's Lair", 'Mount Hyjal', '熔火之心', '黑翼之巢', '纳克萨玛斯', '海加尔山'):
+                dates.append({'date': day, 'instance': instance})
+            else:
+                dates.append(day)
+        result['raid_dates'] = dates
+    return result
 
 
 def ledger_rows(saved, realm, now):
@@ -79,7 +116,8 @@ def ledger_rows(saved, realm, now):
 
     entries = []
     archived = Counter()
-    for index, image in enumerate(images):
+    for image in images:
+        seen = Counter()
         for kind, rows in image.items():
             for row in map(table, array(rows)):
                 source = table(row.get('source'))
@@ -91,14 +129,12 @@ def ledger_rows(saved, realm, now):
                 entry = ledger_entry(kind, row, int(t))
                 if entry is None:
                     continue
-                # Old logs can overlap the first migrated store. Preserve multiplicity within each feed.
+                # Overlapping windows use the largest multiplicity seen in any one feed.
                 key = tuple(entry.items())
-                if index == 0:
-                    archived[key] += 1
-                elif archived[key] > 0:
-                    archived[key] -= 1
-                    continue
-                entries.append(entry)
+                seen[key] += 1
+                if seen[key] > archived[key]:
+                    entries.append(entry)
+                    archived[key] = seen[key]
 
     daily = defaultdict(Counter)
     for entry in entries:
@@ -118,10 +154,14 @@ def ledger_entry(kind, row, t):
     if kind == 'Questing':
         copper = amount('rewardMoney') - amount('requiredMoney')
     elif kind in ('Looting', 'LootContainers'):
+        if type(row.get('money')) is not int:
+            return None
         copper = amount('money')
     elif kind == 'Vendoring':
         copper = amount('unitPrice') * qty * (1 if row.get('vendorType') == 'sell' else -1)
     elif kind == 'Invoices':
+        if type(row.get('value')) is not int:
+            return None
         if row.get('invoiceType') == 'seller':
             copper = amount('value') + amount('deposit') - amount('consignment')
         elif row.get('invoiceType') == 'buyer':

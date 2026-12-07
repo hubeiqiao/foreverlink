@@ -80,7 +80,7 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
     },
     addon: c?.client ? {version: c.client.data?.version, build: c.client.data?.build, as_of: iso(c.client.eventTime),
       caps: c.client.data?.caps} : null,
-    tools: tools.map(t => ({name: t.name, answers: t.description.split('. ')[0]})),
+    tools: tools.map(t => ({name: t.name, answers: t.description.split('. ')[0], ...(t.views ? {views: t.views} : {})})),
   }
 }
 
@@ -151,6 +151,17 @@ function audit({snapshot, c, args, base, names}) {
       }
     }
   }
+  for (const macro of macros || []) {
+    if (macro.unresolved > 0) unknownMacroSpells.push({macro: macro.id, spell: null, unresolved: macro.unresolved})
+    if (!boundMacros.has(macro.id)) continue
+    for (const spell of macro.spells || []) {
+      const family = key(spell.id), highest = known.get(family)
+      if (!highest) { unknownMacroSpells.push({macro: macro.id, spell: name(spell.id)}); continue }
+      using.add(family)
+      if (spell.rank && highest.rank > spell.rank) lowerRank.push({macro: macro.id, usedRank: spell.rank,
+        highest: highest.id, name: name(highest.id, highest.name)})
+    }
+  }
   return {...out, status: 'known', spec, sources: {spellbook: asOf(c, 'spellbook'), bars: asOf(c, 'actionbars'),
     macros: asOf(c, 'macros'), knowledge: snapshot?.knowledge?.sources?.DungeonsForeverClass ?? null},
     learned: known.size, occupiedSlots: bars.length, macroCount: macros?.length ?? null,
@@ -197,8 +208,8 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, gear, d
   const bagRows = liveBags ?? savedBags?.map(x => [x.id, x.count]) ?? null
   const stock = bagRows ? new Map() : null
   for (const [item, count] of bagRows || []) stock.set(item, (stock.get(item) || 0) + count)
-  const book = priceBook(c, snapshot, char, now)
   const plan = [...CONSUMABLES, ...(profile?.extra || []).map(([item, qty]) => [item, qty, FIRE_POTION.name, FIRE_POTION.zh])]
+  const book = priceBook(c, snapshot, char, now, 'faction', [...plan.map(([item]) => item), state?.ammo?.id])
   const consumables = shopping(plan, stock, book, names, args)
   const ammo = withAmmo(state?.ammo, names)
   if (ammo?.id && ammo.usesAmmo !== false && Number.isFinite(ammo.count)) {
@@ -239,7 +250,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, gear, d
     as_of: latest([asOf(c, 'equip', 'bags', 'pet', 'stats', 'auras', 'quests'), ctx?.saved_at?.attune]),
     resistances: state?.stats?.resistances ?? null, focusResistance: profile?.resistance ?? null, worldBuffs, consumables,
     loot: loot ? {itemsIndexed: loot.length, hunterTargets: loot.filter(item => hunterBis.has(item) || item === 16665)
-      .slice(0, 8).map(item => ({item, name: names[item] ?? gear?.items?.[item]?.[0] ?? null}))} : null,
+      .slice(0, 8).map(item => ({item, name: names[item] ?? (args.lang === 'en' ? db?.items?.[item]?.n : db?.items?.[item]?.zn) ?? gear?.items?.[item]?.[0] ?? null}))} : null,
     checklist: [
       {check: 'attunement', status: attunement.status},
       {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
@@ -287,7 +298,7 @@ export function companionQuery(snapshot, live, name, args = {}, now = Date.now()
   const c = live?.characters?.[id]
   const base = {character: id, feed: feedStatus(live, c, now)}
   const names = {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh),
-    ...itemNames(c, char, args, options.db)}
+    ...itemNames(c, char, args)}
   const view = {tools: [], encounters: [], ...options, snapshot, live, args, now, id, char, c, base, names}
   if (name === 'whoami') return onboarding(view)
   if (name === 'loadout_audit') return audit(view)

@@ -22,7 +22,7 @@ def decode_archive(encoded):
             width -= 8
     inflater = zlib.decompressobj(-15)
     image = inflater.decompress(packed, MAX_IMAGE + 1)
-    if not inflater.eof or len(image) > MAX_IMAGE:
+    if not inflater.eof or inflater.unused_data or len(image) > MAX_IMAGE:
         raise ValueError('Invalid or oversized Archivist image')
     return LibSerialize(image).decode()
 
@@ -117,4 +117,6 @@ class LibSerialize:
         result = self.value()
         if not isinstance(result, dict):
             raise ValueError('Expected an Archivist table')
+        if self.stream.read(1):
+            raise ValueError('Trailing LibSerialize data')
         return result

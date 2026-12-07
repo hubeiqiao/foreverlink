@@ -1,38 +1,52 @@
 import re,json,datetime as dt,hashlib,sys
 from pathlib import Path
 import cbor2
-from character_context import OWNER, load_goals, owner_instance_observations, read_character_context, read_static
+from character_context import OWNER, character_id, owner_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
 root=Path('/Applications/World of Warcraft/_forever_/WTF/Account')
 def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
+ def advance():
+  try:return next(t)
+  except StopIteration as e:raise ValueError('incomplete Lua table') from e
  def val(x):
   if x==b'{':
-   d={};i=1;x=next(t)
+   d={};i=1;x=advance()
    while x!=b'}':
     if x==b'[':
-     k=val(next(t))
-     if next(t)!=b']' or next(t)!=b'=':raise ValueError()
-     x=next(t)
+     k=val(advance())
+     if type(k) not in (str,int,float) or advance()!=b']' or advance()!=b'=':raise ValueError('unsupported Lua key')
+     x=advance()
     elif re.fullmatch(rb'[A-Za-z_]\w*',x) and x not in (b'true',b'false',b'nil'):
      k=x.decode()
-     if next(t)!=b'=':raise ValueError()
-     x=next(t)
+     if advance()!=b'=':raise ValueError()
+     x=advance()
     else:k=i;i+=1
-    d[k]=val(x);x=next(t)
-    if x in (b',',b';'):x=next(t)
+    d[k]=val(x);x=advance()
+    if x in (b',',b';'):x=advance()
    return d
   if x.startswith(b'"'):return re.sub(rb'\\(\d{1,3}|.)',lambda m:bytes([int(m[1])]) if m[1].isdigit() else {b'n':b'\n',b'r':b'\r',b't':b'\t',b'\n':b'\n'}.get(m[1],m[1]),x[1:-1],flags=re.S).decode('latin1')
   if x in (b'true',b'false',b'nil'):return {b'true':True,b'false':False,b'nil':None}[x]
   return float(x) if b'.' in x or b'e' in x.lower() else int(x)
- if single_table:return val(next(t))
+ if single_table:return val(advance())
  d={}
  for x in t:
-  if next(t)!=b'=':raise ValueError()
-  d[x.decode()]=val(next(t))
+  if advance()!=b'=':raise ValueError()
+  d[x.decode()]=val(advance())
  return d
-def read(p):return parse(p.read_bytes()) if p.exists() else {}
+def read(p):
+ try:return parse(p.read_bytes())
+ except (FileNotFoundError, ValueError):return {}
+
+def owner_saved(root):
+ matches=[]
+ for p in sorted(root.glob('*/SavedVariables')):
+  b=read(p/'BagBrother.lua').get('BrotherBags',{})
+  if isinstance(b,dict) and any(owner_key(n,r) for r,cs in b.items() if isinstance(cs,dict)
+                                for n,c in cs.items() if isinstance(c,dict) and 'level' in c):matches.append(p)
+ if len(matches)>1:raise ValueError('ambiguous owner account')
+ return matches[0] if matches else None
 def unpack(v):
  if isinstance(v,str):v=cbor2.loads(v.encode('latin1'))
  if isinstance(v,dict) and v.get('serialized'):
@@ -43,6 +57,7 @@ def items(d):
  for slot,s in d.items():
   m=re.fullmatch(r'(\d+)(?::[\d:-]*)?(?:;(\d+))?',str(s))
   if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
+  elif type(slot) is int and s is not None:out.append(dict(slot=slot,id=None,count=None,why='Unsupported item representation'))
  return out
 addons=root.parent.parent/'Interface/AddOns'
 def locale_names(path=None,locale='enUS'):
@@ -90,13 +105,18 @@ CACHE=Path(__file__).resolve().parent/'ah-scans.json'
 def load_cache(path=None):
  # Full scans kept per auction house between runs; JSON turns item ids into strings, so turn them back.
  path=path or CACHE
- try:c=json.loads(path.read_text())
- except (OSError,ValueError):return {}
- for k,slot in c.items():
-  if k=='known' or not isinstance(slot,dict):continue
-  for sc in slot.values():
-   if isinstance(sc,dict):sc['prices']={int(i):([None,None,v[1],v[0]] if len(v)==2 else v) for i,v in sc.get('prices',{}).items()}
- return c
+ try:
+  c=json.loads(path.read_text())
+  if not isinstance(c,dict):return {}
+  for k,slot in c.items():
+   if not isinstance(slot,dict):raise ValueError('invalid market slot')
+   if k=='known':continue
+   for sc in slot.values():
+    if not isinstance(sc,dict) or type(sc.get('at')) is not int:raise ValueError('invalid market scan')
+    sc['prices']={int(i):([None,None,v[1],v[0]] if len(v)==2 else v) for i,v in sc['prices'].items()
+                  if isinstance(v,list) and len(v) in (2,4,5)}
+  return c
+ except (OSError,ValueError,TypeError,AttributeError,KeyError):return {}
 def save_cache(c,path=None):
  path=path or CACHE;tmp=path.with_suffix('.tmp')
  tmp.write_text(json.dumps(c,separators=(',',':')));tmp.replace(path)
@@ -105,22 +125,26 @@ def visits(fl):
  v=fl.get('ahVisits') or {}
  return [x for _,x in sorted(v.items()) if isinstance(x,dict)] if isinstance(v,dict) else []
 def scan_market(at,vs,known=None):
- # Which house a full scan came from: a hand-labelled scan first, else the house that was open when it
- # finished. Scans from before ForeverLink recorded visits count as the faction house.
- if str(at) in (known or {}):return known[str(at)]
- for v in reversed(vs):
+ # Explicit labels override visits. Overlapping visits must agree about the house.
+ label=(known or {}).get(str(at))
+ if label in ('faction','neutral'):return label
+ houses=set()
+ for v in vs:
   o=v.get('open') or 0;c=v.get('close') or o+4*3600
-  if o-60<=at<=c+120:return 'neutral' if v.get('market')=='neutral' else 'faction'
- return 'faction'
+  if o-60<=at<=c+120 and v.get('market') in ('faction','neutral'):houses.add(v['market'])
+ return houses.pop() if len(houses)==1 else 'house-unknown'
 def ah_scans(db,faction,vs,cache,key):
  # Newest faction and neutral full scans. DungeonsForeverProf keeps one scan per faction and files a
  # neutral scan under the player's faction, replacing the faction scan, so the cache keeps each house.
- slot=cache.setdefault(key,{});cur=ah_scan(db,faction)
+ slot=cache.setdefault(key,{});cur=ah_scan(db,faction);known=cache.get('known',{})
+ for m in ('faction','neutral'):
+  cached=slot.get(m)
+  if cached and cached.get('house')!=m:
+   if scan_market(cached.get('at') or 0,vs,known)==m:cached['house']=m
+   else:del slot[m]
  if cur and cur.get('at'):
-  known=cache.get('known',{})
-  cached=next((h for h in ('faction','neutral') if (slot.get(h) or {}).get('at')==cur['at']),None)
-  m=known.get(str(cur['at'])) or cached or scan_market(cur['at'],vs)
-  if (slot.get(m) or {}).get('at',0)<=cur['at']:slot[m]=cur
+  m=scan_market(cur['at'],vs,known)
+  if m!='house-unknown' and (slot.get(m) or {}).get('at',0)<=cur['at']:slot[m]={**cur,'house':m}
  return slot.get('faction'),slot.get('neutral')
 def talent_trees(path=None):
  # Class talent trees from DungeonsForeverClass: which tree each talent name belongs to, with row and column.
@@ -172,7 +196,7 @@ def saved_recipes(db,names,who,facts=None,zh=None):
    if not isinstance(r,dict) or not r.get('learned'):continue
    mats=[[m[1],m[2]] for m in r.get('mats',{}).values() if isinstance(m,dict) and isinstance(m.get(1),int) and isinstance(m.get(2),int)]
    items.update([r.get('item')]+[m[0] for m in mats])
-   learned.append(dict(spell=sid,name=names['spell'].get(sid,'Recipe %d'%sid),nameZh=zh['spell'].get(sid),item=r.get('item'),min=r.get('outputMin',1),max=r.get('outputMax',r.get('outputMin',1)),mats=mats))
+   learned.append(dict(spell=sid,name=names['spell'].get(sid),nameZh=zh['spell'].get(sid),item=r.get('item'),min=r.get('outputMin'),max=r.get('outputMax',r.get('outputMin')),mats=mats))
   profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),nameZh=zh['profession'].get(slug),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)
  items={i for i in items if isinstance(i,int)};facts=facts or {}
  extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
@@ -181,7 +205,7 @@ def saved_recipes(db,names,who,facts=None,zh=None):
 def snapshot():
  chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};history={};postings={};wanted={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
  now=int(dt.datetime.now(dt.timezone.utc).timestamp());today=now//86400
- for p in root.glob('*/SavedVariables'):
+ for p in filter(None,[owner_saved(root)]):
   def load(name,key=None):
    f=p/(name+'.lua')
    if f.exists():saved[alias+name]=dt.datetime.fromtimestamp(f.stat().st_mtime,dt.timezone.utc).isoformat()
@@ -201,8 +225,9 @@ def snapshot():
   for r,cs in b.items():
    if not isinstance(cs,dict):continue
    for n,c in cs.items():
-    if not isinstance(c,dict) or 'level' not in c:continue
-    market=r+(' Alliance' if c.get('faction') else ' Horde')
+    if not isinstance(c,dict) or 'level' not in c or not owner_key(n,r):continue
+    faction='Alliance' if c.get('faction') is True else 'Horde' if c.get('faction') is False else None
+    market=r+' '+(faction or '')
     mid=alias+hashlib.sha256(market.encode()).hexdigest()[:8]
     if market in a and mid not in markets:
      prices=markets[mid]={};history[mid]={}
@@ -218,19 +243,19 @@ def snapshot():
        day=max(map(int,h),default=None)
        prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
     done=q.get(n,{}).get('complete')
-    faction='Alliance' if c.get('faction') else 'Horde'
     recipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,zh) if dfp else None
     bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)}
     wanted.setdefault(mid,set()).update(int(i) for i in (recipes or {}).get('vendor',{}))
     wanted[mid].update(x['id'] for bag in bags.values() for x in bag)
-    character=dict(auctionMarket=alias+faction,postingAccount=alias,id=alias+hashlib.sha256((n+' '+r).encode()).hexdigest()[:8],job=c['class'],level=c['level'],copper=c.get('money'),market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes)
-    if n==OWNER and (p.parent/'91'/OWNER.replace(' ','-')/'SavedVariables').is_dir():
+    cash=c.get('money')
+    character=dict(auctionMarket=alias+faction if faction else None,postingAccount=alias,id=character_id(p,text(n),text(r)),job=c['class'],level=c['level'],copper=cash if type(cash) is int and cash>=0 else None,market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes)
+    if faction and isinstance(n,str):
      companion=Path.home()/'Library/Application Support/ForeverMCP/live-state.json'
      observations=owner_instance_observations(companion,character['id'])
      character['context']=read_character_context(p,addons,read,r,faction,now,character['questieCompleted'],
                                                   observations,job=character['job'],level=character['level'])
     chars.append(character)
- if not chars:raise ValueError('No cached characters')
+ if len(chars)!=1:raise ValueError('Expected one saved owner character')
  for mid,series in history.items():
   selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:HISTORY_ITEMS]
   history[mid]={i:series[i] for i in selected}

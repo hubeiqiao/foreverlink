@@ -39,7 +39,7 @@ class AuctionHouseTest(unittest.TestCase):
     def test_visits_from_saved_variables(self):
         self.assertEqual(snapshot.visits({'ahVisits': {2: {'market': 'neutral'}, 1: {'market': 'faction'}}}), [{'market': 'faction'}, {'market': 'neutral'}])
         self.assertEqual(snapshot.scan_market(5000, [{'market': 'neutral', 'open': 4000}]), 'neutral')  # still open
-        self.assertEqual(snapshot.scan_market(5000, []), 'faction')
+        self.assertEqual(snapshot.scan_market(5000, []), 'house-unknown')
 
 
 if __name__ == '__main__':
