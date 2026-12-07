@@ -46,6 +46,22 @@ assert.equal(raid.attunement.status, 'not_required')
 assert.equal(raid.raid.gates[0].standing, 'Friendly')
 assert.equal(raid.raid.gates[0].after_bosses, 5)
 assert.equal(raid.upcoming.length, 0)
+// Before Barrow Deeps opens there is no Watchers standing to observe or earn.
+const early = Date.parse('2026-12-07T12:00:00Z') / 1000
+const noRep = {currentCharacter: profile.id, characters: {[profile.id]: {sections: {}}}}
+const earlyCall = (name, args = {}) => executeTool(name, args, {snapshot, live: noRep, db}, early)
+const earlyGate = earlyCall('raid_ready', {instance: 'Barrow Deeps'}).raid.gates[0]
+assert.equal(earlyGate.gate_status, 'not_yet_available')
+assert.equal(earlyGate.available_from, '2026-12-09T23:00:00Z')
+assert.equal(earlyGate.standing, null)
+assert.match(earlyGate.why, /^Barrow Deeps opens .*before then\.$/)
+const earlyRep = earlyCall('reputation_plan', {faction: 'The Watchers'})
+assert.equal(earlyRep.status, 'not_yet_available')
+assert.equal(earlyRep.available_from, '2026-12-09T23:00:00Z')
+assert.match(earlyRep.reason, /^Barrow Deeps opens /)
+const lateGate = executeTool('raid_ready', {instance: 'Barrow Deeps'}, {snapshot, live: noRep, db}, now / 1000).raid.gates[0]
+assert.equal(lateGate.gate_status, 'unconfirmed')
+assert.equal(executeTool('reputation_plan', {faction: 'The Watchers'}, {snapshot, live: noRep, db}, now / 1000).status, 'unknown')
 for (const name of ['MC', 'BWL', 'Naxxramas', '7848']) {
   assert.equal(call('quest_chain', {quest: name}).status, 'not_in_forever')
 }

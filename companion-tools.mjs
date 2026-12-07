@@ -1,4 +1,4 @@
-import {blockedInstance, classicOrigin, foreverRaids, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
+import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCash, characterState, defaultCharacter, feedStatus, itemNames } from './live-tools.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
@@ -160,7 +160,7 @@ function withAmmo(ammo, names) {
   return ammo ? {...ammo, ...(ammo.id ? {name: names[ammo.id] ?? null} : {})} : null
 }
 
-function reputationGate(gate, snapshot, char, c) {
+function reputationGate(gate, snapshot, char, c, raid, now) {
   const factions = snapshot?.factions_en ?? {}
   const matches = row => [row.name, factions[row.id]].some(name => normalized(name) === normalized(gate.faction))
   const live = c?.sections?.rep
@@ -170,6 +170,8 @@ function reputationGate(gate, snapshot, char, c) {
   const savedAt = char?.context?.saved_at?.reputation
   const useLive = observed && (!saved || (liveAt || '') >= (savedAt || ''))
   const record = useLive ? observed : saved
+  const pending = !record && gateBeforeOpen(raid, gate, now)
+  if (pending) return {...gate, standing: null, value: null, as_of: null, ...pending}
   return {...gate, standing: record?.label ?? record?.standing ?? null, value: record?.value ?? null,
     as_of: (useLive ? liveAt : saved && savedAt) ?? null,
     ...(record ? useLive ? {origin: 'live-game'} : classicOrigin : {}),
@@ -184,7 +186,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names}) {
   const owned = item => bindings?.[item] ? Object.values(bindings[item])
     .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : null
   const raids = foreverRaids.map(raid => ({
-    ...raidSummary(raid, now, owned), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c)),
+    ...raidSummary(raid, now, owned), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c, raid, now)),
     lockout_observed: lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name) ?? null,
   }))
   const upcoming = goalDates.map(r => typeof r === 'string' ? {date: r} : r)

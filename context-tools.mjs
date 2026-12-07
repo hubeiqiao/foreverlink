@@ -1,4 +1,4 @@
-import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, instanceInfo, raidSummary} from './forever-content.mjs'
+import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCash, feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
@@ -310,6 +310,11 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
     rows.push({id: f.id, faction: factionName, standing, to_next: toNext, as_of: at ?? null, quests})
   }
   rows.sort((a, b) => b.quests.length - a.quests.length || a.faction.localeCompare(b.faction))
+  const gate = !rows.length && args.faction && raidGateFor(args.faction)
+  const pending = gate && gateBeforeOpen(gate.raid, gate.gate, view.now)
+  if (pending) return {as_of: latest(savedAt, liveAt, ctx.saved_at?.bindings), status: 'not_yet_available',
+    faction: gate.gate.faction, raid: gate.raid.name, available_from: pending.available_from,
+    reason: pending.why, count: 0, factions: []}
   return {as_of: latest(savedAt, liveAt, ctx.saved_at?.bindings), status: rows.length ? 'known' : 'unknown',
     count: rows.length, factions: limit(rows, args), collapsed_groups: live?.data?.collapsed?.slice(0, 12) || []}
 }

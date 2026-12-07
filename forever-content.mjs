@@ -34,6 +34,20 @@ export function raidSummary(raid, now, owned = null) {
     availability: now >= Date.parse(raid.opens_at) / 1000 ? 'available' : 'announced', forever_verified: true}
 }
 
+// A raid's reputation gate cannot have observed standing before the raid opens.
+export function gateBeforeOpen(raid, gate, now) {
+  if (!(now < Date.parse(raid.opens_at) / 1000)) return null
+  return {gate_status: 'not_yet_available', available_from: raid.opens_at,
+    why: `${raid.name} opens ${raid.opens_at}; no ${gate.faction} standing can be earned before then.`}
+}
+
+export function raidGateFor(faction, norm = v => String(v ?? '').toLowerCase().trim()) {
+  for (const raid of foreverRaids) for (const gate of raid.gates || []) {
+    if (norm(gate.faction).includes(norm(faction)) && norm(faction)) return {raid, gate}
+  }
+  return null
+}
+
 // Final guard for raw character detail, legacy tool names, nested routes, histories and imported sources.
 const instanceFields = ['instance', 'raid', 'dungeon', 'zone', 'location', 'locationZh', 'where', 'source',
   'name', 'nameZh', 'title', 'attunement', 'place', 'group']
