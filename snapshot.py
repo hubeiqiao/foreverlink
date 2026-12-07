@@ -2,6 +2,7 @@ import re,json,datetime as dt,hashlib,sys
 from pathlib import Path
 import cbor2
 from character_context import OWNER, load_goals, owner_instance_observations, read_character_context, read_static
+from knowledge_index import read_knowledge
 from questdb import item_catalog_names
 root=Path('/Applications/World of Warcraft/_forever_/WTF/Account')
 def parse(b, *, single_table=False):
@@ -236,6 +237,7 @@ def snapshot():
  if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
  jobs={c['job'] for c in chars};tt=talent_trees()
  data=read_static(addons,parse,(zh or {}).get('item',{}))
+ data['knowledge']=read_knowledge(addons,parse)
  reward_items={item for row in data['quest_rewards'].values() for item in row['items']}
  missing_names={item for item in reward_items if item not in names['item'] or item not in zh['item']}
  reward_en,reward_zh=item_catalog_names(missing_names)

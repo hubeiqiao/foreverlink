@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
 GAME = Path('/Applications/World of Warcraft/_forever_')
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
@@ -32,7 +33,8 @@ MAX_EVENTS = 300
 MAX_LINE = 1 << 20
 FARM_DAYS = 14
 FARM_BATCH = 1200
-OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults'}
+COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
+OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults'} | COMPANION_SECTIONS
 
 
 def line_time(line, now):
@@ -121,6 +123,7 @@ class State:
         self.current = None               # character id of the newest session
         self.farm_owner = farm_owner
         self.farm_events = {}
+        self.combat = CombatHistory()
         self.farm_location = None
         self.players = []                # recent live identity/instance changes, for combat-log attribution
         self.changed = False
@@ -229,6 +232,7 @@ class State:
         self.pending.clear()
         self.seen.clear()
         self.players.clear()
+        self.combat.reset()
         self.farm_location = None
 
     def char(self, cid):
@@ -264,13 +268,20 @@ class State:
         if m:
             self.probe_seen('chatlog', m, line_time(line, now), now)
 
-    def feed_combat(self, line):
+    def feed_combat(self, line, stream=None):
         now = self.now()
         parts = line.split('  ', 1)
-        if len(parts) != 2 or not parts[1].startswith(('ENCOUNTER_START,', 'ENCOUNTER_END,')):
+        if len(parts) != 2:
+            return
+        kind = parts[1].partition(',')[0]
+        if kind not in COMBAT_EVENTS or (kind not in ENCOUNTERS and stream not in self.combat.active):
             return
         f = next(csv_reader(parts[1]))
         lt = line_time(line, now)
+        if lt and now - FARM_DAYS * 86400 <= lt <= now + 60 and self.combat.consume(f, lt, stream):
+            self.changed = True
+        if kind not in ENCOUNTERS:
+            return
         self.touch_source('combatlog', lt or now)
         if not self.current or len(f) < 5:
             return
@@ -325,6 +336,8 @@ class State:
             if rec['source'] != 'savedvariables' or not self.players:
                 self.current = cid
             if rec['source'] != 'savedvariables':
+                if cid != self.farm_owner:
+                    self.combat.mark(rec['eventTime'])
                 inst = body.get('instance', {})
                 identity = (cid, inst.get('name') if inst.get('type') in ('party', 'raid') else None)
                 if not self.players or self.players[-1][1:] != identity:
@@ -337,6 +350,12 @@ class State:
             queue = self.pending.setdefault(session, [])
             queue.append(rec)
             del queue[:-200]
+            return
+        if kind == 'combatIdentity':
+            if cid == self.farm_owner and rec['source'] != 'savedvariables':
+                self.combat.mark(rec['eventTime'], body.get('player'), body.get('pet'), body.get('instance'))
+            return
+        if self.farm_owner and cid != self.farm_owner and kind.removesuffix('.unavailable') in COMPANION_SECTIONS:
             return
         c = self.char(cid)
         meta = {k: rec[k] for k in ('eventTime', 'lineTime', 'observedAt', 'source')}
@@ -448,6 +467,8 @@ class State:
         snap = self.data
         if self.farm_events:
             snap = {**snap, 'farm': {'id': self.farm_owner, 'events': list(self.farm_events.values())}}
+        if self.combat.pending:
+            snap = {**snap, 'combat': {'id': self.farm_owner, 'encounters': list(self.combat.pending.values())}}
         if not include_market:
             return snap
         market = self.market_snapshot()
@@ -468,7 +489,7 @@ def apply_saved(state, path):
     kinds = sorted(last, key=lambda k: (k != 'player', k))  # player first: it names the character
     for seq, kind in enumerate(kinds, 1):
         entry = last[kind]
-        if kind in EVENT_KINDS or not isinstance(entry, dict) or 'body' not in entry:
+        if kind in EVENT_KINDS or kind == 'combatIdentity' or not isinstance(entry, dict) or 'body' not in entry:
             continue
         try:
             # snapshot.read returns Lua strings as latin-1 (other addons store binary); ForeverLink writes UTF-8 JSON.
@@ -626,15 +647,22 @@ def run(game, origin, state_file, interval=0.5, once=False):
             pass
         except Exception as e:
             print(f'could not read ForeverLink SavedVariables ({type(e).__name__})', file=sys.stderr, flush=True)
+        initial = not combat
+        fresh = []
         for p in logs.glob('WoWCombatLog*.txt'):
             if p not in combat:
                 try:
-                    old = time.time() - p.stat().st_mtime > 3600
+                    fresh.append((p.stat().st_mtime, p))
                 except OSError:
                     continue
-                combat[p] = Tail(p, from_end=bool(combat) or old)
+        for i, (modified, p) in enumerate(sorted(fresh, reverse=True)):
+            combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
         for p, tail in list(combat.items()):
-            feed(state.feed_combat, tail.read())
+            resets = tail.resets
+            lines = tail.read()
+            if tail.resets != resets:
+                state.combat.active.pop(p, None)
+            feed(lambda line: state.feed_combat(line, p), lines)
         if state.changed:
             snap = state.snapshot(include_market=False)
             market = state.market_snapshot()
@@ -654,6 +682,7 @@ def run(game, origin, state_file, interval=0.5, once=False):
                 try:
                     if uploader.send(snap, market_body, market_digest):
                         state.farm_events.clear()
+                        state.combat.pending.clear()
                         state.changed = False
                 except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
                     code = getattr(e, 'code', None)

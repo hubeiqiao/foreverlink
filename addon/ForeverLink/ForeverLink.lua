@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.3.0"
+local VERSION = "0.4.0"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -204,13 +204,16 @@ local function emit(kind, payload, force)
   lastHash[kind] = body
   seq = seq + 1
   db.last = db.last or {}
-  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" then db.last[kind] = { t = time(), body = body } end
+  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" then
+    db.last[kind] = { t = time(), body = body }
+  end
   if kind == "auctions" or kind == "auctionResults" or kind == "equip" or kind == "repair" or kind == "stats"
-    or kind == "pet" or kind == "auras" or kind == "played" or kind == "meta" then
+    or kind == "pet" or kind == "auras" or kind == "played" or kind == "meta" or kind == "actionbars"
+    or kind == "macros" or kind == "spellbook" or kind == "pvp" or kind == "achievements" or kind == "collections" then
     db.last[kind].owner = characterKey()
   end
   local now = time()
-  local targets = kind == "ahScan" and {"clog"} or activeSinks()
+  local targets = (kind == "ahScan" or kind == "combatIdentity") and {"clog"} or activeSinks()
   for _, sinkName in ipairs(targets) do
     local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
     for part, chunk in ipairs(list) do
@@ -451,7 +454,19 @@ local function countBags(list)
 end
 
 local function collectBags()
-  return { money = GetMoney(), items = countBags({ 0, 1, 2, 3, 4 }) }
+  local items = countBags({ 0, 1, 2, 3, 4 }) -- equipment bags include quivers and ammo pouches
+  local slot = INVSLOT_AMMO or 0
+  local uses = api(UnitUsesAmmo, "player")
+  local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(api(GetInventoryItemLink, "player", slot))
+  local ammo
+  if type(id) == "number" and id > 0 then
+    local count = 0
+    for _, row in ipairs(items) do if row[1] == id then count = row[2]; break end end
+    ammo = { id = id, count = count, usesAmmo = uses }
+  elseif uses ~= nil then
+    ammo = { usesAmmo = uses }
+  end
+  return { money = GetMoney(), items = items, ammo = ammo }
 end
 
 local function collectBank()
@@ -1137,11 +1152,190 @@ local function collectPrices()
   return { source = "Auctionator", market = market, prices = out }
 end
 
+local function readSpellName(id)
+  local name = api(GetSpellInfo, id)
+  if name then return name end
+  local info = api(C_Spell and C_Spell.GetSpellInfo, id)
+  return type(info) == "table" and info.name or nil
+end
+
+local function collectActionbars()
+  if not has("GetActionInfo") then return nil, "no action slot API" end
+  local slots = {}
+  for i = 1, 120 do
+    local kind, id = api(GetActionInfo, i)
+    if type(id) == "number" and (kind == "spell" or kind == "item" or kind == "macro") then
+      local name
+      if kind == "spell" then name = readSpellName(id)
+      elseif kind == "item" then name = api((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
+      else name = api(GetMacroInfo, id) end
+      slots[#slots + 1] = { slot = i, type = kind, id = id, name = name }
+    end
+  end
+  return { slots = slots }
+end
+
+local MACRO_LINES = { cast = true, castsequence = true, castrandom = true, use = true, userandom = true,
+  showtooltip = true, show = true, petattack = true, petfollow = true, stopcasting = true, startattack = true }
+local function macroBody(body, aliases)
+  local lines = {}
+  for line in body:gmatch("[^\r\n]+") do
+    local head, rest = line:match("^%s*([/#][^%s]+)%s*(.*)$")
+    local command = head and (aliases[head:lower()] or head:sub(2):lower())
+    if command and MACRO_LINES[command] then
+      -- Keep cast/use clauses and common unit tokens. Chat, scripts and named target commands stay local.
+      if command == "petattack" or command == "petfollow" or command == "startattack" or command == "stopcasting" then
+        line = "/" .. command
+      else
+        line = head:sub(1, 1) .. command .. (rest == "" and "" or " " .. rest)
+        local function selector(prefix, unit)
+          if unit:match("^party%d+$") or unit:match("^raid%d+$") or unit == "player" or unit == "pet" or unit == "focus"
+            or unit == "mouseover" or unit == "target" or unit == "targettarget" or unit == "cursor" then return prefix .. unit end
+          return prefix .. "redacted"
+        end
+        line = line:gsub("(@)([^,%]%s]+)", selector):gsub("(target=)([^,%]%s]+)", selector)
+        line = line:gsub("Player%-%d+%-%x+", "[redacted]"):gsub("Pet%-([%w%-]+)", "[redacted]")
+      end
+      lines[#lines + 1] = line
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
+local function collectMacros()
+  if not (has("GetNumMacros") and has("GetMacroInfo")) then return nil, "no macro API" end
+  local account, character = api(GetNumMacros)
+  if type(account) ~= "number" or type(character) ~= "number" then return nil, "macro counts unavailable" end
+  local items, aliases = {}, {}
+  for command in pairs(MACRO_LINES) do
+    for i = 1, 12 do
+      local alias = _G["SLASH_" .. command:upper() .. i]
+      if type(alias) == "string" then aliases[alias:lower()] = command end
+    end
+  end
+  for _, group in ipairs({ {0, account, "account"}, {MAX_ACCOUNT_MACROS or 120, character, "character"} }) do
+    for i = group[1] + 1, group[1] + math.min(group[2], 200) do
+      local name, icon, body = api(GetMacroInfo, i)
+      if type(name) == "string" and type(body) == "string" then
+        items[#items + 1] = { id = i, scope = group[3], name = name, icon = icon, body = macroBody(body, aliases) }
+      end
+    end
+  end
+  return { items = items }
+end
+
+local function collectSpellbook()
+  local book = C_SpellBook or {}
+  local modern = has("C_SpellBook.GetNumSpellBookSkillLines") and has("C_SpellBook.GetSpellBookSkillLineInfo")
+    and has("C_SpellBook.GetSpellBookItemInfo")
+  local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+  local spellType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+  local count = api(modern and book.GetNumSpellBookSkillLines or GetNumSpellTabs)
+  if type(count) ~= "number" then return nil, "no player spellbook API" end
+  local tabs = {}
+  for tab = 1, math.min(count, 32) do
+    local name, offset, size
+    if modern then
+      local row = api(book.GetSpellBookSkillLineInfo, tab)
+      if row and (not row.offSpecID or row.offSpecID == 0) then name, offset, size = row.name, row.itemIndexOffset, row.numSpellBookItems end
+    else
+      local label, _, first, length = api(GetSpellTabInfo, tab)
+      name, offset, size = label, first, length
+    end
+    if type(name) == "string" and type(offset) == "number" and type(size) == "number" then
+      local spells, byName = {}, {}
+      for slot = offset + 1, offset + math.min(size, 750) do
+        local id, label, subtext
+        if modern then
+          local row = api(book.GetSpellBookItemInfo, slot, bank)
+          if row and (not spellType or not row.itemType or row.itemType == spellType) and not row.isFutureSpell and not row.isOffSpec
+            and not api(book.IsSpellBookItemLowRank, slot, bank) then
+            id, label, subtext = row.spellID or row.actionID, row.name, row.subName
+            subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
+          end
+        else
+          local kind, spell = api(GetSpellBookItemInfo, slot, BOOKTYPE_SPELL or "spell")
+          if not kind or kind == "SPELL" then
+            local fallback
+            label, subtext, fallback = api(GetSpellBookItemName, slot, BOOKTYPE_SPELL or "spell")
+            id = spell or fallback
+          end
+        end
+        if type(id) == "number" and id > 0 then
+          label = label or readSpellName(id)
+          local rank = type(subtext) == "string" and tonumber(subtext:match("%d+")) or nil
+          local key = label or id
+          local index = byName[key] or (#spells + 1)
+          local old = spells[index]
+          if not old or (rank or 0) >= (old.rank or 0) then
+            spells[index] = { id = id, name = label, rank = rank }
+            byName[key] = index
+          end
+        end
+      end
+      tabs[#tabs + 1] = { name = name, spells = spells }
+    end
+  end
+  return { tabs = tabs }
+end
+
+local function collectPvp()
+  local today = api(GetPVPSessionStats)
+  local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
+  local week, weekHonor = api(GetPVPThisWeekStats)
+  local lifetime = api(GetPVPLifetimeStats)
+  local rankID = api(UnitPVPRank, "player")
+  local rankName, rank = api(GetPVPRankInfo, rankID)
+  local kills = { lifetime = lifetime, session = today, yesterday = yesterday, week = week }
+  local data = {
+    honorableKills = next(kills) and kills or nil, rank = rank or (rankID == 0 and 0 or nil), rankName = rankName,
+    rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor, yesterdayHonor = yesterdayHonor,
+    honor = api(UnitHonor, "player") or api(GetHonorCurrency), honorMax = api(UnitHonorMax, "player"),
+  }
+  if next(data) then return data end
+  return nil, "no honor API"
+end
+
+local function collectAchievements()
+  local total, completed = api(GetNumCompletedAchievements)
+  local points = api(GetTotalAchievementPoints)
+  if completed ~= nil or points ~= nil then return { completed = completed, total = total, points = points } end
+  return nil, "no achievement counts"
+end
+
+local function collectCollections()
+  local mounts = api(GetNumCompanions, "MOUNT")
+  local pets = api(GetNumCompanions, "CRITTER")
+  local _, battlePets = api(C_PetJournal and C_PetJournal.GetNumPets)
+  local mountIDs = api(C_MountJournal and C_MountJournal.GetMountIDs)
+  if type(mountIDs) == "table" and has("C_MountJournal.GetMountInfoByID") then
+    local known, collected = 0, 0
+    for _, id in ipairs(mountIDs) do
+      local present = select(11, api(C_MountJournal.GetMountInfoByID, id))
+      if type(present) == "boolean" then known = known + 1; if present then collected = collected + 1 end end
+    end
+    if known > 0 then mounts = collected end
+  end
+  local toys = api(C_ToyBox and C_ToyBox.GetNumLearnedToys)
+  local data = { mounts = mounts, companionPets = pets, battlePets = battlePets, toys = toys }
+  if next(data) then return data end
+  return nil, "no collection counts"
+end
+
+local function collectCombatIdentity()
+  local player = api(UnitGUID, "player")
+  if type(player) ~= "string" then return nil, "no player GUID API" end
+  local instance, kind = api(GetInstanceInfo)
+  return { player = player, pet = api(UnitGUID, "pet"), instance = (kind == "raid" or kind == "party") and instance or nil }
+end
+
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
   lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
   stats = collectStats, pet = collectPet, auras = collectAuras, meta = collectMeta, repair = collectRepair,
+  actionbars = collectActionbars, macros = collectMacros, spellbook = collectSpellbook, pvp = collectPvp,
+  achievements = collectAchievements, collections = collectCollections, combatIdentity = collectCombatIdentity,
 }
 
 local schedule
@@ -1197,6 +1391,9 @@ local events = {
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
+  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
+  PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
+  ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
   PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet",
   CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta",
   TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
@@ -1239,7 +1436,13 @@ local function capabilities()
     "GetCombatRatingBonus", "GetInventoryItemLink", "GetInventoryItemDurability", "GetRepairAllCost",
     "UnitCreatureFamily", "GetPetHappiness", "GetPetLoyalty", "GetPetTalentPoints", "GetPetTrainingPoints",
     "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetTrainingPoints",
-    "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo" }) do
+    "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo",
+    "GetActionInfo", "GetNumMacros", "GetMacroInfo", "GetNumSpellTabs", "GetSpellTabInfo", "GetSpellBookItemInfo",
+    "C_SpellBook.GetNumSpellBookSkillLines", "C_SpellBook.GetSpellBookItemInfo", "C_SpellBook.IsSpellBookItemLowRank", "UnitUsesAmmo", "UnitGUID",
+    "GetPVPLifetimeStats", "GetPVPSessionStats", "GetPVPYesterdayStats", "GetPVPThisWeekStats", "UnitPVPRank", "GetPVPRankInfo",
+    "GetPVPRankProgress", "UnitHonor", "GetHonorCurrency", "GetNumCompletedAchievements", "GetTotalAchievementPoints",
+    "GetNumCompanions", "C_MountJournal.GetMountIDs", "C_MountJournal.GetMountInfoByID", "C_PetJournal.GetNumPets",
+    "C_ToyBox.GetNumLearnedToys" }) do
     caps[p] = has(p)
   end
   return caps
@@ -1260,7 +1463,7 @@ end
 
 local function fullSync()
   for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
-    "stats", "pet", "auras", "meta" }) do run(kind) end
+    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections" }) do run(kind) end
   if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
   if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
 end
@@ -1312,6 +1515,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "PLAYER_ENTERING_WORLD" then
     if db.chatlog and LoggingChat and not LoggingChat() then LoggingChat(true) end
     setCombatLogging()
+    run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
     emit("hello", { version = VERSION, build = select(4, GetBuildInfo()), sinks = activeSinks(), caps = capabilities(),
       chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
@@ -1331,12 +1535,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
     schedule("equip", 1)
     schedule("stats", 1)
+    schedule("bags", 1)
   elseif event == "UNIT_AURA" and arg1 == "player" then
     schedule("auras", 1)
     schedule("stats", 1)
   elseif (event == "UNIT_PET" and arg1 == "player") or
     ((event == "UNIT_HAPPINESS" or event == "UNIT_LEVEL" or event == "UNIT_MAXHEALTH") and arg1 == "pet") then
     schedule("pet", 1)
+    if event == "UNIT_PET" then run("combatIdentity") end
   elseif event == "MERCHANT_SHOW" then
     run("repair") -- read while the quote is available; never query from a deferred combat retry
   elseif event == "TIME_PLAYED_MSG" then
@@ -1399,9 +1605,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if kind then
       if kind == "player" then setCombatLogging() end
       schedule(kind, kind == "recipes" and 1 or 0.5)
-      if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1) end
+      if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if kind == "skills" then schedule("meta", 1) end
-      if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6) end
+      if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end
+      if kind == "macros" or kind == "spellbook" then schedule("actionbars", 1) end
     end
   end
 end)

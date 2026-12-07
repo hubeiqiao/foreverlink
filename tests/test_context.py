@@ -10,6 +10,7 @@ import cbor2
 
 import questdb
 from character_context import read_character_context, read_static, load_goals, owner_instance_observations
+from knowledge_index import read_knowledge
 from snapshot import parse, read
 
 
@@ -246,3 +247,27 @@ class ContextTest(unittest.TestCase):
         self.assertIsNone(load_goals(path))
         path.write_text('{"gold_target_copper":9000000,"priorities":["rep","gold"]}')
         self.assertEqual(load_goals(path)['priorities'], ['rep', 'gold'])
+
+    def test_knowledge_indexes_literal_tables_without_running_addon_code(self):
+        self.write('DungeonsForeverClass/Core/Data/Data_ClassCombat.lua', '''
+            error("must not execute")
+            ns.ClassCombat = {spells={HUNTER={{"Custom Shot",60,234000,234001}}},
+                rotation={HUNTER={mm={st={{spell="Custom Shot"}}}}}}
+        ''')
+        self.write('DungeonsForeverSpell/Core/Data/Data_SpellBook.lua', '''
+            ns.SpellBookData = {HUNTER={tabs={{spells={{name="自定义射击",id=234001,learnLv=60}}}}}}
+        ''')
+        self.write('DungeonsForeverPvP/Core/Data/Data_PvPRanks.lua', 'ns.PvPRankData = {ranks={[4]={pts=1200,cum=3900}}}')
+        self.write('AtlasLootClassic_DungeonsAndRaids/data.lua', '''
+            data["MoltenCore"] = { items = {{ npcID = 123,
+                [NORMAL_DIFF] = {
+                    { 1, 234002 }, -- Item
+                },
+            }} }
+        ''')
+        data = read_knowledge(self.addons, parse)
+        self.assertEqual(data['spells'], [{'ids': [234000, 234001], 'name': 'Custom Shot', 'nameZh': '自定义射击', 'level': 60}])
+        self.assertEqual(data['rotations'], {'mm': [234000]})
+        self.assertEqual(data['ranks'][4], {'points': 1200, 'cumulative': 3900})
+        self.assertEqual(data['raids']['MoltenCore']['items'], [234002])
+        self.assertIn('DungeonsForeverClass', data['sources'])

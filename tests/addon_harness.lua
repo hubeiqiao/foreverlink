@@ -110,7 +110,7 @@ local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
 function GetQuestID() return 92533 end
-function GetInventoryItemID(_, slot) return ({ [2] = 15411, [11] = 19325 })[slot] end
+function GetInventoryItemID(_, slot) return ({ [0] = 3030, [2] = 15411, [11] = 19325 })[slot] end
 local combat = false
 local attackPower, durability = 800, 35
 if scenario ~= "no-state-apis" then
@@ -167,7 +167,7 @@ if scenario ~= "no-state-apis" then
     end
   end
 end
-C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
+C_Item = { GetItemInfo = function(id) if id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {
   GetBestMapForUnit = function() return 9001 end,
@@ -206,10 +206,51 @@ function GetSkillLineInfo(i)
   if i == 1 then return "Riding", false, false, 75, 0, 0, 150 end
   return "Unrelated", false, false, 250, 0, 0, 300
 end
+if scenario ~= "no-state-apis" then
+  function GetActionInfo(slot)
+    if slot == 1 then return "spell", 75 end
+    if slot == 120 then return "macro", 121 end
+  end
+  function GetNumMacros() return 1, 1 end
+  SLASH_CAST2 = "/施放"
+  function GetMacroInfo(i)
+    if i == 1 then return "Shot", 42, "/cast Auto Shot\n/whisper PrivateOther secret" end
+    if i == 121 then return "Trap", 43, "/施放 [@PrivateOther] Freezing Trap" end
+  end
+  function GetSpellInfo(id) return ({[75] = "Auto Shot", [3044] = "Arcane Shot", [14281] = "Arcane Shot"})[id] end
+  function GetNumSpellTabs() return 1 end
+  function GetSpellTabInfo() return "Marksmanship", 1, 0, 3 end
+  function GetSpellBookItemInfo(i) return "SPELL", ({75, 3044, 14281})[i] end
+  function GetSpellBookItemName(i) return GetSpellInfo(({75, 3044, 14281})[i]), ({"", "Rank 1", "Rank 2"})[i] end
+  if scenario == "modern-loadout" then
+    GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo, GetSpellBookItemName = nil, nil, nil, nil
+    Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 2 } }
+    C_SpellBook = {
+      GetNumSpellBookSkillLines = function() return 1 end,
+      GetSpellBookSkillLineInfo = function() return {name = "Marksmanship", itemIndexOffset = 0, numSpellBookItems = 3} end,
+      GetSpellBookItemInfo = function(i)
+        local id = ({75, 3044, 14281})[i]
+        return {itemType = 2, spellID = id, name = GetSpellInfo(id), subName = ({"", "Rank 1", "Rank 2"})[i]}
+      end,
+    }
+  end
+  function GetPVPLifetimeStats() return 120, 0, 6 end
+  function GetPVPSessionStats() return 3, 0 end
+  function GetPVPYesterdayStats() return 9, 320 end
+  function GetPVPThisWeekStats() return 30, 850 end
+  function UnitPVPRank() return 9 end
+  function GetPVPRankInfo() return "Sergeant", 3 end
+  function GetPVPRankProgress() return 0.4 end
+  function GetNumCompletedAchievements() return 500, 20 end
+  function GetTotalAchievementPoints() return 100 end
+  C_PetJournal = { GetNumPets = function() return 100, 5 end }
+end
 C_Container = {
-  GetContainerNumSlots = function(bag) return bag == 0 and 3 or 0 end,
+  GetContainerNumSlots = function(bag) return bag == 0 and 4 or bag == 4 and 1 or 0 end,
   GetContainerItemInfo = function(bag, slot)
-    local items = { { itemID = 2453, stackCount = 7 }, { itemID = 2452, stackCount = 4 }, { itemID = 2453, stackCount = 3 } }
+    if bag == 4 then return { itemID = 3030, stackCount = 70 } end
+    local items = { { itemID = 2453, stackCount = 7 }, { itemID = 2452, stackCount = 4 }, { itemID = 2453, stackCount = 3 },
+      { itemID = 3030, stackCount = 30 } }
     return items[slot]
   end,
 }
@@ -363,10 +404,11 @@ local output = table.concat(lines, "\n")
 for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
   assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)
 end
-for _, kind in ipairs({"stats", "pet", "auras", "repair"}) do
+for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections"}) do
   local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
   assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
 end
 assert(not output:find(" error 1/", 1, true), "unexpected collector error")
 assert(not output:find("Otherguy", 1, true), "another character leaked")
+assert(not output:find("PrivateOther", 1, true), "named macro target leaked")
 io.write(output, "\n")

@@ -133,7 +133,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(raptor['objectives'][0]['need'], 10)
         self.assertTrue(q['quests'][1]['complete'])
         self.assertEqual(c['recipes']['Alchemy']['data']['recipes'][0]['mats'], [[2453, 1], [2452, 1]])
-        self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10})
+        self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10, 3030: 100})
         self.assertNotIn('prices', c['sections'])  # no auction house opened: the read cannot be told apart by house
         saved = c['sections']['pricesSaved']['data']
         self.assertEqual(saved['market'], 'saved')
@@ -332,6 +332,49 @@ class LiveTest(unittest.TestCase):
         encounter(90, 3)
         events = [e for e in st.snapshot()['farm']['events'] if e['kind'] == 'encounter']
         self.assertEqual([(e['eventTime'], e['data']) for e in events], [(at + 30, {'instance': 'Cavern'})])
+
+    def test_loadout_collectors_and_capabilities(self):
+        for scenario in ('basic', 'modern-loadout'):
+            st = self.state_from(as_general_log(addon_lines(scenario)))
+            c = st.snapshot()['characters']['id-Hunterx']
+            d = {k: row['data'] for k, row in c['sections'].items()}
+            self.assertEqual([r['slot'] for r in d['actionbars']['slots']], [1, 120])
+            self.assertEqual([r['scope'] for r in d['macros']['items']], ['account', 'character'])
+            self.assertIn('/cast [@redacted] Freezing Trap', d['macros']['items'][1]['body'])
+            self.assertEqual([r['id'] for r in d['spellbook']['tabs'][0]['spells']], [75, 14281])
+            self.assertEqual(d['bags']['ammo'], {'id': 3030, 'count': 100})
+            self.assertEqual(d['pvp']['honorableKills'], {'lifetime': 120, 'session': 3, 'yesterday': 9, 'week': 30})
+            self.assertEqual(d['pvp']['rank'], 3)
+            self.assertEqual(d['achievements']['completed'], 20)
+            self.assertEqual(d['collections']['battlePets'], 5)
+            self.assertTrue(c['client']['data']['caps']['GetNumCompletedAchievements'])
+        other = self.state_from(as_general_log(addon_lines()), farm_owner='id-Other')
+        self.assertNotIn('macros', other.snapshot()['characters']['id-Hunterx']['sections'])
+
+    def test_own_combat_history_filters_others_and_counts_damage(self):
+        at = 1796400000
+        st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Hunterx","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"Player-1-1","pet":"Pet-1-2","instance":"Cavern"}' % at)
+
+        def fight(offset, payload):
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            st.feed_combat(f'{stamp}  {payload}')
+
+        fight(10, 'ENCOUNTER_START,1,"Boss",9,5')
+        fight(11, 'SPELL_DAMAGE,Player-1-1,"Own",0x1,0x0,Creature-1,"Target",0x2,0x0,75,"Auto Shot",1,100,10,1,0,0,0,nil,nil,nil')
+        advanced = ','.join(['Pet-1-3', 'Player-1-1'] + ['0'] * 17)
+        fight(12, f'SPELL_DAMAGE,Pet-1-3,"OtherPetLabel",0x1,0x0,Creature-1,"Target",0x2,0x0,17253,"Bite",1,{advanced},50,80,0,1,0,0,0,nil,nil,nil,ST')
+        fight(13, 'SPELL_DAMAGE,Player-1-9,"OtherName",0x1,0x0,Creature-1,"Target",0x2,0x0,99,"OtherSpell",1,200,0,1,0,0,0,nil,nil,nil')
+        fight(14, 'UNIT_DIED,0000000000000000,nil,0x0,0x0,Player-1-1,"Own",0x1,0x0,0')
+        fight(14, 'UNIT_DIED,0000000000000000,nil,0x0,0x0,Player-1-9,"OtherName",0x1,0x0,0')
+        fight(20, 'ENCOUNTER_END,1,"Boss",9,5,1')
+        snap = st.snapshot()
+        report, = snap['combat']['encounters']
+        self.assertEqual((report['damage'], report['petDamage'], report['deaths'], report['duration']), (90, 50, 1, 10))
+        self.assertEqual([a['id'] for a in report['abilities']], [75, 17253])
+        for secret in ('Player-1-', 'Pet-1-', 'OtherName', 'Target', 'OtherPetLabel', 'combatIdentity'):
+            self.assertNotIn(secret, json.dumps(snap))
 
     def test_profession_with_space_and_utf8_split_across_chunks(self):
         lines = addon_lines('utf8')

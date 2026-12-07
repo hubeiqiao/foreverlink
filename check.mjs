@@ -3,6 +3,8 @@ import {contextToolNames} from './context-tools.mjs'
 import {liveToolNames} from './live-tools.mjs'
 import {questToolNames} from './quest-tools.mjs'
 import {gearToolNames} from './gear-tools.mjs'
+import {farmTool} from './farm-tools.mjs'
+import {companionNames} from './companion-tools.mjs'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 const d=JSON.parse(fs.readFileSync(process.argv[2]))
@@ -15,7 +17,7 @@ const rpc=async(method,params)=> (await (await call(e.READ_TOKEN,{id:1,method,pa
 assert.ok((await rpc('initialize')).capabilities.tools)
 const listed = new Set((await rpc("tools/list")).tools.map(t => t.name))
 assert.deepEqual(listed, new Set(['summary', 'character', 'price', ...liveToolNames,
- ...questToolNames, ...gearToolNames, ...contextToolNames]))
+ ...questToolNames, ...gearToolNames, ...contextToolNames, farmTool.name, ...companionNames]))
 const c=d.characters.find(c=>Object.keys(d.markets[c.market]||{}).length),item=Object.keys(d.markets[c.market])[0]
 for(const name of ['summary','character','price']){
  const args={id:c.id,item}

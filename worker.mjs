@@ -3,6 +3,7 @@ import { questTools, questToolNames, questChain } from './quest-tools.mjs'
 import { gearTools, gearToolNames, gearUpgrades, upgradePerGold } from './gear-tools.mjs'
 import { contextTools, contextToolNames, contextQuery } from './context-tools.mjs'
 import { farmTool, farmReport } from './farm-tools.mjs'
+import { companionNames, companionQuery, companionTools } from './companion-tools.mjs'
 const MAX_LIVE_BYTES=4<<20
 const liveStub=env=>env.LIVE.get(env.LIVE.idFromName('owner'))
 const isRecord=d=>d!==null&&typeof d==='object'&&!Array.isArray(d)
@@ -11,9 +12,10 @@ const validMarket=d=>isRecord(d.scans)&&isRecord(d.priceHistory)&&Object.values(
   (key==='ahScan'||key==='ahScanNeutral')&&isRecord(sec)&&isRecord(sec.data)))
 const snapshotTools=['summary','character','price'].map(name=>({
  name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs with observed stats, equipment, pet, buffs and character metadata when available.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
- inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
+ inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{includeLoadout:{type:'boolean',description:'Include action slots, spellbook, and macro bodies with named targets and other private lines removed.'}})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 }))
-const tools=[...snapshotTools,...liveTools,...questTools,...gearTools,...contextTools,farmTool]
+const catalog=[...snapshotTools,...liveTools,...questTools,...gearTools,...contextTools,farmTool,...companionTools]
+const tools=catalog.map(t=>({...t,description:t.description+' See whoami for sources and freshness.'}))
 export function query(d,name,a={}){
  if(name==='summary')return {savedUTC:d.savedUTC,characters:d.characters.map(({id,job,level,copper,market,questieCompleted})=>({id,job,level,copper,market,questCount:questieCompleted?.length??null}))}
  const c=d.characters.find(x=>x.id===a.id)
@@ -58,11 +60,24 @@ export async function handleMcp(req,env){
  if(m.id===undefined)return new Response(null,{status:202})
  const reply=x=>Response.json({jsonrpc:'2.0',id:m.id,...x},{headers:{'Cache-Control':'no-store'}})
  let result={}
- if(m.method==='initialize')result={protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'forever-us',version:'0.4.0'}}
+ if(m.method==='initialize')result={protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'forever-us',version:'0.5.0'},instructions:'Call whoami for the owner, source freshness and tool guide.'}
  else if(m.method==='tools/list')result={tools}
  else if(m.method==='tools/call'){
  try{const d=await env.DATA.get('latest','json'),name=m.params?.name,args=m.params?.arguments||{}
- if(name==='farm_report'){
+ if(companionNames.has(name)){
+  const owner=d?.characters?.find(c=>c.context)?.id
+  const stub=env.LIVE?liveStub(env):null
+  const needsCatalog=name==='whoami'||name==='raid_ready'
+  const [live,history,histories,db,gear]=await Promise.all([
+   stub?stub.get(needsCatalog):null,stub&&name==='my_combat'?stub.getCombat(owner):null,
+   stub&&name==='whoami'?stub.historyStatus(owner):null,
+   needsCatalog?env.DATA.get('questdb','json'):null,needsCatalog?env.DATA.get('gear','json'):null,
+  ])
+  const out=companionQuery(d,live,name,args,Date.now()/1000,{
+   owner:owner??history?.id,encounters:history?.encounters??[],histories,db,gear,tools:catalog
+  })
+  result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
+ }else if(name==='farm_report'){
   const owner=d?.characters?.find(c=>c.context)?.id
   const [live,history,qdb,gear]=await Promise.all([
    env.LIVE?liveStub(env).get():null,env.LIVE?liveStub(env).getFarm(owner):null,
@@ -78,7 +93,7 @@ export async function handleMcp(req,env){
  }else if(name==='character'){
   const live=env.LIVE?await liveStub(env).get(false):null
   const cached=d?.characters?.find(c=>c.id===args.id)
-  const state=characterState(live,args.id)
+  const state=characterState(live,args.id,Date.now()/1000,args.includeLoadout===true)
   if(!cached&&!state)throw Error('Unknown character')
   const out={...(cached??{id:args.id}),...(state?{live:state}:{})}
   result={content:[{type:'text',text:JSON.stringify(out)}]}

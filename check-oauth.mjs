@@ -144,7 +144,8 @@ try {
     console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'my_auctions', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold', 'net_worth', 'income', 'attunements', 'reputation_plan', 'next_steps', 'farm_report'])
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'my_auctions', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold', 'net_worth', 'income', 'attunements', 'reputation_plan', 'next_steps', 'farm_report', 'whoami', 'loadout_audit', 'raid_ready', 'my_combat', 'pvp_status'])
+  assert.ok(listed.result.tools.every(t => t.description.includes('whoami')))
   const auctions = await (await post('/mcp', {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'my_auctions'}}, authHeaders)).json()
   assert.deepEqual(auctions.result.structuredContent.listings, [])
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
@@ -170,8 +171,13 @@ try {
     farmEvent('expired', at - 15 * 86400, 'moneyLoot', {copper: 9000000}),
     farmEvent('oversize', at, 'location', {zone: '测'.repeat(800)}),
   ]}
+  const encounter = {key: '1:9:123', id: 1, instance: 'Test Dungeon', encounter: 'Test Boss',
+    eventTime: at, start: at - 20, duration: 20, damage: 1100, petDamage: 400, deaths: 1, abilities: [], sourceGUID: 'Private-GUID'}
+  const combat = {id: 'test', encounters: [encounter, {...encounter, key: 'old', eventTime: at - 15 * 86400}]}
   liveState.characters.test.sections.stats = {eventTime: at, data: {rangedCrit: 25}}
-  for (const doc of [{...liveState, farm}, {...liveState, farm}, liveState]) {
+  liveState.characters.test.sections.pvp = {eventTime: at, data: {rank: 3}}
+  liveState.characters.test.sections.macros = {eventTime: at, data: {items: [{id: 1, name: 'Test', body: '/cast Test'}]}}
+  for (const doc of [{...liveState, farm, combat}, {...liveState, farm, combat}, liveState]) {
     assert.equal((await post('/live', doc, headers, 'PUT')).status, 204)
   }
   const call = async (name, args = {}) => (await (await post('/mcp',
@@ -182,6 +188,15 @@ try {
   assert.equal(farmResult.upgrade_per_gold.status, 'unknown')
   const char = JSON.parse((await call('character', {id: 'test'})).content[0].text)
   assert.equal(char.live.stats.rangedCrit, 25)
+  assert.equal(char.live.macros, undefined)
+  assert.equal(JSON.parse((await call('character', {id: 'test', includeLoadout: true})).content[0].text).live.macros.items.length, 1)
+  const info = (await call('whoami')).structuredContent
+  assert.equal(info.sources.combatAndFarmHistory.combat.count, 1)
+  assert.equal(info.tools.find(x => x.name === 'my_combat').name, 'my_combat')
+  assert.equal((await call('pvp_status')).structuredContent.rank, 3)
+  const fights = (await call('my_combat')).structuredContent.encounters
+  assert.deepEqual(fights.map(r => [r.dps, r.petDps]), [[55, 20]])
+  assert.ok(!JSON.stringify(fights).includes('Private-GUID'))
 
   const ns = await mf.getDurableObjectNamespace('LIVE')
   const stub = ns.get(ns.idFromName('owner'))
@@ -191,8 +206,13 @@ try {
   const capped = (await stub.getFarm('test')).events
   assert.equal(capped.length, 8192)
   assert.ok(capped.every(e => e.eventTime === at + 1), 'retained newest events when full')
+  const combatBulk = Array.from({length: 260}, (_, i) => ({...encounter, key: 'new:' + i, eventTime: at + 1}))
+  assert.equal((await post('/live', {...liveState, combat: {id: 'test', encounters: combatBulk}}, headers, 'PUT')).status, 204)
+  assert.equal((await stub.getCombat('test')).encounters.length, 256)
+  assert.equal((await stub.get(false)).combat, undefined)
   console.log('Live state: Durable Object write/read, write-only credential, quests and quest_chain tools passed.')
   console.log('Farm history: retry, state replacement, retention, size cap and MCP reads passed.')
+  console.log('Companion: tool discovery, optional loadout, owner combat retention and PvP passed.')
   console.log('OAuth discovery, registration, owner consent, PKCE, KV read, and write credential separation passed.')
 } finally {
   await mf.dispose()

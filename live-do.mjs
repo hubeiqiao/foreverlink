@@ -1,10 +1,18 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
 
-const FARM_ROWS = 8192
-const FARM_ROW_BYTES = 768
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair'])
 const utf8 = new TextEncoder()
+const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.eventTime, data: e.data} : null
+const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 && Array.isArray(e.abilities) ? {
+  ...Object.fromEntries(['id', 'encounter', 'difficulty', 'instance', 'start', 'eventTime', 'duration', 'success',
+    'damage', 'petDamage', 'deaths', 'petDeaths', 'ownerEvents'].map(k => [k, e[k]])),
+  abilities: e.abilities.slice(0, 8).map(a => ({id: a.id, name: a.name, pet: a.pet, damage: a.damage})),
+} : null
+const histories = [
+  {field: 'farm', rows: 'events', table: 'farm_event', limit: 8192, bytes: 768, pack: farmRecord},
+  {field: 'combat', rows: 'encounters', table: 'combat_event', limit: 256, bytes: 3072, pack: combatRecord},
+]
 
 // Previous companions sent both documents together on /live.
 function takeMarket(state) {
@@ -31,10 +39,13 @@ export class LiveState extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS farm_event (
-      owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL,
-      PRIMARY KEY (owner, key))`)
-    ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS farm_time ON farm_event (at)')
+    for (const {table} of histories) {
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (
+        owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL,
+        PRIMARY KEY (owner, key))`)
+      const index = table === 'farm_event' ? 'farm_time' : 'combat_time'
+      ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${index} ON ${table} (at)`)
+    }
   }
   put(doc, market = false) {
     const { sql } = this.ctx.storage
@@ -45,10 +56,12 @@ export class LiveState extends DurableObject {
       }
       const embedded = takeMarket(doc)
       if (embedded) this.putMarket(embedded)
-      const farm = doc.farm
-      delete doc.farm
-      if (typeof farm?.id === 'string' && /^[\w-]{1,64}$/.test(farm.id) && Object.hasOwn(doc.characters, farm.id)
-          && Array.isArray(farm.events)) this.appendFarm(farm)
+      for (const spec of histories) {
+        const history = doc[spec.field]
+        delete doc[spec.field]
+        if (typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
+            && Array.isArray(history[spec.rows])) this.#appendHistory(spec, history.id, history[spec.rows])
+      }
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
         // Move pre-split rows before the first small state replaces them.
         if (!embedded && !this.read('m*')) {
@@ -61,28 +74,44 @@ export class LiveState extends DurableObject {
     })
   }
 
-  appendFarm({id, events}) {
+  #appendHistory({table, limit, bytes, pack}, id, events) {
     const {sql} = this.ctx.storage
     const now = Date.now() / 1000
     const cutoff = now - FARM_DAYS * 86400
     for (const e of events) {
-      if (!farmKinds.has(e?.kind) || !Number.isFinite(e.eventTime) || e.eventTime < cutoff || e.eventTime > now + 60
+      if (!Number.isFinite(e?.eventTime) || e.eventTime < cutoff || e.eventTime > now + 60
           || typeof e.key !== 'string' || !/^[\w:-]{1,80}$/.test(e.key)) continue
-      const json = JSON.stringify({kind: e.kind, eventTime: e.eventTime, data: e.data})
-      if (utf8.encode(json).length > FARM_ROW_BYTES) continue
-      sql.exec('INSERT OR IGNORE INTO farm_event (owner, key, at, json) VALUES (?, ?, ?, ?)', id, e.key, e.eventTime, json)
+      const record = pack(e)
+      if (!record) continue
+      const json = JSON.stringify(record)
+      if (utf8.encode(json).length > bytes) continue
+      sql.exec(`INSERT OR IGNORE INTO ${table} (owner, key, at, json) VALUES (?, ?, ?, ?)`, id, e.key, e.eventTime, json)
     }
-    sql.exec('DELETE FROM farm_event WHERE at < ?', cutoff)
-    sql.exec(`DELETE FROM farm_event WHERE rowid IN
-      (SELECT rowid FROM farm_event ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)`, FARM_ROWS)
+    sql.exec(`DELETE FROM ${table} WHERE at < ?`, cutoff)
+    sql.exec(`DELETE FROM ${table} WHERE rowid IN
+      (SELECT rowid FROM ${table} ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)`, limit)
   }
 
-  getFarm(id = null) {
+  #getHistory({table, rows}, id) {
     const {sql} = this.ctx.storage
     const cutoff = Date.now() / 1000 - FARM_DAYS * 86400
-    id ??= sql.exec('SELECT owner FROM farm_event WHERE at >= ? ORDER BY at DESC LIMIT 1', cutoff).toArray()[0]?.owner ?? null
-    return {id, events: id ? sql.exec('SELECT json FROM farm_event WHERE at >= ? AND owner = ? ORDER BY at, rowid', cutoff, id)
+    id ??= sql.exec(`SELECT owner FROM ${table} WHERE at >= ? ORDER BY at DESC LIMIT 1`, cutoff).toArray()[0]?.owner ?? null
+    return {id, [rows]: id ? sql.exec(`SELECT json FROM ${table} WHERE at >= ? AND owner = ? ORDER BY at, rowid`, cutoff, id)
       .toArray().map(row => JSON.parse(row.json)) : []}
+  }
+
+  getFarm(id = null) { return this.#getHistory(histories[0], id) }
+
+  getCombat(id = null) { return this.#getHistory(histories[1], id) }
+
+  historyStatus(id = null) {
+    const cutoff = Date.now() / 1000 - FARM_DAYS * 86400
+    const {sql} = this.ctx.storage
+    return Object.fromEntries(histories.map(({field, table}) => {
+      const row = sql.exec(`SELECT count(*) AS count, max(at) AS newest FROM ${table} WHERE at >= ? AND (? IS NULL OR owner = ?)`,
+        cutoff, id, id).one()
+      return [field, {count: row.count, as_of: row.newest ? new Date(row.newest * 1000).toISOString() : null}]
+    }))
   }
 
   putMarket(doc) {

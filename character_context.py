@@ -490,13 +490,18 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
 
 
 def read_static(addons, parse, names_zh):
+    sources = {}
+
     def load(relative, variable):
         path = addons / relative
         if not path.is_file():
             return {}
         source = path.read_bytes()
         assignment = re.search(rb'^\s*' + re.escape(variable.encode()) + rb'\s*=\s*', source, re.M)
-        return parse(source[assignment.end():], single_table=True) if assignment else {}
+        if not assignment:
+            return {}
+        sources[str(relative)] = stamp(path)
+        return parse(source[assignment.end():], single_table=True)
 
     base = Path('DungeonsForeverFaction/Core/Data')
     factions = load(base / 'Data_Factions.lua', 'ns.FactionsData')
@@ -526,7 +531,7 @@ def read_static(addons, parse, names_zh):
                            'requirements': requirements, 'rep': rep})
     factions_en = load(base / 'enUS/Data_Factions.lua', 'ns.FactionsData')
     npcs = load(base / 'Data_FactionNpcs.lua', 'ns.FactionNpcs')
-    return {'factions': {f['id']: text(f['name']) for f in factions.values() if 'id' in f and 'name' in f},
+    return {'staticSources': sources, 'factions': {f['id']: text(f['name']) for f in factions.values() if 'id' in f and 'name' in f},
             'factions_en': {f['id']: text(f['name']) for f in factions_en.values() if 'id' in f and 'name' in f},
             'rep_npcs': {nid: {key: text(value) if isinstance(value, str) else value
                               for key, value in row.items() if key in ('name', 'map', 'x', 'y', 'place')}

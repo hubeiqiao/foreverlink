@@ -4,6 +4,7 @@ QuestieDB (GPL-3.0, bundled with Questie for Forever) stores CBOR rows as base64
 metadata. This reads them offline; nothing is sent to Blizzard or Questie.
 """
 import base64
+from datetime import datetime, timezone
 import hashlib
 import json
 import shutil
@@ -137,7 +138,9 @@ def gear(data=GEAR):
         return None
     out = subprocess.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
                          check=True, capture_output=True, timeout=60).stdout
-    return json.loads(out)
+    result = json.loads(out)
+    result['as_of'] = datetime.fromtimestamp(max(p.stat().st_mtime for p in data.glob('*.lua')), timezone.utc).isoformat()
+    return result
 
 
 def build(kv=None):
@@ -234,7 +237,8 @@ def build(kv=None):
     used = {q.get('z') for q in quests.values()} | {e['at'][0] for t in (out_npcs, out_objs) for e in t.values() if e.get('at')}
     zz = zone_names_zh()
     build_id = st.kv.get('BUILD-COMMIT') or st.kv.get('BUILD-TIME')
-    return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'quests': quests,
+    as_of = datetime.fromtimestamp(TOC.stat().st_mtime, timezone.utc).isoformat() if kv is None else None
+    return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'as_of': as_of, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
             'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
             'gear': gear() if kv is None else None}

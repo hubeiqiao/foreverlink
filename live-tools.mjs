@@ -129,11 +129,13 @@ function sectionMeta(sec, now) {
   return {eventTime: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now), source: sec.source}
 }
 
-export function characterState(live, id, now = Date.now() / 1000) {
+export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false) {
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null
   const out = {feed: feedStatus(live, c, now)}
-  for (const kind of ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta']) {
+  const kinds = ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections']
+  if (includeLoadout) kinds.push('actionbars', 'macros', 'spellbook')
+  for (const kind of kinds) {
     const sec = c.sections?.[kind]
     const unavailable = c.unavailable?.[kind]
     if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
@@ -147,6 +149,8 @@ export function characterState(live, id, now = Date.now() / 1000) {
       }
     }
   }
+  const bags = c.sections?.bags
+  if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now)}
   return out
 }
 
@@ -255,7 +259,7 @@ function warnings(item, p, need = 1, resale = true) {
   return codes.filter(Boolean).map(code => ({code, item, house: p.house}))
 }
 
-function auctionCost(p, need) {
+export function auctionCost(p, need) {
   if (!need) return 0
   if (p?.kind !== 'lowest') return null
   if (!p.depth?.length) return need === 1 ? p.copper : null

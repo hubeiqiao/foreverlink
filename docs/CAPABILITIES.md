@@ -1,6 +1,6 @@
 # Forever US live assistant: field-by-field capability table
 
-The original channel observations date to 2026-12-05. ForeverLink 0.3.0 coverage below is based on local tests with stubbed APIs and a read-only smoke using existing logs and SavedVariables. The installed client has yet to emit 0.3.0 records.
+The original channel observations date to 2026-12-05. ForeverLink 0.3.0 and 0.4.0 coverage below is based on local tests with stubbed APIs and a read-only smoke using existing logs and SavedVariables. The local builds still need an in-game verification pass.
 
 ## Channels
 
@@ -28,6 +28,10 @@ The original channel observations date to 2026-12-05. ForeverLink 0.3.0 coverage
 | Player buffs (`character.live.auras`) | C_UnitAuras or UnitBuff for the player, on world entry, UNIT_AURA and combat end | Last owner capture in ForeverLink SavedVariables | Event time; coalesced and deferred in combat | Up to 64 helpful auras, with spell ID and seconds remaining when provided. Live reads age the recorded timer. Offline reads retain the captured timer. Texture-only APIs have no usable names. |
 | Played time (`character.live.played`) | TIME_PLAYED_MSG when the player uses `/played` | Last owner capture in ForeverLink SavedVariables | Last `/played` | Total and current-level seconds. |
 | Bind, riding and currency (`character.live.meta`) | GetBindLocation, collected skill rows and optional currency list APIs | Last owner capture in ForeverLink SavedVariables | On world entry and relevant updates | Riding is the highest recognized riding skill rank in visible skill rows. Mount items are outside the capture. Currency headers are skipped. |
+| Action slots, macros and spellbook | GetActionInfo, GetMacroInfo, legacy spellbook or C_SpellBook | Owner-scoped ForeverLink SavedVariables | World entry, action slot changes, macro changes and spell changes | Filled spell/item/macro slots 1–120, account and character macros, highest known ranks by player tab. `character` can include the full captured loadout. |
+| Ammo | Equipped ammo ID plus bag stacks 0–4, including the equipped quiver or ammo pouch | Last ammo capture | Bag/inventory or equipment update | Current stock of the equipped ammo type. UnitUsesAmmo can identify a weapon that needs no ammo. |
+| Honor and rank (`pvp_status`) | Legacy rank and honorable-kill APIs plus honor where supported | Owner-scoped ForeverLink SavedVariables and DungeonsForeverPvP static rank thresholds | World entry or PvP status events | The rank table separates rank points from recorded honor. |
+| Achievements and collections | Optional achievement, mount, companion/pet and toy count APIs | Owner-scoped ForeverLink SavedVariables | World entry or collection/achievement updates | Counts only. `live_status` and `whoami` report available API probes. |
 | Reputation (`reputation`) | ForeverLink `rep` on UPDATE_FACTION / CHAT_MSG_COMBAT_FACTION_CHANGE (C_Reputation or GetFactionInfo) | — | event time | As the reputation panel shows it; collapsed groups are listed, not expanded, so their factions are missing until expanded in game. |
 | Vendor flips and cross-house trades (`vendor_flips`) | Newest house-labelled full scans, live vendor facts and recipes | Snapshot scan and item/vendor data, plus Auctionator lowest quotes | Scan completion time | Uses lowest listings for buys. Cross-house estimates require a lowest price at each identified house. Each row reports warnings and `recommendBuy`. |
 | Neutral auction house (`craft_plan`, `vendor_flips`) | ForeverLink labels each full scan with its auction house visit | `ah-scans.json` keeps faction and neutral snapshots separately | Scan completion time | Auctionator data read before a visit is house-unknown. Same-day values can fill a reference-only faction quote. Neutral sale cut is 15%. |
@@ -85,3 +89,45 @@ The snapshot reads Restar-Moonstalker’s local addon data. Live inputs use the 
 ### 0.3.0 in-game verification
 
 The `live_status.client.caps` flags show function presence. Verify the returned fields in `character` after a reload, gear change, buff change and combat, opening a repair merchant, and `/played`. Still unconfirmed on the Forever build are the stat and rating API return shapes, inventory durability and repair availability, hunter happiness/loyalty/training/talent functions (legacy or C_PetInfo), the aura API shape, bind and currency APIs, riding visibility, localized loot-money formatting, and the relevant event delivery. Tests exercise supported, missing and some throwing API variants.
+
+## Character companion
+
+| Tool | Sources and interpretation |
+|---|---|
+| `whoami` | Owner identity and goals, tool catalog, signals and per-source timestamps for current state, saved files, indexed addons, auction observations, and retained farm/combat history. Every MCP tool description points here. |
+| `loadout_audit` | Observed action slots, spellbook, cast clauses and ammo, plus Forever Hunter spell ranks and rotations. Uses a supplied spec or the active spec's largest talent tree. When spec is unknown it covers all three rotations. Separates learned spells missing from bars, recommended spells absent from the book, and lower ranks in use. |
+| `raid_ready` | Owner goals, Attune/Questie, equipment and merchant observations, pet, buffs and resistances, and bag counts. Counts current consumables against documented planning defaults and prices deficits against existing faction listing depth. The optional world-buff list is advisory. For MC and BWL the listed quest checks the shortcut. |
+| `my_combat` | Completed boss windows from the native combat log, associated by timestamps with the owner GUID and pet/owned combat unit. DPS uses pull-to-end seconds and excludes overkill. Personal and pet damage rates are shown separately. |
+| `pvp_status` | Recorded honorable kills, rank, rank progress and honor. Next-rank point thresholds come from the installed static table. |
+
+Macro capture retains cast/use clauses and selected gameplay commands. Named unit selectors are redacted, and chat, scripts, target commands and arbitrary text lines stay local. The audit checks the supported cast forms and treats an unrecognized cast reference as a review flag. It has no macro execution path.
+
+The companion keeps owner and pet GUIDs in memory to match log events. The addon writes those identifiers only to the local game log. The upload contains encounter summaries, with no unit GUIDs, player names, or target names. The Durable Object shows the last 14 days, deduplicates by encounter/difficulty/start time, and caps the separate history at 256 records of 3,072 payload bytes (768 KiB plus keys/indexes). Each record keeps up to eight abilities. Completed pulls need both native encounter markers and at least one attributable owner or pet event. Older logs without an owner-identity marker yield no personal combat summary.
+
+### Installed addon inventory
+
+The inspection covered installed code/data files, TOC declarations and SavedVariables table keys. The snapshot indexes the static subsets below and records their source file modification times.
+
+| Installed addon | What it holds | Part C use |
+|---|---|---|
+| DungeonsForeverClass | Hunter ranks, rotations, class guides, prep quests and talent/UI settings | Hunter spell families and rotation priorities for the loadout audit |
+| DungeonsForeverSpell | Localized spellbook and ranks, trainers, spell sources and UI settings | Hunter spell IDs, names and rank aliases |
+| DungeonsForeverPvP | Forever rank thresholds, PvP equipment and honor reference tables | Rank point thresholds for `pvp_status` |
+| DungeonsForeverExplore | Mounts, pets, toys, routes and exploration settings | Skipped. Collected counts come from guarded client APIs. |
+| AtlasLootClassic | Loot catalog runtime, requirements, recipes, preferences and favorites | Skipped as a separate index. The instance module supplies the needed rows. |
+| AtlasLootClassic_Data | Static item source metadata by game version | Skipped. Existing item and gear catalogs supply names and slot data. |
+| AtlasLootClassic_DungeonsAndRaids | Per-instance loot tables, custom Forever modules and localizations | Selected endgame instance item IDs and Chinese encounter labels. Placeholder rows are omitted. |
+| AtlasLootClassic_Factions | Faction rewards and vendor lists | Skipped. The existing reputation tool uses Forever-specific faction data. |
+| AtlasLootClassic_PvP | Battleground, rank and vendor reward tables | Skipped. The PvP tool uses the Forever rank table. |
+| AtlasLootClassic_Crafting | Profession and crafting catalogs | Skipped. The existing recipe and crafting tools supply this data. |
+| AtlasBIStooltips | Per-spec BiS registrations and tooltip settings | Skipped. `raid_ready` uses the existing DungeonsForeverGear Hunter BiS index. |
+| HunterSuite | Hunter HUD, ammo and pet tracking, account/character settings | Read-only ammo slot/count behavior used as a reference. Settings stay local. |
+| Tamed | Tameable NPCs and families, pet abilities/ranks and UI state | Family ability catalog for pet readiness. Tame locations and UI state are outside the tools. |
+| GatherLite | Static nodes and account-wide recorded nodes, plus character preferences | Skipped. The recorded node table has no per-node owner attribution. |
+| RXPGuides | Guides, Forever quest/spell data, character tracking and communications | Skipped. QuestieDB and the Forever spell tables cover the relevant questions. |
+| NovaInstanceTracker | Instance tracking and character/party observations | Reuses existing owner-attributed instance windows. No additional records exported. |
+| BooksForever | Book locations, reading progress and settings | Skipped. Current companion tools have no book lookup. |
+
+### 0.4.0 in-game verification
+
+Confirm action slot and macro indices, spellbook rank/subtext behavior, quiver stock and ammo-free weapons, rank and honor return values, achievement/collection counts, action/spell/PvP event delivery, and combat identity refresh on summoning/dismissing a pet. The installed HunterSuite, SpellRank and PvP UI code supplies evidence for the expected API shapes. The read-only log smoke can verify damage row layout. The first 0.4.0 gameplay capture is needed to verify personal attribution and the client API probes end to end.

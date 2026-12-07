@@ -26,11 +26,11 @@ Live tools such as `live_status`, `quests`, `professions`, `dungeon_log` and `cr
 
 In game: `/flk` shows status, `/flk probe` writes one marker per channel (the companion records which log received it and how late), `/flk sync` re-sends everything, `/flk pad 0` turns padding off for measurement.
 
-Install: copy `addon/ForeverLink` into `_forever_/Interface/AddOns`, copy `live.py` next to the runtime `snapshot.py`, generate the agent with `python3 launch_agent.py --live https://YOUR-WORKER > ~/Library/LaunchAgents/local.forever-mcp.live.plist` and bootstrap it. Tests: `luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua`, `python3 -m unittest tests/test_live.py`, `node tests/check-live.mjs <fixture from tests/make_live_fixture.py>`, and the Miniflare OAuth check above (it now covers `/live`).
+Install: copy `addon/ForeverLink` into `_forever_/Interface/AddOns`, copy `live.py` and `combat_history.py` next to the runtime `snapshot.py`, generate the agent with `python3 launch_agent.py --live https://YOUR-WORKER > ~/Library/LaunchAgents/local.forever-mcp.live.plist` and bootstrap it. Tests: `luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua`, `python3 -m unittest tests/test_live.py`, `node tests/check-live.mjs <fixture from tests/make_live_fixture.py>`, and the Miniflare OAuth check above.
 
 ## Character context and goals
 
-The snapshot includes Restar-Moonstalker’s saved Journalator, Syndicator, Attune and attributable instance records. Keep `character_context.py`, `journalator_archive.py` and `attune_export.lua` next to the runtime `snapshot.py`. LuaJIT is used to materialize Attune’s generated dungeon-set and class chains. Save the game with `/reload`, logout or exit to refresh these sources.
+The snapshot includes Restar-Moonstalker’s saved Journalator, Syndicator, Attune and attributable instance records. Keep `character_context.py`, `journalator_archive.py`, `attune_export.lua` and `knowledge_index.py` next to the runtime `snapshot.py`. LuaJIT is used to materialize Attune’s generated dungeon-set and class chains. Save the game with `/reload`, logout or exit to refresh saved character sources.
 
 Copy `goals.example.json` to the ignored `goals.json` next to `snapshot.py` and edit it locally. The next snapshot includes the configured goal and priority order. Gold amounts are in copper.
 
@@ -43,9 +43,16 @@ Copy `goals.example.json` to the ignored `goals.json` next to `snapshot.py` and 
 | `next_steps` | Ready turn-ins, reputation quests, gear upgrades and attunements ranked by goal and grouped by destination |
 | `farm_report` | Observed farming sessions by zone and instance, with vendor and estimated auction gold per hour, top loot, deaths, costs and play hours to the gold goal |
 | `upgrade_per_gold` | Usable BoE upgrades ranked by item-level gain per gold from existing faction auction listings observed in the last 24 hours |
+| `whoami` | Which character this server covers, what the tools answer, and when their data sources last reported |
+| `loadout_audit` | Recommended Hunter spells missing from the bars, known lower ranks in use, macro spell references, and ammo |
+| `raid_ready` | Upcoming raid dates, access, current condition and supplies to buy, with observed AH costs when available |
+| `my_combat` | Personal and pet damage, DPS, top abilities and deaths in measured boss encounters |
+| `pvp_status` | Honor, kill counts, rank and progress, with installed Forever rank thresholds |
 
 These tools default to the snapshot’s owner. `feed` describes the live companion and `as_of` describes the newest relevant record, with individual source timestamps where available. See [the capability table](docs/CAPABILITIES.md#character-context).
 
 The farm report splits on a zone or instance change or on more than ten minutes between activity records. Location records establish the visit. Loot, coin, encounter, death and attributable quest records establish active time. For a known dungeon run, nearby saved entry and exit times can refine the duration. Sessions with a single timestamp carry value and have no hourly rate. Under 30 minutes of measured time is low confidence.
 
 Each live upload can append owner farm events to the same Durable Object that stores live state. The report reads up to 14 days and storage keeps at most 8,192 records of 768 UTF-8 payload bytes each. Cash income can come from live coin loot or saved Journalator entries. Auction estimates apply the assumed faction cut and flag sparse sell-through evidence. The goal starts from the latest known cash balance and defaults to 900g. See [the measurement details](docs/CAPABILITIES.md#farm-measurement).
+
+On a new MCP client, call `whoami` first. ForeverLink 0.4.0 adds action slots, sanitized macro bodies, highest learned spell ranks, ammo, and supported PvP, achievement and collection counters. Set `includeLoadout: true` on `character` to inspect the captured loadout. For `raid_ready`, name an instance such as `MC` or associate an instance with a goal date using an entry such as `{"date":"2026-12-09","instance":"MC"}`. Plain dates continue to work. See [the companion sources and limits](docs/CAPABILITIES.md#character-companion).
