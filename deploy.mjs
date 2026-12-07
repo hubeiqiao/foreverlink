@@ -79,7 +79,9 @@ async function deploy() {
   if (origin.endsWith('.workers.dev') && !new URL(origin).hostname.startsWith(config.name + '.')) {
     throw Error('OAUTH_ORIGIN must match the Worker name and your workers.dev subdomain.')
   }
-  if (/not authenticated|not logged in|wrangler login/i.test(wrangler(['whoami']))) {
+  let signedIn = false
+  try { signedIn = JSON.parse(wrangler(['whoami', '--json'])).loggedIn === true } catch {}
+  if (!signedIn) {
     throw Error('Sign in with npx wrangler login, then rerun npm run deploy.')
   }
   console.log('Wrangler sign-in checked.')
