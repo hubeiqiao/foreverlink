@@ -15,7 +15,7 @@ const timeOf = o => iso(o.as_of) || iso(o.eventTime) || iso(o.observedAt) || iso
   iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
   quests: ['quests'], talents: ['talents', 'legacy'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
-  craft_plan: ['bags', 'bank', 'prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
+  craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
   my_auctions: ['auctions', 'auctionResults', 'prices', 'ahScan'], loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
@@ -36,7 +36,13 @@ export function evidenceFor(name, out, inputs, id, args) {
   const char = snapshot?.characters?.find(x => x.id === id)
   const rows = new Map()
   const put = (src, as_of) => rows.set(src, {src, as_of: iso(as_of)})
-  for (const k of liveReads[name] || []) {
+  const inventoryOnly = name === 'character' && ['bank', 'bags'].includes(args?.section)
+  const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
+  for (const kind of ['bank', 'bags']) {
+    const capture = inventory?.[kind]
+    if (capture?.src) put(capture.src, capture.as_of)
+  }
+  for (const k of inventoryOnly ? [] : liveReads[name] || []) {
     const sec = c?.sections?.[k] ?? c?.unavailable?.[k]
     if (sec) put((sec.source || 'ForeverLink') + '/' + k, sec.eventTime)
   }
@@ -51,7 +57,7 @@ export function evidenceFor(name, out, inputs, id, args) {
     const at = char?.context?.saved_at?.[k]
     if (at) put('owner snapshot/' + k, at)
   }
-  if (useSnapshot.has(name)) {
+  if (!inventoryOnly && useSnapshot.has(name)) {
     for (const [k, at] of Object.entries(snapshot?.savedUTC || {})) if (k.endsWith('-BagBrother') && (!id || k.startsWith(id.split('-')[0]))) put('SavedVariables:BagBrother', at)
   }
   if (name === 'price' && out.scanDay) put('Auctionator SavedVariables/market minimum', out.scanDay)

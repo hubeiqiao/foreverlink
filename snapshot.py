@@ -266,6 +266,9 @@ def snapshot(config=None, player=None):
     recipes = saved_recipes(dfp, names, (player.name, job), facts, zh) if dfp and job else None
     bags = {slot: items(row.get('items', {})) for slot, row in c.items()
             if isinstance(slot, int) and 0 <= slot <= 4 and isinstance(row, dict)}
+    bank = {slot: items(row['items']) for slot, row in c.items()
+            if type(slot) is int and (slot == -1 or 5 <= slot <= 11)
+            and isinstance(row, dict) and isinstance(row.get('items'), dict)}
     wanted = {int(item) for item in (recipes or {}).get('vendor', {})}
     wanted.update(row['id'] for bag in bags.values() for row in bag)
     cash = c.get('money', player.info.get('money'))
@@ -278,6 +281,8 @@ def snapshot(config=None, player=None):
         if done is not None else None,
         savedRecipes=recipes, market=mid, auctionMarket=alias + faction if faction else None, postingAccount=alias,
     )
+    if bank:
+        character['bank'] = bank
     if faction:
         observations = owner_instance_observations(config.state_dir / 'live-state.json', player.id)
         character['context'] = read_character_context(
@@ -290,7 +295,10 @@ def snapshot(config=None, player=None):
     data['knowledge'] = read_knowledge(addons, parse)
     reward_items = {item for row in data['quest_rewards'].values() for item in row['items']}
     equipped_items = {row['id'] for row in character['equipment'] if row['id'] is not None}
-    missing_names = {item for item in reward_items | equipped_items if item not in names['item'] or item not in zh['item']}
+    inventory_items = {row['id'] for container in (*bags.values(), *bank.values())
+                       for row in container if row['id'] is not None}
+    missing_names = {item for item in reward_items | equipped_items | inventory_items
+                     if item not in names['item'] or item not in zh['item']}
     catalog_en, catalog_zh = item_catalog_names(missing_names, addons=addons)
     for item, name in catalog_en.items():
         names['item'].setdefault(item, name)

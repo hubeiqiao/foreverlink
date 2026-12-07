@@ -17,7 +17,7 @@ const validMarket = d => record(d.scans) && record(d.priceHistory) && Object.val
 const validSnapshot = d => Array.isArray(d.characters) && d.characters.length === 1 && d.characters.every(c =>
   record(c) && idKey(c.id) && optional(c.context, record) && optional(c.equipment, rows) &&
   optional(c.copper, cash) && optional(c.context?.money, cash) &&
-  optional(c.bags, bags => record(bags) && Object.values(bags).every(bag => rows(bag))) &&
+  [c.bags, c.bank].every(inventory => optional(inventory, value => record(value) && Object.values(value).every(slots => rows(slots)))) &&
   optional(c.questieCompleted, quests => rows(quests, Number.isSafeInteger))) &&
   optional(d.savedUTC, record) &&
   record(d.markets) && Object.values(d.markets).every(record)

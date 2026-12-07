@@ -50,6 +50,58 @@ class LiveTest(unittest.TestCase):
                     st.feed_general(line)
         return st
 
+    def test_bank_survives_sessions_and_companion_restart(self):
+        now = 1796400010
+        state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')
+
+        def emit(state, session, seq, kind, offset, data):
+            state.feed_general(f'FLK1 {session} {seq} {kind} 1/1 {now + offset} {json.dumps(data)}')
+
+        def bank(state):
+            return state.snapshot(include_market=False)['characters']['id-Fixture']['sections']['bank']
+
+        emit(state, 'A', 1, 'player', -10, {'name': 'Fixture'})
+        emit(state, 'A', 2, 'bank', -8, {'items': [[2589, 40]]})
+        original = bank(state)
+        emit(state, 'B', 1, 'player', -4, {'name': 'Fixture'})
+        self.assertEqual(bank(state), original)
+        emit(state, 'A', 3, 'bank', -9, {'items': [[2589, 2]]})
+        emit(state, 'B', 2, 'bank.unavailable', -3, {'reason': 'fixture'})
+        self.assertEqual(bank(state), original)
+        emit(state, 'alt', 1, 'player', -3, {'name': 'Other'})
+        emit(state, 'alt', 2, 'bank', -2, {'items': [[2589, 999]]})
+        self.assertNotIn('id-Other', state.data['characters'])
+        state.reset_sessions()
+        self.assertEqual(bank(state), original)
+        emit(state, 'C', 1, 'player', -1, {'name': 'Fixture'})
+
+        path = self.dir / 'live-state.json'
+        live.write_json(path, state.snapshot(include_market=False))
+        restarted = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture', saved_state=live.read_json(path))
+        self.assertEqual(bank(restarted), original)
+        player = Mock(id='id-Fixture', region='US')
+        with patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                patch.object(live, 'game_running', return_value=False):
+            restored = live.run(self.dir, None, path, once=True, player=player)
+        self.assertEqual(bank(restored), original)
+        self.assertEqual(restored.current, 'id-Fixture')
+        self.assertIsNone(restored.active_session)
+        other = live.State(fake_alias, now=lambda: now, farm_owner='id-Other', saved_state=live.read_json(path))
+        self.assertNotIn('id-Fixture', other.data['characters'])
+
+        saved = self.dir / 'ForeverLink.lua'
+        saved.write_text(f'''ForeverLinkDB = {{last = {{
+            player = {{t={now}, owner="Fixture-Realm", body="{{\\"name\\":\\"Fixture\\",\\"realm\\":\\"Realm\\"}}"}},
+            bank = {{t={now - 1}, owner="Fixture-Realm", body="{{\\"items\\":[]}}"}},
+        }}}}''')
+        live.apply_saved(restarted, saved)
+        self.assertEqual(bank(restarted)['data']['items'], [])
+        self.assertEqual(bank(restarted)['eventTime'], now - 1)
+        self.assertEqual(bank(restarted)['source'], 'savedvariables')
+        emit(restarted, 'D', 1, 'player', 0, {'name': 'Fixture'})
+        emit(restarted, 'D', 2, 'bank', -2, {'items': [[2589, 2]]})
+        self.assertEqual(bank(restarted)['data']['items'], [])
+
     def test_owned_auctions_change_only(self):
         for scenario in ('sales', 'sales-legacy'):
             with self.subTest(api=scenario):

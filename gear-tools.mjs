@@ -3,19 +3,19 @@ import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from 
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { englishItem, priceBook, vendorFacts } from './live-tools.mjs'
+import { englishItem, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
   title: 'Gear upgrades',
-  description: 'Show equipped gear, applied enchants, unenchanted eligible slots and upgrade candidates. Compares items by item level and DungeonsForeverGear BiS rank, filtered to what this class can use. Quest rewards come with chain progress and where to pick up the next step.',
+  description: 'Compare equipped gear, usable items already in the bags and bank, and upgrades to obtain. Shows applied enchants, item level, BiS rank and quest reward progress.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     where: {type: 'string', description: 'Zone, dungeon or boss name in Chinese as the game shows it (for example 海加尔山, 黑石塔下层). Part is fine.'},
     source: {type: 'string', enum: ['any', 'quest', 'drop', 'vendor', 'crafted', 'world'], description: 'Where the item comes from. Default any.'},
     slot: {type: 'string', description: 'Only this slot: head, neck, shoulder, back, chest, wrist, hands, waist, legs, feet, finger, trinket, weapon, ranged.'},
     maxRequiredLevel: {type: 'integer', description: 'Highest required level to include. Default the character level + 2, at most 60.'},
-    perSlot: {type: 'integer', description: 'Candidates per slot, default 3.'},
+    perSlot: {type: 'integer', description: 'Total owned and acquisition options per slot, default 3.'},
     includeDoneQuests: {type: 'boolean', description: 'Also list rewards of quests already turned in. Default false.'},
     lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
   }, additionalProperties: false},
@@ -211,11 +211,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 
   const name = itemId => itemName(gear, db, snapshot, snapChar, itemId, lang)
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
-  const info = (itemId, displayName = name(itemId)) => {
+  const info = (itemId, displayName = name(itemId), owned = false) => {
     const r = gear?.items?.[itemId]
     if (!r) return {item: itemId, name: displayName, itemLevel: null}
     return {item: itemId, name: displayName, itemLevel: r[2], quality: r[1], requiredLevel: r[3],
-      ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}), source: source(itemId, r[7]) || null, ...(zh ? {} : {src: 'DungeonsForeverGear'})}
+      ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}),
+      ...(owned ? {} : {source: source(itemId, r[7]) || null, ...(zh ? {} : {src: 'DungeonsForeverGear'})})}
   }
 
   // Current items per slot group.
@@ -251,8 +252,19 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   }
   const baseBySlot = Object.fromEntries(Object.keys(SLOT_ZH).map(g => [g, worst(g)]))
   const perSlot = Math.max(1, Math.min(10, Math.floor(args.perSlot || 3)))
-  const order = (a, b) => Number(a.gain === null) - Number(b.gain === null) ||
+  const ownedUpgrade = item => Number(Boolean(item.owned && item.gain > 0))
+  const order = (a, b) => ownedUpgrade(b) - ownedUpgrade(a) || Number(a.gain === null) - Number(b.gain === null) ||
     a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
+  // Quest follow-up and auction rankings use acquisition candidates.
+  const considerOwned = !listings && rewardQuests === null
+  const bags = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bags', now) : null
+  const bank = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bank', now) : null
+  const owned = new Map()
+  for (const [location, capture] of [['bags', bags], ['bank', bank]]) {
+    if (!capture) continue
+    const {src, as_of} = capture.meta
+    for (const item of capture.counts.keys()) if (!owned.has(item)) owned.set(item, {location, src, as_of})
+  }
 
   const bySlot = {}
   const auctionUpgrades = []
@@ -262,32 +274,38 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   for (const [itemId, r, g = GEAR_SLOT[r[6]], k = sourceKind(r[7] || '')] of entries) {
     if (!g || (listings && wantSlots && !wantSlots.includes(g))) continue
     if (r[3] > maxReq || !usable(r, job)) continue
-    if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
-    if (kind && k !== kind) continue
+    const item = Number(itemId), ownedItem = owned.get(item)
+    if (ownedItem && r[3] > (level ?? 0)) continue
     if (g === 'off' && twoHand) continue
-    if ((current[g] || []).some(x => x.item === Number(itemId))) continue
-    // The catalog can index a shared reward under the other faction's quest.
-    if (blockedInstance(r[7])) continue
-    const quest = rewardQuests?.get(Number(itemId))?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
-    if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
-    if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
+    if ((current[g] || []).some(x => x.item === item)) continue
+    let quest = null
+    if (!ownedItem) {
+      if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
+      if (kind && k !== kind) continue
+      // The catalog can index a shared reward under the other faction's quest.
+      if (blockedInstance(r[7])) continue
+      quest = rewardQuests?.get(item)?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
+      if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
+      if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
+    }
     const base = baseBySlot[g]
     const gain = base === null || !Number.isFinite(r[2]) ? null : r[2] - base
     if (listings) {
       if (gain > 0) {
         const p = listings[itemId]
-        auctionUpgrades.push({item: Number(itemId), name: name(itemId), slot: r[6], itemLevelGain: gain,
+        auctionUpgrades.push({item, name: name(item), slot: r[6], itemLevelGain: gain,
           priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen})
       }
       continue
     }
-    const bis = bisRank(gear, job, g, Number(itemId))
+    const bis = bisRank(gear, job, g, item)
     if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
     const candidates = bySlot[g] ??= []
-    const score = {gain, _rank: bestRank, quality: r[1]}
+    const score = {gain, _rank: bestRank, quality: r[1], ...(ownedItem ? {owned: true} : {})}
     if (candidates.length === perSlot && order(score, candidates.at(-1)) >= 0) continue
-    candidates.push({...info(Number(itemId)), ...classicOrigin, slot: r[6], ...score, bis, sourceKind: k,
+    candidates.push({...info(item, undefined, Boolean(ownedItem)), ...classicOrigin, slot: r[6], ...score, bis,
+      ...(ownedItem ? {...ownedItem, sourceKind: 'owned'} : {sourceKind: k}),
       ...(base === null ? {current_unknown: true} : {}),
       ...(quest ? {quest, questState: done.has(quest) ? 'done' : inLog.has(quest) ? 'in_log' : null} : {}),
       ...(r[3] > (level || 0) ? {needsLevel: r[3]} : {})})
@@ -325,6 +343,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     enchants, slots,
     sources: {
       equipment: eq.source,
+      ...(bags ? {bags: bags.meta} : {}), ...(bank ? {bank: bank.meta} : {}),
       items: {from: 'DungeonsForeverGear addon data', version: gear.version,
         note: 'Item level, slot, armor type, source and BiS rank only, no stats: gain is item level above the weaker equipped item in that slot. Check the tooltip for the stats your spec needs before choosing.'},
       completed: {from: 'Questie completed-quest history', note: 'Quests turned in since the last /reload still show as not done.'},
