@@ -4,6 +4,7 @@ from optional_cbor import cbor2
 from character_context import character_matches, realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
+from name_catalog import locale_names
 from forever_config import DEFAULT_CONFIG, discover, load_config
 def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
@@ -57,18 +58,6 @@ def items(d):
   m=re.fullmatch(r'(\d+)(?::[\d:-]*)?(?:;(\d+))?',str(s))
   if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
   elif type(slot) is int and s is not None:out.append(dict(slot=slot,id=None,count=None,why='Unsupported item representation'))
- return out
-def locale_names(path):
- # Name tables shipped with DungeonsForeverProf (enUS or zhCN): recipe spell IDs, item IDs, professions.
- out={'spell':{},'item':{},'profession':{}};cur=None
- if not path.exists():return out
- for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
-  m=re.match(r'^  (\w+) = ',line)
-  if m:cur=m[1] if m[1] in out else None
-  if cur=='profession':
-   for k,n in re.findall(r'\[?"?([\w-]+)"?\]? = "((?:[^"\\]|\\.)*)"',line):out[cur][k]=n
-  elif cur:
-   for k,n in re.findall(r'\[(\d+)\] = "((?:[^"\\]|\\.)*)"',line):out[cur][int(k)]=n
  return out
 def item_facts(path):
  # DungeonsForeverProf item table: vendor sell price, vendor buy price (only vendor-sold items carry one), bind type (1 = bind on pickup).

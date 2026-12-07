@@ -102,7 +102,7 @@ C_Traits = {
     [2] = { ranksPurchased = 0, maxRanks = 1, posX = 4200, posY = 1750, conditionIDs = { 5 }, activeEntry = { entryID = 50 } } })[nid] end,
   GetConditionInfo = function() return { spentAmountRequired = 5 } end,
   GetEntryInfo = function(_, eid) return { definitionID = eid > 1000 and eid or 60 } end,
-  GetDefinitionInfo = function(def) if def > 1000 then return { overrideName = classNodes[def - 1000].name } end return { spellID = 1234 } end,
+  GetDefinitionInfo = function(def) if def > 1000 then return { overrideName = classNodes[def - 1000].name, spellID = 2000 + def } end return { spellID = 1234 } end,
   GetTreeCurrencyInfo = function() return { { quantity = 6, maxQuantity = 8 } } end,
 }
 C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetSpellDescription = function() return "出售给商人的价格提高 2%。" end }
@@ -307,7 +307,7 @@ C_TradeSkillUI = {
     return { 3171, 9999 }
   end,
   GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
-  GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225 } end,
+  GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225, professionID = 171 } end,
   GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
     reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
 }

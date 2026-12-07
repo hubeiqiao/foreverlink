@@ -1,5 +1,6 @@
+import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
-import { characterCash, characterState, defaultCharacter, feedStatus, itemNames } from './live-tools.mjs'
+import { characterCash, characterState, defaultCharacter, feedStatus, itemNames, profName } from './live-tools.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -29,11 +30,12 @@ const localName = (row, args) => (args.lang !== 'en' && row?.nameZh) || row?.nam
 const FAMILY_KEYS = {'猫科': 'cat', '猫': 'cat', '狼': 'wolf', '野猪': 'boar', '熊': 'bear', '蝙蝠': 'bat', '风蛇': 'windserpent',
   '掠食者': 'ravager', '狐狸': 'fox', '猛禽': 'raptor', '蜘蛛': 'spider', '巨猩猩': 'gorilla', '海龟': 'turtle'}
 
-function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories}) {
+function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories, args}) {
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
     [name, {as_of: iso(s.eventTime), source: s.source}]))
   for (const [name, s] of Object.entries(c?.recipes || {})) {
-    liveSections['recipes:' + name] = {as_of: iso(s.eventTime), source: s.source}
+    const profession = args.lang === 'en' ? profName(name, args, db, s.data?.skillLine) : name
+    liveSections['recipes:' + profession] = {as_of: iso(s.eventTime), source: s.source}
   }
   for (const [name, u] of Object.entries(c?.unavailable || {})) {
     if (!c.sections?.[name] || u.eventTime >= c.sections[name].eventTime) {
@@ -47,7 +49,8 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
     Object.values(house).flatMap(days => days.map(([day]) => day)))
   return {
     character: id ? {id, name: p?.name ?? null, realm: p?.realm ?? null, level: p?.level ?? char?.level ?? null,
-      class: p?.class ?? char?.job ?? null, race: char?.race ?? null, zone: p?.zone ?? null,
+      class: p?.class ?? char?.job ?? null, race: char?.race ?? null, zone: (args.lang === 'en' ? placeName(db, p?.zone,
+        p?.zone === p?.instance?.name ? p?.instance?.instanceID : undefined, 'instances') : p?.zone) ?? null,
       copper: cash, cash_as_of: cashAt, goals: snapshot?.goals ?? null} : null,
     status: id ? 'known' : 'unknown', feed: feedStatus(live, c, now),
     as_of: latest([cashAt, ...Object.values(liveSections).map(s => s.as_of), ...Object.values(snapshot?.savedUTC || {})]),
@@ -76,7 +79,7 @@ function macroReferences(body) {
   })
 }
 
-function audit({snapshot, c, args, base, names}) {
+function audit({snapshot, c, args, base, names, db}) {
   const sections = c?.sections || {}
   const bars = sections.actionbars?.data?.slots
   const macros = sections.macros?.data?.items
@@ -107,7 +110,8 @@ function audit({snapshot, c, args, base, names}) {
   const spec = args.spec ?? (order[0]?.[0] > (order[1]?.[0] ?? 0) ? order[0][1] : null)
   const recommended = new Set([75, 5384, 136, 883, ...((spec ? rotations[spec] : null) ?? Object.values(rotations).flat())])
   const using = new Set(), lowerRank = [], unknownMacroSpells = []
-  const name = (id, fallback) => localName(families.get(id), args) ?? fallback ?? null
+  const name = (id, fallback) => localName(families.get(id), args) ??
+    (args.lang === 'en' ? spellName(db, id, fallback) : fallback) ?? null
   for (const row of bars) {
     if (row.type !== 'spell') continue
     const family = families.get(row.id)?.ids[0] ?? knownNames.get(normalized(row.name)) ?? row.id
@@ -178,7 +182,7 @@ function reputationGate(gate, snapshot, char, c, raid, now) {
     gate_status: 'unconfirmed', why: 'The exact reputation threshold has not been verified.'}
 }
 
-function raidReady({snapshot, live, c, char, id, args, now, base, names}) {
+function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
   const lockouts = c?.sections?.lockouts
@@ -200,7 +204,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names}) {
   const profile = raids.find(r => r.name === instanceInfo(requested)?.name)
   if (requested && !profile) return {...base, status: 'unverified_for_forever', forever_verified: false,
     reason: 'The requested instance has no verified Forever raid entry.', raids, upcoming}
-  const state = characterState(live, id, now)
+  const state = characterState(live, id, now, false, args.lang === 'en' ? {db, snapshot} : null)
   const ammo = withAmmo(state?.ammo, names)
   const tracked = (c?.sections?.equip?.data?.items || []).flatMap(([slot, , d]) =>
     Number.isFinite(d?.cur) && d.max > 0 ? [{slot, percent: Math.round(d.cur / d.max * 100)}] : [])
@@ -243,7 +247,7 @@ function pvp({snapshot, c, base}) {
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}
 }
 
-function combat({encounters, args, snapshot, base}) {
+function combat({encounters, args, snapshot, base, db}) {
   const spellNames = {}
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
@@ -251,16 +255,18 @@ function combat({encounters, args, snapshot, base}) {
   const requested = instanceInfo(args.instance)
   const excluded = blockedInstance(args.instance)
   if (excluded) return {...base, ...unavailableInstance(excluded), encounters: []}
+  const instance = r => args.lang === 'en' ? placeName(db, r.instance, r.instanceID, 'instances') : r.instance
   const rows = encounters.filter(r => !blockedInstance(r.instance) &&
-    (!term || instanceKey(r.instance).includes(term) || (requested && instanceInfo(r.instance)?.name === requested.name)))
+    (!term || [r.instance, instance(r)].some(n => instanceKey(n).includes(term)) ||
+      (requested && instanceInfo(r.instance)?.name === requested.name)))
     .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   return {...base, status: rows.length ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime),
     ...(rows.length ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
-    encounters: rows.map(r => ({...r, encounter: bosses[r.encounter] || r.encounter,
-      instance: r.instance,
+    encounters: rows.map(r => ({...r, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
+      instance: instance(r),
       endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration),
-      petDps: dps(r.petDamage, r.duration), abilities: r.abilities.map(a => ({...a, name: spellNames[a.id] || a.name}))})),
+      petDps: dps(r.petDamage, r.duration), abilities: r.abilities.map(a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name}))})),
   }
 }
 

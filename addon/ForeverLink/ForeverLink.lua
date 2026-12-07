@@ -369,13 +369,15 @@ end
 -- Reads the currently open profession window.
 local function collectRecipes()
   local ui = C_TradeSkillUI
-  local profession, rank, maxRank
+  local profession, rank, maxRank, skillLine
   local recipes = {}
   if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
     if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return nil, "linked" end
     if ui.IsTradeSkillGuild and ui.IsTradeSkillGuild() then return nil, "guild" end
     local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
-    if type(base) == "table" then profession, rank, maxRank = base.professionName, base.skillLevel, base.maxSkillLevel end
+    if type(base) == "table" then
+      profession, rank, maxRank, skillLine = base.professionName, base.skillLevel, base.maxSkillLevel, base.professionID
+    end
     for _, rid in ipairs(ui.GetAllRecipeIDs() or {}) do
       local info = ui.GetRecipeInfo(rid)
       if info and info.learned then
@@ -420,7 +422,7 @@ local function collectRecipes()
     return nil, "no trade skill API"
   end
   if not profession then return nil, "no open profession" end
-  return { profession = profession, rank = rank, max = maxRank, count = #recipes, recipes = recipes }
+  return { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
 end
 
 local function containerSlots(bag)
@@ -493,7 +495,7 @@ local function collectRep()
   local modern = C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex
   local n = modern and C_Reputation.GetNumFactions() or (GetNumFactions and GetNumFactions())
   if not n then return nil, "no reputation API" end
-  local header
+  local header, headerID
   for i = 1, n do
     local name, standing, lo, hi, value, isHeader, isCollapsed, hasRep, id
     if modern then
@@ -506,11 +508,12 @@ local function collectRep()
     end
     if name then
       if isHeader then
-        header = name
+        header, headerID = name, id
         if isCollapsed then collapsed[#collapsed + 1] = name end
       end
       if not isHeader or hasRep then
-        out[#out + 1] = { id = id, name = name, group = header ~= name and header or nil, standing = standing,
+        out[#out + 1] = { id = id, name = name, group = header ~= name and header or nil,
+          groupID = header ~= name and headerID or nil, standing = standing,
           label = standing and _G["FACTION_STANDING_LABEL" .. standing] or nil, value = value, min = lo, max = hi }
       end
     end
@@ -559,7 +562,7 @@ local function traitTalents()
         local sp = C_Spell.GetSpellInfo(d.spellID)
         name = type(sp) == "table" and sp.name or nil
       end
-      nodes[#nodes + 1] = { name = name, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
+      nodes[#nodes + 1] = { name = name, spell = d.spellID, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
         x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0 }
     end
   end
@@ -594,7 +597,9 @@ local function traitTalents()
     for _, n in ipairs(nodes) do
       if n.tree == t then
         trees[t].points = trees[t].points + n.rank
-        if n.rank > 0 then trees[t].talents[#trees[t].talents + 1] = { name = n.name, tier = rowOf[n.y], col = colOf[n.x], rank = n.rank, max = n.max } end
+        if n.rank > 0 then
+          trees[t].talents[#trees[t].talents + 1] = { name = n.name, spell = n.spell, tier = rowOf[n.y], col = colOf[n.x], rank = n.rank, max = n.max }
+        end
       end
     end
     table.sort(trees[t].talents, function(a, b) return a.tier < b.tier or (a.tier == b.tier and a.col < b.col) end)

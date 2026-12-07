@@ -214,6 +214,8 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(f['name'], f.get('group'), f['label'], f['value']) for f in rep['factions']],
                          [('暴风城', '联盟', '尊敬', 15000), ('海加尔山', None, '友善', 4200)])
         self.assertEqual(rep['collapsed'], ['其他'])
+        self.assertEqual(rep['factions'][0]['groupID'], 469)
+        self.assertEqual(c['recipes']['Alchemy']['data']['skillLine'], 171)
         offers = c['sections']['offers']['data']['npcs']
         self.assertEqual([(o['npc'], o['lvl'], o['q'], o['full']) for o in offers], [(40833, 58, [92533, 93127], True)])
 
@@ -224,6 +226,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([t['points'] for t in trees], [6, 5, 0])
         self.assertEqual([(x['name'], x['tier'], x['col']) for x in trees[0]['talents']], [('凶暴', 1, 1), ('狂野怒火', 2, 2)])
         self.assertEqual(tal['source'], 'C_ClassTalents')
+        self.assertEqual([x['spell'] for x in trees[0]['talents']], [3011, 3012])
 
     def test_prices_split_by_auction_house(self):
         st = self.state_from(as_general_log(addon_lines('ah')))

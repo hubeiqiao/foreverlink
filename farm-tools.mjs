@@ -1,4 +1,5 @@
-import { AH_CUT, characterCash, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
+import {locationNames} from './name-catalog.mjs'
+import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const FARM_DAYS = 14
 const DAY = 86400
@@ -170,7 +171,7 @@ function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, s
   const sellThrough = !auction ? null : resolved >= 5
     ? (sale.sellThroughRate < 0.5 ? 'low_observed_sell_through' : 'observed')
     : historyDays < 3 ? 'limited_history' : 'unmeasured'
-  return {id, name: (zh && db?.items?.[id]?.zn) || names[id] || name || null, count, vendorCopper, ahCopper, sellThrough}
+  return {id, name: (zh ? db?.items?.[id]?.zn || names[id] || name : englishItem(db, id, names[id], name)) || null, count, vendorCopper, ahCopper, sellThrough}
 }
 
 function totals(rows) {
@@ -237,7 +238,7 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const feed = feedStatus(live, c, now)
   const wanted = [...new Set(history.filter(e => e.kind === 'loot').map(e => e.data?.id))]
   const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
-    names: itemNames(c, char, args), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
+    names: itemNames(c, char, args, null, args.lang === 'en' ? snapshot?.auctionItems?.itemNames : {}), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
     sales: ownAuctionData(live, id, c, snapshot, char, now).byHouse.faction, now}
   const sessions = groupSessions(history, ctx, now).map(s => valueSession(s, prices))
   const measured = sessions.filter(s => s.seconds > 0)
@@ -257,9 +258,9 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
     as_of: sessions.length ? iso(Math.max(...sessions.map(s => s.end))) : null,
     sample: {days: FARM_DAYS, sessions: sessions.length, measuredSessions: measured.length, minutes: round(seconds / 60),
       lowConfidence: seconds < MIN_SAMPLE, ...(seconds < MIN_SAMPLE ? {warning: 'Under 30 minutes of measured farming.'} : {})},
-    sessions: sessions.map(s => ({...s.place, start: iso(s.start), end: iso(s.end),
+    sessions: sessions.map(s => ({...(prices.zh ? s.place : locationNames(db, s.place)), start: iso(s.start), end: iso(s.end),
       ...totals([s]), copper: s.copper, repairSource: s.repairSource, durabilityLost: s.durabilityLost})).sort(bestFirst).slice(0, limit),
-    zones: [...zones.values()].map(rows => ({...rows[0].place, sessions: rows.length, ...totals(rows)})).sort(bestFirst).slice(0, limit),
+    zones: [...zones.values()].map(rows => ({...(prices.zh ? rows[0].place : locationNames(db, rows[0].place)), sessions: rows.length, ...totals(rows)})).sort(bestFirst).slice(0, limit),
     vs_goal: goal(snapshot, c, char, zones, measured.filter(s => s.start >= now - 7 * DAY)),
     ledger_as_of: ctx.saved_at?.ledger ?? null,
     notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear.',

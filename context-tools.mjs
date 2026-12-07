@@ -1,5 +1,6 @@
+import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCash, feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCash, feedStatus, englishItem, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -7,7 +8,6 @@ const DAY = 86400
 const HOUR = 3600
 const KEY_NAMES = {12344: 'Seal of Ascension', 12219: 'Unadorned Seal of Ascension',
   16309: 'Drakefire Amulet', 11000: 'Shadowforge Key', 13704: 'Skeleton Key', 7146: 'The Scarlet Key'}
-const STANDINGS = ['Hated', 'Hostile', 'Unfriendly', 'Neutral', 'Friendly', 'Honored', 'Revered', 'Exalted']
 const STANDINGS_ZH = ['仇恨', '敌对', '冷淡', '中立', '友善', '尊敬', '崇敬', '崇拜']
 const WINDOW_LIMIT = 5
 const iso = t => Number.isFinite(t) ? new Date(t * 1000).toISOString() : null
@@ -54,8 +54,10 @@ function countOwned(ctx, id, state) {
 function makeNames(snapshot, char, c, args, db, gear) {
   const names = itemNames(c, char, args)
   const list = snapshot.auctionItems
-  return id => (args.lang !== 'en' && (list?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0] || names[id])) ||
-    list?.itemNames?.[id] || db?.items?.[id]?.n || names[id] || gear?.items?.[id]?.[0] || KEY_NAMES[id] || null
+  return id => args.lang === 'en'
+    ? englishItem(db, id, list?.itemNames?.[id], db?.items?.[id]?.n, names[id], gear?.items?.[id]?.[0], KEY_NAMES[id], list?.itemNamesZh?.[id]) || null
+    : list?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0] || names[id] ||
+      list?.itemNames?.[id] || db?.items?.[id]?.n || KEY_NAMES[id] || null
 }
 
 function quote(book, item) {
@@ -120,7 +122,7 @@ function runWindow(runs, now) {
     : times.length < WINDOW_LIMIT ? 0 : Math.ceil((times.at(-WINDOW_LIMIT) + HOUR - now) / 60)}
 }
 
-function income({ctx, now, args}) {
+function income({ctx, now, args, db, zh}) {
   const entries = (ctx.ledger?.entries || []).filter(e => e.t >= now - 30 * DAY && e.t <= now).sort((a, b) => a.t - b.t)
   const ledgerKnown = !!ctx.ledger && (entries.length > 0 || !!ctx.ledger.observed_from) && !ctx.ledger.unreadable_archives
   const byKind = {}
@@ -160,7 +162,7 @@ function income({ctx, now, args}) {
       const duration = r.leave <= now && r.leave > r.enter ? r.leave - r.enter : null
       const covered = ledgerKnown && Number.isFinite(ctx.ledger.observed_from) && ctx.ledger.observed_from <= r.enter
       const net = covered && duration ? (runTotals.get(r) ?? 0) : null
-      return {instance: r.instance, enter: iso(r.enter), leave: iso(r.leave), net_copper: net,
+      return {instance: zh ? r.instance : placeName(db, r.instance, r.instanceID, 'instances'), enter: iso(r.enter), leave: iso(r.leave), net_copper: net,
         copper_per_hour: net != null ? copper(net * HOUR / duration) : null}
     }),
     window: runWindow(ctx.runs, now), unreadable_archives: ctx.ledger?.unreadable_archives ?? null,
@@ -221,7 +223,7 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
 function locateZone(db, zone, zh) {
   if (!zone) return null
   if (zh) return db?.zonesZh?.[zone] || zone
-  return Object.keys(db?.zonesZh || {}).find(k => db.zonesZh[k] === zone) || zone
+  return placeName(db, zone)
 }
 
 function npcInfo(snapshot, db, id, zh) {
@@ -280,8 +282,8 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
   }
   const rows = []
   for (const [f, at] of factions.values()) {
-    const factionName = (zh ? snapshot.factions?.[f.id] : snapshot.factions_en?.[f.id]) || f.name
-    if (args.faction && ![factionName, f.name, snapshot.factions?.[f.id], snapshot.factions_en?.[f.id], f.id]
+    const displayFaction = zh ? snapshot.factions?.[f.id] || f.name : factionName(snapshot, db, f.id, f.name)
+    if (args.faction && ![displayFaction, f.name, snapshot.factions?.[f.id], snapshot.factions_en?.[f.id], f.id]
       .some(v => term(v).includes(term(args.faction)))) continue
     const toNext = f.standing === 8 || !Number.isFinite(f.max) || f.max <= f.min ? null
       : Math.max(0, f.max - f.value)
@@ -306,8 +308,8 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
         ...(inLog ? {in_log: true} : {}), ...(info?.repeatable ? {repeatable: true} : {}),
         ...(ready ? {materials_owned: true} : {})}
     })
-    const standing = (zh ? STANDINGS_ZH : STANDINGS)[f.standing - 1] ?? f.label ?? f.standing
-    rows.push({id: f.id, faction: factionName, standing, to_next: toNext, as_of: at ?? null, quests})
+    const standing = (zh ? STANDINGS_ZH[f.standing - 1] : englishStanding(f.standing)) ?? f.label ?? f.standing
+    rows.push({id: f.id, faction: displayFaction, standing, to_next: toNext, as_of: at ?? null, quests})
   }
   rows.sort((a, b) => b.quests.length - a.quests.length || a.faction.localeCompare(b.faction))
   const gate = !rows.length && args.faction && raidGateFor(args.faction)
@@ -371,7 +373,7 @@ function nextSteps(view) {
     })
     const values = [...(gold > 0 ? ['gold'] : []), ...(items.length || followUpItems.length ? ['gear'] : []),
       ...(Object.values(rewards).some(n => n > 0) ? ['rep'] : [])]
-    candidates.push({kind: 'turn_in', quest: id, name: (zh && info?.zn) || info?.n || q.title,
+    candidates.push({kind: 'turn_in', quest: id, name: zh ? info?.zn || info?.n || q.title : englishQuest(db, id, q.title),
       where: rep?.zone || locateZone(db, db?.npcs?.[info?.f?.npc?.[0]]?.at?.[0] || info?.z || q.zone, zh),
       categories: values.length ? values : ['unknown'], rankValue: gold ?? 0,
       unlockGain: Math.max(...followUpItems.map(item => item.item_level_gain ?? -Infinity)),
@@ -401,12 +403,13 @@ function nextSteps(view) {
   for (const u of gearOptions) {
     if (readyIds.has(u.quest)) continue
     const q = u.chain?.next
-    const source = u.source?.split(/[·：:]/, 1)[0]
+    const source = zh ? u.source?.split(/[·：:]/, 1)[0]
+      : u.source?.includes('|') ? u.source.split('|').at(-1).trim() : u.source?.split(/[·：:]/, 1)[0]
     const zone = q?.pickUpFrom?.[0]?.zone || q?.turnInTo?.[0]?.zone || db?.quests?.[u.quest]?.z ||
       (u.sourceKind === 'drop' ? source : null)
     candidates.push({kind: 'gear', name: name(u.item) || u.name, where: locateZone(db, zone, zh), categories: ['gear'],
       rankValue: u.gain ?? -Infinity, value: {item: {item: u.item, name: name(u.item) || u.name, item_level_gain: u.gain,
-        ...(u.current_unknown ? {current_unknown: true} : {})}, source: u.source}})
+        ...(u.current_unknown ? {current_unknown: true} : {})}, source: u.source, ...(u.src ? {src: u.src} : {})}})
   }
 
   const goals = snapshot.goals || {}

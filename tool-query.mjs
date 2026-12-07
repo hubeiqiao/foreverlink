@@ -1,3 +1,4 @@
+import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
 import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState} from './live-tools.mjs'
@@ -113,9 +114,17 @@ function queryTool(name, args, input, now) {
   }
   if (name === 'character') {
     const cached = d?.characters?.find(c => c.id === id)
-    const state = characterState(live, id, now, args.includeLoadout === true)
+    const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
     const raw = {...(cached ?? {id}), ...(state ? {live: state} : {})}
+    const context = raw.context
+    if (args.lang === 'en' && context) {
+      raw.context = {...context}
+      if (Array.isArray(context.reputation)) raw.context.reputation = context.reputation.map(r =>
+        ({...r, name: factionName(d, db, r.id, r.name)}))
+      if (Array.isArray(context.runs?.entries)) raw.context.runs = {...context.runs, entries: context.runs.entries.map(r =>
+        ({...r, instance: placeName(db, r.instance, r.instanceID, 'instances')}))}
+    }
     const field = args.section
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
@@ -149,4 +158,5 @@ function priceNow(d, live, args, now, db) {
 }
 
 export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',
-  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan'].includes(name)
+  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'character', 'talents', 'reputation',
+  'professions', 'craft_plan', 'vendor_flips', 'price', 'price_history', 'loadout_audit', 'my_auctions', 'dungeon_log', 'income', 'my_combat', 'net_worth', 'live_status'].includes(name)

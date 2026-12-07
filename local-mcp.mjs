@@ -1,4 +1,5 @@
-import {spawn} from 'node:child_process'
+import {execFile, spawn} from 'node:child_process'
+import {promisify} from 'node:util'
 import {readFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {dirname, resolve} from 'node:path'
@@ -31,7 +32,17 @@ async function readJson(path) {
   }
 }
 
-async function readState(name, now) {
+// Older catalog files can be used with --no-companion. Read the installed translations once per process.
+let localNames
+function readLocalNames() {
+  if (options['state-dir'] && !options.config) return null
+  const command = python.replace(/^~(?=\/|\\)/, homedir())
+  return localNames ??= promisify(execFile)(command, [resolve(here, 'name_catalog.py'), configPath],
+    {maxBuffer: 8 * 1024 * 1024, timeout: 15000, windowsHide: true, env: {...process.env, PYTHONDONTWRITEBYTECODE: '1'}})
+    .then(({stdout}) => JSON.parse(stdout)).catch(() => null)
+}
+
+async function readState(name, now, englishNames = false) {
   const [snapshot, live, catalog, market] = await Promise.all([
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
@@ -51,7 +62,8 @@ async function readState(name, now) {
   ]))
   const region = newsRegion(snapshot?.region ?? live?.region)
   const news = needsNews.has(name) ? await readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null) : null
-  const input = assembleState(snapshot, live && mergeMarket(live, market), catalog, {farm, combat, histories, news})
+  const names = englishNames && needsCatalog(name) && !catalog?.names ? await readLocalNames() : null
+  const input = assembleState(snapshot, live && mergeMarket(live, market), names ? {...catalog, names} : catalog, {farm, combat, histories, news})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm
@@ -103,7 +115,7 @@ async function main() {
     if (!name) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool or view')
     try {
       const now = Date.now() / 1000
-      return callTool(name, args, await readState(name, now), now)
+      return callTool(name, args, await readState(name, now, args.lang !== 'zh'), now)
     } catch {
       throw new McpError(ErrorCode.InvalidParams, 'Check snapshot, character and arguments')
     }

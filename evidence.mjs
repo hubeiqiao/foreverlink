@@ -1,3 +1,6 @@
+import {profName} from './live-tools.mjs'
+import {needsCatalog} from './tool-query.mjs'
+
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
   if (typeof value === 'string') return /^\d{4}-\d\d-\d\d(?:$|T)/.test(value) && Number.isFinite(Date.parse(value)) ? value : null
@@ -27,7 +30,7 @@ const useSnapshot = new Set(['summary', 'character', 'professions', 'craft_plan'
   'price', 'price_history', 'net_worth', 'next_steps', 'raid_ready', 'loadout_audit', 'whoami'])
 const useQuestDB = new Set(['quests', 'quest_chain', 'reputation_plan', 'next_steps', 'raid_ready', 'whoami'])
 
-export function evidenceFor(name, out, inputs, id) {
+export function evidenceFor(name, out, inputs, id, args) {
   const {snapshot, live, db, gear} = inputs
   const c = live?.characters?.[id]
   const char = snapshot?.characters?.find(x => x.id === id)
@@ -38,7 +41,10 @@ export function evidenceFor(name, out, inputs, id) {
     if (sec) put((sec.source || 'ForeverLink') + '/' + k, sec.eventTime)
   }
   if (name === 'craft_plan' || name === 'professions') {
-    for (const [k, r] of Object.entries(c?.recipes || {})) put((r.source || 'ForeverLink') + '/recipes/' + k, r.eventTime)
+    for (const [k, r] of Object.entries(c?.recipes || {})) {
+      const profession = args?.lang === 'zh' ? k : profName(k, {lang: 'en'}, db, r.data?.skillLine)
+      put((r.source || 'ForeverLink') + '/recipes/' + profession, r.eventTime)
+    }
     for (const [k, r] of Object.entries(char?.savedRecipes?.professions || {})) put('SavedVariables:DungeonsForeverProf/' + k, r.observedAt)
   }
   for (const k of savedReads[name] || []) {
@@ -58,9 +64,13 @@ export function evidenceFor(name, out, inputs, id) {
     for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
   }
   if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
-  const observations = [...rows.values()]
   const explicitTime = timeOf(out)
-  const as_of = explicitTime ?? chronology(observations.map(r => r.as_of))[0] ?? null
+  const as_of = explicitTime ?? chronology([...rows.values()].map(r => r.as_of))[0] ?? null
+  const nameSources = args?.lang !== 'zh' && needsCatalog(name) && db?.names?.sources
+  if (nameSources) {
+    put('Installed addon English name catalog', chronology(Object.values(nameSources).flatMap(Object.values))[0])
+  }
+  const observations = [...rows.values()]
   return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'Forever MCP/' + name, as_of, observations}
 }
 

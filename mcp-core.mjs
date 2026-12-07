@@ -53,5 +53,5 @@ export function callTool(name, args, input, now = Date.now() / 1000) {
   if (args.id && args.id !== input.owner) throw Error('Unknown character')
   const out = executeTool(name, args, input, now)
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
-  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner), offset)
+  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset)
 }

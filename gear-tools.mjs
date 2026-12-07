@@ -1,8 +1,9 @@
+import {gearSource} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { priceBook, vendorFacts } from './live-tools.mjs'
+import { englishItem, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -135,12 +136,18 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const eq = equipped(snapChar, liveChar, snapshot)
   if (!eq) return {character: id, status: 'unknown', reason: 'No equipment recorded for this character yet. /reload once so BagBrother or ForeverLink saves it.'}
 
-  const name = itemId => gear.items[itemId]?.[0] || (zh && db?.items?.[itemId]?.zn) || db?.items?.[itemId]?.n || null
+  const name = itemId => {
+    const fallback = gear.items[itemId]?.[0]
+    if (zh) return fallback || db?.items?.[itemId]?.zn || db?.items?.[itemId]?.n || null
+    return englishItem(db, itemId, snapshot?.auctionItems?.itemNames?.[itemId], snapChar?.savedRecipes?.itemNames?.[itemId],
+      db?.items?.[itemId]?.n, fallback, snapshot?.auctionItems?.itemNamesZh?.[itemId]) || null
+  }
+  const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
   const info = itemId => {
     const r = gear.items[itemId]
     if (!r) return {item: itemId, name: name(itemId), itemLevel: null}
-    return {item: itemId, name: r[0], itemLevel: r[2], quality: r[1], requiredLevel: r[3],
-      ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}), source: r[7] || null}
+    return {item: itemId, name: name(itemId), itemLevel: r[2], quality: r[1], requiredLevel: r[3],
+      ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}), source: source(itemId, r[7]) || null, ...(zh ? {} : {src: 'DungeonsForeverGear'})}
   }
 
   // Current items per slot group.
@@ -183,7 +190,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   for (const [itemId, r, g = GEAR_SLOT[r[6]], k = sourceKind(r[7] || '')] of entries) {
     if (!g || (listings && wantSlots && !wantSlots.includes(g))) continue
     if (r[3] > maxReq || !usable(r, job)) continue
-    if (where && !r[7]?.includes(where)) continue
+    if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
     if (kind && k !== kind) continue
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === Number(itemId))) continue
@@ -197,7 +204,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (listings) {
       if (gain > 0) {
         const p = listings[itemId]
-        auctionUpgrades.push({item: Number(itemId), name: r[0], slot: r[6], itemLevelGain: gain,
+        auctionUpgrades.push({item: Number(itemId), name: name(itemId), slot: r[6], itemLevelGain: gain,
           priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen})
       }
       continue

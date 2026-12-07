@@ -14,6 +14,7 @@ import zlib
 from pathlib import Path
 
 from optional_cbor import cbor2
+from name_catalog import read_names, zone_translations
 
 ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
 
@@ -99,10 +100,7 @@ def zone_names_zh(addons):
     out = {}
     for f in (addons / 'Questie/Localization/Translations/Zones').glob('*.lua'):
         body = f.read_text(encoding='utf-8', errors='replace')
-        for en, block in re.findall(r'\["((?:[^"\\]|\\.)*)"\] = \{(.*?)\n    \}', body, re.S):
-            m = re.search(r'\["zhCN"\] = "((?:[^"\\]|\\.)*)"', block)
-            if m:
-                out[en] = m[1]
+        out.update(zone_translations(body))
     return out
 
 
@@ -149,8 +147,10 @@ def gear(data):
 def build(kv=None, *, addons=None):
     toc = addons / 'QuestieDB/QuestieDB_Forever.toc' if addons else None
     gear_data = gear(addons / 'DungeonsForeverGear/Core/Data') if addons else None
+    names = read_names(addons) if addons else {}
+    names = names if names.get('sources') else None
     if not cbor2 or (kv is None and (not toc or not toc.is_file())):
-        return {'quests': {}, 'npcs': {}, 'gear': gear_data} if gear_data else None
+        return {'quests': {}, 'npcs': {}, 'gear': gear_data, **({'names': names} if names else {})} if gear_data or names else None
     st = Store(load_toc(toc) if kv is None else kv)
     zones = zone_names(addons / 'Questie/Localization/lookups/lookupZones.lua' if addons else None)
     quests, npcs, objects, items = {}, {}, {}, {}
@@ -248,7 +248,7 @@ def build(kv=None, *, addons=None):
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'as_of': as_of, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
             'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
-            'gear': gear_data}
+            'gear': gear_data, **({'names': names} if names else {})}
 
 
 if __name__ == '__main__':
