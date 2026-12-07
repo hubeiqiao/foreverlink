@@ -127,7 +127,25 @@ function queryTool(name, args, input, now) {
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db)
   if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
+  if (name === 'price') return priceNow(d, live, args, now, db)
   return query(d, name, args)
+}
+
+// Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
+function priceNow(d, live, args, now, db) {
+  const saved = /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
+  if (saved && saved.status !== 'unknown') return saved
+  const h = liveQuery(d, live, 'price_history', {...args, days: 1}, now, db)
+  if (!h.item) return {status: h.status, matches: h.matches ?? [], value: null,
+    why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
+  const houses = Object.fromEntries(['faction', 'neutral'].map(house => {
+    const latest = h.series?.[house]?.latest
+    return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
+      totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
+  }))
+  const known = Object.values(houses).some(Boolean)
+  return {item: h.item, name: h.name, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+    ...(known ? {} : {value: null, why: 'No auction observation for this item in either house.'})}
 }
 
 export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',

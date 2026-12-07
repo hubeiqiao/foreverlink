@@ -5,7 +5,7 @@ export const serverInfo = {name: 'forever-mcp', version: '1.0.0'}
 export const instructions = 'Start with character using view sources. Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.'
 
 export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
-  'my_auctions', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
+  'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
 
 export function cleanLive(doc) {
   for (const c of Object.values(doc?.characters || {})) {

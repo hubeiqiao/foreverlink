@@ -62,6 +62,15 @@ assert.match(earlyRep.reason, /^Barrow Deeps opens /)
 const lateGate = executeTool('raid_ready', {instance: 'Barrow Deeps'}, {snapshot, live: noRep, db}, now / 1000).raid.gates[0]
 assert.equal(lateGate.gate_status, 'unconfirmed')
 assert.equal(executeTool('reputation_plan', {faction: 'The Watchers'}, {snapshot, live: noRep, db}, now / 1000).status, 'unknown')
+// A Chinese game client must not hide English item names from lookups or English answers.
+const zhClient = {currentCharacter: profile.id, characters: {[profile.id]: {sections: {prices: {eventTime: now / 1000 - 10,
+  data: {prices: [{id: 12359, name: '瑟银锭'}]}}}}}}
+const named = {...snapshot, auctionItems: {itemNames: {12359: 'Thorium Bar'}, itemNamesZh: {12359: '瑟银锭'}}}
+const priceCall = (name, args) => executeTool(name, args, {snapshot: named, live: zhClient, db}, now / 1000)
+assert.equal(priceCall('price_history', {item: 'Thorium Bar'}).name, 'Thorium Bar')
+assert.equal(priceCall('price_history', {item: '瑟银锭', lang: 'zh'}).item, 12359)
+assert.equal(priceCall('price', {item: 'Thorium Bar'}).item, 12359)
+assert.equal(priceCall('price', {item: 'No Such Item'}).status, 'unknown')
 for (const name of ['MC', 'BWL', 'Naxxramas', '7848']) {
   assert.equal(call('quest_chain', {quest: name}).status, 'not_in_forever')
 }

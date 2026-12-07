@@ -180,8 +180,10 @@ function missing(c, kind, hint) {
 
 export function itemNames(c, snapChar, args = {}, questdb = null) {
   const names = {...(snapChar?.savedRecipes?.itemNames || {})}
-  for (const p of c?.sections?.prices?.data?.prices || []) if (p.name) names[p.id] = p.name
-  for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name) names[e.data.id] = e.data.name
+  // Live names come in the game client's locale; keep Chinese ones out of English answers.
+  const fits = name => zh(args) || !/[\u3400-\u9fff]/.test(name)
+  for (const p of c?.sections?.prices?.data?.prices || []) if (p.name && fits(p.name)) names[p.id] = p.name
+  for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name && fits(e.data.name)) names[e.data.id] = e.data.name
   if (zh(args)) {
     for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] = e.zn
     Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
