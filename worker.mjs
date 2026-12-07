@@ -1,5 +1,5 @@
-import {buildToolResult, evidenceFor} from './evidence.mjs'
-import {executeTool, needsCatalog, query, resolveTool, tools} from './tool-query.mjs'
+import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
+import {needsCatalog, query, resolveTool, tools} from './tool-query.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -77,8 +77,7 @@ export async function handleMcp(req, env) {
   let result = {}
   if (m.method === 'initialize') result = {
     protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
-    capabilities: {tools: {}}, serverInfo: {name: 'forever-us', version: '0.6.0'},
-    instructions: 'Start with character using view sources. Older tool names remain callable for this release.',
+    capabilities: {tools: {}}, serverInfo, instructions,
   }
   else if (m.method === 'tools/list') result = {tools}
   else if (m.method === 'tools/call') {
@@ -92,9 +91,7 @@ export async function handleMcp(req, env) {
           env.DATA.get('latest', 'json'),
           needsCatalog(name) ? env.DATA.get('catalog', 'json') : null,
         ])
-        const input = {snapshot, db: catalog, gear: catalog?.gear}
-        const out = executeTool(name, args, input)
-        result = buildToolResult(out, evidenceFor(name, out, input, args.id ?? snapshot?.characters?.[0]?.id), args.offset)
+        result = callTool(name, args, assembleState(snapshot, null, catalog))
       }
     } catch {
       return reply({error: {code: -32602, message: 'Check snapshot, character and arguments'}})

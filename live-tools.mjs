@@ -9,7 +9,7 @@ const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
 
 const props = {
   id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
-  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh (official Chinese item, recipe, quest and profession names); pass en only when the user writes in English. Use the returned names as they are instead of translating them.'},
+  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
 }
 // Classic profession names in Chinese (zhCN client terms).
 const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附魔', Engineering: '工程学', Herbalism: '草药学', Leatherworking: '制皮',
@@ -32,7 +32,7 @@ const tool = (name, title, description, extra = {}) => ({
 
 export const liveTools = [
   tool('live_status', 'Live feed status',
-    'Use first when live data looks missing or old. Says whether the game, the Mac companion and the in-game addon are reporting, and when each section was last updated.'),
+    'Use first when live data looks missing or old. Says whether the game, the companion and the in-game addon are reporting, and when each section was last updated.'),
   tool('quests', 'Current quest log',
     'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
   tool('professions', 'Professions and known recipes',
@@ -103,20 +103,22 @@ function lastAddonRecord(c) {
 }
 
 export function feedStatus(live, c, now) {
-  if (!live) return {status: 'no_live_data', explain: 'The Mac companion has never uploaded live data.'}
+  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data.'}
   const hb = live.heartbeat
   const hbAge = age(hb?.at, now)
   const addonAge = age(lastAddonRecord(c), now)
   let status, explain
   if (hbAge === null || hbAge > HEARTBEAT_OK) {
     status = 'companion_offline'
-    explain = 'The Mac companion stopped reporting (Mac asleep, offline or not running). Data is from its last upload.'
-  } else if (!hb.gameRunning) {
+    explain = 'The companion stopped reporting. Data is from its last capture.'
+  } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
   } else if (addonAge === null || addonAge > ADDON_OK) {
     status = 'addon_silent'
-    explain = 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).'
+    explain = hb.gameRunning === true
+      ? 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).'
+      : 'The game process could not be confirmed and ForeverLink has not written recently.'
   } else {
     status = 'live'
     explain = 'Game, addon and companion are all reporting.'

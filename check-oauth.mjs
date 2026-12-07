@@ -4,14 +4,14 @@ import { createRequire } from 'node:module'
 import { basename, dirname, resolve } from 'node:path'
 
 const require = createRequire(import.meta.url)
-const { Miniflare } = require(process.env.FOREVER_MINIFLARE || 'miniflare')
+const { Miniflare, convertV4MiniflareOptions } = require(process.env.FOREVER_MINIFLARE || 'miniflare')
 const site = 'https://forever.example'
-const callback = 'https://chatgpt.com/connector_platform_oauth_redirect'
+const callback = 'https://chatgpt.com/connector/oauth/test-callback'
 const owner = 'a'.repeat(40)
 const write = 'b'.repeat(40)
 const fixture = { savedUTC: {}, characters: [{ id: 'test', job: 'HUNTER' }], markets: {} }
 const bundle = resolve(process.argv[2])
-const mf = new Miniflare({
+const options = {
   modules: [
     {type: 'ESModule', path: resolve(dirname(bundle), 'inspect-live.mjs'), contents: `
       import worker, { LiveState as Base } from ${JSON.stringify('./' + basename(bundle))}
@@ -30,8 +30,10 @@ const mf = new Miniflare({
   ],
   compatibilityDate: '2025-06-01', modulesRoot: dirname(bundle), kvNamespaces: ['DATA', 'OAUTH_KV'],
   durableObjects: { LIVE: { className: 'LiveState', useSQLite: true } },
-  bindings: { OAUTH_ORIGIN: site, OWNER_TOKEN: owner, WRITE_TOKEN: write },
-})
+  bindings: { OAUTH_ORIGIN: site, OWNER_TOKEN: owner, WRITE_TOKEN: write,
+    OAUTH_OWNER_ID: 'synthetic-player', CHATGPT_REDIRECT_URI: callback },
+}
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options)
 const get = (path, options) => mf.dispatchFetch(site + path, { redirect: 'manual', ...options })
 const post = (path, data, headers = {}, method = 'POST') => get(path, {
   method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json', ...headers },
@@ -44,6 +46,8 @@ try {
   assert.equal((await (await get('/.well-known/oauth-authorization-server')).json()).issuer, site)
   const register = redirect => post('/register', {redirect_uris: [redirect], token_endpoint_auth_method: 'none'})
   assert.equal((await register('https://elsewhere.example')).status, 400)
+  assert.equal((await register(callback + '/')).status, 400)
+  assert.equal((await register('https://chatgpt.com/connector_platform_oauth_redirect')).status, 400)
   const registered = await register(callback)
   assert.equal(registered.status, 201)
   const { client_id } = await registered.json()
@@ -53,6 +57,9 @@ try {
     resource: site + '/mcp', code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
   })
+  const plain = new URLSearchParams(query)
+  plain.set('code_challenge_method', 'plain')
+  assert.equal((await get('/authorize?' + plain)).status, 400)
   const auth = '/authorize?' + query
   assert.equal((await get(auth)).status, 200)
   const authorize = (key, origin = site) => get(auth, {
@@ -199,7 +206,7 @@ try {
   const call = async (name, args = {}) => (await (await post('/mcp',
     {jsonrpc: '2.0', id: 8, method: 'tools/call', params: {name, arguments: args}}, authHeaders)).json()).result
   assert.equal((await call('quest_chain', {quest: 'only'})).structuredContent.target.name, 'New Only Quest')
-  assert.match((await call('gear_upgrades')).structuredContent.reason, /Gear data not uploaded/i)
+  assert.match((await call('gear_upgrades')).structuredContent.reason, /Gear data is unavailable/i)
   assert.equal((await post('/live', {...liveState, heartbeat: {...liveState.heartbeat, at: at - 60}}, headers, 'PUT')).status, 409)
   const farmResult = (await call('farm_report')).structuredContent
   assert.equal(farmResult.sample.minutes, 5)

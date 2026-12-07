@@ -13,7 +13,6 @@ import zlib
 
 from journalator_archive import decode_archive
 
-OWNER = 'Restar Moonstalker'
 DAY = 86400
 WINDOW_LIMIT = 5
 KEY_ITEMS = {
@@ -31,6 +30,8 @@ def array(value):
 
 
 def text(value):
+    if not isinstance(value, str):
+        return value
     try:
         return value.encode('latin1').decode('utf-8')
     except (UnicodeEncodeError, UnicodeDecodeError):
@@ -55,9 +56,12 @@ def character_id(saved, name, realm):
     return digest(str(saved)) + '-' + digest(unicodedata.normalize('NFC', f'{name} {realm}'))
 
 
-def owner_key(name, realm):
-    owner_name, owner_realm = OWNER.rsplit(' ', 1)
-    return text(name) == OWNER or (text(name) == owner_name and realm_key(text(realm)) == realm_key(owner_realm))
+def character_matches(value, name, realm_name, *, scoped=False):
+    if not isinstance(value, str):
+        return False
+    normalized = unicodedata.normalize('NFC', text(value))
+    return (normalized in {f'{name} {realm_name}', f'{name}-{realm_name}', f'{name}-{realm_name.replace(" ", "")}'}
+            or scoped and normalized == name)
 
 
 def load_goals(path):
@@ -95,7 +99,7 @@ def load_goals(path):
     return result
 
 
-def ledger_rows(saved, realm, now):
+def ledger_rows(saved, realm, now, *, name, realm_name):
     live = table(saved.get('JOURNALATOR_LOGS'))
     stores = table(table(table(saved.get('JOURNALATOR_ARCHIVE')).get('stores')).get('SometimesLocked'))
     starts = sorted(t for t in array(saved.get('JOURNALATOR_ARCHIVE_TIMES')) if type(t) is int)
@@ -121,7 +125,10 @@ def ledger_rows(saved, realm, now):
         for kind, rows in image.items():
             for row in map(table, array(rows)):
                 source = table(row.get('source'))
-                if source.get('character') != OWNER or realm_key(source.get('realm')) != realm_key(realm):
+                if realm_key(text(source.get('realm'))) not in {realm_key(realm), realm_key(realm_name)}:
+                    continue
+                if not character_matches(source.get('character'), name, realm_name,
+                                         scoped=realm_key(text(source.get('realm'))) == realm_key(realm_name)):
                     continue
                 t = number(row.get('time'))
                 if not cutoff <= t <= now:
@@ -202,15 +209,20 @@ def ledger_entry(kind, row, t):
     return entry
 
 
-def inventory(data, realm, now):
+def inventory(data, realm, now, *, name, realm_name):
     matches = []
     for key, value in table(table(data.get('SYNDICATOR_DATA')).get('Characters')).items():
         row = table(value)
         details = table(row.get('details'))
         if details:
-            if details.get('character') == OWNER and realm_key(details.get('realmNormalized') or details.get('realm')) == realm_key(realm):
+            source_realm = realm_key(text(details.get('realmNormalized') or details.get('realm')))
+            if source_realm in {realm_key(realm), realm_key(realm_name)} and character_matches(
+                    details.get('character'), name, realm_name, scoped=source_realm == realm_key(realm_name)):
                 matches.append(row)
-        elif key == f'{OWNER}-{realm}' or key == f'{OWNER}-{realm.replace(" ", "")}':
+        elif any(character_matches(key.removesuffix('-' + suffix), name, realm_name,
+                                   scoped=realm_key(suffix) == realm_key(realm_name))
+                 for suffix in {realm, realm_name, realm.replace(' ', ''), realm_name.replace(' ', '')}
+                 if key.endswith('-' + suffix)):
             matches.append(row)
     if len(matches) != 1:
         return None
@@ -260,7 +272,9 @@ def attune_locale(path):
 def generated_attunes(folder, job, faction):
     if not job or not any((folder / name).is_file() for name in ('AttuneClassQuests.lua', 'AttuneDungeonSet.lua')):
         return []
-    lua = shutil.which('luajit') or '/opt/homebrew/bin/luajit'
+    lua = shutil.which('luajit')
+    if not lua:
+        return []
     helper = Path(__file__).with_name('attune_export.lua')
     try:
         output = subprocess.run([lua, str(helper), str(folder), job, faction], check=True, timeout=5,
@@ -425,7 +439,8 @@ def owner_instance_observations(path, owner_id):
             and isinstance(table(e.get('data')).get('instance'), str)]
 
 
-def instance_runs(track, nit, realm, now, observations=()):
+def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
+    owner_name = name
     entries = {}
 
     def add(enter, leave, name, counts):
@@ -447,13 +462,13 @@ def instance_runs(track, nit, realm, now, observations=()):
         row = table(item)
         enter = number(row.get('t', item))
         entry_rows[enter] = row
-        if row.get('character') == OWNER:
+        if character_matches(row.get('character'), owner_name, realm_name):
             add(enter, 0, row.get('name'), True)
 
-    nit_realms = [r for k, r in table(nit.get('global')).items() if realm_key(k) == realm_key(realm)]
+    nit_realms = [r for k, r in table(nit.get('global')).items() if realm_key(text(k)) in {realm_key(realm), realm_key(realm_name)}]
     for area in map(table, nit_realms):
         for item in map(table, array(area.get('instances'))):
-            if item.get('playerName') != OWNER or item.get('isPvp'):
+            if not character_matches(item.get('playerName'), owner_name, realm_name, scoped=realm_key(realm) == realm_key(realm_name)) or item.get('isPvp'):
                 continue
             enter = number(item.get('enteredTime'))
             name = item.get('instanceName')
@@ -470,7 +485,7 @@ def instance_runs(track, nit, realm, now, observations=()):
         if not name or not enter:
             continue
         recorded_owner = row.get('character') or entry_rows.get(enter, {}).get('character')
-        if recorded_owner and recorded_owner != OWNER:
+        if recorded_owner and not character_matches(recorded_owner, owner_name, realm_name):
             continue
         # An owner-only loot or encounter in the same named instance corroborates a shared window.
         # Without a recorded exit, a later visit cannot be distinguished from the saved current run.
@@ -478,7 +493,7 @@ def instance_runs(track, nit, realm, now, observations=()):
         matched = next((t for t, run in entries.items()
                         if abs(t - enter) <= 10 and run['instance'] == name and
                         (not leave or not run.get('leave') or abs(run['leave'] - leave) <= 10)), None)
-        if recorded_owner == OWNER or matched is not None or observed is not None:
+        if character_matches(recorded_owner, owner_name, realm_name) or matched is not None or observed is not None:
             counts = None if matched is not None else enter in entry_rows
             add(matched or enter, leave, name, counts)
             if observed is not None:
@@ -497,7 +512,7 @@ def instance_runs(track, nit, realm, now, observations=()):
 
 
 def read_character_context(saved, addons, read, realm, faction, now, completed=None, observations=(), job=None,
-                           level=None):
+                           level=None, *, name, realm_name):
     result = {'saved_at': {}}
 
     def load(name, *sections):
@@ -510,11 +525,12 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
 
     journal = load('Journalator', 'ledger')
     if journal:
-        result['ledger'] = ledger_rows(journal, realm, now)
+        result['ledger'] = ledger_rows(journal, realm, now, name=name, realm_name=realm_name)
     syndicator = load('Syndicator', 'bindings')
-    result.update(inventory(syndicator, realm, now) or {})
+    result.update(inventory(syndicator, realm, now, name=name, realm_name=realm_name) or {})
     attune = load('Attune', 'attune', 'reputation')
-    owner = table(table(attune.get('Attune_DB')).get('toons')).get(OWNER)
+    owner = next((row for key, row in table(table(attune.get('Attune_DB')).get('toons')).items()
+                  if character_matches(key, name, realm_name)), None)
     if isinstance(owner, dict):
         result['attune'] = attune_data(addons / 'Attune/AttuneData.lua', owner, faction, completed,
                                       result.get('bindings', {}), job, level)
@@ -525,7 +541,7 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
     if (addons / 'NovaInstanceTracker').is_dir():
         nit = table(load('NovaInstanceTracker', 'nit').get('NITdatabase'))
     if track or nit:
-        result['runs'] = instance_runs(track, nit, realm, now, observations)
+        result['runs'] = instance_runs(track, nit, realm, now, observations, name=name, realm_name=realm_name)
     return result
 
 

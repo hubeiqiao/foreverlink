@@ -17,7 +17,7 @@ const offset = args => Math.max(0, Math.floor(args.offset || 0))
 const limit = (rows, args) => rows.slice(offset(args), offset(args) + pageSize(args))
 const latest = (...times) => times.filter(t => Number.isFinite(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null
 const term = v => String(v || '').trim().toLowerCase()
-const language = {type: 'string', enum: ['zh', 'en'], description: 'Item and place name language. Defaults to zh.'}
+const language = {type: 'string', enum: ['zh', 'en'], description: 'Item and place name language. Defaults to English.'}
 
 const tool = (name, title, description, extra = {}) => ({
   name, title, description,

@@ -76,7 +76,7 @@ export function query(d, name, a = {}) {
 export function executeTool(name, args, input, now = Date.now() / 1000) {
   const {snapshot: d, live, db, gear, farm, combat, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
-  args = {...args, id}
+  args = {lang: 'en', ...args, id}
   if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
     owner: id ?? combat?.id, encounters: combat?.encounters ?? [], histories, db, gear, tools: catalog,
   })

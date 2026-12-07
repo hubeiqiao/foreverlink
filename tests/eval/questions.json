@@ -431,7 +431,9 @@
       {
         "tool": "journal",
         "view": "attunements",
-        "args": {}
+        "args": {
+          "lang": "zh"
+        }
       }
     ],
     "facts": [
@@ -493,7 +495,8 @@
         "tool": "journal",
         "view": "chain",
         "args": {
-          "quest": "7848"
+          "quest": "7848",
+          "lang": "zh"
         }
       }
     ],
@@ -755,7 +758,7 @@
     "facts": [
       {
         "path": "instance",
-        "equals": "熔火之心"
+        "equals": "Molten Core"
       }
     ]
   },
@@ -786,7 +789,8 @@
         "tool": "readiness",
         "view": "loadout",
         "args": {
-          "spec": "mm"
+          "spec": "mm",
+          "lang": "zh"
         }
       }
     ],
@@ -1108,7 +1112,9 @@
       {
         "tool": "professions",
         "view": "recipes",
-        "args": {}
+        "args": {
+          "lang": "zh"
+        }
       }
     ],
     "facts": [

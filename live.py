@@ -23,7 +23,8 @@ import unicodedata
 from pathlib import Path
 from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
-GAME = Path('/Applications/World of Warcraft/_forever_')
+from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config
+from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
 SKILL = re.compile(r'\[Console\] Skill (\d+) increased from (\d+) to (\d+)')
@@ -127,7 +128,7 @@ class State:
     def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
-        self.data = {'version': 1, 'region': 'US', 'characters': {}, 'probe': {}, 'sources': {}}
+        self.data = {'version': 1, 'region': None, 'characters': {}, 'probe': {}, 'sources': {}}
         self.parts = {}                   # (session, seq) -> {part: text}
         self.session_char = {}            # session -> character id
         self.pending = {}                 # session -> [record] waiting for a player record
@@ -136,6 +137,7 @@ class State:
         self.active_at = float("-inf")
         self.active_session = None
         self.farm_owner = farm_owner
+        self.region_override = None
         self.farm_events = {}
         self.combat = CombatHistory()
         self.farm_location = None
@@ -416,6 +418,7 @@ class State:
                     self.char(cid)['sections'].pop('bank', None)
                     self.active_session = session
                 self.active_at, self.current = at, cid
+            self.data['region'] = self.region_override or REGIONS.get(body.get('region')) or self.data['region']
             body = {k: v for k, v in body.items() if k not in ('name', 'realm', 'guid')}
             if rec['source'] != 'savedvariables':
                 if cid != self.farm_owner:
@@ -458,24 +461,30 @@ class State:
                 if slot.get('type') == 'macro':
                     slot.pop('name', None)
         meta = {k: rec[k] for k in ('eventTime', 'lineTime', 'observedAt', 'source')}
+        def newer(previous):
+            if not previous:
+                return False
+            recorded = previous.get('eventTime', 0)
+            return recorded > at or (recorded == at and rec['source'] == 'savedvariables'
+                                     and previous.get('source') != 'savedvariables')
+
         if kind in EVENT_KINDS:
             self.add_event(cid, {'kind': kind, 'data': body, **meta, 'key': f'{session}:{rec["seq"]}'})
         elif kind == 'error':
             c['errors'] = (c['errors'] + [{'data': {'err': 'collector_failed'}, **meta}])[-20:]
         elif kind.endswith('.unavailable'):
             section = kind[:-12]
-            if max(c['sections'].get(section, {}).get('eventTime', 0),
-                   c['unavailable'].get(section, {}).get('eventTime', 0)) > at:
+            if newer(c['sections'].get(section)) or newer(c['unavailable'].get(section)):
                 return
             c['sections'].pop(section, None)
             c['unavailable'][section] = {'reason': 'collector_unavailable', **meta}
         elif kind == 'recipes' and body.get('profession'):
             key = str(body['profession'])
-            if c['recipes'].get(key, {}).get('eventTime', 0) > at:
+            if newer(c['recipes'].get(key)):
                 return
             c['recipes'][key] = {'data': body, **meta}
         elif kind == 'hello':
-            if c.get('client', {}).get('eventTime', 0) > at:
+            if newer(c.get('client')):
                 return
             c['client'] = {'data': body, **meta}
         elif kind == 'ahScan':
@@ -486,7 +495,7 @@ class State:
                 # was opened (or by addons older than 0.2.1) may mix both houses.
                 kind = 'pricesNeutral' if body.get('market') == 'neutral' else 'pricesSaved'
             prev = c['sections'].get(kind)
-            if max((prev or {}).get('eventTime', 0), c['unavailable'].get(kind, {}).get('eventTime', 0)) > at:
+            if newer(prev) or newer(c['unavailable'].get(kind)):
                 return
             c['sections'][kind] = {'data': body, **meta}
             c['unavailable'].pop(kind, None)
@@ -624,27 +633,26 @@ def csv_reader(text):
     return csv.reader([text])
 
 
-def make_alias(game):
-    """Character ids compatible with snapshot.py: path alias + hash of name and BagBrother realm key."""
-    from snapshot import read, owner_saved
-    from character_context import character_id, realm_key, text
-    root = game / 'WTF' / 'Account'
-    saved = owner_saved(root) or next(iter(sorted(root.glob('*/SavedVariables'))), None)
-    if saved is None:
-        raise ValueError('No SavedVariables folder')
-    keys = []
-    for realm, chars in read(saved / 'BagBrother.lua').get('BrotherBags', {}).items():
-        if isinstance(chars, dict):
-            keys.extend((text(name), text(realm)) for name, c in chars.items() if isinstance(c, dict) and 'level' in c)
+def make_alias(game, player=None):
+    """Use the same key as snapshot.py across live logs and addon save formats."""
+    from snapshot import read
+    from character_context import character_id, realm_key
+    from forever_config import Config
+
+    player = player or discover(Config(game, game))
+    saved = player.saved
+    keys = bag_keys(saved, read)
 
     def alias(name, realm):
+        if player.matches(name, realm):
+            return player.id
         name = unicodedata.normalize('NFC', name)
-        full = unicodedata.normalize('NFC', f'{name} {realm}')
-        for key, bucket in keys:
-            normalized = unicodedata.normalize('NFC', key)
-            if normalized == full or (normalized == name and realm_key(realm) == realm_key(bucket)):
+        for key, bucket, _ in keys:
+            char, _, member = unicodedata.normalize('NFC', key).partition(' ')
+            if char == name and realm_key(realm) == realm_key(member or bucket):
                 return character_id(saved, key, bucket)
         return character_id(saved, name, realm)
+
     return alias, saved
 
 
@@ -655,6 +663,7 @@ class Uploader:
         self.origin, self.get_token, self.min_interval = origin, get_token, min_interval
         self.last_sent, self.last_body, self.token = 0.0, None, None
         self.market_ack = market_ack
+        self.open = urllib.request.build_opener(NoRedirect).open
         try:
             self.last_market_digest = market_ack.read_text().strip()
         except OSError:
@@ -688,7 +697,7 @@ class Uploader:
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with self.open(req, timeout=15) as resp:
                 if resp.status != 204:
                     raise ValueError('Unexpected upload status')
         except urllib.error.HTTPError as e:
@@ -697,16 +706,41 @@ class Uploader:
             raise
 
 
-def keychain_token(origin):
-    import subprocess
-    return subprocess.check_output(['/usr/bin/security', 'find-generic-password', '-s', 'Forever MCP snapshot upload',
-                                    '-a', origin, '-w'], stderr=subprocess.DEVNULL, text=True).rstrip('\n')
+def game_running(game, observed_at=None):
+    """Use the client process when visible, and allow unknown when detection is unavailable."""
+    try:
+        if sys.platform == 'win32':
+            response = subprocess.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True, timeout=5)
+            if response.returncode == 0:
+                return any(row and row[0].lower() in {'wow.exe', 'wowclassic.exe', 'wowforever.exe', 'wowclassicforever.exe'}
+                           for row in csv_reader(response.stdout))
+        else:
+            response = subprocess.run(['ps', '-ax', '-o', 'command='], capture_output=True, text=True, timeout=5)
+            if response.returncode == 0 and any(line.lstrip().startswith(str(game) + os.sep)
+                                                 for line in response.stdout.splitlines()):
+                return True
+            if sys.platform == 'darwin' and response.returncode == 0:
+                return False
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return True if observed_at and time.time() - observed_at < 120 else None
 
 
-def game_running(game):
-    import subprocess
-    exe = str(game / 'World of Warcraft.app/Contents/MacOS/World of Warcraft')
-    return subprocess.run(['/usr/bin/pgrep', '-f', exe], capture_output=True).returncode == 0
+def local_history(snap, prior, owner, now):
+    """Keep the same owner, time window and record caps as the Worker."""
+    for field, rows, limit in [('farm', 'events', 8192), ('combat', 'encounters', 256)]:
+        merged = {}
+        for doc in (prior, snap):
+            history = (doc or {}).get(field) or {}
+            if history.get('id') == owner:
+                for row in history.get(rows, []):
+                    if now - FARM_DAYS * 86400 <= row['eventTime'] <= now + 60:
+                        merged.setdefault(row['key'], row)
+        if merged:
+            snap[field] = {'id': owner, rows: sorted(merged.values(), key=lambda row: row['eventTime'])[-limit:]}
+        else:
+            snap.pop(field, None)
+    return snap
 
 
 def feed(fn, lines):
@@ -717,29 +751,35 @@ def feed(fn, lines):
             print(f'skipped a log line ({type(e).__name__})', file=sys.stderr, flush=True)
 
 
-def run(game, origin, state_file, interval=0.5, once=False):
-    from character_context import OWNER
-    alias, saved = make_alias(game)
-    state = State(alias, history_path=Path(__file__).resolve().with_name('ah-history.json.gz'),
-                  farm_owner=alias(*OWNER.rsplit(' ', 1)))
+def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None):
+    from forever_config import Config
+    from sync import upload_token
+
+    player = player or discover(Config(game, state_file.parent))
+    alias, saved = make_alias(game, player)
+    state = State(alias, history_path=state_file.with_name('ah-history.json.gz'), farm_owner=player.id)
+    state.region_override = region
+    state.data['region'] = region or player.region
     logs = game / 'Logs'
     general = Tail(logs / 'General.log')                # emptied at every client start: read it all
     chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
     combat = {}
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
-    uploader = Uploader(origin, lambda: keychain_token(origin), market_file.with_suffix('.sent')) if origin else None
+    uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent')) if origin else None
     last_market = None
+    local_picture = read_json(state_file) if not uploader else None
     try:
         market_body = market_file.read_bytes()
     except OSError:
         market_body = None
     backoff = 0.0
+    upload_failed = False
     next_beat = 0.0
     saved_file, saved_mtime = saved / 'ForeverLink.lua', None
     while True:
         if time.time() >= next_beat:
             # Heartbeat: lets the server tell "game closed" from "companion offline".
-            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game)}
+            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, state.data['sources'].get('general.log', {}).get('lastLineAt'))}
             state.changed = True
             next_beat = time.time() + 60
         resets = general.resets
@@ -798,9 +838,10 @@ def run(game, origin, state_file, interval=0.5, once=False):
                     market_body = body
                 market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
                 last_market = market
-            tmp = state_file.with_suffix('.tmp')
-            tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=1))
-            tmp.replace(state_file)
+            if not uploader:
+                snap = local_history(dict(snap), local_picture, player.id, state.now())
+                local_picture = snap
+            write_json(state_file, snap)
             if uploader and time.time() >= backoff:
                 try:
                     if uploader.send(snap, market_body, market_digest):
@@ -808,28 +849,37 @@ def run(game, origin, state_file, interval=0.5, once=False):
                         state.combat.pending.clear()
                         state.changed = False
                 except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
+                    upload_failed = True
                     code = getattr(e, 'code', None)
                     print(f'live upload failed ({code or type(e).__name__}); retrying', file=sys.stderr, flush=True)
                     if code == 413 and e.url == origin + '/live':
                         state.trim()
                     backoff = time.time() + 15
             elif not uploader:
+                state.farm_events.clear()
+                state.combat.pending.clear()
                 state.changed = False
         if once:
+            if upload_failed:
+                raise ValueError('Live upload failed.')
             return state
         time.sleep(interval)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('origin', nargs='?', help='Worker origin; omit to only write the local state file')
-    ap.add_argument('--game', type=Path, default=GAME)
-    ap.add_argument('--state', type=Path, default=Path.home() / 'Library/Application Support/ForeverMCP/live-state.json')
+    ap.add_argument('origin', nargs='?', help='Legacy override for the HTTPS Worker origin')
+    ap.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    ap.add_argument('--game', type=Path)
+    ap.add_argument('--state', type=Path)
+    ap.add_argument('--local', action='store_true')
     ap.add_argument('--once', action='store_true')
-    a = ap.parse_args()
+    args = ap.parse_args()
     os.umask(0o077)
-    a.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    run(a.game, a.origin, a.state, once=a.once)
+    config = load_config(args.config, local=args.local, game=args.game, origin=args.origin, legacy=bool(args.origin))
+    path = args.state or config.state_dir / 'live-state.json'
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region)
 
 
 if __name__ == '__main__':

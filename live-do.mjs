@@ -1,34 +1,13 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
-import {buildToolResult, evidenceFor} from './evidence.mjs'
-import {executeTool, needsCatalog} from './tool-query.mjs'
+import {assembleState, callTool, cleanLive, mergeMarket, needsMarket} from './mcp-core.mjs'
+import {needsCatalog} from './tool-query.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
 const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
-const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
-  'my_auctions', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
-
-function cleanLive(doc) {
-  for (const c of Object.values(doc?.characters || {})) {
-    const sections = c?.sections || {}
-    const player = sections.player?.data
-    if (player) for (const field of ['name', 'realm', 'guid']) delete player[field]
-    for (const q of sections.quests?.data?.quests || []) for (const o of q.objectives || []) delete o.text
-    for (const e of c?.errors || []) e.data = {err: 'collector_failed'}
-    for (const u of Object.values(c?.unavailable || {})) u.reason = 'collector_unavailable'
-    for (const macro of sections.macros?.data?.items || []) {
-      delete macro.name
-      delete macro.body
-      if (typeof macro.icon !== 'number') delete macro.icon
-    }
-    for (const slot of sections.actionbars?.data?.slots || []) if (slot.type === 'macro') delete slot.name
-  }
-  return doc
-}
-
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair'])
 const utf8 = new TextEncoder()
 const farmFields = {location: ['zone', 'mapID', 'instance', 'instanceID'], loot: ['id', 'count', 'name', 'instance', 'vendor', 'bind'],
@@ -132,17 +111,12 @@ export class LiveState extends DurableObject {
       needsCatalog(name) ? this.document('catalog') : null])
     const state = this.get(needsMarket.has(name))
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
-    if (args.id && args.id !== owner) throw Error('Unknown character')
-    const ownerChar = state?.characters?.[owner]
-    const live = state && {...state, characters: ownerChar ? {[owner]: ownerChar} : {}, currentCharacter: owner ?? null}
-    const input = {snapshot, db, gear: db?.gear, live,
+    const input = assembleState(snapshot, state, db, {
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
-    }
-    const out = executeTool(name, args, input)
-    const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
-    return buildToolResult(out, evidenceFor(name, out, input, args.id ?? owner), offset)
+    })
+    return callTool(name, args, input)
   }
 
   async put(doc, market = false) {
@@ -269,15 +243,7 @@ export class LiveState extends DurableObject {
     const market = includeMarket ? this.read('m*') : null
     if (market) {
       if (!state) takeMarket(doc)
-      const {scans, priceHistory, historyCoverage} = JSON.parse(market)
-      for (const [id, sections] of Object.entries(scans)) {
-        if (Object.hasOwn(doc.characters, id)) {
-          const c = doc.characters[id]
-          if (c) c.sections = {...c.sections, ...sections}
-        }
-      }
-      doc.priceHistory = priceHistory
-      doc.historyCoverage = historyCoverage
+      mergeMarket(doc, JSON.parse(market))
     }
     this.liveCache.set(includeMarket, doc)
     return doc

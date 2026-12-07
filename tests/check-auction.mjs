@@ -5,13 +5,13 @@ const now = Date.UTC(2026, 11, 5, 1) / 1000
 const day = Math.floor(now / 86400)
 const faction = {at: now - 3601, market: 'faction', items: [[1, 100, 2, 6, 5000, [[100, 2], [150, 4]]]], ref: [[2, 20, 5]]}
 const neutral = {at: now - 5, market: 'neutral', items: [[1, 470, 1, 1, 470, [[470, 1]]]], ref: []}
-const snap = {characters: [{id: 'joe', market: 'm', savedRecipes: {itemNamesZh: {1: '矿石'}, itemNames: {1: 'Ore'},
+const snap = {characters: [{id: 'fixture-owner', market: 'm', savedRecipes: {itemNamesZh: {1: '矿石'}, itemNames: {1: 'Ore'},
   vendor: {1: [200, null, 0], 2: [200, null, 0], 3: [2000, null, 0]},
   ahScan: {at: now - 4000, prices: {1: [79, 50], 2: [19, 50]}}}}],
   markets: {m: {1: {copper: 450, scanDay: '2026-12-05'}}}, auctionHistory: {m: {1: [[day, 450, null, 5]]}}}
-const live = {currentCharacter: 'joe', characters: {joe: {sections: {ahScan: {data: faction}, ahScanNeutral: {data: neutral}},
+const live = {currentCharacter: 'fixture-owner', characters: {'fixture-owner': {sections: {ahScan: {data: faction}, ahScanNeutral: {data: neutral}},
   recipes: {Engineering: {data: {recipes: [{id: 1, item: 3, name: 'Craft', min: 1, mats: [[1, 3]]}, {id: 2, item: 3, name: 'Reference', min: 1, mats: [[2, 1]]}]}}}}},
-  priceHistory: {joe: {faction: {1: [[day - 7, 80, 100, 10], [day, 100, 5000, 6]]}, neutral: {1: [[day, 470, 470, 1]]}}}}
+  priceHistory: {'fixture-owner': {faction: {1: [[day - 7, 80, 100, 10], [day, 100, 5000, 6]]}, neutral: {1: [[day, 470, 470, 1]]}}}}
 const query = (name, args) => liveQuery(snap, live, name, args, now)
 const craft = () => query('craft_plan', {recipe: 'Craft'}).plans[0]
 const checks = {
@@ -56,7 +56,7 @@ const checks = {
   },
   myAuctions() {
     const own = structuredClone(live)
-    const sections = own.characters.joe.sections
+    const sections = own.characters['fixture-owner'].sections
     sections.auctions = {data: {houses: {faction: {at: now, items: [{item: 1, quantity: 2, unitBuyout: 150, timeLeft: 3}]}}}}
     sections.auctionResults = {data: {items: [
       {item: 1, house: 'faction', status: 'sold', quantity: 2, gross: 300, net: 290, at: now - 100, seenListedAt: now - 1000},
@@ -77,7 +77,7 @@ const checks = {
   craftSellThrough() {
     assert.ok(craft().warnings.some(w => w.code === 'sell_through_unknown'))
     const own = structuredClone(live)
-    own.characters.joe.sections.auctionResults = {data: {items: [
+    own.characters['fixture-owner'].sections.auctionResults = {data: {items: [
       {item: 3, house: 'faction', status: 'expired', quantity: 3, at: now},
       {item: 3, house: 'faction', status: 'sold', quantity: 1, net: 200, at: now},
     ]}}

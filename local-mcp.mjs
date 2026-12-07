@@ -1,0 +1,109 @@
+import {spawn} from 'node:child_process'
+import {readFile} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import {dirname, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {parseArgs} from 'node:util'
+import {Server} from '@modelcontextprotocol/sdk/server/index.js'
+import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
+import {CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError} from '@modelcontextprotocol/sdk/types.js'
+import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
+import {needsCatalog, resolveTool, tools} from './tool-query.mjs'
+import {FARM_DAYS} from './farm-tools.mjs'
+
+const {values: options} = parseArgs({options: {
+  config: {type: 'string'}, 'state-dir': {type: 'string'}, 'no-companion': {type: 'boolean'}, health: {type: 'boolean'},
+}})
+const here = dirname(fileURLToPath(import.meta.url))
+const configPath = resolve((options.config ?? resolve(here, 'forever.config.json')).replace(/^~(?=\/|\\)/, homedir()))
+const config = await readJson(configPath) ?? {}
+const stateDir = resolve(dirname(configPath), (options['state-dir'] ?? config.state_dir ?? '.forever-state')
+  .replace(/^~(?=\/|\\)/, homedir()))
+const python = config.python ?? (process.platform === 'win32' ? 'python' : 'python3')
+
+async function readJson(path) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw Error('Could not read Forever’s local JSON state.')
+  }
+}
+
+async function readState(name, now) {
+  const [snapshot, live, catalog, market] = await Promise.all([
+    readJson(resolve(stateDir, 'latest.json')),
+    readJson(resolve(stateDir, 'live-state.json')),
+    needsCatalog(name) ? readJson(resolve(stateDir, 'catalog.json')) : null,
+    needsMarket.has(name) ? readJson(resolve(stateDir, 'live-market.json')) : null,
+  ])
+  const owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
+  function history(kind, rows) {
+    const captured = live?.[kind]
+    const events = captured?.id === owner ? captured?.[rows] ?? [] : []
+    return {id: owner ?? null, [rows]: events.filter(event => event.eventTime >= now - FARM_DAYS * 86400 && event.eventTime <= now + 60)}
+  }
+  const farm = history('farm', 'events')
+  const combat = history('combat', 'encounters')
+  const histories = Object.fromEntries([['farm', farm.events], ['combat', combat.encounters]].map(([kind, rows]) => [
+    kind, {count: rows.length, as_of: rows.length ? new Date(rows.at(-1).eventTime * 1000).toISOString() : null},
+  ]))
+  const input = assembleState(snapshot, live && mergeMarket(live, market), catalog, {farm, combat, histories})
+  // Pending batches are applied through the retained history fields, as in the Worker.
+  if (input.live) {
+    delete input.live.farm
+    delete input.live.combat
+  }
+  return input
+}
+
+async function main() {
+  if (options.health) {
+    const now = Date.now() / 1000
+    const input = await readState('whoami', now)
+    const saved = Boolean(input.snapshot?.characters?.length)
+    const capture = input.live?.characters?.[input.owner]?.sections?.player
+    const liveLog = capture?.source === 'general.log'
+    const heartbeatAge = now - (input.live?.heartbeat?.at ?? 0)
+    const freshHeartbeat = heartbeatAge >= -60 && heartbeatAge < 150
+    const captureAge = now - capture?.eventTime
+    const recentCapture = captureAge >= -60 && captureAge < 330
+    console.log(JSON.stringify({snapshot: saved, capture: liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
+      captureAgeSeconds: Number.isFinite(captureAge) ? Math.max(0, Math.round(captureAge)) : null,
+      companionHeartbeat: freshHeartbeat}))
+    if (!saved || !recentCapture || !freshHeartbeat) process.exitCode = 1
+    return
+  }
+
+  let companion
+  function stopCompanion() { if (companion?.exitCode === null && !companion.killed) companion.kill() }
+  if (!options['no-companion'] && !options['state-dir']) {
+    const command = python.replace(/^~(?=\/|\\)/, homedir())
+    companion = spawn(command, [resolve(here, 'companion.py'), '--local', '--config', configPath],
+      {stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true})
+    companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
+    companion.on('exit', code => { if (code) console.error('Companion exited. Check Forever’s setup and restart the MCP server.') })
+  }
+  const server = new Server(serverInfo, {capabilities: {tools: {}}, instructions})
+  server.setRequestHandler(ListToolsRequestSchema, () => ({tools}))
+  server.setRequestHandler(CallToolRequestSchema, async ({params}) => {
+    const args = params.arguments ?? {}
+    const name = resolveTool(params.name, args)
+    if (!name) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool or view')
+    try {
+      const now = Date.now() / 1000
+      return callTool(name, args, await readState(name, now), now)
+    } catch {
+      throw new McpError(ErrorCode.InvalidParams, 'Check snapshot, character and arguments')
+    }
+  })
+  server.onclose = stopCompanion
+  process.stdin.once('end', () => { stopCompanion(); void server.close() })
+  process.once('SIGTERM', () => { stopCompanion(); void server.close() })
+  await server.connect(new StdioServerTransport())
+}
+
+await main().catch(() => {
+  console.error('Forever MCP startup or health check failed.')
+  process.exitCode = 1
+})

@@ -239,13 +239,13 @@ class LiveTest(unittest.TestCase):
         (self.dir / 'Logs').mkdir()
         with patch.object(live, 'State', return_value=st) as state_factory, \
                 patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
-                patch.object(live, 'game_running', return_value=True), patch.object(live, 'keychain_token', return_value='test'), \
+                patch.object(live, 'game_running', return_value=True), patch('sync.upload_token', return_value='test'), \
                 patch('live.time.time', side_effect=lambda: now), patch('live.time.sleep', side_effect=tick), \
-                patch('live.urllib.request.urlopen', side_effect=put):
+                patch('live.urllib.request.build_opener', return_value=Mock(open=put)):
             with self.assertRaises(StopIteration):
-                live.run(self.dir, 'https://forever.example', state_file)
+                live.run(self.dir, 'https://forever.example', state_file, player=Mock(id='id-Hunterx', region='US'))
             state_factory.return_value = state_class(fake_alias, now=lambda: now, history_path=archive)
-            live.run(self.dir, 'https://forever.example', state_file, once=True)
+            live.run(self.dir, 'https://forever.example', state_file, player=Mock(id='id-Hunterx', region='US'), once=True)
 
         self.assertEqual([path for path, _ in requests],
                          ['/live', '/live/market', '/live', '/live', '/live/market', '/live'])
@@ -417,6 +417,15 @@ class LiveTest(unittest.TestCase):
         self.assertEqual((sec['data'], sec['source']), ({'count': 0, 'quests': []}, 'savedvariables'))
         self.assertIn('工程学', st.data['characters']['id-Hunterx']['recipes'])  # UTF-8 survives the latin-1 reader
 
+    def test_equal_time_save_keeps_live_provenance(self):
+        st = live.State(fake_alias, farm_owner='id-Hunterx')
+        player = '{"name":"Hunterx","realm":"Realm"}'
+        st.feed_general('FLK1 own 1 player 1/1 100 ' + player)
+        path = self.dir / 'ForeverLink.lua'
+        path.write_text('ForeverLinkDB = { last = { player = { t = 100, body = ' + json.dumps(player) + ' } } }')
+        live.apply_saved(st, path)
+        self.assertEqual(st.snapshot()['characters']['id-Hunterx']['sections']['player']['source'], 'general.log')
+
     def test_saved_auctions_stay_with_their_owner(self):
         sv = self.dir / 'ForeverLink.lua'
         sv.write_text(r'''ForeverLinkDB = { ["last"] = {
@@ -432,13 +441,13 @@ class LiveTest(unittest.TestCase):
 
     def test_alias_matches_snapshot_id_for_name_realm_keys(self):
         import hashlib
-        sv = self.dir / 'WTF/Account/1#1/SavedVariables'
+        sv = self.dir / 'WTF/Account/fixture-account/SavedVariables'
         sv.mkdir(parents=True)
-        (sv / 'BagBrother.lua').write_text('BrotherBags = {\n["PvP"] = {\n["Hunterx Moonstalker"] = {\n["level"] = 59,\n},\n},\n}\n')
+        (sv / 'BagBrother.lua').write_text('BrotherBags = {\n["PvP"] = {\n["Hunterx Testrealm"] = {\n["level"] = 59,\n},\n},\n}\n')
         alias, _ = live.make_alias(self.dir)
         prefix = hashlib.sha256(str(sv).encode()).hexdigest()[:8] + '-'
         # snapshot.py: sha256(BagBrother name + ' ' + realm key)
-        self.assertEqual(alias('Hunterx', 'Moonstalker'), prefix + hashlib.sha256(b'Hunterx Moonstalker PvP').hexdigest()[:8])
+        self.assertEqual(alias('Hunterx', 'Testrealm'), prefix + hashlib.sha256(b'Hunterx Testrealm PvP').hexdigest()[:8])
 
     def test_skill_console_line(self):
         st = self.state_from(as_general_log(addon_lines()) + time.strftime('%-m/%-d %H:%M:%S.000') +

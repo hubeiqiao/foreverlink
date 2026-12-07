@@ -1,4 +1,4 @@
-// quest_chain: where the character stands in a quest chain, using QuestieDB data decoded on the Mac
+// quest_chain: where the character stands in a quest chain, using QuestieDB data decoded locally
 // (questdb.py), the Questie completed-quest history (snapshot) and the live quest log (ForeverLink).
 
 const RACE_BIT = {Human: 1, Orc: 2, Dwarf: 3, NightElf: 4, Scourge: 5, Undead: 5, Tauren: 6, Gnome: 7, Troll: 8}
@@ -70,7 +70,7 @@ export const questTools = [{
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or onyxia / ubrs / molten core / blackwing.'},
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh (official Chinese quest, NPC, item and zone names); pass en only when the user writes in English. Use the returned names as they are instead of translating them.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
   }, required: ['quest'], additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }]
@@ -116,7 +116,7 @@ function place(db, ref, L) {
 }
 
 export function questChain(db, snapshot, live, args, now = Date.now() / 1000, defaultId = null) {
-  if (!db?.quests) return {status: 'unknown', reason: 'Quest data not uploaded yet. The Mac sync job publishes it from the QuestieDB addon.'}
+  if (!db?.quests) return {status: 'unknown', reason: 'Quest data is unavailable. The companion reads it from QuestieDB when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null

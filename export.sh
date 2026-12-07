@@ -11,6 +11,6 @@ for c in d['characters']:
  prices=d['markets'].get(c['market'],{})
  c['cachedBagPrices']={str(i['id']):prices[str(i['id'])] for bag in c['bags'].values() for i in bag if str(i['id']) in prices}
 del d['markets']
-d['notes']='US Forever. Copper. File timestamps are not scan times. Cached minimum listings, not sales. Questie true flags only. Missing means unknown. Item IDs omit modifiers.'
+d['notes']='Forever. Copper. File timestamps are not scan times. Cached minimum listings, not sales. Questie true flags only. Missing means unknown. Item IDs omit modifiers.'
 json.dump(d,open('profile.json','w'),indent=2)
 PY

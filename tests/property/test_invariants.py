@@ -121,12 +121,12 @@ class Invariants(unittest.TestCase):
 
     def test_archivist_multiset_and_ledger_coverage(self):
         for copies in range(1, 9):
-            row = {'source': {'character': 'Restar Moonstalker', 'realm': 'PvP'}, 'money': 9, 'time': 1900}
+            row = {'source': {'character': 'Oak Testrealm', 'realm': 'PvP'}, 'money': 9, 'time': 1900}
             data = {'JOURNALATOR_ARCHIVE': {'stores': {'SometimesLocked': {
                 'Logs-1800': {'data': {'Looting': dict(enumerate([row] * copies, 1))}},
                 'Logs-1850': {'data': {'Looting': dict(enumerate([row] * 2, 1))}},
             }}}}
-            rows = ledger_rows(data, 'PvP', 2000)['entries']
+            rows = ledger_rows(data, 'PvP', 2000, name='Oak', realm_name='Testrealm')['entries']
             self.assertEqual(sum(r['gold_copper'] for r in rows), 9 * max(copies, 2))
             self.assertIsNone(ledger_entry('Looting', {}, 2000))
             self.assertEqual(ledger_entry('Repairing', {'money': 9}, 2000)['gold_copper'], -9)
@@ -190,7 +190,7 @@ class Invariants(unittest.TestCase):
                 keys = iter(['first', 'rotated'])
                 ack = Path(tmp) / 'market.sent'
                 uploader = live.Uploader('https://synthetic.example', lambda: next(keys), ack, min_interval=0)
-                with patch('live.urllib.request.urlopen', side_effect=attempt):
+                with patch.object(uploader, 'open', side_effect=attempt):
                     with self.assertRaises(HTTPError) as failure:
                         uploader.send({'events': [0] * 1000}, b'{}', 'a')
                     failure.exception.close()

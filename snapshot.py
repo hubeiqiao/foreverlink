@@ -1,10 +1,10 @@
-import re,json,datetime as dt,hashlib,sys
+import re,json,datetime as dt,hashlib
 from pathlib import Path
-import cbor2
-from character_context import OWNER, character_id, owner_key, text, load_goals, owner_instance_observations, read_character_context, read_static
+from optional_cbor import cbor2
+from character_context import realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
-root=Path('/Applications/World of Warcraft/_forever_/WTF/Account')
+from forever_config import DEFAULT_CONFIG, discover, load_config
 def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
  def advance():
@@ -35,20 +35,19 @@ def parse(b, *, single_table=False):
   if advance()!=b'=':raise ValueError()
   d[x.decode()]=val(advance())
  return d
-def read(p):
- try:return parse(p.read_bytes())
- except (FileNotFoundError, ValueError):return {}
+def read(p, *, strict=False):
+    try:
+        return parse(p.read_bytes())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        if strict:
+            raise ValueError('A required save is incomplete or has an unsupported format.') from None
+        return {}
 
-def owner_saved(root):
- matches=[]
- for p in sorted(root.glob('*/SavedVariables')):
-  b=read(p/'BagBrother.lua').get('BrotherBags',{})
-  if isinstance(b,dict) and any(owner_key(n,r) for r,cs in b.items() if isinstance(cs,dict)
-                                for n,c in cs.items() if isinstance(c,dict) and 'level' in c):matches.append(p)
- if len(matches)>1:raise ValueError('ambiguous owner account')
- return matches[0] if matches else None
+
 def unpack(v):
- if isinstance(v,str):v=cbor2.loads(v.encode('latin1'))
+ if isinstance(v,str):v=cbor2.loads(v.encode('latin1')) if cbor2 else {}
  if isinstance(v,dict) and v.get('serialized'):
   return {k:w for i,s in v.items() if isinstance(i,int) for k,w in unpack(s).items()}
  return v
@@ -59,10 +58,8 @@ def items(d):
   if m and isinstance(slot,int):out.append(dict(slot=slot,id=int(m[1]),count=int(m[2] or 1)))
   elif type(slot) is int and s is not None:out.append(dict(slot=slot,id=None,count=None,why='Unsupported item representation'))
  return out
-addons=root.parent.parent/'Interface/AddOns'
-def locale_names(path=None,locale='enUS'):
+def locale_names(path):
  # Name tables shipped with DungeonsForeverProf (enUS or zhCN): recipe spell IDs, item IDs, professions.
- path=path or addons/f'DungeonsForeverProf/Data/Locales/{locale}.lua'
  out={'spell':{},'item':{},'profession':{}};cur=None
  if not path.exists():return out
  for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
@@ -73,9 +70,9 @@ def locale_names(path=None,locale='enUS'):
   elif cur:
    for k,n in re.findall(r'\[(\d+)\] = "((?:[^"\\]|\\.)*)"',line):out[cur][int(k)]=n
  return out
-def item_facts(path=None):
+def item_facts(path):
  # DungeonsForeverProf item table: vendor sell price, vendor buy price (only vendor-sold items carry one), bind type (1 = bind on pickup).
- path=path or addons/'DungeonsForeverProf/Data/Entities.lua';out={}
+ out={}
  if not path.exists():return out
  for i,body in re.findall(r'^\s*\[(\d+)\] = \{([^{}]*sellPriceCopper[^{}]*)\}',path.read_text(encoding='utf-8',errors='replace'),re.M):
   f=dict((k,int(v)) for k,v in re.findall(r'(\w+) = (-?\d+)',body))
@@ -146,9 +143,8 @@ def ah_scans(db,faction,vs,cache,key):
   m=scan_market(cur['at'],vs,known)
   if m!='house-unknown' and (slot.get(m) or {}).get('at',0)<=cur['at']:slot[m]={**cur,'house':m}
  return slot.get('faction'),slot.get('neutral')
-def talent_trees(path=None):
+def talent_trees(path):
  # Class talent trees from DungeonsForeverClass: which tree each talent name belongs to, with row and column.
- path=path or addons/'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua'
  out={};cls=None
  if not path.exists():return out
  for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
@@ -202,73 +198,139 @@ def saved_recipes(db,names,who,facts=None,zh=None):
  extra=dict(vendor={i:facts[i] for i in sorted(items) if i in facts})
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
-def snapshot():
- chars=[];markets={};saved={};names=None;facts=None;zh=None;scans={};history={};postings={};wanted={};cache=load_cache();before=json.dumps(cache,sort_keys=True)
- now=int(dt.datetime.now(dt.timezone.utc).timestamp());today=now//86400
- for p in filter(None,[owner_saved(root)]):
-  def load(name,key=None):
-   f=p/(name+'.lua')
-   if f.exists():saved[alias+name]=dt.datetime.fromtimestamp(f.stat().st_mtime,dt.timezone.utc).isoformat()
-   data=read(f)
-   return data if key is None else data.get(key,{})
-  alias=hashlib.sha256(str(p).encode()).hexdigest()[:8]+'-'
-  b=load('BagBrother','BrotherBags');q=load('Questie','QuestieConfig').get('char',{})
-  auctionator=load('Auctionator');a=auctionator.get('AUCTIONATOR_PRICE_DATABASE',{})
-  postings[alias]=auctionator_postings(auctionator.get('AUCTIONATOR_POSTING_HISTORY',{}),now)
-  dfp=load('DungeonsForeverProf','DungeonsForeverProfDB')
-  if names is None:names=locale_names();facts=item_facts();zh=locale_names(locale='zhCN')
-  vs=visits(load('ForeverLink','ForeverLinkDB'))
-  for fa in ('Alliance','Horde'):
-   if dfp:
-    fs,ns=ah_scans(dfp,fa,vs,cache,alias+fa)
-    scans[alias+fa]=dict(faction=fs,neutral=ns)
-  for r,cs in b.items():
-   if not isinstance(cs,dict):continue
-   for n,c in cs.items():
-    if not isinstance(c,dict) or 'level' not in c or not owner_key(n,r):continue
-    faction='Alliance' if c.get('faction') is True else 'Horde' if c.get('faction') is False else None
-    market=r+' '+(faction or '')
-    mid=alias+hashlib.sha256(market.encode()).hexdigest()[:8]
-    if market in a and mid not in markets:
-     prices=markets[mid]={};history[mid]={}
-     for k,v in unpack(a[market]).items():
-      k=k.decode() if isinstance(k,bytes) else str(k)
-      if not re.fullmatch('(?:gr:)?[0-9:]+',k):continue
-      v=unpack(v);price=v.get(b'm',v.get('m'))
-      h=v.get(b'h',v.get('h',{}))
-      if k.isdigit() and h:
-       series=auctionator_history(h,v.get(b'a',v.get('a',{})),today)
-       if series:history[mid][int(k)]=series
-      if type(price)==int and price>0:
-       day=max(map(int,h),default=None)
-       prices[k]=dict(copper=price,scanDay=str(dt.date(2020,1,1)+dt.timedelta(days=day)) if day!=None else None)
-    done=q.get(n,{}).get('complete')
-    recipes=saved_recipes(dfp,names,(n.split(' ')[0],c['class']),facts,zh) if dfp else None
-    bags={i:items(v.get('items',{})) for i,v in c.items() if isinstance(i,int) and 0<=i<=4 and isinstance(v,dict)}
-    wanted.setdefault(mid,set()).update(int(i) for i in (recipes or {}).get('vendor',{}))
-    wanted[mid].update(x['id'] for bag in bags.values() for x in bag)
-    cash=c.get('money')
-    character=dict(auctionMarket=alias+faction if faction else None,postingAccount=alias,id=character_id(p,text(n),text(r)),job=c['class'],level=c['level'],copper=cash if type(cash) is int and cash>=0 else None,market=mid if mid in markets else None,equipment=items(c.get('equip',{})),bags=bags,questieCompleted=sorted(k for k,v in done.items() if v is True and isinstance(k,int)) if done is not None else None,race=c.get('race'),faction=faction,savedRecipes=recipes)
-    if faction and isinstance(n,str):
-     companion=Path.home()/'Library/Application Support/ForeverMCP/live-state.json'
-     observations=owner_instance_observations(companion,character['id'])
-     character['context']=read_character_context(p,addons,read,r,faction,now,character['questieCompleted'],
-                                                  observations,job=character['job'],level=character['level'])
-    chars.append(character)
- if len(chars)!=1:raise ValueError('Expected one saved owner character')
- for mid,series in history.items():
-  selected=sorted(series,key=lambda i:(i not in wanted[mid],i))[:HISTORY_ITEMS]
-  history[mid]={i:series[i] for i in selected}
- if json.dumps(cache,sort_keys=True)!=before:save_cache(cache)
- jobs={c['job'] for c in chars};tt=talent_trees()
- data=read_static(addons,parse,(zh or {}).get('item',{}))
- data['knowledge']=read_knowledge(addons,parse)
- reward_items={item for row in data['quest_rewards'].values() for item in row['items']}
- missing_names={item for item in reward_items if item not in names['item'] or item not in zh['item']}
- reward_en,reward_zh=item_catalog_names(missing_names)
- for item,name in reward_en.items():names['item'].setdefault(item,name)
- for item,name in reward_zh.items():zh['item'].setdefault(item,name)
- goals=load_goals(Path(__file__).resolve().with_name('goals.json'))
- if goals is not None:data['goals']=goals
- return dict(**data,region='US',savedUTC=saved,characters=chars,markets=markets,auctionScans=scans,auctionHistory=history,auctionPostings=postings,auctionItems=dict(vendor=facts,itemNames=(names or {}).get('item'),itemNamesZh=(zh or {}).get('item')),talentTrees={j:tt[j] for j in jobs if j in tt})
-if __name__=='__main__': print(json.dumps(snapshot(),indent=2))
+
+def snapshot(config=None, player=None):
+    config = config or load_config()
+    player = player or discover(config)
+    saved_dir = player.saved
+    addons = config.game / 'Interface/AddOns'
+    saved = {}
+    alias = player.id.split('-')[0] + '-'
+    now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+    today = now // 86400
+
+    def load(name, key=None):
+        path = saved_dir / (name + '.lua')
+        if path.exists():
+            saved[alias + name] = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat()
+        data = read(path, strict=name in ('BagBrother', 'ForeverLink'))
+        return data if key is None else data.get(key, {})
+
+    bags_by_realm = load('BagBrother', 'BrotherBags')
+    q = load('Questie', 'QuestieConfig').get('char', {})
+    auctionator = load('Auctionator')
+    a = auctionator.get('AUCTIONATOR_PRICE_DATABASE') or {}
+    dfp = load('DungeonsForeverProf', 'DungeonsForeverProfDB')
+    prof_dir = addons / 'DungeonsForeverProf/Data'
+    names = locale_names(prof_dir / 'Locales/enUS.lua')
+    zh = locale_names(prof_dir / 'Locales/zhCN.lua')
+    facts = item_facts(prof_dir / 'Entities.lua')
+    vs = visits(load('ForeverLink', 'ForeverLinkDB'))
+    saved_characters = next((rows for bucket, rows in bags_by_realm.items()
+                             if text(bucket) == player.bucket and isinstance(rows, dict)), {})
+    c = next((row for key, row in saved_characters.items() if text(key) == player.key and isinstance(row, dict)), {})
+    job = c.get('class') or player.info.get('class')
+    faction = {True: 'Alliance', False: 'Horde'}.get(c.get('faction'), player.info.get('faction'))
+    if faction not in ('Alliance', 'Horde'):
+        faction = None
+    scans = {}
+    cache_path = config.state_dir / 'ah-scans.json'
+    if dfp and faction:
+        cache = load_cache(cache_path)
+        before = json.dumps(cache, sort_keys=True)
+        faction_scan, neutral_scan = ah_scans(dfp, faction, vs, cache, alias + faction)
+        scans[alias + faction] = dict(faction=faction_scan, neutral=neutral_scan)
+        if json.dumps(cache, sort_keys=True) != before:
+            config.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            save_cache(cache, cache_path)
+    market_names = [player.bucket + ' ' + (faction or ''), player.realm + ' ' + (faction or '')]
+    market_keys = {text(key): key for key in a}
+    market = next((market_keys[name] for name in market_names if name in market_keys), None)
+    mid = alias + hashlib.sha256(market.encode()).hexdigest()[:8] if market else None
+    prices, history = {}, {}
+    market_data = (unpack(a[market]) or {}) if market else {}
+    for key, row in market_data.items():
+        key = key.decode() if isinstance(key, bytes) else str(key)
+        if not re.fullmatch('(?:gr:)?[0-9:]+', key):
+            continue
+        row = unpack(row) or {}
+        price = row.get(b'm', row.get('m'))
+        daily = row.get(b'h', row.get('h', {}))
+        if key.isdigit() and daily:
+            series = auctionator_history(daily, row.get(b'a', row.get('a', {})), today)
+            if series:
+                history[int(key)] = series
+        if type(price) is int and price > 0:
+            day = max(map(int, daily), default=None)
+            prices[key] = dict(copper=price,
+                               scanDay=str(dt.date(2020, 1, 1) + dt.timedelta(days=day)) if day is not None else None)
+    questie_keys = {player.key, f'{player.name} {player.realm}', f'{player.name}-{player.realm}'}
+    if realm_key(player.bucket) == realm_key(player.realm):
+        questie_keys.add(player.name)
+    done = next((row['complete'] for key, row in q.items()
+                 if text(key) in questie_keys and isinstance(row, dict) and row.get('complete') is not None), None)
+    recipes = saved_recipes(dfp, names, (player.name, job), facts, zh) if dfp and job else None
+    bags = {slot: items(row.get('items', {})) for slot, row in c.items()
+            if isinstance(slot, int) and 0 <= slot <= 4 and isinstance(row, dict)}
+    wanted = {int(item) for item in (recipes or {}).get('vendor', {})}
+    wanted.update(row['id'] for bag in bags.values() for row in bag)
+    cash = c.get('money', player.info.get('money'))
+    character = dict(
+        id=player.id, job=job, level=c.get('level', player.info.get('level')),
+        copper=cash if type(cash) is int and cash >= 0 else None,
+        race=c.get('race', player.info.get('race')), faction=faction,
+        equipment=items(c.get('equip', {})), bags=bags,
+        questieCompleted=sorted(key for key, value in done.items() if value is True and isinstance(key, int))
+        if done is not None else None,
+        savedRecipes=recipes, market=mid, auctionMarket=alias + faction if faction else None, postingAccount=alias,
+    )
+    if faction:
+        observations = owner_instance_observations(config.state_dir / 'live-state.json', player.id)
+        character['context'] = read_character_context(
+            saved_dir, addons, read, player.bucket, faction, now, character['questieCompleted'],
+            observations, job=job, level=character['level'], name=player.name, realm_name=player.realm,
+        )
+    selected = sorted(history, key=lambda item: (item not in wanted, item))[:HISTORY_ITEMS]
+    talents = talent_trees(addons / 'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua')
+    data = read_static(addons, parse, zh['item'])
+    data['knowledge'] = read_knowledge(addons, parse)
+    reward_items = {item for row in data['quest_rewards'].values() for item in row['items']}
+    missing_names = {item for item in reward_items if item not in names['item'] or item not in zh['item']}
+    reward_en, reward_zh = item_catalog_names(missing_names, addons=addons)
+    for item, name in reward_en.items():
+        names['item'].setdefault(item, name)
+    for item, name in reward_zh.items():
+        zh['item'].setdefault(item, name)
+    goals = load_goals(config.goals or DEFAULT_CONFIG.with_name('goals.json'))
+    if goals is not None:
+        data['goals'] = goals
+    return dict(
+        **data, region=player.region, savedUTC=saved, characters=[character], markets={mid: prices} if mid else {},
+        auctionScans=scans, auctionHistory={mid: {item: history[item] for item in selected}} if mid else {},
+        auctionPostings={alias: auctionator_postings(auctionator.get('AUCTIONATOR_POSTING_HISTORY', {}), now)},
+        auctionItems=dict(vendor=facts, itemNames=names['item'], itemNamesZh=zh['item']),
+        talentTrees={job: talents[job]} if job in talents else {},
+    )
+
+
+def main():
+    import argparse
+    import os
+    from state_files import write_json
+
+    parser = argparse.ArgumentParser(description='Read the selected character’s saved addon data.')
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument('--local', action='store_true', help='Write latest.json to the private local state directory')
+    args = parser.parse_args()
+    os.umask(0o077)
+    config = load_config(args.config, local=args.local)
+    data = snapshot(config)
+    if args.local:
+        write_json(config.state_dir / 'latest.json', data)
+        print('Saved snapshot written locally')
+    else:
+        print(json.dumps(data, indent=2))
+
+
+if __name__ == '__main__':
+    main()

@@ -20,7 +20,7 @@ export const farmTool = {
   name: 'farm_report', title: 'Measured farm sessions',
   description: 'Where the owner earned gold during observed play in the last 14 days. Compare vendor and estimated auction gold per hour, with session duration, costs, confidence and hours of play to the gold goal.',
   inputSchema: {type: 'object', properties: {
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Item names default to Chinese when available.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Item names default to English. Pass zh for available Chinese names.'},
     limit: {type: 'integer', minimum: 1, maximum: 20, description: 'Maximum sessions and zones to return. Default 8.'},
   }, additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},

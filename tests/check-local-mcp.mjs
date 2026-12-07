@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { handleMcp } from '../worker.mjs'
+import { callTool, assembleState } from '../mcp-core.mjs'
+
+const stateDir = await mkdtemp(join(tmpdir(), 'forever-mcp-test-'))
+const owner = 'fixture-owner'
+const snapshot = {characters: [{id: owner, job: 'HUNTER', level: 20}], savedUTC: {}, markets: {}}
+const live = {currentCharacter: owner, characters: {[owner]: {
+  sections: {quests: {data: {count: 0, quests: []}}, player: {data: {name: 'Hidden', realm: 'Private'}}},
+}}}
+const histories = {farm: {count: 0, as_of: null}, combat: {count: 0, as_of: null}}
+const input = assembleState(snapshot, live, null, {histories})
+const env = {LIVE: {idFromName: name => name, get: () => ({callTool: (name, args) => callTool(name, args, input)})}}
+let id = 0
+async function worker(method, params) {
+  const response = await handleMcp(new Request('https://fixture.example/mcp', {
+    method: 'POST', body: JSON.stringify({jsonrpc: '2.0', id: ++id, method, params}),
+  }), env)
+  return response.json()
+}
+const client = new Client({name: 'fixture', version: '1.0.0'})
+try {
+  await writeFile(join(stateDir, 'latest.json'), JSON.stringify(snapshot))
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir],
+    stderr: 'inherit',
+  }))
+  assert.deepEqual(await client.listTools(), (await worker('tools/list')).result)
+  for (const [name, args] of [['whoami', {}], ['journal', {view: 'quests'}], ['character', {view: 'detail'}]]) {
+    const actual = await client.callTool({name, arguments: args})
+    assert.deepEqual(actual, (await worker('tools/call', {name, arguments: args})).result, name)
+    assert.doesNotMatch(JSON.stringify(actual), /Hidden|Private/)
+  }
+  const bad = {name: 'whoami', arguments: {id: 'other'}}
+  await assert.rejects(client.callTool(bad))
+  assert.equal((await worker('tools/call', bad)).error.code, -32602)
+  console.log('Local stdio and Worker agree on tool list, identity, quests, character, and owner scope')
+} finally {
+  await client.close()
+  await rm(stateDir, {recursive: true, force: true})
+}

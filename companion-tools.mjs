@@ -5,7 +5,7 @@ const tool = (name, title, description, properties = {}) => ({
   inputSchema: {type: 'object', properties, additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 })
-const lang = {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to Chinese when available.'}
+const lang = {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'}
 export const companionTools = [
   tool('whoami', 'Character and data sources', 'Orient a new client with the owner, available tools and their data freshness.'),
   tool('loadout_audit', 'Hunter loadout audit', 'Find missing recommended Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo.',

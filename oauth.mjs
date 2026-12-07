@@ -4,12 +4,12 @@ export { LiveState } from './live-do.mjs'
 
 const readScope = 'mcp:read'
 const chatgptRedirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
-const pageHeaders = {
+const pageHeaders = (redirectOrigin) => ({
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': "default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': `default-src 'none'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'same-origin',
-}
+})
 
 async function ownerMatches(input, secret) {
   if (typeof input !== 'string' || typeof secret !== 'string' || secret.length < 32 || input.length > 256) return false
@@ -18,7 +18,7 @@ async function ownerMatches(input, secret) {
   return crypto.subtle.timingSafeEqual(left, right)
 }
 
-function authorize(allowedRedirect) {
+function authorize(allowedRedirect, redirectOrigin) {
   return { async fetch(request, env) {
     const url = new URL(request.url)
     if (url.pathname !== '/authorize') return new Response(null, {status: 404})
@@ -35,9 +35,9 @@ function authorize(allowedRedirect) {
     }
     if (request.method === 'GET') {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width"><title>Forever private access</title>
-        <h1>Connect your private Forever snapshot</h1><p>ChatGPT will be able to read the saved character and market snapshot.</p>
+        <h1>Connect your private Forever character</h1><p>This app will be able to read character and market data.</p>
         <form method="post"><label>Owner access key <input required type="password" name="owner" autocomplete="current-password" maxlength="256"></label>
-        <button type="submit">Allow read access</button></form>`, {headers: pageHeaders})
+        <button type="submit">Allow read access</button></form>`, {headers: pageHeaders(redirectOrigin)})
     }
     if (request.headers.get('Origin') !== url.origin) return new Response(null, {status: 403})
     let form
@@ -50,7 +50,7 @@ function authorize(allowedRedirect) {
       return new Response('Access denied', {status: 403, headers: {'Cache-Control': 'no-store'}})
     }
     const {redirectTo} = await service.completeAuthorization({
-      request: flow, userId: 'owner', metadata: {}, scope: [readScope], props: {},
+      request: flow, userId: env.OAUTH_OWNER_ID || 'owner', metadata: {}, scope: [readScope], props: {},
     })
     return new Response(null, {status: 302, headers: {Location: redirectTo, 'Cache-Control': 'no-store'}})
   }}
@@ -65,12 +65,17 @@ export default {
       return snapshotWorker.fetch(request, env)
     }
     const redirectUri = env.CHATGPT_REDIRECT_URI || chatgptRedirect
+    let redirect
+    try { redirect = new URL(redirectUri) } catch { return new Response(null, {status: 503}) }
+    if (redirect.protocol !== 'https:' || redirect.username || redirect.password || redirect.hash) {
+      return new Response(null, {status: 503})
+    }
     const provider = new OAuthProvider({
       apiRoute: '/mcp',
       apiHandler: {fetch: (req, bindings, context) => context.auth?.scope.includes(readScope)
         ? handleMcp(req, bindings)
         : new Response(null, {status: 403})},
-      defaultHandler: authorize(redirectUri),
+      defaultHandler: authorize(redirectUri, redirect.origin),
       authorizeEndpoint: '/authorize',
       tokenEndpoint: '/token',
       clientRegistrationEndpoint: '/register',

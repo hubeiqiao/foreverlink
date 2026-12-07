@@ -1,60 +1,116 @@
-# Forever US · private snapshot prototype
+# Forever MCP
 
-Use Python 3.12+ in a virtual environment. Run `pip install -r requirements.txt`, then `sh export.sh` after manually saving the game. `profile.json` and `latest.json` contain the owner’s private gameplay data and pseudonymous character ID. `latest.json` also includes the filtered market. Keep both files local. The exporter reads game files already saved by the client.
+Ask an AI client which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan actually showed. Forever MCP gives the client read-only tools grounded in **your World of Warcraft: Forever character**. The bundled ForeverLink addon records in-game observations. A Python companion reads the game’s logs and saved addon files. Results describe their sources and freshness.
 
-BagBrother supplies base item IDs, counts, slots 0–4 bags and money for the saved snapshot. Questie true flags match the exact BagBrother character key on this installation. Auctionator m is the last minimum, and scanDay approximates the last history bucket. Missing values are unknown. The live feed and character context below cover additional fields.
+| Mode | Clients | Where the companion sends data |
+| --- | --- | --- |
+| **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
+| **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
-Run `node check.mjs` for synthetic in-memory query tests. To exercise the full OAuth flow locally, build with `wrangler deploy --dry-run --outdir .wrangler/oauth-test` and run `node check-oauth.mjs .wrangler/oauth-test/oauth.js` with Miniflare installed or set FOREVER_MINIFLARE to Wrangler’s bundled Miniflare module.
+## Quick start
 
-POST /mcp supports `initialize`, `tools/list` and `tools/call`. PUT `/snapshot` installs one validated owner snapshot in the Durable Object. Older generations receive HTTP 409. This is a single-owner store with no automatic snapshot expiry.
+Copy the contents of [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI while it is open in this checkout. It guides discovery, installation and verification. You can also set it up yourself.
 
-## ChatGPT OAuth and scheduled sync
+1. Install Node.js 22.12+ and Python 3.10+. Run `npm ci` here. Python needs no packages for the basic path. See [ADDONS.md](docs/ADDONS.md) for optional data sources, CBOR support and LuaJIT.
+2. Find the `_forever_` directory under your World of Warcraft installation. Copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable ForeverLink, log into the intended character, run `/reload` and wait for the loading screen to finish.
+3. Keep the default local configuration or copy `forever.config.example.json` to `forever.config.json` and set what you need. To point at a custom install, set `FOREVER_WOW_DIR` or `wow_dir` to the game root or its `_forever_` folder. Run the capture and health check below. Use `python` on Windows if that is the Python 3.10+ command there.
+4. Add the server to your [MCP client](#local-client-setup). The client starts the companion and stdio server with a single command. Use `python3 launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the companion to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
 
-Install the pinned Worker dependency with `npm ci`. The deployed entry point is oauth.mjs. Give it separate DATA and OAUTH_KV namespaces and set OAUTH_ORIGIN to the exact HTTPS Worker origin. Configure separate randomly generated Worker secrets WRITE_TOKEN and OWNER_TOKEN. READ_TOKEN is optional for direct bearer-token clients. The OAuth grant only carries the `mcp:read` scope.
+```sh
+python3 companion.py --local --once
+npm run health
+```
 
-Create a private custom MCP app in ChatGPT using the Worker URL ending in /mcp and choose OAuth. The default redirect is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different exact callback, set CHATGPT_REDIRECT_URI in Wrangler and redeploy. Enter OWNER_TOKEN only on the Worker’s consent page after confirming the hostname. OAuth metadata and endpoints are public. Snapshot data requires a valid read grant or explicit read token. To disconnect, revoke the app grant in ChatGPT and clear the associated OAuth records and snapshot in Cloudflare.
+Health reports whether it found a snapshot, a recent heartbeat and an owner capture from the live log or SavedVariables. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
 
-For scheduled uploads create a macOS Keychain generic password item named `Forever MCP snapshot upload`, with the Worker origin as its account and WRITE_TOKEN as its password. Run `python3 sync.py https://YOUR-WORKER` from your Python environment to exercise it once. Generate a LaunchAgent for this same interpreter with `python3 launch_agent.py https://YOUR-WORKER > ~/Library/LaunchAgents/local.forever-mcp.sync.plist`, then run `launchctl bootstrap gui/"$(id -u)" ~/Library/LaunchAgents/local.forever-mcp.sync.plist`. The five-minute check uploads only when the parsed snapshot changes. To stop it use `launchctl bootout gui/"$(id -u)"/local.forever-mcp.sync`. The sync process reads snapshots already saved by WoW.
+### Settings and discovery
 
-## Live feed (ForeverLink)
+The companion checks the standard macOS and Windows World of Warcraft install directories and common Linux Wine/Lutris prefixes. When the game is installed elsewhere, an explicit path takes priority. `FOREVER_WOW_DIR` wins over `wow_dir`. Relative paths in the private config resolve beside that file. In client configs, use an absolute Node path and set `python` to the absolute Python executable if the client cannot find it.
 
-SavedVariables only change at /reload or logout, so live data takes a different path. The `addon/ForeverLink` addon writes the player's own quest log, skills, recipes (when a profession window opens), bags, own loot, encounters, lockouts and Auctionator prices through `C_Log.LogMessage`, which the client writes to `Logs/General.log`. After each batch it logs about 100 KB of padding so the client flushes at once (the technique Witchcraft uses on Forever, MIT). `live.py` follows that file plus the combat log, and uploads to `PUT /live` with the same write token. The Worker keeps live state in a SQLite Durable Object, because Workers KV can lag up to 60 s between locations and allows 1,000 writes a day on the Free plan.
+The companion selects one account and character when it starts. It ranks the latest ForeverLink player save, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the companion, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
 
-The companion writes full auction scans and published price history to `live-market.json` and sends changes to `PUT /live/market`. A local `live-market.sent` receipt records the last successful upload for the configured origin.
+### Local client setup
 
-Live tools such as `live_status`, `quests`, `professions`, `dungeon_log` and `craft_plan` return feed status and event times. ForeverLink 0.3.0 adds observed stats, equipment details, a merchant repair estimate, pet details, player buffs, played time and character metadata to `character.live`. Use `/played` in game to supply the played-time capture. Individual sections have a capture time and source. Check [the capability table](docs/CAPABILITIES.md#fields) for API fallbacks and client verification status.
+Substitute absolute paths for both arguments below. In Windows JSON, use paths such as `C:/Games/Forever MCP/local-mcp.mjs` or escape each backslash.
 
-In game: `/flk` shows status, `/flk probe` writes one marker per channel (the companion records which log received it and how late), `/flk sync` re-sends everything, `/flk pad 0` turns padding off for measurement.
+**Claude Desktop**, **Gemini CLI** and **Cursor** use the following entry under `mcpServers`. Merge it into the existing config.
 
-Install: copy `addon/ForeverLink` into `_forever_/Interface/AddOns`, copy `live.py` and `combat_history.py` next to the runtime `snapshot.py`, generate the agent with `python3 launch_agent.py --live https://YOUR-WORKER > ~/Library/LaunchAgents/local.forever-mcp.live.plist` and bootstrap it. Tests: `luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua`, `python3 -m unittest tests/test_live.py`, `node tests/check-live.mjs <fixture from tests/make_live_fixture.py>`, and the Miniflare OAuth check above.
+```json
+{
+  "mcpServers": {
+    "forever": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/forever/local-mcp.mjs"]
+    }
+  }
+}
+```
 
-## Character context and goals
+- Claude Desktop uses `claude_desktop_config.json`, available via Settings → Developer → Edit Config. Restart Claude Desktop after saving. [Claude Desktop configuration](https://modelcontextprotocol.io/quickstart/user)
+- Gemini CLI uses `~/.gemini/settings.json` or a workspace’s `.gemini/settings.json`. Run `/mcp list` in the CLI to check the connection. [Gemini CLI MCP docs](https://geminicli.com/docs/tools/mcp-server/)
+- Cursor uses `~/.cursor/mcp.json` or `.cursor/mcp.json` for the current project. [Cursor MCP setup](https://cursor.com/docs/mcp)
 
-The snapshot includes Restar-Moonstalker’s saved Journalator, Syndicator, Attune and attributable instance records. Keep `character_context.py`, `journalator_archive.py`, `attune_export.lua` and `knowledge_index.py` next to the runtime `snapshot.py`. LuaJIT is used to materialize Attune’s generated dungeon-set and class chains. Save the game with `/reload`, logout or exit to refresh saved character sources.
+**Claude Code**
 
-Copy `goals.example.json` to the ignored `goals.json` next to `snapshot.py` and edit it locally. The next snapshot includes the configured goal and priority order. Gold amounts are in copper.
+```sh
+claude mcp add --transport stdio --scope user forever -- "/absolute/path/to/node" "/absolute/path/to/forever/local-mcp.mjs"
+```
 
-Start with `character` and `view: "sources"` in any MCP client. It lists the owner, sources and freshness, and the advertised tools and their views. Older tool names remain callable for one release.
+Check with `claude mcp list` or `/mcp` in a session. [Claude Code MCP docs](https://code.claude.com/docs/en/mcp)
+
+**Codex** uses `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.forever]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/forever/local-mcp.mjs"]
+```
+
+Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/local-mcp.mjs"`. Then check `codex mcp list`. [Codex MCP docs](https://developers.openai.com/codex/mcp)
+
+In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
+
+### Self-hosted Cloudflare setup
+
+1. In Cloudflare, enable a `workers.dev` subdomain for your account. Run `npx wrangler login` if you are using Wrangler for the first time.
+2. Copy `wrangler.example.toml` to `wrangler.toml`. Choose a Worker name, set `OAUTH_ORIGIN` to `https://<worker-name>.<your-subdomain>.workers.dev`, and choose a stable `OAUTH_OWNER_ID`. It can be a label such as `owner`. Use an explicit account ID in Wrangler if you manage multiple accounts.
+3. Run `npm run deploy`. This provisions the OAuth KV binding if needed, generates separate write and consent keys, and deploys the Worker. It saves the keys in the ignored `forever.config.json` without showing them. Reruns reuse those keys. For a purely local Worker build use `npm run deploy -- --dry-run`.
+4. Restart local capture with the new settings or install autostart. Run `python3 companion.py --once` to verify the capture and uploads before leaving it running with `python3 companion.py`.
+5. On ChatGPT web, open Plugins or Apps. Add a custom MCP server at the printed HTTPS URL ending in `/mcp`. Select OAuth with dynamic client registration. If ChatGPT shows a different exact callback, copy it into `CHATGPT_REDIRECT_URI` in `wrangler.toml` and rerun deploy. Leave the URI exact, including its path. Open the Worker’s consent page through ChatGPT, confirm the hostname, and enter `owner_token` from your private local config. Then ask for `character` → `sources`. Access to custom MCP servers depends on your workspace settings. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server) · [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
+
+The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients.
+
+## Tools
 
 | Tool | Views |
-|---|---|
-| `character` | `sources`, `overview`, `detail`, `status`, `talents`, `pvp` |
-| `journal` | `quests`, `chain`, `attunements`, `standing`, `reputation`, `next` |
-| `equipment` | `upgrades`, `value` |
-| `economy` | `wealth`, `income`, `price`, `history`, `listings`, `flips`, `craft` |
-| `activity` | `farm`, `dungeon` |
-| `readiness` | `raid`, `loadout` |
-| `combat` | `encounters` |
-| `professions` | `recipes` |
+| --- | --- |
+| `character` | sources, overview, detail, status, talents, pvp |
+| `journal` | quests, chain, attunements, standing, reputation, next |
+| `equipment` | upgrades, value |
+| `economy` | wealth, income, price, history, listings, flips, craft |
+| `activity` | farm, dungeon |
+| `readiness` | raid, loadout |
+| `combat` | encounters |
+| `professions` | recipes |
 
-Tool results identify the snapshot’s owner and carry `src` and `as_of` on each object. `evidence` lists the contributing observations, `feed` describes the live companion, and a null result includes a `why` on its containing object. A `page` object flags truncation. Use `offset` to continue a top-level list or request a `section` under `character` → `detail`. See [Part D’s output and verification notes](docs/PART-D.md).
+English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
 
-The farm report splits on a zone or instance change or on more than ten minutes between activity records. Location records establish the visit. Loot, coin, encounter, death and attributable quest records establish active time. For a known dungeon run, nearby saved entry and exit times can refine the duration. Sessions with a single timestamp carry value and have no hourly rate. Under 30 minutes of measured time is low confidence.
+## Privacy and limits
 
-Each live upload can append owner farm events to the same Durable Object that stores live state. The report reads up to 14 days and storage keeps at most 8,192 records of 768 UTF-8 payload bytes each. Cash income can come from live coin loot or saved Journalator entries. Auction estimates apply the assumed faction cut and flag sparse sell-through evidence. The goal starts from the latest known cash balance and defaults to 900g. See [the measurement details](docs/CAPABILITIES.md#farm-measurement).
+- **Character scope.** One character’s records are selected locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
+- **Local mode.** The companion only reads game files and writes local state. The stdio client receives tool results, and it may send those results to the model provider you configured.
+- **Cloudflare mode.** The companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
+- **Freshness.** SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from ForeverLink typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
+- **Estimates.** Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
 
-Set `includeLoadout: true` on `character` → `detail` to inspect action slots, known ranks and numeric macro spell references. For `readiness` → `raid`, supply an instance such as `MC` or associate an instance with a goal date using an entry such as `{"date":"2026-12-09","instance":"MC"}`. Plain dates continue to work. See [the companion sources and limits](docs/CAPABILITIES.md#character-companion).
+## FAQ
 
-### Synthetic verification
+**Can I use this with no other addons?** Yes. ForeverLink provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 
-Run `node tests/property/mcp.mjs`, `python3 -m unittest tests/property/test_invariants.py`, and `node tests/eval/run.mjs`. The eval's optional local Worker URL exercises the same fixtures through HTTP and requires a disposable `wrangler dev` instance with the synthetic bearer bindings in the runner. See [the local performance measurements and commands](docs/PART-D.md#local-performance).
+**Why is my latest action missing?** Run `/flk` in game to check addon status, then `/flk sync` to resend the current state. `/flk probe` tests the log channel. For saved sources, run `/reload` and wait for the next snapshot refresh. Check the timestamps in `character` → `sources`.
+
+**Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
+
+**Can I add a custom gold target?** Copy `goals.example.json` to `goals.json` and edit it locally. The next snapshot includes the configured goals, including any free-form notes. Amounts are in copper.
+
+[MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

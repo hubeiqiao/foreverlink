@@ -15,7 +15,7 @@ export const gearTools = [{
     maxRequiredLevel: {type: 'integer', description: 'Highest required level to include. Default the character level + 2, at most 60.'},
     perSlot: {type: 'integer', description: 'Candidates per slot, default 3.'},
     includeDoneQuests: {type: 'boolean', description: 'Also list rewards of quests already turned in. Default false.'},
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh. Item names are Chinese either way.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
   }, additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }, {
@@ -121,7 +121,7 @@ function equipped(snapChar, liveChar, snapshot) {
 }
 
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
-  if (!gear?.items) return {status: 'unknown', reason: 'Gear data not uploaded yet. The Mac sync job publishes it from the DungeonsForeverGear addon.'}
+  if (!gear?.items) return {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null

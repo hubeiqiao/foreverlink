@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import zlib
 
-import cbor2
+from optional_cbor import cbor2
 
 import questdb
 from character_context import read_character_context, read_static, load_goals, owner_instance_observations
@@ -15,7 +15,7 @@ from snapshot import parse, read
 
 
 NOW = 1800000000
-NAME = 'Restar Moonstalker'
+NAME = 'Oak Testrealm'
 REALM = 'Test Realm'
 
 def toc_value(value, packed=False):
@@ -77,7 +77,7 @@ class ContextTest(unittest.TestCase):
         (self.saved / f'{name}.lua').write_text('\n'.join(f'{k} = {lua(v)}' for k, v in values.items()))
 
     def context(self, observations=()):
-        return read_character_context(self.saved, self.addons, read, REALM, 'Alliance', NOW, observations=observations)
+        return read_character_context(self.saved, self.addons, read, REALM, 'Alliance', NOW, observations=observations, name='Oak', realm_name='Testrealm')
 
     def test_ledger_archive_and_live_are_character_scoped(self):
         mine = {'character': NAME, 'realm': REALM}
@@ -150,7 +150,7 @@ class ContextTest(unittest.TestCase):
             location='Depths', locationZh='深渊', wowhead=12344, count=3, have=2))
         self.assertEqual(data['reputation'][0]['value'], 1000)
 
-    @unittest.skipUnless(shutil.which('luajit') or Path('/opt/homebrew/bin/luajit').is_file(), 'needs LuaJIT')
+    @unittest.skipUnless(shutil.which('luajit'), 'needs LuaJIT')
     def test_generated_attune_steps_use_class_and_faction(self):
         self.save('Attune', Attune_DB={'toons': {
             NAME: {'class': 'HUNTER', 'next': {'6211-10': 1}},
@@ -204,6 +204,7 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(runs['owner_observation_at'], NOW-1000)
         self.assertFalse(runs['window']['complete'])
 
+    @unittest.skipUnless(cbor2, 'needs optional cbor2')
     def test_questie_export_preserves_reputation_and_repeatable_flag(self):
         kv = {
             'Quest-IDS': toc_value([5402, 5102], packed=True),
@@ -217,6 +218,7 @@ class ContextTest(unittest.TestCase):
         self.assertNotIn('repeatable', quests[5102])
         self.assertNotIn('rp', quests[5102])
 
+    @unittest.skipUnless(cbor2, 'needs optional cbor2')
     def test_questie_reward_item_catalog_loads_unreferenced_localized_items(self):
         kv = {
             'Item-IDS': toc_value([10455, 15824, 15825], packed=True),

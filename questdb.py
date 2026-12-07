@@ -13,16 +13,12 @@ import re
 import zlib
 from pathlib import Path
 
-import cbor2
+from optional_cbor import cbor2
 
-ADDONS = Path('/Applications/World of Warcraft/_forever_/Interface/AddOns')
-TOC = ADDONS / 'QuestieDB/QuestieDB_Forever.toc'
-GEAR = ADDONS / 'DungeonsForeverGear/Core/Data'
-ZONES = ADDONS / 'Questie/Localization/lookups/lookupZones.lua'
 ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
 
 
-def load_toc(path=TOC):
+def load_toc(path):
     kv = {}
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
@@ -90,18 +86,18 @@ def text(v):
     return v
 
 
-def zone_names(path=ZONES):
+def zone_names(path):
     names = {}
-    if path.exists():
+    if path and path.exists():
         for k, n in re.findall(r'\[(\d+)\]\s*=\s*"((?:[^"\\]|\\.)*)"', path.read_text(encoding='utf-8', errors='replace')):
             names.setdefault(int(k), n)
     return names
 
 
-def zone_names_zh():
+def zone_names_zh(addons):
     # Questie zone translations: {"English name": "中文名"}.
     out = {}
-    for f in (ADDONS / 'Questie/Localization/Translations/Zones').glob('*.lua'):
+    for f in (addons / 'Questie/Localization/Translations/Zones').glob('*.lua'):
         body = f.read_text(encoding='utf-8', errors='replace')
         for en, block in re.findall(r'\["((?:[^"\\]|\\.)*)"\] = \{(.*?)\n    \}', body, re.S):
             m = re.search(r'\["zhCN"\] = "((?:[^"\\]|\\.)*)"', block)
@@ -120,11 +116,12 @@ def flat_ids(v):
     return out
 
 
-def item_catalog_names(item_ids, kv=None):
+def item_catalog_names(item_ids, kv=None, *, addons=None):
     """Resolve only the requested item IDs from QuestieDB's localized catalog."""
-    if not item_ids or (kv is None and not TOC.is_file()):
+    toc = addons / 'QuestieDB/QuestieDB_Forever.toc' if addons else None
+    if not cbor2 or not item_ids or (kv is None and (not toc or not toc.is_file())):
         return {}, {}
-    st = Store(load_toc() if kv is None else kv)
+    st = Store(load_toc(toc) if kv is None else kv)
     localized = st.names('Item')
     english = {}
     chinese = {}
@@ -137,10 +134,10 @@ def item_catalog_names(item_ids, kv=None):
     return english, chinese
 
 
-def gear(data=GEAR):
+def gear(data):
     """DungeonsForeverGear item data (item level, slot, source, BiS rank), exported by its own Lua."""
-    luajit = shutil.which('luajit') or '/opt/homebrew/bin/luajit'
-    if not (data / 'Data_Gear.lua').exists() or not Path(luajit).exists():
+    luajit = shutil.which('luajit')
+    if not (data / 'Data_Gear.lua').exists() or not luajit:
         return None
     out = subprocess.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
                          check=True, capture_output=True, timeout=60).stdout
@@ -149,9 +146,13 @@ def gear(data=GEAR):
     return result
 
 
-def build(kv=None):
-    st = Store(kv or load_toc())
-    zones = zone_names()
+def build(kv=None, *, addons=None):
+    toc = addons / 'QuestieDB/QuestieDB_Forever.toc' if addons else None
+    gear_data = gear(addons / 'DungeonsForeverGear/Core/Data') if addons else None
+    if not cbor2 or (kv is None and (not toc or not toc.is_file())):
+        return {'quests': {}, 'npcs': {}, 'gear': gear_data} if gear_data else None
+    st = Store(load_toc(toc) if kv is None else kv)
+    zones = zone_names(addons / 'Questie/Localization/lookups/lookupZones.lua' if addons else None)
     quests, npcs, objects, items = {}, {}, {}, {}
 
     def place(spawns):
@@ -241,16 +242,19 @@ def build(kv=None):
             if zn.get(i):
                 e['zn'] = zn[i]
     used = {q.get('z') for q in quests.values()} | {e['at'][0] for t in (out_npcs, out_objs) for e in t.values() if e.get('at')}
-    zz = zone_names_zh()
+    zz = zone_names_zh(addons) if addons else {}
     build_id = st.kv.get('BUILD-COMMIT') or st.kv.get('BUILD-TIME')
-    as_of = datetime.fromtimestamp(TOC.stat().st_mtime, timezone.utc).isoformat() if kv is None else None
+    as_of = datetime.fromtimestamp(toc.stat().st_mtime, timezone.utc).isoformat() if kv is None else None
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'as_of': as_of, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
             'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
-            'gear': gear() if kv is None else None}
+            'gear': gear_data}
 
 
 if __name__ == '__main__':
-    d = build()
+    from forever_config import load_config
+    d = build(addons=load_config().game / 'Interface/AddOns')
+    if d is None:
+        raise SystemExit('No optional catalog data available. See docs/ADDONS.md.')
     raw = json.dumps(d, separators=(',', ':'), ensure_ascii=False)
     print(len(d['quests']), 'quests', len(d['npcs']), 'npcs', len(raw), 'bytes', hashlib.sha256(raw.encode()).hexdigest()[:8])

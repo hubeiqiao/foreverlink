@@ -15,7 +15,7 @@ local db, chardb
 local beating = false
 local function characterKey()
   local name, realm = UnitFullName("player")
-  return name .. "-" .. (realm or GetRealmName())
+  return name .. "-" .. ((realm and realm ~= "") and realm or GetRealmName())
 end
 
 ---------------------------------------------------------------------------
@@ -244,8 +244,12 @@ local function collectPlayer()
   local name, realm = UnitFullName("player")
   local inst = { GetInstanceInfo() }
   local _, classFile = UnitClass("player")
+  local _, raceFile
+  if UnitRace then _, raceFile = UnitRace("player") end
   return {
-    name = name, realm = realm or GetRealmName(), class = classFile,
+    name = name, realm = (realm and realm ~= "") and realm or GetRealmName(), class = classFile,
+    race = raceFile, faction = api(UnitFactionGroup, "player"),
+    region = api(GetCurrentRegion),
     level = UnitLevel("player"), money = GetMoney(),
     zone = GetRealZoneText and GetRealZoneText() or nil,
     subzone = GetSubZoneText and GetSubZoneText() or nil,

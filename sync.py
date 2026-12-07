@@ -1,6 +1,5 @@
-"""Publish an updated snapshot using a macOS Keychain item."""
+"""Write a current snapshot and catalog, optionally sending updated documents to a Worker."""
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -12,23 +11,18 @@ import time
 import urllib.error
 import urllib.request
 
+from forever_config import DEFAULT_CONFIG, discover, load_config
 from snapshot import snapshot
+from state_files import NoRedirect, file_lock, read_json, write_json
 import questdb
 
 SERVICE = 'Forever MCP snapshot upload'
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
-    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with state.with_name(state.name + '.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with file_lock(state.with_name(state.name + '.lock')):
         return publish_locked(origin, state, get_token, opener, path, build)
 
 
@@ -39,7 +33,7 @@ def publish_locked(origin, state, get_token, opener, path, build):
     if state.exists() and state.read_text() == digest:
         return False
     token = get_token()
-    if len(token) < 32:
+    if not token or len(token) < 32:
         raise ValueError('Upload token missing or invalid')
     payload = json.dumps({**doc, 'generation': started}, sort_keys=True, separators=(',', ':')).encode()
     request = urllib.request.Request(origin + path, payload, {
@@ -50,39 +44,60 @@ def publish_locked(origin, state, get_token, opener, path, build):
     with opener.open(request, timeout=30) as response:
         if response.status != 204:
             raise ValueError('Unexpected upload status')
-    temporary = state.with_suffix('.tmp')
+    temporary = state.with_name(state.name + '.tmp')
     temporary.write_text(digest)
     temporary.replace(state)
     return True
 
 
+def upload_token(origin, configured=None):
+    if configured:
+        return configured
+    if sys.platform == 'darwin':
+        return subprocess.check_output([
+            '/usr/bin/security', 'find-generic-password', '-s', SERVICE, '-a', origin, '-w',
+        ], stderr=subprocess.DEVNULL, text=True).rstrip('\n')
+    raise ValueError('Set write_token in the private Forever configuration.')
+
+
+def refresh(config, player):
+    target = config.state_dir
+    with file_lock(target / 'snapshot.lock'):
+        doc = snapshot(config, player)
+        catalog = questdb.build(addons=config.game / 'Interface/AddOns')
+        for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
+            path = target / filename
+            if data is None:
+                path.unlink(missing_ok=True)
+            elif read_json(path) != json.loads(json.dumps(data)):
+                write_json(path, data)
+        if config.origin:
+            token = lambda: upload_token(config.origin, config.write_token)
+            opener = urllib.request.build_opener(NoRedirect)
+            receipt = target / ('last-upload.' + hashlib.sha256(config.origin.encode()).hexdigest()[:12])
+            publish(config.origin, receipt, token, opener, build=lambda: doc)
+            if catalog:
+                publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
+                        '/questdb', lambda: catalog)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('origin')
-    parser.add_argument('--state', type=Path, default=Path.home() / 'Library/Application Support/ForeverMCP/last-upload')
-    options = parser.parse_args()
+    parser.add_argument('origin', nargs='?', help='Legacy override for the HTTPS Worker origin')
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument('--local', action='store_true')
+    args = parser.parse_args()
     os.umask(0o077)
-
-    def keychain_token():
-        return subprocess.check_output([
-            '/usr/bin/security', 'find-generic-password', '-s', SERVICE,
-            '-a', options.origin, '-w',
-        ], stderr=subprocess.DEVNULL, text=True).rstrip('\n')
-
     try:
-        state = options.state.with_suffix('.' + hashlib.sha256(options.origin.encode()).hexdigest()[:12])
-        updated = publish(options.origin, state, keychain_token, urllib.request.build_opener(NoRedirect))
-        print('Snapshot synchronized' if updated else 'Snapshot unchanged')
-        # Quest-chain data changes only when the QuestieDB addon updates; its digest gates the upload.
-        if questdb.TOC.exists():
-            quests = publish(options.origin, state.with_name(state.name + '.questdb'), keychain_token,
-                             urllib.request.build_opener(NoRedirect), '/questdb', questdb.build)
-            print('Quest data synchronized' if quests else 'Quest data unchanged')
+        config = load_config(args.config, local=args.local, origin=args.origin, legacy=bool(args.origin))
+        refresh(config, discover(config))
+        print('Saved snapshot ready' if not config.origin else 'Saved snapshot synchronized')
     except urllib.error.HTTPError as error:
         print(f'Snapshot sync failed (HTTP {error.code})', file=sys.stderr)
         return 1
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        print('Snapshot sync failed. Check the game save, Worker origin and Keychain item.', file=sys.stderr)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        message = str(error) if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError) else type(error).__name__
+        print(f'Snapshot sync failed ({message})', file=sys.stderr)
         return 1
     return 0
 
