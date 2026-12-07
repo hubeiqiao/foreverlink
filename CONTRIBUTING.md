@@ -25,3 +25,5 @@ node check-oauth.mjs .wrangler/dry-run/oauth.js
 ```
 
 Check that new results ground estimates and identify missing observations. Before changing add-on coverage, update the source table. Keep new Wrangler or autostart tests local and use disposable state.
+
+Addon releases are tag-driven. See [CURSEFORGE.md](docs/CURSEFORGE.md).
