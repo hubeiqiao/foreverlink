@@ -1,15 +1,63 @@
-# ForeverLink
+<p align="center">
+  <img src="docs/assets/banner.png" alt="ForeverLink" width="100%">
+</p>
 
-Your full WoW Forever character, in ChatGPT and other AI assistants.
+<p align="center">
+  <a href="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml"><img src="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9a45c" alt="MIT license"></a>
+  <a href="addon/ForeverLink/ForeverLink.toc"><img src="https://img.shields.io/badge/WoW%20Forever-1.60%20%C2%B7%20interface%2016001-1a2230" alt="WoW Forever 1.60, interface 16001"></a>
+  <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-8%20read--only%20tools-4fd1c5" alt="MCP, 8 read-only tools"></a>
+</p>
+
+<p align="center"><b>Your full WoW Forever character, in ChatGPT and other AI assistants.</b></p>
 
 Ask which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan showed. The ForeverLink addon records in-game activity, and a Python companion reads the game’s logs and saved addon files to power read-only tools.
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
+## What you can ask
+
+| You ask | Tools | What comes back |
+| --- | --- | --- |
+| *Which quests can I turn in, and what comes next?* | `journal` → `quests`, `chain`, `next` | Objective have/need and completion from your live quest log, chain steps with quest givers and map coordinates where available, and follow-up rewards with item-level gain. |
+| *Am I ready for Onyxia’s Lair?* | `readiness` → `raid` | Whether the Drakefire Amulet is in your bags, plus observed durability, ammo, pet, resistances and buffs, with relevant official changes. |
+| *What can I craft and sell for a profit?* | `economy` → `craft`, `flips` | Reagent costs from your own scans and vendor prices, market depth, bag and bank counts per reagent, sell-through from your past auctions, and warnings on stale or thin quotes. |
+| *Where did I earn the most gold per hour this week?* | `activity` → `farm` | Vendor and estimated auction gold per hour by zone or session, the top five items, measured time and hours to your gold goal. |
+| *Which spells are missing from my action bars?* | `readiness` → `loadout` | Learned spells missing from bars, recommended spells absent from the book and lower ranks in use. Rotation guidance currently covers Hunters. |
+
+## How it works
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="The ForeverLink addon in the WoW Forever client writes to the game log and SavedVariables. The companion reads those files and serves eight read-only MCP tools over stdio to a local AI client, or uploads to a Cloudflare Worker in your own account for ChatGPT." width="100%">
+</p>
+
+The addon writes records to the client’s local log with `C_Log`, and its saved state reaches disk on `/reload`, logout or exit. The companion tails those files, keeps one character’s records and serves them as eight tools. Every tool is marked read-only.
+
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
+
+| Tool | Views |
+| --- | --- |
+| `character` | sources, overview, detail, status, talents, pvp |
+| `journal` | quests, chain, attunements, standing, reputation, next, news |
+| `equipment` | upgrades, value |
+| `economy` | wealth, income, price, history, listings, flips, craft |
+| `activity` | farm, dungeon |
+| `readiness` | raid, loadout |
+| `combat` | encounters |
+| `professions` | recipes |
+
+English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
+
+## What it sees
+
+<p align="center">
+  <img src="docs/assets/coverage.svg" alt="Coverage by category, marking each item as live from addon events and game logs, saved fallback, or provided by an optional addon." width="100%">
+</p>
+
+The ForeverLink addon alone covers everything marked live. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [Supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ## Quick start
 
@@ -27,13 +75,16 @@ npm run health
 
 Health checks the character snapshot, companion heartbeat, and latest owner capture. A valid snapshot and recent heartbeat pass with `game: closed` and `capture: stale` when the game is closed. Log in and run `/reload` to refresh the capture. Missing or unresolved snapshots, missing or stale heartbeats, and missing captures fail. Stale captures also fail while the game is running or its status is unknown. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
 
-Autostart uses the Python executable’s directory and standard OS command directories. On macOS it also includes `/opt/homebrew/bin` when present. Companion stderr goes to `~/Library/Logs/forever-mcp/companion.log` on macOS, `%LOCALAPPDATA%\forever-mcp\companion.log` on Windows, and `$XDG_STATE_HOME/forever-mcp/companion.log` on Linux (defaulting to `~/.local/state`).
+<details>
+<summary><b>Autostart logs, settings and character discovery</b></summary>
 
-### Settings and discovery
+Autostart uses the Python executable’s directory and standard OS command directories. On macOS it also includes `/opt/homebrew/bin` when present. Companion stderr goes to `~/Library/Logs/forever-mcp/companion.log` on macOS, `%LOCALAPPDATA%\forever-mcp\companion.log` on Windows, and `$XDG_STATE_HOME/forever-mcp/companion.log` on Linux (defaulting to `~/.local/state`).
 
 The companion checks the standard macOS and Windows World of Warcraft install directories and common Linux Wine/Lutris prefixes. When the game is installed elsewhere, an explicit path takes priority. `FOREVER_WOW_DIR` wins over `wow_dir`. Relative paths in the private config resolve beside that file. In client configs, use an absolute Node path and set `python` to the absolute Python executable if the client cannot find it.
 
 The companion selects one account and character when it starts. It ranks the latest player save from the ForeverLink addon, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the companion, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
+
+</details>
 
 ### Local client setup
 
@@ -86,30 +137,20 @@ The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redi
 
 The default Worker name is `foreverlink`. To choose another name for a new Worker, run `npm run deploy -- --name <worker-name>`. For a custom domain, copy `wrangler.example.toml` to `wrangler.toml`, set the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
 
-## Tools
-
-| Tool | Views |
-| --- | --- |
-| `character` | sources, overview, detail, status, talents, pvp |
-| `journal` | quests, chain, attunements, standing, reputation, next, news |
-| `equipment` | upgrades, value |
-| `economy` | wealth, income, price, history, listings, flips, craft |
-| `activity` | farm, dungeon |
-| `readiness` | raid, loadout |
-| `combat` | encounters |
-| `professions` | recipes |
-
-English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
-
 ## Forever vs Classic data
 
 Installed addons can contain Classic Era raid chains, loot tables, and quest definitions. Results with `origin: "classic-addon-data"` and `forever_verified: false` are references to those inputs. A saved Attune percentage for an unverified raid is shown as `addon_percent` and does not establish your Forever progress. Dungeon keys can be corroborated by the installed Forever quest or item catalog.
 
 The [Forever content registry](data/forever_content.json) tracks sources, verification dates, and known access requirements. Raid readiness uses the published December 9 lineup of Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Barrow Deeps and Hyjal Summit need no entrance attunement. The Barrow Deeps section shows your observed standing with The Watchers once the raid opens; before that it says the reputation cannot be earned yet. Onyxia’s Lair requires the Drakefire Amulet in your bags, and readiness reports whether you own it. [Blizzard launch guide](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [Launch attunement interview](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
+<details>
+<summary><b>Official news feed</b></summary>
+
 Ask for `journal` → `news` to see linked changes relevant to your character. Pass `since` as `YYYY-MM-DD` to change the default seven-day window. Gear upgrades, loadout, raid readiness, and character sources include up to three recent relevant posts. The companion and the Worker use public Blizzard forum JSON and cache short excerpts for up to 60 days. A missing feed can leave only the dated seed or no matching changes.
 
 The local news refresh runs while the companion is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [wrangler.example.toml](wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
+
+</details>
 
 ## Privacy and limits
 
@@ -141,7 +182,8 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 **Can I add raid dates or a gold target?** Copy `goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
 
-## Troubleshooting
+<details>
+<summary><b>Troubleshooting</b></summary>
 
 **The companion is stuck on macOS or Linux.** Run `kill -USR1 <companion-pid>` to append Python stacks for all threads to `companion-stacks.log` beside `companion.log`.
 
@@ -154,5 +196,11 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 1. Stop the test companion. If you installed its autostart job, use `python3 launch_agent.py --uninstall` from that checkout.
 2. In ChatGPT, open Settings → Plugins or Apps, select the test connector, and choose Disconnect. Remove or uninstall its custom app entry if it is still listed. For a managed workspace app, an admin can remove it from the workspace’s plugin settings. [ChatGPT connection settings](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt)
 3. Confirm the Worker name in the test checkout’s `wrangler.toml`. Run `npx wrangler delete --config wrangler.toml --dry-run` to preview, then remove `--dry-run` when you are ready to delete that Worker and its Durable Object data. In the Cloudflare dashboard, check Workers KV for the test OAuth namespace and delete it if it remains and is dedicated to this Worker. [Wrangler Worker deletion](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
+
+</details>
+
+## Credits
+
+ForeverLink reads data from addons maintained by their own authors, including Questie and QuestieDB, Auctionator, Journalator, Syndicator, BagBrother, Attune, Nova Instance Tracker, AtlasLootClassic and the DungeonsForever suite. This repository never redistributes their files. The `C_Log` lane follows the approach shipped by Witchcraft.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
