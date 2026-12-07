@@ -2,11 +2,11 @@
 
 Use Python 3.12+ in a virtual environment. Run `pip install -r requirements.txt`, then `sh export.sh` after manually saving the game. Review profile.json before attaching it to ChatGPT. latest.json includes the full filtered market. Both contain private gameplay data for all cached characters. Never publish this directory. IDs are pseudonyms. The exporter uses already saved game files.
 
-BagBrother supplies base item IDs, counts, slots 0–4 bags and money. Modifiers and unsupported item strings are omitted. Questie true flags match the exact BagBrother character key on this installation. Check against the game before relying on them. Auctionator m is the last minimum. scanDay approximates the last history bucket. Missing values are unknown. No bank, live scans, lockouts or talents yet.
+BagBrother supplies base item IDs, counts, slots 0–4 bags and money for the saved snapshot. Questie true flags match the exact BagBrother character key on this installation. Auctionator m is the last minimum, and scanDay approximates the last history bucket. Missing values are unknown. The live feed and character context below cover additional fields.
 
 Run `node check.mjs latest.json` for in-memory query tests. To exercise the full OAuth flow locally, build with `wrangler deploy --dry-run --outdir .wrangler/oauth-test` and run `node check-oauth.mjs .wrangler/oauth-test/oauth.js` with Miniflare installed or set FOREVER_MINIFLARE to Wrangler’s bundled Miniflare module.
 
-POST /mcp supports initialize, tools/list and tools/call (summary, character by ID, and price by character ID and item string). PUT /snapshot replaces the last snapshot. KV may take time to propagate changes. This is a single-owner store with no automatic snapshot expiry.
+POST /mcp supports initialize, tools/list and tools/call. The snapshot tools include summary, character by ID, and price by character ID and item string. PUT /snapshot replaces the last snapshot. KV may take time to propagate changes. This is a single-owner store with no automatic snapshot expiry.
 
 ## ChatGPT OAuth and scheduled sync
 
@@ -22,7 +22,7 @@ SavedVariables only change at /reload or logout, so live data takes a different 
 
 The companion writes full auction scans and published price history to `live-market.json` and sends changes to `PUT /live/market`. A local `live-market.sent` receipt records the last successful upload for the configured origin.
 
-New read-only MCP tools: `live_status`, `quests`, `professions`, `dungeon_log`, `craft_plan`. Each returns `feed.status` (`live`, `game_closed`, `addon_silent`, `companion_offline`, `no_live_data`) and event times. See docs/CAPABILITIES.md for the field table and evidence.
+Live tools such as `live_status`, `quests`, `professions`, `dungeon_log` and `craft_plan` return feed status and event times. ForeverLink 0.3.0 adds observed stats, equipment details, a merchant repair estimate, pet details, player buffs, played time and character metadata to `character.live`. Use `/played` in game to supply the played-time capture. Individual sections have a capture time and source. Check [the capability table](docs/CAPABILITIES.md#fields) for API fallbacks and client verification status.
 
 In game: `/flk` shows status, `/flk probe` writes one marker per channel (the companion records which log received it and how late), `/flk sync` re-sends everything, `/flk pad 0` turns padding off for measurement.
 
@@ -41,5 +41,11 @@ Copy `goals.example.json` to the ignored `goals.json` next to `snapshot.py` and 
 | `attunements` | Saved progress, next steps and counts for keys and required items in the character’s storage |
 | `reputation_plan` | Standing and remaining reputation, eligible turn-ins, material counts and observed auction quotes |
 | `next_steps` | Ready turn-ins, reputation quests, gear upgrades and attunements ranked by goal and grouped by destination |
+| `farm_report` | Observed farming sessions by zone and instance, with vendor and estimated auction gold per hour, top loot, deaths, costs and play hours to the gold goal |
+| `upgrade_per_gold` | Usable BoE upgrades ranked by item-level gain per gold from existing faction auction listings observed in the last 24 hours |
 
 These tools default to the snapshot’s owner. `feed` describes the live companion and `as_of` describes the newest relevant record, with individual source timestamps where available. See [the capability table](docs/CAPABILITIES.md#character-context).
+
+The farm report splits on a zone or instance change or on more than ten minutes between activity records. Location records establish the visit. Loot, coin, encounter, death and attributable quest records establish active time. For a known dungeon run, nearby saved entry and exit times can refine the duration. Sessions with a single timestamp carry value and have no hourly rate. Under 30 minutes of measured time is low confidence.
+
+Each live upload can append owner farm events to the same Durable Object that stores live state. The report reads up to 14 days and storage keeps at most 8,192 records of 768 UTF-8 payload bytes each. Cash income can come from live coin loot or saved Journalator entries. Auction estimates apply the assumed faction cut and flag sparse sell-through evidence. The goal starts from the latest known cash balance and defaults to 900g. See [the measurement details](docs/CAPABILITIES.md#farm-measurement).

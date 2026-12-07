@@ -1,4 +1,4 @@
-import { feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCash, feedStatus, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { questAllowedFor } from './quest-tools.mjs'
 
@@ -63,12 +63,7 @@ function quote(book, item) {
 }
 
 function netWorth({snapshot, ctx, char, c, now, args, name, book}) {
-  const cashFeeds = [
-    [ctx.money, ctx.saved_at?.bindings],
-    [char.copper, snapshot.savedUTC?.[char.id.split('-')[0] + '-BagBrother']],
-    ...['bags', 'player'].map(k => [c?.sections?.[k]?.data?.money, iso(c?.sections?.[k]?.eventTime)]),
-  ].filter(([v]) => Number.isFinite(v)).sort((a, b) => (b[1] || '').localeCompare(a[1] || ''))
-  const [cash, cashAt] = cashFeeds[0] || [null, null]
+  const [cash, cashAt] = characterCash(snapshot, char, c)
   const houses = c?.sections?.auctions?.data?.houses || {}
   const active = Object.fromEntries(Object.entries(houses).filter(([, h]) => h.at <= now && h.at > now - 2 * DAY))
   const listings = Object.values(active).flatMap(h => h.items || [])

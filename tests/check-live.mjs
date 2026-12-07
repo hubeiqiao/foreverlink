@@ -1,13 +1,24 @@
 // node tests/check-live.mjs <live-state.json>: exercises the live tools on a synthetic state.
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
-import { liveQuery, feedStatus } from '../live-tools.mjs'
+import { liveQuery, feedStatus, characterState } from '../live-tools.mjs'
 
 const live = JSON.parse(fs.readFileSync(process.argv[2]))
 const snapshot = {characters: [{id: 'x-1', market: 'm', questieCompleted: [1, 2, 3]}], markets: {m: {'2452': {copper: 70, scanDay: '2020-01-01'}, '9999': {copper: 5, scanDay: '2026-12-01'}}}}
 // The harness clock is fixed in 2026-12; pretend we query 10 s after the newest record.
 const now = Math.max(...Object.values(live.characters['x-1'].sections).map(s => s.observedAt)) + 10
 live.heartbeat.at = now - 5
+
+const state = characterState(live, 'x-1', now)
+assert.equal(state.stats.rangedAP.base, 900)
+assert.equal(state.equip.items[0][2].cur, 30)
+assert.equal(state.repair.copper, 250)
+assert.equal(state.pet.name, 'Testcat')
+assert.equal(state.auras.buffs[0].spellID, 17538)
+assert.equal(state.auras.buffs[0].remainingSeconds, 200 - state.auras.ageSeconds)
+assert.equal(state.played.totalSeconds, 50000)
+assert.equal(state.meta.ridingRank, 75)
+assert.ok(state.stats.eventTime)
 
 const q = liveQuery(snapshot, live, 'quests', {}, now)
 assert.equal(q.feed.status, 'live')

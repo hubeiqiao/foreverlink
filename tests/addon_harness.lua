@@ -23,6 +23,9 @@ SlashCmdList = {}
 LOOT_ITEM_SELF = "You receive loot: %s."
 LOOT_ITEM_PUSHED_SELF = "You receive item: %s."
 LOOT_ITEM_CREATED_SELF = "You create: %s."
+YOU_LOOT_MONEY = "You loot %s."
+LOOT_MONEY_SPLIT = "Your share of the loot is %s."
+GOLD_AMOUNT, SILVER_AMOUNT, COPPER_AMOUNT = "%d Gold", "%d Silver", "%d Copper"
 ChatFontNormal = {}
 function CreateFrame(kind)
   local f = { events = {} }
@@ -108,6 +111,62 @@ function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
 function GetQuestID() return 92533 end
 function GetInventoryItemID(_, slot) return ({ [2] = 15411, [11] = 19325 })[slot] end
+local combat = false
+local attackPower, durability = 800, 35
+if scenario ~= "no-state-apis" then
+  function InCombatLockdown() return combat end
+  function UnitExists(unit) return unit == "pet" end
+  function UnitRangedAttackPower() return attackPower, 35, -10 end
+  function UnitAttackPower() return 400, 20, -5 end
+  function GetRangedCritChance() return 21.5 end
+  function GetCritChance() error("API is restricted") end
+  function GetHitModifier() return 4 end
+  function UnitRangedDamage() return 2.8, 150, 200 end
+  function UnitAttackSpeed() return 2.6, 1.8 end
+  function UnitStat(_, i) return 100, 100 + i * 2 end
+  function UnitArmor() return 2000, 2300, 300, 0 end
+  function UnitResistance(_, i) return 10, 10 + i end
+  function UnitHealthMax(unit) return unit == "pet" and 2400 or 3500 end
+  function UnitPowerMax() return 2100 end
+  CR_HIT_RANGED = 8
+  function GetCombatRatingBonus() return 2.5 end
+  function GetInventoryItemLink(_, slot) return slot == 2 and "|Hitem:15411:1503:0|h[Neck]|h" end
+  function GetInventoryItemDurability(_, slot) if slot == 2 then return durability, 40 end end
+  function GetRepairAllCost() return 250, true end
+  function UnitCreatureFamily() return "Cat" end
+  function UnitName(unit) return unit == "pet" and "Testcat" or "Hunterx" end
+  function GetPetHappiness() return 3, 125, 100 end
+  function GetPetLoyalty() return "Best Friend" end
+  function GetPetTrainingPoints() return 150, 20 end
+  function GetTime() return 100 end
+  C_UnitAuras = { GetAuraDataByIndex = function(unit, i)
+    assert(unit == "player")
+    if i == 1 then return {name = "Mongoose", spellId = 17538, expirationTime = 300} end
+  end }
+  if scenario == "legacy-state-apis" then
+    C_UnitAuras = nil
+    function UnitBuff(unit, i)
+      assert(unit == "player")
+      if i == 1 then return "Mongoose", "Rank 1", "icon", 1, nil, 600, 300, "player", nil, nil, 17538 end
+    end
+  end
+  function GetBindLocation() return "Darnassus" end
+  C_CurrencyInfo = {
+    GetCurrencyListSize = function() return 2 end,
+    GetCurrencyListInfo = function(i)
+      if i == 1 then return {name = "Tokens", isHeader = true} end
+      return {name = "Badge", currencyID = 7, quantity = 3}
+    end,
+  }
+  if scenario == "legacy-state-apis" then
+    C_CurrencyInfo = nil
+    function GetCurrencyListSize() return 2 end
+    function GetCurrencyListInfo(i)
+      if i == 1 then return "Tokens", true, true end
+      return "Badge", false, false, false, true, 3
+    end
+  end
+end
 C_Item = { GetItemInfo = function(id) return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50 end }
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {
@@ -142,6 +201,11 @@ C_QuestLog = {
 function GetProfessions() return 1, nil, nil, 2, 3 end
 local profs = { { "Alchemy", 150, 225, 171 }, [2] = { "Fishing", 75, 150, 356 }, [3] = { "Cooking", 120, 150, 185 } }
 function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
+function GetNumSkillLines() return 2 end
+function GetSkillLineInfo(i)
+  if i == 1 then return "Riding", false, false, 75, 0, 0, 150 end
+  return "Unrelated", false, false, 250, 0, 0, 300
+end
 C_Container = {
   GetContainerNumSlots = function(bag) return bag == 0 and 3 or 0 end,
   GetContainerItemInfo = function(bag, slot)
@@ -217,12 +281,31 @@ drain()
 now = now + 5
 fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|rx2.")
 fire("CHAT_MSG_LOOT", "Otherguy receives loot: |cffffffff|Hitem:2453::::::::58:::::|h[Bruiseweed]|h|r.")
+fire("CHAT_MSG_MONEY", "Your share of the loot is 1 Gold, 2 Silver, 3 Copper.")
+fire("CHAT_MSG_MONEY", "Otherguy loots 10 Gold.")
+fire("TIME_PLAYED_MSG", 50000, 9000)
+fire("MERCHANT_SHOW")
+fire("PLAYER_DEAD")
 fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1)
 fire("GOSSIP_SHOW")
 fire("QUEST_DETAIL") -- adds to the same NPC's list
 dialog = "Player-1-0000"
 fire("GOSSIP_SHOW") -- another player: ignored
 drain()
+if scenario ~= "no-state-apis" then
+  now = now + 5
+  combat, attackPower, durability = true, 900, 30
+  fire("UNIT_AURA", "target")
+  fire("UNIT_INVENTORY_CHANGED", "target")
+  drain()
+  fire("UNIT_AURA", "player")
+  fire("UNIT_INVENTORY_CHANGED", "player")
+  fire("UPDATE_INVENTORY_DURABILITY")
+  drain()
+  combat = false
+  fire("PLAYER_REGEN_ENABLED")
+  drain()
+end
 if scenario == "ah" then
   -- Faction house in Elwynn, then Gadgetzan's neutral house, then back to the faction house without a new scan.
   local zone, map = "Elwynn Forest", 1429
@@ -276,4 +359,14 @@ if scenario == "sales-query" then
   fire("OWNED_AUCTIONS_UPDATED"); drain()
   fire("AUCTION_HOUSE_CLOSED")
 end
-for _, l in ipairs(lines) do io.write(l, "\n") end
+local output = table.concat(lines, "\n")
+for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
+  assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)
+end
+for _, kind in ipairs({"stats", "pet", "auras", "repair"}) do
+  local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
+  assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
+end
+assert(not output:find(" error 1/", 1, true), "unexpected collector error")
+assert(not output:find("Otherguy", 1, true), "another character leaked")
+io.write(output, "\n")

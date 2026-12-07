@@ -63,7 +63,7 @@ def item_facts(path=None):
  if not path.exists():return out
  for i,body in re.findall(r'^\s*\[(\d+)\] = \{([^{}]*sellPriceCopper[^{}]*)\}',path.read_text(encoding='utf-8',errors='replace'),re.M):
   f=dict((k,int(v)) for k,v in re.findall(r'(\w+) = (-?\d+)',body))
-  out[int(i)]=[f.get('sellPriceCopper',0),f.get('buyPriceCopper'),f.get('bindType',0)]
+  out[int(i)]=[f.get('sellPriceCopper',0),f.get('buyPriceCopper'),f.get('bindType')]
  return out
 def ah_scan(db,faction):
  # Price rows are [lowest, units at lowest, total units, reference, optional depth].

@@ -1,7 +1,7 @@
 // Read-only MCP tools over the live state uploaded by live.py (ForeverLink addon records).
 // Every answer says how fresh it is and why data may be missing.
 
-const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
+export const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
 const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
 const STALE_PRICE_DAYS = 3
 const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
@@ -129,6 +129,36 @@ function sectionMeta(sec, now) {
   return {eventTime: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now), source: sec.source}
 }
 
+export function characterState(live, id, now = Date.now() / 1000) {
+  const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
+  if (!c) return null
+  const out = {feed: feedStatus(live, c, now)}
+  for (const kind of ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta']) {
+    const sec = c.sections?.[kind]
+    const unavailable = c.unavailable?.[kind]
+    if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
+      out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
+    } else if (sec) {
+      out[kind] = {...sec.data, ...sectionMeta(sec, now)}
+      if (kind === 'auras' && out.feed.status === 'live') {
+        const elapsed = out[kind].ageSeconds ?? 0
+        out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
+          : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+      }
+    }
+  }
+  return out
+}
+
+export function characterCash(snapshot, char, c) {
+  const sources = [
+    [char?.context?.money, char?.context?.saved_at?.bindings],
+    [char?.copper, snapshot?.savedUTC?.[char?.id.split('-')[0] + '-BagBrother']],
+    ...['bags', 'player'].map(k => [c?.sections?.[k]?.data?.money, iso(c?.sections?.[k]?.eventTime)]),
+  ].filter(([v]) => Number.isFinite(v)).sort((a, b) => (b[1] || '').localeCompare(a[1] || ''))
+  return sources[0] || [null, null]
+}
+
 function missing(c, kind, hint) {
   const u = c?.unavailable?.[kind]
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
@@ -239,7 +269,7 @@ function auctionCost(p, need) {
   return null
 }
 
-function ownAuctionData(live, id, c, snapshot, snapChar, now) {
+export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   const since = now - 30 * DAY
   const houses = c?.sections?.auctions?.data?.houses || {}
   const results = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.at >= since && r.at <= now)
@@ -364,7 +394,7 @@ function vendorDiscount(c) {
 export function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
-  for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1}
+  for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1, bind}
   for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') facts[p.id] = {buy: null, bop: false, ...facts[p.id], sell: p.vendor}
   return facts
 }

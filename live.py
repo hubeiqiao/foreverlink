@@ -26,10 +26,13 @@ RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
 SKILL = re.compile(r'\[Console\] Skill (\d+) increased from (\d+) to (\d+)')
 STAMP = re.compile(r'^(\d{1,2})/(\d{1,2})(?:/(\d{4}))? (\d{2}):(\d{2}):(\d{2})\.(\d+)')
-EVENT_KINDS = {'loot', 'encounter', 'bosskill'}
+EVENT_KINDS = {'loot', 'encounter', 'bosskill', 'moneyLoot', 'death'}
 SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
 MAX_LINE = 1 << 20
+FARM_DAYS = 14
+FARM_BATCH = 1200
+OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults'}
 
 
 def line_time(line, now):
@@ -107,7 +110,7 @@ class Tail:
 
 
 class State:
-    def __init__(self, alias_fn, now=time.time, history_path=None):
+    def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
         self.data = {'version': 1, 'region': 'US', 'characters': {}, 'probe': {}, 'sources': {}}
@@ -116,6 +119,10 @@ class State:
         self.pending = {}                 # session -> [record] waiting for a player record
         self.seen = set()                 # (session, seq) already applied
         self.current = None               # character id of the newest session
+        self.farm_owner = farm_owner
+        self.farm_events = {}
+        self.farm_location = None
+        self.players = []                # recent live identity/instance changes, for combat-log attribution
         self.changed = False
         self.history_path = history_path
         self.history = {}
@@ -221,6 +228,8 @@ class State:
         self.session_char.clear()
         self.pending.clear()
         self.seen.clear()
+        self.players.clear()
+        self.farm_location = None
 
     def char(self, cid):
         return self.data['characters'].setdefault(cid, {'sections': {}, 'recipes': {}, 'events': [], 'errors': [], 'unavailable': {}})
@@ -269,8 +278,13 @@ class State:
         data = {'phase': phase, 'id': int(f[1]), 'name': f[2], 'difficulty': int(f[3]), 'size': int(f[4])}
         if phase == 'end' and len(f) > 5:
             data['success'] = f[5] == '1'
-        self.add_event(self.current, {'kind': 'encounter', 'data': data, 'eventTime': lt, 'observedAt': now,
-                                      'source': 'combatlog', 'key': f'enc:{phase}:{data["id"]}:{int(lt or now) // 30}'})
+        player = next((p for p in reversed(self.players) if lt and p[0] <= lt), None)
+        if player and player[2]:
+            data['instance'] = player[2]
+        cid = player[1] if player else self.current
+        self.add_event(cid, {'kind': 'encounter', 'data': data, 'eventTime': lt, 'observedAt': now,
+                             'source': 'combatlog', 'key': f'enc:{phase}:{data["id"]}:{int(lt or now)}'},
+                       farm=bool(data.get('instance')))
 
     def probe_seen(self, source, m, lt, now):
         token, sink, sent = m.group(1), m.group(2), int(m.group(3))
@@ -308,7 +322,14 @@ class State:
         if kind == 'player' and body.get('name'):
             cid = self.alias_fn(body['name'], body.get('realm') or '')
             self.session_char[session] = cid
-            self.current = cid
+            if rec['source'] != 'savedvariables' or not self.players:
+                self.current = cid
+            if rec['source'] != 'savedvariables':
+                inst = body.get('instance', {})
+                identity = (cid, inst.get('name') if inst.get('type') in ('party', 'raid') else None)
+                if not self.players or self.players[-1][1:] != identity:
+                    self.players.append((rec['eventTime'], *identity))
+                    del self.players[:-MAX_EVENTS]
             for queued in self.pending.pop(session, []):
                 self.apply(queued)
         cid = self.session_char.get(session)
@@ -341,9 +362,11 @@ class State:
                 return
             c['sections'][kind] = {'data': body, **meta}
             c['unavailable'].pop(kind, None)
+            if kind in ('player', 'pos', 'equip', 'repair') and rec['source'] != 'savedvariables':
+                self.add_farm_event(cid, kind, body, rec['eventTime'], f'{session}:{rec["seq"]}')
         self.changed = True
 
-    def add_event(self, cid, ev):
+    def add_event(self, cid, ev, farm=True):
         events = self.char(cid)['events']
         if any(e.get('key') == ev['key'] for e in events[-50:]):
             return
@@ -358,26 +381,81 @@ class State:
                     return
         events.append(ev)
         del events[:-MAX_EVENTS]
+        if farm:
+            self.add_farm_event(cid, ev['kind'], ev['data'], ev['eventTime'], ev['key'])
         self.changed = True
+
+    def add_farm_event(self, cid, kind, body, at, key):
+        if cid != self.farm_owner or not at or not self.now() - FARM_DAYS * 86400 <= at <= self.now() + 60:
+            return
+        if kind in ('player', 'pos'):
+            prior = self.farm_location or {}
+            zone = body.get('zone') or body.get('map')
+            if not zone:
+                return
+            loc = {'zone': zone}
+            if kind == 'pos':
+                loc['mapID'] = body.get('mapID')
+                if body.get('instanceType') in ('party', 'raid'):
+                    loc.update(instance=body.get('instance'), instanceID=body.get('instanceID'))
+                elif 'instanceType' not in body and zone == prior.get('zone'):
+                    loc.update({k: prior[k] for k in ('instance', 'instanceID') if k in prior})
+            else:
+                inst = body.get('instance', {})
+                if inst.get('type') in ('party', 'raid'):
+                    loc.update(instance=inst.get('name'), instanceID=inst.get('instanceID'))
+                if zone == prior.get('zone') and loc.get('instance') == prior.get('instance') and loc.get('instanceID') == prior.get('instanceID'):
+                    loc['mapID'] = prior.get('mapID')
+            loc = {k: v for k, v in loc.items() if v is not None}
+            if loc == prior:
+                return
+            self.farm_location = loc
+            kind, body = 'location', loc
+        elif kind == 'equip':
+            items = []
+            for slot, item, *extra in body.get('items', []):
+                detail = extra[0] if extra else None
+                if isinstance(detail, dict) and 'cur' in detail and 'max' in detail:
+                    items.append([slot, item, detail.get('enchant'), detail['cur'], detail['max']])
+            body = {'items': items}
+        elif kind == 'loot':
+            if body.get('origin', 'loot') != 'loot':
+                return
+            body = {k: body[k] for k in ('id', 'count', 'name', 'instance', 'vendor', 'bind') if k in body}
+        elif kind in ('encounter', 'bosskill'):
+            kind = 'encounter'
+            body = {k: body[k] for k in ('instance',) if k in body}
+        elif kind in ('moneyLoot', 'repair', 'death'):
+            body = {k: body[k] for k in ('copper', 'missing') if k in body}
+        else:
+            return
+        self.farm_events[key] = {'key': key, 'kind': kind, 'eventTime': at, 'data': body}
+        if len(self.farm_events) > FARM_BATCH:
+            del self.farm_events[next(iter(self.farm_events))]
 
     def trim(self):
         """Shrink an upload the server refused as too large: drop the oldest history first."""
         for c in self.data['characters'].values():
             del c['events'][:-100]
             del c['errors'][:-5]
+        for key in list(self.farm_events)[:-100]:
+            del self.farm_events[key]
         self.changed = True
 
     def snapshot(self, include_market=True):
         self.data['updatedAt'] = round(self.now(), 3)
         self.data['currentCharacter'] = self.current
+        snap = self.data
+        if self.farm_events:
+            snap = {**snap, 'farm': {'id': self.farm_owner, 'events': list(self.farm_events.values())}}
         if not include_market:
-            return self.data
+            return snap
         market = self.market_snapshot()
         characters = self.data['characters'].copy()
         for cid, scans in market['scans'].items():
             c = characters[cid]
             characters[cid] = {**c, 'sections': {**c['sections'], **scans}}
-        return {**self.data, 'characters': characters, 'priceHistory': market['priceHistory']}
+        return {**snap, 'characters': characters, 'priceHistory': market['priceHistory']}
 
 
 def apply_saved(state, path):
@@ -399,7 +477,8 @@ def apply_saved(state, path):
             continue
         if kind == 'player' and body.get('name'):
             owner = (body['name'] + '-' + (body.get('realm') or '')).encode('utf-8').decode('latin-1')
-        if kind in ('auctions', 'auctionResults') and (owner is None or entry.get('owner') != owner):
+        if (kind.removesuffix('.unavailable') in OWNER_SECTIONS and not (kind == 'equip' and 'owner' not in entry)
+                and (owner is None or entry.get('owner') != owner)):
             continue
         t = entry.get('t') or 0
         state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,
@@ -508,8 +587,10 @@ def feed(fn, lines):
 
 
 def run(game, origin, state_file, interval=0.5, once=False):
+    from character_context import OWNER
     alias, saved = make_alias(game)
-    state = State(alias, history_path=Path(__file__).resolve().with_name('ah-history.json.gz'))
+    state = State(alias, history_path=Path(__file__).resolve().with_name('ah-history.json.gz'),
+                  farm_owner=alias(*OWNER.rsplit(' ', 1)))
     logs = game / 'Logs'
     general = Tail(logs / 'General.log')                # emptied at every client start: read it all
     chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
@@ -572,6 +653,7 @@ def run(game, origin, state_file, interval=0.5, once=False):
             if uploader and time.time() >= backoff:
                 try:
                     if uploader.send(snap, market_body, market_digest):
+                        state.farm_events.clear()
                         state.changed = False
                 except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
                     code = getattr(e, 'code', None)

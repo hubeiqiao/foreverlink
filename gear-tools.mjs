@@ -1,6 +1,7 @@
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
+import { priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -15,6 +16,15 @@ export const gearTools = [{
     perSlot: {type: 'integer', description: 'Candidates per slot, default 3.'},
     includeDoneQuests: {type: 'boolean', description: 'Also list rewards of quests already turned in. Default false.'},
     lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Default zh. Item names are Chinese either way.'},
+  }, additionalProperties: false},
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+}, {
+  name: 'upgrade_per_gold', title: 'Auction upgrades per gold',
+  description: 'Rank usable bind-on-equip upgrades by item-level gain per gold from the latest observed faction auction listings. Listing prices can change.',
+  inputSchema: {type: 'object', properties: {
+    id: {type: 'string', description: 'Character ID from summary. Omit for the owner.'},
+    lang: {type: 'string', enum: ['zh', 'en']},
+    limit: {type: 'integer', minimum: 1, maximum: 10},
   }, additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }]
@@ -91,7 +101,7 @@ function equipped(snapChar, liveChar, snapshot) {
   return null
 }
 
-export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null) {
+export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
   if (!gear?.items) return {status: 'unknown', reason: 'Gear data not uploaded yet. The Mac sync job publishes it from the DungeonsForeverGear addon.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -124,7 +134,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand')
 
   const wantSlots = args.slot ? (SLOT_ARG[args.slot] || [args.slot]) : null
-  const maxReq = args.maxRequiredLevel ?? Math.min(60, (level || 60) + 2)
+  const maxReq = args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
   const where = String(args.where || '').trim()
   const kind = args.source && args.source !== 'any' ? args.source : null
   const done = new Set(snapChar?.questieCompleted || [])
@@ -140,7 +150,10 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   }
 
   const bySlot = {}
-  for (const [itemId, r] of Object.entries(gear.items)) {
+  const auctionUpgrades = []
+  const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
+    : Object.entries(gear.items)
+  for (const [itemId, r] of entries) {
     const g = GEAR_SLOT[r[6]]
     if (!g || (wantSlots && !wantSlots.includes(g))) continue
     if (r[3] > maxReq || !usable(r, job)) continue
@@ -154,6 +167,14 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     const base = g === 'main' && r[6] !== 'Two-Hand' && twoHand ? worst('main') : worst(g)
     const gain = base === null ? null : r[2] - base
+    if (listings) {
+      if (gain > 0) {
+        const p = listings[itemId]
+        auctionUpgrades.push({item: Number(itemId), name: r[0], slot: r[6], itemLevelGain: gain,
+          priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen})
+      }
+      continue
+    }
     const bis = bisRank(gear, job, g, Number(itemId))
     if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
@@ -162,6 +183,9 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       ...(quest ? {quest, questState: done.has(quest) ? 'done' : inLog.has(quest) ? 'in_log' : null} : {}),
       ...(r[3] > (level || 0) ? {needsLevel: r[3]} : {})})
   }
+  if (listings) return {character: id, status: 'known', upgrades: auctionUpgrades
+    .sort((a, b) => b.gainPerGold - a.gainPerGold || a.priceCopper - b.priceCopper || a.item - b.item)
+    .slice(0, Math.max(1, Math.min(10, args.limit || 5)))}
   const perSlot = Math.max(1, Math.min(10, args.perSlot || 3))
   const order = (a, b) => Number(a.gain === null) - Number(b.gain === null) ||
     a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
@@ -198,4 +222,19 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       completed: {from: 'Questie completed-quest history', note: 'Quests turned in since the last /reload still show as not done.'},
     },
   }
+}
+
+export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null) {
+  const id = args.id || snapshot?.characters?.find(c => c.context)?.id || defaultId
+  const char = snapshot?.characters?.find(c => c.id === id)
+  const c = live?.characters?.[id]
+  const facts = vendorFacts(c, char, snapshot)
+  const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now)).filter(([item, p]) =>
+    facts[item]?.bind === 2 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
+    p.ageSeconds != null && p.ageSeconds <= 86400))
+  if (!Object.keys(listings).length) return {character: id, status: 'unknown',
+    reason: 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.'}
+  const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, listings)
+  if (out.upgrades && !out.upgrades.length) return {...out, reason: 'No observed listings with a positive, measurable item-level gain.'}
+  return out
 }

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.2.2"
+local VERSION = "0.3.0"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -204,8 +204,11 @@ local function emit(kind, payload, force)
   lastHash[kind] = body
   seq = seq + 1
   db.last = db.last or {}
-  if kind ~= "ahScan" then db.last[kind] = { t = time(), body = body } end -- SavedVariables fallback
-  if kind == "auctions" or kind == "auctionResults" then db.last[kind].owner = characterKey() end
+  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" then db.last[kind] = { t = time(), body = body } end
+  if kind == "auctions" or kind == "auctionResults" or kind == "equip" or kind == "repair" or kind == "stats"
+    or kind == "pet" or kind == "auras" or kind == "played" or kind == "meta" then
+    db.last[kind].owner = characterKey()
+  end
   local now = time()
   local targets = kind == "ahScan" and {"clog"} or activeSinks()
   for _, sinkName in ipairs(targets) do
@@ -226,6 +229,13 @@ local function has(path)
     cur = cur[part]
   end
   return cur ~= nil
+end
+
+local function api(fn, ...)
+  if type(fn) ~= "function" then return end
+  -- Keep nil holes in the API tuples, including GetItemInfo's bind type at position 14.
+  local ok, a, b, c, d, e, f, g, h, i, j, k, l, m, n = pcall(fn, ...)
+  if ok then return a, b, c, d, e, f, g, h, i, j, k, l, m, n end
 end
 
 local function itemIDFromLink(link)
@@ -262,8 +272,11 @@ local function collectPos()
   local p = C_Map.GetPlayerMapPosition(id, "player")
   local x, y
   if p then x, y = p:GetXY() end
+  local instance, instanceType, _, _, _, _, _, instanceID = api(GetInstanceInfo)
+  local inside = instanceType == "party" or instanceType == "raid"
   local r = function(v) return v and math.floor(v * 1000 + 0.5) / 10 or nil end
   return { mapID = id, map = info and info.name, x = r(x), y = r(y),
+    instance = inside and instance or nil, instanceType = instanceType, instanceID = inside and instanceID or nil,
     localMap = id ~= mapID and here and here.name or nil,
     zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
 end
@@ -321,6 +334,11 @@ local function collectQuests()
   return { count = #quests, quests = quests }
 end
 
+local RIDING = { Riding = true, ["Tiger Riding"] = true, ["Horse Riding"] = true,
+  ["Ram Riding"] = true, ["Mechanostrider Piloting"] = true, ["Wolf Riding"] = true,
+  ["Raptor Riding"] = true, ["Kodo Riding"] = true, UndeadHorsemanship = true,
+  ["骑术"] = true, ["骑乘"] = true, ["骑术：豹"] = true, ["豹骑术"] = true, ["虎骑术"] = true }
+
 local function collectSkills()
   local skills = {}
   if GetProfessions and GetProfessionInfo then
@@ -331,12 +349,13 @@ local function collectSkills()
       end
     end
   end
-  if #skills == 0 and GetNumSkillLines and GetSkillLineInfo then
+  local legacy = #skills == 0
+  if GetNumSkillLines and GetSkillLineInfo then
     local header
-    for i = 1, GetNumSkillLines() do
-      local name, isHeader, _, rank, temp, modifier, maxRank = GetSkillLineInfo(i)
+    for i = 1, api(GetNumSkillLines) or 0 do
+      local name, isHeader, _, rank, temp, modifier, maxRank = api(GetSkillLineInfo, i)
       if isHeader then header = name
-      elseif name then
+      elseif name and (legacy or RIDING[name]) then
         skills[#skills + 1] = { name = name, rank = rank, max = maxRank, bonus = (modifier or 0) + (temp or 0), kind = header }
       end
     end
@@ -700,13 +719,155 @@ end
 
 -- Equipped item ids by inventory slot (1 head .. 19 tabard); empty slots are left out.
 local function collectEquip()
-  if not GetInventoryItemID then return nil, "no inventory API" end
+  if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
   local out = {}
   for slot = 1, 19 do
-    local id = GetInventoryItemID("player", slot)
-    if id then out[#out + 1] = { slot, id } end
+    local link = api(GetInventoryItemLink, "player", slot)
+    local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
+    if id then
+      local enchant = type(link) == "string" and tonumber(link:match("item:%d+:(%d+)")) or nil
+      local cur, max = api(GetInventoryItemDurability, "player", slot)
+      out[#out + 1] = { slot, id, (enchant or cur or max) and { enchant = enchant, cur = cur, max = max } or nil }
+    end
   end
   return { items = out }
+end
+
+local function collectRepair()
+  local copper, canRepair = api(GetRepairAllCost)
+  if type(copper) ~= "number" or (canRepair == false and copper > 0) then return nil, "no repair quote at this merchant" end
+  local equipment = collectEquip()
+  local missing
+  for _, item in ipairs(equipment and equipment.items or {}) do
+    local d = item[3]
+    if d and type(d.cur) == "number" and type(d.max) == "number" then
+      missing = (missing or 0) + math.max(0, d.max - d.cur)
+    end
+  end
+  return { copper = copper, missing = missing }
+end
+
+local function attackPower(fn)
+  local base, pos, neg = api(fn, "player")
+  if type(base) == "number" then return { base = base, pos = pos, neg = neg } end
+end
+
+local function collectStats()
+  local speed, min, max = api(UnitRangedDamage, "player")
+  local main, off = api(UnitAttackSpeed, "player")
+  local _, armor = api(UnitArmor, "player")
+  local attributes, resistances, ratingBonus = {}, {}, {}
+  for i, name in ipairs({ "strength", "agility", "stamina", "intellect", "spirit" }) do
+    local _, effective = api(UnitStat, "player", i)
+    attributes[name] = effective
+  end
+  for i, name in ipairs({ "holy", "fire", "nature", "frost", "shadow", "arcane" }) do
+    local _, effective = api(UnitResistance, "player", i)
+    resistances[name] = effective
+  end
+  for key, id in pairs({ meleeHit = CR_HIT_MELEE, rangedHit = CR_HIT_RANGED, spellHit = CR_HIT_SPELL,
+    meleeCrit = CR_CRIT_MELEE, rangedCrit = CR_CRIT_RANGED, spellCrit = CR_CRIT_SPELL,
+    meleeHaste = CR_HASTE_MELEE, rangedHaste = CR_HASTE_RANGED, spellHaste = CR_HASTE_SPELL,
+    defense = CR_DEFENSE_SKILL, expertise = CR_EXPERTISE, dodge = CR_DODGE, parry = CR_PARRY, block = CR_BLOCK }) do
+    ratingBonus[key] = api(GetCombatRatingBonus, id)
+  end
+  local data = {
+    rangedAP = attackPower(UnitRangedAttackPower), meleeAP = attackPower(UnitAttackPower),
+    rangedCrit = api(GetRangedCritChance), meleeCrit = api(GetCritChance), hitModifier = api(GetHitModifier),
+    rangedDamage = speed and { min = min, max = max, speed = speed } or nil,
+    attackSpeed = main and { main = main, off = off } or nil,
+    attributes = next(attributes) and attributes or nil, resistances = next(resistances) and resistances or nil,
+    armor = armor, healthMax = api(UnitHealthMax, "player"),
+    manaMax = api(UnitPowerMax, "player", 0) or api(UnitManaMax, "player"),
+    ratingBonus = next(ratingBonus) and ratingBonus or nil,
+  }
+  if next(data) then return data end
+  return nil, "no supported stat reads"
+end
+
+local function collectPet()
+  if select(2, api(UnitClass, "player")) ~= "HUNTER" then return nil, "hunter only" end
+  local present = api(UnitExists, "pet")
+  if not present or present == 0 then
+    if present ~= nil then return { present = false } end
+    return nil, "no pet presence API"
+  end
+  local pet = C_PetInfo or {}
+  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
+  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
+  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
+  if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
+  return { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
+    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
+    damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
+    trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
+    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints) }
+end
+
+local function collectAuras()
+  local modern = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+  if not (modern or UnitBuff) then return nil, "no player buff API" end
+  local buffs, clock = {}, api(GetTime)
+  local textureOnly = false
+  for i = 1, 64 do
+    local name, spellID, expires
+    if modern then
+      local ok, aura = pcall(modern, "player", i, "HELPFUL")
+      if not ok then modern = nil
+      elseif type(aura) == "table" then name, spellID, expires = aura.name, aura.spellId, aura.expirationTime end
+    end
+    if not modern then
+      if not UnitBuff then return nil, "no usable player buff API" end
+      local ok, a, _, c, _, _, f, g, _, _, j, k = pcall(UnitBuff, "player", i)
+      if not ok then return nil, "player buffs unavailable" end
+      name = a
+      if type(c) == "string" or type(g) == "number" then
+        spellID, expires = k, g -- legacy rank and icon precede count
+      else
+        spellID, expires = j, f
+      end
+    end
+    if name == nil then break end
+    if type(name) == "string" and not name:find("\\", 1, true) then
+      local remaining = type(expires) == "number" and expires > 0 and clock and math.max(0, math.ceil(expires - clock)) or nil
+      buffs[#buffs + 1] = { name = name, spellID = type(spellID) == "number" and spellID or nil, remainingSeconds = remaining }
+    else
+      textureOnly = true
+    end
+  end
+  if textureOnly then return nil, "player buff API returned textures without names" end
+  return { buffs = buffs }
+end
+
+local function collectMeta()
+  local data = { bindLocation = api(GetBindLocation) }
+  local skills = collectSkills()
+  for _, skill in ipairs(skills and skills.skills or {}) do
+    if (skill.skillLine == 762 or RIDING[skill.name]) and type(skill.rank) == "number" then
+      data.ridingRank = math.max(data.ridingRank or 0, skill.rank)
+    end
+  end
+  local currency = C_CurrencyInfo or {}
+  local count = api(currency.GetCurrencyListSize or GetCurrencyListSize)
+  if type(count) == "number" then
+    local rows = {}
+    for i = 1, math.min(count, 100) do
+      if currency.GetCurrencyListInfo then
+        local row = api(currency.GetCurrencyListInfo, i)
+        if type(row) == "table" and row.name and not row.isHeader then
+          rows[#rows + 1] = { id = row.currencyID, name = row.name, quantity = row.quantity }
+        end
+      else
+        local name, header, _, _, _, quantity = api(GetCurrencyListInfo, i)
+        if type(name) == "string" and not header and type(quantity) == "number" then
+          rows[#rows + 1] = { name = name, quantity = quantity }
+        end
+      end
+    end
+    data.currencies = rows
+  end
+  if next(data) then return data end
+  return nil, "no supported character metadata read"
 end
 
 -- Which auction house the player opened. Gadgetzan, Booty Bay and Everlook are the only auction
@@ -980,15 +1141,20 @@ local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank,
   lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
+  stats = collectStats, pet = collectPet, auras = collectAuras, meta = collectMeta, repair = collectRepair,
 }
 
 local schedule
 local function run(kind)
+  if (kind == "stats" or kind == "auras") and api(InCombatLockdown) then
+    pending[kind] = true
+    return
+  end
   local ok, data, reason = pcall(collectors[kind])
   if not ok then
     -- Values can be restricted in combat on newer clients: retry afterwards.
-    pending[kind] = true
-    emit("error", { kind = kind, err = tostring(data):sub(1, 200), combat = InCombatLockdown() }, true)
+    if kind ~= "repair" then pending[kind] = true end
+    emit("error", { kind = kind, err = tostring(data):sub(1, 200), combat = api(InCombatLockdown) }, true)
     return
   end
   if data == nil then
@@ -1002,7 +1168,7 @@ local function run(kind)
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end
-  emit(kind, data)
+  emit(kind, data, kind == "repair")
 end
 
 -- Coalesce bursts of events into one read per kind.
@@ -1030,7 +1196,9 @@ local events = {
   UPDATE_INSTANCE_INFO = "lockouts",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
-  PLAYER_EQUIPMENT_CHANGED = "equip",
+  PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
+  PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet",
+  CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta",
   TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
   UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
@@ -1065,7 +1233,13 @@ local function capabilities()
   for _, p in ipairs({ "C_QuestLog.GetQuestObjectives", "GetQuestLogLeaderBoard", "C_QuestLog.GetInfo",
     "GetProfessions", "GetSkillLineInfo", "C_TradeSkillUI.GetAllRecipeIDs", "C_TradeSkillUI.GetRecipeSchematic",
     "GetTradeSkillInfo", "GetCraftInfo", "C_Container.GetContainerItemInfo", "GetSavedInstanceInfo",
-    "ConsoleEcho", "C_Log.LogMessage", "LoggingChat", "LoggingCombat", "issecretvalue", "Auctionator.API.v1.GetAuctionPriceByItemID" }) do
+    "ConsoleEcho", "C_Log.LogMessage", "LoggingChat", "LoggingCombat", "issecretvalue", "Auctionator.API.v1.GetAuctionPriceByItemID",
+    "UnitRangedAttackPower", "UnitAttackPower", "GetRangedCritChance", "GetCritChance", "GetHitModifier",
+    "UnitRangedDamage", "UnitAttackSpeed", "UnitStat", "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax", "UnitManaMax",
+    "GetCombatRatingBonus", "GetInventoryItemLink", "GetInventoryItemDurability", "GetRepairAllCost",
+    "UnitCreatureFamily", "GetPetHappiness", "GetPetLoyalty", "GetPetTalentPoints", "GetPetTrainingPoints",
+    "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetTrainingPoints",
+    "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo" }) do
     caps[p] = has(p)
   end
   return caps
@@ -1085,9 +1259,37 @@ local function probe()
 end
 
 local function fullSync()
-  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices" }) do run(kind) end
+  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
+    "stats", "pet", "auras", "meta" }) do run(kind) end
   if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
   if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
+end
+
+-- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
+local function lootPattern(template, token, capture)
+  if type(template) ~= "string" then return end
+  local a, b = template:find("%%" .. token)
+  if not a then a, b = template:find("%%%d+%$" .. token) end
+  if not a then return end
+  local function literal(s) return (s:gsub("(%W)", "%%%1")) end
+  return literal(template:sub(1, a - 1)) .. capture .. literal(template:sub(b + 1))
+end
+
+local function ownLootMoney(msg)
+  if type(msg) ~= "string" then return end
+  local coins
+  for _, template in pairs({ YOU_LOOT_MONEY, LOOT_MONEY_SPLIT }) do
+    local pattern = lootPattern(template, "s", "(.+)")
+    if pattern and pattern ~= "(.+)" then coins = msg:match("^" .. pattern .. "$") end
+    if coins then break end
+  end
+  if not coins then return end
+  local copper = 0
+  for _, row in ipairs({ { GOLD_AMOUNT, 10000 }, { SILVER_AMOUNT, 100 }, { COPPER_AMOUNT, 1 } }) do
+    local pattern = lootPattern(row[1], "d", "(%d+)")
+    if pattern and pattern ~= "(%d+)" then copper = copper + (tonumber(coins:match(pattern)) or 0) * row[2] end
+  end
+  if copper > 0 then return copper end
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
@@ -1099,7 +1301,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if db.chatlog == nil then db.chatlog = true end
     if db.combatlog == nil then db.combatlog = true end
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
-    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT",
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "PLAYER_DEAD",
+      "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
+      "MERCHANT_SHOW", "TIME_PLAYED_MSG",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
@@ -1121,19 +1325,51 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
     for kind in pairs(pending) do pending[kind] = nil; schedule(kind, 0.2) end
+    schedule("stats", 0.5)
+    schedule("auras", 0.5)
+    schedule("pet", 0.5)
+  elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
+    schedule("equip", 1)
+    schedule("stats", 1)
+  elseif event == "UNIT_AURA" and arg1 == "player" then
+    schedule("auras", 1)
+    schedule("stats", 1)
+  elseif (event == "UNIT_PET" and arg1 == "player") or
+    ((event == "UNIT_HAPPINESS" or event == "UNIT_LEVEL" or event == "UNIT_MAXHEALTH") and arg1 == "pet") then
+    schedule("pet", 1)
+  elseif event == "MERCHANT_SHOW" then
+    run("repair") -- read while the quote is available; never query from a deferred combat retry
+  elseif event == "TIME_PLAYED_MSG" then
+    local level = ...
+    if type(arg1) == "number" and type(level) == "number" then emit("played", { totalSeconds = arg1, levelSeconds = level }) end
+  elseif event == "PLAYER_DEAD" then
+    emit("death", { at = time() }, true)
+  elseif event == "CHAT_MSG_MONEY" then
+    local copper = ownLootMoney(arg1)
+    if copper then emit("moneyLoot", { copper = copper, at = time() }, true) end
   elseif event == "CHAT_MSG_LOOT" then
     -- Only the player's own loot: the item link is kept, other players are skipped.
     local ok, mine, id, count, lootName = pcall(function()
       local msg = arg1
       if type(msg) ~= "string" then return false end
-      local self = LOOT_ITEM_SELF and msg:find((LOOT_ITEM_SELF:gsub("%%s.*", "")), 1, true) == 1
-      local push = LOOT_ITEM_PUSHED_SELF and msg:find((LOOT_ITEM_PUSHED_SELF:gsub("%%s.*", "")), 1, true) == 1
-      local created = LOOT_ITEM_CREATED_SELF and msg:find((LOOT_ITEM_CREATED_SELF:gsub("%%s.*", "")), 1, true) == 1
-      if not (self or push or created) then return false end
-      return true, itemIDFromLink(msg), tonumber(msg:match("x(%d+)%.?$")) or 1, msg:match("|h%[(.-)%]|h")
+      local sources = { { "loot", LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE },
+        { "push", LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE },
+        { "created", LOOT_ITEM_CREATED_SELF, LOOT_ITEM_CREATED_SELF_MULTIPLE } }
+      for _, row in ipairs(sources) do
+        for i = 2, 3 do
+          local prefix = type(row[i]) == "string" and row[i]:match("^(.-)%%")
+          if prefix and prefix ~= "" and msg:find(prefix, 1, true) == 1 then
+            return row[1], itemIDFromLink(msg), tonumber(msg:match("[xX×]%s*(%d+)%D*$")) or 1, msg:match("|h%[(.-)%]|h")
+          end
+        end
+      end
+      return false
     end)
     if ok and mine and id then
-      emit("loot", { id = id, name = lootName, count = count, at = time(), instance = select(1, GetInstanceInfo()) }, true)
+      local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+      local _, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = api(info, id)
+      emit("loot", { id = id, name = lootName, count = count, at = time(), instance = api(GetInstanceInfo),
+        origin = mine, vendor = vendor, bind = bind }, true)
       schedule("bags", 1)
     end
   elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
@@ -1163,6 +1399,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if kind then
       if kind == "player" then setCombatLogging() end
       schedule(kind, kind == "recipes" and 1 or 0.5)
+      if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1) end
+      if kind == "skills" then schedule("meta", 1) end
+      if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6) end
     end
   end
 end)

@@ -1,7 +1,8 @@
-import { liveTools, liveToolNames, liveQuery, defaultCharacter } from './live-tools.mjs'
+import { liveTools, liveToolNames, liveQuery, defaultCharacter, characterState } from './live-tools.mjs'
 import { questTools, questToolNames, questChain } from './quest-tools.mjs'
-import { gearTools, gearToolNames, gearUpgrades } from './gear-tools.mjs'
+import { gearTools, gearToolNames, gearUpgrades, upgradePerGold } from './gear-tools.mjs'
 import { contextTools, contextToolNames, contextQuery } from './context-tools.mjs'
+import { farmTool, farmReport } from './farm-tools.mjs'
 const MAX_LIVE_BYTES=4<<20
 const liveStub=env=>env.LIVE.get(env.LIVE.idFromName('owner'))
 const isRecord=d=>d!==null&&typeof d==='object'&&!Array.isArray(d)
@@ -9,10 +10,10 @@ const validMarket=d=>isRecord(d.scans)&&isRecord(d.priceHistory)&&Object.values(
  isRecord(sections)&&Object.entries(sections).every(([key,sec])=>
   (key==='ahScan'||key==='ahScanNeutral')&&isRecord(sec)&&isRecord(sec.data)))
 const snapshotTools=['summary','character','price'].map(name=>({
- name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs. Missing means unknown.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
+ name,description:{summary:'Cached US characters and source file times',character:'Cached gear, bags and Questie IDs with observed stats, equipment, pet, buffs and character metadata when available.',price:'Last observed minimum in copper, not live or sold. Use item ID or gr:id:suffix.'}[name],
  inputSchema:{type:'object',properties:name==='summary'?{}:{id:{type:'string'},...(name==='price'?{item:{type:'string'}}:{})},required:name==='summary'?[]:name==='price'?['id','item']:['id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 }))
-const tools=[...snapshotTools,...liveTools,...questTools,...gearTools,...contextTools]
+const tools=[...snapshotTools,...liveTools,...questTools,...gearTools,...contextTools,farmTool]
 export function query(d,name,a={}){
  if(name==='summary')return {savedUTC:d.savedUTC,characters:d.characters.map(({id,job,level,copper,market,questieCompleted})=>({id,job,level,copper,market,questCount:questieCompleted?.length??null}))}
  const c=d.characters.find(x=>x.id===a.id)
@@ -61,7 +62,27 @@ export async function handleMcp(req,env){
  else if(m.method==='tools/list')result={tools}
  else if(m.method==='tools/call'){
  try{const d=await env.DATA.get('latest','json'),name=m.params?.name,args=m.params?.arguments||{}
- if(contextToolNames.has(name)){
+ if(name==='farm_report'){
+  const owner=d?.characters?.find(c=>c.context)?.id
+  const [live,history,qdb,gear]=await Promise.all([
+   env.LIVE?liveStub(env).get():null,env.LIVE?liveStub(env).getFarm(owner):null,
+   env.DATA.get('questdb','json'),env.DATA.get('gear','json')
+  ])
+  const now=Date.now()/1000
+  const id=owner??history?.id
+  const out=farmReport(d,live,history?.events??[],args,now,id,qdb)
+  const upgrades=id?upgradePerGold(gear,qdb,d,live,{id,lang:args.lang},now,id):null
+  out.upgrade_per_gold=upgrades?.upgrades?.length?{status:'available'}:
+   {status:upgrades?.status??'unknown',reason:upgrades?.reason??'No owner data for auction upgrades.'}
+  result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
+ }else if(name==='character'){
+  const live=env.LIVE?await liveStub(env).get(false):null
+  const cached=d?.characters?.find(c=>c.id===args.id)
+  const state=characterState(live,args.id)
+  if(!cached&&!state)throw Error('Unknown character')
+  const out={...(cached??{id:args.id}),...(state?{live:state}:{})}
+  result={content:[{type:'text',text:JSON.stringify(out)}]}
+ }else if(contextToolNames.has(name)){
   const needsQuests=name==='reputation_plan'||name==='next_steps'
   const [live,qdb,gear]=await Promise.all([
    env.LIVE?liveStub(env).get(name==='net_worth'||needsQuests):null,
@@ -71,9 +92,11 @@ export async function handleMcp(req,env){
   const out=contextQuery(d,live,name,args,Date.now()/1000,qdb,gear)
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else if(gearToolNames.has(name)){
-  const live=env.LIVE?await liveStub(env).get(false):null
-  const [gear,qdb]=await Promise.all([env.DATA.get('gear','json'),env.DATA.get('questdb','json')])
-  const out=gearUpgrades(gear,qdb,d,live,args,Date.now()/1000,defaultCharacter(live,d))
+  const [live,gear,qdb]=await Promise.all([
+   env.LIVE?liveStub(env).get(name==='upgrade_per_gold'):null,env.DATA.get('gear','json'),env.DATA.get('questdb','json')
+  ])
+  const run=name==='upgrade_per_gold'?upgradePerGold:gearUpgrades
+  const out=run(gear,qdb,d,live,args,Date.now()/1000,defaultCharacter(live,d))
   result={content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out}
  }else if(questToolNames.has(name)){
   const live=env.LIVE?await liveStub(env).get(false):null

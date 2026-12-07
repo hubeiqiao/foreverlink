@@ -144,7 +144,7 @@ try {
     console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'my_auctions', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades'])
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['summary', 'character', 'price', 'live_status', 'quests', 'professions', 'dungeon_log', 'reputation', 'talents', 'vendor_flips', 'my_auctions', 'price_history', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold', 'net_worth', 'income', 'attunements', 'reputation_plan', 'next_steps', 'farm_report'])
   const auctions = await (await post('/mcp', {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'my_auctions'}}, authHeaders)).json()
   assert.deepEqual(auctions.result.structuredContent.listings, [])
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
@@ -160,7 +160,39 @@ try {
   const gearOut = await (await post('/mcp', {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'gear_upgrades', arguments:{id: 'test'}}}, authHeaders)).json()
   assert.equal(gearOut.result.structuredContent.status, 'unknown') // gear stored, but no equipment for this character
   assert.match(gearOut.result.structuredContent.reason, /equipment/)
+  const at = Math.floor(Date.now() / 1000) - 10
+  const headers = {Authorization: 'Bearer ' + write}
+  const farmEvent = (key, eventTime, kind, data) => ({key, eventTime, kind, data})
+  const farm = {id: 'test', events: [
+    farmEvent('zone', at - 300, 'location', {zone: 'Test Field'}),
+    farmEvent('loot', at - 300, 'moneyLoot', {copper: 10000}),
+    farmEvent('death', at, 'death', {}),
+    farmEvent('expired', at - 15 * 86400, 'moneyLoot', {copper: 9000000}),
+    farmEvent('oversize', at, 'location', {zone: '测'.repeat(800)}),
+  ]}
+  liveState.characters.test.sections.stats = {eventTime: at, data: {rangedCrit: 25}}
+  for (const doc of [{...liveState, farm}, {...liveState, farm}, liveState]) {
+    assert.equal((await post('/live', doc, headers, 'PUT')).status, 204)
+  }
+  const call = async (name, args = {}) => (await (await post('/mcp',
+    {jsonrpc: '2.0', id: 8, method: 'tools/call', params: {name, arguments: args}}, authHeaders)).json()).result
+  const farmResult = (await call('farm_report')).structuredContent
+  assert.equal(farmResult.sample.minutes, 5)
+  assert.deepEqual(farmResult.sessions.map(s => [s.copper.rawLoot, s.deaths]), [[10000, 1]])
+  assert.equal(farmResult.upgrade_per_gold.status, 'unknown')
+  const char = JSON.parse((await call('character', {id: 'test'})).content[0].text)
+  assert.equal(char.live.stats.rangedCrit, 25)
+
+  const ns = await mf.getDurableObjectNamespace('LIVE')
+  const stub = ns.get(ns.idFromName('owner'))
+  assert.equal((await stub.getFarm('test')).events.length, 3, 'retained across state replacement, deduplicated and filtered')
+  const bulk = Array.from({length: 8200}, (_, i) => farmEvent('bulk:' + i, at + 1, 'death', {}))
+  assert.equal((await post('/live', {...liveState, farm: {id: 'test', events: bulk}}, headers, 'PUT')).status, 204)
+  const capped = (await stub.getFarm('test')).events
+  assert.equal(capped.length, 8192)
+  assert.ok(capped.every(e => e.eventTime === at + 1), 'retained newest events when full')
   console.log('Live state: Durable Object write/read, write-only credential, quests and quest_chain tools passed.')
+  console.log('Farm history: retry, state replacement, retention, size cap and MCP reads passed.')
   console.log('OAuth discovery, registration, owner consent, PKCE, KV read, and write credential separation passed.')
 } finally {
   await mf.dispose()

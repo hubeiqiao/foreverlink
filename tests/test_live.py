@@ -60,6 +60,46 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(c['sections']['auctions']['data']['houses']['neutral']['items'], [])
         self.assertEqual(sum(' auctions 1/' in line for line in addon_lines('sales-query')), 1)
 
+    def test_character_state_and_owner_farm_events(self):
+        for scenario in ('basic', 'legacy-state-apis'):
+            with self.subTest(api=scenario):
+                now = 1796400010
+                st = self.state_from(as_general_log(addon_lines(scenario)), now=lambda: now,
+                                     farm_owner='id-Hunterx')
+                snap = st.snapshot()
+                sections = snap['characters']['id-Hunterx']['sections']
+                data = {k: s['data'] for k, s in sections.items()}
+                self.assertEqual(data['stats']['rangedAP'], {'base': 900, 'pos': 35, 'neg': -10})
+                self.assertEqual(data['stats']['rangedDamage'], {'min': 150, 'max': 200, 'speed': 2.8})
+                self.assertEqual(data['stats']['attributes']['agility'], 104)
+                self.assertEqual(data['stats']['ratingBonus']['rangedHit'], 2.5)
+                self.assertNotIn('meleeCrit', data['stats'])
+                self.assertEqual(data['equip']['items'][0], [2, 15411, {'enchant': 1503, 'cur': 30, 'max': 40}])
+                self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
+                self.assertEqual(data['pet']['name'], 'Testcat')
+                self.assertEqual(data['pet']['trainingPoints'], 130)
+                self.assertEqual(data['auras']['buffs'], [{'name': 'Mongoose', 'spellID': 17538, 'remainingSeconds': 200}])
+                self.assertEqual(data['played'], {'totalSeconds': 50000, 'levelSeconds': 9000})
+                self.assertEqual(data['meta']['ridingRank'], 75)
+                currency = {'name': 'Badge', 'quantity': 3}
+                if scenario == 'basic':
+                    currency['id'] = 7
+                self.assertEqual(data['meta']['currencies'], [currency])
+                farm = snap['farm']
+                self.assertEqual(farm['id'], 'id-Hunterx')
+                kinds = [e['kind'] for e in farm['events']]
+                self.assertTrue({'location', 'equip', 'loot', 'moneyLoot', 'death', 'repair', 'encounter'}.issubset(kinds))
+                self.assertEqual([e['data']['copper'] for e in farm['events'] if e['kind'] == 'moneyLoot'], [10203])
+                self.assertNotIn('Hunterx', json.dumps(farm['events']))
+        other = self.state_from(as_general_log(addon_lines()), now=lambda: now, farm_owner='id-Other')
+        self.assertNotIn('farm', other.snapshot())
+
+    def test_optional_state_apis_missing(self):
+        st = self.state_from(as_general_log(addon_lines('no-state-apis')))
+        c = st.snapshot()['characters']['id-Hunterx']
+        self.assertTrue({'stats', 'pet', 'auras', 'repair'}.issubset(c['unavailable']))
+        self.assertEqual(c['sections']['equip']['data']['items'], [[2, 15411], [11, 19325]])
+
     def test_mail_sales_and_expirations(self):
         c = self.state_from(as_general_log(addon_lines('sales'))).snapshot()['characters']['id-Hunterx']
         rows = c['sections'].get('auctionResults', {}).get('data', {}).get('items', [])
@@ -104,7 +144,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(st.data['probe']['seen'].keys() >= {'clog-nopad@general.log', 'clog-padded@general.log'}, True)
         pos = c['sections']['pos']['data']
         self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
-        self.assertEqual(c['sections']['equip']['data']['items'], [[2, 15411], [11, 19325]])
+        self.assertEqual([row[:2] for row in c['sections']['equip']['data']['items']], [[2, 15411], [11, 19325]])
         tal = c['sections']['talents']['data']
         self.assertEqual((tal['active'], tal['unspent']), (1, 0))
         g1 = tal['groups'][0]['trees']
@@ -272,6 +312,26 @@ class LiveTest(unittest.TestCase):
         encs = [e for e in st.data['characters']['id-Hunterx']['events'] if e['kind'] == 'encounter']
         self.assertEqual(len(encs), 1)
         self.assertEqual(encs[0]['alsoSeenIn'], ['combatlog'])
+
+    def test_farm_combat_requires_owner_instance_evidence(self):
+        at = 1796400000
+        st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')
+
+        def player(seq, offset, name):
+            body = {'name': name, 'realm': 'R', 'zone': 'Cavern', 'instance': {'name': 'Cavern', 'type': 'party'}}
+            st.feed_general(f'FLK1 session {seq} player 1/1 {at + offset} {json.dumps(body)}')
+
+        def encounter(offset, id):
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            st.feed_combat(f'{stamp}  ENCOUNTER_START,{id},"Boss",9,5')
+
+        player(1, 10, 'Hunterx')
+        player(2, 60, 'Other')
+        encounter(5, 1)
+        encounter(30, 2)
+        encounter(90, 3)
+        events = [e for e in st.snapshot()['farm']['events'] if e['kind'] == 'encounter']
+        self.assertEqual([(e['eventTime'], e['data']) for e in events], [(at + 30, {'instance': 'Cavern'})])
 
     def test_profession_with_space_and_utf8_split_across_chunks(self):
         lines = addon_lines('utf8')

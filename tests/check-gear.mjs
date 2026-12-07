@@ -1,7 +1,7 @@
 // node tests/check-gear.mjs: gear_upgrades on synthetic items, equipment and a quest chain.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { gearUpgrades } from '../gear-tools.mjs'
+import { gearUpgrades, upgradePerGold } from '../gear-tools.mjs'
 
 // Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
 const gear = {version: 1, items: {
@@ -80,6 +80,20 @@ test('A live item level supplies the baseline for an uncatalogued equipped item'
   assert.equal(candidate.gain, 3)
   assert.notEqual(candidate.current_unknown, true)
   assert.ok(!neck.upgrades.some(u => u.item === 101))
+})
+
+test('Upgrade per gold ranks a recent lowest faction listing only with positive gain and BoE facts', () => {
+  const now = 1796450005, id = 'aaaa1111-h'
+  const snap = structuredClone(snapshot)
+  snap.characters[0].level = 60
+  snap.auctionItems = {vendor: {101: [0, null, 2], 103: [0, null, 2], 102: [0, null, 2], 110: [0, null, 1]}}
+  const sections = {equip: {eventTime: now, data: {items: [[2, 100, {enchant: 99, cur: 40, max: 40}], [3, 104]]}},
+    ahScan: {data: {at: now - 15, items: [[101, 50000, 1, 1, 50000], [103, 10000, 1, 1, 10000],
+      [102, 2000, 1, 1, 2000], [110, 1000, 1, 1, 1000]]}}}
+  const state = {characters: {[id]: {sections}}}
+  const result = upgradePerGold(gear, db, snap, state, {}, now, id)
+  assert.deepEqual(result.upgrades.map(r => [r.item, r.itemLevelGain, r.gainPerGold]), [[103, 4, 4], [101, 14, 2.8]])
+  assert.equal(upgradePerGold(gear, db, snap, state, {}, now + 86400, id).status, 'unknown')
 })
 
 console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')
