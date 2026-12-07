@@ -84,8 +84,10 @@
       "opens_at": "2026-12-09T23:00:00Z",
       "lockout": "weekly",
       "attunement": {
-        "status": "unconfirmed",
-        "detail": "Blizzard’s current launch guide lists a faction-specific Drakefire Amulet requirement. Personal completion and in-game access in Forever are unconfirmed here.",
+        "status": "required",
+        "item": 16309,
+        "item_name": "Drakefire Amulet",
+        "detail": "Every raid member must carry the Drakefire Amulet in their bags to enter (it does not need to be equipped). It is earned through a faction-specific questline that ends with General Drakkisath in Upper Blackrock Spire.",
         "source": [
           "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
         ]

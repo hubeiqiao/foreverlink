@@ -27,9 +27,11 @@ export function unavailableInstance(row) {
   return {requested_instance: row.name, status: 'not_in_forever', reason: row.why, forever_verified: false, source: row.source}
 }
 
-export function raidSummary(raid, now) {
-  return {...raid, availability: now >= Date.parse(raid.opens_at) / 1000 ? 'available' : 'announced',
-    forever_verified: true}
+export function raidSummary(raid, now, owned = null) {
+  const attunement = raid.attunement?.item && typeof owned === 'function'
+    ? {...raid.attunement, owned: owned(raid.attunement.item)} : raid.attunement
+  return {...raid, ...(attunement ? {attunement} : {}),
+    availability: now >= Date.parse(raid.opens_at) / 1000 ? 'available' : 'announced', forever_verified: true}
 }
 
 // Final guard for raw character detail, legacy tool names, nested routes, histories and imported sources.

@@ -202,7 +202,7 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
       (b.percent > 0 && b.percent < 100) - (a.percent > 0 && a.percent < 100) ||
       (a.percent === 100) - (b.percent === 100) || b.percent - a.percent)
   const raidAccess = foreverRaids.filter(r => !search || [r.name, ...r.aliases].some(n => term(n).includes(search)))
-    .map(r => raidSummary(r, now))
+    .map(r => raidSummary(r, now, item => countOwned(ctx, item)))
   return {as_of: latest(ctx.saved_at?.attune, ctx.saved_at?.bindings),
     attune_as_of: ctx.saved_at?.attune ?? null, inventory_as_of: ctx.saved_at?.bindings ?? null,
     status: raidAccess.length || list.length ? 'known' : 'unknown', count: list.length, raid_access: raidAccess,

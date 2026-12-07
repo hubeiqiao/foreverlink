@@ -180,8 +180,11 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names}) {
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
   const lockouts = c?.sections?.lockouts
+  const bindings = char?.context?.bindings
+  const owned = item => bindings?.[item] ? Object.values(bindings[item])
+    .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : null
   const raids = foreverRaids.map(raid => ({
-    ...raidSummary(raid, now), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c)),
+    ...raidSummary(raid, now, owned), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c)),
     lockout_observed: lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name) ?? null,
   }))
   const upcoming = goalDates.map(r => typeof r === 'string' ? {date: r} : r)
@@ -217,7 +220,8 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names}) {
     resistances: state?.stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
     checklist: [
       {check: 'level', status: meetsLevel == null ? 'unknown' : meetsLevel ? 'ready' : 'needs_level'},
-      {check: 'attunement', status: attunement.status},
+      {check: 'attunement', status: attunement.status === 'required' && attunement.item
+        ? attunement.owned > 0 ? 'ready' : attunement.owned === 0 ? 'missing_item' : 'unknown' : attunement.status},
       {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
       {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
         ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
