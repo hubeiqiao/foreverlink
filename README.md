@@ -2,6 +2,8 @@
 
 Ask an AI client which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan actually showed. Forever MCP gives the client read-only tools grounded in **your World of Warcraft: Forever character**. The bundled ForeverLink addon records in-game observations. A Python companion reads the game’s logs and saved addon files. Results describe their sources and freshness.
 
+Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
+
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
@@ -114,6 +116,16 @@ The local news refresh runs while the companion is active and Node is available.
 - **Cloudflare mode.** The companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - **Freshness.** SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from ForeverLink typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - **Estimates.** Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
+
+## Blizzard policies
+
+Forever MCP is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft is a trademark of Blizzard Entertainment, Inc.
+
+- **The addon stays inside the addon API.** ForeverLink is free, its source is readable, and it has no ads or donation requests, as the [UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534) requires. It writes records to the client’s local log with `C_Log`. The `whisper` sink, which would send chat traffic to the server, stays off unless you enable it.
+- **Nothing touches the game client.** The companion does not read game memory, inject code, modify game files or send keystrokes. It never moves your character, trades or posts auctions. It only reads files the game itself writes to disk, such as logs and addon SavedVariables. Combat log uploaders and auction desktop apps work the same way.
+- **No automated auction scanning.** Market prices come only from scans you run in game. When you open the auction house, ForeverLink requests your own listings once. It never searches the market.
+
+Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Blizzard can also change or remove the addon APIs this project relies on. Use Forever MCP at your own risk. If Blizzard asks tools like this to stop, the project will comply.
 
 ## FAQ
 
