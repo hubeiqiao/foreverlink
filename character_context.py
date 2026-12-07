@@ -49,6 +49,12 @@ def number(value):
 def realm_key(value):
     return re.sub(r"[\s'-]", '', str(value)).casefold()
 
+def split_character_key(value):
+    """Split the name from a realm suffix without discarding spaces within the realm."""
+    match = re.fullmatch(r'([^\s-]+)(?:\s*-\s*|\s+)(.+)', value.strip())
+    return match.groups() if match else (value.strip(), '')
+
+
 def character_id(saved, name, realm):
     def digest(value):
         import hashlib
@@ -59,9 +65,8 @@ def character_id(saved, name, realm):
 def character_matches(value, name, realm_name, *, scoped=False):
     if not isinstance(value, str):
         return False
-    normalized = unicodedata.normalize('NFC', text(value))
-    return (normalized in {f'{name} {realm_name}', f'{name}-{realm_name}', f'{name}-{realm_name.replace(" ", "")}'}
-            or scoped and normalized == name)
+    character, realm = split_character_key(unicodedata.normalize('NFC', text(value)))
+    return character == name and (realm_key(realm) == realm_key(realm_name) if realm else scoped)
 
 
 def load_goals(path):

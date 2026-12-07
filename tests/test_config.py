@@ -60,6 +60,55 @@ class SetupTests(unittest.TestCase):
                 os.utime(path, (at, at))
             self.assertEqual(discover(Config(game, game / 'state')).name, 'Oak')
 
+    def test_bag_key_merges_with_numbered_character_folder_without_last_player(self):
+        from live import make_alias
+        from snapshot import snapshot
+
+        for key_format in ['{name}-{realm}', '{name} - {realm}', '{name} {realm}']:
+            for suffix in ['', '-TestRealm']:
+                with self.subTest(key_format=key_format, suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                    game = Path(tmp)
+                    account = game / 'WTF/Account/demo'
+                    saved = account / 'SavedVariables'
+                    saved.mkdir(parents=True)
+                    key = key_format.format(name='Oak', realm='Test Realm')
+                    older = key_format.format(name='Ash', realm='Test Realm')
+                    (saved / 'BagBrother.lua').write_text(
+                        f'BrotherBags = {{ ["91"] = {{ ["{key}"] = {{ level=60, class="HUNTER", '
+                        f'faction=true, lastUpdate=100 }}, ["{older}"] = {{ level=20, class="MAGE" }} }} }}'
+                    )
+                    (saved / 'ForeverLink.lua').write_text('ForeverLinkDB = { last = {} }')
+                    for name, at in [('Oak', 300), ('Ash', 200)]:
+                        path = account / '91' / (name + suffix) / 'SavedVariables/ForeverLink.lua'
+                        path.parent.mkdir(parents=True)
+                        path.write_text('ForeverLinkCharDB = {}')
+                        os.utime(path, (at, at))
+                    config = Config(game, game / 'state')
+                    player = discover(config)
+                    self.assertEqual((player.name, player.realm, player.key, player.bucket),
+                                     ('Oak', 'Test Realm', key, '91'))
+                    self.assertEqual(discover(Config(game, game / 'state', name='Oak', realm='91')), player)
+                    alias, _ = make_alias(game, player)
+                    self.assertEqual(alias('Oak', 'TestRealm'), player.id)
+                    self.assertNotEqual(alias('Oak', 'Other Realm'), player.id)
+                    character, = snapshot(config, player)['characters']
+                    self.assertEqual((character['id'], character['job'], character['level']), (player.id, 'HUNTER', 60))
+                    self.assertIn('context', character)
+
+    def test_foreverlink_saved_player_uses_its_owner_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            body = json.dumps({'class': 'HUNTER', 'level': 45, 'region': 3})
+            (saved / 'ForeverLink.lua').write_text(
+                'ForeverLinkDB = { last = { player = { t = 200, owner = "Oak-Test Realm", '
+                f'session = "fixture", body = {json.dumps(body)} }} }} }}'
+            )
+            player = discover(Config(game, game / 'state'))
+            self.assertEqual((player.name, player.realm, player.region), ('Oak', 'Test Realm', 'EU'))
+            self.assertEqual(player.info['class'], 'HUNTER')
+
     def test_autostart_renderers(self):
         import plistlib
         import xml.etree.ElementTree as ET

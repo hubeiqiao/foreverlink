@@ -23,7 +23,8 @@ import unicodedata
 from pathlib import Path
 from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
-from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config
+from character_context import character_matches, number, split_character_key
+from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config, player_body, saved_body, saved_records
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -606,24 +607,24 @@ def apply_saved(state, path):
     """Fallback when the live channel is not reaching disk: ForeverLink keeps the newest record
     of each kind in SavedVariables, which the client writes at /reload, logout or exit."""
     from snapshot import read
-    last = read(path).get('ForeverLinkDB', {}).get('last', {})
+    last = saved_records(read(path))
     session = 'sv-%d' % int(path.stat().st_mtime)
-    owner = None
+    player = player_body(last.get('player'))
+    if not player:
+        return
+    name = unicodedata.normalize('NFC', player['name'])
     kinds = sorted(last, key=lambda k: (k != 'player', k))  # player first: it names the character
     for seq, kind in enumerate(kinds, 1):
+        if kind in EVENT_KINDS or kind == 'combatIdentity':
+            continue
         entry = last[kind]
-        if kind in EVENT_KINDS or kind == 'combatIdentity' or not isinstance(entry, dict) or 'body' not in entry:
+        if kind != 'player' and (not isinstance(entry, dict) or
+                                 not character_matches(entry.get('owner'), name, player['realm'])):
             continue
-        try:
-            # snapshot.read returns Lua strings as latin-1 (other addons store binary); ForeverLink writes UTF-8 JSON.
-            body = json.loads(entry['body'].encode('latin-1').decode('utf-8'))
-        except (AttributeError, TypeError, ValueError):
+        body = player if kind == 'player' else saved_body(entry)
+        if body is None:
             continue
-        if kind == 'player' and body.get('name'):
-            owner = (body['name'] + '-' + (body.get('realm') or '')).encode('utf-8').decode('latin-1')
-        if kind != 'player' and (owner is None or entry.get('owner') != owner):
-            continue
-        t = entry.get('t') or 0
+        t = number(entry.get('t'))
         state.apply({'session': session, 'seq': seq, 'kind': kind, 'eventTime': int(t), 'lineTime': None,
                      'observedAt': round(state.now(), 3), 'source': 'savedvariables', 'data': body})
 
@@ -648,7 +649,7 @@ def make_alias(game, player=None):
             return player.id
         name = unicodedata.normalize('NFC', name)
         for key, bucket, _ in keys:
-            char, _, member = unicodedata.normalize('NFC', key).partition(' ')
+            char, member = split_character_key(unicodedata.normalize('NFC', key))
             if char == name and realm_key(realm) == realm_key(member or bucket):
                 return character_id(saved, key, bucket)
         return character_id(saved, name, realm)

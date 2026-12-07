@@ -21,7 +21,7 @@ python3 companion.py --local --once
 npm run health
 ```
 
-Health reports whether it found a snapshot, a recent heartbeat and an owner capture from the live log or SavedVariables. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
+Health reports whether the snapshot has a character with a class and level, whether the companion heartbeat is recent, and where it found the latest owner capture. It exits nonzero when the character is unresolved or the heartbeat or capture is stale. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
 
 ### Settings and discovery
 

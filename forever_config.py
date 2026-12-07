@@ -1,5 +1,5 @@
 """Read private settings and discover a single player from local game saves."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 import re
@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import unicodedata
 
-from character_context import character_id, realm_key, table, text
+from character_context import character_id, number, realm_key, split_character_key, table, text
 
 DEFAULT_CONFIG = Path(__file__).resolve().with_name('forever.config.json')
 REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
@@ -92,20 +92,47 @@ class Player:
 
 def bag_keys(saved, read):
     rows = table(read(saved / 'BagBrother.lua').get('BrotherBags'))
-    return [(text(key), text(bucket), row) for bucket, chars in rows.items() for key, row in table(chars).items()
-            if isinstance(key, str) and isinstance(bucket, str) and isinstance(row, dict) and 'level' in row]
+    return [(text(key), str(text(bucket)), row) for bucket, chars in rows.items() for key, row in table(chars).items()
+            if isinstance(key, str) and type(bucket) in (str, int) and isinstance(row, dict) and 'level' in row]
+
+
+def saved_records(data):
+    return table(table(data.get('ForeverLinkDB')).get('last'))
+
+
+def saved_body(entry):
+    raw = table(entry).get('body')
+    try:
+        body = json.loads(text(raw))
+    except (TypeError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def player_body(entry):
+    """Decode ForeverLink 0.4.0's JSON payload and its name-realm owner envelope."""
+    data = saved_body(entry)
+    if data is None:
+        return {}
+    owner = text(entry.get('owner'))
+    if isinstance(owner, str) and owner:
+        name, realm = split_character_key(owner)
+        if not realm:
+            return {}
+        if data.get('name') and unicodedata.normalize('NFC', str(data['name'])) != unicodedata.normalize('NFC', name):
+            return {}
+        if data.get('realm') and realm_key(data['realm']) != realm_key(realm):
+            return {}
+        data = {**data, 'name': data.get('name') or name, 'realm': data.get('realm') or realm}
+    if not all(isinstance(data.get(field), str) and data[field].strip() for field in ('name', 'realm')):
+        return {}
+    return data
 
 
 def identity(saved, read):
-    last = table(table(read(saved / 'ForeverLink.lua').get('ForeverLinkDB')).get('last'))
-    entry = table(last.get('player'))
-    try:
-        data = json.loads(entry['body'].encode('latin-1').decode('utf-8'))
-        if isinstance(data.get('name'), str) and isinstance(data.get('realm'), str):
-            return data, int(entry['t'])
-    except (KeyError, AttributeError, TypeError, ValueError):
-        pass
-    return {}, 0
+    entry = table(saved_records(read(saved / 'ForeverLink.lua')).get('player'))
+    data = player_body(entry)
+    return (data, number(entry.get('t'))) if data else ({}, 0)
 
 
 def client_region(game):
@@ -123,36 +150,65 @@ def discover(config):
     root = config.game / 'WTF/Account'
     candidates = []
     region_hint = config.region or client_region(config.game)
-    for saved in sorted(root.glob('*/SavedVariables')):
-        if config.account and saved.parent.name != config.account:
+    for account in sorted(root.glob('*/')):
+        if config.account and account.name != config.account:
             continue
+        saved = account / 'SavedVariables'
         info, last_seen = identity(saved, read)
         rows = bag_keys(saved, read)
+        region = config.region or REGIONS.get(info.get('region')) or region_hint
         by_identity = {}
         for key, bucket, row in rows:
-            name, _, realm = key.partition(' ')
-            by_identity[(name, realm or bucket)] = (key, bucket, row.get('lastUpdate') or 0)
-        for folder in saved.parent.glob('*/*/SavedVariables'):
-            realm, name = folder.parent.parent.name, folder.parent.name
-            explicit = folder / 'ForeverLink.lua'
-            if not explicit.is_file() and (name, realm) not in by_identity:
-                continue
-            key, bucket, at = by_identity.get((name, realm), (name, realm, 0))
-            by_identity[(name, realm)] = (key, bucket, max(at, (explicit if explicit.is_file() else folder).stat().st_mtime))
+            name, realm = split_character_key(unicodedata.normalize('NFC', key))
+            realm = realm or bucket
+            pair = (name, realm_key(realm))
+            at = number(row.get('lastUpdate'))
+            if pair not in by_identity or at > by_identity[pair][1]:
+                by_identity[pair] = (Player(saved, name, realm, key, bucket, region, {}), at)
+
+        for folder in account.glob('*/*/SavedVariables'):
+            bucket = folder.parent.parent.name
+            name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
+            realm = suffix or bucket
+            file = folder / 'ForeverLink.lua'
+            has_save = file.is_file()
+            pair = (name, realm_key(realm))
+            if pair not in by_identity:
+                matches = [key for key, (player, _) in by_identity.items()
+                           if key[0] == name and realm_key(player.bucket) == realm_key(bucket)
+                           and (not suffix or player.realm == player.bucket)]
+                if len(matches) > 1:
+                    # A shared bucket cannot disambiguate the same name on different realms.
+                    continue
+                if matches and suffix:
+                    player, at = by_identity.pop(matches[0])
+                    by_identity[pair] = (replace(player, realm=realm), at)
+                elif matches:
+                    pair, = matches
+                elif not has_save:
+                    continue
+            player, at = by_identity.get(pair, (Player(saved, name, realm, name, bucket, region, {}), 0))
+            modified = (file if has_save else folder).stat().st_mtime
+            by_identity[pair] = (player, max(at, modified))
+
         if info:
-            name, realm = info['name'], info['realm']
-            matching = next((pair for pair in by_identity if pair[0] == name and realm_key(pair[1]) == realm_key(realm)), (name, realm))
-            key, bucket, at = by_identity.pop(matching, (name, realm, 0))
-            by_identity[(name, realm)] = (key, bucket, max(at, last_seen))
-        for (name, realm), (key, bucket, at) in by_identity.items():
-            name = unicodedata.normalize('NFC', name)
-            if ((config.name and unicodedata.normalize('NFC', config.name) != name)
-                    or (config.realm and realm_key(config.realm) != realm_key(realm))):
+            name, realm = unicodedata.normalize('NFC', info['name']), info['realm']
+            pair = (name, realm_key(realm))
+            if pair not in by_identity:
+                matches = [key for key, (player, _) in by_identity.items()
+                           if key[0] == name and player.realm == player.bucket and player.bucket.isdecimal()]
+                if len(matches) == 1:
+                    player, at = by_identity.pop(matches[0])
+                    by_identity[pair] = (replace(player, realm=realm), at)
+            player, at = by_identity.get(pair, (Player(saved, name, realm, name, realm, region, {}), 0))
+            by_identity[pair] = (replace(player, info=info), max(last_seen, at))
+
+        fallback = (saved / 'BagBrother.lua').stat().st_mtime if rows else 0
+        for player, at in by_identity.values():
+            if config.name and unicodedata.normalize('NFC', config.name) != player.name:
                 continue
-            region = config.region or REGIONS.get(info.get('region')) or region_hint
-            player = Player(saved, name, realm, key, bucket, region,
-                            info if (info.get('name'), info.get('realm')) == (name, realm) else {})
-            fallback = (saved / 'BagBrother.lua').stat().st_mtime if rows else 0
+            if config.realm and realm_key(config.realm) not in {realm_key(player.realm), realm_key(player.bucket)}:
+                continue
             candidates.append((at, fallback, player))
     if not candidates:
         raise ValueError('No matching character save. Log in with ForeverLink enabled, then run /reload.')

@@ -61,14 +61,17 @@ async function main() {
   if (options.health) {
     const now = Date.now() / 1000
     const input = await readState('whoami', now)
-    const saved = Boolean(input.snapshot?.characters?.length)
+    const character = input.snapshot?.characters?.find(row => row.id === input.owner)
+    const saved = typeof character?.job === 'string' && character.job.trim() !== '' &&
+      Number.isSafeInteger(character.level) && character.level > 0
     const capture = input.live?.characters?.[input.owner]?.sections?.player
     const liveLog = capture?.source === 'general.log'
     const heartbeatAge = now - (input.live?.heartbeat?.at ?? 0)
     const freshHeartbeat = heartbeatAge >= -60 && heartbeatAge < 150
     const captureAge = now - capture?.eventTime
     const recentCapture = captureAge >= -60 && captureAge < 330
-    console.log(JSON.stringify({snapshot: saved, capture: liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
+    console.log(JSON.stringify({snapshot: saved, character: saved ? 'resolved' : 'unresolved',
+      capture: liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
       captureAgeSeconds: Number.isFinite(captureAge) ? Math.max(0, Math.round(captureAge)) : null,
       companionHeartbeat: freshHeartbeat}))
     if (!saved || !recentCapture || !freshHeartbeat) process.exitCode = 1

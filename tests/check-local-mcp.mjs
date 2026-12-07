@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,6 +43,24 @@ try {
   const bad = {name: 'whoami', arguments: {id: 'other'}}
   await assert.rejects(client.callTool(bad))
   assert.equal((await worker('tools/call', bad)).error.code, -32602)
+  const now = Date.now() / 1000
+  live.heartbeat = {at: now}
+  Object.assign(live.characters[owner].sections.player, {eventTime: now, source: 'general.log'})
+  await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
+  const health = () => spawnSync(process.execPath, [
+    fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir, '--health',
+  ], {encoding: 'utf8'})
+  const healthy = health()
+  assert.equal(healthy.status, 0)
+  assert.equal(JSON.parse(healthy.stdout).character, 'resolved')
+  for (const character of [{id: owner, job: null, level: 20}, {id: owner, job: 'HUNTER', level: null}]) {
+    await writeFile(join(stateDir, 'latest.json'), JSON.stringify({...snapshot, characters: [character]}))
+    const result = health()
+    assert.equal(result.status, 1)
+    const report = JSON.parse(result.stdout)
+    assert.equal(report.character, 'unresolved')
+    assert.equal(report.snapshot, false)
+  }
   console.log('Local stdio and Worker agree on tool list, identity, quests, character, and owner scope')
 } finally {
   await client.close()

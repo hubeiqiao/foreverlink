@@ -1,7 +1,7 @@
 import re,json,datetime as dt,hashlib
 from pathlib import Path
 from optional_cbor import cbor2
-from character_context import realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
+from character_context import character_matches, realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
 from forever_config import DEFAULT_CONFIG, discover, load_config
@@ -227,7 +227,7 @@ def snapshot(config=None, player=None):
     facts = item_facts(prof_dir / 'Entities.lua')
     vs = visits(load('ForeverLink', 'ForeverLinkDB'))
     saved_characters = next((rows for bucket, rows in bags_by_realm.items()
-                             if text(bucket) == player.bucket and isinstance(rows, dict)), {})
+                             if str(text(bucket)) == player.bucket and isinstance(rows, dict)), {})
     c = next((row for key, row in saved_characters.items() if text(key) == player.key and isinstance(row, dict)), {})
     job = c.get('class') or player.info.get('class')
     faction = {True: 'Alliance', False: 'Horde'}.get(c.get('faction'), player.info.get('faction'))
@@ -264,11 +264,10 @@ def snapshot(config=None, player=None):
             day = max(map(int, daily), default=None)
             prices[key] = dict(copper=price,
                                scanDay=str(dt.date(2020, 1, 1) + dt.timedelta(days=day)) if day is not None else None)
-    questie_keys = {player.key, f'{player.name} {player.realm}', f'{player.name}-{player.realm}'}
-    if realm_key(player.bucket) == realm_key(player.realm):
-        questie_keys.add(player.name)
+    scoped_questie = realm_key(player.bucket) == realm_key(player.realm)
     done = next((row['complete'] for key, row in q.items()
-                 if text(key) in questie_keys and isinstance(row, dict) and row.get('complete') is not None), None)
+                 if (text(key) == player.key or character_matches(key, player.name, player.realm, scoped=scoped_questie))
+                 and isinstance(row, dict) and row.get('complete') is not None), None)
     recipes = saved_recipes(dfp, names, (player.name, job), facts, zh) if dfp and job else None
     bags = {slot: items(row.get('items', {})) for slot, row in c.items()
             if isinstance(slot, int) and 0 <= slot <= 4 and isinstance(row, dict)}
