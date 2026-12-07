@@ -165,9 +165,11 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
     const keys = enchantSlots(slot, gear?.items?.[id], detail)
     const enchantId = detail.enchant
     const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
-      id: enchantId, name: enchantName(db, enchantId, lang, keys), source: eq.from, ...stamp,
-    } : enchantId === null ? null : undefined
-    if (enchant && !enchant.name && detail.enchantText) enchant.text = detail.enchantText
+      id: enchantId, source: eq.from, ...stamp,
+    } : enchantId === null ? 'none' : undefined
+    const enchantLabel = enchant && typeof enchant === 'object' ? enchantName(db, enchantId, lang, keys) : null
+    if (enchantLabel) enchant.name = enchantLabel
+    if (enchant && typeof enchant === 'object' && !enchant.name && detail.enchantText) enchant.text = detail.enchantText
     return {slot, id, name: itemName(gear, db, snapshot, snapChar, id, lang, detail.name),
       ...(count != null ? {count} : {}), ...(cur != null ? {cur} : {}), ...(max != null ? {max} : {}),
       ...(Number.isFinite(itemLevel) && itemLevel > 0 ? {itemLevel} : {}),
@@ -184,8 +186,8 @@ function enchantSummary(items, db, gear, lang) {
   for (const row of items) {
     const {slot, id, enchant, src, as_of} = row
     const slotName = lang === 'zh' ? SLOT_ZH[INV[slot]] : INV[slot]
-    if (enchant) enchanted.push({slot, slotName, enchant, src, as_of})
-    else if (enchant === null && id && enchantSlots(slot, gear?.items?.[id], row).some(key => supported.has(key))) {
+    if (enchant && enchant !== 'none') enchanted.push({slot, slotName, enchant, src, as_of})
+    else if (enchant === 'none' && id && enchantSlots(slot, gear?.items?.[id], row).some(key => supported.has(key))) {
       unenchanted.push({slot, slotName, src, as_of})
     }
   }
