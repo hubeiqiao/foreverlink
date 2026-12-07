@@ -124,7 +124,7 @@ const filtered = relevantNews(cache, snapshot, live, profile.id, now / 1000)
 assert.equal(filtered.changes[0].changes[0].tags.includes('alchemy'), true)
 assert.ok(filtered.changes.flatMap(post => post.changes).every(c => !c.tags.includes('mage')))
 delete player.recipes
-assert.ok(requests.every(row => row.url.startsWith(config.base) && row.headers['User-Agent'].startsWith('Forever-MCP')))
+assert.ok(requests.every(row => row.url.startsWith(config.base) && row.headers['User-Agent'].startsWith('ForeverLink')))
 assert.ok(!requests.some(row => row.url.includes('/search.json')))
 const firstCount = requests.length
 await refresh(now + 1000)

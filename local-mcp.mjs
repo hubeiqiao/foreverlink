@@ -28,7 +28,7 @@ async function readJson(path) {
     return JSON.parse(await readFile(path, 'utf8'))
   } catch (error) {
     if (error.code === 'ENOENT') return null
-    throw Error('Could not read Forever’s local JSON state.')
+    throw Error('Could not read ForeverLink’s local JSON state.')
   }
 }
 
@@ -108,7 +108,7 @@ async function main() {
     companion = spawn(command, [resolve(here, 'companion.py'), '--local', '--config', configPath],
       {stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, env: {...process.env, FOREVER_NEWS_NODE: process.execPath}})
     companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
-    companion.on('exit', code => { if (code) console.error('Companion exited. Check Forever’s setup and restart the MCP server.') })
+    companion.on('exit', code => { if (code) console.error('Companion exited. Check ForeverLink’s setup and restart the MCP server.') })
   }
   const server = new Server(serverInfo, {capabilities: {tools: {}}, instructions})
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}))
@@ -130,6 +130,6 @@ async function main() {
 }
 
 await main().catch(() => {
-  console.error('Forever MCP startup or health check failed.')
+  console.error('ForeverLink startup or health check failed.')
   process.exitCode = 1
 })

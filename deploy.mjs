@@ -11,12 +11,13 @@ const configFile = join(root, 'forever.config.json')
 const template = join(root, 'wrangler.example.toml')
 const wranglerFile = join(root, 'wrangler.toml')
 const placeholder = '0'.repeat(32)
-const pendingOrigin = 'https://forever-mcp.invalid'
+const pendingOrigin = 'https://foreverlink.invalid'
+const legacyPendingOrigin = 'https://forever-mcp.invalid'
 const wranglerDir = join(root, '.wrangler')
 const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
 const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, or --dry-run after --.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
-const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever-mcp\.invalid"$/m
+const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
 
 class DeployError extends Error {}
 
@@ -32,9 +33,9 @@ function withTemplateOrigin(raw, origin) {
   return raw.replace(templateOriginLine, () => `OAUTH_ORIGIN = ${JSON.stringify(origin)}`)
 }
 
-export function renderWranglerConfig(raw, {name = 'forever-mcp', ownerId, origin = pendingOrigin, accountId}) {
+export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin = pendingOrigin, accountId}) {
   const rendered = withTemplateOrigin(raw, origin)
-    .replace(/^name = "forever-mcp"$/m, () => `name = ${JSON.stringify(name)}`)
+    .replace(/^name = "foreverlink"$/m, () => `name = ${JSON.stringify(name)}`)
     .replace(/^OAUTH_OWNER_ID = "owner"$/m, () => `OAUTH_OWNER_ID = ${JSON.stringify(ownerId)}`)
   return accountId ? withAccountId(rendered, accountId) : rendered
 }
@@ -134,7 +135,7 @@ async function deploy({name, 'account-id': requestedAccount}) {
   }
   const config = parse(raw)
   let origin = config.vars?.OAUTH_ORIGIN
-  const needsOrigin = origin === pendingOrigin
+  const needsOrigin = origin === pendingOrigin || origin === legacyPendingOrigin
   if (!isWorkerName(config.name) || !/^https:\/\/[a-z0-9.-]+$/.test(origin ?? '') ||
     origin.endsWith('.your-subdomain.workers.dev') || !config.vars?.OAUTH_OWNER_ID ||
     (needsOrigin && !templateOriginLine.test(raw))) {

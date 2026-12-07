@@ -1,4 +1,4 @@
-# Forever MCP case study outline
+# ForeverLink case study outline
 
 - Player goal and playable scenario
 - Data sources and observation window

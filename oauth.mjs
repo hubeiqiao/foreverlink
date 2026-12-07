@@ -90,12 +90,12 @@ async function consentPage(workerHost, redirect) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Allow access to Forever MCP</title>
+  <title>Allow access to ForeverLink</title>
   <style>${consentStyles}</style>
 </head>
 <body>
   <main>
-    <h1>Connect ChatGPT to Forever MCP</h1>
+    <h1>Connect ChatGPT to ForeverLink</h1>
     <p class="host"><code>${escapeHtml(workerHost)}</code></p>
     <p>Check that this is your Worker before entering your key.</p>
     <dl>

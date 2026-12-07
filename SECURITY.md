@@ -1,4 +1,4 @@
-# Security
+# ForeverLink security
 
 Use your repository host’s private vulnerability-reporting feature when available. If it is unavailable, open a public issue asking for a private contact channel and leave out the technical details until a maintainer responds. Include the affected revision, impact, and a reproduction with synthetic data in the private report. Keep credentials and gameplay records out of reports.
 

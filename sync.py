@@ -71,7 +71,7 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts):
     request = urllib.request.Request(origin + path, payload, {
         'Authorization': 'Bearer ' + token,
         'Content-Type': 'application/json',
-        'User-Agent': 'ForeverMCP/1.0',
+        'User-Agent': 'ForeverLink/1.0',
     }, method='PUT')
     send_upload(opener.open, request, timeout=30, attempts=attempts)
     temporary = state.with_name(state.name + '.tmp')

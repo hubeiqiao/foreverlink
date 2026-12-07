@@ -1,4 +1,4 @@
-# Contributing
+# Contributing to ForeverLink
 
 Use synthetic game logs and SavedVariables in tests. Scrub issue reports and example configurations of credentials, account and character information. Keep changes to shared queries independent of transport. Use installable Forever-compatible addons for parser changes and include a short fixture showing the exact field layout.
 

@@ -1,6 +1,6 @@
 # Supported addons
 
-Install third-party addons from their CurseForge pages and select a file compatible with WoW Forever. The companion reads the listed files from your installation at runtime. This repository and its releases never redistribute third-party addon files, databases or your generated state. A self-hosted Worker receives parsed subsets for the selected tools. Live ForeverLink data works without the recommended or optional addons.
+Install third-party addons from their CurseForge pages and select a file compatible with WoW Forever. The companion reads the listed files from your installation at runtime. This repository and its releases never redistribute third-party addon files, databases or your generated state. A self-hosted Worker receives parsed subsets for the selected tools. Live data from the ForeverLink addon is available without the recommended or optional addons.
 
 ## Required
 
@@ -14,7 +14,7 @@ Install third-party addons from their CurseForge pages and select a file compati
 | --- | --- | --- |
 | BagBrother | Saved equipment, bags, money, level, race, faction and character discovery for `character`, `equipment` and related views. Bagnon or Bagnonium supplies the inventory addon around this library. | [Bagnon](https://www.curseforge.com/wow/addons/bagnon) · [BagBrother](https://www.curseforge.com/wow/addons/bagbrother) |
 | Questie and its Forever QuestieDB module | Saved completion for `journal`. The module’s catalog provides quest chains, prerequisites, NPCs, localized names and reputation rewards. Questie’s zone translations and QuestieDB’s map relationships also label captured locations. The catalog needs `cbor2`. | [Questie](https://www.curseforge.com/wow/addons/questie) |
-| Auctionator | Saved minimum listings, history and posting summaries for `economy`. Also gives ForeverLink the price API for live market captures. Compressed saved price tables need `cbor2`. | [Auctionator](https://www.curseforge.com/wow/addons/auctionator) |
+| Auctionator | Saved minimum listings, history and posting summaries for `economy`. Also gives the ForeverLink addon the price API for live market captures. Compressed saved price tables need `cbor2`. | [Auctionator](https://www.curseforge.com/wow/addons/auctionator) |
 | Journalator | Owner-attributed gold ledger and archive for `economy → income` and `activity → farm`. | [Journalator](https://www.curseforge.com/wow/addons/journalator) |
 | Syndicator | Saved bags, bank, mail and equipped item counts, binding, and cash for `economy → wealth`, `journal → attunements` and planning. | [Syndicator](https://www.curseforge.com/wow/addons/syndicator) |
 

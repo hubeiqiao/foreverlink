@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { handleMcp } from '../worker.mjs'
 import { callTool, assembleState } from '../mcp-core.mjs'
 
-const stateDir = await mkdtemp(join(tmpdir(), 'forever-mcp-test-'))
+const stateDir = await mkdtemp(join(tmpdir(), 'foreverlink-test-'))
 const owner = 'fixture-owner'
 const snapshot = {characters: [{id: owner, job: 'HUNTER', level: 20}], savedUTC: {}, markets: {}}
 const live = {currentCharacter: owner, characters: {[owner]: {
@@ -40,6 +40,9 @@ try {
     args: [fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir],
     stderr: 'inherit',
   }))
+  const branding = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
+  assert.deepEqual(client.getServerVersion(), branding)
+  assert.deepEqual((await worker('initialize')).result.serverInfo, branding)
   assert.deepEqual(await client.listTools(), (await worker('tools/list')).result)
   for (const [name, args] of [['whoami', {}], ['journal', {view: 'quests'}], ['character', {view: 'detail'}],
     ['journal', {view: 'news'}], ['readiness', {view: 'raid'}]]) {

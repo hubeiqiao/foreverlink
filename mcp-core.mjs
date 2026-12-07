@@ -1,7 +1,7 @@
 import {buildToolResult, evidenceFor} from './evidence.mjs'
 import {executeTool} from './tool-query.mjs'
 
-export const serverInfo = {name: 'forever-mcp', version: '1.0.0'}
+export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
 export const instructions = 'Start with character using view sources. Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.'
 
 export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',

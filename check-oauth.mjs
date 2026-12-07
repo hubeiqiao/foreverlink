@@ -89,6 +89,8 @@ try {
   const consent = await get(auth)
   assert.equal(consent.status, 200)
   const html = await consent.text()
+  assert.ok(html.includes('<title>Allow access to ForeverLink</title>'))
+  assert.ok(html.includes('<h1>Connect ChatGPT to ForeverLink</h1>'))
   for (const text of ['forever.example', 'chatgpt.com', 'ChatGPT', 'owner_token', 'forever.config.json', 'Allow', 'Cancel']) {
     assert.ok(html.includes(text), text)
   }

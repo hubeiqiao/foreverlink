@@ -9,7 +9,7 @@ const secondId = 'b'.repeat(32)
 const name = 'guild-mcp'
 const origin = 'https://guild-mcp.example-account.workers.dev'
 
-for (const valid of ['forever-mcp', '0', 'a'.repeat(63)]) assert.equal(isWorkerName(valid), true)
+for (const valid of ['foreverlink', 'forever-mcp', '0', 'a'.repeat(63)]) assert.equal(isWorkerName(valid), true)
 for (const invalid of ['', '-guild', 'Guild', 'guild.mcp', 'guild/mcp', 'guild\n', 'a'.repeat(64)]) {
   assert.equal(isWorkerName(invalid), false)
 }
@@ -23,9 +23,15 @@ assert.deepEqual(rendered.kv_namespaces, parse(template).kv_namespaces)
 assert.deepEqual(rendered.durable_objects, parse(template).durable_objects)
 assert.deepEqual(rendered.triggers, parse(template).triggers)
 const defaults = parse(renderWranglerConfig(template, {ownerId: 'owner-00000000'}))
-assert.equal(defaults.name, 'forever-mcp')
-assert.equal(new URL(defaults.vars.OAUTH_ORIGIN).hostname, 'forever-mcp.invalid')
+assert.equal(defaults.name, 'foreverlink')
+assert.equal(new URL(defaults.vars.OAUTH_ORIGIN).hostname, 'foreverlink.invalid')
 assert.equal(defaults.account_id, undefined)
+
+const legacyConfig = template.replace('name = "foreverlink"', 'name = "forever-mcp"')
+  .replace('https://foreverlink.invalid', 'https://forever-mcp.invalid')
+const resumedConfig = parse(renderWranglerConfig(legacyConfig, {ownerId: 'owner-00000000', origin}))
+assert.equal(resumedConfig.name, 'forever-mcp')
+assert.equal(resumedConfig.vars.OAUTH_ORIGIN, origin)
 
 const deployOutput = `Uploaded guild-mcp (2.15 sec)
 Deployed guild-mcp triggers (0.91 sec)

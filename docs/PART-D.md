@@ -1,4 +1,4 @@
-# Forever MCP output and invariant checks
+# ForeverLink output and invariant checks
 
 Part D uses the invariant report on `f297ec2` and the companion on `7142b6e` as its audit and performance baselines, respectively. All checks here use synthetic game data.
 

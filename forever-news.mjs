@@ -5,7 +5,7 @@ import {blockedInstance} from './forever-content.mjs'
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
 const PERIOD = 30 * MINUTE
-const USER_AGENT = 'Forever-MCP/1.0 (public official-news reader)'
+const USER_AGENT = 'ForeverLink/1.0 (public official-news reader)'
 const regions = {
   US: {base: 'https://us.forums.blizzard.com', category: '/c/wow-forever/world-of-warcraft-forever-general-discussion/347.json',
     categoryIds: [347], seededTopics: [2403040]},

@@ -72,7 +72,7 @@ export function evidenceFor(name, out, inputs, id, args) {
       chronology(Object.values(nameSources).flatMap(Object.values))[0])
   }
   const observations = [...rows.values()]
-  return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'Forever MCP/' + name, as_of, observations}
+  return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'ForeverLink/' + name, as_of, observations}
 }
 
 const NULL_REASON = 'No supporting observation for this field'
@@ -131,14 +131,14 @@ export function buildToolResult(out, evidence, offset = 0) {
     const normalized = visit(object(out) ? out : {value: out}, evidence, cap)
     const observations = evidence.observations.slice(0, 24).map(r => r.as_of == null ? {...r, why: 'No recorded source timestamp'} : r)
     const data = {...normalized, evidence: observations}
-    if (truncated) data.page = {src: 'Forever MCP/response budget', as_of: evidence.as_of, truncated: true,
+    if (truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
       offset, nextOffset: offset + cap, why: 'Response capped by size; select a section or continue a top-level list with offset'}
     const text = JSON.stringify(data)
     // The RPC response carries structured and text representations, including text escaping.
     const result = {content: [{type: 'text', text}], structuredContent: data}
     if (encoder.encode(JSON.stringify(result)).byteLength + 1024 <= MAX_RESPONSE) return result
   }
-  const data = {src: 'Forever MCP/response budget', as_of: evidence.as_of, status: 'truncated',
+  const data = {src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
     value: null, why: 'Select a narrower view or section to fit the response budget'}
   return {structuredContent: data, content: [{type: 'text', text: JSON.stringify(data)}]}
 }

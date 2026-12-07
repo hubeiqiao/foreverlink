@@ -1,6 +1,8 @@
-# Forever MCP
+# ForeverLink
 
-Ask an AI client which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan actually showed. Forever MCP gives the client read-only tools grounded in **your World of Warcraft: Forever character**. The bundled ForeverLink addon records in-game observations. A Python companion reads the game’s logs and saved addon files. Results describe their sources and freshness.
+Your full WoW Forever character, in ChatGPT and other AI assistants.
+
+Ask which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan showed. The ForeverLink addon records in-game activity, and a Python companion reads the game’s logs and saved addon files to power read-only tools.
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
@@ -11,10 +13,10 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 
 ## Quick start
 
-Copy the contents of [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI while it is open in this checkout. It guides discovery, installation and verification. You can also set it up yourself.
+Copy the contents of [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI while it is open in this checkout. For manual setup, follow the steps below.
 
 1. Install Node.js 22.12+ and Python 3.10+. Run `npm ci` here. Python needs no packages for the basic path. See [ADDONS.md](docs/ADDONS.md) for optional data sources, CBOR support and LuaJIT.
-2. Find the `_forever_` directory under your World of Warcraft installation. Copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable ForeverLink, log into the intended character, run `/reload` and wait for the loading screen to finish.
+2. Find the `_forever_` directory under your World of Warcraft installation. Copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable the ForeverLink addon, log into the intended character, run `/reload` and wait for the loading screen to finish.
 3. Keep the default local configuration or copy `forever.config.example.json` to `forever.config.json` and set what you need. To point at a custom install, set `FOREVER_WOW_DIR` or `wow_dir` to the game root or its `_forever_` folder. Run the capture and health check below. Use `python` on Windows if that is the Python 3.10+ command there.
 4. Add the server to your [MCP client](#local-client-setup). The client starts the companion and stdio server with a single command. Use `python3 launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the companion to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
 
@@ -31,11 +33,11 @@ Autostart uses the Python executable’s directory and standard OS command direc
 
 The companion checks the standard macOS and Windows World of Warcraft install directories and common Linux Wine/Lutris prefixes. When the game is installed elsewhere, an explicit path takes priority. `FOREVER_WOW_DIR` wins over `wow_dir`. Relative paths in the private config resolve beside that file. In client configs, use an absolute Node path and set `python` to the absolute Python executable if the client cannot find it.
 
-The companion selects one account and character when it starts. It ranks the latest ForeverLink player save, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the companion, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
+The companion selects one account and character when it starts. It ranks the latest player save from the ForeverLink addon, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the companion, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
 
 ### Local client setup
 
-Substitute absolute paths for both arguments below. In Windows JSON, use paths such as `C:/Games/Forever MCP/local-mcp.mjs` or escape each backslash.
+Substitute absolute paths for both arguments below. In Windows JSON, use paths such as `C:/Games/ForeverLink/local-mcp.mjs` or escape each backslash.
 
 **Claude Desktop**, **Gemini CLI** and **Cursor** use the following entry under `mcpServers`. Merge it into the existing config.
 
@@ -82,7 +84,7 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 
-**Advanced: custom name/domain.** On first deploy, pass `-- --name <worker-name>` to `npm run deploy` to choose the name. For a custom domain, copy `wrangler.example.toml` to `wrangler.toml`, set the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
+The default Worker name is `foreverlink`. To choose another name for a new Worker, run `npm run deploy -- --name <worker-name>`. For a custom domain, copy `wrangler.example.toml` to `wrangler.toml`, set the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
 
 ## Tools
 
@@ -111,25 +113,25 @@ The local news refresh runs while the companion is active and Node is available.
 
 ## Privacy and limits
 
-- **Character scope.** One character’s records are selected locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
-- **Local mode.** Game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
-- **Cloudflare mode.** The companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
-- **Freshness.** SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from ForeverLink typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
-- **Estimates.** Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
+- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
+- In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
+- In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
+- SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
+- Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
 
 ## Blizzard policies
 
-Forever MCP is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft is a trademark of Blizzard Entertainment, Inc.
+World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
-- **The addon stays inside the addon API.** ForeverLink is free, its source is readable, and it has no ads or donation requests, as the [UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534) requires. It writes records to the client’s local log with `C_Log`. The `whisper` sink, which would send chat traffic to the server, stays off unless you enable it.
-- **Nothing touches the game client.** The companion does not read game memory, inject code, modify game files or send keystrokes. It never moves your character, trades or posts auctions. It only reads files the game itself writes to disk, such as logs and addon SavedVariables. Combat log uploaders and auction desktop apps work the same way.
-- **No automated auction scanning.** Market prices come only from scans you run in game. When you open the auction house, ForeverLink requests your own listings once. It never searches the market.
+- The ForeverLink addon uses the game’s addon API. It is free, its source is readable, and it has no ads or donation requests, as the [UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534) requires. It writes records to the client’s local log with `C_Log`. The `whisper` sink, which would send chat traffic to the server, stays off unless you enable it.
+- The companion does not read game memory, inject code, modify game files or send keystrokes. It never moves your character, trades or posts auctions. It only reads files the game itself writes to disk, such as logs and addon SavedVariables. Combat log uploaders and auction desktop apps work the same way.
+- Market prices come only from scans you run in game. When you open the auction house, the ForeverLink addon requests your own listings once. It never searches the market.
 
-Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Blizzard can also change or remove the addon APIs this project relies on. Use Forever MCP at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Blizzard can also change or remove the addon APIs this project relies on. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
 
 ## FAQ
 
-**Can I use this with no other addons?** Yes. ForeverLink provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
+**Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 
 **Why is my latest action missing?** Run `/flk` in game to check addon status, then `/flk sync` to resend the current state. `/flk probe` tests the log channel. For saved sources, run `/reload` and wait for the next snapshot refresh. Check the timestamps in `character` → `sources`.
 

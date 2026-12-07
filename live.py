@@ -701,7 +701,7 @@ class Uploader:
             self.token = self.get_token()
         req = urllib.request.Request(self.origin + path, body, {
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
-            'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
+            'User-Agent': 'ForeverLink-live/1.0'}, method='PUT')
         try:
             send_upload(self.open, req, timeout=15, attempts=self.attempts)
         except urllib.error.HTTPError as e:

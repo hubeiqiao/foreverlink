@@ -57,7 +57,7 @@ def systemd_unit(args, log):
     command = ' '.join(quote(arg.replace('$', '$$')) for arg in args)
     environment = quote('PATH=' + autostart_path(args[0], 'linux'))
     log = str(log).replace('%', '%%')
-    return ('[Unit]\nDescription=Forever MCP companion\n'
+    return ('[Unit]\nDescription=ForeverLink companion\n'
             f'[Service]\nType=simple\nEnvironment={environment}\nExecStart={command}\n'
             f'StandardError=append:{log}\nUMask=0077\nRestart=always\nRestartSec=30\n'
             '[Install]\nWantedBy=default.target\n')
