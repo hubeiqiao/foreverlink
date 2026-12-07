@@ -76,13 +76,13 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 ### Self-hosted Cloudflare setup
 
-1. In Cloudflare, enable a `workers.dev` subdomain for your account. Run `npx wrangler login` if you are using Wrangler for the first time.
-2. Copy `wrangler.example.toml` to `wrangler.toml`. Choose a Worker name, set `OAUTH_ORIGIN` to `https://<worker-name>.<your-subdomain>.workers.dev`, and choose a stable `OAUTH_OWNER_ID`. It can be a label such as `owner`. Use an explicit account ID in Wrangler if you manage multiple accounts.
-3. Run `npm run deploy`. This provisions the OAuth KV binding if needed, generates separate write and consent keys, and deploys the Worker. It saves the keys in the ignored `forever.config.json` without showing them. Reruns reuse those keys. For a purely local Worker build use `npm run deploy -- --dry-run`.
-4. Restart local capture with the new settings or install autostart. Run `python3 companion.py --once` to verify the capture and uploads before leaving it running with `python3 companion.py`.
-5. On ChatGPT web, open Plugins or Apps. Add a custom MCP server at the printed HTTPS URL ending in `/mcp`. Select OAuth with dynamic client registration. If ChatGPT shows a different exact callback, copy it into `CHATGPT_REDIRECT_URI` in `wrangler.toml` and rerun deploy. Leave the URI exact, including its path. Open the Worker’s consent page through ChatGPT, confirm the hostname, and enter `owner_token` from your private local config. Then ask for `character` → `sources`. Access to custom MCP servers depends on your workspace settings. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server) · [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
+1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
+2. Run `npm ci && npm run deploy` and sign in to Cloudflare in your browser if prompted. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
+3. In ChatGPT on the web, open **Plugins** or **Apps** and add a custom MCP server at the printed `/mcp` URL. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
-The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients.
+The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
+
+**Advanced: custom name/domain.** On first deploy, pass `-- --name <worker-name>` to `npm run deploy` to choose the name. For a custom domain, copy `wrangler.example.toml` to `wrangler.toml`, set the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
 
 ## Tools
 
