@@ -114,6 +114,47 @@ class LiveTest(unittest.TestCase):
         for name in ('PrivateBuyer', 'PrivateSeller', 'PrivateBidder', 'PrivateSender'):
             self.assertNotIn(name, '\n'.join(lines))
 
+    def test_one_shot_retries_transient_live_upload_and_keeps_http_status(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from urllib.error import HTTPError, URLError
+
+        origin = 'https://forever.example'
+        for failures, expected_delay, terminal in [
+            ([500, 'network'], [1, 2], None), ([401], [], 401), ([503, 503, 503], [1, 2], 503),
+        ]:
+            with self.subTest(failures=failures):
+                steps = iter(failures)
+                requests = []
+
+                def put(req, **_kwargs):
+                    requests.append(req.selector)
+                    code = next(steps, None)
+                    if code == 'network':
+                        raise URLError('fixture socket error')
+                    if code:
+                        raise HTTPError(req.full_url, code, 'fixture error', {}, None)
+                    return nullcontext(Mock(status=204))
+
+                player = Mock(id='id-Hunterx', region='US')
+                path = self.dir / f'case-{failures[0]}/live-state.json'
+                path.parent.mkdir()
+                with patch.object(live, 'make_alias', return_value=(fake_alias, self.dir)), \
+                        patch.object(live, 'game_running', return_value=False), \
+                        patch('sync.upload_token', return_value='test'), \
+                        patch('live.urllib.request.build_opener', return_value=Mock(open=put)), \
+                        patch('live.time.sleep') as wait, redirect_stderr(StringIO()) as errors:
+                    if terminal:
+                        with self.assertRaises(HTTPError) as raised:
+                            live.run(self.dir, origin, path, player=player, once=True)
+                        self.assertEqual(raised.exception.code, terminal)
+                        raised.exception.close()
+                    else:
+                        live.run(self.dir, origin, path, player=player, once=True)
+                        self.assertEqual(requests, ['/live', '/live', '/live', '/live/market'])
+                        self.assertIn('HTTP 500', errors.getvalue())
+                    self.assertEqual([call.args[0] for call in wait.call_args_list], expected_delay)
+
     def test_windows_game_detection_reads_each_tasklist_row(self):
         background = '"Background.exe","80","Console","1","10 K"\n"Other.exe","81","Console","1","10 K"\n'
         game = '"WowClassic.exe","82","Console","1","10 K"\n'

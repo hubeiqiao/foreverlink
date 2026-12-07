@@ -170,3 +170,92 @@ class SetupTests(unittest.TestCase):
                     patch('companion.run', side_effect=run):
                 self.assertEqual(companion.main(), 1)
             self.assertEqual(log.read_text(encoding='utf-8'), 'fixture diagnostic\n')
+
+class AutostartInstallTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'job'
+        self.path.write_bytes(b'previous')
+        self.calls = []
+
+    def runner(self, responses):
+        from subprocess import CompletedProcess
+
+        scripted = iter(responses)
+
+        def run(command, **_options):
+            self.calls.append(command)
+            code, out, err = next(scripted)
+            return CompletedProcess(command, code, out, err)
+
+        return run
+
+    def test_launchd_waits_and_rolls_back_after_bootstrap_failure(self):
+        from launch_agent import InstallError, LABEL, install_launchd
+
+        running = (0, b'loaded', b'')
+        gone = (113, b'', b'Could not find service in domain for user gui')
+        ok = (0, b'', b'')
+        failed = (5, b'', b'Bootstrap failed: 5: Input/output error')
+        run = self.runner([running, ok, running, gone, failed, gone, ok])
+        bootstrapped = []
+
+        def record(command, **options):
+            if command[1] == 'bootstrap':
+                bootstrapped.append(self.path.read_bytes())
+            return run(command, **options)
+
+        with self.assertRaisesRegex(InstallError, 'bootstrap.*5.*restored'):
+            install_launchd(self.path, b'replacement', 'gui/501', run=record, sleep=lambda _: None)
+        self.assertEqual(bootstrapped, [b'replacement', b'previous'])
+        self.assertEqual(self.path.read_bytes(), b'previous')
+        job = f'gui/501/{LABEL}'
+        self.assertEqual(self.calls, [
+            ['launchctl', 'print', job], ['launchctl', 'bootout', job],
+            ['launchctl', 'print', job], ['launchctl', 'print', job],
+            ['launchctl', 'bootstrap', 'gui/501', str(self.path)],
+            ['launchctl', 'print', job], ['launchctl', 'bootstrap', 'gui/501', str(self.path)],
+        ])
+
+    def test_launchd_does_not_install_over_a_job_that_wont_unload(self):
+        from launch_agent import InstallError, install_launchd
+
+        running = (0, b'loaded', b'')
+        run = self.runner([running] * 30)
+        with self.assertRaisesRegex(InstallError, 'unload'):
+            install_launchd(self.path, b'replacement', 'gui/501', run=run, sleep=lambda _: None)
+        self.assertEqual(self.path.read_bytes(), b'previous')
+        self.assertTrue(all(call[1] != 'bootstrap' for call in self.calls))
+
+    def test_systemd_restores_active_unit_after_restart_failure(self):
+        from launch_agent import InstallError, install_systemd
+
+        ok = (0, b'', b'')
+        run = self.runner([ok, (0, b'enabled\n', b''), ok, (1, b'', b'failed'), ok, ok])
+        with self.assertRaisesRegex(InstallError, 'restart.*restored'):
+            install_systemd(self.path, 'forever.service', 'replacement', run=run)
+        self.assertEqual(self.path.read_bytes(), b'previous')
+        self.assertEqual([call[2:] for call in self.calls], [
+            ['is-active', 'forever.service'], ['is-enabled', 'forever.service'],
+            ['daemon-reload'], ['restart', 'forever.service'], ['daemon-reload'], ['restart', 'forever.service'],
+        ])
+
+    def test_schtasks_restores_task_after_start_failure(self):
+        from launch_agent import InstallError, install_windows_task
+
+        payloads = []
+        old_xml = '<Task><Settings><Enabled>true</Enabled></Settings><Actions/></Task>'
+        next_xml = '<Task><Settings><Enabled>true</Enabled></Settings><Triggers/></Task>'
+        run = self.runner([(0, old_xml.encode('utf-16'), b''), (0, b'', b''), (0, b'', b''),
+                           (1, b'', b'failed'), (0, b'', b''), (0, b'', b'')])
+
+        def record(command, **options):
+            if command[1] == '/Create':
+                payloads.append(Path(command[command.index('/XML') + 1]).read_text(encoding='utf-16'))
+            return run(command, **options)
+
+        with self.assertRaisesRegex(InstallError, '/Run.*restored'):
+            install_windows_task('Fixture Task', next_xml, run=record)
+        self.assertEqual(payloads, [next_xml, old_xml])
+        self.assertEqual([cmd[1] for cmd in self.calls], ['/Query', '/End', '/Create', '/Run', '/Create', '/Run'])

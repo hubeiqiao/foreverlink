@@ -7,12 +7,11 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 
 from forever_config import DEFAULT_CONFIG, discover, load_config
 import live
 from state_files import file_lock
-from sync import refresh
+from sync import UPLOAD_ERRORS, refresh, upload_status
 
 
 def main():
@@ -59,12 +58,11 @@ def run(args):
         def snapshot_loop():
             while True:
                 try:
-                    refresh(config, player)
+                    refresh(config, player, attempts=3 if args.once else 1)
                     if args.once:
                         return True
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    status = f'HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else type(error).__name__
-                    print(f'Snapshot refresh failed ({status})', file=sys.stderr)
+                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+                    print(f'Snapshot refresh failed ({upload_status(error)})', file=sys.stderr)
                     if args.once:
                         return False
                 time.sleep(300)
@@ -77,8 +75,8 @@ def run(args):
         try:
             live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
                      player=player, token=config.write_token, region=config.region)
-        except (OSError, ValueError) as error:
-            print(f'Live capture failed ({type(error).__name__})', file=sys.stderr)
+        except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1
     return 0
 

@@ -1,6 +1,7 @@
 """Write a current snapshot and catalog, optionally sending updated documents to a Worker."""
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -19,14 +20,39 @@ import questdb
 SERVICE = 'Forever MCP snapshot upload'
 
 
-def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot):
+UPLOAD_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, HTTPException)
+
+
+def upload_status(error):
+    return f'HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+
+
+def send_upload(open_request, request, timeout, *, attempts=1):
+    for attempt in range(attempts):
+        try:
+            with open_request(request, timeout=timeout) as response:
+                if response.status != 204:
+                    raise ValueError(f'Unexpected upload status HTTP {response.status}')
+            return
+        except UPLOAD_ERRORS as error:
+            if attempt + 1 == attempts or (isinstance(error, urllib.error.HTTPError) and not 500 <= error.code < 600):
+                raise
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            delay = 2 ** attempt
+            print(f'{request.selector} upload failed ({upload_status(error)}). Retrying in {delay}s.',
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
+
+
+def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
     with file_lock(state.with_name(state.name + '.lock')):
-        return publish_locked(origin, state, get_token, opener, path, build)
+        return publish_locked(origin, state, get_token, opener, path, build, attempts)
 
 
-def publish_locked(origin, state, get_token, opener, path, build):
+def publish_locked(origin, state, get_token, opener, path, build, attempts):
     started = time.time_ns() // 1_000_000
     doc = build()
     digest = hashlib.sha256(json.dumps([origin, path, doc], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -41,9 +67,7 @@ def publish_locked(origin, state, get_token, opener, path, build):
         'Content-Type': 'application/json',
         'User-Agent': 'ForeverMCP/1.0',
     }, method='PUT')
-    with opener.open(request, timeout=30) as response:
-        if response.status != 204:
-            raise ValueError('Unexpected upload status')
+    send_upload(opener.open, request, timeout=30, attempts=attempts)
     temporary = state.with_name(state.name + '.tmp')
     temporary.write_text(digest)
     temporary.replace(state)
@@ -60,7 +84,7 @@ def upload_token(origin, configured=None):
     raise ValueError('Set write_token in the private Forever configuration.')
 
 
-def refresh(config, player):
+def refresh(config, player, *, attempts=1):
     target = config.state_dir
     with file_lock(target / 'snapshot.lock'):
         doc = snapshot(config, player)
@@ -75,10 +99,10 @@ def refresh(config, player):
             token = lambda: upload_token(config.origin, config.write_token)
             opener = urllib.request.build_opener(NoRedirect)
             receipt = target / ('last-upload.' + hashlib.sha256(config.origin.encode()).hexdigest()[:12])
-            publish(config.origin, receipt, token, opener, build=lambda: doc)
+            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts)
             if catalog:
                 publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
-                        '/questdb', lambda: catalog)
+                        '/questdb', lambda: catalog, attempts=attempts)
 
 
 def main():

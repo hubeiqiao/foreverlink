@@ -33,7 +33,31 @@ const options = {
   bindings: { OAUTH_ORIGIN: site, OWNER_TOKEN: owner, WRITE_TOKEN: write,
     OAUTH_OWNER_ID: 'synthetic-player', CHATGPT_REDIRECT_URI: callback },
 }
-const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options)
+const runtime = (config = options) => new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
+// A new Worker only has OAuth KV. Check both a live-first uploader and the companion's snapshot-first order.
+for (const snapshotFirst of [false, true]) {
+  const cold = runtime({...options, kvNamespaces: ['OAUTH_KV']})
+  try {
+    const put = (path, body) => cold.dispatchFetch(site + path, {method: 'PUT',
+      headers: {Authorization: 'Bearer ' + write}, body: JSON.stringify(body)})
+    const at = Date.now() / 1000
+    const live = {version: 1, currentCharacter: 'test', updatedAt: at,
+      characters: {test: {sections: {}}},
+      farm: {id: 'test', events: [{key: 'cold:1', eventTime: at, kind: 'location', data: {zone: 'Test'}}]}}
+    if (snapshotFirst) {
+      assert.equal((await put('/snapshot', fixture)).status, 204, 'first snapshot upload into empty storage')
+      assert.equal((await put('/questdb', {quests: {}, npcs: {}})).status, 204)
+    }
+    assert.equal((await put('/live', live)).status, 204, 'first live upload')
+    assert.equal((await put('/live', live)).status, 204, 'retry of the identical live batch')
+    assert.equal((await put('/live/market', {version: 1, scans: {}, priceHistory: {}})).status, 204)
+    if (!snapshotFirst) assert.equal((await put('/snapshot', fixture)).status, 204)
+  } finally {
+    await cold.dispose()
+  }
+}
+console.log('Empty Durable Objects accepted first live uploads in both orders without legacy DATA KV.')
+const mf = runtime()
 const get = (path, options) => mf.dispatchFetch(site + path, { redirect: 'manual', ...options })
 const post = (path, data, headers = {}, method = 'POST') => get(path, {
   method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json', ...headers },
@@ -61,7 +85,32 @@ try {
   plain.set('code_challenge_method', 'plain')
   assert.equal((await get('/authorize?' + plain)).status, 400)
   const auth = '/authorize?' + query
-  assert.equal((await get(auth)).status, 200)
+  const consent = await get(auth)
+  assert.equal(consent.status, 200)
+  const html = await consent.text()
+  for (const text of ['forever.example', 'chatgpt.com', 'ChatGPT', 'owner_token', 'forever.config.json', 'Allow', 'Cancel']) {
+    assert.ok(html.includes(text), text)
+  }
+  for (const privateValue of [owner, write, client_id, 'test-state', query.get('code_challenge')]) {
+    assert.ok(!html.includes(privateValue), 'consent HTML omits keys and authorization identifiers')
+  }
+  const inlineStyle = html.match(/<style>([\s\S]+)<\/style>/)?.[1]
+  assert.ok(inlineStyle)
+  const styleHash = createHash('sha256').update(inlineStyle).digest('base64')
+  assert.ok(consent.headers.get('Content-Security-Policy').includes(`style-src 'sha256-${styleHash}'`))
+  assert.match(html, /<button[^>]+form="cancel-request"[^>]+>Cancel<\/button>/)
+  const cancel = origin => get(auth, {
+    method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({decision: 'cancel'}),
+  })
+  assert.equal((await cancel('https://elsewhere.example')).status, 403)
+  const cancelled = await cancel(site)
+  assert.equal(cancelled.status, 302)
+  const denied = new URL(cancelled.headers.get('Location'))
+  assert.equal(denied.origin + denied.pathname, callback)
+  assert.equal(denied.searchParams.get('error'), 'access_denied')
+  assert.equal(denied.searchParams.get('state'), 'test-state')
+  assert.equal(denied.searchParams.get('iss'), site)
+  assert.equal(denied.searchParams.has('code'), false)
   const authorize = (key, origin = site) => get(auth, {
     method: 'POST', headers: { Origin: origin }, body: new URLSearchParams({owner: key}),
   })

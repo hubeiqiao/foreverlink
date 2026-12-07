@@ -246,7 +246,9 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, gear, d
   const hunterBis = new Set(Object.values(gear?.rank?.hunter || {}).flatMap(spec => Object.values(spec))
     .flatMap(rows => rows.map(([id]) => id)))
   const title = profile ? (args.lang === 'en' ? profile.name : profile.zh) : db?.zonesZh?.[requested] ?? requested ?? null
-  return {...base, status: char || c ? 'known' : 'unknown', upcoming, instance: title, attunement, durability, ammo, pet,
+  return {...base, status: char || c ? 'known' : 'unknown', upcoming,
+    ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using goals.example.json as a template.'}),
+    instance: title, attunement, durability, ammo, pet,
     as_of: latest([asOf(c, 'equip', 'bags', 'pet', 'stats', 'auras', 'quests'), ctx?.saved_at?.attune]),
     resistances: state?.stats?.resistances ?? null, focusResistance: profile?.resistance ?? null, worldBuffs, consumables,
     loot: loot ? {itemsIndexed: loot.length, hunterTargets: loot.filter(item => hunterBis.has(item) || item === 16665)

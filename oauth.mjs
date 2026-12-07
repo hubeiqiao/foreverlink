@@ -4,12 +4,119 @@ export { LiveState } from './live-do.mjs'
 
 const readScope = 'mcp:read'
 const chatgptRedirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
-const pageHeaders = (redirectOrigin) => ({
+const pageHeaders = (redirectOrigin, styleHash) => ({
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': `default-src 'none'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
+  'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'same-origin',
 })
+
+const consentStyles = `
+  :root {
+    color-scheme: light dark;
+    --background: #f3f5fa;
+    --surface: #fff;
+    --text: #14213a;
+    --muted: #47566f;
+    --border: #d5dbea;
+    --subtle: #edf2fa;
+    --accent: #254cba;
+    --button-text: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #101623;
+      --surface: #181f2f;
+      --text: #ebf0fb;
+      --muted: #bac6dd;
+      --border: #3b4760;
+      --subtle: #222d44;
+      --accent: #adc0ff;
+      --button-text: #102358;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: clamp(1rem, 5vw, 3rem);
+    font: 1rem/1.55 system-ui, sans-serif;
+    color: var(--text);
+    background: var(--background);
+  }
+  main {
+    width: min(100%, 36rem);
+    padding: clamp(1.25rem, 5vw, 2.5rem);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: var(--surface);
+  }
+  h1 { margin: 0; font-size: clamp(1.55rem, 5vw, 2rem); line-height: 1.15; }
+  p { margin: .75rem 0; }
+  .host { margin: .75rem 0 1.5rem; font-size: 1.1rem; }
+  code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  dl { margin: 1.25rem 0; padding: .75rem 1rem; border-radius: .625rem; background: var(--subtle); }
+  dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .15rem 1rem; padding: .25rem 0; }
+  dt, .hint { color: var(--muted); }
+  dd { margin: 0; font-weight: 600; min-width: 0; }
+  label { display: block; margin-top: 1.4rem; font-weight: 650; }
+  .hint { margin: .25rem 0 .6rem; font-size: .9rem; }
+  input, button { min-height: 2.75rem; border-radius: .45rem; font: inherit; }
+  input {
+    width: 100%;
+    padding: .55rem .75rem;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; margin-top: 1.5rem; }
+  button { border: 1px solid var(--border); padding: .45rem 1.2rem; color: var(--text); background: var(--surface); cursor: pointer; }
+  .allow { border-color: var(--accent); background: var(--accent); color: var(--button-text); font-weight: 650; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+`
+
+const escapeHtml = value => value.replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char])
+
+async function consentPage(workerHost, redirect) {
+  const bytes = new TextEncoder().encode(consentStyles)
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const styleHash = btoa(String.fromCharCode(...new Uint8Array(digest)))
+  return new Response(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Allow access to Forever MCP</title>
+  <style>${consentStyles}</style>
+</head>
+<body>
+  <main>
+    <h1>Connect ChatGPT to Forever MCP</h1>
+    <p class="host"><code>${escapeHtml(workerHost)}</code></p>
+    <p>Check that this is your Worker before entering your key.</p>
+    <dl>
+      <div><dt>Requesting client</dt><dd>ChatGPT</dd></div>
+      <div><dt>Redirect host</dt><dd><code>${escapeHtml(redirect.host)}</code></dd></div>
+    </dl>
+    <p><strong>Read-only access</strong> to your own character’s saved and live data. Nothing can be changed in game.</p>
+    <form id="cancel-request" method="post"></form>
+    <form method="post">
+      <label for="owner">Owner access key</label>
+      <p class="hint" id="owner-location">Find <code>owner_token</code> in your private <code>forever.config.json</code>.</p>
+      <input id="owner" name="owner" type="password" autocomplete="current-password" aria-describedby="owner-location" required maxlength="256">
+      <div class="actions">
+        <button type="submit" form="cancel-request" name="decision" value="cancel">Cancel</button>
+        <button type="submit" class="allow">Allow</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>`, {headers: pageHeaders(redirect.origin, styleHash)})
+}
 
 async function ownerMatches(input, secret) {
   if (typeof input !== 'string' || typeof secret !== 'string' || secret.length < 32 || input.length > 256) return false
@@ -18,7 +125,7 @@ async function ownerMatches(input, secret) {
   return crypto.subtle.timingSafeEqual(left, right)
 }
 
-function authorize(allowedRedirect, redirectOrigin) {
+function authorize(allowedRedirect, redirect) {
   return { async fetch(request, env) {
     const url = new URL(request.url)
     if (url.pathname !== '/authorize') return new Response(null, {status: 404})
@@ -33,18 +140,20 @@ function authorize(allowedRedirect, redirectOrigin) {
     if (flow.redirectUri !== allowedRedirect || flow.codeChallengeMethod !== 'S256' || !flow.codeChallenge || flow.responseType !== 'code') {
       return new Response('Invalid authorization parameters', {status: 400})
     }
-    if (request.method === 'GET') {
-      return new Response(`<!doctype html><meta name="viewport" content="width=device-width"><title>Forever private access</title>
-        <h1>Connect your private Forever character</h1><p>This app will be able to read character and market data.</p>
-        <form method="post"><label>Owner access key <input required type="password" name="owner" autocomplete="current-password" maxlength="256"></label>
-        <button type="submit">Allow read access</button></form>`, {headers: pageHeaders(redirectOrigin)})
-    }
+    if (request.method === 'GET') return consentPage(url.host, redirect)
     if (request.headers.get('Origin') !== url.origin) return new Response(null, {status: 403})
     let form
     try {
       form = await request.formData()
     } catch {
       return new Response(null, {status: 400})
+    }
+    if (form.get('decision') === 'cancel') {
+      const denied = new URL(allowedRedirect)
+      denied.searchParams.set('error', 'access_denied')
+      if (flow.state) denied.searchParams.set('state', flow.state)
+      if (flow.issuer) denied.searchParams.set('iss', flow.issuer)
+      return new Response(null, {status: 302, headers: {Location: denied.href, 'Cache-Control': 'no-store'}})
     }
     if (!await ownerMatches(form.get('owner'), env.OWNER_TOKEN) || env.OWNER_TOKEN === env.WRITE_TOKEN || env.OWNER_TOKEN === env.READ_TOKEN) {
       return new Response('Access denied', {status: 403, headers: {'Cache-Control': 'no-store'}})
@@ -75,7 +184,7 @@ export default {
       apiHandler: {fetch: (req, bindings, context) => context.auth?.scope.includes(readScope)
         ? handleMcp(req, bindings)
         : new Response(null, {status: 403})},
-      defaultHandler: authorize(redirectUri, redirect.origin),
+      defaultHandler: authorize(redirectUri, redirect),
       authorizeEndpoint: '/authorize',
       tokenEndpoint: '/token',
       clientRegistrationEndpoint: '/register',

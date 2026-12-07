@@ -113,6 +113,18 @@ English is the default for localized lookup names. Where a view supports it, pas
 
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 
-**Can I add a custom gold target?** Copy `goals.example.json` to `goals.json` and edit it locally. The next snapshot includes the configured goals, including any free-form notes. Amounts are in copper.
+**Can I add raid dates or a gold target?** Copy `goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"MC"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
+
+## Troubleshooting
+
+**Wrangler warns about missing OAuth scopes.** Run `npx wrangler whoami --json` and check `loggedIn`. A warning can appear while you are still signed in. If `loggedIn` is false, or deployment fails because it needs a scope you have not granted, run `npx wrangler login` and approve the requested Cloudflare permissions before retrying.
+
+**The first upload returns HTTP 500.** `python3 companion.py --once` retries network failures and HTTP 5xx responses up to twice, after 1 and 2 seconds. If the retries fail, use the final HTTP status and the Worker’s logs in the Cloudflare dashboard to diagnose the failure. For a 401, check that the configured Worker origin and local write key match the deployment.
+
+**Remove a test Worker and its ChatGPT connector.**
+
+1. Stop the test companion. If you installed its autostart job, use `python3 launch_agent.py --uninstall` from that checkout.
+2. In ChatGPT, open Settings → Plugins or Apps, select the test connector, and choose Disconnect. Remove or uninstall its custom app entry if it is still listed. For a managed workspace app, an admin can remove it from the workspace’s plugin settings. [ChatGPT connection settings](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt)
+3. Confirm the Worker name in the test checkout’s `wrangler.toml`. Run `npx wrangler delete --config wrangler.toml --dry-run` to preview, then remove `--dry-run` when you are ready to delete that Worker and its Durable Object data. In the Cloudflare dashboard, check Workers KV for the test OAuth namespace and delete it if it remains and is dedicated to this Worker. [Wrangler Worker deletion](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

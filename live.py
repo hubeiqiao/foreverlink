@@ -658,11 +658,12 @@ def make_alias(game, player=None):
 
 
 class Uploader:
-    def __init__(self, origin, get_token, market_ack, min_interval=2.0):
+    def __init__(self, origin, get_token, market_ack, min_interval=2.0, *, attempts=1):
         if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
             raise ValueError('Use the canonical HTTPS origin without a trailing slash')
         self.origin, self.get_token, self.min_interval = origin, get_token, min_interval
         self.last_sent, self.last_body, self.token = 0.0, None, None
+        self.attempts = attempts
         self.market_ack = market_ack
         self.open = urllib.request.build_opener(NoRedirect).open
         try:
@@ -692,15 +693,15 @@ class Uploader:
         return True
 
     def put(self, path, body):
+        from sync import send_upload
+
         if not self.token:
             self.token = self.get_token()
         req = urllib.request.Request(self.origin + path, body, {
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverMCP-live/1.0'}, method='PUT')
         try:
-            with self.open(req, timeout=15) as resp:
-                if resp.status != 204:
-                    raise ValueError('Unexpected upload status')
+            send_upload(self.open, req, timeout=15, attempts=self.attempts)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 self.token = None  # rotated token: read the Keychain again next time
@@ -754,7 +755,7 @@ def feed(fn, lines):
 
 def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None):
     from forever_config import Config
-    from sync import upload_token
+    from sync import UPLOAD_ERRORS, upload_status, upload_token
 
     player = player or discover(Config(game, state_file.parent))
     alias, saved = make_alias(game, player)
@@ -766,7 +767,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     chat = Tail(logs / 'WoWChatLog.txt', from_end=True)
     combat = {}
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
-    uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent')) if origin else None
+    uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
+                        attempts=3 if once else 1) if origin else None
     last_market = None
     local_picture = read_json(state_file) if not uploader else None
     try:
@@ -774,7 +776,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     except OSError:
         market_body = None
     backoff = 0.0
-    upload_failed = False
     next_beat = 0.0
     saved_file, saved_mtime = saved / 'ForeverLink.lua', None
     while True:
@@ -849,10 +850,11 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         state.farm_events.clear()
                         state.combat.pending.clear()
                         state.changed = False
-                except (urllib.error.URLError, OSError, ValueError, subprocess.CalledProcessError) as e:
-                    upload_failed = True
+                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
+                    if once:
+                        raise
                     code = getattr(e, 'code', None)
-                    print(f'live upload failed ({code or type(e).__name__}); retrying', file=sys.stderr, flush=True)
+                    print(f'live upload failed ({upload_status(e)}). Retrying.', file=sys.stderr, flush=True)
                     if code == 413 and e.url == origin + '/live':
                         state.trim()
                     backoff = time.time() + 15
@@ -861,8 +863,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 state.combat.pending.clear()
                 state.changed = False
         if once:
-            if upload_failed:
-                raise ValueError('Live upload failed.')
             return state
         time.sleep(interval)
 
@@ -880,7 +880,14 @@ def main():
     config = load_config(args.config, local=args.local, game=args.game, origin=args.origin, legacy=bool(args.origin))
     path = args.state or config.state_dir / 'live-state.json'
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region)
+    from sync import UPLOAD_ERRORS, upload_status
+
+    try:
+        run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region)
+    except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == '__main__':

@@ -8,6 +8,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 from forever_config import DEFAULT_CONFIG
@@ -84,6 +85,176 @@ def windows_task(args, log, user=None):
     return ET.tostring(task, encoding='unicode')
 
 
+class InstallError(Exception):
+    pass
+
+
+def scheduler(run, *command, allowed=(0,)):
+    name = ' '.join(command[:2]) if command[1] != '--user' else f'{command[0]} {command[2]}'
+    try:
+        result = run(list(command), capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise InstallError(f'{name} failed ({type(error).__name__})') from error
+    if allowed is not None and result.returncode not in allowed:
+        raise InstallError(f'{name} failed with exit status {result.returncode}')
+    return result
+
+
+def replace_job_file(path, contents):
+    if contents is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        replacement = Path(tmp) / path.name
+        replacement.write_bytes(contents)
+        replacement.replace(path)
+
+
+def restore_job(failure, restore, restored_message):
+    try:
+        restore()
+    except (InstallError, OSError) as error:
+        raise InstallError(f'{failure}. Recovery failed ({error}).') from failure
+    raise InstallError(f'{failure}. {restored_message}.') from failure
+
+
+def launchd_loaded(run, target):
+    status = scheduler(run, 'launchctl', 'print', target, allowed=None)
+    if status.returncode == 0:
+        return True
+    if status.returncode == 113 or b'could not find service' in status.stderr.lower():
+        return False
+    raise InstallError(f'launchctl print failed with exit status {status.returncode}')
+
+
+def unload_launchd(run, target, sleep):
+    result = scheduler(run, 'launchctl', 'bootout', target, allowed=None)
+    for attempt in range(21):
+        if not launchd_loaded(run, target):
+            return
+        if attempt < 20:
+            sleep(0.25)
+    raise InstallError(f'launchctl did not unload the companion (bootout status {result.returncode})')
+
+
+def install_launchd(plist, rendered, domain, *, run=subprocess.run, sleep=time.sleep):
+    previous = plist.read_bytes() if plist.exists() else None
+    target = f'{domain}/{LABEL}'
+    was_loaded = launchd_loaded(run, target)
+    if was_loaded:
+        if previous is None:
+            raise InstallError('The companion is loaded but its previous plist is missing')
+        unload_launchd(run, target, sleep)
+
+    def bootstrap():
+        scheduler(run, 'launchctl', 'bootstrap', domain, str(plist))
+
+    try:
+        replace_job_file(plist, rendered)
+        bootstrap()
+    except (InstallError, OSError) as failure:
+        def restore():
+            replace_job_file(plist, previous)
+            if launchd_loaded(run, target):
+                unload_launchd(run, target, sleep)
+            if was_loaded:
+                bootstrap()
+
+        message = 'Previous launchd configuration restored' if previous is not None else 'New plist removed'
+        restore_job(failure, restore, message)
+
+
+def install_systemd(file, unit, rendered, *, run=subprocess.run):
+    previous = file.read_bytes() if file.exists() else None
+
+    def call(*args, allowed=(0,)):
+        return scheduler(run, 'systemctl', '--user', *args, allowed=allowed)
+
+    active = call('is-active', unit, allowed=(0, 3, 4)).returncode == 0
+    enabled = call('is-enabled', unit, allowed=None).stdout.strip()
+    enabling = False
+    try:
+        replace_job_file(file, rendered.encode('utf-8'))
+        call('daemon-reload')
+        call('restart', unit)
+        enabling = True
+        call('enable', unit)
+    except (InstallError, OSError) as failure:
+        def restore():
+            # Run disable while the attempted unit file is still available to systemd.
+            try:
+                if enabling and enabled != b'enabled':
+                    call('disable', unit)
+            finally:
+                replace_job_file(file, previous)
+                call('daemon-reload')
+                call('restart' if active else 'stop', unit, allowed=(0,) if active else (0, 5))
+                if enabling and enabled == b'enabled-runtime':
+                    call('enable', '--runtime', unit)
+
+        message = 'Previous systemd configuration restored' if previous is not None else 'New unit file removed'
+        restore_job(failure, restore, message)
+
+
+def task_xml(raw):
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        xml = raw.decode('utf-16')
+    elif b'\x00' in raw[:32]:
+        xml = raw.decode('utf-16-le')
+    else:
+        xml = raw.decode('utf-8-sig')
+    # Re-encode the saved task as UTF-16 without copying a conflicting XML declaration.
+    xml = xml.strip()
+    if xml.startswith('<?xml'):
+        xml = xml.partition('?>')[2].lstrip()
+    enabled = ET.fromstring(xml).findtext('./{*}Settings/{*}Enabled', default='true') != 'false'
+    return xml, enabled
+
+
+def install_windows_task(task, rendered, *, run=subprocess.run):
+    def call(action, *args, allowed=(0,)):
+        return scheduler(run, 'schtasks', action, '/TN', task, *args, allowed=allowed)
+
+    query = call('/Query', '/XML', '/HRESULT', allowed=None)
+    if query.returncode == 0:
+        try:
+            previous, enabled = task_xml(query.stdout)
+        except (UnicodeError, ET.ParseError) as error:
+            raise InstallError('Could not read the existing scheduled task XML') from error
+        stopped = call('/End', allowed=None)
+        if ((stopped.returncode & 0xffffffff) not in (0, 0x8004130B)
+                and b'not currently running' not in stopped.stderr.lower()):
+            raise InstallError(f'schtasks /End failed with exit status {stopped.returncode}')
+    elif (query.returncode & 0xffffffff) in (2, 0x80070002) or b'cannot find the file specified' in query.stderr.lower():
+        previous, enabled = None, False
+    else:
+        raise InstallError(f'schtasks /Query failed with exit status {query.returncode}')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        xml = Path(tmp) / 'task.xml'
+
+        def register(contents):
+            xml.write_text(contents, encoding='utf-16')
+            call('/Create', '/XML', str(xml), '/F')
+
+        created = False
+        try:
+            register(rendered)
+            created = True
+            call('/Run')
+        except (InstallError, OSError) as failure:
+            def restore():
+                if previous is not None:
+                    register(previous)
+                    if enabled:
+                        call('/Run')
+                elif created:
+                    call('/Delete', '/F')
+
+            message = 'Previous scheduled task restored' if previous is not None else 'New task was not kept'
+            restore_job(failure, restore, message)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
@@ -107,14 +278,13 @@ def main():
         plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
         domain = f'gui/{os.getuid()}'
         rendered = launchd_plist(args, log)
-        if options.install or options.uninstall:
-            subprocess.run(['launchctl', 'bootout', f'{domain}/{LABEL}'], capture_output=True)
-            if options.install:
-                plist.parent.mkdir(parents=True, exist_ok=True)
-                plist.write_bytes(rendered)
-                subprocess.run(['launchctl', 'bootstrap', domain, str(plist)], check=True)
-            else:
-                plist.unlink(missing_ok=True)
+        if options.install:
+            install_launchd(plist, rendered, domain)
+        elif options.uninstall:
+            target = f'{domain}/{LABEL}'
+            if launchd_loaded(subprocess.run, target):
+                unload_launchd(subprocess.run, target, time.sleep)
+            plist.unlink(missing_ok=True)
         else:
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
@@ -124,11 +294,7 @@ def main():
         elif options.install:
             who = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True)
             sid = next(csv.reader(who.splitlines()))[1]
-            with tempfile.TemporaryDirectory() as tmp:
-                xml = Path(tmp) / 'task.xml'
-                xml.write_text(windows_task(args, log, sid), encoding='utf-16')
-                subprocess.run(['schtasks', '/Create', '/TN', task, '/XML', str(xml), '/F'], check=True)
-            subprocess.run(['schtasks', '/Run', '/TN', task], check=True)
+            install_windows_task(task, windows_task(args, log, sid))
         else:
             print(windows_task(args, log, getpass.getuser()))
     else:
@@ -136,11 +302,7 @@ def main():
         config_home = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
         file = config_home / 'systemd/user' / unit
         if options.install:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(systemd_unit(args, log), encoding='utf-8')
-            subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
-            subprocess.run(['systemctl', '--user', 'enable', unit], check=True)
-            subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
+            install_systemd(file, unit, systemd_unit(args, log))
         elif options.uninstall:
             subprocess.run(['systemctl', '--user', 'disable', '--now', unit], check=True)
             file.unlink(missing_ok=True)
@@ -150,4 +312,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (InstallError, OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f'Companion autostart failed. {error}') from None
