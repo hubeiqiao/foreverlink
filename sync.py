@@ -24,7 +24,13 @@ UPLOAD_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, HTTPExcep
 
 
 def upload_status(error):
-    return f'HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+    if isinstance(error, urllib.error.HTTPError):
+        return f'HTTP {error.code}'
+    if isinstance(error, subprocess.TimeoutExpired):
+        cmd = error.cmd if isinstance(error.cmd, (list, tuple)) else [error.cmd]
+        script = Path(str(cmd[1] if len(cmd) > 1 else cmd[0])).name
+        return f'TimeoutExpired: {script} after {error.timeout:g}s'
+    return type(error).__name__
 
 
 def send_upload(open_request, request, timeout, *, attempts=1):

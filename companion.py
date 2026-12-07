@@ -15,6 +15,26 @@ from state_files import file_lock
 from sync import UPLOAD_ERRORS, refresh, upload_status
 
 
+class Stamped:
+    """Prefixes each stderr line with local time, so background logs show when a failure happened."""
+
+    def __init__(self, stream):
+        self.stream, self.fresh = stream, True
+
+    def write(self, text):
+        out = []
+        for part in text.splitlines(keepends=True):
+            if self.fresh:
+                out.append(time.strftime('%Y-%m-%d %H:%M:%S '))
+            out.append(part)
+            self.fresh = part.endswith('\n')
+        self.stream.write(''.join(out))
+        return len(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
@@ -24,6 +44,8 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     if not args.autostart_log:
+        if not sys.stderr.isatty():
+            sys.stderr = Stamped(sys.stderr)
         return run(args)
 
     # Task Scheduler's Exec action has no environment or stderr settings.
@@ -31,7 +53,7 @@ def main():
 
     os.environ['PATH'] = autostart_path(sys.executable, sys.platform)
     args.autostart_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with args.autostart_log.open('a', encoding='utf-8', buffering=1) as log, redirect_stderr(log):
+    with args.autostart_log.open('a', encoding='utf-8', buffering=1) as log, redirect_stderr(Stamped(log)):
         return run(args)
 
 
