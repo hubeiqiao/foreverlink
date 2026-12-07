@@ -1,5 +1,7 @@
 # Supported addons
 
+Install optional addons separately. ForeverLink reads installed addon files and creates lookup data in your private state or configured Worker. Keep addon catalogs, generated exports, SavedVariables and logs out of contributions. Check the license of the exact upstream files before redistributing any of that data. [QuestieDB licensing](https://github.com/Questie/QuestieDB/blob/master/LICENSE.md) · [DungeonsForever licensing](https://www.curseforge.com/wow/addons/dungeonsforever) · [Attune licensing](https://www.curseforge.com/wow/addons/attune)
+
 Install third-party addons from their CurseForge pages and select a file compatible with WoW Forever. The companion reads the listed files from your installation at runtime. This repository and its releases never redistribute third-party addon files, databases or your generated state. A self-hosted Worker receives parsed subsets for the selected tools. Live data from the ForeverLink addon is available without the recommended or optional addons.
 
 ## Required

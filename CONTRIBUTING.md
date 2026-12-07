@@ -4,6 +4,8 @@ Use synthetic game logs and SavedVariables in tests. Scrub issue reports and exa
 
 Use Node.js 22.12+, Python 3.10+, and LuaJIT. Install the pinned Node packages with `npm ci`. For the CBOR tests install the optional Python dependency with `python3 -m pip install -r requirements.txt`.
 
+GitHub Actions runs the offline Node checks, both Python unittest commands and the LuaJIT addon harness. The commands below also cover the synthetic live fixture, tool evaluation and a local Worker build.
+
 ```sh
 luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua
 python3 -m unittest discover -s tests

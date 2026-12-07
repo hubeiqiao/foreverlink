@@ -13,7 +13,7 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 
 ## Quick start
 
-Copy the contents of [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI while it is open in this checkout. For manual setup, follow the steps below.
+Clone the repository or download and extract its source archive. Open a terminal in the ForeverLink directory. For guided setup, paste [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI opened in that directory.
 
 1. Install Node.js 22.12+ and Python 3.10+. Run `npm ci` here. Python needs no packages for the basic path. See [ADDONS.md](docs/ADDONS.md) for optional data sources, CBOR support and LuaJIT.
 2. Find the `_forever_` directory under your World of Warcraft installation. Copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable the ForeverLink addon, log into the intended character, run `/reload` and wait for the loading screen to finish.
@@ -79,8 +79,8 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 ### Self-hosted Cloudflare setup
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
-2. Run `npm ci && npm run deploy` and sign in to Cloudflare in your browser if prompted. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
-3. In ChatGPT on the web, open **Plugins** or **Apps** and add a custom MCP server at the printed `/mcp` URL. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy` (which runs `node deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
+3. In ChatGPT on the web, open **Plugins** or **Apps** and add a custom MCP server at the printed `/mcp` URL. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 
@@ -127,7 +127,7 @@ World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 - The companion does not read game memory, inject code, modify game files or send keystrokes. It never moves your character, trades or posts auctions. It only reads files the game itself writes to disk, such as logs and addon SavedVariables. Combat log uploaders and auction desktop apps work the same way.
 - Market prices come only from scans you run in game. When you open the auction house, the ForeverLink addon requests your own listings once. It never searches the market.
 
-Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Blizzard can also change or remove the addon APIs this project relies on. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
 ## FAQ
 

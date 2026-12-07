@@ -1,6 +1,6 @@
 # ForeverLink security
 
-Use your repository host’s private vulnerability-reporting feature when available. If it is unavailable, open a public issue asking for a private contact channel and leave out the technical details until a maintainer responds. Include the affected revision, impact, and a reproduction with synthetic data in the private report. Keep credentials and gameplay records out of reports.
+On GitHub, use **Security → Report a vulnerability** when private reporting is enabled. If that option is unavailable, open an issue asking a maintainer for a private contact channel. Share the affected revision, impact and a reproduction using synthetic data in the private report. Keep credentials and gameplay records private.
 
 The companion reads local files. Treat your private configuration and state directory as sensitive and restrict access to your OS account. Keep Cloudflare consent, write and optional read keys separate. Use the exact OAuth callback supplied by your client. Keep the Worker origin restricted to the HTTPS hostname you control.
 
