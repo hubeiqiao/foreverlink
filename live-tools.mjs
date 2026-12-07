@@ -178,12 +178,13 @@ function missing(c, kind, hint) {
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
 }
 
-export function itemNames(c, snapChar, args = {}, questdb = null) {
-  const names = {...(snapChar?.savedRecipes?.itemNames || {})}
-  // Live names come in the game client's locale; keep Chinese ones out of English answers.
-  const fits = name => zh(args) || !/[\u3400-\u9fff]/.test(name)
-  for (const p of c?.sections?.prices?.data?.prices || []) if (p.name && fits(p.name)) names[p.id] = p.name
-  for (const e of c?.events || []) if (e.kind === 'loot' && e.data?.name && fits(e.data.name)) names[e.data.id] = e.data.name
+export function itemNames(c, snapChar, args = {}, questdb = null, base = {}) {
+  const names = {...base}
+  for (const [k, v] of Object.entries(snapChar?.savedRecipes?.itemNames || {})) if (!zh(args) || !names[k]) names[k] = v
+  // Live names come in the game client's locale: in English answers they only fill gaps.
+  const put = (id, name) => { if (name && (zh(args) || !/[\u3400-\u9fff]/.test(name) || !names[id])) names[id] = name }
+  for (const p of c?.sections?.prices?.data?.prices || []) put(p.id, p.name)
+  for (const e of c?.events || []) if (e.kind === 'loot') put(e.data?.id, e.data?.name)
   if (zh(args)) {
     for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] = e.zn
     Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
@@ -343,7 +344,7 @@ function myAuctions(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const {houses, results, byHouse, postings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
-  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const listings = Object.entries(houses).flatMap(([house, {at, items}]) => {
     const book = priceBook(c, snapshot, snapChar, now, house, items.map(r => r.item))
     return items.map(r => {
@@ -367,8 +368,8 @@ function myAuctions(live, snapshot, args, now) {
 function priceHistory(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
-  const en = {...snapshot?.auctionItems?.itemNames, ...itemNames(c, snapChar, {lang: 'en'})}
-  const cn = {...snapshot?.auctionItems?.itemNamesZh, ...itemNames(c, snapChar)}
+  const en = itemNames(c, snapChar, {lang: 'en'}, null, snapshot?.auctionItems?.itemNames)
+  const cn = itemNames(c, snapChar, {}, null, snapshot?.auctionItems?.itemNamesZh)
   const term = String(args.item ?? '').trim().toLowerCase()
   const matches = [...new Set([en, cn].flatMap(names => Object.keys(names).filter(k => names[k].toLowerCase() === term)))]
   const item = /^\d+$/.test(term) ? Number(term) : matches.length === 1 ? Number(matches[0]) : null
@@ -494,7 +495,7 @@ function vendorFlips(live, snapshot, args, now) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const facts = vendorFacts(c, snapChar, snapshot)
-  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
     (c?.sections?.[k]?.data?.prices || []).map(p => p.id)), ...['faction', 'neutral'].flatMap(house => {
     const scan = fullScan(c, snapshot, snapChar, house)
@@ -632,7 +633,7 @@ function craftPlan(live, snapshot, args, now) {
   const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
   const nbook = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
   const facts = vendorFacts(c, snapChar, snapshot)
-  const names = {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {}), ...itemNames(c, snapChar, args)}
+  const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const rname = recipeNamer(snapChar, {})
   const filter = (args.recipe || '').toLowerCase()
   const rank = RANKS[args.sort] ? args.sort : 'profit'

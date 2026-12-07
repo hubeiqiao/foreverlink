@@ -269,8 +269,8 @@ export function companionQuery(snapshot, live, name, args = {}, now = Date.now()
   const char = snapshot?.characters?.find(c => c.id === id)
   const c = live?.characters?.[id]
   const base = {character: id, feed: feedStatus(live, c, now)}
-  const names = {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh),
-    ...itemNames(c, char, args)}
+  const names = itemNames(c, char, args, null,
+    {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh)})
   const view = {tools: [], encounters: [], ...options, snapshot, live, args, now, id, char, c, base, names}
   if (name === 'whoami') return onboarding(view)
   if (name === 'loadout_audit') return audit(view)
