@@ -129,6 +129,8 @@ World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
 Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
+Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+
 ## FAQ
 
 **Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
