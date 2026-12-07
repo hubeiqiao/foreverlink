@@ -169,7 +169,7 @@ class SetupTests(unittest.TestCase):
                     patch.object(sys, 'argv', ['companion.py', '--autostart-log', str(log)]), \
                     patch('companion.run', side_effect=run):
                 self.assertEqual(companion.main(), 1)
-            self.assertEqual(log.read_text(encoding='utf-8'), 'fixture diagnostic\n')
+            self.assertRegex(log.read_text(encoding='utf-8'), r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d fixture diagnostic\n$')
 
 class AutostartInstallTests(unittest.TestCase):
     def setUp(self):
