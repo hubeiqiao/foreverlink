@@ -1,0 +1,29 @@
+import data from './character.json' with {type: 'json'}
+import {assembleState, instructions, mergeMarket} from '../mcp-core.mjs'
+import {tools} from '../tool-query.mjs'
+import {handleMcp} from '../worker.mjs'
+
+const about = 'Uses a synthetic sample character. Install ForeverLink for your own character at https://github.com/hubeiqiao/foreverlink.'
+const securitySchemes = [{type: 'noauth'}]
+const demo = {
+  state: assembleState(data.snapshot, mergeMarket(data.live, data.market), data.db, {
+    demo: true, farm: data.live.farm, combat: data.live.combat, raidPreparation: data.raidPreparation,
+  }),
+  now: data.now,
+  instructions: about + ' ' + instructions,
+  tools: tools.map(tool => ({
+    ...tool, description: about + ' ' + tool.description, securitySchemes,
+    _meta: {...tool._meta, securitySchemes},
+  })),
+}
+
+export default {async fetch(request, env) {
+  const headers = {'Cache-Control': 'no-store'}
+  const url = new URL(request.url)
+  if (env.DEMO_MODE !== '1' || url.pathname !== '/mcp') return new Response(null, {status: 404, headers})
+  const origin = request.headers.get('Origin')
+  if (origin !== null && origin !== url.origin) return new Response(null, {status: 403, headers})
+  const response = await handleMcp(request, env, demo)
+  response.headers.set('Cache-Control', 'no-store')
+  return response
+}}

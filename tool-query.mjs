@@ -7,6 +7,7 @@ import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
 import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
+import {cardTool} from './character-card.mjs'
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
@@ -57,6 +58,7 @@ export const tools = Object.entries(groups).map(([name, {question, views}]) => (
     view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},
   }},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+  ...(['character', 'readiness'].includes(name) ? cardTool : {}),
 }))
 const catalog = tools.map(t => ({...t, views: Object.fromEntries(Object.entries(groups[t.name].views)
   .map(([view, key]) => [view, byName.get(key).description.split('. ')[0]]))}))
@@ -187,3 +189,5 @@ function priceNow(d, live, args, now, db) {
 export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',
   'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'character', 'talents', 'reputation',
   'professions', 'craft_plan', 'vendor_flips', 'price', 'price_history', 'loadout_audit', 'my_auctions', 'dungeon_log', 'income', 'my_combat', 'net_worth', 'live_status'].includes(name)
+
+export const loadCatalog = name => needsCatalog(name) || name === 'summary' || name === 'pvp_status'
