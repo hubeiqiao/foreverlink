@@ -2,7 +2,7 @@
 
 English | [简体中文](EXAMPLES.zh-CN.md)
 
-Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. The gold and action bar answers were asked again on December 8, after fixes to both views. The character name is left out. The images recreate the ChatGPT window for legibility; the quoted text below each one is the source.
+Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. The gold and action bar answers were asked again on December 8, after fixes to both views. The character name is left out. The raid night and crafting images are real ChatGPT captures; the others recreate the ChatGPT window for legibility. The quoted text below each one is the source.
 
 The questions were asked in ChatGPT on the web with extended thinking. Each took 20–110 seconds. To set up the same thing, see [Set up ForeverLink in ChatGPT](CHATGPT.md). Local clients such as Claude Desktop, Claude Code and Codex use the same eight tools.
 
@@ -51,6 +51,8 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 > At level 60, prioritize gear, gold and useful reputation rather than clearing every quest simply because it exists. Your quest log is not a contractual obligation.
 
 ## Raid night: am I ready for all three raids?
+
+<img src="assets/examples/raid.png" alt="Real ChatGPT capture: the readiness card ChatGPT drew for a level 60 Night Elf Hunter" width="100%">
 
 > **You:** @ForeverLink Three raids open tomorrow: Onyxia's Lair, Barrow Deeps and Hyjal Summit. Am I ready for each one? Show me a readiness card per raid and what I should fix tonight.
 

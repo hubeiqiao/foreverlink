@@ -36,11 +36,11 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 | *Which spells are missing from my action bars?* | `readiness` → `loadout` | Learned spells missing from bars, recommended spells absent from the book and lower ranks in use. Rotation guidance currently covers Hunters. |
 
 <p align="center">
-  <img src="docs/assets/examples/raid.png" alt="ChatGPT answering whether the character is ready for Onyxia's Lair, with a readiness table" width="49%">
-  <img src="docs/assets/examples/quests.png" alt="ChatGPT listing quests ready to turn in with map coordinates" width="49%">
+  <img src="docs/assets/examples/raid.png" alt="Real ChatGPT capture: a raid readiness card for a level 60 Night Elf Hunter" width="49%">
+  <img src="docs/assets/examples/crafting.png" alt="Real ChatGPT capture: a week's gold plan from every learned recipe and both auction houses" width="49%">
 </p>
 
-<p align="center"><sub>Answers shortened from real ChatGPT conversations; window recreated for legibility.</sub></p>
+<p align="center"><sub>Real ChatGPT answers, cropped.</sub></p>
 
 See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES.zh-CN.md)) for full answers to these and other questions.
 
