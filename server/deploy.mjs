@@ -255,7 +255,7 @@ async function deploy({name, 'account-id': requestedAccount}) {
 In ChatGPT on the web, open Plugins (or Apps), add a custom MCP server and select OAuth.
 Use dynamic client registration. If ChatGPT shows a callback, copy that exact URL into CHATGPT_REDIRECT_URI and rerun this command.
 Connect and enter owner_token from your private forever.config.json only on your Worker’s consent page.
-Run python3 companion/companion.py to start the companion.`)
+Run python3 companion/companion.py --once to send the first snapshot, then python3 companion/launch_agent.py --install to keep uploading at sign-in.`)
 }
 
 async function deployDemo(dryRun, accountId) {

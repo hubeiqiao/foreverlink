@@ -6,7 +6,7 @@ Use ChatGPT on the web with a plan or workspace that allows custom MCP servers. 
 
 ## ForeverLink Cloud (easiest)
 
-ForeverLink Cloud hosts your data on Cloudflare. You can use it without a Cloudflare account.
+ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
 
 1. From the ForeverLink folder, run `python3 companion/companion.py --register-cloud` to register and get an eight-character pairing code. Use `python` on Windows if needed.
 2. Log into your character and run `/reload`. When ready to send your data to ForeverLink Cloud, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install` to keep uploading at sign-in.
@@ -52,7 +52,7 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 
 4. Read the risk notice, tick **I understand and want to continue**, and create the server.
 5. Open the new connector, review the tools and select **Install** if offered. Choose **Connect**.
-6. For ForeverLink Cloud, confirm the consent page is on `foreverlink-cloud.hubeiqiao.workers.dev`, enter your pairing code and select **Allow read access**. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
+6. For ForeverLink Cloud, confirm the consent page is on `foreverlink-cloud.hubeiqiao.workers.dev`, enter your pairing code, select **Continue**, then **Allow read access**. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
 
 ## Check the connection
 
