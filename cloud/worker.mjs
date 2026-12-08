@@ -2,6 +2,7 @@ import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
 import {iconPath, iconResponse} from '../server/icons.mjs'
+import {themed} from './theme.mjs'
 import {mcpDenied} from './account.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
@@ -16,7 +17,7 @@ const pageHeaders = {
 }
 function page(html, redirect, status = 200, headers) {
   const action = redirect ? `'self' ${new URL(redirect).origin}` : "'none'"
-  return new Response(html, {status, headers: {...pageHeaders, ...headers,
+  return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
     'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
   }})
 }
@@ -100,36 +101,32 @@ const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 function consent(redirect, message = '', status = 200, headers, confirmation) {
   const provider = redirects.get(redirect)
   const detail = confirmation && (confirmation.label
-    ? 'Character: ' + escapeHtml(confirmation.label)
+    ? 'Character: <strong>' + escapeHtml(confirmation.label) + '</strong>'
     : 'Code expires at ' + new Date(confirmation.expires).toISOString().slice(11, 16) + ' UTC')
+  const host = new URL(redirect).host
   return page(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect ForeverLink to ${provider}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
-<style>
-  :root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
-  main { max-width: 34rem; margin: 8vh auto; padding: 1rem; }
-  input, button { font: inherit; min-height: 2.75rem; padding-inline: .75rem; }
-  input { width: min(13rem, 90%); display: block; margin: .5rem 0 1rem; }
-  a, button { margin-inline-end: .65rem; }
-</style>
-<main>
+<main class="consent">
   <h1>Connect ForeverLink to ${provider}</h1>
-  <p>After you allow access, you’ll return to <strong>${new URL(redirect).host}</strong>.</p>
-  <p>Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity. It can’t change your character or play the game.</p>
-  <p>${detail || 'Use the eight-character code from the ForeverLink companion.'}</p>
-  ${message ? `<p role="alert">${message}</p>` : ''}
+  <p class="dest">After you allow access, you’ll return to <strong class="pill">${host}</strong></p>
+  <p class="scope">Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.</p>
+  <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>It can’t change your character or play the game.</span></p>
+  ${confirmation ? `<p class="who">${detail}</p>` : ''}
+  ${message ? `<p class="alert" role="alert">${message}</p>` : ''}
   <form id="cancel" method="post"></form>
-  <form method="post">
-    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">
-    <button type="submit">Allow read access</button>` : `<label for="pair">Pairing code</label>
-    <input id="pair" name="pair" type="password" required autocomplete="off" autocapitalize="characters" maxlength="8" minlength="8" spellcheck="false">
-    <button type="submit">Continue</button>`}
-    <button form="cancel" name="decision" value="cancel">Cancel</button>
+  <form class="decide" method="post">
+    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">` : `<label for="pair">Pairing code</label>
+    <input class="code" id="pair" name="pair" type="text" required autofocus autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
+    <p class="hint" id="pair-hint">Use the eight-character code from the ForeverLink companion.</p>`}
+    <div class="actions">
+      <button class="primary" type="submit">${confirmation ? 'Allow read access' : 'Continue'}</button>
+      <button class="quiet" form="cancel" name="decision" value="cancel">Cancel</button>
+    </div>
   </form>
-  <p><a href="/privacy">Privacy</a> <a href="/support">Support</a></p>
 </main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin'})
 }
 
