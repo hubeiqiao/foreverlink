@@ -45,8 +45,17 @@ def main():
     parser.add_argument('--local', action='store_true', help='Skip all uploads, even with a Cloudflare configuration')
     parser.add_argument('--once', action='store_true', help='Capture one saved snapshot and one log batch')
     parser.add_argument('--autostart-log', type=Path, help=argparse.SUPPRESS)
+    cloud = parser.add_mutually_exclusive_group()
+    cloud.add_argument('--register-cloud', action='store_true', help='Set up ForeverLink Cloud and display a pairing code')
+    cloud.add_argument('--pair', action='store_true', help='Display a fresh ForeverLink Cloud pairing code')
+    cloud.add_argument('--delete-cloud-account', action='store_true', help='Erase your hosted account and unlink this companion')
     args = parser.parse_args()
     os.umask(0o077)
+    if args.register_cloud or args.pair or args.delete_cloud_account:
+        from cloud_client import cloud_command
+
+        action = 'register' if args.register_cloud else 'pair' if args.pair else 'delete'
+        return cloud_command(args.config, action)
     if not args.autostart_log:
         if not sys.stderr.isatty():
             sys.stderr = Stamped(sys.stderr)
@@ -172,8 +181,9 @@ def run(args):
                     threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
                                      daemon=True).start()
         try:
+            cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
             live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
-                     player=player, token=config.write_token, region=config.region)
+                     player=player, token=config.write_token, region=config.region, **cloud)
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1
