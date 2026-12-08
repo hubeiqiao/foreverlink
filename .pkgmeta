@@ -10,7 +10,6 @@ ignore:
   - docs
   - tests
   - tools
-  - web
   - attune_export.lua
   - gear_export.lua
   - export.sh

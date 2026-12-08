@@ -348,33 +348,6 @@ C_TradeSkillUI = {
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
-if scenario == "readiness-card" then
-  local slots = {[0] = 3030, [5] = 900001, [15] = 900002}
-  local bags = {[0] = {{16309, 1}, {3030, 1200}}, [-1] = {{12065, 1}, {11311, 1}}}
-  function UnitFullName() return "SampleHunter" end
-  function GetRealmName() return "" end
-  function UnitRace() return "Night Elf", "NightElf" end
-  function UnitLevel() return 60 end
-  function UnitResistance() return 0, 0 end
-  function UnitUsesAmmo() return true end
-  function GetPetHappiness() return 2, 100, 0 end
-  function GetInventoryItemID(_, slot) return slots[slot] end
-  function GetInventoryItemLink(_, slot)
-    if slots[slot] then return ("item:%d:%d:0"):format(slots[slot], slot == 5 and 1 or 0) end
-  end
-  function GetInventoryItemDurability(slot)
-    if slot == 5 then return 32, 80 end
-    if slot == 15 then return 38, 40 end
-  end
-  C_Container = {
-    GetContainerNumSlots = function(bag) return #(bags[bag] or {}) end,
-    GetContainerItemInfo = function(bag, slot)
-      local row = bags[bag] and bags[bag][slot]
-      if row then return {itemID = row[1], stackCount = row[2]} end
-    end,
-  }
-end
-
 local chunk = assert(loadfile(path))
 chunk("ForeverLink")
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
@@ -382,34 +355,6 @@ local function drain() while #timers > 0 do local t = table.remove(timers, 1); t
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
-if scenario == "readiness-card" then
-  fire("BANKFRAME_OPENED")
-  fire("MERCHANT_SHOW")
-  drain()
-
-  local function literal(value, depth)
-    local kind = type(value)
-    if kind == "string" then return string.format("%q", value) end
-    if kind ~= "table" then return tostring(value) end
-    local keys, parts = {}, {}
-    for key in pairs(value) do keys[#keys + 1] = key end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
-      parts[#parts + 1] = string.rep("  ", depth + 1) .. "[" .. literal(key, depth + 1) .. "] = " ..
-        literal(value[key], depth + 1) .. ",\n"
-    end
-    if #parts == 0 then return "{}" end
-    return "{\n" .. table.concat(parts) .. string.rep("  ", depth) .. "}"
-  end
-
-  local saved = {last = {}}
-  for _, kind in ipairs({"player", "bags", "bank", "equip", "stats", "pet", "repair", "rep"}) do
-    saved.last[kind] = assert(ForeverLinkDB.last[kind], "missing " .. kind .. " capture")
-    saved.last[kind].session = "sample"
-  end
-  io.write("-- Fully synthetic addon harness capture. See docs/CARD.md.\nForeverLinkDB = ", literal(saved, 0), "\n")
-  return
-end
 fire("TRADE_SKILL_SHOW")
 drain()
 -- A duplicate update must not produce a second quests record.
