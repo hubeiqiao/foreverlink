@@ -14,6 +14,12 @@
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界 Forever 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
+```text
+按照 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 帮我为魔兽世界 Forever 角色安装 ForeverLink，用中文回复我
+```
+
+<p align="center">粘贴到 Claude Code、Codex 或 Gemini CLI 里，在任意文件夹打开都可以。</p>
+
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="播放 40 秒演示。ChatGPT 对“这周怎么赚金币？”的真实回答：一份赚金计划，现有 329.72g，目标 900g，筛了 206 个配方；还有拍卖行对比，瑟银之箭在中立拍卖行卖 59c，联盟拍卖行 30c，挂出去的箭 98.2% 都卖掉了。" width="100%"></a></p>
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
@@ -37,12 +43,6 @@
 
 - **不用安装：** 把 `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 Claude Desktop 或自托管的 ChatGPT 线路。[Windows 设置](docs/WINDOWS.md)
-- **交给 AI 编程助手：** 把下面这句粘贴到 Claude Code、Codex 或 Gemini CLI。
-
-  ```text
-  Set up ForeverLink on this computer by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
-  ```
-
 - **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本），然后按[快速开始](#快速开始)操作。
 - **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
 

@@ -14,6 +14,12 @@
 
 <h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
+```text
+Install ForeverLink for my WoW Forever character by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
+```
+
+<p align="center">Paste this into Claude Code, Codex or Gemini CLI, opened in any folder.</p>
+
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan with 329.72g of a 900g target and 206 recipes screened, and an auction house comparison where Thorium Headed Arrows sell for 59c on the neutral house against 30c on Alliance, with 98.2% of listed arrows sold." width="100%"></a></p>
 
 A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
@@ -37,12 +43,6 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 - **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
 - **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures Claude Desktop or the self-hosted ChatGPT route. [Windows setup](docs/WINDOWS.md)
-- **With an AI coding agent:** paste this into Claude Code, Codex or Gemini CLI.
-
-  ```text
-  Set up ForeverLink on this computer by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
-  ```
-
 - **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
 - **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
 
