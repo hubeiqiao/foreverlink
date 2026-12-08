@@ -10,7 +10,7 @@
   <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="ForeverLink addon on CurseForge"></a>
 </p>
 
-<p align="center"><b>Ask ChatGPT or Claude about your own WoW Forever character.</b></p>
+<p align="center"><b>ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</b></p>
 
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="Real ChatGPT recordings, sped up: asking whether a WoW Forever Hunter is ready for raid night" width="100%"></a></p>
 

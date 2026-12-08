@@ -6,6 +6,7 @@
 //   data-layer.png (1600 wide), data-layer@2x.png (3200 wide) and data-layer-social.png (1200x630)
 // Pages are captured at 2x; icons stay nearest-neighbour. The 1x files are downscaled with sips (macOS).
 // The icons are Blizzard art and are not committed: point FOREVERLINK_ICONS at a local copy.
+// Brand marks are optional: FOREVERLINK_LOGOS (default $FOREVERLINK_ICONS/logos) with <slug>.svg files.
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -20,7 +21,13 @@ if (!icons || !fs.existsSync(path.join(icons, "inv_misc_bag_08.jpg")))
 (async () => {
   const out = path.resolve(process.argv[2] || path.join(__dirname, "../../docs/assets"));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "readme-art-"));
-  const q = "?icons=" + encodeURIComponent(pathToFileURL(path.resolve(icons)).href);
+  let q = "?icons=" + encodeURIComponent(pathToFileURL(path.resolve(icons)).href);
+  // Optional brand marks (Simple Icons SVGs named <slug>.svg). Missing marks fall back to text only.
+  const logos = process.env.FOREVERLINK_LOGOS || path.join(icons, "logos");
+  if (fs.existsSync(logos)) {
+    const have = fs.readdirSync(logos).filter(f => f.endsWith(".svg")).map(f => f.slice(0, -4));
+    q += "&logos=" + encodeURIComponent(pathToFileURL(path.resolve(logos)).href) + "&have=" + have.join(",");
+  }
   const page_ = name => pathToFileURL(path.join(__dirname, name)).href + q;
   // Uses the installed Google Chrome so no browser download is needed.
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || "chrome" });
