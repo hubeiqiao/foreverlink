@@ -2,16 +2,20 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-ChatGPT reaches ForeverLink through a Cloudflare Worker in your own account. The companion on your computer uploads your character data to that Worker, and ChatGPT reads it over OAuth. Nothing goes to a shared server.
+Use ChatGPT on the web with a plan or workspace that allows custom MCP servers. Install Node.js 22.12+, Python 3.10+ and the ForeverLink addon first. Follow [Quick start](../README.md#quick-start), steps 1–3, from a permanent ForeverLink folder so autostart can find it.
 
-You need:
+## ForeverLink Cloud (easiest)
 
-- a ChatGPT plan that allows custom MCP servers (custom plugins), on the web at chatgpt.com;
-- a free Cloudflare account;
-- Node.js 22.12+ and Python 3.10+;
-- the ForeverLink addon installed in WoW Forever ([Quick start](../README.md#quick-start), steps 1–3).
+ForeverLink Cloud hosts your data on Cloudflare. You can use it without a Cloudflare account.
 
-## 1. Deploy your Worker
+1. From the ForeverLink folder, run `python3 companion/companion.py --register-cloud` to register and get an eight-character pairing code. Use `python` on Windows if needed.
+2. Log into your character and run `/reload`. When ready to send your data to ForeverLink Cloud, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install` to keep uploading at sign-in.
+3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp`. If the code expires after ten minutes, run `python3 companion/companion.py --pair` for a fresh one.
+4. [Check the connection](#check-the-connection) in a new chat.
+
+## Self-hosted Cloudflare
+
+Use a free Cloudflare account to deploy and store data in your own Worker.
 
 In the ForeverLink directory:
 
@@ -28,17 +32,13 @@ https://foreverlink.<your-subdomain>.workers.dev/mcp
 
 It also writes `write_token` and `owner_token` to your private `forever.config.json`. Keep both out of chats, screenshots and Git. With more than one Cloudflare account, add `-- --account-id <id>`.
 
-## 2. Start the companion
+Log into your character and run `/reload`. When ready to send data to your Worker, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install`. Use the URL printed by deployment to add the connector below.
 
-```sh
-python3 companion/companion.py
-```
+If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy` again.
 
-Log into your character and run `/reload` once. The companion uploads your data within a few seconds. To keep it running in the background, run `python3 companion/launch_agent.py --install`.
+## Add ForeverLink to ChatGPT
 
-## 3. Add ForeverLink to ChatGPT
-
-1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins).
+1. Open **Plugins** or **Apps** in ChatGPT on the web. [ChatGPT Plugins](https://chatgpt.com/plugins)
 2. Select **Add** → **Add custom MCP server**.
 3. Fill in the form:
 
@@ -47,23 +47,22 @@ Log into your character and run `/reload` once. The companion uploads your data 
    | Icon | [`docs/assets/chatgpt-icon.png`](assets/chatgpt-icon.png) (256 px, under 10 KB) |
    | Name | `ForeverLink` |
    | Description | `Read-only access to your WoW Forever character: quests, gear, raid readiness, auctions, crafting profit and gold.` |
-   | Connection | **Server URL**, then the `/mcp` URL from step 1 |
+   | Connection | **Server URL**, then the hosted or self-hosted `/mcp` URL above |
    | Authentication | **OAuth** (leave the advanced OAuth settings alone; the Worker supports dynamic client registration) |
 
 4. Read the risk notice, tick **I understand and want to continue**, and create the server.
-5. ChatGPT opens your Worker's page, **Connect ChatGPT to ForeverLink**. Check that the address is your own `workers.dev` hostname. Paste `owner_token` from `forever.config.json` into **Owner access key** and select **Allow**.
+5. Open the new connector, review the tools and select **Install** if offered. Choose **Connect**.
+6. For ForeverLink Cloud, confirm the consent page is on `foreverlink-cloud.hubeiqiao.workers.dev`, enter your pairing code and select **Allow read access**. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
 
-If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy` again.
-
-## 4. Check the connection
+## Check the connection
 
 In a new chat, type `@ForeverLink` and pick it from the list, then ask:
 
 > Which data sources can you see for my character?
 
-ChatGPT should call `character` → `sources` and list your character, the addon feed and the saved files it found, each with a timestamp. If it says the feed is offline, check that the companion is running and the game has written data since your last `/reload`.
+Confirm ChatGPT calls `character` with `view: "sources"` and reports a recent timestamp for the live addon feed. If it says the feed is offline, check that the companion is running and the game has written data since your last `/reload`.
 
-## 5. Ask real questions
+## Ask real questions
 
 Start each chat with `@ForeverLink` so ChatGPT uses the tools instead of guessing from memory. [EXAMPLES.md](EXAMPLES.md) shows real answers to questions such as:
 
@@ -84,5 +83,5 @@ Tips:
 In ChatGPT, open **Settings** → **Plugins** → **ForeverLink**:
 
 - **App name** and **App description** change what you see in the `@` list.
-- **Refresh tools** loads new tools after you update and redeploy the Worker.
-- **Uninstall** disconnects ChatGPT. To erase the remote data as well, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare ([Troubleshooting](../README.md#faq)).
+- **Refresh tools** reloads the tools from your connector.
+- **Uninstall** disconnects ChatGPT. To erase hosted data, run `python3 companion/companion.py --delete-cloud-account`. For self-hosted data, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare. [Troubleshooting](../README.md#faq)

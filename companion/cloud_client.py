@@ -134,7 +134,7 @@ def manage_cloud(path, action):
             count = reply.get('active_connections')
             if type(count) is int and count >= 0:
                 print(f'Active connections: {count}')
-        print('Open ForeverLink in the ChatGPT or Claude directory, choose Connect, and enter the code within 10 minutes.')
+        print('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.')
 
 
 def cloud_command(path, action):

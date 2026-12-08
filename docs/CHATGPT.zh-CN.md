@@ -2,18 +2,20 @@
 
 [English](CHATGPT.md) | 简体中文
 
-ChatGPT 通过你自己 Cloudflare 账号里的 Worker 访问 ForeverLink。电脑上的 companion 把角色数据上传到这个 Worker，ChatGPT 再通过 OAuth 读取。数据不经过任何共享服务器。
+请使用允许添加自定义 MCP 服务器的 ChatGPT 套餐或工作区，在网页版操作。先安装 Node.js 22.12+、Python 3.10+ 和 ForeverLink 插件，并把 ForeverLink 放在长期使用的目录下，方便自启动找到它。见[快速开始](../README.zh-CN.md#快速开始)第 1–3 步。
 
-准备工作：
+## ForeverLink Cloud（最简单）
 
-- 可以添加自定义 MCP 服务器（自定义插件）的 ChatGPT 套餐，在网页版 chatgpt.com 上操作；
-- 一个免费的 Cloudflare 账号；
-- Node.js 22.12+ 和 Python 3.10+；
-- 在魔兽世界 Forever 里装好 ForeverLink 插件（见[快速开始](../README.md#quick-start)第 1–3 步）。
+ForeverLink Cloud 把数据托管在 Cloudflare 上，无需 Cloudflare 账号。
 
-下面的按钮名称按 ChatGPT 英文界面写。界面是中文的话，按位置找对应的按钮就行。
+1. 在 ForeverLink 目录运行 `python3 companion/companion.py --register-cloud`，注册并获取八位配对码。在 Windows 上可用 `python`。
+2. 登录角色，执行 `/reload`。准备好向 ForeverLink Cloud 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`，让伴侣程序在登录后自动上传。
+3. 用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。配对码十分钟后过期，可运行 `python3 companion/companion.py --pair` 获取新码。
+4. 新开对话，[检查连接](#检查连接)。
 
-## 1. 部署 Worker
+## 自托管 Cloudflare
+
+用免费的 Cloudflare 账号部署 Worker，把数据存储在自己的 Worker 里。
 
 在 ForeverLink 目录下运行：
 
@@ -30,17 +32,13 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 命令还会把 `write_token` 和 `owner_token` 写进你本地的 `forever.config.json`。这两个值不要发到聊天里，不要截图，也不要提交到 Git。名下有多个 Cloudflare 账号的话，在命令后面加 `-- --account-id <id>`。
 
-## 2. 启动 companion
+登录角色后执行 `/reload`。准备好向自己的 Worker 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`。用部署命令打印的地址，按下面的步骤添加连接器。
 
-```sh
-python3 companion/companion.py
-```
+如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy`。
 
-登录角色后执行一次 `/reload`，companion 几秒内就会上传数据。想让它常驻后台，运行 `python3 companion/launch_agent.py --install`。
+## 把 ForeverLink 添加到 ChatGPT
 
-## 3. 把 ForeverLink 添加到 ChatGPT
-
-1. 打开 [chatgpt.com/plugins](https://chatgpt.com/plugins)。
+1. 在 ChatGPT 网页版打开 **Plugins** 或 **Apps**。[ChatGPT 插件](https://chatgpt.com/plugins)
 2. 点 **Add** → **Add custom MCP server**。
 3. 按下表填写：
 
@@ -49,23 +47,22 @@ python3 companion/companion.py
    | Icon | [`docs/assets/chatgpt-icon.png`](assets/chatgpt-icon.png)（256 px，小于 10 KB） |
    | Name | `ForeverLink` |
    | Description | `Read-only access to your WoW Forever character: quests, gear, raid readiness, auctions, crafting profit and gold.` |
-   | Connection | 选 **Server URL**，填第 1 步得到的 `/mcp` 地址 |
+   | Connection | 选 **Server URL**，填上面的托管或自托管 `/mcp` 地址 |
    | Authentication | 选 **OAuth**（高级 OAuth 设置不用改，Worker 支持动态客户端注册） |
 
 4. 看完风险提示，勾选 **I understand and want to continue**，然后创建。
-5. ChatGPT 会打开你的 Worker 页面 **Connect ChatGPT to ForeverLink**。先确认地址栏是你自己的 `workers.dev` 域名，再把 `forever.config.json` 里的 `owner_token` 粘贴到 **Owner access key**，点 **Allow**。
+5. 打开刚创建的连接器，检查工具列表。如果出现 **Install** 就点击它，然后选择 **Connect**。
+6. 使用 ForeverLink Cloud 时，确认授权页面的域名是 `foreverlink-cloud.hubeiqiao.workers.dev`，亲自输入配对码，再选择 **Allow read access**。使用自托管 Worker 时，确认域名是你自己的 `workers.dev` 地址，把私有 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，然后点 **Allow**。
 
-如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy`。
-
-## 4. 检查连接
+## 检查连接
 
 新开一个对话，输入 `@ForeverLink` 并从列表里选中，然后问：
 
 > 你能看到我角色的哪些数据来源？
 
-ChatGPT 应该会调用 `character` → `sources`，列出你的角色、插件数据和找到的存档文件，每一项都带时间。如果它说数据离线，检查 companion 有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
+确认 ChatGPT 调用了 `character` 的 `sources` 视图，并显示插件实时数据的近期时间戳。如果它说数据离线，检查 companion 有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
 
-## 5. 开始提问
+## 开始提问
 
 每次对话都以 `@ForeverLink` 开头，ChatGPT 才会去调用工具，而不是凭记忆瞎猜。可以用中文问，[中文示例](EXAMPLES.zh-CN.md)里有真实的回答，比如：
 
@@ -86,5 +83,5 @@ ChatGPT 应该会调用 `character` → `sources`，列出你的角色、插件�
 在 ChatGPT 里打开 **Settings** → **Plugins** → **ForeverLink**：
 
 - **App name** 和 **App description** 决定 `@` 列表里显示的名字和描述。
-- 更新并重新部署 Worker 后，点 **Refresh tools** 加载新工具。
-- **Uninstall** 会断开 ChatGPT。要连远端数据一起删掉，在 Cloudflare 里删除这个 Worker、它的 Durable Object 和 OAuth KV 命名空间（见[常见问题](../README.md#faq)）。
+- 点 **Refresh tools**，从连接器重新加载工具。
+- **Uninstall** 会断开 ChatGPT。要删除托管数据，运行 `python3 companion/companion.py --delete-cloud-account`。要删除自托管数据，在 Cloudflare 删除 Worker、Durable Object 和 OAuth KV 命名空间。见[常见问题](../README.zh-CN.md#常见问题)。

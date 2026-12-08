@@ -187,7 +187,7 @@ await runtime(async f => {
     assert.equal(response.status, 200)
     const html = await response.text()
     assert.match(html, /rel="icon" href="\/favicon.png"/)
-    assert.match(html, ['/support', '/'].includes(policy) ? /github\.com\/.*\/issues/ : /Draft for owner review/)
+    assert.match(html, ['/support', '/'].includes(policy) ? /github\.com\/.*\/issues/ : /<h1>ForeverLink Cloud (privacy|terms)<\/h1>/)
   }
   assert.equal(await (await f.request('/.well-known/openai-apps-challenge')).text(), 'synthetic-domain-proof')
   const metadata = await (await f.request('/.well-known/oauth-authorization-server')).json()
