@@ -115,7 +115,7 @@ test('locations, dungeon events, saved detail and income', () => {
   pair('income', r => r.runs.map(x => x.instance), ['未知洞穴', 'Test Cave'], ['未知洞穴', '试验洞穴'])
   pair('character', r => [r.context.reputation.map(f => f.name), r.context.runs.entries.map(x => x.instance)],
     [['Test Faction', '未知声望'], ['Test Cave', '未知洞穴']], [['测试声望', '未知声望'], ['试验洞穴', '未知洞穴']])
-  pair('farm_report', r => r.sessions.map(s => s.instance).sort(), ['Test Cave', '未知洞穴'], ['未知洞穴', '试验洞穴'])
+  pair('farm_report', r => r.shortSessions.map(s => s.instance).sort(), ['Test Cave', '未知洞穴'], ['未知洞穴', '试验洞穴'])
 })
 
 test('catalog item and spell IDs reach prices, farm loot and expanded loadouts', () => {
@@ -133,7 +133,7 @@ test('catalog item and spell IDs reach prices, farm loot and expanded loadouts',
     const state = read('character', lang, {includeLoadout: true}, fixture).live
     const farm = read('farm_report', lang, {}, fixture)
     return [state.actionbars.slots.map(s => s.name), state.spellbook.tabs[0].spells.map(s => s.name),
-      state.auras.buffs[0].name, farm.sessions.find(s => s.topItems.length).topItems.map(s => s.name),
+      state.auras.buffs[0].name, farm.shortSessions.find(s => s.topItems.length).topItems.map(s => s.name),
       read('price_history', lang, {item: '101'}, fixture).name]
   }
   assert.deepEqual(forLang('zh'), [['试验天赋', '未知技能', '试验物品'], ['试验天赋', '未知技能'], '试验天赋',

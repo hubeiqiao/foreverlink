@@ -1,6 +1,8 @@
 # Example conversations
 
-Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. The character name is left out.
+English | [简体中文](EXAMPLES.zh-CN.md)
+
+Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. Two passages that described bugs fixed later that day (short farm sessions ranked by gold per hour, Auto Shot flagged as missing) were updated to match current behavior. The character name is left out.
 
 The questions were asked in ChatGPT on the web with extended thinking. Each took 30–110 seconds. To set up the same thing, see [Set up ForeverLink in ChatGPT](CHATGPT.md). Local clients such as Claude Desktop, Claude Code and Codex use the same eight tools.
 
@@ -115,7 +117,7 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 
 > **Your gold goal: 900g.** Current gold 317.60g, remaining 582.40g, 35% complete.
 >
-> I excluded sessions shorter than 10 minutes from the main ranking. The tracker otherwise claims you can earn 3,181g/hour in Tanaris based on 18 seconds of activity. Delightful mathematics, terrible economics.
+> Sessions shorter than 10 minutes are listed separately and left out of the per-hour ranking.
 >
 > | Location | Vendor gold/h | AH value/h | Time recorded |
 > | --- | --- | --- | --- |
@@ -139,7 +141,7 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 
 > Active specialization 39/12/0 Beast Mastery. 62 learned spells, 57 occupied action slots.
 >
-> **Missing from your bars:** Auto Shot (high priority) and Call Pet (medium). No outdated ranks. Macros #121 and #122 contain unresolved spell references; check them by hand.
+> **Missing from your bars:** Call Pet. Auto Shot has no button of its own, but your other shots start it. No outdated ranks. Macros #121 and #122 contain unresolved spell references; check them by hand.
 >
 > **Your last five boss fights in Scholomance**
 >
@@ -153,7 +155,7 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 >
 > Damage split across 84,830 total: Auto Shot 36.9%, Serpent Sting 18.7%, Aimed Shot 18.4%, Arcane Shot 15.6%, Sniper Shot 10.3%.
 >
-> Auto Shot is actually working: despite the missing icon, it is your largest damage source. **Zero recorded pet damage is the real concern.** These fights came before your current talent snapshot, so you may have been Marksmanship at the time. Run another dungeon with your Beast Mastery build before the raids open.
+> No pet damage was recorded in these fights. They came before your current talent snapshot, so you may have been Marksmanship at the time. Run another dungeon with your Beast Mastery build before the raids open.
 >
 > **After the December 4 hotfix:** Arcane Shot −30% damage, Summon Hawk −25%, Hunter's Mark 143 → 90 ranged attack power, Volley on a 30-second cooldown. Don't build your rotation around Arcane Shot spam any more.
 

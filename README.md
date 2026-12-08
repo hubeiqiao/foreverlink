@@ -25,7 +25,7 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 | *Where did I earn the most gold per hour this week?* | `activity` → `farm` | Vendor and estimated auction gold per hour by zone or session, the top five items, measured time and hours to your gold goal. |
 | *Which spells are missing from my action bars?* | `readiness` → `loadout` | Learned spells missing from bars, recommended spells absent from the book and lower ranks in use. Rotation guidance currently covers Hunters. |
 
-See [real ChatGPT conversations](docs/EXAMPLES.md) for full answers to these and other questions.
+See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES.zh-CN.md)) for full answers to these and other questions.
 
 ## How it works
 
@@ -133,7 +133,7 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
 2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy` (which runs `node deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
-3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 

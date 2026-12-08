@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { companionQuery } from '../companion-tools.mjs'
+import { callTool } from '../mcp-core.mjs'
+import { resolveTool } from '../tool-query.mjs'
 
 const now = 1796410000
 const id = 'synthetic-owner'
@@ -28,6 +30,70 @@ const c = {sections: {
 }}
 const live = {currentCharacter: id, heartbeat: {at: now, gameRunning: true}, characters: {[id]: c}}
 const call = (name, args = {}, options = {}) => companionQuery(snapshot, live, name, args, now, options)
+
+function hunterAuditAccountsForShotsAndActivePet() {
+  const spells = [75, 14281, 5384, 136, 883].map(id => ({id, name: String(id)}))
+  const auditSnapshot = {...snapshot, knowledge: undefined}
+  const auditLive = (slot, present) => ({...live, characters: {[id]: {sections: {...c.sections,
+    spellbook: sec({tabs: [{spells}]}), actionbars: sec({slots: [{slot: 1, type: 'spell', id: slot}]}),
+    pet: sec({present}),
+  }}}})
+  const audit = (slot, present) => companionQuery(auditSnapshot, auditLive(slot, present), 'loadout_audit', {}, now)
+  assert.deepEqual(audit(14281, true).missing.map(s => s.id), [5384, 136])
+  assert.deepEqual(audit(14281, true).autoShot, {bound: false, triggeredByBoundShot: true})
+  assert.deepEqual(audit(1499, false).missing.map(s => s.id), [75, 5384, 136, 883])
+  assert.deepEqual(audit(883, false).missing.map(s => s.id), [75, 5384, 136])
+}
+
+function raidReadinessUsesDatedCaptures() {
+  const stamp = t => new Date(t * 1000).toISOString()
+  const saved = (data, age) => ({data, eventTime: now - age})
+  const offline = {...snapshot, characters: [{...char, readiness: {
+    equip: saved({items: [[2, 10, {cur: 30, max: 40}]]}, 5),
+    pet: saved({present: false}, 5),
+    stats: saved({hitModifier: 0, ratingBonus: {rangedHit: 1}, resistances: {fire: 20}}, 20),
+  }}]}
+  const raid = (snapshot, live) => companionQuery(snapshot, live, 'raid_ready', {}, now)
+  const savedOnly = raid(offline, null)
+  assert.deepEqual([savedOnly.durability.lowestPercent, savedOnly.durability.source, savedOnly.durability.asOf], [75, 'snapshot', stamp(now - 5)])
+  assert.deepEqual([savedOnly.pet.present, savedOnly.pet.source, savedOnly.pet.asOf], [false, 'snapshot', stamp(now - 5)])
+  assert.deepEqual([savedOnly.hit.hitModifier, savedOnly.hit.source, savedOnly.hit.asOf], [0, 'snapshot', stamp(now - 20)])
+  assert.equal(savedOnly.resistances.fire, 20)
+  const running = {...live, characters: {[id]: {sections: {...c.sections, stats: sec({hitModifier: 4})}}}}
+  assert.deepEqual([raid(snapshot, running).hit.hitModifier, raid(snapshot, running).hit.source], [4, 'live'])
+  const closed = raid(offline, {...running, heartbeat: {at: now, gameRunning: false}})
+  assert.deepEqual([closed.durability.lowestPercent, closed.pet.present], [75, false])
+  assert.deepEqual([closed.hit.hitModifier, closed.hit.source, closed.hit.asOf], [4, 'snapshot', stamp(now - 10)])
+  const ratingOnly = {...live, characters: {[id]: {sections: {...c.sections, stats: sec({ratingBonus: {rangedHit: 1}})}}}}
+  assert.equal(raid(offline, ratingOnly).hit.hitModifier, 0)
+  assert.equal(raid(snapshot, ratingOnly).hit.rangedHitRatingBonus, 1)
+  assert.equal(raid(snapshot, null).hit, null)
+  const equipment = {...snapshot, savedUTC: {'synthetic-BagBrother': stamp(now - 100)},
+    characters: [{...char, equipment: [{slot: 3, id: 12, cur: 4, max: 20}]}]}
+  assert.equal(raid(equipment, null).durability.lowestPercent, 20)
+  const args = {view: 'raid'}
+  const {structuredContent} = callTool(resolveTool('readiness', args), args, {owner: id, snapshot: offline}, now)
+  assert.equal(structuredContent.hit.src, 'Owner snapshot/ForeverLink/stats')
+  assert.equal(structuredContent.hit.as_of, stamp(now - 20))
+}
+
+function combatMarksUnobservedPetDamage() {
+  const row = {id: 1, eventTime: now - 2, duration: 10, damage: 1000, deaths: 0, abilities: []}
+  const {encounters: [observed, unobserved]} = call('my_combat', {}, {encounters: [
+    {...row, petDamage: 0}, {...row, eventTime: now - 1, petDamage: 300},
+  ]})
+  assert.equal(observed.petDamageObserved, true)
+  assert.equal(unobserved.petDamageObserved, false)
+  assert.match(unobserved.petDamageNote, /no attributable pet damage/i)
+}
+
+if (process.argv[2] === 'audit') { hunterAuditAccountsForShotsAndActivePet(); process.exit(0) }
+if (process.argv[2] === 'raid') { raidReadinessUsesDatedCaptures(); process.exit(0) }
+if (process.argv[2] === 'combat') { combatMarksUnobservedPetDamage(); process.exit(0) }
+hunterAuditAccountsForShotsAndActivePet()
+raidReadinessUsesDatedCaptures()
+combatMarksUnobservedPetDamage()
+
 const who = call('whoami', {}, {tools: [{name: 'raid_ready', description: 'Prepare for a raid'}]})
 assert.equal(who.character.id, id)
 assert.ok(who.sources.live.spellbook.as_of)

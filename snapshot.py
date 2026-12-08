@@ -1,11 +1,11 @@
 import re,json,datetime as dt,hashlib
 from pathlib import Path
 from optional_cbor import cbor2
-from character_context import character_matches, realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
+from character_context import character_matches, number, realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
 from name_catalog import locale_names
-from forever_config import DEFAULT_CONFIG, discover, load_config
+from forever_config import DEFAULT_CONFIG, discover, load_config, saved_body, saved_records
 def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
  def advance():
@@ -194,6 +194,19 @@ def saved_recipes(db,names,who,facts=None,zh=None):
  extra['itemNamesZh']={i:zh['item'][i] for i in sorted(items) if i in zh['item']}
  return dict(source='DungeonsForeverProf SavedVariables',professions=profs,**extra,itemNames={i:names['item'][i] for i in sorted(x for x in items if isinstance(x,int)) if i in names['item']})
 
+def saved_readiness(addon, player):
+    records = saved_records(addon)
+    captures = {}
+    for kind in ('equip', 'pet', 'stats'):
+        entry = records.get(kind)
+        if not isinstance(entry, dict) or not character_matches(entry.get('owner'), player.name, player.realm):
+            continue
+        event_time, data = number(entry.get('t')), saved_body(entry)
+        if event_time > 0 and data:
+            captures[kind] = {'eventTime': event_time, 'data': data}
+    return captures
+
+
 def snapshot(config=None, player=None):
     config = config or load_config()
     player = player or discover(config)
@@ -220,7 +233,8 @@ def snapshot(config=None, player=None):
     names = locale_names(prof_dir / 'Locales/enUS.lua')
     zh = locale_names(prof_dir / 'Locales/zhCN.lua')
     facts = item_facts(prof_dir / 'Entities.lua')
-    vs = visits(load('ForeverLink', 'ForeverLinkDB'))
+    forever = load('ForeverLink')
+    vs = visits(forever.get('ForeverLinkDB', {}))
     saved_characters = next((rows for bucket, rows in bags_by_realm.items()
                              if str(text(bucket)) == player.bucket and isinstance(rows, dict)), {})
     c = next((row for key, row in saved_characters.items() if text(key) == player.key and isinstance(row, dict)), {})
@@ -283,6 +297,9 @@ def snapshot(config=None, player=None):
     )
     if bank:
         character['bank'] = bank
+    readiness = saved_readiness(forever, player)
+    if readiness:
+        character['readiness'] = readiness
     if faction:
         observations = owner_instance_observations(config.state_dir / 'live-state.json', player.id)
         character['context'] = read_character_context(
