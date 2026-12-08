@@ -14,11 +14,19 @@
 
 <h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
+**ChatGPT, hosted (easiest)**
+
 ```text
-Set up ForeverLink end to end for my WoW Forever character: install the addon and companion, deploy my own private Cloudflare server if I use ChatGPT, connect my AI assistant and test it. Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT using ForeverLink Cloud without a Cloudflare account. Clone the repo, find the game, install the addon and companion, register with ForeverLink Cloud, then get my approval for the first upload and set up autostart. Walk me through adding https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom OAuth connector in ChatGPT, entering my pairing code and testing a tool call.
 ```
 
-<p align="center">Paste this into Claude Code, Codex or Gemini CLI, opened in any folder. It walks you through the whole setup: game addon, companion, your own private server for ChatGPT or a local connection for Claude and Codex, then a live test.</p>
+**ChatGPT, on your own Cloudflare account**
+
+```text
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
+```
+
+Paste either prompt into Claude Code, Codex or Gemini CLI from any folder. The [same guide](docs/SETUP_PROMPT.md) covers local setup for Claude and Codex.
 
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan for December 8–14 with 329.72g available, a 900g target, 570.28g to go and 206 recipes screened." width="100%"></a></p>
 
@@ -42,7 +50,8 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 ## Try it
 
 - **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
-- **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures Claude Desktop or the self-hosted ChatGPT route. [Windows setup](docs/WINDOWS.md)
+- **Your character in ChatGPT:** connect without a Cloudflare account. [ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev) · [Hosted setup](#foreverlink-cloud-setup)
+- **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures ForeverLink Cloud, Claude Desktop or self-hosted ChatGPT. [Windows setup](docs/WINDOWS.md)
 - **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
 - **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
 
@@ -73,7 +82,7 @@ The addon writes records to the client’s local log with `C_Log`, and its saved
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **ForeverLink Cloud (not yet available)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
+| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -187,9 +196,10 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 ### ForeverLink Cloud setup
 
-Once the hosted service is available, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows. Choose **ForeverLink Cloud (easiest)**. The wizard installs the addon, configures the companion to start at sign-in and shows an eight-character pairing code. Open ForeverLink in ChatGPT or Claude, click **Connect** and enter the code within ten minutes. Use `python3 companion/companion.py --pair` for a fresh code, or `python3 companion/companion.py --delete-cloud-account` to erase your hosted account. On Windows, use `python` if that is how Python is installed.
-
-See [directory and hosted operations](docs/DIRECTORY.md) for release status, data retention and deployment details.
+1. Keep ForeverLink in a permanent folder. From that folder, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows, then choose **ForeverLink Cloud (easiest)**. The wizard registers your account, configures the companion to start at sign-in and prints an eight-character pairing code.
+2. Log into your character and run `/reload` so the companion can upload. In ChatGPT on the web, open **Plugins** or **Apps**, add a custom MCP server at `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` and select **OAuth** with dynamic client registration.
+3. Create the connector, review its tools and select **Install** if offered. Choose **Connect** and enter the code yourself on the ForeverLink consent page, then select **Allow read access**. The code expires after ten minutes. Run `python3 companion/companion.py --pair` for a fresh one (use `python` on Windows if needed).
+4. In a new chat, select `@ForeverLink`, ask it to call `character` with `view: "sources"` and confirm a recent live timestamp. [Detailed ChatGPT setup](docs/CHATGPT.md)
 
 ### Self-hosted Cloudflare setup
 
@@ -220,6 +230,7 @@ The local news refresh runs while the companion is active and Node is available.
 
 - The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
+- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established accounts are deleted after 90 days without an upload. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy) · [Terms](https://foreverlink-cloud.hubeiqiao.workers.dev/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.

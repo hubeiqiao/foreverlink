@@ -228,12 +228,12 @@ test('Cloudflare install, deployment, and upload require explicit approvals', as
   assert.ok(f.calls.some(({args}) => args.includes('--install') && !args.includes('--local')))
 })
 
-test('Cloud choice registers, installs uploading autostart, and prints only the pairing code', async t => {
+test('Cloud choice registers, installs uploading autostart, and prints pairing instructions', async t => {
   const f = fixture(t)
   const output = await f.invoke('4\n')
   assert.match(output, /ForeverLink Cloud \(easiest\)/)
   assert.match(output, /Pairing code: ABCD2345/)
-  assert.match(output, /ChatGPT or Claude directory/)
+  assert.ok(output.includes('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude'))
   assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:/)
   const indices = f.calls.map(({args}) => args.at(-1))
   assert.ok(indices.includes('--register-cloud'))

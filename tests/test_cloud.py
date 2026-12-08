@@ -53,7 +53,8 @@ class CloudCompanionTests(unittest.TestCase):
         self.assertIn('Pairing code: ABCD2345', output.getvalue())
         self.assertIn('Pairing code: EFGH6789', output.getvalue())
         self.assertIn('Active connections: 2', output.getvalue())
-        self.assertIn('ChatGPT or Claude', output.getvalue())
+        self.assertIn('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude',
+                      output.getvalue())
         self.assertNotIn(TOKEN, output.getvalue())
         after = json.loads(self.settings.read_text())
         self.assertNotIn('cloud_token', after)

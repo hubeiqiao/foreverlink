@@ -6,8 +6,8 @@
 <link rel="icon" href="/favicon.png" type="image/png">
 <main>
   <h1>ForeverLink Cloud support</h1>
-  <p>Install the ForeverLink addon, then run the setup wizard and choose <strong>ForeverLink Cloud (easiest)</strong>. Open ForeverLink in ChatGPT or Claude, choose Connect, and enter the code printed by the companion.</p>
-  <p>Run <code>python companion.py --pair</code> for a fresh code and your active connection count. To replace the upload token, run <code>python companion.py --rotate-cloud-token</code> and restart the companion. Run <code>python companion.py --delete-cloud-account</code> to erase your hosted account.</p>
+  <p>Install the ForeverLink addon, then run the setup wizard and choose <strong>ForeverLink Cloud (easiest)</strong>. In ChatGPT or Claude, add <code>https://foreverlink-cloud.hubeiqiao.workers.dev/mcp</code> as a custom connector with OAuth. Create it, review the tools and select <strong>Install</strong> if offered. Choose <strong>Connect</strong> and enter the code printed by the companion on the ForeverLink consent page within ten minutes. Select <strong>Allow read access</strong> to finish pairing.</p>
+  <p>Run <code>python companion/companion.py --pair</code> for a fresh code and your active connection count. To replace the upload token, run <code>python companion/companion.py --rotate-cloud-token</code> and restart the companion. Run <code>python companion/companion.py --delete-cloud-account</code> to erase your hosted account.</p>
   <p><a href="https://github.com/hubeiqiao/foreverlink/issues">Get help on GitHub Issues</a>. Include your operating system and the error status. Keep pairing codes, your configuration file, and game data private.</p>
   <p><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </main>

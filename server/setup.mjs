@@ -498,7 +498,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
     if (cloud && pairing) {
       print(`\nPairing code: ${pairing}`)
-      print('Open ForeverLink in the ChatGPT or Claude directory, click Connect, and enter the code within 10 minutes.')
+      print('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.')
       print(`For a fresh code, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py --pair.`)
     }
     if (deployed && !installAtLogin) {
