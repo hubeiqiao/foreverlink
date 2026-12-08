@@ -67,10 +67,10 @@ English is the default for localized lookup names. Where a view supports it, pas
 ## What it sees
 
 <p align="center">
-  <img src="docs/assets/coverage.svg" alt="Coverage by category, marking each item as live from addon events and game logs, saved fallback, or provided by an optional addon." width="100%">
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten data families and 48 fields, each tagged with how it updates: live from addon events in 1 to 3 seconds, when you open a game panel, after a boss pull, on /reload, or from installed addon catalogs. The companion filters other players and keeps one character." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything marked live. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [Supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything marked 1–3 s, on open and after pull. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ## Quick start
 

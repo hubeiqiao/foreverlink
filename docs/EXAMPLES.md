@@ -82,36 +82,44 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 >
 > **Missing enchants:** cloak (Greater Fire Resistance), boots (Minor Speed or Greater Agility), chest (Stats), necklace (Agility; Forever allows necklace enchants), head (Lesser Arcanum of Voracity).
 
-## Crafting: what can I craft and sell for a profit?
+## Crafting: how do I make money with every recipe I know?
 
-<img src="assets/examples/crafting.png" alt="Crafting: what can I craft and sell for a profit?" width="100%">
+<img src="assets/examples/crafting.png" alt="Crafting: a weekly money plan from every learned recipe and both auction houses" width="100%">
 
-> **You:** @ForeverLink What can I craft and sell for a profit right now?
+> **You:** @ForeverLink Using every recipe I've learned across all my professions, plus my latest faction and neutral auction house scans, how should I make money this week? Give me a concrete plan: what to craft, where to buy the reagents (vendor, faction or neutral AH), which house to sell on after fees, how many to make given market depth and my sell-through, and what reagents I already have in bags and bank. Flag anything risky.
 
-**ChatGPT (excerpt):**
+**ChatGPT (excerpt, asked December 8, worked for 4 minutes):**
 
-> Engineering looks like your best profession for making gold, particularly if you sell through both faction and neutral auction houses. 206 recipes evaluated, 0 high-confidence: the tool flagged the cached prices as not reliable enough to confirm the margins, so verify before committing gold.
+> **Thorium Headed Arrows should remain your primary business, particularly on the neutral auction house.** Your recorded sales support it far better than most other engineering products.
 >
-> | Item | Cost | Faction AH profit | Neutral AH profit |
-> | --- | --- | --- | --- |
-> | Tranquil Mechanical Yeti | 28.12g | +5.13g | +10.13g |
-> | Delicate Arcanite Converter | 35.16g | +0.85g | +6.87g |
-> | World Enlarger | 1.45g | +3.78g | unknown |
-> | Thorium Tube | 0.78g | +0.70g | +1.30g |
-> | Sniper Scope | 1.27g | +0.24g | +0.77g |
+> 206 recipe opportunities screened: Engineering 118, Cooking 56, First Aid 20, Mining 12.
 >
-> **Thorium Tube:** you already have 32 Thorium Bars in your bank. Five tubes use 30 bars and need no purchases.
+> | Thorium Headed Arrow | Alliance AH | Neutral AH |
+> | --- | --- | --- |
+> | Price | 30c | 59c |
+> | Listed | 168,264 | 5,200 |
 >
-> **Sniper Scope:** you sold one today for 2.21g before commission, so there is evidence someone will buy it.
+> Historical resolved sell-through: **98.2%** (22,200 sold of 22,610 resolved).
 >
-> **What not to craft.** Hi-Impact Mithril Slugs: the cached faction price is 100c, but yesterday it was 3c, and a newer reading shows 6c. SAF-T Clever Dynamite: your auction history shows five expired listings and zero sales.
+> Buy Thorium Ore and Dense Stone on the Alliance house, smelt the bars, craft 200 Thorium Shells for 39s 70c and trade them to Artilleryman Sheldonore in Ironforge (19.6, 51.8) for 200 arrows. At 58c each after the 15% neutral cut, that is 58s 90c profit per 200.
 >
-> | Source | Last observation |
-> | --- | --- |
-> | Faction AH full scan | Dec 7, 2:29 PM |
-> | Neutral AH full scan | Dec 6, 10:43 AM |
-> | Auction sale results | Dec 7, 5:31 PM |
-> | Bank inventory | Dec 7, 7:25 PM |
+> **Do you actually need to craft today? No.** You have 7,000 arrows in your bags and 600 listed on the neutral house. Your bank already holds enough bars and powder for another 2,000.
+>
+> **Sometimes crafting is the wrong answer.**
+>
+> | Opportunity | Buy or source | Sell |
+> | --- | --- | --- |
+> | Raw Winter Squid | Alliance 3s 55c | Neutral 22s 49c |
+> | Dark Iron Ore | 69 already banked | Neutral 36s 70c |
+> | Mithril Ore | Alliance 8s 60c | Neutral 14s 99c |
+>
+> Ten Raw Winter Squid return 1.56g sold raw against 1.20g cooked. Do not take a trip to the Black Forge just to destroy some of your profit. Azeroth has enough pointless errands already.
+>
+> **Avoid:** Sniper Scope (1 sold, 9 expired), Snake Burst Firework (0 sold, 21 expired), Tranquil Mechanical Yeti (27.93g to make, one listing expired).
+>
+> I would impose a 25g working-capital limit. My target would be approximately 20–40g in new trading profit this week, alongside liquidating existing inventory. That's a planning target, not a forecast.
+
+ChatGPT also drew an interactive profit calculator and a weekly checklist from the same data, and noted that every price needs a fresh scan before buying.
 
 ## Gold: where did I earn the most per hour?
 
