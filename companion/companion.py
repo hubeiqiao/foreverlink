@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from forever_config import DEFAULT_CONFIG, discover, load_config
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
 import live
 from state_files import file_lock
 from sync import UPLOAD_ERRORS, refresh, upload_status
@@ -75,7 +75,7 @@ def main():
 
 
 def news_loop(state_dir, region, node):
-    script = Path(__file__).with_name('news-refresh.mjs')
+    script = REPO_ROOT / 'server/news-refresh.mjs'
     while True:
         try:
             subprocess.run([node, str(script), '--state-dir', str(state_dir), '--region', region or 'US'],

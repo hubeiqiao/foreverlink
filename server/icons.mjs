@@ -1,4 +1,4 @@
-import images from './data/foreverlink-icons.json' with {type: 'json'}
+import images from '../data/foreverlink-icons.json' with {type: 'json'}
 
 // Bundle the files for Workers and direct Node use without an asset binding.
 // The icon checks compare these bytes against the originals in public/.

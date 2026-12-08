@@ -9,7 +9,8 @@ import unicodedata
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
-DEFAULT_CONFIG = Path(__file__).resolve().with_name('forever.config.json')
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = REPO_ROOT / 'forever.config.json'
 DEFAULT_CLOUD_ORIGIN = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
 REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
 

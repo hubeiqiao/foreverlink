@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 umask 077
-cd "$(dirname "$0")"
-python3 snapshot.py > latest.tmp
+cd "$(dirname "$0")/.."
+python3 companion/snapshot.py > latest.tmp
 mv latest.tmp latest.json
 python3 - <<'PY'
 import json

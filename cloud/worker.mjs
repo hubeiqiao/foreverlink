@@ -1,7 +1,7 @@
 import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
-import {iconPath, iconResponse} from '../icons.mjs'
+import {iconPath, iconResponse} from '../server/icons.mjs'
 import {mcpDenied} from './account.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,

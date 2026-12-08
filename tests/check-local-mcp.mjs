@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { handleMcp } from '../worker.mjs'
-import { callTool, assembleState } from '../mcp-core.mjs'
+import { handleMcp } from '../server/worker.mjs'
+import { callTool, assembleState } from '../server/mcp-core.mjs'
+import {checkServerIcons} from './check-icons.mjs'
 
 const stateDir = await mkdtemp(join(tmpdir(), 'foreverlink-test-'))
 const owner = 'fixture-owner'
@@ -37,12 +38,14 @@ try {
   await writeFile(join(stateDir, 'forever-news-US.json'), JSON.stringify(news))
   await client.connect(new StdioClientTransport({
     command: process.execPath,
-    args: [fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir],
+    args: [fileURLToPath(new URL('../server/local-mcp.mjs', import.meta.url)), '--state-dir', stateDir],
     stderr: 'inherit',
   }))
   const branding = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
   assert.deepEqual(client.getServerVersion(), branding)
-  assert.deepEqual((await worker('initialize')).result.serverInfo, branding)
+  const {icons, ...workerBranding} = (await worker('initialize')).result.serverInfo
+  assert.deepEqual(workerBranding, branding)
+  checkServerIcons({icons}, 'https://fixture.example')
   assert.deepEqual(await client.listTools(), (await worker('tools/list')).result)
   for (const [name, args] of [['whoami', {}], ['journal', {view: 'quests'}], ['character', {view: 'detail'}],
     ['journal', {view: 'news'}], ['readiness', {view: 'raid'}]]) {
@@ -58,7 +61,7 @@ try {
   Object.assign(live.characters[owner].sections.player, {eventTime: now, source: 'general.log'})
   await writeFile(join(stateDir, 'live-state.json'), JSON.stringify(live))
   const health = () => spawnSync(process.execPath, [
-    fileURLToPath(new URL('../local-mcp.mjs', import.meta.url)), '--state-dir', stateDir, '--health',
+    fileURLToPath(new URL('../server/local-mcp.mjs', import.meta.url)), '--state-dir', stateDir, '--health',
   ], {encoding: 'utf8'})
   const healthy = health()
   assert.equal(healthy.status, 0)

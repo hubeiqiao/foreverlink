@@ -1,9 +1,9 @@
 // node tests/check-gear.mjs: gear_upgrades on synthetic items, equipment and a quest chain.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { gearUpgrades, upgradePerGold } from '../gear-tools.mjs'
-import { assembleState, callTool } from '../mcp-core.mjs'
-import { resolveTool } from '../tool-query.mjs'
+import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
+import { assembleState, callTool } from '../server/mcp-core.mjs'
+import { resolveTool } from '../server/tool-query.mjs'
 
 // Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
 const gear = {version: 1, items: {

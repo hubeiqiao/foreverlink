@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {isDeepStrictEqual} from 'node:util'
-import {buildToolResult, evidenceFor} from '../../evidence.mjs'
-import {executeTool, resolveTool} from '../../tool-query.mjs'
+import {buildToolResult, evidenceFor} from '../../server/evidence.mjs'
+import {executeTool, resolveTool} from '../../server/tool-query.mjs'
 import {fixture} from './fixture.mjs'
 
 const questions = JSON.parse(fs.readFileSync(new URL('./questions.json', import.meta.url), 'utf8'))

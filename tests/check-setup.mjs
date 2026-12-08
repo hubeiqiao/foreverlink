@@ -5,7 +5,7 @@ import {dirname, join, win32} from 'node:path'
 import {Readable, Writable} from 'node:stream'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
-import {createConfig, discoverGame, findPython, planClaudeConfig, setup} from '../setup.mjs'
+import {createConfig, discoverGame, findPython, planClaudeConfig, setup} from '../server/setup.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const claudeName = 'claude_desktop_config.json'
@@ -23,7 +23,8 @@ function fixture(t) {
   const npm = join(dir, 'npm-cli.js')
   fs.mkdirSync(addons, {recursive: true})
   fs.cpSync(join(root, 'addon/ForeverLink'), source, {recursive: true})
-  fs.copyFileSync(join(root, 'forever.config.example.json'), join(repo, 'forever.config.example.json'))
+  fs.mkdirSync(join(repo, 'examples'))
+  fs.copyFileSync(join(root, 'examples', 'forever.config.example.json'), join(repo, 'examples', 'forever.config.example.json'))
   fs.writeFileSync(join(repo, 'package.json'), JSON.stringify({
     dependencies: {example: '1.0.0'},
     devDependencies: {'deploy-example': '1.0.0'},
@@ -142,7 +143,7 @@ test('setup installs the bundled addon and keeps other addons and a differing co
 test('new settings retain automatic discovery and existing settings are opaque', t => {
   const f = fixture(t)
   const file = join(f.repo, 'settings.fixture')
-  const example = join(f.repo, 'forever.config.example.json')
+  const example = join(f.repo, 'examples', 'forever.config.example.json')
   const args = {game: f.game, python: 'fixture-python', executable: 'fixture-node'}
   assert.equal(createConfig(file, example, args), true)
   const config = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -173,7 +174,7 @@ test('Claude merge previews only ForeverLink and backs up exact prior bytes', as
   const after = JSON.parse(fs.readFileSync(f.claude, 'utf8'))
   assert.equal(after.theme, config.theme)
   assert.deepEqual(after.mcpServers.another, config.mcpServers.another)
-  assert.deepEqual(after.mcpServers.forever.args, [join(f.repo, 'local-mcp.mjs')])
+  assert.deepEqual(after.mcpServers.forever.args, [join(f.repo, 'server', 'local-mcp.mjs')])
   const backupName = fs.readdirSync(dirname(f.claude)).find(name => name.startsWith(claudeName + '.bak-'))
   assert.equal(fs.readFileSync(join(dirname(f.claude), backupName), 'utf8'), raw)
   assert.equal(planClaudeConfig(f.claude, after.mcpServers.forever), null)
@@ -192,8 +193,8 @@ test('dry run plans local changes and never invokes a mutating command', async t
   assert.match(preview, /Would copy:/)
   assert.match(preview, /Would create forever.config.json/)
   assert.match(preview, /Would write the Claude Desktop config/)
-  assert.match(preview, /Would run launch_agent.py --install --local/)
-  assert.match(preview, /Would run companion.py --local --once/)
+  assert.match(preview, /Would run companion\/launch_agent\.py --install --local/)
+  assert.match(preview, /Would run companion\/companion\.py --local --once/)
   assert.match(preview, /Would run npm run health/)
   assert.deepEqual(fs.readdirSync(f.dir, {recursive: true}).sort(), before)
   assert.equal(fs.readFileSync(f.claude, 'utf8'), '{}')
@@ -205,19 +206,21 @@ test('Cloudflare install, deployment, and upload require explicit approvals', as
   const declined = await f.invoke('2\nn\ny\n')
   assert.match(declined, /deployment skipped/)
   assert.ok(!f.calls.some(({args}) => args.includes('deploy') || args.includes('--include=dev')))
-  assert.ok(f.calls.some(({args}) => args.includes('--install') && args.includes('--local')))
+  assert.deepEqual(f.calls.find(({args}) => args.includes('--install'))?.args,
+    [join(f.repo, 'companion', 'launch_agent.py'), '--install', '--local'])
 
   const deployed = await f.invoke('2\ny\nn\n')
   assert.match(deployed, /MCP URL: https:\/\/fixture.workers.dev\/mcp/)
   assert.doesNotMatch(deployed, /fixture-diagnostic/)
   assert.ok(f.calls.some(({args}) => args.includes('--include=dev')))
-  assert.ok(f.calls.some(({args}) => args.includes('--once') && args.includes('--local')))
+  assert.deepEqual(f.calls.find(({args}) => args.includes('--once'))?.args,
+    [join(f.repo, 'companion', 'companion.py'), '--local', '--once'])
   assert.ok(!f.calls.some(({args}) => args.includes('--install')))
 
   const before = fs.readdirSync(f.dir, {recursive: true}).sort()
   const cloudPreview = await f.invoke('2\ny\ny\n', {dryRun: true})
   assert.match(cloudPreview, /Would run npm run deploy/)
-  assert.match(cloudPreview, /Would run launch_agent.py --install\./)
+  assert.match(cloudPreview, /Would run companion\/launch_agent\.py --install\./)
   assert.deepEqual(fs.readdirSync(f.dir, {recursive: true}).sort(), before)
   assert.ok(f.calls.every(({args}) => args.includes('-c')))
 
@@ -242,7 +245,7 @@ test('Cloud preview does not register or install uploading autostart', async t =
   const f = fixture(t)
   const output = await f.invoke('4\n', {dryRun: true})
   assert.match(output, /Would register with ForeverLink Cloud/)
-  assert.match(output, /Would run launch_agent\.py --install\./)
+  assert.match(output, /Would run companion\/launch_agent\.py --install\./)
   assert.doesNotMatch(output, /Pairing code:/)
   assert.ok(f.calls.every(({args}) => !args.includes('--register-cloud') && !args.includes('--install')))
 })

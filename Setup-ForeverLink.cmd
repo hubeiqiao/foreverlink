@@ -29,7 +29,7 @@ if errorlevel 1 (
 )
 
 if not defined FLK_DRY_RUN (
-    "%FLK_NODE%" --input-type=module -e "import {hasDependencies} from './setup.mjs'; process.exit(hasDependencies() ? 0 : 1)"
+    "%FLK_NODE%" --input-type=module -e "import {hasDependencies} from './server/setup.mjs'; process.exit(hasDependencies() ? 0 : 1)"
     if errorlevel 1 (
         echo Installing ForeverLink dependencies...
         call npm.cmd ci --omit=dev >nul 2>&1
@@ -39,7 +39,7 @@ if not defined FLK_DRY_RUN (
         )
     )
 )
-"%FLK_NODE%" setup.mjs %*
+"%FLK_NODE%" server\setup.mjs %*
 if errorlevel 1 goto failed
 popd
 if "%~1"=="" pause
@@ -71,7 +71,7 @@ set "FLK_NODE=%FLK_NODE_CANDIDATE%"
 exit /b 0
 
 :check_python
-"%FLK_NODE%" --input-type=module -e "import {findPython} from './setup.mjs'; process.exit(findPython() ? 0 : 1)"
+"%FLK_NODE%" --input-type=module -e "import {findPython} from './server/setup.mjs'; process.exit(findPython() ? 0 : 1)"
 exit /b %errorlevel%
 
 :offer_install
