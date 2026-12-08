@@ -219,7 +219,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 已安装的插件里可能带有经典旧世的团本任务链、掉落表和任务定义。带有 `origin: "classic-addon-data"` 和 `forever_verified: false` 的结果只是这些数据的参考。对于未验证的团本，Attune 保存的百分比会显示为 `addon_percent`，不能证明你在 Forever 里的进度。地下城钥匙可以通过已安装的 Forever 任务或物品目录来佐证。
 
-[Forever 内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：兽穴深渊、海加尔峰和奥妮克希亚的巢穴。兽穴深渊和海加尔峰不需要进门任务。团本开放后，兽穴深渊部分会显示你在守望者的声望；开放之前，它会说明这个声望暂时还刷不了。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
+[Forever 内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：深穴、海加尔峰和奥妮克希亚的巢穴。深穴和海加尔峰不需要进门任务。团本开放后，深穴部分会显示你在守望者的声望；开放之前，它会说明这个声望暂时还刷不了。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
 <details>
 <summary><b>官方新闻</b></summary>
