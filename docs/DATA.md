@@ -54,4 +54,4 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 - **Raw files and macro text.** Raw logs, raw SavedVariables and macro bodies stay on your PC. Macros upload only slot, icon and resolved spell IDs.
 - **Coordinates in history.** Farm history records zones, not positions.
 
-Sources, latency and gaps for each field are in the [capability reference](CAPABILITIES.md). The diagram is rendered from `tools/readme-art/data-layer.html` by `tools/readme-art/render-data-layer.cjs`.
+Sources, latency and gaps for each field are in the [capability reference](CAPABILITIES.md). The diagram is rendered from `tools/readme-art/data-layer.html` by `tools/readme-art/render.cjs`.
