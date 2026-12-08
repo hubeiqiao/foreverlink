@@ -20,20 +20,20 @@ Set up ForeverLink end to end for my WoW Forever character: install the addon an
 
 <p align="center">Paste this into Claude Code, Codex or Gemini CLI, opened in any folder. It walks you through the whole setup: game addon, companion, your own private server for ChatGPT or a local connection for Claude and Codex, then a live test.</p>
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan with 329.72g of a 900g target and 206 recipes screened, and an auction house comparison where Thorium Headed Arrows sell for 59c on the neutral house against 30c on Alliance, with 98.2% of listed arrows sold." width="100%"></a></p>
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan for December 8–14 with 329.72g available, a 900g target, 570.28g to go and 206 recipes screened." width="100%"></a></p>
 
 A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
 
 <p align="center">
   <a href="docs/EXAMPLES.md#gold-where-did-i-earn-the-most-per-hour"><img src="docs/assets/examples/gold.png" alt="Real ChatGPT capture: gold per hour by zone this week, and 329.72g of a 900g goal" width="49%"></a>
-  <a href="docs/EXAMPLES.md#auctions-should-i-relist-or-undercut"><img src="docs/assets/examples/auctions.png" alt="Real ChatGPT capture: sell-through per item, with Thorium Headed Arrow the clear winner and Sniper Scope at 10%" width="49%"></a>
+  <a href="docs/EXAMPLES.md#quests-what-can-i-turn-in-and-what-next"><img src="docs/assets/examples/quests.png" alt="Real ChatGPT capture: 36 active quests, four ready to turn in, with who to turn them in to and where" width="49%"></a>
   <a href="docs/EXAMPLES.md#gear-best-upgrades-and-where-to-get-them"><img src="docs/assets/examples/gear.png" alt="Real ChatGPT capture: the best gear upgrades, what each replaces and where it drops" width="49%"></a>
   <a href="docs/EXAMPLES.md#raid-night-am-i-ready-for-all-three-raids"><img src="docs/assets/examples/raid.png" alt="Real ChatGPT capture: a raid readiness card for a level 60 Night Elf Hunter" width="49%"></a>
 </p>
 
 | You ask | It checks | You get |
 | --- | --- | --- |
-| *How do I make gold this week?* | Every recipe you know, reagents on hand, both auction houses, your past sales | 206 recipes screened. Keep making Thorium Headed Arrows for the neutral house: 98.2% of what you listed has sold. |
+| *How do I make gold this week?* | Every recipe you know, reagents on hand, both auction houses, your past sales | A plan for the week from 206 recipes screened against your own scans: what to craft, where to buy, which house to sell on and what to stop making. |
 | *What’s the cheapest way to enchant my boots, cloak and chest?* | Your professions, bags, bank and both auction houses | The materials for all three come to 6g 07s 81c across your faction and neutral scans. |
 | *Three raids open tomorrow. Am I ready?* | Bags, gear, durability, resistances | A card per raid. Only Onyxia’s Lair needs an attunement, and your Drakefire Amulet is in your bags. Fix tonight: 0 fire resistance. |
 

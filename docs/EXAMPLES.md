@@ -66,8 +66,6 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 > | Barrow Deeps | 10 players, 8 bosses | Ready to enter | Bosses 6–8 sit behind the Broach of the Wardens door, which needs boss fragments and The Watchers reputation |
 > | Hyjal Summit | 20 players, 13 bosses | Ready to enter | Full-clear preparation needs work |
 >
-> You have 9,130 arrows. Don't buy more. Switch to Thorium Headed Arrow for raiding.
->
 > **Tonight:** buy 5–10 Greater Fire Protection Potions, retrieve the 3 Juju Ember already in your bank, stock mana and healing potions, and level Opus to 60 (level 59, 25 unspent training points). Your boots, cloak and chest have no enchant.
 >
 > Your 329g is better spent on reliable preparation than launch-eve auction house inflation.
@@ -114,20 +112,9 @@ A day earlier, asked about Onyxia alone, it traced fire resistance from items th
 
 **ChatGPT (excerpt, asked December 8, worked for 4 minutes):**
 
-> **Thorium Headed Arrows should remain your primary business, particularly on the neutral auction house.** Your recorded sales support it far better than most other engineering products.
->
 > 206 recipe opportunities screened: Engineering 118, Cooking 56, First Aid 20, Mining 12.
 >
-> | Thorium Headed Arrow | Alliance AH | Neutral AH |
-> | --- | --- | --- |
-> | Price | 30c | 59c |
-> | Listed | 168,264 | 5,200 |
->
-> Historical resolved sell-through: **98.2%** (22,200 sold of 22,610 resolved).
->
-> Buy Thorium Ore and Dense Stone on the Alliance house, smelt the bars, craft 200 Thorium Shells for 39s 70c and trade them to Artilleryman Sheldonore in Ironforge (19.6, 51.8) for 200 arrows. At 58c each after the 15% neutral cut, that is 58s 90c profit per 200.
->
-> **Do you actually need to craft today? No.** You have 7,000 arrows in your bags and 600 listed on the neutral house. Your bank already holds enough bars and powder for another 2,000.
+> *[Your top-selling crafted item, with its prices on each house, sell-through and stock, is left out of this excerpt.]*
 >
 > **Sometimes crafting is the wrong answer.**
 >
@@ -240,19 +227,18 @@ Asked in the same message as the action bar question above; this excerpt covers 
 
 **ChatGPT (excerpt):**
 
-> Thorium Headed Arrow is your clear winner. Sniper Scope is underperforming badly.
+> *[Your top seller]* is your clear winner. Sniper Scope is underperforming badly.
 >
 > **30-day sell-through**, from your own mailbox results:
 >
 > | Item | Sell-through | Sold | Expired |
 > | --- | --- | --- | --- |
-> | Thorium Headed Arrow | 97.6% | 17,000 | 410 |
+> | *[your top seller]* | *[left out]* | | |
 > | SAF-T Clever Dynamite | 80.0% | 20 | 5 |
 > | Mechanical Repair Kit | 50.0% | 4 | 4 |
 > | Sniper Scope | 10.0% | 1 | 9 |
-> | Thorium Shells | 0.0% | 0 | 400 |
 >
-> **Thorium Headed Arrow, per 200:** 57s net on the faction auction house (5% cut) against 85s net on the neutral one (15% cut). The neutral house pays 49% more after fees, and it had 23,224 arrows listed against 143,116.
+> *[The per-house comparison for your top seller is left out of this excerpt.]*
 >
 > Sniper Scope: nine of ten resolved units expired. That's not a business model. That's inventory with abandonment issues. Test one or two on the neutral house rather than dumping them at a discount.
 >
