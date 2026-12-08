@@ -10,11 +10,21 @@
   <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="ForeverLink addon on CurseForge"></a>
 </p>
 
-<p align="center"><b>ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</b></p>
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="Real ChatGPT recordings, sped up: asking whether a WoW Forever Hunter is ready for raid night" width="100%"></a></p>
+<h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
-Ask whether you're ready for Onyxia's Lair, Hyjal Summit or Barrow Deeps, which quests you can turn in, or what to craft this week. Answers come from your real gear, bags, bank, quests and your own auction scans. The ForeverLink addon records your character in game, and a companion reads the files the game writes to disk and serves them to your assistant as eight read-only tools.
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “Three raids open tomorrow. Am I ready?”: Onyxia’s Lair attunement done, Barrow Deeps and Hyjal Summit need no attunement, and a readiness card for Onyxia’s Lair." width="100%"></a></p>
+
+A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
+
+| You ask | It checks | You get |
+| --- | --- | --- |
+| *Three raids open tomorrow. Am I ready?* | Bags, gear, durability, resistances | A card per raid. Only Onyxia’s Lair needs an attunement, and your Drakefire Amulet is in your bags. Fix tonight: 0 fire resistance. |
+| *What’s the cheapest way to enchant my boots, cloak and chest?* | Your professions, bags, bank and both auction houses | The materials for all three come to 6g 07s 81c across your faction and neutral scans. |
+| *How do I make gold this week?* | Every recipe you know, reagents on hand, both auction houses, your past sales | 206 recipes screened. Keep making Thorium Headed Arrows for the neutral house: 98.2% of what you listed has sold. |
+
+More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 

@@ -6,6 +6,8 @@
 //   data-layer.png (1600 wide), data-layer@2x.png (3200 wide) and data-layer-social.png (1200x630)
 // Pages are captured at 2x; icons stay nearest-neighbour. The 1x files are downscaled with sips (macOS).
 // The icons are Blizzard art and are not committed: point FOREVERLINK_ICONS at a local copy.
+// The cover (demo-cover.jpg, demo-cover@2x.jpg) needs FOREVERLINK_CAPTURES: a directory holding the real
+// ChatGPT capture raid-thread.png from the launch film. Without it the cover is skipped.
 // Brand marks are optional: FOREVERLINK_LOGOS (default $FOREVERLINK_ICONS/logos) with <slug>.svg files.
 const path = require("path");
 const fs = require("fs");
@@ -47,6 +49,9 @@ if (!icons || !fs.existsSync(path.join(icons, "inv_misc_bag_08.jpg")))
 
   await shoot(page_("how-it-works.html"), ".frame", "how.png");
   await shoot(page_("data-layer.html"), ".frame", "data.png");
+  const caps = process.env.FOREVERLINK_CAPTURES;
+  if (caps) await shoot(page_("cover.html") + "&captures=" + encodeURIComponent(pathToFileURL(path.resolve(caps)).href), ".cover", "cover.png");
+  else console.warn("FOREVERLINK_CAPTURES not set: skipping the cover");
   await page.setViewportSize({ width: 1200, height: 630 });
   await shoot(page_("data-layer.html") + "#social", ".social", "social.png");
   await browser.close();
@@ -58,5 +63,10 @@ if (!icons || !fs.existsSync(path.join(icons, "inv_misc_bag_08.jpg")))
   down("how.png", 1600, "how-it-works.png");
   down("data.png", 1600, "data-layer.png");
   down("social.png", 1200, "data-layer-social.png");
-  console.log("wrote how-it-works.png, how-it-works@2x.png, data-layer.png, data-layer@2x.png, data-layer-social.png to", out);
+  if (caps) {
+    const jpg = (src, w, dst) => execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "88", ...(w ? ["--resampleWidth", String(w)] : []), path.join(tmp, src), "--out", path.join(out, dst)], { stdio: "ignore" });
+    jpg("cover.png", 0, "demo-cover@2x.jpg");
+    jpg("cover.png", 1600, "demo-cover.jpg");
+  }
+  console.log("wrote how-it-works, data-layer" + (caps ? ", demo-cover" : "") + " images to", out);
 })();
