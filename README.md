@@ -14,13 +14,17 @@
 
 <h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
-**ChatGPT, hosted (easiest)**
+**ChatGPT, hosted by me (easiest)**
+
+ForeverLink Cloud is a server I, the ForeverLink author, run on Cloudflare. Your character data is stored there, not in your own account. It's deleted after 90 days without an upload, or whenever you run `--delete-cloud-account`. [Privacy](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
 
 ```text
 Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT using ForeverLink Cloud without a Cloudflare account. Clone the repo, find the game, install the addon and companion, register with ForeverLink Cloud, then get my approval for the first upload and set up autostart. Walk me through adding https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom OAuth connector in ChatGPT, entering my pairing code and testing a tool call.
 ```
 
 **ChatGPT, on your own Cloudflare account**
+
+Your data stays in a Worker in your own free Cloudflare account. Nothing goes through my server.
 
 ```text
 Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
@@ -198,14 +202,14 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 1. Keep ForeverLink in a permanent folder. From that folder, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows, then choose **ForeverLink Cloud (easiest)**. The wizard registers your account, configures the companion to start at sign-in and prints an eight-character pairing code.
 2. Log into your character and run `/reload` so the companion can upload. In ChatGPT on the web, open **Plugins** or **Apps**, add a custom MCP server at `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` and select **OAuth** with dynamic client registration.
-3. Create the connector, review its tools and select **Install** if offered. Choose **Connect** and enter the code yourself on the ForeverLink consent page, then select **Allow read access**. The code expires after ten minutes. Run `python3 companion/companion.py --pair` for a fresh one (use `python` on Windows if needed).
+3. Create the connector, review its tools and select **Install** if offered. Choose **Connect** and enter the code yourself on the ForeverLink consent page, select **Continue**, then **Allow read access**. The code expires after ten minutes. Run `python3 companion/companion.py --pair` for a fresh one (use `python` on Windows if needed).
 4. In a new chat, select `@ForeverLink`, ask it to call `character` with `view: "sources"` and confirm a recent live timestamp. [Detailed ChatGPT setup](docs/CHATGPT.md)
 
 ### Self-hosted Cloudflare setup
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
 2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy` (which runs `node server/deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
-3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion/companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Send the first snapshot with `python3 companion/companion.py --once`, keep uploading at sign-in with `python3 companion/launch_agent.py --install`, and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 

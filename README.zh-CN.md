@@ -14,13 +14,17 @@
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界 Forever 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
-**ChatGPT 托管版（最简单）**
+**ChatGPT 托管版：用我的服务器（最简单）**
+
+ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服务器，你的角色数据存在我这里，不在你自己的账号里。90 天没有上传会自动删除，也可以随时用 `--delete-cloud-account` 删除。[隐私说明](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
 
 ```text
 按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界 Forever 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://foreverlink-cloud.hubeiqiao.workers.dev/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
 ```
 
 **ChatGPT 自托管版（用自己的 Cloudflare 账号）**
+
+数据只存在你自己免费 Cloudflare 账号里的 Worker 上，不经过我的服务器。
 
 ```text
 按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用我自己的 Cloudflare 账号把魔兽世界 Forever 角色接入 ChatGPT。请克隆仓库、找到游戏、安装插件和伴侣程序，经我确认后部署 Worker、首次上传并设置自启动，再引导我在 ChatGPT 添加 OAuth 自定义连接器、完成授权并测试工具调用。请用中文回复。
@@ -198,14 +202,14 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 1. 把 ForeverLink 放在长期使用的目录下。在该目录运行 `npm run setup`（Windows 可双击 `Setup-ForeverLink.cmd`），选择 **ForeverLink Cloud (easiest)**。向导会注册托管账号、设置伴侣程序登录时启动并显示八位配对码。
 2. 登录角色并执行 `/reload`，让伴侣程序上传数据。在 ChatGPT 网页版打开 **Plugins** 或 **Apps**，选择 **Add custom MCP server**，填入 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp`，选择 **OAuth** 并使用动态客户端注册。
-3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**，在 ForeverLink 授权页面亲自输入配对码，再选择 **Allow read access**。配对码有效期为十分钟，过期可运行 `python3 companion/companion.py --pair` 获取新码（Windows 可用 `python`）。
+3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**，在 ForeverLink 授权页面亲自输入配对码，点 **Continue**，再选择 **Allow read access**。配对码有效期为十分钟，过期可运行 `python3 companion/companion.py --pair` 获取新码（Windows 可用 `python`）。
 4. 新开对话，选择 `@ForeverLink`，让 ChatGPT 调用 `character` 的 `sources` 视图，确认实时数据带有近期时间戳。[ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)
 
 ### 自托管 Cloudflare 设置
 
 1. 在 Cloudflare 控制台的 **Workers & Pages** 下，如果账号还没有 `workers.dev` 子域名，先启用一个。
 2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
-3. 在网页版 ChatGPT 里打开 **Plugins**，用命令打印出的 `/mcp` URL 添加一个自定义 MCP 服务器。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py` 开始采集，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+3. 在网页版 ChatGPT 里打开 **Plugins**，用命令打印出的 `/mcp` URL 添加一个自定义 MCP 服务器。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py --once` 上传第一份快照，再用 `python3 companion/launch_agent.py --install` 设置开机自动上传，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 默认的 OAuth 回调地址是 `https://chatgpt.com/connector_platform_oauth_redirect`。如果 ChatGPT 显示的回调地址不同，在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 设为那个地址，然后重新部署。Worker 在注册和授权两个环节都会校验回调地址必须完全一致，要求 PKCE S256，并检查授权 POST 请求的来源。它的读取权限和上传密钥是分开的。手动配置的 `READ_TOKEN` 密钥可以支持兼容的私有 bearer 客户端。[ChatGPT OAuth 与回调](https://developers.openai.com/plugins/build/auth)
 
