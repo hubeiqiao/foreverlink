@@ -16,7 +16,9 @@ const legacyPendingOrigin = 'https://forever-mcp.invalid'
 const wranglerDir = join(root, '.wrangler')
 const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
 const demoName = 'foreverlink-demo'
-const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, or --dry-run after --.'
+const cloudName = 'foreverlink-cloud'
+const cloudOrigin = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, --cloud, or --dry-run after --.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
 
@@ -50,6 +52,43 @@ export function renderDemoConfig(accountId) {
     preview_urls: false,
     vars: {DEMO_MODE: '1'},
     ...(accountId ? {account_id: accountId} : {}),
+  }, null, 2) + '\n'
+}
+
+export function renderCloudConfig(accountId, env = process.env) {
+  const origin = env.FOREVERLINK_CLOUD_ORIGIN || cloudOrigin
+  if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(origin)) {
+    throw new DeployError('Set FOREVERLINK_CLOUD_ORIGIN to the canonical HTTPS origin without a trailing slash.')
+  }
+  const host = new URL(origin).hostname
+  const workersDev = host.endsWith('.workers.dev')
+  if (workersDev && !parseWorkersDevOrigin(origin, cloudName)) {
+    throw new DeployError('Use the foreverlink-cloud Worker name in the workers.dev origin.')
+  }
+  return JSON.stringify({
+    name: cloudName,
+    main: '../../cloud/worker.mjs',
+    compatibility_date: '2026-03-17',
+    workers_dev: workersDev,
+    preview_urls: false,
+    ...(workersDev ? {} : {routes: [{pattern: host, custom_domain: true}]}),
+    ...(accountId ? {account_id: accountId} : {}),
+    observability: {enabled: false},
+    secrets: {required: ['CLOUD_SIGNING_KEY']},
+    rules: [{type: 'Text', globs: ['**/*.html']}],
+    vars: {
+      CLOUD_ORIGIN: origin,
+      CLOUD_ENABLED: env.CLOUD_ENABLED ?? '0',
+      ...Object.fromEntries(['CLOUD_LIVE_INTERVAL_SECONDS', 'CLOUD_DAILY_REQUESTS', 'CLOUD_DAILY_BYTES',
+        'CLOUD_GLOBAL_DAILY_REQUESTS', 'CLOUD_GLOBAL_DAILY_BYTES',
+        'CLOUD_OPENAI_CHALLENGE'].filter(key => env[key] !== undefined).map(key => [key, env[key]])),
+    },
+    durable_objects: {bindings: [
+      {name: 'ACCOUNTS', class_name: 'CloudAccount'},
+      {name: 'REGISTRY', class_name: 'CloudRegistry'},
+    ]},
+    migrations: [{tag: 'v1', new_sqlite_classes: ['CloudAccount', 'CloudRegistry']}],
+    triggers: {crons: ['17 * * * *']},
   }, null, 2) + '\n'
 }
 
@@ -239,10 +278,39 @@ async function deployDemo(dryRun, accountId) {
   }
 }
 
+async function deployCloud(dryRun, accountId) {
+  const folder = join(wranglerDir, 'cloud')
+  const config = join(folder, 'wrangler.json')
+  const lock = join(folder, 'deploy-lock')
+  await mkdir(folder, {recursive: true})
+  try { await mkdir(lock) }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new DeployError('Use one Cloud deploy per checkout. Remove its deploy-lock only when idle.')
+    throw error
+  }
+  try {
+    const raw = renderCloudConfig(accountId)
+    await replacePrivate(config, raw)
+    if (dryRun) {
+      wrangler(['deploy', '--dry-run', '--outdir', join(folder, 'dry-run')], {config})
+      console.log('ForeverLink Cloud dry run passed.')
+      return
+    }
+    const file = process.env.FOREVERLINK_CLOUD_SECRETS_FILE
+    const output = wrangler(['deploy', ...(file ? ['--secrets-file', file] : [])], {config, accountId})
+    if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
+      throw new DeployError('Wrangler did not confirm the ForeverLink Cloud version.')
+    }
+    console.log(`ForeverLink Cloud MCP URL: ${JSON.parse(raw).vars.CLOUD_ORIGIN}/mcp`)
+  } finally {
+    await rmdir(lock)
+  }
+}
+
 async function main(args) {
   let options
   try { options = parseArgs({args, options: {
-    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
+    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, cloud: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
   }}).values }
   catch { throw new DeployError(usage) }
   if (options.name !== undefined && !isWorkerName(options.name)) {
@@ -250,6 +318,10 @@ async function main(args) {
   }
   if (options['account-id'] !== undefined && !/^[a-f0-9]{32}$/i.test(options['account-id'])) {
     throw new DeployError('Use a 32-character hexadecimal Cloudflare account ID with --account-id.')
+  }
+  if (options.cloud) {
+    if (options.demo || options.name !== undefined) throw new DeployError('Use --cloud by itself with optional --dry-run or --account-id.')
+    return deployCloud(options['dry-run'], options['account-id'])
   }
   if (options.demo) {
     if (options.name !== undefined) throw new DeployError('The demo uses the reserved Worker name foreverlink-demo. Omit --name.')

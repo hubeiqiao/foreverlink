@@ -40,3 +40,5 @@ last-upload*
 !data/forever_content.json
 !data/forever_news_seed.json
 !demo/character.json
+
+/_status.md

@@ -49,6 +49,7 @@ function fixture(t) {
             snapshot: true, companionHeartbeat: true, capture: 'saved-variables', unrelated: 'fixture-diagnostic',
           }), stderr: 'fixture-diagnostic'}
           if (args.includes('deploy')) return {status: 0, stdout: 'MCP URL: https://fixture.workers.dev/mcp\nfixture-diagnostic'}
+          if (args.includes('--register-cloud')) return {status: 0, stdout: 'Pairing code: ABCD2345\nfixture-diagnostic'}
           return {status: 0, stdout: 'fixture-diagnostic'}
         },
         ...options,
@@ -222,6 +223,28 @@ test('Cloudflare install, deployment, and upload require explicit approvals', as
 
   await f.invoke('2\ny\ny\n')
   assert.ok(f.calls.some(({args}) => args.includes('--install') && !args.includes('--local')))
+})
+
+test('Cloud choice registers, installs uploading autostart, and prints only the pairing code', async t => {
+  const f = fixture(t)
+  const output = await f.invoke('4\n')
+  assert.match(output, /ForeverLink Cloud \(easiest\)/)
+  assert.match(output, /Pairing code: ABCD2345/)
+  assert.match(output, /ChatGPT or Claude directory/)
+  assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:/)
+  const indices = f.calls.map(({args}) => args.at(-1))
+  assert.ok(indices.includes('--register-cloud'))
+  assert.ok(indices.indexOf('--install') > indices.indexOf('--register-cloud'))
+  assert.ok(!indices.includes('deploy'))
+})
+
+test('Cloud preview does not register or install uploading autostart', async t => {
+  const f = fixture(t)
+  const output = await f.invoke('4\n', {dryRun: true})
+  assert.match(output, /Would register with ForeverLink Cloud/)
+  assert.match(output, /Would run launch_agent\.py --install\./)
+  assert.doesNotMatch(output, /Pairing code:/)
+  assert.ok(f.calls.every(({args}) => !args.includes('--register-cloud') && !args.includes('--install')))
 })
 
 test('Windows launcher uses CRLF exclusively', () => {

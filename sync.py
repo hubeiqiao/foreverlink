@@ -34,12 +34,14 @@ def upload_status(error):
     return type(error).__name__
 
 
-def send_upload(open_request, request, timeout, *, attempts=1):
+def send_upload(open_request, request, timeout, *, attempts=1, on_success=None):
     for attempt in range(attempts):
         try:
             with open_request(request, timeout=timeout) as response:
                 if response.status != 204:
                     raise ValueError(f'Unexpected upload status HTTP {response.status}')
+                if on_success:
+                    on_success(response.headers)
             return
         except UPLOAD_ERRORS as error:
             if attempt + 1 == attempts or (isinstance(error, urllib.error.HTTPError) and not 500 <= error.code < 600):
@@ -116,7 +118,8 @@ def refresh(config, player, *, attempts=1, manual=False):
         if config.origin:
             token = lambda: upload_token(config.origin, config.write_token)
             opener = urllib.request.build_opener(NoRedirect)
-            receipt = target / ('last-upload.' + hashlib.sha256(config.origin.encode()).hexdigest()[:12])
+            destination = config.origin + ('\0' + config.write_token if config.cloud else '')
+            receipt = target / ('last-upload.' + hashlib.sha256(destination.encode()).hexdigest()[:12])
             publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts)
             if catalog:
                 publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,

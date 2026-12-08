@@ -55,6 +55,7 @@ The addon writes records to the client’s local log with `C_Log`, and its saved
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
+| **ForeverLink Cloud (directory preparation)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -145,6 +146,12 @@ args = ["/absolute/path/to/forever/local-mcp.mjs"]
 Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/local-mcp.mjs"`. Then check `codex mcp list`. [Codex MCP docs](https://developers.openai.com/codex/mcp)
 
 In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
+
+### ForeverLink Cloud setup
+
+Once the hosted service is available, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows. Choose **ForeverLink Cloud (easiest)**. The wizard installs the addon, configures the companion to start at sign-in and shows an eight-character pairing code. Open ForeverLink in ChatGPT or Claude, click **Connect** and enter the code within ten minutes. Use `python3 companion.py --pair` for a fresh code, or `python3 companion.py --delete-cloud-account` to erase your hosted account. On Windows, use `python` if that is how Python is installed.
+
+See [directory and hosted operations](docs/DIRECTORY.md) for release status, data retention and deployment details.
 
 ### Self-hosted Cloudflare setup
 

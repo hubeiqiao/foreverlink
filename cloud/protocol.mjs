@@ -1,0 +1,164 @@
+const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', {fatal: true})
+const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+const pairingPattern = new RegExp('^[' + alphabet + ']{8}$')
+
+export const hour = 3600_000
+export const day = 24 * hour
+export const idleTTL = 90 * day
+export const onboardingTTL = 7 * day
+export const pairTTL = 10 * 60_000
+export const codeTTL = 2 * 60_000
+export const accessTTL = 15 * 60_000
+export const refreshTTL = 90 * day
+export const refreshRetryTTL = 10_000
+export const clientTTL = 365 * day
+export const unusedClientTTL = 30 * day
+export const scope = 'mcp:read'
+export const redirects = new Map([
+  ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
+  ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
+])
+
+export const uploads = new Map([
+  ['/snapshot', 16 << 20], ['/questdb', 8 << 20], ['/live', 4 << 20], ['/live/market', 4 << 20],
+])
+export const noStore = {'Cache-Control': 'no-store'}
+export const empty = (status, headers) => new Response(null, {status, headers: {...noStore, ...headers}})
+export const json = (status, body, headers) => Response.json(body, {status, headers: {...noStore, ...headers}})
+export const fail = (status, error, error_description, headers) => json(status, {error, error_description}, headers)
+export const rateLimited = (error, message, seconds) => fail(429, error, message, {'Retry-After': String(seconds)})
+export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 3600, 30)
+export const requestLimit = env => integer(env.CLOUD_DAILY_REQUESTS, 1, 20_000, 3600)
+export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 1 << 30, 16 << 20)
+export const globalRequestLimit = env => integer(env.CLOUD_GLOBAL_DAILY_REQUESTS, 1, 1_000_000, 12_000)
+export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 512 << 20)
+
+function integer(value, min, max, fallback) {
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
+}
+
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
+export const random = (bytes = 32) => base64url(crypto.getRandomValues(new Uint8Array(bytes)))
+export const digest = async value => base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))))
+const key = secret => crypto.subtle.importKey('raw', encoder.encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify'])
+export async function mac(secret, message) {
+  return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await key(secret), encoder.encode(message))))
+}
+
+export async function verifyMac(secret, message, signature) {
+  if (!/^[\w-]{43}$/.test(signature)) return false
+  const bytes = Uint8Array.from(atob(signature.replaceAll('-', '+').replaceAll('_', '/') + '='), c => c.charCodeAt(0))
+  return base64url(bytes) === signature &&
+    crypto.subtle.verify('HMAC', await key(secret), bytes, encoder.encode(message))
+}
+
+export async function credential(secret, kind, account, grant = '-', parentHash) {
+  const nonce = parentHash ? await mac(secret, 'successor:' + kind + ':' + parentHash) : random()
+  const body = [kind, account, grant, nonce].join('.')
+  const value = body + '.' + await mac(secret, body)
+  return {value, hash: await digest(value)}
+}
+
+export async function identify(secret, kind, value) {
+  if (typeof value !== 'string' || value.length > 200) return null
+  const match = /^([ucra])\.([\w-]{22})\.(-|[\w-]{22})\.([\w-]{43})\.([\w-]{43})$/.exec(value)
+  if (!match || match[1] !== kind || (kind === 'u') !== (match[3] === '-')) return null
+  if (!await verifyMac(secret, value.slice(0, value.lastIndexOf('.')), match[5])) return null
+  return {account: match[2], grant: match[3], hash: await digest(value)}
+}
+
+export function clientNetwork(address) {
+  if (typeof address !== 'string' || !/^[0-9a-f:.]{1,45}$/i.test(address)) return 'unknown'
+  if (!address.includes(':')) {
+    const octets = address.split('.')
+    return octets.length === 4 && octets.every(part => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255)
+      ? address : 'unknown'
+  }
+  let ip
+  try { ip = new URL('http://[' + address + ']').hostname.slice(1, -1) } catch { return 'unknown' }
+  const [head, tail] = ip.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const expanded = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
+  if (expanded.slice(0, 5).every(word => word === '0') && expanded[5] === 'ffff') {
+    return expanded.slice(6).flatMap(word => [parseInt(word, 16) >> 8, parseInt(word, 16) & 255]).join('.')
+  }
+  return expanded.slice(0, 4).join(':') + '::/64'
+}
+
+export function pairingCode() {
+  let value = ''
+  while (value.length < 8) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(12))) {
+      if (byte >= 256 - 256 % alphabet.length) continue
+      value += alphabet[byte % alphabet.length]
+      if (value.length === 8) break
+    }
+  }
+  return value
+}
+
+export const parsePair = value => typeof value === 'string' && pairingPattern.test(value.trim().toUpperCase())
+  ? value.trim().toUpperCase() : null
+export const accountStub = (env, id) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(id))
+export const registry = env => env.REGISTRY.get(env.REGISTRY.idFromName('cloud-control-v1'))
+
+export class InputError extends Error {
+  constructor(status) { super('Invalid request body'); this.status = status }
+}
+
+export async function boundedBody(request, limit) {
+  if (Number(request.headers.get('Content-Length')) > limit) throw new InputError(413)
+  const reader = request.body?.getReader()
+  if (!reader) return new Uint8Array()
+  const chunks = []
+  let size = 0
+  try {
+    while (true) {
+      const {done, value} = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        void reader.cancel().catch(() => {})
+        throw new InputError(413)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (chunks.length === 1) return chunks[0]
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
+export async function bodyFields(request, format) {
+  const mime = request.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (mime !== format) throw new InputError(415)
+  try {
+    const body = decoder.decode(await boundedBody(request, 8192))
+    if (format === 'application/json') {
+      const data = JSON.parse(body)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new InputError(400)
+      return data
+    }
+    const pairs = new URLSearchParams(body)
+    if (new Set(pairs.keys()).size !== pairs.size) throw new InputError(400)
+    return Object.fromEntries(pairs)
+  } catch (error) {
+    throw error instanceof InputError ? error : new InputError(400)
+  }
+}
+
+export const form = req => bodyFields(req, 'application/x-www-form-urlencoded')
+export const bearer = req => /^Bearer ([^\s]+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1]
