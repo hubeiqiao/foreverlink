@@ -32,7 +32,7 @@ Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md t
 
 Paste either prompt into Claude Code, Codex or Gemini CLI from any folder. The [same guide](docs/SETUP_PROMPT.md) covers local setup for Claude and Codex.
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan for December 8–14 with 329.72g available, a 900g target, 570.28g to go and 206 recipes screened." width="100%"></a></p>
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 50-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan for December 8–14 with 329.72g available, a 900g target, 570.28g to go and 206 recipes screened." width="100%"></a></p>
 
 A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
 
