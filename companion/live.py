@@ -765,7 +765,7 @@ class Uploader:
                 print('could not save local market upload receipt', file=sys.stderr, flush=True)
         return True
 
-    def put(self, path, body):
+    def put(self, path, body, *, on_success=None):
         from sync import send_upload
 
         if not self.token:
@@ -774,11 +774,52 @@ class Uploader:
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverLink-live/1.0'}, method='PUT')
         try:
-            send_upload(self.open, req, timeout=15, attempts=self.attempts)
+            send_upload(self.open, req, timeout=15, attempts=self.attempts, on_success=on_success)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 self.token = None  # rotated token: read the Keychain again next time
             raise
+
+
+class CloudUploader(Uploader):
+    def __init__(self, origin, get_token, market_ack, interval):
+        super().__init__(origin, get_token, market_ack, min_interval=0)
+        self.interval = interval
+        self.next_attempt = 0
+        self.was_active = False
+        self.disabled = False
+
+    def send(self, state, market_body, market_digest):
+        active = state.get('heartbeat', {}).get('gameRunning') is True
+        if self.disabled or not (active or self.was_active):
+            return None
+        now = time.monotonic()
+        if now < self.next_attempt:
+            return False
+        self.was_active = self.was_active or active
+        self.next_attempt = now + self.interval
+        try:
+            sent = super().send(state, market_body, market_digest)
+        except urllib.error.HTTPError as error:
+            self.disabled = error.code == 401
+            retry = error.headers.get('Retry-After', '')
+            if error.code == 429 and retry.isdigit():
+                self.next_attempt = max(self.next_attempt, time.monotonic() + min(86400, int(retry)))
+            raise
+        self.next_attempt = now + self.interval
+        if sent:
+            self.was_active = active
+        return sent
+
+    def put(self, path, body):
+        from forever_config import cloud_interval
+
+        def interval_from_server(headers):
+            value = headers.get('X-ForeverLink-Live-Interval', '')
+            if value.isdigit():
+                self.interval = cloud_interval(int(value))
+
+        super().put(path, body, on_success=interval_from_server if path == '/live' else None)
 
 
 def game_running(game, observed_at=None):
@@ -847,7 +888,7 @@ def restore_checkpoint(path, scope, logs, alias, options):
         return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
 
 
-def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None):
+def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None):
     from forever_config import Config
     from sync import UPLOAD_ERRORS, upload_status, upload_token
 
@@ -875,7 +916,10 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     combat = {tail.path: tail for tail in tails.values()}
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
-                        attempts=3 if once else 1) if origin else None
+                        attempts=3 if once else 1) if origin and cloud_interval is None else None
+    if origin and cloud_interval is not None:
+        target = hashlib.sha256((origin + '\0' + token).encode()).hexdigest()[:12]
+        uploader = CloudUploader(origin, lambda: token, market_file.with_suffix(f'.{target}-market.sent'), cloud_interval)
     last_market = None
     local_picture = saved_state if not uploader and isinstance(saved_state, dict) else None
     try:
@@ -966,9 +1010,11 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
         if state.changed:
             if uploader and time.time() >= backoff:
                 try:
-                    if uploader.send(snap, market_body, market_digest):
+                    sent = uploader.send(snap, market_body, market_digest)
+                    if sent:
                         state.farm_events.clear()
                         state.combat.pending.clear()
+                    if sent or (cloud_interval is not None and sent is None):
                         state.changed = False
                 except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
                     if once:
@@ -977,6 +1023,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                     print(f'live upload failed ({upload_status(e)}). Retrying.', file=sys.stderr, flush=True)
                     if code == 413 and e.url == origin + '/live':
                         state.trim()
+                    if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
+                        e.close()
                     backoff = time.time() + 15
             elif not uploader:
                 state.changed = False
@@ -1001,7 +1049,8 @@ def main():
     from sync import UPLOAD_ERRORS, upload_status
 
     try:
-        run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region)
+        cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
+        run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region, **cloud)
     except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
         return 1

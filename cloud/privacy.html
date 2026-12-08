@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeverLink Cloud privacy draft</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main>
+  <p><strong>Draft for owner review</strong></p>
+  <h1>ForeverLink Cloud privacy</h1>
+  <h2>What we receive</h2>
+  <p>The ForeverLink companion sends normalized records for your selected WoW Forever character, including gear, inventory, quests, professions, auction observations, and gameplay summaries. It can also send addon lookup catalogs and optional configured goals. It filters unrelated character captures, raw logs, player GUIDs, macro text, trade partner names, and mail senders locally.</p>
+  <p>Cloudflare Workers and Durable Objects process and store this data. We keep a random account ID, hashed credentials, pairing and authorization state, upload timestamps, and usage counters. We use short-lived, keyed hashes of IP addresses to limit requests. Account creation does not ask for an email, password, or Blizzard login.</p>
+  <h2>Who receives your data</h2>
+  <p>When you connect ChatGPT or Claude and use ForeverLink, that provider receives the requested tool results. Its own privacy policy applies to its copies. ForeverLink Cloud does not sell your data or serve ads.</p>
+  <h2>Retention and deletion</h2>
+  <p>We keep the latest uploaded documents and bounded activity history while your account is active. New accounts are scheduled for deletion after seven days unless you upload and complete pairing. Established accounts are scheduled for deletion after 90 days without a successful upload. To delete your hosted account sooner, run <code>python companion.py --delete-cloud-account</code> from ForeverLink. That erases active hosted records and ends connected access. Your local files and copies already sent to ChatGPT or Claude stay with you or that provider. Cloudflare's database recovery window may retain deleted data for up to 30 days.</p>
+  <p>Pairing codes expire after ten minutes. OAuth client registrations contain no player data. An unused registration expires after 30 days. A successful token exchange renews it for one year.</p>
+  <p>ForeverLink is an unofficial fan project. <a href="/support">Contact support</a> about privacy or deletion.</p>
+</main>
+</html>

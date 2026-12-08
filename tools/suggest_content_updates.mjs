@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import registry from '../data/forever_content.json' with {type: 'json'}
-import {instanceInfo} from '../forever-content.mjs'
+import {instanceInfo} from '../server/forever-content.mjs'
 
 const inputs = process.argv.slice(2)
 if (!inputs.length) {

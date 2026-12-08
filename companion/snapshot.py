@@ -5,7 +5,7 @@ from character_context import character_matches, number, realm_key, text, load_g
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
 from name_catalog import locale_names
-from forever_config import DEFAULT_CONFIG, discover, load_config, saved_body, saved_records
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config, saved_body, saved_records
 def parse(b, *, single_table=False):
  t=iter(x for x in re.findall(rb'"(?:\\.|[^"\\])*"|--[^\n]*|[\w.+-]+|[^\s]',b,re.S) if not x.startswith(b'--'))
  def advance():
@@ -93,7 +93,7 @@ def ah_scan(db,faction):
  return dict(at=best.get('completedAt'),prices=prices)
 
 HISTORY_ITEMS=3000  # Auctionator daily series uploaded per market, bags and recipe items first (about 100 bytes each)
-CACHE=Path(__file__).resolve().parent/'ah-scans.json'
+CACHE = REPO_ROOT / 'ah-scans.json'
 def load_cache(path=None):
  # Full scans kept per auction house between runs; JSON turns item ids into strings, so turn them back.
  path=path or CACHE

@@ -3,7 +3,8 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import data from '../demo/character.json' with {type: 'json'}
 import demo from '../demo/worker.mjs'
-import normal from '../worker.mjs'
+import normal from '../server/worker.mjs'
+import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 
 const site = 'https://demo.example'
 const env = new Proxy({DEMO_MODE: '1'}, {get(target, key) {
@@ -19,6 +20,8 @@ const privateEnv = {
   DATA: {get: key => ({latest: data.snapshot, catalog: data.db})[key]},
 }
 
+await checkIconRoutes(path => demo.fetch(new Request(site + path), env))
+assert.equal((await post(demo, env, '{}', '/icon.png')).status, 404)
 assert.equal((await post(normal, privateEnv)).status, 401)
 assert.equal((await post(normal, privateEnv, undefined, '/mcp?DEMO_MODE=1&demo=1', {'X-Demo-Mode': '1', DEMO_MODE: '1'})).status, 401)
 for (const binding of [undefined, '0', true, 1]) {
@@ -29,6 +32,7 @@ for (const path of ['/snapshot', '/live', '/live/market', '/questdb', '/authoriz
   assert.equal((await post(demo, env, '{}', path)).status, 404, path)
 }
 assert.equal((await demo.fetch(new Request(site + '/mcp'), env)).status, 405)
+assert.equal((await demo.fetch(new Request(site + '/live'), env)).status, 404)
 assert.equal((await post(demo, env, undefined, '/mcp', {Origin: 'https://elsewhere.example'})).status, 403)
 assert.equal((await post(demo, env, undefined, '/mcp', {Origin: site})).status, 200)
 assert.equal((await post(demo, env, '{}', '/mcp', {'Content-Length': '32769'})).status, 413)
@@ -49,6 +53,7 @@ const transport = new StreamableHTTPClientTransport(new URL(site + '/mcp'), {
 })
 try {
   await client.connect(transport)
+  checkServerIcons(client.getServerVersion(), site)
   assert.ok(client.getServerCapabilities().resources)
   const {tools} = await client.listTools()
   assert.deepEqual(tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions'])
@@ -140,4 +145,4 @@ for (const [name, view] of [['character', 'overview'], ['readiness', 'raid']]) {
 }
 const normalResource = await post(normal, privateEnv, mcp('resources/list'), '/mcp', auth)
 assert.ok((await normalResource.json()).result.resources.some(row => row.mimeType === 'text/html+skybridge'))
-console.log('Demo MCP, widget resources, sample outputs, and private route isolation passed.')
+console.log('Demo MCP, icons, widget resources, sample outputs, and private route isolation passed.')

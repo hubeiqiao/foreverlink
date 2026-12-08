@@ -1,22 +1,25 @@
 import {spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile} from 'node:fs/promises'
-import {dirname, join} from 'node:path'
+import {join} from 'node:path'
 import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
 
-const root = dirname(fileURLToPath(import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
 const configFile = join(root, 'forever.config.json')
-const template = join(root, 'wrangler.example.toml')
+const template = join(root, 'examples', 'wrangler.example.toml')
 const wranglerFile = join(root, 'wrangler.toml')
+const privateMain = 'server/oauth.mjs'
 const placeholder = '0'.repeat(32)
 const pendingOrigin = 'https://foreverlink.invalid'
 const legacyPendingOrigin = 'https://forever-mcp.invalid'
 const wranglerDir = join(root, '.wrangler')
 const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
 const demoName = 'foreverlink-demo'
-const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, or --dry-run after --.'
+const cloudName = 'foreverlink-cloud'
+const cloudOrigin = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, --cloud, or --dry-run after --.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
 
@@ -37,6 +40,7 @@ function withTemplateOrigin(raw, origin) {
 export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin = pendingOrigin, accountId}) {
   const rendered = withTemplateOrigin(raw, origin)
     .replace(/^name = "foreverlink"$/m, () => `name = ${JSON.stringify(name)}`)
+    .replace(/^main = "\.\.\/server\/oauth\.mjs"$/m, `main = "${privateMain}"`)
     .replace(/^OAUTH_OWNER_ID = "owner"$/m, () => `OAUTH_OWNER_ID = ${JSON.stringify(ownerId)}`)
   return accountId ? withAccountId(rendered, accountId) : rendered
 }
@@ -50,6 +54,43 @@ export function renderDemoConfig(accountId) {
     preview_urls: false,
     vars: {DEMO_MODE: '1'},
     ...(accountId ? {account_id: accountId} : {}),
+  }, null, 2) + '\n'
+}
+
+export function renderCloudConfig(accountId, env = process.env) {
+  const origin = env.FOREVERLINK_CLOUD_ORIGIN || cloudOrigin
+  if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(origin)) {
+    throw new DeployError('Set FOREVERLINK_CLOUD_ORIGIN to the canonical HTTPS origin without a trailing slash.')
+  }
+  const host = new URL(origin).hostname
+  const workersDev = host.endsWith('.workers.dev')
+  if (workersDev && !parseWorkersDevOrigin(origin, cloudName)) {
+    throw new DeployError('Use the foreverlink-cloud Worker name in the workers.dev origin.')
+  }
+  return JSON.stringify({
+    name: cloudName,
+    main: '../../cloud/worker.mjs',
+    compatibility_date: '2026-03-17',
+    workers_dev: workersDev,
+    preview_urls: false,
+    ...(workersDev ? {} : {routes: [{pattern: host, custom_domain: true}]}),
+    ...(accountId ? {account_id: accountId} : {}),
+    observability: {enabled: false},
+    secrets: {required: ['CLOUD_SIGNING_KEY']},
+    rules: [{type: 'Text', globs: ['**/*.html']}],
+    vars: {
+      CLOUD_ORIGIN: origin,
+      CLOUD_ENABLED: env.CLOUD_ENABLED ?? '0',
+      ...Object.fromEntries(['CLOUD_LIVE_INTERVAL_SECONDS', 'CLOUD_DAILY_REQUESTS', 'CLOUD_DAILY_BYTES',
+        'CLOUD_GLOBAL_DAILY_REQUESTS', 'CLOUD_GLOBAL_DAILY_BYTES',
+        'CLOUD_OPENAI_CHALLENGE'].filter(key => env[key] !== undefined).map(key => [key, env[key]])),
+    },
+    durable_objects: {bindings: [
+      {name: 'ACCOUNTS', class_name: 'CloudAccount'},
+      {name: 'REGISTRY', class_name: 'CloudRegistry'},
+    ]},
+    migrations: [{tag: 'v1', new_sqlite_classes: ['CloudAccount', 'CloudRegistry']}],
+    triggers: {crons: ['17 * * * *']},
   }, null, 2) + '\n'
 }
 
@@ -69,7 +110,11 @@ export function resolveAccountId(identity, configuredId) {
   return accountId
 }
 
-function wrangler(args, {config = wranglerFile, accountId} = {}) {
+function legacyPrivateEntrypoint(main) {
+  if (main === 'oauth.mjs' || main === './oauth.mjs' || main === '.\\oauth.mjs') return privateMain
+}
+
+function wrangler(args, {config = wranglerFile, accountId, entrypoint} = {}) {
   const env = {...process.env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_SEND_METRICS: 'false'}
   if (accountId) env.CLOUDFLARE_ACCOUNT_ID = accountId
   const login = args[0] === 'login'
@@ -82,7 +127,8 @@ function wrangler(args, {config = wranglerFile, accountId} = {}) {
     for (const marker of agentMarkers) delete env[marker]
     if (env.HOME === '/home/jules' && env.USER === 'swebot') delete env.USER
   }
-  const result = spawnSync(process.execPath, [wranglerCli, ...args, '--config', config], {
+  const commandArgs = entrypoint ? [args[0], entrypoint, ...args.slice(1)] : args
+  const result = spawnSync(process.execPath, [wranglerCli, ...commandArgs, '--config', config], {
     cwd: root, encoding: 'utf8', stdio: login ? 'inherit' : 'pipe', windowsHide: true, env,
   })
   if (result.error || result.status !== 0) {
@@ -190,13 +236,14 @@ async function deploy({name, 'account-id': requestedAccount}) {
     const secrets = join(folder, 'bindings.json')
     await writeFile(secrets, JSON.stringify({WRITE_TOKEN: writeToken, OWNER_TOKEN: ownerToken}), {mode: 0o600, flag: 'wx'})
     const deployArgs = ['deploy', '--secrets-file', secrets]
+    const deployment = {accountId, entrypoint: legacyPrivateEntrypoint(config.main)}
     if (needsOrigin) {
       // The .invalid origin rejects requests until the second deploy sets the real origin.
-      origin = parseWorkersDevOrigin(wrangler(deployArgs, {accountId}), config.name)
+      origin = parseWorkersDevOrigin(wrangler(deployArgs, deployment), config.name)
       if (!origin) throw new DeployError('Wrangler did not report a workers.dev URL for the Worker. Check the workers.dev route and rerun npm run deploy.')
       await replacePrivate(wranglerFile, withTemplateOrigin(raw, origin))
     }
-    const output = wrangler(deployArgs, {accountId})
+    const output = wrangler(deployArgs, deployment)
     if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
       throw new DeployError('Wrangler did not confirm a deployed version. Check your Worker configuration and rerun npm run deploy.')
     }
@@ -208,7 +255,7 @@ async function deploy({name, 'account-id': requestedAccount}) {
 In ChatGPT on the web, open Plugins (or Apps), add a custom MCP server and select OAuth.
 Use dynamic client registration. If ChatGPT shows a callback, copy that exact URL into CHATGPT_REDIRECT_URI and rerun this command.
 Connect and enter owner_token from your private forever.config.json only on your Worker’s consent page.
-Run python3 companion.py to start the companion.`)
+Run python3 companion/companion.py to start the companion.`)
 }
 
 async function deployDemo(dryRun, accountId) {
@@ -239,10 +286,39 @@ async function deployDemo(dryRun, accountId) {
   }
 }
 
+async function deployCloud(dryRun, accountId) {
+  const folder = join(wranglerDir, 'cloud')
+  const config = join(folder, 'wrangler.json')
+  const lock = join(folder, 'deploy-lock')
+  await mkdir(folder, {recursive: true})
+  try { await mkdir(lock) }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new DeployError('Use one Cloud deploy per checkout. Remove its deploy-lock only when idle.')
+    throw error
+  }
+  try {
+    const raw = renderCloudConfig(accountId)
+    await replacePrivate(config, raw)
+    if (dryRun) {
+      wrangler(['deploy', '--dry-run', '--outdir', join(folder, 'dry-run')], {config})
+      console.log('ForeverLink Cloud dry run passed.')
+      return
+    }
+    const file = process.env.FOREVERLINK_CLOUD_SECRETS_FILE
+    const output = wrangler(['deploy', ...(file ? ['--secrets-file', file] : [])], {config, accountId})
+    if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
+      throw new DeployError('Wrangler did not confirm the ForeverLink Cloud version.')
+    }
+    console.log(`ForeverLink Cloud MCP URL: ${JSON.parse(raw).vars.CLOUD_ORIGIN}/mcp`)
+  } finally {
+    await rmdir(lock)
+  }
+}
+
 async function main(args) {
   let options
   try { options = parseArgs({args, options: {
-    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
+    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, cloud: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
   }}).values }
   catch { throw new DeployError(usage) }
   if (options.name !== undefined && !isWorkerName(options.name)) {
@@ -251,6 +327,10 @@ async function main(args) {
   if (options['account-id'] !== undefined && !/^[a-f0-9]{32}$/i.test(options['account-id'])) {
     throw new DeployError('Use a 32-character hexadecimal Cloudflare account ID with --account-id.')
   }
+  if (options.cloud) {
+    if (options.demo || options.name !== undefined) throw new DeployError('Use --cloud by itself with optional --dry-run or --account-id.')
+    return deployCloud(options['dry-run'], options['account-id'])
+  }
   if (options.demo) {
     if (options.name !== undefined) throw new DeployError('The demo uses the reserved Worker name foreverlink-demo. Omit --name.')
     return deployDemo(options['dry-run'], options['account-id'])
@@ -258,7 +338,11 @@ async function main(args) {
   await mkdir(wranglerDir, {recursive: true})
   if (options['dry-run']) {
     const nameArgs = options.name ? ['--name', options.name] : []
-    wrangler(['deploy', '--dry-run', '--outdir', '.wrangler/dry-run', ...nameArgs], {config: template})
+    const local = await read(wranglerFile)
+    wrangler(['deploy', '--dry-run', '--outdir', join(wranglerDir, 'dry-run'), ...nameArgs], {
+      config: local === null ? template : wranglerFile,
+      entrypoint: local === null ? undefined : legacyPrivateEntrypoint(parse(local).main),
+    })
     console.log('Wrangler dry run passed.')
     return
   }

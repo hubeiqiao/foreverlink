@@ -31,10 +31,10 @@ It also writes `write_token` and `owner_token` to your private `forever.config.j
 ## 2. Start the companion
 
 ```sh
-python3 companion.py
+python3 companion/companion.py
 ```
 
-Log into your character and run `/reload` once. The companion uploads your data within a few seconds. To keep it running in the background, run `python3 launch_agent.py --install`.
+Log into your character and run `/reload` once. The companion uploads your data within a few seconds. To keep it running in the background, run `python3 companion/launch_agent.py --install`.
 
 ## 3. Add ForeverLink to ChatGPT
 
@@ -76,7 +76,7 @@ Tips:
 
 - **Use a reasoning model.** The examples were recorded with extended thinking. Answers draw on several tools at once and take 30–100 seconds.
 - **Refresh what you ask about.** Price answers are only as fresh as your last auction house scan, and bags and bank update when you open them. Every answer states when each source was last observed.
-- **Set goals.** Copy `goals.example.json` to `goals.json` to give ChatGPT your gold target and raid dates.
+- **Set goals.** Copy `examples/goals.example.json` to `goals.json` to give ChatGPT your gold target and raid dates.
 - **Tool permissions.** Every ForeverLink tool is read-only, so ChatGPT's **Allow low-risk tools** setting lets them run without a prompt each time.
 
 ## Rename, refresh or remove

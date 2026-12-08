@@ -9,8 +9,21 @@ import unicodedata
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
-DEFAULT_CONFIG = Path(__file__).resolve().with_name('forever.config.json')
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = REPO_ROOT / 'forever.config.json'
+DEFAULT_CLOUD_ORIGIN = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
 REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
+
+
+def cloud_origin(data):
+    origin = data.get('cloud_origin') or DEFAULT_CLOUD_ORIGIN
+    if not isinstance(origin, str) or not re.fullmatch(r'https://[a-z0-9-]+(?:\.[a-z0-9-]+)+', origin):
+        raise ValueError('Use the canonical HTTPS Cloud origin without a trailing slash.')
+    return origin
+
+
+def cloud_interval(value):
+    return value if type(value) is int and 30 <= value <= 3600 else 30
 
 
 def default_game_dirs(platform, home, env):
@@ -52,6 +65,8 @@ class Config:
     goals: Path | None = None
     official_news: bool = True
     news_node: Path | None = None
+    cloud: bool = False
+    cloud_live_interval: int = 30
 
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
@@ -62,18 +77,27 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
     if legacy and not path.is_file() and sys.platform == 'darwin':
         state_dir = Path.home() / 'Library/Application Support/ForeverMCP'
     mode = data.get('mode', 'local')
-    if mode not in ('local', 'cloudflare'):
-        raise ValueError('Set mode to local or cloudflare.')
+    if mode not in ('local', 'cloudflare', 'cloud'):
+        raise ValueError('Set mode to local, cloudflare, or cloud.')
     if mode == 'cloudflare' and not (local or origin or data.get('worker_origin')):
         raise ValueError('Set worker_origin or finish npm run deploy.')
     wow = data.get('wow_dir')
     news_node = data.get('news_node')
     origin = None if local else origin or (data.get('worker_origin') if data.get('mode') == 'cloudflare' else None)
+    cloud = mode == 'cloud' and not local
+    token = data.get('cloud_token' if cloud else 'write_token')
+    if cloud:
+        if not isinstance(token, str) or len(token) < 32:
+            raise ValueError('Finish ForeverLink Cloud registration in the setup wizard.')
+        if origin is not None and origin != cloud_origin(data):
+            raise ValueError('Change the Cloud address in setup before registering a new cloud account.')
+        origin = cloud_origin(data)
     return Config(Path(game).expanduser().resolve() if game else find_game(path.parent / Path(wow).expanduser() if wow else None),
                   (path.parent / state_dir).resolve(), data.get('account'), character.get('name'),
-                  character.get('realm'), data.get('region'), origin, data.get('write_token'),
+                  character.get('realm'), data.get('region'), origin, token,
                   path.with_name('goals.json'), data.get('official_news') is not False,
-                  (path.parent / Path(news_node).expanduser()).resolve() if news_node else None)
+                  (path.parent / Path(news_node).expanduser()).resolve() if news_node else None,
+                  cloud, cloud_interval(data.get('cloud_live_interval')))
 
 
 @dataclass(frozen=True)

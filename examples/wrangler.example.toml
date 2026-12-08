@@ -1,7 +1,8 @@
 # npm run deploy creates wrangler.toml, discovers your workers.dev origin, and sets up OAuth.
-# For a custom domain, copy this file to wrangler.toml and set the Worker name, HTTPS origin, and owner ID.
+# For a custom domain, copy this file to the checkout root as wrangler.toml.
+# Set main to "server/oauth.mjs", then set the Worker name, HTTPS origin, and owner ID.
 name = "foreverlink"
-main = "oauth.mjs"
+main = "../server/oauth.mjs"
 compatibility_date = "2025-06-01"
 workers_dev = true
 preview_urls = false

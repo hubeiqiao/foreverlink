@@ -1,7 +1,7 @@
 // node tests/check-quests.mjs: quest_chain on a synthetic chain with race/class filtering.
 import assert from 'node:assert/strict'
-import { questChain } from '../quest-tools.mjs'
-import { executeTool, resolveTool } from '../tool-query.mjs'
+import { questChain } from '../server/quest-tools.mjs'
+import { executeTool, resolveTool } from '../server/tool-query.mjs'
 
 const db = {source: 'test', build: 'x',
   quests: {

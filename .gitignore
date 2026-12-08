@@ -17,8 +17,8 @@ node_modules/
 *.log
 .DS_Store
 
-!forever.config.example.json
-!goals.example.json
+!/examples/forever.config.example.json
+!/examples/goals.example.json
 forever.config.json
 wrangler.toml
 wrangler.jsonc
@@ -39,4 +39,7 @@ last-upload*
 !package-lock.json
 !data/forever_content.json
 !data/forever_news_seed.json
+!data/foreverlink-icons.json
 !demo/character.json
+
+/_status.md

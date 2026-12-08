@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {existsSync} from 'node:fs'
+import {dirname, join, resolve} from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
+
+const project = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Accept an archived main checkout to regenerate the reference bytes during an explicit baseline audit.
+const source = process.argv[2] ?? project
+const at = path => pathToFileURL(resolve(source, path))
+const server = existsSync(at('server/worker.mjs')) ? 'server' : '.'
+const [{default: standard}, {default: demo}, {cardResources}] = await Promise.all([
+  import(at(join(server, 'worker.mjs'))), import(at('demo/worker.mjs')), import(at(join(server, 'character-card.mjs'))),
+])
+
+const url = 'https://legacy.example'
+const read = 'synthetic-read'.padEnd(32, 'r')
+const write = 'synthetic-write'.padEnd(32, 'w')
+const payload = {version: 1, markets: {}, savedUTC: {}, characters: [{id: 'fixture', job: 'HUNTER'}]}
+const state = new Map()
+const bindings = {READ_TOKEN: read, WRITE_TOKEN: write, DATA: {
+  put: (key, value) => state.set(key, value), get: key => JSON.parse(state.get(key)),
+}}
+const request = (worker, env, path, {method = 'POST', token, body} = {}) =>
+  worker.fetch(new Request(url + path, {method, body: body === undefined ? undefined : JSON.stringify(body),
+    headers: token ? {Authorization: 'Bearer ' + token} : {}}), env)
+const rpc = (method, params) => ({jsonrpc: '2.0', id: 1, method, params})
+const headers = ['Allow', 'Cache-Control', 'Content-Type']
+
+async function fingerprint(response) {
+  return [response.status, ...headers.map(name => response.headers.get(name)),
+    createHash('sha256').update(await response.text()).digest('hex')]
+}
+
+const bytes = {}
+bytes.selfHostedAnonymous = await fingerprint(await request(standard, bindings, '/mcp', {body: rpc('tools/list')}))
+bytes.selfHostedUpload = await fingerprint(await request(standard, bindings, '/snapshot',
+  {method: 'PUT', token: write, body: payload}))
+bytes.demoUpload = await fingerprint(await request(demo, {DEMO_MODE: '1'}, '/snapshot', {method: 'PUT', body: payload}))
+bytes.demoOff = await fingerprint(await request(demo, {}, '/mcp', {body: rpc('tools/list')}))
+
+for (const [name, worker, env, token] of [
+  ['selfHosted', standard, bindings, read], ['demo', demo, {DEMO_MODE: '1'}, undefined],
+]) {
+  for (const [method, params] of [
+    ['initialize', {protocolVersion: '2025-11-25'}],
+    ['tools/list'],
+    ['resources/list'],
+    ['resources/read', {uri: cardResources[0].uri}],
+    ['resources/read', {uri: cardResources[1].uri}],
+  ]) {
+    const key = [name, method, ...(params?.uri ? [params.uri] : [])].join(' ')
+    bytes[key] = await fingerprint(await request(worker, env, '/mcp', {token, body: rpc(method, params)}))
+  }
+}
+
+const hash = createHash('sha256').update(JSON.stringify(bytes)).digest('hex')
+if (process.argv[2]) console.log(hash)
+else {
+  // Synthetic wire responses from local main at b52395b, including the Worker icons.
+  assert.equal(hash, 'c319b0a09cf223e8bb4fa63d441f55b192a39118ff4e2ffb428927823daa5bd4')
+  console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
+}

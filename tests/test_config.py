@@ -254,6 +254,34 @@ class AutostartInstallTests(unittest.TestCase):
 
         return run
 
+    def test_launchd_reinstall_replaces_legacy_companion_path(self):
+        import plistlib
+        import sys
+        from launch_agent import LABEL, install_launchd, launchd_plist, main
+
+        repo = Path(__file__).resolve().parents[1]
+        home = Path(self.tmp.name)
+        plist = home / 'Library/LaunchAgents' / (LABEL + '.plist')
+        plist.parent.mkdir(parents=True)
+        config = repo / 'forever.config.json'
+        old_args = [sys.executable, str(repo / 'companion.py'), '--config', str(config)]
+        plist.write_bytes(launchd_plist(old_args, home / 'companion.log'))
+        ok = (0, b'', b'')
+        gone = (113, b'', b'Could not find service in domain for user gui')
+        run = self.runner([ok, ok, gone, ok])
+
+        with patch.object(sys, 'platform', 'darwin'), \
+                patch.object(sys, 'argv', ['launch_agent.py', '--install']), \
+                patch('launch_agent.Path.home', return_value=home), \
+                patch('launch_agent.os.getuid', return_value=501, create=True), \
+                patch('launch_agent.os.umask'), \
+                patch('launch_agent.install_launchd', side_effect=lambda *args: install_launchd(*args, run=run)):
+            main()
+
+        args = plistlib.loads(plist.read_bytes())['ProgramArguments']
+        self.assertEqual(args, [old_args[0], str(repo / 'companion/companion.py'), *old_args[2:]])
+        self.assertEqual([call[1] for call in self.calls], ['print', 'bootout', 'print', 'bootstrap'])
+
     def test_launchd_waits_and_rolls_back_after_bootstrap_failure(self):
         from launch_agent import InstallError, LABEL, install_launchd
 

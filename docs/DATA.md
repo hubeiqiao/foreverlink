@@ -1,7 +1,7 @@
 # How ForeverLink data syncs
 
 <p align="center">
-  <img src="assets/data-layer.png" alt="Ten kinds of data and 48 fields flow from WoW Forever through your PC and your own storage to your AI. Each field is a dot coloured by how it updates: 24 live in 1 to 3 seconds, 10 when you open a panel, 1 after a boss pull, 8 on /reload and 5 from addon catalogs. Three examples: equipping Emberscale Cape raises fire resistance in Onyxia readiness, closing the auction house feeds price history and craft profit, and looting an Arcane Crystal feeds gold per hour." width="100%">
+  <img src="assets/data-layer.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected. Examples: looting an Arcane Crystal updates gold per hour, closing the auction house feeds price history and craft costs, a boss kill gives your DPS from pull to kill, and a /reload after quest turn-ins marks quest chain steps done." width="100%">
 </p>
 
 Every field reaches the companion by one of five paths:

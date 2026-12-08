@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {buildToolResult, evidenceFor} from '../../evidence.mjs'
-import {executeTool, resolveTool, tools} from '../../tool-query.mjs'
+import {buildToolResult, evidenceFor} from '../../server/evidence.mjs'
+import {executeTool, resolveTool, tools} from '../../server/tool-query.mjs'
 import {fixture} from '../eval/fixture.mjs'
-import {gearUpgrades} from '../../gear-tools.mjs'
-import {questAllowedFor, questChain} from '../../quest-tools.mjs'
-import {contextQuery} from '../../context-tools.mjs'
-import {auctionCost, characterCash, feedStatus, liveQuery} from '../../live-tools.mjs'
+import {gearUpgrades} from '../../server/gear-tools.mjs'
+import {questAllowedFor, questChain} from '../../server/quest-tools.mjs'
+import {contextQuery} from '../../server/context-tools.mjs'
+import {auctionCost, characterCash, feedStatus, liveQuery} from '../../server/live-tools.mjs'
 import registry from '../../data/forever_content.json' with {type: 'json'}
-import {blockedInstance} from '../../forever-content.mjs'
+import {blockedInstance} from '../../server/forever-content.mjs'
 
 const NOW = 1796403000
 function rng(seed) {

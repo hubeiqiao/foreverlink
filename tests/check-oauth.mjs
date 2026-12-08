@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { basename, dirname, resolve } from 'node:path'
+import {checkIconRoutes} from './check-icons.mjs'
 
 const require = createRequire(import.meta.url)
 const { Miniflare, convertV4MiniflareOptions } = require(process.env.FOREVER_MINIFLARE || 'miniflare')
@@ -64,6 +65,7 @@ const post = (path, data, headers = {}, method = 'POST') => get(path, {
   method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json', ...headers },
 })
 try {
+  await checkIconRoutes(get)
   const protectedResponse = await get('/mcp')
   assert.equal(protectedResponse.status, 401)
   assert.match(protectedResponse.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/)
@@ -72,7 +74,9 @@ try {
   assert.equal(pretendsDemo.status, 401)
   assert.match(pretendsDemo.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/)
   assert.equal((await (await get('/.well-known/oauth-protected-resource/mcp')).json()).resource, site + '/mcp')
-  assert.equal((await (await get('/.well-known/oauth-authorization-server')).json()).issuer, site)
+  const metadata = await (await get('/.well-known/oauth-authorization-server')).json()
+  assert.equal(metadata.issuer, site)
+  assert.equal(metadata.logo_uri, site + '/icon.png')
   const register = redirect => post('/register', {redirect_uris: [redirect], token_endpoint_auth_method: 'none'})
   assert.equal((await register('https://elsewhere.example')).status, 400)
   assert.equal((await register(callback + '/')).status, 400)
@@ -94,6 +98,8 @@ try {
   assert.equal(consent.status, 200)
   const html = await consent.text()
   assert.ok(html.includes('<title>Allow access to ForeverLink</title>'))
+  assert.ok(html.includes('<link rel="icon" href="/favicon.png"'))
+  assert.match(consent.headers.get('Content-Security-Policy'), /img-src 'self'/)
   assert.ok(html.includes('<h1>Connect ChatGPT to ForeverLink</h1>'))
   for (const text of ['forever.example', 'chatgpt.com', 'ChatGPT', 'owner_token', 'forever.config.json', 'Allow', 'Cancel']) {
     assert.ok(html.includes(text), text)

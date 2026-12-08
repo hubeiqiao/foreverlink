@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contextQuery, contextToolNames } from '../context-tools.mjs'
-import { handleMcp } from '../worker.mjs'
+import { contextQuery, contextToolNames } from '../server/context-tools.mjs'
+import { handleMcp } from '../server/worker.mjs'
 
 const now = 1800000000
 const asOf = new Date((now - 1) * 1000).toISOString()

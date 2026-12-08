@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import registry from '../data/forever_content.json' with {type: 'json'}
-import {instanceInfo} from '../forever-content.mjs'
-import {extractChanges, parseTopic, refreshNews, relevantNews} from '../forever-news.mjs'
-import {executeTool, resolveTool, tools} from '../tool-query.mjs'
+import {instanceInfo} from '../server/forever-content.mjs'
+import {extractChanges, parseTopic, refreshNews, relevantNews} from '../server/forever-news.mjs'
+import {executeTool, resolveTool, tools} from '../server/tool-query.mjs'
 
 const now = Date.parse('2026-12-10T01:00:00Z')
 const profile = {id: 'synthetic', job: 'HUNTER', level: 60, context: {saved_at: {}, attune: [

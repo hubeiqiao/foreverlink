@@ -55,6 +55,7 @@ The addon writes records to the client’s local log with `C_Log`, and its saved
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
+| **ForeverLink Cloud (directory preparation)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -73,22 +74,22 @@ English is the default for localized lookup names. Where a view supports it, pas
 ## What it sees
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten data families and 48 fields, each tagged with how it updates: live from addon events in 1 to 3 seconds, when you open a game panel, after a boss pull, on /reload, or from installed addon catalogs. The companion filters other players and keeps one character." width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything marked 1–3 s, on open and after pull. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ## Quick start
 
-Clone the repository or download and extract its source archive. Open a terminal in the ForeverLink directory. For guided setup, paste [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI opened in that directory.
+Clone the repository or download and extract its source archive. Open a terminal in the ForeverLink directory. For guided setup, paste [SETUP_PROMPT.md](docs/SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI opened in that directory.
 
 1. Install Node.js 22.12+ and Python 3.10+. Run `npm ci` here. Python needs no packages for the basic path. See [ADDONS.md](docs/ADDONS.md) for optional data sources, CBOR support and LuaJIT.
 2. Find the `_forever_` directory under your World of Warcraft installation. Copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable the ForeverLink addon, log into the intended character, run `/reload` and wait for the loading screen to finish.
-3. Keep the default local configuration or copy `forever.config.example.json` to `forever.config.json` and set what you need. To point at a custom install, set `FOREVER_WOW_DIR` or `wow_dir` to the game root or its `_forever_` folder. Run the capture and health check below. Use `python` on Windows if that is the Python 3.10+ command there.
-4. Add the server to your [MCP client](#local-client-setup). The client starts the companion and stdio server with a single command. Use `python3 launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the companion to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
+3. Keep the default local configuration or copy `examples/forever.config.example.json` to `forever.config.json` and set what you need. To point at a custom install, set `FOREVER_WOW_DIR` or `wow_dir` to the game root or its `_forever_` folder. Run the capture and health check below. Use `python` on Windows if that is the Python 3.10+ command there.
+4. Add the server to your [MCP client](#local-client-setup). The client starts the companion and stdio server with a single command. Use `python3 companion/launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the companion to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
 
 ```sh
-python3 companion.py --local --once
+python3 companion/companion.py --local --once
 npm run health
 ```
 
@@ -107,7 +108,7 @@ The companion selects one account and character when it starts. It ranks the lat
 
 ### Local client setup
 
-Substitute absolute paths for both arguments below. In Windows JSON, use paths such as `C:/Games/ForeverLink/local-mcp.mjs` or escape each backslash.
+Substitute absolute paths for both arguments below. In Windows JSON, use paths such as `C:/Games/ForeverLink/server/local-mcp.mjs` or escape each backslash.
 
 **Claude Desktop**, **Gemini CLI** and **Cursor** use the following entry under `mcpServers`. Merge it into the existing config.
 
@@ -116,7 +117,7 @@ Substitute absolute paths for both arguments below. In Windows JSON, use paths s
   "mcpServers": {
     "forever": {
       "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/forever/local-mcp.mjs"]
+      "args": ["/absolute/path/to/forever/server/local-mcp.mjs"]
     }
   }
 }
@@ -129,7 +130,7 @@ Substitute absolute paths for both arguments below. In Windows JSON, use paths s
 **Claude Code**
 
 ```sh
-claude mcp add --transport stdio --scope user forever -- "/absolute/path/to/node" "/absolute/path/to/forever/local-mcp.mjs"
+claude mcp add --transport stdio --scope user forever -- "/absolute/path/to/node" "/absolute/path/to/forever/server/local-mcp.mjs"
 ```
 
 Check with `claude mcp list` or `/mcp` in a session. [Claude Code MCP docs](https://code.claude.com/docs/en/mcp)
@@ -139,22 +140,28 @@ Check with `claude mcp list` or `/mcp` in a session. [Claude Code MCP docs](http
 ```toml
 [mcp_servers.forever]
 command = "/absolute/path/to/node"
-args = ["/absolute/path/to/forever/local-mcp.mjs"]
+args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 ```
 
-Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/local-mcp.mjs"`. Then check `codex mcp list`. [Codex MCP docs](https://developers.openai.com/codex/mcp)
+Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/server/local-mcp.mjs"`. Then check `codex mcp list`. [Codex MCP docs](https://developers.openai.com/codex/mcp)
 
 In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
+
+### ForeverLink Cloud setup
+
+Once the hosted service is available, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows. Choose **ForeverLink Cloud (easiest)**. The wizard installs the addon, configures the companion to start at sign-in and shows an eight-character pairing code. Open ForeverLink in ChatGPT or Claude, click **Connect** and enter the code within ten minutes. Use `python3 companion/companion.py --pair` for a fresh code, or `python3 companion/companion.py --delete-cloud-account` to erase your hosted account. On Windows, use `python` if that is how Python is installed.
+
+See [directory and hosted operations](docs/DIRECTORY.md) for release status, data retention and deployment details.
 
 ### Self-hosted Cloudflare setup
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
-2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy` (which runs `node deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
-3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy` (which runs `node server/deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
+3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Start capture with `python3 companion/companion.py` and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 
-The default Worker name is `foreverlink`. To choose another name for a new Worker, run `npm run deploy -- --name <worker-name>`. For a custom domain, copy `wrangler.example.toml` to `wrangler.toml`, set the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
+The default Worker name is `foreverlink`. To choose another name for a new Worker, run `npm run deploy -- --name <worker-name>`. For a custom domain, copy `examples/wrangler.example.toml` to the checkout root as `wrangler.toml`. Set `main = "server/oauth.mjs"`, the Worker name, route, matching HTTPS `OAUTH_ORIGIN`, and a stable `OAUTH_OWNER_ID`, then run `npm run deploy`.
 
 ## Forever vs Classic data
 
@@ -167,7 +174,7 @@ The [Forever content registry](data/forever_content.json) tracks sources, verifi
 
 Ask for `journal` → `news` to see linked changes relevant to your character. Pass `since` as `YYYY-MM-DD` to change the default seven-day window. Gear upgrades, loadout, raid readiness, and character sources include up to three recent relevant posts. The companion and the Worker use public Blizzard forum JSON and cache short excerpts for up to 60 days. A missing feed can leave only the dated seed or no matching changes.
 
-The local news refresh runs while the companion is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [wrangler.example.toml](wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
+The local news refresh runs while the companion is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [examples/wrangler.example.toml](examples/wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
 
 </details>
 
@@ -199,7 +206,7 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 
-**Can I add raid dates or a gold target?** Copy `goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
+**Can I add raid dates or a gold target?** Copy `examples/goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
 
 <details>
 <summary><b>Troubleshooting</b></summary>
@@ -208,11 +215,11 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 **Wrangler warns about missing OAuth scopes.** Run `npx wrangler whoami --json` and check `loggedIn`. A warning can appear while you are still signed in. If `loggedIn` is false, or deployment fails because it needs a scope you have not granted, run `npx wrangler login` and approve the requested Cloudflare permissions before retrying.
 
-**The first upload returns HTTP 500.** `python3 companion.py --once` retries network failures and HTTP 5xx responses up to twice, after 1 and 2 seconds. If the retries fail, use the final HTTP status and the Worker’s logs in the Cloudflare dashboard to diagnose the failure. For a 401, check that the configured Worker origin and local write key match the deployment.
+**The first upload returns HTTP 500.** `python3 companion/companion.py --once` retries network failures and HTTP 5xx responses up to twice, after 1 and 2 seconds. If the retries fail, use the final HTTP status and the Worker’s logs in the Cloudflare dashboard to diagnose the failure. For a 401, check that the configured Worker origin and local write key match the deployment.
 
 **Remove a test Worker and its ChatGPT connector.**
 
-1. Stop the test companion. If you installed its autostart job, use `python3 launch_agent.py --uninstall` from that checkout.
+1. Stop the test companion. If you installed its autostart job, use `python3 companion/launch_agent.py --uninstall` from that checkout.
 2. In ChatGPT, open Settings → Plugins or Apps, select the test connector, and choose Disconnect. Remove or uninstall its custom app entry if it is still listed. For a managed workspace app, an admin can remove it from the workspace’s plugin settings. [ChatGPT connection settings](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt)
 3. Confirm the Worker name in the test checkout’s `wrangler.toml`. Run `npx wrangler delete --config wrangler.toml --dry-run` to preview, then remove `--dry-run` when you are ready to delete that Worker and its Durable Object data. In the Cloudflare dashboard, check Workers KV for the test OAuth namespace and delete it if it remains and is dedicated to this Worker. [Wrangler Worker deletion](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 

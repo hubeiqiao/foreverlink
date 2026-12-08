@@ -33,10 +33,10 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 ## 2. 启动 companion
 
 ```sh
-python3 companion.py
+python3 companion/companion.py
 ```
 
-登录角色后执行一次 `/reload`，companion 几秒内就会上传数据。想让它常驻后台，运行 `python3 launch_agent.py --install`。
+登录角色后执行一次 `/reload`，companion 几秒内就会上传数据。想让它常驻后台，运行 `python3 companion/launch_agent.py --install`。
 
 ## 3. 把 ForeverLink 添加到 ChatGPT
 
@@ -78,7 +78,7 @@ ChatGPT 应该会调用 `character` → `sources`，列出你的角色、插件�
 
 - **用推理模型。** 示例都是开着深度思考录的。一个回答会同时用到好几个工具，大约要 30–100 秒。
 - **问之前先刷新数据。** 价格取决于你上次扫拍卖行的时间，背包和银行要打开过才会更新。每个回答都会写明各项数据的观测时间。
-- **设定目标。** 把 `goals.example.json` 复制成 `goals.json`，ChatGPT 就知道你的金币目标和开团日期。
+- **设定目标。** 把 `examples/goals.example.json` 复制成 `goals.json`，ChatGPT 就知道你的金币目标和开团日期。
 - **工具权限。** ForeverLink 的工具全部只读，打开 ChatGPT 的 **Allow low-risk tools** 后就不用每次确认。
 
 ## 改名、刷新或移除

@@ -6,7 +6,7 @@ import {createInterface} from 'node:readline'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parseArgs} from 'node:util'
 
-const root = dirname(fileURLToPath(import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
 const addonName = 'ForeverLink'
 const configName = 'forever.config.json'
 const claudeName = 'claude_desktop_config.json'
@@ -362,7 +362,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       print(`Would create ${configName} with automatic account and character discovery.`)
       note('ForeverLink settings', 'creation planned')
     } else {
-      const created = createConfig(config, join(repo, 'forever.config.example.json'), {game, python, executable})
+      const created = createConfig(config, join(repo, 'examples', 'forever.config.example.json'), {game, python, executable})
       note('ForeverLink settings', created ? 'created with automatic character discovery' : 'existing file kept by setup')
     }
 
@@ -373,15 +373,19 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       print(claude ? '  1. Claude Desktop on this computer' : '  1. Claude Desktop (Windows and macOS only)')
       print('  2. ChatGPT through your own Cloudflare account')
       print('  3. Show settings for another client')
+      print('  4. ForeverLink Cloud (easiest)')
       const fallback = claude ? '1' : '3'
       do {
-        const answer = await ask(`Choose 1, 2 or 3 (Enter for ${fallback}).`)
+        const answer = await ask(`Choose 1, 2, 3, or 4 (Enter for ${fallback}).`)
         mode = answer === null ? '3' : answer || fallback
-      } while (!['2', '3', ...(claude ? ['1'] : [])].includes(mode))
+      } while (!['2', '3', '4', ...(claude ? ['1'] : [])].includes(mode))
     }
-    const entry = {command: executable, args: [join(repo, 'local-mcp.mjs')], env: {FOREVER_PYTHON: python}}
+    const entry = {command: executable, args: [join(repo, 'server', 'local-mcp.mjs')], env: {FOREVER_PYTHON: python}}
     let deployed = false
     let deployApproved = false
+    const cloud = mode === '4'
+    let pairing
+    const pythonOptions = {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000}
     if (mode === '1') {
       try {
         const plan = planClaudeConfig(claude, entry)
@@ -437,6 +441,21 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       } else {
         note('Cloudflare Worker', 'deployment skipped')
       }
+    } else if (cloud) {
+      print('The companion starts at sign-in and uploads your selected character’s data to ForeverLink Cloud.')
+      if (dryRun) {
+        print('Would register with ForeverLink Cloud and request a pairing code.')
+      } else {
+        const registered = run(python, [join(repo, 'companion', 'companion.py'), '--register-cloud'], pythonOptions)
+        pairing = registered.stdout?.match(/^Pairing code: ([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8})\r?$/m)?.[1]
+        if (registered.status !== 0 || !pairing) {
+          const status = registered.stderr?.match(/\(HTTP (\d{3})(?:, retry in (\d+) seconds)?\)\./)
+          throw new SetupError(status
+            ? `ForeverLink Cloud setup returned HTTP ${status[1]}${status[2] ? `. Retry in ${status[2]} seconds` : ''}.`
+            : 'ForeverLink Cloud setup failed. Check your connection and run setup again.')
+        }
+      }
+      note('ForeverLink Cloud', dryRun ? 'registration planned' : 'account ready')
     } else {
       print('Add the following MCP server entry to your client settings:')
       print(JSON.stringify({mcpServers: {forever: entry}}, null, 2))
@@ -444,25 +463,25 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     }
 
     const uploadPrompt = deployed || (dryRun && deployApproved)
-    const installAtLogin = await confirm(uploadPrompt
+    const installAtLogin = cloud || await confirm(uploadPrompt
       ? 'Start ForeverLink at sign-in and upload your WoW character data to your Worker?'
       : 'Start ForeverLink at sign-in to keep capturing game data on this computer?')
     if (dryRun) {
-      print('Would run companion.py --local --once.')
-      if (installAtLogin) print(`Would run launch_agent.py --install${uploadPrompt ? '' : ' --local'}.`)
+      print('Would run companion/companion.py --local --once.')
+      if (installAtLogin) print(`Would run companion/launch_agent.py --install${uploadPrompt || cloud ? '' : ' --local'}.`)
       print('Would run npm run health.')
       note('Local capture and health', 'checks planned')
     } else {
       print('Checking character capture and companion health on this computer…')
-      const options = {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000}
-      const capture = run(python, [join(repo, 'companion.py'), '--local', '--once'], options)
+      const capture = run(python, [join(repo, 'companion', 'companion.py'), '--local', '--once'], pythonOptions)
       const running = capture.stderr?.includes('Companion is already running for this state directory.')
       const captureStatus = capture.status === 0 ? (running ? 'companion already running' : 'completed') : 'needs attention'
       note('Local capture', captureStatus)
       if (installAtLogin) {
-        const flags = deployed ? ['--install'] : ['--install', '--local']
-        const result = run(python, [join(repo, 'launch_agent.py'), ...flags], options)
+        const flags = deployed || cloud ? ['--install'] : ['--install', '--local']
+        const result = run(python, [join(repo, 'companion', 'launch_agent.py'), ...flags], pythonOptions)
         note('Start at sign-in', result.status === 0 ? 'installed' : 'installation failed')
+        if (cloud && result.status !== 0) print(`To start the companion now, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py.`)
       }
       const health = npm(['run', 'health'], {timeout: 30000})
       const status = healthCapture(health)
@@ -477,8 +496,13 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     print('3. Type /flk to confirm the addon is active. Run /flk sync if the live capture is missing.')
     print('4. Run setup again to recheck health if the first check needs a character capture.')
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
+    if (cloud && pairing) {
+      print(`\nPairing code: ${pairing}`)
+      print('Open ForeverLink in the ChatGPT or Claude directory, click Connect, and enter the code within 10 minutes.')
+      print(`For a fresh code, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py --pair.`)
+    }
     if (deployed && !installAtLogin) {
-      print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion.py from the ForeverLink folder.`)
+      print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)
     }
   } finally {
     readline?.close()
@@ -495,7 +519,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try {
       options = parseArgs({options: {yes: {type: 'boolean'}, 'dry-run': {type: 'boolean'}}}).values
     } catch {
-      throw new SetupError('Usage: node setup.mjs [--yes] [--dry-run]')
+      throw new SetupError('Usage: node server/setup.mjs [--yes] [--dry-run]')
     }
     await setup({yes: options.yes, dryRun: options['dry-run']})
   } catch (error) {

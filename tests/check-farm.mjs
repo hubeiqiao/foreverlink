@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { farmReport } from '../farm-tools.mjs'
-import { executeTool, resolveTool, tools } from '../tool-query.mjs'
+import { farmReport } from '../server/farm-tools.mjs'
+import { executeTool, resolveTool, tools } from '../server/tool-query.mjs'
 
 const t = 1796400000
 const now = t + 5000

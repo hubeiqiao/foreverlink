@@ -15,9 +15,9 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "setup": "node setup.mjs",
-    "local": "node local-mcp.mjs",
-    "health": "node local-mcp.mjs --health",
-    "deploy": "node deploy.mjs"
+    "setup": "node server/setup.mjs",
+    "local": "node server/local-mcp.mjs",
+    "health": "node server/local-mcp.mjs --health",
+    "deploy": "node server/deploy.mjs"
   }
 }

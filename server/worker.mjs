@@ -1,6 +1,7 @@
 import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
 import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
+import {iconResponse, serverIcons} from './icons.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -37,6 +38,8 @@ export {query}
 
 export default {async fetch(req, env) {
   const path = new URL(req.url).pathname
+  const icon = iconResponse(req.method, path)
+  if (icon) return icon
   const market = path === '/live/market'
   const write = ['/snapshot', '/live', '/live/market', '/questdb'].includes(path) && req.method === 'PUT'
   const key = write ? env.WRITE_TOKEN : env.READ_TOKEN
@@ -85,8 +88,8 @@ async function readBoundedJson(req, limit) {
 }
 
 export async function handleMcp(req, env, demo) {
-  const path = new URL(req.url).pathname
-  if (path !== '/mcp' || req.method !== 'POST') return new Response(null, {status: 405, headers: {Allow: 'POST'}})
+  const url = new URL(req.url)
+  if (url.pathname !== '/mcp' || req.method !== 'POST') return new Response(null, {status: 405, headers: {Allow: 'POST'}})
   let m
   try { m = demo ? await readBoundedJson(req, 32 * 1024) : await req.json() }
   catch { return new Response(null, {status: 400}) }
@@ -100,7 +103,8 @@ export async function handleMcp(req, env, demo) {
   let result = {}
   if (m.method === 'initialize') result = {
     protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
-    capabilities: {tools: {}, resources: {}}, serverInfo, instructions: demo?.instructions ?? instructions,
+    capabilities: {tools: {}, resources: {}},
+    serverInfo: {...serverInfo, icons: serverIcons(url.origin)}, instructions: demo?.instructions ?? instructions,
   }
   else if (m.method === 'tools/list') result = {tools: demo?.tools ?? tools}
   else if (m.method === 'resources/list') result = {resources: cardResources}

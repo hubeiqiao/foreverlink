@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from forever_config import DEFAULT_CONFIG, discover, load_config
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
 import live
 from state_files import file_lock
 from sync import UPLOAD_ERRORS, refresh, upload_status
@@ -45,8 +45,21 @@ def main():
     parser.add_argument('--local', action='store_true', help='Skip all uploads, even with a Cloudflare configuration')
     parser.add_argument('--once', action='store_true', help='Capture one saved snapshot and one log batch')
     parser.add_argument('--autostart-log', type=Path, help=argparse.SUPPRESS)
+    cloud = parser.add_mutually_exclusive_group()
+    cloud.add_argument('--register-cloud', action='store_const', const='register', dest='cloud_action',
+                       help='Set up ForeverLink Cloud and display a pairing code')
+    cloud.add_argument('--pair', action='store_const', const='pair', dest='cloud_action',
+                       help='Display a fresh ForeverLink Cloud pairing code and the active connection count')
+    cloud.add_argument('--rotate-cloud-token', action='store_const', const='rotate', dest='cloud_action',
+                       help='Replace the ForeverLink Cloud upload token')
+    cloud.add_argument('--delete-cloud-account', action='store_const', const='delete', dest='cloud_action',
+                       help='Erase your hosted account and unlink this companion')
     args = parser.parse_args()
     os.umask(0o077)
+    if args.cloud_action:
+        from cloud_client import cloud_command
+
+        return cloud_command(args.config, args.cloud_action)
     if not args.autostart_log:
         if not sys.stderr.isatty():
             sys.stderr = Stamped(sys.stderr)
@@ -62,7 +75,7 @@ def main():
 
 
 def news_loop(state_dir, region, node):
-    script = Path(__file__).with_name('news-refresh.mjs')
+    script = REPO_ROOT / 'server/news-refresh.mjs'
     while True:
         try:
             subprocess.run([node, str(script), '--state-dir', str(state_dir), '--region', region or 'US'],
@@ -172,8 +185,9 @@ def run(args):
                     threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
                                      daemon=True).start()
         try:
+            cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
             live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
-                     player=player, token=config.write_token, region=config.region)
+                     player=player, token=config.write_token, region=config.region, **cloud)
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1

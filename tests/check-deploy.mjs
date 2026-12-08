@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {parse} from 'smol-toml'
-import {isWorkerName, parseWorkersDevOrigin, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../deploy.mjs'
+import {isWorkerName, parseWorkersDevOrigin, renderCloudConfig, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../server/deploy.mjs'
 
-const template = await readFile(new URL('../wrangler.example.toml', import.meta.url), 'utf8')
+const template = await readFile(new URL('../examples/wrangler.example.toml', import.meta.url), 'utf8')
 const accountId = 'a'.repeat(32)
 const secondId = 'b'.repeat(32)
 const name = 'guild-mcp'
@@ -16,6 +16,7 @@ for (const invalid of ['', '-guild', 'Guild', 'guild.mcp', 'guild/mcp', 'guild\n
 
 const rendered = parse(renderWranglerConfig(template, {name, ownerId: 'owner-0123abcd', origin, accountId}))
 assert.equal(rendered.name, name)
+assert.equal(rendered.main, 'server/oauth.mjs')
 assert.equal(rendered.account_id, accountId)
 assert.equal(rendered.vars.OAUTH_OWNER_ID, 'owner-0123abcd')
 assert.equal(rendered.vars.OAUTH_ORIGIN, origin)
@@ -33,6 +34,25 @@ assert.deepEqual(JSON.parse(renderDemoConfig()), {
   workers_dev: true, preview_urls: false, vars: {DEMO_MODE: '1'},
 })
 assert.equal(JSON.parse(renderDemoConfig(accountId)).account_id, accountId)
+
+const cloud = JSON.parse(renderCloudConfig(accountId, {FOREVERLINK_CLOUD_ORIGIN: 'https://cloud.example.org', CLOUD_ENABLED: '1'}))
+assert.equal(cloud.name, 'foreverlink-cloud')
+assert.equal(cloud.main, '../../cloud/worker.mjs')
+assert.equal(cloud.account_id, accountId)
+assert.equal(cloud.workers_dev, false)
+assert.deepEqual(cloud.routes, [{pattern: 'cloud.example.org', custom_domain: true}])
+assert.deepEqual(cloud.secrets.required, ['CLOUD_SIGNING_KEY'])
+assert.deepEqual(cloud.migrations[0].new_sqlite_classes, ['CloudAccount', 'CloudRegistry'])
+assert.deepEqual(cloud.vars, {CLOUD_ORIGIN: 'https://cloud.example.org', CLOUD_ENABLED: '1'})
+const budget = JSON.parse(renderCloudConfig(undefined, {
+  CLOUD_GLOBAL_DAILY_REQUESTS: '20000',
+  CLOUD_GLOBAL_DAILY_BYTES: '1073741824',
+})).vars
+assert.equal(budget.CLOUD_GLOBAL_DAILY_REQUESTS, '20000')
+assert.equal(budget.CLOUD_GLOBAL_DAILY_BYTES, '1073741824')
+assert.equal(JSON.parse(renderCloudConfig(undefined, {})).vars.CLOUD_ENABLED, '0')
+assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://example.org/cloud'}), /canonical HTTPS/)
+assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: origin}), /foreverlink-cloud Worker name/)
 
 const legacyConfig = template.replace('name = "foreverlink"', 'name = "forever-mcp"')
   .replace('https://foreverlink.invalid', 'https://forever-mcp.invalid')

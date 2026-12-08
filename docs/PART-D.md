@@ -37,7 +37,7 @@ The scope guard covers exported fields and the observed peer-name leak. Engine-p
 
 - `tests/property/test_invariants.py` generates owner/alt and Unicode records, physical log schedules, multipart replays, Lua truncation, archive images and duplicate transactions, failed upload receipts, partial quest shards and market history boundaries.
 - `tests/property/mcp.mjs` walks every view and legacy equivalent with randomized or missing observations. It checks signed copper and exact lots, normalized timestamps, quest and reputation readiness, item and item-level unknowns, follow-up reward ranking, market depth, ledger coverage and large Unicode outputs.
-- `check-oauth.mjs` exercises the local consent and read/write roles, ingress validation, stale upload rejection, atomic gear replacement, and the existing large-scan migration and history bounds.
+- `tests/check-oauth.mjs` exercises the local consent and read/write roles, ingress validation, stale upload rejection, atomic gear replacement, and the existing large-scan migration and history bounds.
 - `tests/eval/questions.json` contains 60 Chinese and English questions covering common player questions. The runner checks each question's tool calls and expected facts on a synthetic snapshot. A passing score measures whether the tools supplied those facts. It does not score generated prose or use real character outcomes.
 
 ## Local performance

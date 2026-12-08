@@ -60,7 +60,7 @@ The original channel observations date to 2026-12-05. The coverage below for ver
 - `live`: companion heartbeat < 150 s, game process running, last addon record < 330 s.
 - `game_closed`: companion running, game not running; data is from the last session.
 - `addon_silent`: game running, no addon record for > 330 s (character select, addon disabled, or the log channel not reaching disk).
-- `companion_offline`: no companion heartbeat for > 150 s (Mac asleep, offline, or live.py stopped).
+- `companion_offline`: no companion heartbeat for > 150 s (Mac asleep, offline, or companion/live.py stopped).
 - `no_live_data`: no live capture yet.
 
 ## Character context
@@ -77,7 +77,7 @@ The snapshot reads the selected character’s local addon data. Live inputs use 
 | `farm_report` | Owner-only live location, loot, money, encounters, deaths, equipment wear and repair quotes, plus owner Journalator and saved instance runs | Vendor and estimated auction gold/hour, with five top items per measured zone or session, sample duration and hours to the gold goal. |
 | `upgrade_per_gold` | Existing gear score, explicit BoE binding and lowest faction listing with units observed within 24 hours | Score gain is the existing item-level comparison. Unusable items and unknown or nonpositive gains are excluded. |
 
-`goals.json` is private and ignored by Git. `goals.example.json` documents its fields.
+`goals.json` is private and ignored by Git. `examples/goals.example.json` documents its fields.
 
 ## Farm measurement
 

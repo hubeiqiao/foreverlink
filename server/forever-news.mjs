@@ -1,5 +1,5 @@
-import seed from './data/forever_news_seed.json' with {type: 'json'}
-import registry from './data/forever_content.json' with {type: 'json'}
+import seed from '../data/forever_news_seed.json' with {type: 'json'}
+import registry from '../data/forever_content.json' with {type: 'json'}
 import {blockedInstance} from './forever-content.mjs'
 
 const MINUTE = 60_000

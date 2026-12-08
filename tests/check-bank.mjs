@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool} from '../mcp-core.mjs'
-import {resolveTool} from '../tool-query.mjs'
+import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {resolveTool} from '../server/tool-query.mjs'
 
 const id = 'fixture-owner', now = 1796450000
 const at = t => new Date(t * 1000).toISOString()

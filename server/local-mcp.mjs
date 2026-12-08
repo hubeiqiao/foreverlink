@@ -18,8 +18,8 @@ import {cardResources, readCardResource} from './character-card.mjs'
 const {values: options} = parseArgs({options: {
   config: {type: 'string'}, 'state-dir': {type: 'string'}, 'no-companion': {type: 'boolean'}, health: {type: 'boolean'},
 }})
-const here = dirname(fileURLToPath(import.meta.url))
-const configPath = resolve((options.config ?? resolve(here, 'forever.config.json')).replace(/^~(?=\/|\\)/, homedir()))
+const root = fileURLToPath(new URL('../', import.meta.url))
+const configPath = resolve((options.config ?? resolve(root, 'forever.config.json')).replace(/^~(?=\/|\\)/, homedir()))
 const config = await readJson(configPath) ?? {}
 const stateDir = resolve(dirname(configPath), (options['state-dir'] ?? config.state_dir ?? '.forever-state')
   .replace(/^~(?=\/|\\)/, homedir()))
@@ -39,7 +39,7 @@ let localNames
 function readLocalNames() {
   if (options['state-dir'] && !options.config) return null
   const command = python.replace(/^~(?=\/|\\)/, homedir())
-  return localNames ??= promisify(execFile)(command, [resolve(here, 'name_catalog.py'), configPath],
+  return localNames ??= promisify(execFile)(command, [resolve(root, 'companion', 'name_catalog.py'), configPath],
     {maxBuffer: 8 * 1024 * 1024, timeout: 15000, windowsHide: true, env: {...process.env, PYTHONDONTWRITEBYTECODE: '1'}})
     .then(({stdout}) => JSON.parse(stdout)).catch(() => null)
 }
@@ -107,7 +107,7 @@ async function main() {
   function stopCompanion() { if (companion?.exitCode === null && !companion.killed) companion.kill() }
   if (!options['no-companion'] && !options['state-dir']) {
     const command = python.replace(/^~(?=\/|\\)/, homedir())
-    companion = spawn(command, [resolve(here, 'companion.py'), '--local', '--config', configPath],
+    companion = spawn(command, [resolve(root, 'companion', 'companion.py'), '--local', '--config', configPath],
       {stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, env: {...process.env, FOREVER_NEWS_NODE: process.execPath}})
     companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
     companion.on('exit', code => { if (code) console.error('Companion exited. Check ForeverLink’s setup and restart the MCP server.') })
