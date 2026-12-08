@@ -1,5 +1,6 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import snapshotWorker, { handleMcp } from './worker.mjs'
+import {iconPath, iconResponse} from './icons.mjs'
 export { LiveState } from './live-do.mjs'
 
 const readScope = 'mcp:read'
@@ -7,7 +8,7 @@ const chatgptRedirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const pageHeaders = (redirectOrigin, styleHash) => ({
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
+  'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'sha256-${styleHash}'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'same-origin',
 })
 
@@ -91,6 +92,7 @@ async function consentPage(workerHost, redirect) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Allow access to ForeverLink</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
   <style>${consentStyles}</style>
 </head>
 <body>
@@ -175,6 +177,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.origin !== env.OAUTH_ORIGIN) return new Response(null, {status: 404})
+    const icon = iconResponse(request.method, url.pathname)
+    if (icon) return icon
     if (url.pathname === '/snapshot' || url.pathname === '/live' || url.pathname === '/live/market' || url.pathname === '/questdb') return snapshotWorker.fetch(request, env)
     if (url.pathname === '/mcp' && env.READ_TOKEN?.length >= 32 && request.headers.get('Authorization') === 'Bearer ' + env.READ_TOKEN) {
       return snapshotWorker.fetch(request, env)
@@ -209,6 +213,11 @@ export default {
         bearer_methods_supported: ['header'],
       },
     })
-    return provider.fetch(request, env, ctx)
+    const response = await provider.fetch(request, env, ctx)
+    if (request.method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server' && response.ok) {
+      const metadata = await response.json()
+      return Response.json({...metadata, logo_uri: url.origin + iconPath}, {headers: response.headers})
+    }
+    return response
   }
 }

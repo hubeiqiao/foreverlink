@@ -9,6 +9,7 @@ import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
+import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 
 const project = fileURLToPath(new URL('..', import.meta.url))
 const build = spawnSync(process.execPath, ['deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8'})
@@ -180,15 +181,19 @@ async function runtime(run, vars = {}) {
 
 if (!process.argv.includes('--review-only')) {
 await runtime(async f => {
-  for (const policy of ['/privacy', '/terms', '/support']) {
+  await checkIconRoutes(f.request)
+  for (const policy of ['/privacy', '/terms', '/support', '/']) {
     const response = await f.request(policy)
     assert.equal(response.status, 200)
-    assert.match(await response.text(), policy === '/support' ? /github\.com\/.*\/issues/ : /Draft for owner review/)
+    const html = await response.text()
+    assert.match(html, /rel="icon" href="\/favicon.png"/)
+    assert.match(html, ['/support', '/'].includes(policy) ? /github\.com\/.*\/issues/ : /Draft for owner review/)
   }
   assert.equal(await (await f.request('/.well-known/openai-apps-challenge')).text(), 'synthetic-domain-proof')
   const metadata = await (await f.request('/.well-known/oauth-authorization-server')).json()
   const protectedMetadata = await (await f.request('/.well-known/oauth-protected-resource/mcp')).json()
   assert.equal(metadata.issuer, host)
+  assert.equal(metadata.logo_uri, host + '/icon.png')
   assert.equal(metadata.authorization_response_iss_parameter_supported, true)
   assert.deepEqual(metadata.code_challenge_methods_supported, ['S256'])
   assert.equal(metadata.revocation_endpoint, host + '/revoke')
@@ -228,7 +233,10 @@ await runtime(async f => {
   const flow = f.flow(clientA)
   const consent = await f.request(flow)
   assert.equal(consent.status, 200)
-  assert.match(await consent.text(), /Pairing code/)
+  const consentHtml = await consent.text()
+  assert.match(consentHtml, /Pairing code/)
+  assert.match(consentHtml, /rel="icon" href="\/favicon.png"/)
+  assert.match(consent.headers.get('Content-Security-Policy'), /img-src 'self'/)
   assert.match(consent.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/chatgpt.com/)
   assert.equal((await f.request(f.flow(clientA, callbacks[1]))).status, 400)
   assert.equal((await f.request(f.flow(clientA, callbacks[0], {code_challenge_method: 'plain'}))).status, 400)
@@ -264,6 +272,8 @@ await runtime(async f => {
   const issued = await f.exchange(clientA, code)
   assert.equal(issued.status, 200)
   const tokens = await issued.json()
+  const initialized = await (await f.mcp(tokens.access_token, 'initialize', {protocolVersion: '2025-11-25'})).json()
+  checkServerIcons(initialized.result.serverInfo, host)
   assert.equal(tokens.expires_in, 900)
   const grant = (await stub.inspect()).data[grantKey]
   assert.equal(grant.access, sha(tokens.access_token))
@@ -311,7 +321,7 @@ await runtime(async f => {
     token: tokensB.refresh_token})).status, 200)
   assert.equal((await f.mcp(tokensB.access_token, 'ping')).status, 401)
 })
-console.log('Cloud OAuth, pairing, token hashes, permissions and tenant isolation passed.')
+console.log('Cloud OAuth, icons, pairing, token hashes, permissions and tenant isolation passed.')
 
 await runtime(async f => {
   const a = await f.signUp()
@@ -443,7 +453,8 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
           method: req.method(), headers, body: req.postData() ?? undefined,
         })
         if (req.method() === 'POST') posts.push([headers.origin, sent.status])
-        await route.fulfill({status: sent.status, headers: Object.fromEntries(sent.headers), body: await sent.text()})
+        await route.fulfill({status: sent.status, headers: Object.fromEntries(sent.headers),
+          body: Buffer.from(await sent.arrayBuffer())})
       })
       await page.goto(host + flow)
       await page.getByLabel('Pairing code').fill(code)

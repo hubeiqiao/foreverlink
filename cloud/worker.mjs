@@ -1,6 +1,7 @@
 import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
+import {iconPath, iconResponse} from '../icons.mjs'
 import {mcpDenied} from './account.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
@@ -16,7 +17,7 @@ const pageHeaders = {
 function page(html, redirect, status = 200, headers) {
   const action = redirect ? `'self' ${new URL(redirect).origin}` : "'none'"
   return new Response(html, {status, headers: {...pageHeaders, ...headers,
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
   }})
 }
 
@@ -106,6 +107,7 @@ function consent(redirect, message = '', status = 200, headers, confirmation) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect ForeverLink to ${provider}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
 <style>
   :root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
   main { max-width: 34rem; margin: 8vh auto; padding: 1rem; }
@@ -258,7 +260,7 @@ async function revoke(req, env) {
 
 function metadata(path, origin) {
   if (path === '/.well-known/oauth-authorization-server') return json(200, {
-    issuer: origin, authorization_response_iss_parameter_supported: true,
+    issuer: origin, logo_uri: origin + iconPath, authorization_response_iss_parameter_supported: true,
     authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
     registration_endpoint: origin + '/register', revocation_endpoint: origin + '/revoke',
     scopes_supported: [scope], response_types_supported: ['code'], response_modes_supported: ['query'],
@@ -294,6 +296,8 @@ export default {
     const url = new URL(req.url)
     if (url.origin !== env.CLOUD_ORIGIN) return empty(404)
     const path = url.pathname
+    const icon = iconResponse(req.method, path)
+    if (icon) return icon
     if (req.method === 'GET') {
       if (path === '/privacy') return page(privacy)
       if (path === '/terms') return page(terms)
