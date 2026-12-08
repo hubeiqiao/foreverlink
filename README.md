@@ -11,9 +11,13 @@
 
 <p align="center"><b>Your full WoW Forever character, in ChatGPT and other AI assistants.</b></p>
 
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="22-second demo: asking ChatGPT whether a WoW Forever Hunter is ready for Onyxia's Lair" width="100%"></a></p>
+
 Ask which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan showed. The ForeverLink addon records in-game activity, and a Python companion reads the game’s logs and saved addon files to power read-only tools.
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
+
+**Can it get me banned?** It works like a combat log uploader. The addon uses the normal addon API, and the companion only reads the log and SavedVariables files the game writes to disk. It never reads memory, injects code, sends keystrokes or plays for you. Blizzard has neither approved nor banned tools like this, so read [Blizzard policies](#blizzard-policies) before you install.
 
 ## What you can ask
 
@@ -24,6 +28,13 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 | *What can I craft and sell for a profit?* | `economy` → `craft`, `flips` | Reagent costs from your own scans and vendor prices, market depth, bag and bank counts per reagent, sell-through from your past auctions, and warnings on stale or thin quotes. |
 | *Where did I earn the most gold per hour this week?* | `activity` → `farm` | Vendor and estimated auction gold per hour by zone or session, the top five items, measured time and hours to your gold goal. |
 | *Which spells are missing from my action bars?* | `readiness` → `loadout` | Learned spells missing from bars, recommended spells absent from the book and lower ranks in use. Rotation guidance currently covers Hunters. |
+
+<p align="center">
+  <img src="docs/assets/examples/raid.png" alt="ChatGPT answering whether the character is ready for Onyxia's Lair, with a readiness table" width="49%">
+  <img src="docs/assets/examples/quests.png" alt="ChatGPT listing quests ready to turn in with map coordinates" width="49%">
+</p>
+
+<p align="center"><sub>Answers shortened from real ChatGPT conversations; window recreated for legibility.</sub></p>
 
 See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES.zh-CN.md)) for full answers to these and other questions.
 

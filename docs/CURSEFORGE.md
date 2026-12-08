@@ -17,8 +17,12 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 
 ## Project description
 
-> **ForeverLink** gives your AI assistant (ChatGPT, Claude and other MCP clients) an accurate picture of your own WoW Forever character: gear and enchants, bags and bank, quests, professions, dungeon progress and the auction prices you scanned yourself.
+> **Ask ChatGPT about your WoW Forever character.**
 >
-> This addon is the in-game half. It records your own character's state to the game's log and SavedVariables files. A small companion app on your computer reads those files and serves them to your assistant, locally or through your own Cloudflare Worker. Setup: https://github.com/hubeiqiao/foreverlink
+> "Am I ready for Onyxia's Lair?" "Which quests can I turn in?" "What can I craft and sell for profit?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans.
 >
-> The addon never automates play, never searches the auction house on its own and filters out other players' information. Unofficial fan project, not affiliated with Blizzard Entertainment.
+> **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. The free companion on your computer reads those files and serves them to your assistant, locally or through your own Cloudflare Worker. Setup: https://github.com/hubeiqiao/foreverlink
+>
+> Type `/flk` in game to check that it's recording.
+>
+> Never automates play, never searches the auction house on its own, filters out other players. Free and open source. Unofficial fan project, not affiliated with Blizzard Entertainment.
