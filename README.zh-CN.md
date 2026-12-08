@@ -32,7 +32,7 @@ ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服�
 
 在任意文件夹打开 Claude Code、Codex 或 Gemini CLI，粘贴其中一条。Claude 和 Codex 的本地设置也在[同一份指南](docs/SETUP_PROMPT.md)里。
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="播放 50 秒演示。ChatGPT 对“这周怎么赚金币？”的真实回答：12 月 8–14 日的赚金计划，现有 329.72g，目标 900g，还差 570.28g，筛了 206 个配方。" width="100%"></a></p>
+https://github.com/user-attachments/assets/637d2d97-28a5-4f2b-8c69-1742cf90431e
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
 
