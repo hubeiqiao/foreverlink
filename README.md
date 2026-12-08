@@ -255,6 +255,6 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 ForeverLink reads data from addons maintained by their own authors, including Questie and QuestieDB, Auctionator, Journalator, Syndicator, BagBrother, Attune, Nova Instance Tracker, AtlasLootClassic and the DungeonsForever suite. This repository never redistributes their files. The `C_Log` lane follows the approach shipped by Witchcraft.
 
-WoW icons © Blizzard Entertainment, via Wowhead.
+WoW icons © Blizzard Entertainment, via Wowhead. Brand marks via Simple Icons; trademarks belong to their owners.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
