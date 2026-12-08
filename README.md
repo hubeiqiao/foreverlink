@@ -15,10 +15,10 @@
 <h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
 ```text
-Install ForeverLink for my WoW Forever character by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
+Set up ForeverLink end to end for my WoW Forever character: install the addon and companion, deploy my own private Cloudflare server if I use ChatGPT, connect my AI assistant and test it. Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
 ```
 
-<p align="center">Paste this into Claude Code, Codex or Gemini CLI, opened in any folder.</p>
+<p align="center">Paste this into Claude Code, Codex or Gemini CLI, opened in any folder. It walks you through the whole setup: game addon, companion, your own private server for ChatGPT or a local connection for Claude and Codex, then a live test.</p>
 
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="Play the 40-second demo. A real ChatGPT answer to “How do I make gold this week?”: a gold-making plan with 329.72g of a 900g target and 206 recipes screened, and an auction house comparison where Thorium Headed Arrows sell for 59c on the neutral house against 30c on Alliance, with 98.2% of listed arrows sold." width="100%"></a></p>
 

@@ -15,10 +15,10 @@
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界 Forever 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
 ```text
-按照 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 帮我为魔兽世界 Forever 角色安装 ForeverLink，用中文回复我
+按照 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 帮我把魔兽世界 Forever 角色的 ForeverLink 全流程配好：装插件和伴侣程序，用 ChatGPT 的话部署我自己的私有 Cloudflare 服务器，连上我的 AI 并测试，用中文回复我
 ```
 
-<p align="center">粘贴到 Claude Code、Codex 或 Gemini CLI 里，在任意文件夹打开都可以。</p>
+<p align="center">粘贴到 Claude Code、Codex 或 Gemini CLI 里，在任意文件夹打开都可以。它会带你走完全流程：游戏插件、伴侣程序、ChatGPT 用的私有服务器或 Claude/Codex 的本地连接，最后实测一次。</p>
 
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="播放 40 秒演示。ChatGPT 对“这周怎么赚金币？”的真实回答：一份赚金计划，现有 329.72g，目标 900g，筛了 206 个配方；还有拍卖行对比，瑟银之箭在中立拍卖行卖 59c，联盟拍卖行 30c，挂出去的箭 98.2% 都卖掉了。" width="100%"></a></p>
 
