@@ -57,3 +57,17 @@ h2 { font-size: 30px; line-height: 1.15; letter-spacing: .02em; }
   content: ""; position: absolute; inset: 0; border-radius: inherit;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .7), inset 0 1px 0 1px rgba(255, 235, 190, .18), inset 0 -8px 12px rgba(0, 0, 0, .35);
 }
+
+/* Small tile for inline rows: the icon is downscaled, so smooth sampling is right here. 8 = 6 + 2. */
+.tile.sm { width: 42px; height: 42px; padding: 2px; border-radius: 8px; }
+.tile.sm span { width: 38px; height: 38px; border-radius: 6px; }
+.tile.sm img { left: -1.5px; top: -1.5px; width: 41px; height: 41px; image-rendering: auto; }
+/* "Never" badge on a tile. */
+.tile .ban { position: absolute; right: -7px; bottom: -7px; width: 24px; height: 24px; border-radius: 50%; background: var(--bg);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); display: grid; place-items: center; }
+.tile .ban svg { width: 20px; height: 20px; fill: none; stroke: var(--red); stroke-width: 2.4; stroke-linecap: round; }
+.tile.sm .ban { right: -8px; bottom: -8px; width: 24px; height: 24px; }
+.tile.sm .ban svg { width: 20px; height: 20px; }
+/* Brand marks (Simple Icons, CC0), drawn in ink. Present only when the render found the file. */
+/* Simple Icons paths are black: invert and warm them to roughly --ink. */
+.mark { flex: none; display: block; width: 1em; height: 1em; filter: invert(1) sepia(.18) brightness(.95); }

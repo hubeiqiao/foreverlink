@@ -10,7 +10,7 @@
   <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="ForeverLink addon on CurseForge"></a>
 </p>
 
-<p align="center"><b>Ask ChatGPT or Claude about your own WoW Forever character.</b></p>
+<p align="center"><b>ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</b></p>
 
 <p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="Real ChatGPT recordings, sped up: asking whether a WoW Forever Hunter is ready for raid night" width="100%"></a></p>
 
@@ -255,6 +255,6 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 ForeverLink reads data from addons maintained by their own authors, including Questie and QuestieDB, Auctionator, Journalator, Syndicator, BagBrother, Attune, Nova Instance Tracker, AtlasLootClassic and the DungeonsForever suite. This repository never redistributes their files. The `C_Log` lane follows the approach shipped by Witchcraft.
 
-WoW icons © Blizzard Entertainment, via Wowhead.
+WoW icons © Blizzard Entertainment, via Wowhead. Brand marks via Simple Icons; trademarks belong to their owners.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

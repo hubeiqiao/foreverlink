@@ -33,6 +33,8 @@
   /* ---------- Flow: where it goes ---------- */
   .flow { margin-top: 72px; display: flex; align-items: stretch; }
   .node { flex: 1; padding: 26px 28px; border-radius: 20px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
+  .node .lead { display: flex; align-items: center; gap: 12px; height: 58px; margin-bottom: 18px; font-size: 40px; color: var(--ink); }
+  .node .flogo { width: 58px; height: 58px; filter: drop-shadow(0 4px 10px rgba(0,0,0,.5)); }
   .node b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.015em; }
   .node span { display: block; margin-top: 8px; font-size: 22px; line-height: 1.35; color: var(--soft); }
   .node.end { background: linear-gradient(180deg, rgba(231,194,124,.16), rgba(231,194,124,.05)); box-shadow: 0 0 0 1.5px var(--gold-edge), 0 0 48px rgba(231,194,124,.12), 0 12px 32px rgba(0,0,0,.4); }
@@ -44,7 +46,8 @@
   .ex-head { margin-top: 72px; display: flex; align-items: baseline; justify-content: space-between; }
   .examples { margin-top: 24px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
   .ex { padding: 24px 26px 26px; border-radius: 20px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); display: flex; flex-direction: column; }
-  .tag { align-self: flex-start; font-size: 22px; font-weight: 500; color: var(--gold); padding: 3px 14px; border-radius: 99px; background: var(--gold-dim); }
+  .ex-top { display: flex; align-items: center; gap: 16px; }
+  .tag { align-self: center; font-size: 22px; font-weight: 500; color: var(--gold); padding: 3px 14px; border-radius: 99px; background: var(--gold-dim); }
   .ex .do { margin-top: 18px; margin-bottom: 4px; font-size: 24px; line-height: 1.3; color: var(--soft); }
   .ex .get { margin-top: auto; padding-top: 18px; font-size: 24px; line-height: 1.3; color: var(--ink); display: flex; gap: 10px; }
   .ex .get i { font-style: normal; color: var(--gold); flex: none; }
@@ -52,8 +55,7 @@
   /* ---------- Never read ---------- */
   .never { margin-top: 56px; padding-top: 32px; box-shadow: inset 0 1px 0 var(--hair); display: flex; align-items: center; gap: 40px; font-size: 24px; }
   .never h2 { font-size: 26px; }
-  .never span { display: flex; align-items: center; gap: 12px; color: var(--ink); }
-  .never svg { width: 24px; height: 24px; fill: none; stroke: var(--red); stroke-width: 2; stroke-linecap: round; }
+  .never > span:not(.brand) { display: flex; align-items: center; gap: 14px; color: var(--ink); }
   .brand { margin-left: auto; font-family: var(--display); font-weight: 700; font-size: 26px; color: var(--soft); }
 
   /* ---------- Social card (1200x630) ---------- */
@@ -98,6 +100,7 @@
   <div class="flow" id="sflow"></div>
 </div>
 
+<script src="icons.js"></script>
 <script>
 // Update tempos, in column order. Keys match tools/readme-art/data.py (L live, O open, C combat log, S /reload, K catalog).
 const tempos = [
@@ -120,8 +123,6 @@ const fams = [
   ["Farming, loot & income",    "LLLLSS",   "inv_box_01"],
   ["Combat & encounters",       "LLC",      "inv_sword_04"],
 ];
-const icons = (new URLSearchParams(location.search).get("icons") || "").replace(/\/$/, "");
-const tile = name => `<i class="tile"><span><img src="${icons}/${name}.jpg" alt=""></span></i>`;
 const count = (s, k) => [...s].filter(c => c === k).length;
 const total = fams.reduce((n, f) => n + f[1].length, 0);
 const tally = Object.fromEntries(tempos.map(t => [t[0], fams.reduce((n, f) => n + count(f[1], t[0]), 0)]));
@@ -140,36 +141,39 @@ document.getElementById("mfoot").innerHTML =
 
 // Path from the game to the assistant. Facts: README and docs/DATA.md.
 const arrow = `<div class="arrow"><svg viewBox="0 0 40 20"><path d="M2 10h34M28 3l8 7-8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
+// Each card leads with an icon: the Hearthstone, the ForeverLink chain, a lockbox, and the assistants' marks when rendered with logos.
+const logo = `<img class="flogo" src="../../docs/assets/logo-a-400.png" alt="">`;
+const lead = i => [tile("inv_misc_rune_01"), logo, tile("inv_misc_lockbox_1"), mark("openai") + mark("claude")][i];
+const card = (n, i, all) => { const ic = lead(i);  // an empty lead keeps titles aligned
+  return `<div class="node${i === all.length - 1 ? " end" : ""}"><div class="lead">${ic}</div><b>${n[0]}</b><span>${n[1]}</span></div>`; };
 const nodes = [
   ["WoW Forever", "ForeverLink addon and the game’s own logs"],
   ["Your PC", "Companion keeps only your character"],
   ["Your storage", "This PC or your own Cloudflare Worker"],
   ["ChatGPT or Claude", "8 read-only tools"],
 ];
-const flow = nodes.map((n, i) => `<div class="node${i === nodes.length - 1 ? " end" : ""}"><b>${n[0]}</b><span>${n[1]}</span></div>`).join(arrow);
-document.getElementById("flow").innerHTML = flow;
+document.getElementById("flow").innerHTML = nodes.map(card).join(arrow);
 const short = [
   ["WoW Forever", "Addon and game logs"],
   ["Your PC", "Your character only"],
   ["Your storage", "This PC or your Worker"],
   ["ChatGPT or Claude", "8 read-only tools"],
 ];
-document.getElementById("sflow").innerHTML =
-  short.map((n, i) => `<div class="node${i === short.length - 1 ? " end" : ""}"><b>${n[0]}</b><span>${n[1]}</span></div>`).join(arrow);
+document.getElementById("sflow").innerHTML = short.map(card).join(arrow);
 
 // One worked example per tempo, from docs/DATA.md "Worked examples".
 const examples = [
-  ["Live", "You loot an Arcane Crystal", "Gold per hour for the zone"],
-  ["Panel open", "You close the auction house", "Price history and craft costs"],
-  ["Boss pull", "You kill a boss", "Your DPS from pull to kill"],
-  ["<code>/reload</code>", "You <code>/reload</code> after turning in quests", "Quest chain steps marked done"],
+  ["Live", "You loot an Arcane Crystal", "Gold per hour for the zone", "inv_misc_gem_crystal_01"],
+  ["Panel open", "You close the auction house", "Price history and craft costs", "inv_misc_coin_01"],
+  ["Boss pull", "You kill a boss", "Your DPS from pull to kill", "inv_misc_bone_humanskull_01"],
+  ["<code>/reload</code>", "You <code>/reload</code> after turning in quests", "Quest chain steps marked done", "inv_scroll_03"],
 ];
 document.getElementById("examples").innerHTML = examples.map(e =>
-  `<div class="ex"><span class="tag">${e[0]}</span><div class="do">${e[1]}</div><div class="get"><i>→</i>${e[2]}</div></div>`).join("");
+  `<div class="ex"><div class="ex-top">${tile(e[3])}<span class="tag">${e[0]}</span></div><div class="do">${e[1]}</div><div class="get"><i>→</i>${e[2]}</div></div>`).join("");
 
-const no = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>`;
 document.getElementById("never").innerHTML = `<h2>Never collected</h2>` +
-  ["Game memory", "Chat text", "Other players’ names"].map(s => `<span>${no}${s}</span>`).join("") +
+  [["inv_misc_eye_01", "Game memory"], ["spell_holy_silence", "Chat text"], ["ability_rogue_disguise", "Other players’ names"]]
+    .map(n => `<span>${tile(n[0], { sm: 1, ban: 1 })}${n[1]}</span>`).join("") +
   `<span class="brand">ForeverLink</span>`;
 
 
