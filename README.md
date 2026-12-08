@@ -7,6 +7,7 @@
   <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT license"></a>
   <a href="addon/ForeverLink/ForeverLink.toc"><img src="docs/assets/badges/forever.svg" alt="WoW Forever 1.60, interface 16001"></a>
   <a href="https://modelcontextprotocol.io"><img src="docs/assets/badges/mcp.svg" alt="MCP, 8 read-only tools"></a>
+  <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="ForeverLink addon on CurseForge"></a>
 </p>
 
 <p align="center"><b>Ask ChatGPT or Claude about your own WoW Forever character.</b></p>
@@ -25,7 +26,8 @@ Ask whether you're ready for Onyxia's Lair, Hyjal Summit or Barrow Deeps, which 
   Set up ForeverLink on this computer by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
   ```
 
-- **macOS, Linux or by hand:** [Quick start](#quick-start).
+- **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
+- **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
