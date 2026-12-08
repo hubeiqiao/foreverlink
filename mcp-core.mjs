@@ -1,5 +1,6 @@
 import {buildToolResult, evidenceFor} from './evidence.mjs'
 import {executeTool} from './tool-query.mjs'
+import {characterCard} from './character-card.mjs'
 
 export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
 export const instructions = 'Start with character using view sources. Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.'
@@ -52,6 +53,19 @@ export function assembleState(snapshot, state, db = null, history = {}) {
 export function callTool(name, args, input, now = Date.now() / 1000) {
   if (args.id && args.id !== input.owner) throw Error('Unknown character')
   const out = executeTool(name, args, input, now)
+  if (input.demo) {
+    out.demo = true
+    out.demo_note = 'Synthetic sample character and observations.'
+    if (name === 'summary' || name === 'whoami') {
+      const {name: sampleName, realm, race} = input.snapshot.characters[0]
+      Object.assign(name === 'summary' ? out.characters[0] : out.character, {name: sampleName, realm, race})
+    }
+    if (name === 'raid_ready' && out.instance === "Onyxia's Lair" && out.resistances?.fire === 0) {
+      out.checklist.push({check: 'fire_resistance', status: 'missing_fire_resistance'})
+      out.resistance_note = 'The sample has 0 fire resistance. Fire protection is optional preparation for this raid.'
+    }
+  }
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
-  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset)
+  const card = characterCard(name, out, input, args.lang ?? 'en')
+  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset, card)
 }

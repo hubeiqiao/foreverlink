@@ -87,7 +87,7 @@ export function evidenceFor(name, out, inputs, id, args) {
 const NULL_REASON = 'No supporting observation for this field'
 const MAX_RESPONSE = 48 * 1024
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
-export function buildToolResult(out, evidence, offset = 0) {
+export function buildToolResult(out, evidence, offset = 0, card = null) {
   let truncated = false
   const encoder = new TextEncoder()
   // Keep the bounded inventory capture intact when candidates or other sections exceed the response budget.
@@ -144,10 +144,11 @@ export function buildToolResult(out, evidence, offset = 0) {
       offset, nextOffset: offset + cap, why: 'Response capped by size; select a section or continue a top-level list with offset'}
     const text = JSON.stringify(data)
     // The RPC response carries structured and text representations, including text escaping.
-    const result = {content: [{type: 'text', text}], structuredContent: data}
+    const result = {content: [{type: 'text', text}], structuredContent: card ? {...data, card} : data}
     if (encoder.encode(JSON.stringify(result)).byteLength + 1024 <= MAX_RESPONSE) return result
   }
   const data = {src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
-    value: null, why: 'Select a narrower view or section to fit the response budget'}
-  return {structuredContent: data, content: [{type: 'text', text: JSON.stringify(data)}]}
+    value: null, why: 'Select a narrower view or section to fit the response budget',
+    ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})}
+  return {structuredContent: card ? {...data, card} : data, content: [{type: 'text', text: JSON.stringify(data)}]}
 }
