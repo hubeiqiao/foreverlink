@@ -57,12 +57,16 @@ export function callTool(name, args, input, now = Date.now() / 1000) {
     out.demo = true
     out.demo_note = 'Synthetic sample character and observations.'
     if (name === 'summary' || name === 'whoami') {
-      const {name: sampleName, realm, race} = input.snapshot.characters[0]
-      Object.assign(name === 'summary' ? out.characters[0] : out.character, {name: sampleName, realm, race})
+      const {name: sampleName, race} = input.snapshot.characters[0]
+      const character = name === 'summary' ? out.characters[0] : out.character
+      delete character.realm
+      Object.assign(character, {name: sampleName, race})
     }
-    if (name === 'raid_ready' && out.instance === "Onyxia's Lair" && out.resistances?.fire === 0) {
+    const resistancePlan = input.raidPreparation?.[out.instance]
+    if (name === 'raid_ready' && resistancePlan && out.resistances?.fire === 0) {
       out.checklist.push({check: 'fire_resistance', status: 'missing_fire_resistance'})
-      out.resistance_note = 'The sample has 0 fire resistance. Fire protection is optional preparation for this raid.'
+      out.resistance_note = 'Fix before raid. Equip the owned fire resistance swaps, then arrange the cloak enchant.'
+      out.resistance_plan = resistancePlan
     }
   }
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0

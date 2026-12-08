@@ -7,7 +7,7 @@ const about = 'Uses a synthetic sample character. Install ForeverLink for your o
 const securitySchemes = [{type: 'noauth'}]
 const demo = {
   state: assembleState(data.snapshot, mergeMarket(data.live, data.market), data.db, {
-    demo: true, farm: data.live.farm, combat: data.live.combat,
+    demo: true, farm: data.live.farm, combat: data.live.combat, raidPreparation: data.raidPreparation,
   }),
   now: data.now,
   instructions: about + ' ' + instructions,

@@ -65,7 +65,7 @@ export const cardHtml = `<!doctype html>
     const pass = new Set(['ready', 'not_required', 'not_applicable']);
     const fail = new Set(['needs_level', 'missing_item', 'repair', 'empty', 'call_pet', 'feed_pet', 'missing_fire_resistance']);
     const checks = {level: 'Level', attunement: 'Attunement', durability: 'Durability',
-      ammo: 'Ammunition', pet: 'Pet', hit: 'Hit', fire_resistance: 'Fire resistance (advisory)'};
+      ammo: 'Ammunition', pet: 'Pet', hit: 'Hit', fire_resistance: 'Fire resistance'};
     let initialized = false;
     let reportedHeight = 0;
     const send = (method, params = {}) => window.parent.postMessage({jsonrpc: '2.0', method, params}, '*');
@@ -82,7 +82,6 @@ export const cardHtml = `<!doctype html>
       if (!card) return;
       const header = el('header');
       const identity = [card.level == null ? null : 'Level ' + card.level, label(card.race), label(card.class)].filter(Boolean);
-      if (card.realm) identity.push(card.realm);
       header.append(el('h1', card.name || 'Character'));
       if (identity.length) header.append(el('p', identity.join(' · '), 'identity'));
       if (output.demo) header.append(el('p', 'Sample character', 'demo'));
@@ -96,7 +95,8 @@ export const cardHtml = `<!doctype html>
         const rows = el('ul', null, 'rows');
         for (const row of card.raid.checklist) {
           const li = el('li');
-          const status = pass.has(row.status) ? 'Pass' : fail.has(row.status) ? 'Fail' : label(row.status);
+          const status = row.status === 'missing_fire_resistance' ? 'Fix before raid'
+            : pass.has(row.status) ? 'Pass' : fail.has(row.status) ? 'Fail' : label(row.status);
           const detail = row.detail || (fail.has(row.status) ? label(row.status) : '');
           const result = [status, detail].filter(Boolean).join(' · ');
           li.append(el('span', checks[row.check] || label(row.check)),

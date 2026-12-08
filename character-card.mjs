@@ -26,7 +26,7 @@ export const cardTool = {
   _meta: {ui: {resourceUri: standardUri}, 'openai/outputTemplate': legacyUri},
   outputSchema: {type: 'object', properties: {
     card: {type: 'object', properties: {
-      name: text, realm: text, race: text, class: text, level: number, itemLevel: number, copper: number,
+      name: text, race: text, class: text, level: number, itemLevel: number, copper: number,
       resistances: {type: 'object', additionalProperties: {type: 'number'}},
       equipment: {type: 'array', items: {type: 'object', properties: {name: text, itemLevel: number, quality: number}}},
       raid: {type: 'object', properties: {
@@ -75,7 +75,7 @@ export function characterCard(view, out, input, lang) {
     : stats?.eventTime >= (current?.unavailable?.stats?.eventTime ?? 0) ? stats.data?.resistances : null
   const identity = demo ? char : view === 'whoami' ? out.character : view === 'character' ? out : null
   return {
-    name: shortText(identity?.name), realm: shortText(identity?.realm),
+    name: shortText(identity?.name),
     race: shortText(char?.race ?? player?.race), class: shortText(player?.class ?? char?.job),
     level: observed(player?.level ?? char?.level),
     copper, itemLevel: average === null ? null : Math.round(average * 10) / 10,

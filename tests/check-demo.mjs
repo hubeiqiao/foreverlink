@@ -70,21 +70,24 @@ try {
       assert.equal(widget.mimeType, mimeType)
       assert.ok(Buffer.byteLength(widget.text) < 25000)
       assert.match(widget.text, /window\.openai\?\.toolOutput/)
+      assert.doesNotMatch(widget.text, /\brealm\b/i)
     }
   }
   await assert.rejects(client.readResource({uri: 'ui://foreverlink/missing.html'}), /Unknown resource/)
   const samples = {}
   for (const tool of tools) for (const view of tool.inputSchema.properties.view.enum) {
     const args = {view, ...(view === 'raid' ? {instance: 'Onyxia'} : {}), ...(view === 'chain' ? {quest: '5121'} : {}),
-      ...(['price', 'history'].includes(view) ? {item: '13457'} : {})}
+      ...(['price', 'history'].includes(view) ? {item: '16000'} : {})}
     const result = await client.callTool({name: tool.name, arguments: args})
     assert.equal(result.structuredContent.demo, true, tool.name + '/' + view)
     assert.equal(JSON.parse(result.content[0].text).demo, true)
+    assert.doesNotMatch(result.content[0].text, /"realm"\s*:/i)
+    assert.doesNotMatch(JSON.stringify(result.structuredContent), /"realm"\s*:/i)
     samples[view] = result.structuredContent
   }
   const {card} = samples.overview
-  assert.deepEqual([card.name, card.realm, card.level, card.race, card.class, card.copper, card.itemLevel],
-    ['Demohunter', 'Demo Realm', 60, 'NightElf', 'HUNTER', 1843725, 61.2])
+  assert.deepEqual([card.name, card.level, card.race, card.class, card.copper, card.itemLevel],
+    ['Demohunter', 60, 'NightElf', 'HUNTER', 1843725, 57.6])
   assert.equal(card.equipment.length, 6)
   assert.equal(card.equipment[0].quality, 4)
   assert.equal(samples.raid.attunement.owned, 1)
@@ -92,11 +95,35 @@ try {
   assert.equal(samples.raid.pet.happiness, 3)
   assert.equal(samples.raid.resistances.fire, 0)
   assert.ok(samples.raid.card.raid.checklist.some(row => row.status === 'missing_fire_resistance'))
+  assert.match(samples.raid.resistance_note, /Fix before raid/)
+  const plan = samples.raid.resistance_plan
+  assert.deepEqual(plan.owned_swaps.map(row => [row.item, row.location, row.fire_resistance]),
+    [[16309, 'bags', 15], [12065, 'bank', 7], [11311, 'bank', 4]])
+  assert.equal(plan.additional_enchant.fire_resistance, 15)
+  assert.equal(plan.owned_item_gain, 26)
+  assert.equal(plan.reachable_unbuffed, 41)
+  for (const location of ['bags', 'bank']) {
+    const result = await client.callTool({name: 'character', arguments: {view: 'detail', section: location}})
+    const items = result.structuredContent[location].items
+    for (const swap of plan.owned_swaps.filter(row => row.location === location)) {
+      assert.ok(items.some(item => item.id === swap.item && item.count > 0 && item.name === swap.name))
+    }
+  }
   assert.deepEqual(samples.quests.readyToTurnIn, ['High Chief Winterfall', 'Hameya’s Plea'])
-  assert.equal(samples.craft.plans[0].copper.bestProfitBuyingAll, 18025)
+  assert.equal(samples.recipes.recipes.Engineering.recipes.length, 3)
+  assert.equal(samples.recipes.recipes.Mining.recipes.length, 2)
+  const [tube] = samples.craft.plans
+  assert.equal(tube.recipe, 'Thorium Tube')
+  assert.deepEqual([tube.canCraftNow, tube.copper.profitIfBuyingAllReagents, tube.copper.neutralProfitBuyingAll], [5, 7875, 11750])
+  for (const house of ['faction', 'neutral']) {
+    assert.equal(samples.history.series[house].latest.depth.length, 2)
+    assert.ok(samples.listings.listings.some(row => row.house === house))
+  }
+  const framework = samples.listings.sellThrough.find(row => row.item === 4382 && row.house === 'faction')
+  assert.deepEqual([framework.open, framework.sold, framework.expired, framework.sellThroughRate], [2, 1, 9, 0.1])
+  assert.equal(samples.farm.zones.length, 3)
   assert.equal(samples.farm.zones[0].zone, 'Winterspring')
   assert.ok(samples.loadout.missing.some(spell => spell.name === 'Tranquilizing Shot'))
-  assert.equal(samples.listings.sellThrough.find(row => row.item === 13457).sellThroughRate, 0.8)
 } finally {
   await client.close()
 }
@@ -108,8 +135,8 @@ for (const [name, view] of [['character', 'overview'], ['readiness', 'raid']]) {
   const {result} = await normalReply.json()
   assert.equal(result.structuredContent.demo, undefined)
   assert.equal(result.structuredContent.card.name, null)
-  assert.equal(result.structuredContent.card.realm, null)
-  assert.doesNotMatch(JSON.stringify(result), /Demohunter|Demo Realm/)
+  assert.doesNotMatch(JSON.stringify(result.structuredContent.card), /"realm"\s*:/i)
+  assert.doesNotMatch(JSON.stringify(result), /Demohunter/)
 }
 const normalResource = await post(normal, privateEnv, mcp('resources/list'), '/mcp', auth)
 assert.ok((await normalResource.json()).result.resources.some(row => row.mimeType === 'text/html+skybridge'))
