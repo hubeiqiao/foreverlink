@@ -138,6 +138,40 @@ class SetupTests(unittest.TestCase):
             self.assertEqual((player.name, player.realm, player.region), ('Oak', 'Test Realm', 'EU'))
             self.assertEqual(player.info['class'], 'HUNTER')
 
+    def test_snapshot_keeps_owner_readiness_captures(self):
+        from snapshot import snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            (saved / 'ForeverLink.lua').write_text('ForeverLinkDB = { last = {'
+                'player = { t = 200, owner = "Oak-Test Realm", body = "{\\"class\\":\\"HUNTER\\",\\"level\\":45}" },'
+                'equip = { t = 198, owner = "Oak-Test Realm", body = "{\\"items\\":[[2,15,{\\"cur\\":3,\\"max\\":20}]]}" },'
+                'stats = { t = 199, owner = "Oak-Test Realm", body = "{\\"hitModifier\\":0}" },'
+                'pet = { t = 200, owner = "Ash-Test Realm", body = "{\\"present\\":true}" },'
+                '} }')
+            character, = snapshot(Config(game, game / 'state'))['characters']
+            self.assertEqual(character['readiness'], {
+                'equip': {'eventTime': 198, 'data': {'items': [[2, 15, {'cur': 3, 'max': 20}]]}},
+                'stats': {'eventTime': 199, 'data': {'hitModifier': 0}},
+            })
+
+    def test_refresh_preserves_quest_rows_without_cbor(self):
+        from sync import refresh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / 'catalog.json'
+            before = {'source': 'Synthetic QuestieDB', 'quests': {'701': {'n': 'Field Dispatch'}},
+                      'npcs': {'80': {'n': 'Courier'}}, 'gear': {'version': 1}}
+            catalog.write_text(json.dumps(before))
+            partial = {'quests': {}, 'npcs': {}, 'gear': {'version': 2}}
+            with patch('sync.snapshot', return_value={}), patch('sync.questdb.build', return_value=partial), \
+                    patch('sync.questdb.cbor2', None):
+                refresh(Config(root, root), object())
+            self.assertEqual(json.loads(catalog.read_text()), {**before, 'gear': {'version': 2}})
+
     def test_autostart_renderers(self):
         import plistlib
         import xml.etree.ElementTree as ET

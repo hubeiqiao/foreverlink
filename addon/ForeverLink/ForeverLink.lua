@@ -789,7 +789,7 @@ local function collectEquip(durabilityOnly)
     local link = api(GetInventoryItemLink, "player", slot)
     local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
     if id then
-      local cur, max = api(GetInventoryItemDurability, "player", slot)
+      local cur, max = api(GetInventoryItemDurability, slot)
       local detail = { cur = cur, max = max }
       if not durabilityOnly then
         local field = type(link) == "string" and link:match("item:%d+:(%d*)[:|]")

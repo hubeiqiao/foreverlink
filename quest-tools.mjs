@@ -65,7 +65,7 @@ function bearing(pos, zone, x, y, L) {
 export const questTools = [{
   name: 'quest_chain',
   title: 'Quest chain progress',
-  description: 'Use when the player asks how far they are in a quest chain or attunement (for example the UBRS key or a class quest) or where to go next. Pass a quest name (English or Chinese) from any step, a quest ID, or ubrs. Returns every step for this character\'s race and class with done / in log / available / locked, and for the next steps the quest giver, zone and map coordinates.',
+  description: 'Find the giver and turn-in for a quest, or show progress through a quest chain or attunement. Pass a quest name (English or Chinese) from any step, a quest ID, or ubrs. Returns steps for this character\'s race and class with their status and observed locations.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or ubrs.'},
@@ -102,18 +102,18 @@ function place(db, ref, L) {
   if (!ref) return null
   const out = []
   for (const n of ref.npc || []) {
-    const e = db.npcs[n]
+    const e = db.npcs?.[n]
     const note = ACCESS_NOTES[n]?.[L.zh ? 'zh' : 'en']
     if (e) out.push({npc: L.name(e), ...(e.t && !L.zh ? {title: e.t} : {}), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null,
       ...bearing(L.pos, e.at?.[0], e.at?.[1], e.at?.[2], L), ...(note ? {access: note} : {})})
   }
   for (const o of ref.obj || []) {
-    const e = db.objects[o]
+    const e = db.objects?.[o]
     if (e) out.push({object: L.name(e), zone: L.zone(e.at?.[0]), x: e.at?.[1] ?? null, y: e.at?.[2] ?? null})
   }
   for (const i of ref.item || []) {
-    const e = db.items[i]
-    if (e) out.push({item: L.name(e), droppedBy: (e.d || []).map(n => db.npcs[n]).filter(Boolean).map(x => ({npc: L.name(x), zone: L.zone(x.at?.[0])}))})
+    const e = db.items?.[i]
+    if (e) out.push({item: L.name(e), droppedBy: (e.d || []).map(n => db.npcs?.[n]).filter(Boolean).map(x => ({npc: L.name(x), zone: L.zone(x.at?.[0])}))})
   }
   return out.slice(0, 4)
 }
@@ -121,21 +121,31 @@ function place(db, ref, L) {
 export function questChain(db, snapshot, live, args, now = Date.now() / 1000, defaultId = null) {
   const excluded = blockedQuest(args.quest, args.quest)
   if (excluded) return unavailableInstance(excluded)
-  if (!db?.quests) return {status: 'unknown', reason: 'Quest data is unavailable. The companion reads it from QuestieDB when installed.'}
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
+  const logSec = liveChar?.sections?.quests
+  const inLog = new Map((logSec?.data?.quests || []).map(q => [q.id, q]))
+  const term = String(args.quest || '').trim().toLowerCase()
+  const numeric = /^\d+$/.test(term) ? Number(term) : null
+  const logged = numeric ? inLog.get(numeric) : [...inLog.values()].find(q => q.title?.toLowerCase() === term)
+  const index = primeQuestIndex(db, false)
+  if (!logged && !Object.keys(db?.quests ?? {}).length) {
+    return {status: 'unknown', reason: 'Quest data is unavailable. The companion reads it from QuestieDB when installed with CBOR support.'}
+  }
+  const {quests, followers: next, exactNames} = index ?? {quests: {}, followers: new Map(), exactNames: new Map()}
+  const logOnly = logged && !quests[logged.id]
+  const Q = logOnly ? {...quests, [logged.id]: {n: logged.title, l: logged.level, z: logged.zone}} : quests
   const me = who(snapChar, liveChar)
-  const {quests: Q, followers: next, exactNames} = primeQuestIndex(db, false)
-  const allowed = q => q && ![q.n, q.zn, q.z].some(blockedInstance) && has(q.r, me.raceBit) && has(q.c, me.classBit)
+  const allowed = (q, observed = false) => q && ![q.n, q.zn, q.z].some(blockedInstance) &&
+    (observed || (has(q.r, me.raceBit) && has(q.c, me.classBit)))
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
-  const L = {zh: useZh, pos: posSec?.data || null, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db.zonesZh?.[z]) || z : null),
+  const L = {zh: useZh, pos: posSec?.data || null, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db?.zonesZh?.[z]) || z : null),
     objective: q => (useZh && q.zo) || q.o}
 
   // Find the target quest.
-  const term = String(args.quest || '').trim().toLowerCase()
-  let target = /^\d+$/.test(term) ? Number(term) : null
+  let target = numeric ?? logged?.id
   if (!target) {
     const alias = ALIASES.find(a => a.words.some(w => term.includes(w)))
     if (alias && me.faction && Q[alias[me.faction]]) target = alias[me.faction]
@@ -161,7 +171,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const back = [target]
   while (back.length && chain.size < MAX_STEPS) {
     const q = back.pop()
-    if (chain.has(q) || !allowed(Q[q])) continue
+    if (chain.has(q) || !allowed(Q[q], inLog.has(q))) continue
     chain.add(q)
     // p1 lists alternatives (any one unlocks the quest): follow the one already done, else the first.
     const alts = (Q[q].p1 || []).filter(p => allowed(Q[p]))
@@ -188,8 +198,6 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   ;[...chain].sort((a, b) => (Q[a].l || 0) - (Q[b].l || 0) || a - b).forEach(visit)
 
   // Character state.
-  const logSec = liveChar?.sections?.quests
-  const inLog = new Map((logSec?.data?.quests || []).map(q => [q.id, q]))
   // A quest in the log proves its prerequisites were turned in, even before Questie's saved history catches up.
   const inferred = new Set()
   const prove = q => {
@@ -220,7 +228,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     return {offered: false, current, level: o.lvl, at: when(o.t), npc: givers[0]}
   }
   const offerNote = (seen, d) => {
-    const who = L.name(db.npcs[seen.npc]) || seen.npc
+    const who = L.name(db?.npcs?.[seen.npc]) || seen.npc
     if (seen.offered) return L.zh ? `${who}在对话里提供了这个任务（${seen.at}），以游戏为准。` : `${who} offered this quest in game (${seen.at}); the game wins over quest data.`
     if (seen.current) return L.zh ? `你 ${seen.level} 级时和${who}对话，没有提供这个任务（${seen.at}）。可能缺前置任务，或等级要求比数据写的高。` : `${who} did not offer this quest when you talked at level ${seen.level} (${seen.at}). A prerequisite or level gate is probably missing from the quest data.`
     return L.zh ? `你 ${seen.level} 级时${who}没有提供这个任务，现在等级更高了，可以再去试试。` : `${who} did not offer it at level ${seen.level}; you have levelled since, so try again.`
@@ -241,7 +249,11 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
       else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }
     }
-    return {...classicOrigin, quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone: L.zone(d.z), state, ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
+    const locations = order.length === 1 || (q === target && inLog.has(q))
+      ? {pickUpFrom: place(db, d.s, L), turnInTo: place(db, d.f, L)} : {}
+    const zone = L.zone(d.z) ?? locations.turnInTo?.[0]?.zone ?? locations.pickUpFrom?.[0]?.zone ?? null
+    return {...(logOnly && q === target ? {origin: 'live-game'} : classicOrigin), quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone, state, ...locations,
+      ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
       ...(note ? {note} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
@@ -249,7 +261,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     const log = inLog.get(s.quest)
     return {...s, objective: L.objective(d),
       ...(s.state === 'available' || s.state === 'needs_level' ? {pickUpFrom: place(db, d.s, L)} : {}),
-      turnInTo: place(db, d.f, L),
+      turnInTo: s.turnInTo ?? place(db, d.f, L),
       ...(log ? {progress: (log.objectives || []).map(o => ({text: o.text, done: o.done, have: o.have, need: o.need}))} : {})}
   })
   const questieSaved = snapshot?.savedUTC?.[String(id).split('-')[0] + '-Questie'] ?? null
@@ -262,7 +274,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       completed: {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live quest log yet, so in-log quests show as available or locked.'},
-      chain: {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
+      chain: logOnly ? {from: 'ForeverLink live quest log', note: 'QuestieDB has no entry for this quest. Giver and turn-in coordinates are unavailable.'}
+        : {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
       offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
         note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite.'}
         : {status: 'unknown', note: 'No NPC dialogs recorded yet (needs the ForeverLink version that records offered quests).'},

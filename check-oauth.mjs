@@ -247,7 +247,8 @@ try {
     farmEvent('oversize', at, 'location', {zone: '测'.repeat(800)}),
   ]}
   const encounter = {key: '1:9:123', id: 1, instance: 'Test Dungeon', encounter: 'Test Boss',
-    eventTime: at, start: at - 20, duration: 20, damage: 1100, petDamage: 400, deaths: 1, abilities: [], sourceGUID: 'Private-GUID'}
+    eventTime: at, start: at - 20, duration: 20, damage: 1100, petDamage: 400, petDamageObserved: true,
+    deaths: 1, abilities: [], sourceGUID: 'Private-GUID'}
   const combat = {id: 'test', encounters: [encounter, {...encounter, key: 'old', eventTime: at - 15 * 86400}]}
   liveState.characters.test.sections.stats = {eventTime: at, data: {rangedCrit: 25}}
   liveState.characters.test.sections.pvp = {eventTime: at, data: {rank: 3}}
@@ -260,9 +261,12 @@ try {
   assert.equal((await call('quest_chain', {quest: 'only'})).structuredContent.target.name, 'New Only Quest')
   assert.match((await call('gear_upgrades')).structuredContent.reason, /Gear data is unavailable/i)
   assert.equal((await post('/live', {...liveState, heartbeat: {...liveState.heartbeat, at: at - 60}}, headers, 'PUT')).status, 409)
-  const farmResult = (await call('farm_report')).structuredContent
-  assert.equal(farmResult.sample.minutes, 5)
-  assert.deepEqual(farmResult.sessions.map(s => [s.copper.rawLoot, s.deaths]), [[10000, 1]])
+  const farmResult = (await call('activity', {view: 'farm', days: 7})).structuredContent
+  assert.equal(farmResult.sample.days, 7)
+  assert.equal(farmResult.sample.minutes, 0)
+  assert.deepEqual(farmResult.sessions, [])
+  assert.deepEqual(farmResult.shortSessions.map(s => [s.minutes, s.copper.rawLoot, s.deaths]), [[5, 10000, 1]])
+  assert.equal(farmResult.totals.copper.rawLoot, 10000)
   assert.equal(farmResult.upgrade_per_gold.status, 'unknown')
   const char = JSON.parse((await call('character', {id: 'test'})).content[0].text)
   assert.equal(char.live.stats.rangedCrit, 25)
@@ -281,6 +285,7 @@ try {
 
   const ns = await mf.getDurableObjectNamespace('LIVE')
   const stub = ns.get(ns.idFromName('owner'))
+  assert.equal((await stub.getCombat('test')).encounters[0].petDamageObserved, true)
   const news = ns.get(ns.idFromName('official-news-US'))
   const fixtureNewsUrl = 'https://us.forums.blizzard.com/en/wow/t/987654321/1'
   await news.seedNews({checkedAt: Date.now(), posts: [{title: 'Fixture hotfix', url: fixtureNewsUrl,

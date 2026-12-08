@@ -612,6 +612,29 @@ class LiveTest(unittest.TestCase):
         for secret in ('Player-1-', 'Pet-1-', 'OtherName', 'Target', 'OtherPetLabel', 'combatIdentity'):
             self.assertNotIn(secret, json.dumps(snap))
 
+    def test_combat_attributes_owned_pet_when_advanced_block_describes_target(self):
+        at = 1796400000
+        st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Hunterx","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"Player-1-1","instance":"Cavern"}' % at)
+
+        def fight(offset, payload):
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + offset))
+            st.feed_combat(f'{stamp}  {payload}')
+
+        target = 'Creature-1,"Target",0x2,0x0'
+        advanced = ','.join(['Creature-1', '0000000000000000'] + ['0'] * 17)
+        fight(10, 'ENCOUNTER_START,1,"Boss",9,5')
+        fight(11, f'SPELL_DAMAGE,Player-1-1,"Own",0x511,0x0,{target},75,"Auto Shot",1,100,0,1,0,0,0,nil,nil,nil')
+        fight(12, f'SWING_DAMAGE,Pet-1-2,"Pet",0x1111,0x0,{target},{advanced},30,30,0,1,0,0,0,nil,nil,nil')
+        fight(13, f'SPELL_DAMAGE,Pet-1-2,"Pet",0x1111,0x0,{target},17253,"Bite",1,{advanced},50,50,0,1,0,0,0,nil,nil,nil')
+        fight(14, f'SPELL_DAMAGE,Pet-1-9,"Party Pet",0x1112,0x0,{target},17253,"Bite",1,{advanced},90,90,0,1,0,0,0,nil,nil,nil')
+        fight(20, 'ENCOUNTER_END,1,"Boss",9,5,1')
+        report, = st.snapshot()['combat']['encounters']
+        self.assertEqual(report['petDamage'], 80)
+        self.assertTrue(report['petDamageObserved'])
+        self.assertEqual([(a['id'], a['damage']) for a in report['abilities'] if a['pet']], [(17253, 50), (0, 30)])
+
     def test_profession_with_space_and_utf8_split_across_chunks(self):
         lines = addon_lines('utf8')
         quest_parts = [x for x in lines if ' quests ' in x]

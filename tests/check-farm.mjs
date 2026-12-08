@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { farmReport } from '../farm-tools.mjs'
+import { executeTool, resolveTool, tools } from '../tool-query.mjs'
 
 const t = 1796400000
 const now = t + 5000
@@ -34,12 +35,48 @@ const snapshot = {characters: [char], goals: {gold_target_copper: 9000000}}
 const c = {sections: {ahScan: {data: {at: now, items: [10, 20, 30].map(id => [id, 5000, 2, 4, 5000])}}}}
 const live = {currentCharacter: 'owner', characters: {owner: c}}
 
+function farmWindowThroughActivity() {
+  const day = 86400
+  const input = {snapshot: {characters: [{...char, context: {}}]}, live, farm: {events: [
+    place(-8 * day, 'Old Field', 99), loot(-8 * day, 20), place(4999 - 7 * day, 'New Field', 98), loot(5000 - 7 * day, 20),
+  ]}}
+  const args = {view: 'farm', days: 7}
+  const out = executeTool(resolveTool('activity', args), args, input, now)
+  assert.equal(out.sample.days, 7)
+  assert.deepEqual(out.shortSessions.map(s => s.zone), ['New Field'])
+  assert.equal(out.totals.copper.vendor, 2000)
+  const full = executeTool('farm_report', {}, input, now)
+  assert.equal(full.sample.days, 14)
+  assert.equal(full.totals.copper.vendor, 4000)
+  const schema = tools.find(t => t.name === 'activity').inputSchema.properties.days
+  assert.deepEqual([schema.type, schema.minimum, schema.maximum, schema.default], ['integer', 1, 14, 14])
+}
+
+function shortFarmSessionsDoNotRank() {
+  const noLedger = {characters: [{...char, context: {}}]}
+  const out = farmReport(noLedger, live, [place(0, 'Field', 91),
+    event(0, 'moneyLoot', {copper: 20000}), event(600, 'moneyLoot', {copper: 20000}),
+    place(610, 'Road', 92), place(620, 'Field', 91),
+    event(630, 'moneyLoot', {copper: 100000}), event(648, 'moneyLoot', {copper: 100000}),
+    place(660, 'Road', 92), event(670, 'moneyLoot', {copper: 5000})], {}, now)
+  assert.equal(out.sessions.length, 1)
+  assert.equal(out.sessions[0].minutes, 10)
+  assert.deepEqual(out.shortSessions.map(s => [s.tooShort, s.minutes, s.goldPerHour.ah]), [[true, 0, null], [true, 0.3, null]])
+  assert.deepEqual(out.zones.map(z => [z.zone, z.sessions, z.goldPerHour.ah]), [['Field', 1, 24]])
+  assert.equal(out.totals.copper.rawLoot, 245000)
+}
+
+if (process.argv[2] === 'window') { farmWindowThroughActivity(); process.exit(0) }
+if (process.argv[2] === 'short') { shortFarmSessionsDoNotRank(); process.exit(0) }
+farmWindowThroughActivity()
+shortFarmSessionsDoNotRank()
+
 const report = farmReport(snapshot, live, events, {}, now)
 assert.equal(report.status, 'known')
 assert.equal(report.sample.sessions, 4)
-assert.equal(report.sample.minutes, 55)
+assert.equal(report.sample.minutes, 50)
 assert.equal(report.sample.lowConfidence, false)
-const [north, northAgain, south, dungeon] = [...report.sessions].sort((a, b) => a.start.localeCompare(b.start))
+const [north, northAgain, south, dungeon] = [...report.sessions, ...report.shortSessions].sort((a, b) => a.start.localeCompare(b.start))
 assert.deepEqual([north.minutes, northAgain.minutes, south.minutes, dungeon.minutes], [20, 5, 10, 20])
 assert.deepEqual(north.copper, {rawLoot: 10000, quest: 5000, repairs: 1000, consumables: 500, vendor: 17500, ah: 25000})
 assert.equal(north.goldPerHour.vendor, 5.25)
@@ -52,10 +89,10 @@ assert.equal(dungeon.instance, 'Cavern')
 assert.equal(dungeon.deaths, 1)
 assert.equal(dungeon.copper.repairs, 1000)
 assert.equal(dungeon.copper.ah, 23250)
-assert.equal(report.zones.find(z => z.zone === 'North').sessions, 2)
+assert.equal(report.zones.find(z => z.zone === 'North').sessions, 1)
 assert.equal(report.vs_goal.remaining_copper, 8000000)
-assert.equal(report.vs_goal.hours_at_best_rate.ah, 112.04)
-assert.equal(report.vs_goal.hours_at_7_day_average.ah, 128.65)
+assert.equal(report.vs_goal.hours_at_best_rate.ah, 106.67)
+assert.equal(report.vs_goal.hours_at_7_day_average.ah, 127.59)
 
 const noLedger = {characters: [{...char, context: {}}]}
 const small = farmReport(noLedger, live, events.slice(0, 4), {}, now)
@@ -74,11 +111,11 @@ assert.equal(excursion.vs_goal.hours_at_best_rate.ah, null)
 // Older activity affects the best measured rate but stays out of the weighted seven-day rate.
 const older = events.slice(0, 4).map(e => ({...e, eventTime: e.eventTime - 8 * 86400}))
 const extended = farmReport(snapshot, live, [...events, ...older], {}, now)
-assert.equal(extended.sample.minutes, 75)
+assert.equal(extended.sample.minutes, 70)
 assert.equal(extended.vs_goal.hours_at_7_day_average.ah, report.vs_goal.hours_at_7_day_average.ah)
 
 const savedRun = farmReport(snapshot, null, [], {}, now)
-assert.equal(savedRun.sessions[0].instance, 'Cavern')
-assert.equal(savedRun.sessions[0].copper.rawLoot, 10000)
-assert.equal(savedRun.sessions[0].goldPerHour.ah, null) // one ledger observation 15 minutes after entry
+assert.equal(savedRun.shortSessions[0].instance, 'Cavern')
+assert.equal(savedRun.shortSessions[0].copper.rawLoot, 10000)
+assert.equal(savedRun.shortSessions[0].goldPerHour.ah, null) // one ledger observation 15 minutes after entry
 console.log('farm report: zones, dungeon, idle split, valuation, confidence and goal verified')

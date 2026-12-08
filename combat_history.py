@@ -6,6 +6,8 @@ ENCOUNTERS = {'ENCOUNTER_START', 'ENCOUNTER_END'}
 COMBAT_EVENTS = DAMAGE | ENCOUNTERS | {'UNIT_DIED'}
 MAX_PENDING = 64
 MAX_WINDOW = 4 * 3600
+AFFILIATION_MINE = 0x0001
+TYPE_PET = 0x1000
 
 
 def damage_amount(row):
@@ -24,6 +26,17 @@ def damage_amount(row):
     if not amount.isdecimal() or not overkill.lstrip('-').isdecimal():
         return None
     return max(0, int(amount) - max(0, int(overkill)))
+
+
+def own_pet_flags(source, flags):
+    if not source.startswith('Pet-') or not flags.startswith('0x'):
+        return False
+    try:
+        mask = int(flags, 16)
+    except ValueError:
+        return False
+    required = AFFILIATION_MINE | TYPE_PET
+    return mask & required == required
 
 
 class CombatHistory:
@@ -76,6 +89,7 @@ class CombatHistory:
             if player and instance and len(row) >= 5 and row[1].isdigit() and row[3].isdigit():
                 self.active[stream] = {'id': int(row[1]), 'encounter': row[2][:120], 'difficulty': int(row[3]),
                                        'instance': instance[:120], 'start': at, 'damage': 0, 'petDamage': 0,
+                                       'petDamageObserved': False,
                                        'deaths': 0, 'petDeaths': 0, 'abilities': {}, 'ownerEvents': 0}
             return False
 
@@ -114,14 +128,18 @@ class CombatHistory:
             source = row[1]
             swing = kind == 'SWING_DAMAGE'
             p = 9 if swing else 12
+            # The advanced block often describes the target. The source flags can still identify our pet.
             pet_source = bool(pet and source == pet) or (
-                len(row) >= p + 29 and source.startswith(('Pet-', 'Creature-')) and row[p:p + 2] == [source, player])
+                len(row) >= p + 29 and source.startswith(('Pet-', 'Creature-')) and row[p:p + 2] == [source, player]
+            ) or own_pet_flags(source, row[3])
             if source != player and not pet_source:
                 return False
             amount = damage_amount(row)
             if amount is None or (not swing and not row[9].isdigit()):
                 return False
             encounter['petDamage' if pet_source else 'damage'] += amount
+            if pet_source:
+                encounter['petDamageObserved'] = True
             spell = 0 if swing else int(row[9])
             group = (pet_source, spell)
             counts = encounter['abilities']

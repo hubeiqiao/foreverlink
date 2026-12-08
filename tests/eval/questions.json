@@ -786,11 +786,16 @@
     ],
     "facts": [
       {
-        "path": "missing",
-        "some": {
-          "id": 75,
-          "name": "自动射击"
-        }
+        "path": "autoShot.bound",
+        "equals": false
+      },
+      {
+        "path": "autoShot.triggeredByBoundShot",
+        "equals": true
+      },
+      {
+        "path": "missing.length",
+        "equals": 0
       }
     ]
   },

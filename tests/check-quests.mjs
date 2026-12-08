@@ -1,6 +1,7 @@
 // node tests/check-quests.mjs: quest_chain on a synthetic chain with race/class filtering.
 import assert from 'node:assert/strict'
 import { questChain } from '../quest-tools.mjs'
+import { executeTool, resolveTool } from '../tool-query.mjs'
 
 const db = {source: 'test', build: 'x',
   quests: {
@@ -100,3 +101,28 @@ assert.equal(st('Locked In Data').state, 'available')
 assert.equal(st('Old Look').state, 'available') // looked at level 58, now 59
 assert.match(st('Old Look').note, /再去试试/)
 console.log('npc offers ok')
+
+function standaloneQuestThroughJournal() {
+  const standalone = {n: 'Field Dispatch', l: 40, s: {npc: [80]}, f: {npc: [81]}}
+  const catalog = {quests: {701: standalone}, npcs: {
+    80: {n: 'Courier', at: ['Test Meadow', 22, 33]}, 81: {n: 'Scout', at: ['Test Ridge', 44, 55]},
+  }}
+  const owner = snapshot.characters[0].id
+  const journal = {characters: {[owner]: {sections: {quests: {data: {quests: [
+    {id: 701, title: 'Field Dispatch', readyForTurnIn: true},
+  ]}}}}}}
+  for (const quest of ['701', 'Field Dispatch']) {
+    const args = {view: 'chain', quest}
+    const query = db => executeTool(resolveTool('journal', args), args, {owner, snapshot, live: journal, db})
+    const result = query(catalog)
+    assert.equal(result.stepCount, 1)
+    assert.equal(result.steps[0].state, 'ready_to_turn_in')
+    assert.deepEqual(result.steps[0].pickUpFrom, [{npc: 'Courier', zone: 'Test Meadow', x: 22, y: 33}])
+    assert.deepEqual(result.next[0].turnInTo, [{npc: 'Scout', zone: 'Test Ridge', x: 44, y: 55}])
+    const uncatalogued = query({quests: {}})
+    assert.equal(uncatalogued.steps[0].quest, 701)
+    assert.equal(uncatalogued.steps[0].turnInTo, null)
+    assert.equal(uncatalogued.steps[0].state, 'ready_to_turn_in')
+  }
+}
+standaloneQuestThroughJournal()

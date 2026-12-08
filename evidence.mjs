@@ -11,7 +11,7 @@ const object = v => v && typeof v === 'object' && !Array.isArray(v)
 const token = v => typeof v === 'string' && v.length <= 120 ? v : null
 const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
   (typeof o.from === 'string' && /^(ForeverLink|BagBrother|Questie|DungeonsForever|Journalator)/.test(o.from) ? token(o.from) : null)
-const timeOf = o => iso(o.as_of) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
+const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
   iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
   quests: ['quests'], talents: ['talents', 'legacy'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
@@ -65,6 +65,9 @@ export function evidenceFor(name, out, inputs, id, args) {
   if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
   if (name === 'my_combat') put('Durable Object/owner encounter summaries', out.as_of)
   if (name === 'farm_report') put('Durable Object/owner farm timeline', out.as_of)
+  if (name === 'raid_ready') {
+    for (const capture of [out.durability, out.pet, out.hit]) if (capture?.src) put(capture.src, capture.asOf)
+  }
   for (const change of (name === 'official_news' ? out.changes : out.recent_changes) ?? []) put(change.url, change.posted_at)
   if (name === 'loadout_audit' || name === 'raid_ready' || name === 'pvp_status') {
     for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
@@ -114,7 +117,7 @@ export function buildToolResult(out, evidence, offset = 0) {
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
-    const declaredTime = Object.hasOwn(v, 'as_of') || Object.hasOwn(v, 'eventTime') || Object.hasOwn(v, 'savedAt')
+    const declaredTime = Object.hasOwn(v, 'as_of') || Object.hasOwn(v, 'asOf') || Object.hasOwn(v, 'eventTime') || Object.hasOwn(v, 'savedAt')
     const at = timeOf(v) ?? (declaredTime ? null : localSource ? datedSource ?? null : inherited.as_of)
     const src = localSource ?? inherited.src
     const stamp = {src, as_of: at}

@@ -102,6 +102,11 @@ def refresh(config, player, *, attempts=1, manual=False):
             raise ValueError(f'Timed out after {SNAPSHOT_LOCK_TIMEOUT:g}s waiting for snapshot.lock. Try again shortly.')
         doc = snapshot(config, player)
         catalog = questdb.build(addons=config.game / 'Interface/AddOns')
+        if questdb.cbor2 is None:
+            previous_catalog = read_json(target / 'catalog.json')
+            if previous_catalog and previous_catalog.get('quests'):
+                # A refresh without CBOR can update independent catalogs without erasing quest data.
+                catalog = {**previous_catalog, **{k: v for k, v in (catalog or {}).items() if k in ('gear', 'names')}}
         for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
             path = target / filename
             if data is None:

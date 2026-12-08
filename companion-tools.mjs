@@ -30,6 +30,15 @@ const localName = (row, args) => (args.lang !== 'en' && row?.nameZh) || row?.nam
 
 const FAMILY_KEYS = {'猫科': 'cat', '猫': 'cat', '狼': 'wolf', '野猪': 'boar', '熊': 'bear', '蝙蝠': 'bat', '风蛇': 'windserpent',
   '掠食者': 'ravager', '狐狸': 'fox', '猛禽': 'raptor', '蜘蛛': 'spider', '巨猩猩': 'gorilla', '海龟': 'turtle'}
+const HUNTER_SHOTS = new Set([
+  3044, 14281, 14282, 14283, 14284, 14285, 14286, 14287, // Arcane Shot
+  19434, 20900, 20901, 20902, 20903, 20904, // Aimed Shot
+  1978, 13549, 13550, 13551, 13552, 13553, 13554, 13555, 25295, // Serpent Sting
+  2643, 14288, 14289, 14290, 25294, // Multi-Shot
+  20736, 14274, 15629, 15630, 15631, 15632, // Distracting Shot
+  1310687, 1310785, 1310786, // Sniper Shot
+  3034, 14279, 14280, 3043, 5116, 19503, 19801, // Other stings and shots
+])
 
 function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories, args}) {
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
@@ -80,7 +89,7 @@ function macroReferences(body) {
   })
 }
 
-function audit({snapshot, char, c, args, base, names, db, gear}) {
+function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) {
   const sections = c?.sections || {}
   const bars = sections.actionbars?.data?.slots
   const macros = sections.macros?.data?.items
@@ -152,10 +161,15 @@ function audit({snapshot, char, c, args, base, names, db, gear}) {
         highest: highest.id, name: name(highest.id, highest.name)})
     }
   }
+  // A bound shot starts Auto Shot. An active pet already satisfies Call Pet's purpose.
+  const triggeredByBoundShot = [...using].some(id => HUNTER_SHOTS.has(id))
+  const pet = readinessObservation('pet', characterState(live, id, now), char, observedPet)
+  const covered = id => using.has(id) || (id === 75 && triggeredByBoundShot) || (id === 883 && pet?.present === true)
   return {...out, status: 'known', spec, sources: {spellbook: asOf(c, 'spellbook'), bars: asOf(c, 'actionbars'),
     macros: asOf(c, 'macros'), knowledge: snapshot?.knowledge?.sources?.DungeonsForeverClass ?? null},
     learned: known.size, occupiedSlots: bars.length, macroCount: macros?.length ?? null,
-    missing: [...recommended].filter(id => known.has(id) && !using.has(id))
+    ...(known.has(75) ? {autoShot: {bound: using.has(75), triggeredByBoundShot}} : {}),
+    missing: [...recommended].filter(id => known.has(id) && !covered(id))
       .map(id => ({id: known.get(id).id, name: name(id, known.get(id).name)})).slice(0, 20),
     unlearned: [...recommended].filter(id => families.has(id) && !known.has(id))
       .map(id => ({id, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
@@ -185,6 +199,37 @@ function reputationGate(gate, snapshot, char, c, raid, now) {
     gate_status: 'unconfirmed', why: 'The exact reputation threshold has not been verified.'}
 }
 
+function readinessObservation(kind, state, char, select, equipment) {
+  const recent = state?.[kind]
+  const saved = char?.readiness?.[kind]
+  const source = recent?.source !== 'savedvariables' && state?.feed?.status === 'live' ? 'live' : 'snapshot'
+  const candidates = [
+    {data: recent, source, asOf: recent?.eventTime ?? null, src: `${recent?.source || 'ForeverLink'}/${kind}`},
+    {data: saved?.data, source: 'snapshot', asOf: iso(saved?.eventTime), src: `Owner snapshot/ForeverLink/${kind}`},
+    ...(equipment ? [equipment] : []),
+  ]
+  return candidates.flatMap(({data, ...stamp}) => {
+    const value = select(data)
+    return value ? [{...value, ...stamp}] : []
+  }).sort((a, b) => (Date.parse(b.asOf) || 0) - (Date.parse(a.asOf) || 0))[0] ?? null
+}
+
+const observedPet = data => typeof data?.present === 'boolean' ? data : null
+
+function observedDurability(data) {
+  if (!Array.isArray(data?.items)) return null
+  const tracked = data.items.filter(Array.isArray).flatMap(([slot, , d]) =>
+    Number.isFinite(d?.cur) && Number.isFinite(d.max) && d.max > 0 ? [{slot, percent: Math.round(d.cur / d.max * 100)}] : [])
+  return tracked.length ? {observedSlots: tracked.length, lowestPercent: Math.min(...tracked.map(i => i.percent)),
+    low: tracked.filter(i => i.percent < 50)} : null
+}
+
+function observedHit(data, ratingOnly = false) {
+  const hitModifier = Number.isFinite(data?.hitModifier) ? data.hitModifier : null
+  const rangedHitRatingBonus = Number.isFinite(data?.ratingBonus?.rangedHit) ? data.ratingBonus.rangedHit : null
+  return (ratingOnly ? rangedHitRatingBonus !== null : hitModifier !== null) ? {hitModifier, rangedHitRatingBonus} : null
+}
+
 function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
@@ -209,11 +254,13 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
     reason: 'The requested instance has no verified Forever raid entry.', raids, upcoming}
   const state = characterState(live, id, now, false, args.lang === 'en' ? {db, snapshot} : null)
   const ammo = withAmmo(state?.ammo, names)
-  const tracked = (c?.sections?.equip?.data?.items || []).flatMap(([slot, , d]) =>
-    Number.isFinite(d?.cur) && d.max > 0 ? [{slot, percent: Math.round(d.cur / d.max * 100)}] : [])
-  const durability = tracked.length ? {observedSlots: tracked.length, lowestPercent: Math.min(...tracked.map(i => i.percent)),
-    low: tracked.filter(i => i.percent < 50), repairQuote: state?.repair?.copper != null ? state.repair : null, as_of: asOf(c, 'equip')} : null
-  const pet = state?.pet?.present != null ? state.pet : null
+  const savedEquipment = Array.isArray(char?.equipment) && {data: {items: char.equipment.map(row => [row.slot, row.id, row])},
+    source: 'snapshot', asOf: snapshot?.savedUTC?.[id.split('-')[0] + '-BagBrother'] ?? null, src: 'SavedVariables:BagBrother/equip'}
+  const durability = readinessObservation('equip', state, char, observedDurability, savedEquipment)
+  const pet = readinessObservation('pet', state, char, observedPet)
+  const hit = readinessObservation('stats', state, char, observedHit) ??
+    readinessObservation('stats', state, char, data => observedHit(data, true))
+  const stats = readinessObservation('stats', state, char, data => data?.resistances ? {resistances: data.resistances} : null)
   const family = pet?.family && (FAMILY_KEYS[pet.family] ?? instanceKey(pet.family))
   const abilities = family && snapshot?.knowledge?.petAbilities?.[family]
   const level = c?.sections?.player?.data?.level ?? char?.level ?? null
@@ -223,10 +270,12 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
 
   return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
     ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using goals.example.json as a template.'}),
-    level, meets_level: meetsLevel, attunement, durability, ammo,
+    level, meets_level: meetsLevel, attunement, ammo, hit,
+    durability: durability && {...durability, as_of: durability.asOf,
+      repairQuote: state?.repair?.copper != null ? state.repair : null},
     pet: pet && {...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})},
-    as_of: asOf(c, 'equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'lockouts'),
-    resistances: state?.stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
+    as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
+    resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
     checklist: [
       {check: 'level', status: meetsLevel == null ? 'unknown' : meetsLevel ? 'ready' : 'needs_level'},
       {check: 'attunement', status: attunement.status === 'required' && attunement.item
@@ -235,7 +284,8 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
       {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
         ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
       {check: 'pet', status: pet?.present === false ? 'call_pet' :
-        pet?.happiness == null ? 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
+        pet?.happiness == null ? pet ? 'observed' : 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
+      {check: 'hit', status: hit ? 'observed' : 'unknown'},
     ],
     notes: 'Raid availability tracks the published launch window. Personal access and lockout eligibility require in-game evidence.',
   }
@@ -266,10 +316,13 @@ function combat({encounters, args, snapshot, base, db}) {
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   return {...base, status: rows.length ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime),
     ...(rows.length ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
-    encounters: rows.map(r => ({...r, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
-      instance: instance(r),
-      endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration),
-      petDps: dps(r.petDamage, r.duration), abilities: r.abilities.map(a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name}))})),
+    encounters: rows.map(r => {
+      const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
+      return {...r, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
+        instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
+        petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
+        abilities: r.abilities.map(a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name}))}
+    }),
   }
 }
 

@@ -160,7 +160,10 @@ if scenario ~= "no-state-apis" then
   function GetInventoryItemLink(_, slot)
     return ({ [2] = "|Hitem:15411:1503:0|h[Neck]|h", [11] = "|Hitem:19325::0|h[Ring]|h" })[slot]
   end
-  function GetInventoryItemDurability(_, slot) if slot == 2 then return durability, 40 end end
+  function GetInventoryItemDurability(slot)
+    assert(type(slot) == "number", "durability API requires an inventory slot")
+    if slot == 2 then return durability, 40 end
+  end
   function GetRepairAllCost() return 250, true end
   function UnitCreatureFamily() return "Cat" end
   function UnitName(unit) return unit == "pet" and "Testcat" or "Hunterx" end
