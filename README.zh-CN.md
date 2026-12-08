@@ -5,21 +5,21 @@
 <p align="center">
   <a href="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml"><img src="https://github.com/hubeiqiao/foreverlink/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT 许可证"></a>
-  <a href="addon/ForeverLink/ForeverLink.toc"><img src="docs/assets/badges/forever.svg" alt="魔兽世界 Forever 1.60，界面版本 16001"></a>
+  <a href="addon/ForeverLink/ForeverLink.toc"><img src="docs/assets/badges/forever.svg" alt="魔兽世界：无限 1.60，界面版本 16001"></a>
   <a href="https://modelcontextprotocol.io"><img src="docs/assets/badges/mcp.svg" alt="MCP，8 个只读工具"></a>
   <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="CurseForge 上的 ForeverLink 插件"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-<h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界 Forever 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
+<h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界：无限 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
 **ChatGPT 托管版：用我的服务器（最简单）**
 
 ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服务器，你的角色数据存在我这里，不在你自己的账号里。90 天没有上传会自动删除，也可以随时用 `--delete-cloud-account` 删除。[隐私说明](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界 Forever 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://foreverlink-cloud.hubeiqiao.workers.dev/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界：无限 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://foreverlink-cloud.hubeiqiao.workers.dev/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
 ```
 
 **ChatGPT 自托管版（用自己的 Cloudflare 账号）**
@@ -27,7 +27,7 @@ ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服�
 数据只存在你自己免费 Cloudflare 账号里的 Worker 上，不经过我的服务器。
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用我自己的 Cloudflare 账号把魔兽世界 Forever 角色接入 ChatGPT。请克隆仓库、找到游戏、安装插件和伴侣程序，经我确认后部署 Worker、首次上传并设置自启动，再引导我在 ChatGPT 添加 OAuth 自定义连接器、完成授权并测试工具调用。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用我自己的 Cloudflare 账号把魔兽世界：无限 角色接入 ChatGPT。请克隆仓库、找到游戏、安装插件和伴侣程序，经我确认后部署 Worker、首次上传并设置自启动，再引导我在 ChatGPT 添加 OAuth 自定义连接器、完成授权并测试工具调用。请用中文回复。
 ```
 
 在任意文件夹打开 Claude Code、Codex 或 Gemini CLI，粘贴其中一条。Claude 和 Codex 的本地设置也在[同一份指南](docs/SETUP_PROMPT.md)里。
@@ -78,7 +78,7 @@ https://github.com/user-attachments/assets/cd581d34-d49b-48a4-8094-fa70c08f189e
 ## 工作原理
 
 <p align="center">
-  <img src="docs/assets/how-it-works@2x.png" alt="魔兽世界 Forever 中的 ForeverLink 插件记录你的角色，交给你电脑上的 ForeverLink companion，再由它向 ChatGPT 或 Claude 提供 8 个只读工具。每个回答都可以用到装备与属性、背包银行与金币、任务与声望、专业与配方、拍卖与价格，以及团本准备情况。两种连接方式：在你的电脑上通过 stdio 连接 Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等本地 MCP 客户端；或通过你自己的 Cloudflare Worker，以 HTTPS 和 OAuth 连接 ChatGPT 等远程 MCP 客户端。只读，不读内存，不自动操作，不交易也不上架拍卖，并过滤其他玩家的信息。" width="100%">
+  <img src="docs/assets/how-it-works@2x.png" alt="魔兽世界：无限 中的 ForeverLink 插件记录你的角色，交给你电脑上的 ForeverLink companion，再由它向 ChatGPT 或 Claude 提供 8 个只读工具。每个回答都可以用到装备与属性、背包银行与金币、任务与声望、专业与配方、拍卖与价格，以及团本准备情况。两种连接方式：在你的电脑上通过 stdio 连接 Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等本地 MCP 客户端；或通过你自己的 Cloudflare Worker，以 HTTPS 和 OAuth 连接 ChatGPT 等远程 MCP 客户端。只读，不读内存，不自动操作，不交易也不上架拍卖，并过滤其他玩家的信息。" width="100%">
 </p>
 
 插件用 `C_Log` 把记录写进客户端的本地日志，它保存的状态会在 `/reload`、登出或退出游戏时写入硬盘。companion 持续读取这些文件，只保留一个角色的记录，并把它们作为八个工具提供出去。每个工具都标记为只读。
@@ -105,7 +105,7 @@ https://github.com/user-attachments/assets/cd581d34-d49b-48a4-8094-fa70c08f189e
 ## 能看到什么
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="十类数据、48 个字段，按更新方式划分：24 个实时更新（1 到 3 秒），10 个在打开银行、拍卖行或邮箱时更新，1 个在首领战开打后更新，8 个在 /reload 后 5 分钟内更新，5 个来自已安装插件的目录。数据从魔兽世界 Forever 到你的电脑，再到你自己的存储，然后通过 8 个只读工具交给 ChatGPT 或 Claude。游戏内存、聊天内容和其他玩家的名字从不收集。" width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="十类数据、48 个字段，按更新方式划分：24 个实时更新（1 到 3 秒），10 个在打开银行、拍卖行或邮箱时更新，1 个在首领战开打后更新，8 个在 /reload 后 5 分钟内更新，5 个来自已安装插件的目录。数据从魔兽世界：无限 到你的电脑，再到你自己的存储，然后通过 8 个只读工具交给 ChatGPT 或 Claude。游戏内存、聊天内容和其他玩家的名字从不收集。" width="100%"></a>
 </p>
 
 只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
@@ -115,15 +115,15 @@ https://github.com/user-attachments/assets/cd581d34-d49b-48a4-8094-fa70c08f189e
 | 插件 | | 解锁 |
 | --- | --- | --- |
 | [ForeverLink](https://www.curseforge.com/wow/addons/foreverlink) | 必装 | 实时的角色、任务、背包、装备、专业、拍卖和战斗数据 |
-| [Questie](https://www.curseforge.com/wow/addons/questie) 及其 Forever QuestieDB 模块 | 推荐 | 任务链、前置任务和任务给予者 |
+| [Questie](https://www.curseforge.com/wow/addons/questie) 及其无限版 QuestieDB 模块 | 推荐 | 任务链、前置任务和任务给予者 |
 | [Auctionator](https://www.curseforge.com/wow/addons/auctionator) | 推荐 | 保存的价格、价格历史和实时市场采集 |
 | [Journalator](https://www.curseforge.com/wow/addons/journalator) | 推荐 | 收入账本和每小时金币 |
 | [Syndicator](https://www.curseforge.com/wow/addons/syndicator) | 推荐 | 保存的背包、银行、邮件和现金 |
 | [BagBrother](https://www.curseforge.com/wow/addons/bagbrother) 配合 [Bagnon](https://www.curseforge.com/wow/addons/bagnon) | 推荐 | 保存的装备、背包和角色识别 |
-| [DungeonsForever 系列](https://www.curseforge.com/wow/addons/dungeonsforever) | 可选 | Forever 的物品等级、配方、阵营、任务奖励和猎人输出循环 |
+| [DungeonsForever 系列](https://www.curseforge.com/wow/addons/dungeonsforever) | 可选 | 魔兽世界：无限的物品等级、配方、阵营、任务奖励和猎人输出循环 |
 | [Nova Instance Tracker](https://www.curseforge.com/wow/addons/nova-instance-tracker) | 可选 | 副本进出记录和时长 |
-| [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) | 可选 | 团本掉落和首领名称（Forever 版本） |
-| [Attune](https://www.curseforge.com/wow/addons/attune) | 可选 | 保存的进门任务步骤，来自经典旧世数据，未针对 Forever 验证 |
+| [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) | 可选 | 团本掉落和首领名称（无限版本） |
+| [Attune](https://www.curseforge.com/wow/addons/attune) | 可选 | 保存的进门任务步骤，来自经典旧世数据，未针对魔兽世界：无限验证 |
 | [Tamed](https://www.curseforge.com/wow/addons/tamed) | 可选 | 猎人宠物技能参考 |
 | EnglishLinks | 可选 | 物品、任务和法术的英文名称 |
 | Leatrix Maps | 可选 | 中文客户端的英文地名 |
@@ -215,11 +215,11 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 默认的 Worker 名字是 `foreverlink`。新建 Worker 时想换个名字，运行 `npm run deploy -- --name <worker-name>`。要用自定义域名，把 `examples/wrangler.example.toml` 复制到仓库根目录并命名为 `wrangler.toml`，设置 `main = "server/oauth.mjs"`、Worker 名字、路由、对应的 HTTPS `OAUTH_ORIGIN` 和一个固定的 `OAUTH_OWNER_ID`，然后运行 `npm run deploy`。
 
-## Forever 与经典旧世数据
+## 魔兽世界：无限与经典旧世数据
 
 已安装的插件里可能带有经典旧世的团本任务链、掉落表和任务定义。带有 `origin: "classic-addon-data"` 和 `forever_verified: false` 的结果只是这些数据的参考。对于未验证的团本，Attune 保存的百分比会显示为 `addon_percent`，不能证明你在 Forever 里的进度。地下城钥匙可以通过已安装的 Forever 任务或物品目录来佐证。
 
-[Forever 内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：深穴、海加尔峰和奥妮克希亚的巢穴。深穴和海加尔峰不需要进门任务。团本开放后，深穴部分会显示你在守望者的声望；开放之前，它会说明这个声望暂时还刷不了。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
+[魔兽世界：无限内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：深穴、海加尔峰和奥妮克希亚的巢穴。深穴和海加尔峰不需要进门任务。团本开放后，深穴部分会显示你在守望者的声望；开放之前，它会说明这个声望暂时还刷不了。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
 <details>
 <summary><b>官方新闻</b></summary>

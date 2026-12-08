@@ -2,7 +2,7 @@
 
 [English](EXAMPLES.md) | 简体中文
 
-下面是在 ChatGPT 里用中文向 ForeverLink 提的真实问题。角色是魔兽世界 Forever 上一名 60 级暗夜精灵猎人。回答节选自 ChatGPT 在 2026 年 12 月 7 日给出的内容，只做了删减，数字、物品名和建议都保持原样。角色名已去掉。
+下面是在 ChatGPT 里用中文向 ForeverLink 提的真实问题。角色是魔兽世界：无限 上一名 60 级暗夜精灵猎人。回答节选自 ChatGPT 在 2026 年 12 月 7 日给出的内容，只做了删减，数字、物品名和建议都保持原样。角色名已去掉。
 
 所有问题都在网页版 ChatGPT 里开启深度思考后提问，每个回答用时 30–110 秒。设置方法见[在 ChatGPT 中设置 ForeverLink](CHATGPT.zh-CN.md)。
 
