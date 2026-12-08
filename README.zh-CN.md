@@ -32,7 +32,7 @@ ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服�
 
 在任意文件夹打开 Claude Code、Codex 或 Gemini CLI，粘贴其中一条。Claude 和 Codex 的本地设置也在[同一份指南](docs/SETUP_PROMPT.md)里。
 
-https://github.com/user-attachments/assets/cd581d34-d49b-48a4-8094-fa70c08f189e
+https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
 
