@@ -2,15 +2,15 @@
 
 English | [简体中文](EXAMPLES.zh-CN.md)
 
-Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. Two passages that described bugs fixed later that day (short farm sessions ranked by gold per hour, Auto Shot flagged as missing) were updated to match current behavior. The character name is left out.
+Real questions asked in ChatGPT with the ForeverLink plugin, about a level 60 Night Elf Hunter on WoW Forever. Each answer is an excerpt of what ChatGPT returned on December 7, 2026, shortened for length; figures, item names and recommendations are as ChatGPT wrote them. The gold and action bar answers were asked again on December 8, after fixes to both views. The character name is left out. The raid night and crafting images are real ChatGPT captures; the others recreate the ChatGPT window for legibility. The quoted text below each one is the source.
 
-The questions were asked in ChatGPT on the web with extended thinking. Each took 30–110 seconds. To set up the same thing, see [Set up ForeverLink in ChatGPT](CHATGPT.md). Local clients such as Claude Desktop, Claude Code and Codex use the same eight tools.
+The questions were asked in ChatGPT on the web with extended thinking. Each took 20–110 seconds. To set up the same thing, see [Set up ForeverLink in ChatGPT](CHATGPT.md). Local clients such as Claude Desktop, Claude Code and Codex use the same eight tools.
 
 | Question | Tools |
 | --- | --- |
 | [Which quests can I turn in, and what next?](#quests-what-can-i-turn-in-and-what-next) | `journal` |
-| [Am I ready for Onyxia's Lair?](#raid-readiness-am-i-ready-for-onyxias-lair) | `readiness`, `equipment` |
-| [What can I craft and sell for a profit?](#crafting-what-can-i-craft-and-sell-for-a-profit) | `economy`, `professions` |
+| [Am I ready for all three raids?](#raid-night-am-i-ready-for-all-three-raids) | `readiness`, `equipment` |
+| [How do I make money with every recipe I know?](#crafting-how-do-i-make-money-with-every-recipe-i-know) | `economy`, `professions` |
 | [Where did I earn the most gold per hour?](#gold-where-did-i-earn-the-most-per-hour) | `activity`, `economy` |
 | [Which spells are missing from my action bars?](#action-bars-and-rotation) | `readiness`, `combat` |
 | [What are my best gear upgrades?](#gear-best-upgrades-and-where-to-get-them) | `equipment` |
@@ -20,6 +20,8 @@ The questions were asked in ChatGPT on the web with extended thinking. Each took
 ChatGPT checks dates on every source. When the game is closed it answers from the last saved snapshot and says so, and it flags thin or stale auction prices instead of treating them as fact.
 
 ## Quests: what can I turn in, and what next?
+
+<img src="assets/examples/quests.png" alt="Quests: what can I turn in, and what next?" width="100%">
 
 > **You:** @ForeverLink Which quests can I turn in right now, and what should I do next?
 
@@ -48,7 +50,33 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 >
 > At level 60, prioritize gear, gold and useful reputation rather than clearing every quest simply because it exists. Your quest log is not a contractual obligation.
 
-## Raid readiness: am I ready for Onyxia's Lair?
+## Raid night: am I ready for all three raids?
+
+<img src="assets/examples/raid.png" alt="Real ChatGPT capture: the readiness card ChatGPT drew for a level 60 Night Elf Hunter" width="100%">
+
+> **You:** @ForeverLink Three raids open tomorrow: Onyxia's Lair, Barrow Deeps and Hyjal Summit. Am I ready for each one? Show me a readiness card per raid and what I should fix tonight.
+
+**ChatGPT (excerpt, asked December 8):**
+
+> **You meet the known entry requirements for all three raids.** You already own the Drakefire Amulet for Onyxia, and neither Barrow Deeps nor Hyjal Summit requires an entrance attunement.
+>
+> | Raid | Size | Status | Watch out for |
+> | --- | --- | --- | --- |
+> | Onyxia's Lair | 40 players, 1 boss | Ready to enter | Fire resistance 0 |
+> | Barrow Deeps | 10 players, 8 bosses | Ready to enter | Bosses 6–8 sit behind the Broach of the Wardens door, which needs boss fragments and The Watchers reputation |
+> | Hyjal Summit | 20 players, 13 bosses | Ready to enter | Full-clear preparation needs work |
+>
+> You have 9,130 arrows. Don't buy more. Switch to Thorium Headed Arrow for raiding.
+>
+> **Tonight:** buy 5–10 Greater Fire Protection Potions, retrieve the 3 Juju Ember already in your bank, stock mana and healing potions, and level Opus to 60 (level 59, 25 unspent training points). Your boots, cloak and chest have no enchant.
+>
+> Your 329g is better spent on reliable preparation than launch-eve auction house inflation.
+>
+> **Bottom line:** You're ready to enter 3/3 raids. Tonight should be about consumables, leveling Opus and polishing your loadout. You don't need another frantic dungeon marathon.
+
+ChatGPT drew a character card and one card per raid from the same data, including an eight-boss progression strip for Barrow Deeps.
+
+A day earlier, asked about Onyxia alone, it traced fire resistance from items the character already owned:
 
 > **You:** @ForeverLink Am I ready for Onyxia's Lair? Check everything I should fix before the raid.
 
@@ -78,88 +106,109 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 >
 > **Missing enchants:** cloak (Greater Fire Resistance), boots (Minor Speed or Greater Agility), chest (Stats), necklace (Agility; Forever allows necklace enchants), head (Lesser Arcanum of Voracity).
 
-## Crafting: what can I craft and sell for a profit?
+## Crafting: how do I make money with every recipe I know?
 
-> **You:** @ForeverLink What can I craft and sell for a profit right now?
+<img src="assets/examples/crafting.png" alt="Crafting: a weekly money plan from every learned recipe and both auction houses" width="100%">
 
-**ChatGPT (excerpt):**
+> **You:** @ForeverLink Using every recipe I've learned across all my professions, plus my latest faction and neutral auction house scans, how should I make money this week? Give me a concrete plan: what to craft, where to buy the reagents (vendor, faction or neutral AH), which house to sell on after fees, how many to make given market depth and my sell-through, and what reagents I already have in bags and bank. Flag anything risky.
 
-> Engineering looks like your best profession for making gold, particularly if you sell through both faction and neutral auction houses. 206 recipes evaluated, 0 high-confidence: the tool flagged the cached prices as not reliable enough to confirm the margins, so verify before committing gold.
+**ChatGPT (excerpt, asked December 8, worked for 4 minutes):**
+
+> **Thorium Headed Arrows should remain your primary business, particularly on the neutral auction house.** Your recorded sales support it far better than most other engineering products.
 >
-> | Item | Cost | Faction AH profit | Neutral AH profit |
-> | --- | --- | --- | --- |
-> | Tranquil Mechanical Yeti | 28.12g | +5.13g | +10.13g |
-> | Delicate Arcanite Converter | 35.16g | +0.85g | +6.87g |
-> | World Enlarger | 1.45g | +3.78g | unknown |
-> | Thorium Tube | 0.78g | +0.70g | +1.30g |
-> | Sniper Scope | 1.27g | +0.24g | +0.77g |
+> 206 recipe opportunities screened: Engineering 118, Cooking 56, First Aid 20, Mining 12.
 >
-> **Thorium Tube:** you already have 32 Thorium Bars in your bank. Five tubes use 30 bars and need no purchases.
+> | Thorium Headed Arrow | Alliance AH | Neutral AH |
+> | --- | --- | --- |
+> | Price | 30c | 59c |
+> | Listed | 168,264 | 5,200 |
 >
-> **Sniper Scope:** you sold one today for 2.21g before commission, so there is evidence someone will buy it.
+> Historical resolved sell-through: **98.2%** (22,200 sold of 22,610 resolved).
 >
-> **What not to craft.** Hi-Impact Mithril Slugs: the cached faction price is 100c, but yesterday it was 3c, and a newer reading shows 6c. SAF-T Clever Dynamite: your auction history shows five expired listings and zero sales.
+> Buy Thorium Ore and Dense Stone on the Alliance house, smelt the bars, craft 200 Thorium Shells for 39s 70c and trade them to Artilleryman Sheldonore in Ironforge (19.6, 51.8) for 200 arrows. At 58c each after the 15% neutral cut, that is 58s 90c profit per 200.
 >
-> | Source | Last observation |
-> | --- | --- |
-> | Faction AH full scan | Dec 7, 2:29 PM |
-> | Neutral AH full scan | Dec 6, 10:43 AM |
-> | Auction sale results | Dec 7, 5:31 PM |
-> | Bank inventory | Dec 7, 7:25 PM |
+> **Do you actually need to craft today? No.** You have 7,000 arrows in your bags and 600 listed on the neutral house. Your bank already holds enough bars and powder for another 2,000.
+>
+> **Sometimes crafting is the wrong answer.**
+>
+> | Opportunity | Buy or source | Sell |
+> | --- | --- | --- |
+> | Raw Winter Squid | Alliance 3s 55c | Neutral 22s 49c |
+> | Dark Iron Ore | 69 already banked | Neutral 36s 70c |
+> | Mithril Ore | Alliance 8s 60c | Neutral 14s 99c |
+>
+> Ten Raw Winter Squid return 1.56g sold raw against 1.20g cooked. Do not take a trip to the Black Forge just to destroy some of your profit. Azeroth has enough pointless errands already.
+>
+> **Avoid:** Sniper Scope (1 sold, 9 expired), Snake Burst Firework (0 sold, 21 expired), Tranquil Mechanical Yeti (27.93g to make, one listing expired).
+>
+> I would impose a 25g working-capital limit. My target would be approximately 20–40g in new trading profit this week, alongside liquidating existing inventory. That's a planning target, not a forecast.
+
+ChatGPT also drew an interactive profit calculator and a weekly checklist from the same data, and noted that every price needs a fresh scan before buying.
 
 ## Gold: where did I earn the most per hour?
 
+<img src="assets/examples/gold.png" alt="Gold: where did I earn the most per hour?" width="100%">
+
 > **You:** @ForeverLink Where did I earn the most gold per hour this week, and how long until I reach my gold goal?
 
-**Tools used:** `character` → `sources`, `activity` → `farm`, `economy` → `income`
+**Tools used:** `activity` → `farm`, `economy` → `income`
 
 **ChatGPT (excerpt):**
 
-> **Your gold goal: 900g.** Current gold 317.60g, remaining 582.40g, 35% complete.
+> Eastern Plaguelands was your most profitable farming location, averaging 26.57g/hour at estimated Auction House values. You are currently 36.6% of the way toward your 900g target: 329.72g, with 570.28g remaining.
 >
-> Sessions shorter than 10 minutes are listed separately and left out of the per-hour ranking.
+> | Location | AH value/h | Vendor gold/h |
+> | --- | --- | --- |
+> | Eastern Plaguelands | 26.57g | 6.72g |
+> | Scholomance | 16.21g | 11.19g |
+> | Western Plaguelands | 13.09g | 11.52g |
+> | Sunken Temple | 12.80g | 12.65g |
+> | Blackrock Spire | 2.03g | 1.98g |
 >
-> | Location | Vendor gold/h | AH value/h | Time recorded |
-> | --- | --- | --- | --- |
-> | Burning Steppes | 40.44g | 45.79g | 10 min |
-> | Scholomance | 10.09g | 14.24g | 90 min |
-> | Western Plaguelands | 11.52g | 13.56g | 71 min |
-> | Eastern Plaguelands | 5.28g | 11.86g | 124 min |
-> | Blackrock Spire | 2.14g | 2.26g | 53 min |
+> Your best session was also in Eastern Plaguelands: 84.57g/hour over 29.4 minutes, with no deaths.
 >
-> Your gold ledger recorded **82.55g net income** across about 11.9 hours of play: questing +43.75g, vendoring +27.98g, auction invoices +19.56g, loot +7.87g, auction posting −9.86g, repairs −2.74g, transport −1.99g. That is **6.93g/hour net**.
+> | Item | Looted | Estimated AH value |
+> | --- | --- | --- |
+> | Arcane Crystal | 4 | 45.52g |
+> | Thorium Ore | 26 | 2.94g |
+> | Evil Bat Eye | 4 | 1.67g |
+> | Larval Acid | 4 | 1.60g |
+> | Dense Stone | 19 | 1.44g |
 >
-> Spend one hour mining in Burning Steppes to validate its rate. If you hold 30g/hour, the remaining 582g takes 19.4 hours. Your auction posting fees have already cost you 9.86g, so be more selective about what you list.
+> Arcane Crystals are carrying your farming profitability. Without them, Eastern Plaguelands looks considerably less impressive. RNG remains your unofficial business partner.
+>
+> **Estimated farming time to 900g:** 21.5–31.7 hours. The answer included a calculator: at 3 hours a day in Eastern Plaguelands, that is 7.2 days.
 
 ## Action bars and rotation
 
+<img src="assets/examples/action-bars.png" alt="Action bars and rotation" width="100%">
+
 > **You:** @ForeverLink Which spells are missing from my action bars, and is my hunter rotation set up well?
 
-**Tools used:** `readiness` → `loadout`, `combat` → `encounters`
+**Tools used:** `readiness` → `loadout`, `raid`, `combat` → `encounters`
 
 **ChatGPT (excerpt):**
 
-> Active specialization 39/12/0 Beast Mastery. 62 learned spells, 57 occupied action slots.
+> Beast Mastery (39/12/0). 62 learned abilities, 57 occupied action slots, no missing core abilities, 2 macros to inspect.
 >
-> **Missing from your bars:** Call Pet. Auto Shot has no button of its own, but your other shots start it. No outdated ranks. Macros #121 and #122 contain unresolved spell references; check them by hand.
+> | Issue | Status | Recommendation |
+> | --- | --- | --- |
+> | Auto Shot | Not directly bound | Add a dedicated keybind for manual control |
+> | Macro #121 | 2 unresolved spells | Inspect macro contents |
+> | Macro #122 | 1 unresolved spell | Inspect macro contents |
+> | Lower-rank spells | None detected | No rank upgrades indicated |
 >
-> **Your last five boss fights in Scholomance**
+> Auto Shot is triggered by another bound shot, so you can already auto-attack. A dedicated binding simply gives you better control over when to start shooting. The unresolved macro references are not necessarily broken spells. They could also be limitations in the addon's spell-name recognition.
 >
-> | Boss | DPS |
-> | --- | --- |
-> | Lorekeeper Polkelt | 482.0 |
-> | Instructor Malicia | 460.9 |
-> | Doctor Theolen Krastinov | 451.3 |
-> | The Ravenian | 378.2 |
-> | Darkmaster Gandling | 293.5 |
+> **Your last 10 Scholomance boss encounters:** 390 overall DPS, 482 peak, no deaths. Of 153,045 recorded damage: Auto Shot 35.4%, Serpent Sting 19.3%, Aimed Shot 16.1%, Arcane Shot 15.6%, Sniper Shot 11.5%, pet and hawk 0.0%.
 >
-> Damage split across 84,830 total: Auto Shot 36.9%, Serpent Sting 18.7%, Aimed Shot 18.4%, Arcane Shot 15.6%, Sniper Shot 10.3%.
+> The biggest concern is that no attributable pet or Summon Hawk damage was recorded across these encounters. However, these fights occurred before your latest talent snapshot. You may have been playing Marksmanship at the time, or the combat logger may not have attributed pet damage correctly. I cannot confirm that your current BM rotation has this problem.
 >
-> No pet damage was recorded in these fights. They came before your current talent snapshot, so you may have been Marksmanship at the time. Run another dungeon with your Beast Mastery build before the raids open.
->
-> **After the December 4 hotfix:** Arcane Shot −30% damage, Summon Hawk −25%, Hunter's Mark 143 → 90 ranged attack power, Volley on a 30-second cooldown. Don't build your rotation around Arcane Shot spam any more.
+> Following the December 4 Hunter nerfs, prioritize Summon Hawk over Arcane Shot when fewer than two hawks are active. They share a cooldown.
 
 ## Gear: best upgrades and where to get them
+
+<img src="assets/examples/gear.png" alt="Gear: best upgrades and where to get them" width="100%">
 
 > **You:** @ForeverLink What are my best gear upgrades right now, and where do I get them?
 
@@ -182,6 +231,8 @@ Asked in the same message as the action bar question above; this excerpt covers 
 > **Run next:** Lower Blackrock Spire first, for the trinket and the belt in one run. I wouldn't farm Don Julio's Band yet: your Stormpike Guard reputation is Neutral and the ring needs Exalted.
 
 ## Auctions: should I relist or undercut?
+
+<img src="assets/examples/auctions.png" alt="Auctions: should I relist or undercut?" width="100%">
 
 > **You:** @ForeverLink How are my auctions doing? Should I relist or undercut anything?
 
@@ -209,6 +260,8 @@ Asked in the same message as the action bar question above; this excerpt covers 
 
 ## Attunements and reputation
 
+<img src="assets/examples/attunements.png" alt="Attunements and reputation" width="100%">
+
 > **You:** @ForeverLink Where am I on my raid attunements, and which reputations are closest to the next level?
 
 **Tools used:** `character` → `sources`, `journal` → `attunements`, `standing`, `readiness` → `raid`
@@ -233,4 +286,4 @@ Asked in the same message as the action bar question above; this excerpt covers 
 > | Darnassus | Revered | 1,030 |
 > | Stormpike Guard | Friendly | 1,588 |
 >
-> Finish Argent Dawn tonight: your Argent Dawn Commission was already equipped when you logged out. There is no reason to grind unrelated attunements just to fill progress bars. Blizzard already provides enough unpaid work.
+> Finish Argent Dawn tonight: your Argent Dawn Commission was already equipped when you logged out. There is no reason to grind unrelated attunements just to fill progress bars.

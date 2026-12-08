@@ -1,5 +1,6 @@
 import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
-import {needsCatalog, query, resolveTool, tools} from './tool-query.mjs'
+import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
+import {cardResources, readCardResource} from './character-card.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -64,11 +65,33 @@ export default {async fetch(req, env) {
   return new Response(null, {status: 204})
 }}
 
-export async function handleMcp(req, env) {
+async function readBoundedJson(req, limit) {
+  if (Number(req.headers.get('Content-Length')) > limit) return new Response(null, {status: 413})
+  const reader = req.body?.getReader()
+  if (!reader) throw Error('Missing request body')
+  const buffer = new Uint8Array(limit)
+  let size = 0
+  while (true) {
+    const {done, value} = await reader.read()
+    if (done) break
+    if (size + value.byteLength > limit) {
+      void reader.cancel().catch(() => {})
+      return new Response(null, {status: 413})
+    }
+    buffer.set(value, size)
+    size += value.byteLength
+  }
+  return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)))
+}
+
+export async function handleMcp(req, env, demo) {
   const path = new URL(req.url).pathname
   if (path !== '/mcp' || req.method !== 'POST') return new Response(null, {status: 405, headers: {Allow: 'POST'}})
   let m
-  try { m = await req.json() } catch { return new Response(null, {status: 400}) }
+  try { m = demo ? await readBoundedJson(req, 32 * 1024) : await req.json() }
+  catch { return new Response(null, {status: 400}) }
+  if (m instanceof Response) return m
+  if (demo && (!record(m) || typeof m.method !== 'string')) return new Response(null, {status: 400})
   if (m?.id === undefined) return new Response(null, {status: 202})
   if (m.id !== null && !Number.isFinite(m.id) && (typeof m.id !== 'string' || m.id.length > 128)) {
     return Response.json({jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid request ID'}})
@@ -77,19 +100,28 @@ export async function handleMcp(req, env) {
   let result = {}
   if (m.method === 'initialize') result = {
     protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
-    capabilities: {tools: {}}, serverInfo, instructions,
+    capabilities: {tools: {}, resources: {}}, serverInfo, instructions: demo?.instructions ?? instructions,
   }
-  else if (m.method === 'tools/list') result = {tools}
+  else if (m.method === 'tools/list') result = {tools: demo?.tools ?? tools}
+  else if (m.method === 'resources/list') result = {resources: cardResources}
+  else if (m.method === 'resources/read') {
+    result = readCardResource(m.params?.uri)
+    if (!result) return reply({error: {code: -32602, message: 'Unknown resource'}})
+  }
   else if (m.method === 'tools/call') {
     const args = record(m.params?.arguments) ? m.params.arguments : {}
+    if (demo && (typeof m.params?.name !== 'string' || (args.view != null && typeof args.view !== 'string'))) {
+      return reply({error: {code: -32602, message: 'Unknown tool or view'}})
+    }
     const name = resolveTool(m.params?.name, args)
     if (!name) return reply({error: {code: -32602, message: 'Unknown tool or view'}})
     try {
-      if (env.LIVE) result = await liveStub(env).callTool(name, args)
+      if (demo) result = callTool(name, args, demo.state, demo.now)
+      else if (env.LIVE) result = await liveStub(env).callTool(name, args)
       else {
         const [snapshot, catalog] = await Promise.all([
           env.DATA.get('latest', 'json'),
-          needsCatalog(name) ? env.DATA.get('catalog', 'json') : null,
+          loadCatalog(name) ? env.DATA.get('catalog', 'json') : null,
         ])
         result = callTool(name, args, assembleState(snapshot, null, catalog))
       }

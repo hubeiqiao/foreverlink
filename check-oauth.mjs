@@ -67,6 +67,10 @@ try {
   const protectedResponse = await get('/mcp')
   assert.equal(protectedResponse.status, 401)
   assert.match(protectedResponse.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/)
+  const pretendsDemo = await post('/mcp?demo=1&DEMO_MODE=1',
+    {jsonrpc: '2.0', id: 1, method: 'tools/list'}, {'X-Demo-Mode': '1', DEMO_MODE: '1'})
+  assert.equal(pretendsDemo.status, 401)
+  assert.match(pretendsDemo.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/)
   assert.equal((await (await get('/.well-known/oauth-protected-resource/mcp')).json()).resource, site + '/mcp')
   assert.equal((await (await get('/.well-known/oauth-authorization-server')).json()).issuer, site)
   const register = redirect => post('/register', {redirect_uris: [redirect], token_endpoint_auth_method: 'none'})
@@ -214,6 +218,11 @@ try {
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
   assert.deepEqual(listed.result.tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions'])
+  const characterTool = listed.result.tools.find(tool => tool.name === 'character')
+  const listedResources = await (await post('/mcp',
+    {jsonrpc: '2.0', id: 1, method: 'resources/list'}, authHeaders)).json()
+  assert.ok(listedResources.result.resources.some(row =>
+    row.uri === characterTool._meta['openai/outputTemplate'] && row.mimeType === 'text/html+skybridge'))
   assert.ok(listed.result.tools.every(t => t.description.includes('character / sources')))
   const oversizedId = await (await post('/mcp', {jsonrpc: '2.0', id: '测'.repeat(60000), method: 'tools/list'}, authHeaders)).text()
   assert.ok(Buffer.byteLength(oversizedId) < 240)

@@ -17,8 +17,14 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 
 ## Project description
 
-> **ForeverLink** gives your AI assistant (ChatGPT, Claude and other MCP clients) an accurate picture of your own WoW Forever character: gear and enchants, bags and bank, quests, professions, dungeon progress and the auction prices you scanned yourself.
+> **Ask ChatGPT or Claude about your WoW Forever character.**
 >
-> This addon is the in-game half. It records your own character's state to the game's log and SavedVariables files. A small companion app on your computer reads those files and serves them to your assistant, locally or through your own Cloudflare Worker. Setup: https://github.com/hubeiqiao/foreverlink
+> "Am I ready for Onyxia's Lair, Hyjal Summit and Barrow Deeps?" "Which quests can I turn in?" "What should I craft this week?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans. Asked about Onyxia, it found 0 → 41 fire resistance on the author's Hunter, 26 of it from items already in the bags and bank.
 >
-> The addon never automates play, never searches the auction house on its own and filters out other players' information. Unofficial fan project, not affiliated with Blizzard Entertainment.
+> **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. A free companion on your computer reads those files and gives your assistant eight read-only tools, locally or through a Cloudflare Worker in your own account. On Windows, a setup wizard installs both. Setup: https://github.com/hubeiqiao/foreverlink
+>
+> To see the answers before installing, add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector. It serves a synthetic sample Hunter.
+>
+> Type `/flk` in game to check that it's recording.
+>
+> Never reads memory, never automates play, never searches the auction house on its own, filters out other players. Free and open source, built with AI coding tools. Unofficial fan project, not affiliated with Blizzard Entertainment.

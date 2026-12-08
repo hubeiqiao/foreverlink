@@ -7,11 +7,13 @@ import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
-import {CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError} from '@modelcontextprotocol/sdk/types.js'
+import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError,
+  ReadResourceRequestSchema} from '@modelcontextprotocol/sdk/types.js'
 import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
-import {needsCatalog, needsEquipmentNames, needsNews, resolveTool, tools} from './tool-query.mjs'
+import {loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
 import {newsRegion} from './forever-news.mjs'
+import {cardResources, readCardResource} from './character-card.mjs'
 
 const {values: options} = parseArgs({options: {
   config: {type: 'string'}, 'state-dir': {type: 'string'}, 'no-companion': {type: 'boolean'}, health: {type: 'boolean'},
@@ -21,7 +23,7 @@ const configPath = resolve((options.config ?? resolve(here, 'forever.config.json
 const config = await readJson(configPath) ?? {}
 const stateDir = resolve(dirname(configPath), (options['state-dir'] ?? config.state_dir ?? '.forever-state')
   .replace(/^~(?=\/|\\)/, homedir()))
-const python = config.python ?? (process.platform === 'win32' ? 'python' : 'python3')
+const python = config.python ?? process.env.FOREVER_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 
 async function readJson(path) {
   try {
@@ -46,7 +48,7 @@ async function readState(name, now, lang = 'zh') {
   const [snapshot, live, catalog, market] = await Promise.all([
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
-    needsCatalog(name) ? readJson(resolve(stateDir, 'catalog.json')) : null,
+    loadCatalog(name) ? readJson(resolve(stateDir, 'catalog.json')) : null,
     needsMarket.has(name) ? readJson(resolve(stateDir, 'live-market.json')) : null,
   ])
   const owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
@@ -110,8 +112,14 @@ async function main() {
     companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
     companion.on('exit', code => { if (code) console.error('Companion exited. Check ForeverLink’s setup and restart the MCP server.') })
   }
-  const server = new Server(serverInfo, {capabilities: {tools: {}}, instructions})
+  const server = new Server(serverInfo, {capabilities: {tools: {}, resources: {}}, instructions})
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}))
+  server.setRequestHandler(ListResourcesRequestSchema, () => ({resources: cardResources}))
+  server.setRequestHandler(ReadResourceRequestSchema, ({params}) => {
+    const result = readCardResource(params.uri)
+    if (!result) throw new McpError(ErrorCode.InvalidParams, 'Unknown resource')
+    return result
+  })
   server.setRequestHandler(CallToolRequestSchema, async ({params}) => {
     const args = params.arguments ?? {}
     const name = resolveTool(params.name, args)

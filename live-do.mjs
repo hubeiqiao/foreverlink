@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
 import {assembleState, callTool, cleanLive, mergeMarket, needsMarket} from './mcp-core.mjs'
-import {needsCatalog, needsNews} from './tool-query.mjs'
+import {loadCatalog, needsNews} from './tool-query.mjs'
 import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
@@ -127,7 +127,7 @@ export class LiveState extends DurableObject {
 
   async callTool(name, args) {
     const [snapshot, db] = await Promise.all([this.document('snapshot'),
-      needsCatalog(name) ? this.document('catalog') : null])
+      loadCatalog(name) ? this.document('catalog') : null])
     const state = this.get(needsMarket.has(name))
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
     const region = newsRegion(snapshot?.region ?? state?.region)

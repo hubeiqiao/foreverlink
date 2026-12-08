@@ -15,7 +15,8 @@ const pendingOrigin = 'https://foreverlink.invalid'
 const legacyPendingOrigin = 'https://forever-mcp.invalid'
 const wranglerDir = join(root, '.wrangler')
 const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
-const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, or --dry-run after --.'
+const demoName = 'foreverlink-demo'
+const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, or --dry-run after --.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
 
@@ -38,6 +39,18 @@ export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin
     .replace(/^name = "foreverlink"$/m, () => `name = ${JSON.stringify(name)}`)
     .replace(/^OAUTH_OWNER_ID = "owner"$/m, () => `OAUTH_OWNER_ID = ${JSON.stringify(ownerId)}`)
   return accountId ? withAccountId(rendered, accountId) : rendered
+}
+
+export function renderDemoConfig(accountId) {
+  return JSON.stringify({
+    name: demoName,
+    main: '../../demo/worker.mjs',
+    compatibility_date: '2025-06-01',
+    workers_dev: true,
+    preview_urls: false,
+    vars: {DEMO_MODE: '1'},
+    ...(accountId ? {account_id: accountId} : {}),
+  }, null, 2) + '\n'
 }
 
 export function parseWorkersDevOrigin(output, name) {
@@ -198,15 +211,49 @@ Connect and enter owner_token from your private forever.config.json only on your
 Run python3 companion.py to start the companion.`)
 }
 
+async function deployDemo(dryRun, accountId) {
+  const folder = join(wranglerDir, 'demo')
+  const config = join(folder, 'wrangler.json')
+  const lock = join(folder, 'deploy-lock')
+  await mkdir(folder, {recursive: true})
+  try { await mkdir(lock) }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new DeployError('Use one demo deploy per checkout and remove .wrangler/demo/deploy-lock only if it is idle.')
+    throw error
+  }
+  try {
+    await replacePrivate(config, renderDemoConfig(accountId))
+    if (dryRun) {
+      wrangler(['deploy', '--dry-run', '--outdir', join(folder, 'dry-run')], {config})
+      console.log('ForeverLink demo dry run passed.')
+      return
+    }
+    const output = wrangler(['deploy'], {config, accountId})
+    const origin = parseWorkersDevOrigin(output, demoName)
+    if (!origin || !/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
+      throw new DeployError('Wrangler did not confirm the demo Worker version and workers.dev URL.')
+    }
+    console.log(`Demo MCP URL: ${origin}/mcp (no authentication)`)
+  } finally {
+    await rmdir(lock)
+  }
+}
+
 async function main(args) {
   let options
-  try { options = parseArgs({args, options: {name: {type: 'string'}, 'account-id': {type: 'string'}, 'dry-run': {type: 'boolean'}}}).values }
+  try { options = parseArgs({args, options: {
+    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
+  }}).values }
   catch { throw new DeployError(usage) }
   if (options.name !== undefined && !isWorkerName(options.name)) {
     throw new DeployError('Use a Worker name of 1–63 lowercase letters, digits or hyphens, starting with a letter or digit.')
   }
   if (options['account-id'] !== undefined && !/^[a-f0-9]{32}$/i.test(options['account-id'])) {
     throw new DeployError('Use a 32-character hexadecimal Cloudflare account ID with --account-id.')
+  }
+  if (options.demo) {
+    if (options.name !== undefined) throw new DeployError('The demo uses the reserved Worker name foreverlink-demo. Omit --name.')
+    return deployDemo(options['dry-run'], options['account-id'])
   }
   await mkdir(wranglerDir, {recursive: true})
   if (options['dry-run']) {

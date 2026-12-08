@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {parse} from 'smol-toml'
-import {isWorkerName, parseWorkersDevOrigin, renderWranglerConfig, resolveAccountId} from '../deploy.mjs'
+import {isWorkerName, parseWorkersDevOrigin, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../deploy.mjs'
 
 const template = await readFile(new URL('../wrangler.example.toml', import.meta.url), 'utf8')
 const accountId = 'a'.repeat(32)
@@ -26,6 +26,13 @@ const defaults = parse(renderWranglerConfig(template, {ownerId: 'owner-00000000'
 assert.equal(defaults.name, 'foreverlink')
 assert.equal(new URL(defaults.vars.OAUTH_ORIGIN).hostname, 'foreverlink.invalid')
 assert.equal(defaults.account_id, undefined)
+assert.equal(defaults.vars.DEMO_MODE, undefined)
+
+assert.deepEqual(JSON.parse(renderDemoConfig()), {
+  name: 'foreverlink-demo', main: '../../demo/worker.mjs', compatibility_date: '2025-06-01',
+  workers_dev: true, preview_urls: false, vars: {DEMO_MODE: '1'},
+})
+assert.equal(JSON.parse(renderDemoConfig(accountId)).account_id, accountId)
 
 const legacyConfig = template.replace('name = "foreverlink"', 'name = "forever-mcp"')
   .replace('https://foreverlink.invalid', 'https://forever-mcp.invalid')
