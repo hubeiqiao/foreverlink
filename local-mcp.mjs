@@ -21,7 +21,7 @@ const configPath = resolve((options.config ?? resolve(here, 'forever.config.json
 const config = await readJson(configPath) ?? {}
 const stateDir = resolve(dirname(configPath), (options['state-dir'] ?? config.state_dir ?? '.forever-state')
   .replace(/^~(?=\/|\\)/, homedir()))
-const python = config.python ?? (process.platform === 'win32' ? 'python' : 'python3')
+const python = config.python ?? process.env.FOREVER_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
 
 async function readJson(path) {
   try {

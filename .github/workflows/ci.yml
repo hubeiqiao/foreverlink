@@ -41,3 +41,33 @@ jobs:
           python3 -m unittest tests/property/test_invariants.py
       - name: Check addon
         run: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua
+
+  windows-setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check setup wizard
+        run: node --test tests/check-setup.mjs
+      - name: Preview Windows setup against a synthetic install
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP "ForeverLink Setup Fixture"
+          python tests/make_wow_fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:FOREVER_WOW_DIR = Join-Path $fixture "World of Warcraft"
+          node setup.mjs --dry-run --yes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\Setup-ForeverLink.cmd --dry-run --yes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $addon = Join-Path $env:FOREVER_WOW_DIR "_forever_\Interface\AddOns\ForeverLink"
+          if ((Test-Path $addon) -or (Test-Path forever.config.json) -or (Test-Path node_modules)) {
+            throw "Dry run changed the synthetic install or the checkout"
+          }
