@@ -14,15 +14,28 @@
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界 Forever 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="播放 40 秒演示。ChatGPT 对“明天开三个团本，我准备好了吗？”的真实回答：奥妮克希亚的巢穴的进门任务已完成，兽穴深渊和海加尔峰不需要进门任务，并附有奥妮克希亚的巢穴的准备情况卡片。" width="100%"></a></p>
+```text
+按照 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 帮我为魔兽世界 Forever 角色安装 ForeverLink，用中文回复我
+```
+
+<p align="center">粘贴到 Claude Code、Codex 或 Gemini CLI 里，在任意文件夹打开都可以。</p>
+
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover@2x.jpg" alt="播放 40 秒演示。ChatGPT 对“这周怎么赚金币？”的真实回答：一份赚金计划，现有 329.72g，目标 900g，筛了 206 个配方；还有拍卖行对比，瑟银之箭在中立拍卖行卖 59c，联盟拍卖行 30c，挂出去的箭 98.2% 都卖掉了。" width="100%"></a></p>
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
 
+<p align="center">
+  <a href="docs/EXAMPLES.zh-CN.md#金币这周哪里刷金最快"><img src="docs/assets/examples/gold.png" alt="ChatGPT 真实截图：本周各区域每小时金币收益，以及距离 900g 目标的进度（现有 329.72g）" width="49%"></a>
+  <a href="docs/EXAMPLES.zh-CN.md#拍卖要不要重新上架或压价"><img src="docs/assets/examples/auctions.png" alt="ChatGPT 真实截图：各物品的成交率，瑟银之箭遥遥领先" width="49%"></a>
+  <a href="docs/EXAMPLES.zh-CN.md#装备最值得换什么去哪里拿"><img src="docs/assets/examples/gear.png" alt="ChatGPT 真实截图：最值得换的装备、替换哪件以及从哪里掉落" width="49%"></a>
+  <a href="docs/EXAMPLES.zh-CN.md#进团准备奥妮克希亚的巢穴"><img src="docs/assets/examples/raid.png" alt="ChatGPT 真实截图：一名 60 级暗夜精灵猎人的团本准备卡片" width="49%"></a>
+</p>
+
 | 你问 | 它查看 | 你得到 |
 | --- | --- | --- |
-| *明天开三个团本，我准备好了吗？* | 背包、装备、耐久度、抗性 | 每个团本一张卡片。只有奥妮克希亚的巢穴需要进门任务，你的龙火护符已经在背包里。今晚要补的：火焰抗性为 0。 |
-| *给靴子、披风和胸甲附魔，最便宜的办法是什么？* | 你的专业、背包、银行和两个拍卖行 | 三个附魔的材料在阵营和中立拍卖行比价后合计 6g 07s 81c。 |
 | *这周怎么赚金币？* | 你学会的每个配方、手头的材料、两个拍卖行、你过去的成交 | 筛了 206 个配方。继续做瑟银之箭卖到中立拍卖行：你挂出去的 98.2% 都卖掉了。 |
+| *给靴子、披风和胸甲附魔，最便宜的办法是什么？* | 你的专业、背包、银行和两个拍卖行 | 三个附魔的材料在阵营和中立拍卖行比价后合计 6g 07s 81c。 |
+| *明天开三个团本，我准备好了吗？* | 背包、装备、耐久度、抗性 | 每个团本一张卡片。只有奥妮克希亚的巢穴需要进门任务，你的龙火护符已经在背包里。今晚要补的：火焰抗性为 0。 |
 
 更多见 [ChatGPT 真实对话](docs/EXAMPLES.zh-CN.md)。
 
@@ -30,12 +43,6 @@
 
 - **不用安装：** 把 `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 Claude Desktop 或自托管的 ChatGPT 线路。[Windows 设置](docs/WINDOWS.md)
-- **交给 AI 编程助手：** 把下面这句粘贴到 Claude Code、Codex 或 Gemini CLI。
-
-  ```text
-  Set up ForeverLink on this computer by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
-  ```
-
 - **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本），然后按[快速开始](#快速开始)操作。
 - **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
 
@@ -52,11 +59,6 @@
 | *做什么东西卖了能赚钱？* | `economy` → `craft`、`flips` | 按你自己的扫描和商人价格算的材料成本、市场深度、每种材料在背包和银行里的数量、你过去拍卖的成交率，以及对过时或稀薄报价的提醒。 |
 | *这周在哪里刷金每小时最多？* | `activity` → `farm` | 按区域或时段统计的商人收入和估算拍卖收入（每小时）、收益前五的物品、实测时长，以及距离金币目标还要多少小时。 |
 | *动作条上缺了哪些技能？* | `readiness` → `loadout` | 已学会但没放上动作条的技能、法术书里缺少的推荐技能，以及还在用的低等级技能。输出循环建议目前只覆盖猎人。 |
-
-<p align="center">
-  <img src="docs/assets/examples/raid.png" alt="ChatGPT 真实截图：一名 60 级暗夜精灵猎人的团本准备卡片" width="49%">
-  <img src="docs/assets/examples/crafting.png" alt="ChatGPT 真实截图：根据所有已学配方和两个拍卖行制定的一周赚金计划" width="49%">
-</p>
 
 这些问题和其他问题的完整回答见 [ChatGPT 真实对话](docs/EXAMPLES.zh-CN.md)。
 

@@ -5,8 +5,10 @@
 <title>ForeverLink demo cover</title>
 <!--
   Source for docs/assets/demo-cover.jpg (1600x900) and demo-cover@2x.jpg (3200x1800), the README video thumbnail.
-  The window shows real ChatGPT capture pixels, cropped from raid-thread.png in the launch film's captures
-  (?captures=<file URL of a directory>; not committed): the question and the Onyxia's Lair readiness card.
+  The window shows real ChatGPT capture pixels, cropped from gold-top.png and gold-ah.png in the launch film's
+  win6 captures (?captures=<file URL of a directory>; not committed): the gold plan's summary tiles and the
+  Thorium Headed Arrow auction house comparison. Numbers on the left come from the same answer
+  (docs/EXAMPLES.md "Crafting").
   The linked ForeverLink-demo.mp4 in release v0.4.3 runs 40 s.
   Render: tools/readme-art/render.cjs.
 -->
@@ -20,9 +22,10 @@
   .tag i { width: 10px; height: 10px; border-radius: 50%; background: #ef5b4a; }
   h1 { margin-top: 28px; font-family: var(--sans); font-size: 68px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.04; }
   h1 em { font-style: normal; color: var(--gold); }
-  .raids { margin-top: 36px; display: flex; flex-direction: column; gap: 14px; font-size: 26px; color: var(--soft); }
-  .raids span { display: flex; align-items: center; gap: 16px; }
-  .raids b { color: var(--ink); font-weight: 600; }
+  .facts { margin-top: 40px; display: flex; flex-direction: column; gap: 20px; }
+  .facts > span { display: flex; align-items: center; gap: 18px; }
+  .facts b { display: block; font-size: 30px; font-weight: 650; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .facts small { display: block; margin-top: 2px; font-size: 23px; color: var(--soft); }
   .play { margin-top: 48px; display: flex; align-items: center; gap: 22px; }
   .btn { width: 104px; height: 104px; border-radius: 50%; display: grid; place-items: center;
     background: linear-gradient(180deg, #f1d59b, #d9ab5c); box-shadow: 0 0 0 8px rgba(231, 194, 124, .14), 0 14px 36px rgba(0, 0, 0, .5); }
@@ -36,18 +39,18 @@
   .page { border-radius: 16px; background: #fafafa; padding: 26px 10px 18px; overflow: hidden; }
   .crop { position: relative; overflow: hidden; }
   .crop img { position: absolute; width: 802px; }
-  .q { width: 550px; height: 108px; margin-left: auto; margin-right: 8px; }
-  .q img { left: -240px; top: -37.5px; }
-  .card { margin-top: 18px; width: 784px; height: 316px; }
-  .card img { left: -10px; top: -815px; }
+  .plan { width: 784px; height: 325px; }
+  .plan img { left: -9px; top: -325px; }
+  .ah { margin-top: 14px; width: 784px; height: 372px; }
+  .ah img { left: -9px; top: -44px; }
 </style>
 </head>
 <body>
 <div class="cover">
   <div class="copy">
     <span class="tag"><i></i>Real ChatGPT answer</span>
-    <h1>Three raids open tomorrow. <em>Am I ready?</em></h1>
-    <div class="raids" id="raids"></div>
+    <h1>How do I make <em>gold this week?</em></h1>
+    <div class="facts" id="facts"></div>
     <div class="play">
       <div class="btn"><svg viewBox="0 0 24 24"><path d="M5 3.2v17.6a1 1 0 0 0 1.5.86l14.4-8.8a1 1 0 0 0 0-1.72L6.5 2.34A1 1 0 0 0 5 3.2z"/></svg></div>
       <div><b>Watch the demo</b><span>0:40</span></div>
@@ -55,21 +58,22 @@
   </div>
   <div class="win">
     <div class="page">
-      <div class="crop q"><img id="c1" alt=""></div>
-      <div class="crop card"><img id="c2" alt=""></div>
+      <div class="crop plan"><img id="c1" alt=""></div>
+      <div class="crop ah"><img id="c2" alt=""></div>
     </div>
   </div>
 </div>
 <script src="icons.js"></script>
 <script>
 const caps = (qs.get("captures") || "").replace(/\/$/, "");
-document.getElementById("c1").src = document.getElementById("c2").src = caps + "/raid-thread.png";
-// Facts: docs/EXAMPLES.md "Raid night" and the README raid section. Only Onyxia's Lair has an entrance attunement (the Drakefire Amulet, shown by its icon).
-document.getElementById("raids").innerHTML = [
-  ["inv_jewelry_talisman_11", "Onyxia’s Lair", "attunement done"],
-  ["inv_misc_key_03", "Barrow Deeps", "no attunement", 1],
-  ["inv_misc_key_03", "Hyjal Summit", "no attunement", 1],
-].map(r => `<span>${tile(r[0], { sm: 1, ban: r[3] })}<b>${r[1]}</b>${r[2]}</span>`).join("");
+document.getElementById("c1").src = caps + "/gold-top.png";
+document.getElementById("c2").src = caps + "/gold-ah.png";
+// Facts: the same answer, docs/EXAMPLES.md "Crafting" and the gold-ah capture.
+document.getElementById("facts").innerHTML = [
+  ["inv_ammo_arrow_02", "59c vs 30c", "per arrow, neutral vs Alliance AH"],
+  ["inv_misc_coin_01",  "98.2% sold", "of the arrows you listed"],
+  ["inv_scroll_06",     "206 recipes", "screened against your own scans"],
+].map(f => `<span>${tile(f[0])}<div><b>${f[1]}</b><small>${f[2]}</small></div></span>`).join("");
 </script>
 </body>
 </html>
