@@ -9,8 +9,8 @@ The questions were asked in ChatGPT on the web with extended thinking. Each took
 | Question | Tools |
 | --- | --- |
 | [Which quests can I turn in, and what next?](#quests-what-can-i-turn-in-and-what-next) | `journal` |
-| [Am I ready for Onyxia's Lair?](#raid-readiness-am-i-ready-for-onyxias-lair) | `readiness`, `equipment` |
-| [What can I craft and sell for a profit?](#crafting-what-can-i-craft-and-sell-for-a-profit) | `economy`, `professions` |
+| [Am I ready for all three raids?](#raid-night-am-i-ready-for-all-three-raids) | `readiness`, `equipment` |
+| [How do I make money with every recipe I know?](#crafting-how-do-i-make-money-with-every-recipe-i-know) | `economy`, `professions` |
 | [Where did I earn the most gold per hour?](#gold-where-did-i-earn-the-most-per-hour) | `activity`, `economy` |
 | [Which spells are missing from my action bars?](#action-bars-and-rotation) | `readiness`, `combat` |
 | [What are my best gear upgrades?](#gear-best-upgrades-and-where-to-get-them) | `equipment` |
@@ -50,9 +50,31 @@ ChatGPT checks dates on every source. When the game is closed it answers from th
 >
 > At level 60, prioritize gear, gold and useful reputation rather than clearing every quest simply because it exists. Your quest log is not a contractual obligation.
 
-## Raid readiness: am I ready for Onyxia's Lair?
+## Raid night: am I ready for all three raids?
 
-<img src="assets/examples/raid.png" alt="Raid readiness: am I ready for Onyxia's Lair?" width="100%">
+> **You:** @ForeverLink Three raids open tomorrow: Onyxia's Lair, Barrow Deeps and Hyjal Summit. Am I ready for each one? Show me a readiness card per raid and what I should fix tonight.
+
+**ChatGPT (excerpt, asked December 8):**
+
+> **You meet the known entry requirements for all three raids.** You already own the Drakefire Amulet for Onyxia, and neither Barrow Deeps nor Hyjal Summit requires an entrance attunement.
+>
+> | Raid | Size | Status | Watch out for |
+> | --- | --- | --- | --- |
+> | Onyxia's Lair | 40 players, 1 boss | Ready to enter | Fire resistance 0 |
+> | Barrow Deeps | 10 players, 8 bosses | Ready to enter | Bosses 6–8 sit behind the Broach of the Wardens door, which needs boss fragments and The Watchers reputation |
+> | Hyjal Summit | 20 players, 13 bosses | Ready to enter | Full-clear preparation needs work |
+>
+> You have 9,130 arrows. Don't buy more. Switch to Thorium Headed Arrow for raiding.
+>
+> **Tonight:** buy 5–10 Greater Fire Protection Potions, retrieve the 3 Juju Ember already in your bank, stock mana and healing potions, and level Opus to 60 (level 59, 25 unspent training points). Your boots, cloak and chest have no enchant.
+>
+> Your 329g is better spent on reliable preparation than launch-eve auction house inflation.
+>
+> **Bottom line:** You're ready to enter 3/3 raids. Tonight should be about consumables, leveling Opus and polishing your loadout. You don't need another frantic dungeon marathon.
+
+ChatGPT drew a character card and one card per raid from the same data, including an eight-boss progression strip for Barrow Deeps.
+
+A day earlier, asked about Onyxia alone, it traced fire resistance from items the character already owned:
 
 > **You:** @ForeverLink Am I ready for Onyxia's Lair? Check everything I should fix before the raid.
 
