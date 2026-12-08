@@ -9,11 +9,17 @@
   <a href="https://modelcontextprotocol.io"><img src="docs/assets/badges/mcp.svg" alt="MCP, 8 read-only tools"></a>
 </p>
 
-<p align="center"><b>Your full WoW Forever character, in ChatGPT and other AI assistants.</b></p>
+<p align="center"><b>Ask ChatGPT or Claude about your own WoW Forever character.</b></p>
 
-<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="22-second demo: asking ChatGPT whether a WoW Forever Hunter is ready for Onyxia's Lair" width="100%"></a></p>
+<p align="center"><a href="https://github.com/hubeiqiao/foreverlink/releases/download/v0.4.3/ForeverLink-demo.mp4"><img src="docs/assets/demo-cover.jpg" alt="Real ChatGPT recordings, sped up: asking whether a WoW Forever Hunter is ready for raid night" width="100%"></a></p>
 
-Ask which quests are ready to turn in, what your Hunter needs for a raid, or what your last auction scan showed. The ForeverLink addon records in-game activity, and a Python companion reads the game’s logs and saved addon files to power read-only tools.
+Ask whether you're ready for Onyxia's Lair, Hyjal Summit or Barrow Deeps, which quests you can turn in, or what to craft this week. Answers come from your real gear, bags, bank, quests and your own auction scans. The ForeverLink addon records your character in game, and a companion reads the files the game writes to disk and serves them to your assistant as eight read-only tools.
+
+## Try it
+
+- **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
+- **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures Claude Desktop or the self-hosted ChatGPT route. [Windows setup](docs/WINDOWS.md)
+- **macOS, Linux or by hand:** [Quick start](#quick-start).
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 

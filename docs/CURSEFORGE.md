@@ -17,12 +17,14 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 
 ## Project description
 
-> **Ask ChatGPT about your WoW Forever character.**
+> **Ask ChatGPT or Claude about your WoW Forever character.**
 >
-> "Am I ready for Onyxia's Lair?" "Which quests can I turn in?" "What can I craft and sell for profit?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans.
+> "Am I ready for Onyxia's Lair, Hyjal Summit and Barrow Deeps?" "Which quests can I turn in?" "What should I craft this week?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans. Asked about Onyxia, it found 0 → 41 fire resistance on the author's Hunter, 26 of it from items already in the bags and bank.
 >
-> **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. The free companion on your computer reads those files and serves them to your assistant, locally or through your own Cloudflare Worker. Setup: https://github.com/hubeiqiao/foreverlink
+> **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. A free companion on your computer reads those files and gives your assistant eight read-only tools, locally or through a Cloudflare Worker in your own account. On Windows, a setup wizard installs both. Setup: https://github.com/hubeiqiao/foreverlink
+>
+> To see the answers before installing, add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector. It serves a synthetic sample Hunter.
 >
 > Type `/flk` in game to check that it's recording.
 >
-> Never automates play, never searches the auction house on its own, filters out other players. Free and open source. Unofficial fan project, not affiliated with Blizzard Entertainment.
+> Never reads memory, never automates play, never searches the auction house on its own, filters out other players. Free and open source, built with AI coding tools. Unofficial fan project, not affiliated with Blizzard Entertainment.
