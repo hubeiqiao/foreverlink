@@ -7,6 +7,7 @@
   <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT license"></a>
   <a href="addon/ForeverLink/ForeverLink.toc"><img src="docs/assets/badges/forever.svg" alt="WoW Forever 1.60, interface 16001"></a>
   <a href="https://modelcontextprotocol.io"><img src="docs/assets/badges/mcp.svg" alt="MCP, 8 read-only tools"></a>
+  <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="ForeverLink addon on CurseForge"></a>
 </p>
 
 <p align="center"><b>Ask ChatGPT or Claude about your own WoW Forever character.</b></p>
@@ -19,7 +20,14 @@ Ask whether you're ready for Onyxia's Lair, Hyjal Summit or Barrow Deeps, which 
 
 - **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
 - **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures Claude Desktop or the self-hosted ChatGPT route. [Windows setup](docs/WINDOWS.md)
-- **macOS, Linux or by hand:** [Quick start](#quick-start).
+- **With an AI coding agent:** paste this into Claude Code, Codex or Gemini CLI.
+
+  ```text
+  Set up ForeverLink on this computer by following https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md
+  ```
+
+- **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
+- **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
@@ -40,14 +48,12 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
   <img src="docs/assets/examples/crafting.png" alt="Real ChatGPT capture: a week's gold plan from every learned recipe and both auction houses" width="49%">
 </p>
 
-<p align="center"><sub>Real ChatGPT answers, cropped.</sub></p>
-
 See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES.zh-CN.md)) for full answers to these and other questions.
 
 ## How it works
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="The ForeverLink addon in the WoW Forever client writes to the game log and SavedVariables. The companion reads those files and serves eight read-only MCP tools over stdio to a local AI client, or uploads to a Cloudflare Worker in your own account for ChatGPT." width="100%">
+  <img src="docs/assets/how-it-works@2x.png" alt="WoW Forever, with the ForeverLink addon recording your character, feeds the ForeverLink companion on your PC, which gives ChatGPT or Claude 8 read-only tools. Every answer can draw on gear and stats, bags, bank and gold, quests and reputation, professions and recipes, auctions and prices, and raid readiness. Two ways to connect: on your PC over stdio for Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other local MCP clients, or through your own Cloudflare Worker over HTTPS and OAuth for ChatGPT and other remote MCP clients. Read-only, no memory reading, no input automation, no trades or auction posts, and other players are filtered out." width="100%">
 </p>
 
 The addon writes records to the client’s local log with `C_Log`, and its saved state reaches disk on `/reload`, logout or exit. The companion tails those files, keeps one character’s records and serves them as eight tools. Every tool is marked read-only.
@@ -55,7 +61,7 @@ The addon writes records to the client’s local log with `C_Log`, and its saved
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **ForeverLink Cloud (directory preparation)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
+| **ForeverLink Cloud (not yet available)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -74,10 +80,30 @@ English is the default for localized lookup names. Where a view supports it, pas
 ## What it sees
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected." width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+
+### Addons
+
+| Addon | | Unlocks |
+| --- | --- | --- |
+| [ForeverLink](https://www.curseforge.com/wow/addons/foreverlink) | Required | Your live character, quests, bags, gear, professions, auctions and combat |
+| [Questie](https://www.curseforge.com/wow/addons/questie) with its Forever QuestieDB module | Recommended | Quest chains, prerequisites and quest givers |
+| [Auctionator](https://www.curseforge.com/wow/addons/auctionator) | Recommended | Saved prices, price history and live market captures |
+| [Journalator](https://www.curseforge.com/wow/addons/journalator) | Recommended | Gold ledger for income and gold per hour |
+| [Syndicator](https://www.curseforge.com/wow/addons/syndicator) | Recommended | Saved bags, bank, mail and cash |
+| [BagBrother](https://www.curseforge.com/wow/addons/bagbrother) with [Bagnon](https://www.curseforge.com/wow/addons/bagnon) | Recommended | Saved equipment, bags and character discovery |
+| [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) | Optional | Forever item levels, recipes, factions, quest rewards and Hunter rotations |
+| [Nova Instance Tracker](https://www.curseforge.com/wow/addons/nova-instance-tracker) | Optional | Instance visits and durations |
+| [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) | Optional | Raid loot and boss names (Forever flavor) |
+| [Attune](https://www.curseforge.com/wow/addons/attune) | Optional | Saved attunement steps, from Classic data not verified for Forever |
+| [Tamed](https://www.curseforge.com/wow/addons/tamed) | Optional | Hunter pet ability references |
+| EnglishLinks | Optional | English item, quest and spell names |
+| Leatrix Maps | Optional | English place names for Chinese clients |
+
+[Supported addons](docs/ADDONS.md) lists exactly what each one feeds.
 
 ## Quick start
 
@@ -228,5 +254,7 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 ## Credits
 
 ForeverLink reads data from addons maintained by their own authors, including Questie and QuestieDB, Auctionator, Journalator, Syndicator, BagBrother, Attune, Nova Instance Tracker, AtlasLootClassic and the DungeonsForever suite. This repository never redistributes their files. The `C_Log` lane follows the approach shipped by Witchcraft.
+
+WoW icons © Blizzard Entertainment, via Wowhead.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

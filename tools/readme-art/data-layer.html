@@ -6,87 +6,63 @@
 <!--
   Source for docs/assets/data-layer.png (1600 wide) and docs/assets/data-layer-social.png (1200x630).
   Facts: tools/readme-art/data.py (field list and tempo per field), docs/DATA.md and docs/CAPABILITIES.md.
-  Laid out at 1600 CSS px so a CSS px equals a pixel of the committed PNG. GitHub shows it at about
-  900 px, so no text is under 22 px here.
-  Render: see tools/readme-art/render-data-layer.cjs. Add #social to the URL for the 1200x630 card.
+  Shared look and the icon tile: wow.css. WoW icons load at render time from ?icons=<file URL of a directory>;
+  they are not committed.
+  Render: tools/readme-art/render.cjs. Add #social to the URL for the 1200x630 card.
 -->
+<link rel="stylesheet" href="wow.css">
 <style>
-  :root {
-    --bg: #0d1117;          /* GitHub dark canvas, so the image sits flush in dark mode */
-    --panel: #151b23;
-    --line: #262e39;
-    --line-hi: #343e4b;
-    --ink: #eef1f5;         /* 16.9:1 on --bg */
-    --soft: #a3adba;        /* 7.9:1 on --bg */
-    --gold: #e6c27a;        /* 10.9:1 on --bg */
-    --gold-dim: rgba(230, 194, 122, .14);
-    --gold-edge: rgba(230, 194, 122, .42);
-    --red: #f08c7a;         /* 7.3:1 on --bg */
-    --sans: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { background: var(--bg); }
-  body {
-    width: 1600px; font-family: var(--sans); color: var(--ink);
-    -webkit-font-smoothing: antialiased; font-synthesis: none; font-variant-numeric: tabular-nums;
-  }
-  .frame { width: 1600px; padding: 84px 96px 80px; background: var(--bg); }
-  code { font-family: var(--mono); font-size: .92em; letter-spacing: -0.01em; }
-
-  h1 { font-size: 52px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
-  h1 em { font-style: normal; color: var(--gold); }
-  h2 { font-size: 28px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
-
   /* ---------- Matrix: what syncs x how it updates ---------- */
-  .matrix { margin-top: 48px; width: 100%; border-collapse: collapse; }
-  .matrix th, .matrix td { height: 60px; font-size: 24px; text-align: center; padding: 0 8px; }
-  .matrix thead th { height: auto; padding: 0 8px 20px; vertical-align: bottom; border-bottom: 1px solid var(--line-hi); }
+  .matrix { margin-top: 48px; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .matrix th, .matrix td { height: 76px; font-size: 24px; text-align: center; padding: 0 8px; }
+  .matrix thead th { height: auto; padding: 0 8px 20px; vertical-align: bottom; box-shadow: inset 0 -1px 0 rgba(232, 204, 150, .18); }
   .matrix thead th b { display: block; font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
   .matrix thead th span { display: block; margin-top: 6px; font-size: 22px; font-weight: 400; color: var(--soft); }
-  .matrix th:first-child, .matrix td:first-child { text-align: left; padding-left: 0; width: 440px; }
+  .matrix th:first-child, .matrix td:first-child { text-align: left; padding-left: 0; width: 470px; }
   .matrix th:last-child, .matrix td:last-child { text-align: right; padding-right: 0; width: 120px; }
-  .matrix tbody td { border-bottom: 1px solid var(--line); }
+  .matrix tbody td { box-shadow: inset 0 -1px 0 var(--hair); }
+  .fam { display: flex; align-items: center; gap: 20px; }
   .matrix tbody td:first-child { font-weight: 500; }
   .matrix tbody td:last-child { color: var(--soft); }
   .cell { display: inline-grid; place-items: center; min-width: 52px; height: 40px; padding: 0 12px; border-radius: 10px;
-    background: rgba(238, 241, 245, .07); box-shadow: inset 0 0 0 1px var(--line-hi); color: var(--ink); font-weight: 600; }
+    background: rgba(243, 236, 223, .07); box-shadow: inset 0 0 0 1px rgba(232, 204, 150, .16); color: var(--ink); font-weight: 600; }
   .matrix tfoot td { height: 76px; font-weight: 600; color: var(--ink); }
   .matrix tfoot td:first-child { color: var(--soft); font-weight: 500; }
   .matrix tfoot td:last-child { color: var(--gold); font-size: 28px; }
 
   /* ---------- Flow: where it goes ---------- */
   .flow { margin-top: 72px; display: flex; align-items: stretch; }
-  .node { flex: 1; padding: 26px 28px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-hi); }
+  .node { flex: 1; padding: 26px 28px; border-radius: 20px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
   .node b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.015em; }
   .node span { display: block; margin-top: 8px; font-size: 22px; line-height: 1.35; color: var(--soft); }
-  .node.end { background: linear-gradient(180deg, rgba(230,194,122,.10), rgba(230,194,122,.04)); box-shadow: inset 0 0 0 1.5px var(--gold-edge); }
+  .node.end { background: linear-gradient(180deg, rgba(231,194,124,.16), rgba(231,194,124,.05)); box-shadow: 0 0 0 1.5px var(--gold-edge), 0 0 48px rgba(231,194,124,.12), 0 12px 32px rgba(0,0,0,.4); }
   .node.end b { color: var(--gold); }
-  .arrow { flex: none; width: 64px; display: grid; place-items: center; color: var(--soft); }
+  .arrow { flex: none; width: 64px; display: grid; place-items: center; color: var(--gold); }
   .arrow svg { width: 40px; height: 20px; }
 
   /* ---------- Examples ---------- */
   .ex-head { margin-top: 72px; display: flex; align-items: baseline; justify-content: space-between; }
   .examples { margin-top: 24px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
-  .ex { padding: 24px 26px 26px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; }
+  .ex { padding: 24px 26px 26px; border-radius: 20px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); display: flex; flex-direction: column; }
   .tag { align-self: flex-start; font-size: 22px; font-weight: 500; color: var(--gold); padding: 3px 14px; border-radius: 99px; background: var(--gold-dim); }
   .ex .do { margin-top: 18px; margin-bottom: 4px; font-size: 24px; line-height: 1.3; color: var(--soft); }
   .ex .get { margin-top: auto; padding-top: 18px; font-size: 24px; line-height: 1.3; color: var(--ink); display: flex; gap: 10px; }
   .ex .get i { font-style: normal; color: var(--gold); flex: none; }
 
   /* ---------- Never read ---------- */
-  .never { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 40px; font-size: 24px; }
-  .never h2 { font-size: 24px; }
+  .never { margin-top: 56px; padding-top: 32px; box-shadow: inset 0 1px 0 var(--hair); display: flex; align-items: center; gap: 40px; font-size: 24px; }
+  .never h2 { font-size: 26px; }
   .never span { display: flex; align-items: center; gap: 12px; color: var(--ink); }
   .never svg { width: 24px; height: 24px; fill: none; stroke: var(--red); stroke-width: 2; stroke-linecap: round; }
-  .brand { margin-left: auto; font-weight: 600; color: var(--soft); }
+  .brand { margin-left: auto; font-family: var(--display); font-weight: 700; font-size: 26px; color: var(--soft); }
 
   /* ---------- Social card (1200x630) ---------- */
   .social { display: none; }
   body.is-social { width: 1200px; }
   body.is-social .frame { display: none; }
-  body.is-social .social { display: flex; flex-direction: column; width: 1200px; height: 630px; padding: 72px 72px 64px; background: var(--bg); }
-  .social h1 { font-size: 60px; }
+  body.is-social .social { display: flex; flex-direction: column; width: 1200px; height: 630px; padding: 72px 72px 64px;
+    background: radial-gradient(900px 400px at 50% -100px, rgba(231, 194, 124, .08), transparent 70%), var(--bg); }
+  .social h1 { font-size: 56px; }
   .social .flow { margin-top: auto; }
   .social .node { padding: 24px 22px; }
   .social .node b { font-size: 25px; }
@@ -133,17 +109,19 @@ const tempos = [
 ];
 // Field tempos per family, field by field in the order of tools/readme-art/data.py.
 const fams = [
-  ["Character & stats",         "LLLLLLLO"],
-  ["Gear & durability",         "LLLOK"],
-  ["Action bars, spells & pet", "LLLLK"],
-  ["Quests & chains",           "LOSK"],
-  ["Reputation & attunements",  "LSK"],
-  ["Professions & recipes",     "LOSK"],
-  ["Bags, bank & money",        "LOSS"],
-  ["Auction house & prices",    "OOOOOS"],
-  ["Farming, loot & income",    "LLLLSS"],
-  ["Combat & encounters",       "LLC"],
+  ["Character & stats",         "LLLLLLLO", "classicon_hunter"],
+  ["Gear & durability",         "LLLOK",    "inv_chest_plate04"],
+  ["Action bars, spells & pet", "LLLLK",    "ability_hunter_beastcall"],
+  ["Quests & chains",           "LOSK",     "inv_scroll_03"],
+  ["Reputation & attunements",  "LSK",      "inv_misc_key_03"],
+  ["Professions & recipes",     "LOSK",     "trade_engraving"],
+  ["Bags, bank & money",        "LOSS",     "inv_misc_bag_08"],
+  ["Auction house & prices",    "OOOOOS",   "inv_misc_coin_01"],
+  ["Farming, loot & income",    "LLLLSS",   "inv_box_01"],
+  ["Combat & encounters",       "LLC",      "inv_sword_04"],
 ];
+const icons = (new URLSearchParams(location.search).get("icons") || "").replace(/\/$/, "");
+const tile = name => `<i class="tile"><span><img src="${icons}/${name}.jpg" alt=""></span></i>`;
 const count = (s, k) => [...s].filter(c => c === k).length;
 const total = fams.reduce((n, f) => n + f[1].length, 0);
 const tally = Object.fromEntries(tempos.map(t => [t[0], fams.reduce((n, f) => n + count(f[1], t[0]), 0)]));
@@ -154,7 +132,7 @@ if (fams.length !== 10 || total !== 48 || tempos.some(t => tally[t[0]] !== expec
 document.getElementById("mhead").innerHTML =
   `<th></th>` + tempos.map(t => `<th><b>${t[1]}</b><span>${t[2]}</span></th>`).join("") + `<th><b>Fields</b><span>&nbsp;</span></th>`;
 document.getElementById("mbody").innerHTML = fams.map(f =>
-  `<tr><td>${f[0].replace("&", "&amp;")}</td>` +
+  `<tr><td><span class="fam">${tile(f[2])}${f[0].replace("&", "&amp;")}</span></td>` +
   tempos.map(t => { const n = count(f[1], t[0]); return `<td>${n ? `<span class="cell">${n}</span>` : ""}</td>`; }).join("") +
   `<td>${f[1].length}</td></tr>`).join("");
 document.getElementById("mfoot").innerHTML =

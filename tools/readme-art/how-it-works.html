@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How ForeverLink works</title>
+<!--
+  Source for docs/assets/how-it-works.png (1600 wide) and how-it-works@2x.png (3200 wide).
+  Facts: README (How it works, Privacy and limits, Blizzard policies), docs/DATA.md, docs/CAPABILITIES.md,
+  server/*-tools.mjs (8 tools, all readOnlyHint), server/local-mcp.mjs (stdio), server/oauth.mjs (Worker + OAuth).
+  ForeverLink Cloud (cloud/) is not deployed, so it is not shown.
+  WoW icons load at render time from ?icons=<file URL of a directory>; they are not committed.
+  Render: tools/readme-art/render.cjs.
+-->
+<link rel="stylesheet" href="wow.css">
+<style>
+  /* ---------- Primary path ---------- */
+  .path { display: grid; grid-template-columns: 1fr 80px 1.12fr 80px 1.08fr; align-items: stretch; }
+  .node { display: flex; flex-direction: column; justify-content: center; min-height: 196px; padding: 32px 32px; border-radius: 24px;
+    background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
+  .node b, .node span { display: block; }
+  .node b { font-size: 36px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+  .node span { margin-top: 10px; font-size: 25px; line-height: 1.3; color: var(--soft); text-wrap: pretty; }
+  .node.hub { flex-direction: row; align-items: center; justify-content: flex-start; gap: 18px; padding-left: 24px; }
+  .node.hub > div { flex: 1; min-width: 0; }
+  .node.hub span { white-space: nowrap; }
+  .node.hub img { width: 64px; height: 64px; flex: none; filter: drop-shadow(0 6px 14px rgba(0,0,0,.55)); }
+  .node.hub b { font-family: var(--display); font-weight: 700; font-size: 38px; letter-spacing: .01em; }
+  .node.ai { background: linear-gradient(180deg, rgba(231,194,124,.16), rgba(231,194,124,.05));
+    box-shadow: 0 0 0 1.5px var(--gold-edge), 0 0 64px rgba(231,194,124,.14), 0 12px 32px rgba(0,0,0,.4); }
+  .node.ai b { color: var(--gold); }
+  .node.ai span { color: var(--ink); }
+  .arrow { display: grid; place-items: center; color: var(--gold); }
+  .arrow svg { width: 80px; height: 28px; overflow: visible; }
+
+  /* ---------- What flows along it ---------- */
+  .context { margin-top: 28px; padding: 36px 40px 40px; border-radius: 24px; background: var(--panel-lo); box-shadow: var(--lift); }
+  .groups { margin-top: 28px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px 32px; }
+  .group { display: flex; align-items: center; gap: 20px; }
+  .group b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.015em; }
+  .group span { display: block; margin-top: 4px; font-size: 23px; color: var(--soft); }
+
+  /* ---------- Two ways to connect ---------- */
+  .routes-head { margin-top: 64px; }
+  .routes { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .route { padding: 30px 36px 32px; border-radius: 24px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
+  .route .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  .route b { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; }
+  .pill { flex: none; font-size: 22px; font-weight: 550; color: var(--gold); padding: 4px 16px; border-radius: 99px; background: var(--gold-dim); white-space: nowrap; }
+  .route p { margin-top: 14px; font-size: 25px; line-height: 1.4; color: var(--soft); text-wrap: pretty; }
+  .route p em { font-style: normal; color: var(--ink); }
+
+  /* ---------- Guarantees ---------- */
+  .never { margin-top: 56px; padding-top: 30px; box-shadow: inset 0 1px 0 var(--hair); display: flex; justify-content: space-between; font-size: 23px; color: var(--soft); }
+  .never span { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .never svg { width: 24px; height: 24px; fill: none; stroke: var(--gold); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <div class="path">
+    <div class="node"><b>WoW Forever</b><span>ForeverLink addon records your character</span></div>
+    <div class="arrow" id="a1"></div>
+    <div class="node hub"><img id="logo" alt=""><div><b>ForeverLink</b><span>Companion on your PC</span></div></div>
+    <div class="arrow" id="a2"></div>
+    <div class="node ai"><b>ChatGPT or Claude</b><span>8 read-only tools</span></div>
+  </div>
+
+  <div class="context">
+    <h2>Your character, in every answer</h2>
+    <div class="groups" id="groups"></div>
+  </div>
+
+  <h2 class="routes-head">Two ways to connect</h2>
+  <div class="routes">
+    <div class="route">
+      <div class="top"><b>On your PC</b><span class="pill">stdio</span></div>
+      <p><em>Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor</em> and other local MCP clients</p>
+    </div>
+    <div class="route">
+      <div class="top"><b>Your own Cloudflare Worker</b><span class="pill">HTTPS + OAuth</span></div>
+      <p><em>ChatGPT</em> and other remote MCP clients</p>
+    </div>
+  </div>
+
+  <div class="never" id="never"></div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const icons = (params.get("icons") || "").replace(/\/$/, "");
+const tile = name => `<i class="tile"><span><img src="${icons}/${name}.jpg" alt=""></span></i>`;
+document.getElementById("logo").src = "../../docs/assets/logo-a-400.png";
+
+const arrow = `<svg viewBox="0 0 80 28"><path d="M4 14h68M60 4l12 10-12 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+document.getElementById("a1").innerHTML = arrow;
+document.getElementById("a2").innerHTML = arrow;
+
+// Context groups. Facts: docs/DATA.md families and docs/CAPABILITIES.md views.
+const groups = [
+  ["inv_chest_plate04",       "Gear & stats",          "Items, durability, talents"],
+  ["inv_misc_bag_08",         "Bags, bank & gold",     "Item counts and gold per hour"],
+  ["inv_scroll_03",           "Quests & reputation",   "Quest log, chains, attunements"],
+  ["trade_engraving",         "Professions & recipes", "Reagent costs, craft profit"],
+  ["inv_misc_coin_01",        "Auctions & prices",     "Your scans, listings, sales"],
+  ["inv_misc_head_dragon_01", "Raid readiness",        "Buffs, resistances, boss kills"],
+];
+document.getElementById("groups").innerHTML = groups.map(g =>
+  `<div class="group">${tile(g[0])}<div><b>${g[1].replace("&", "&amp;")}</b><span>${g[2]}</span></div></div>`).join("");
+
+// Guarantees. Facts: README Blizzard policies and Privacy and limits, docs/DATA.md "Never collected".
+const check = `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+document.getElementById("never").innerHTML =
+  ["Read-only", "No memory reading", "No input automation", "No trades or auction posts", "Filters other players"]
+    .map(s => `<span>${check}${s}</span>`).join("");
+</script>
+</body>
+</html>
