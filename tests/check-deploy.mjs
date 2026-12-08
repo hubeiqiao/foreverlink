@@ -43,6 +43,12 @@ assert.deepEqual(cloud.routes, [{pattern: 'cloud.example.org', custom_domain: tr
 assert.deepEqual(cloud.secrets.required, ['CLOUD_SIGNING_KEY'])
 assert.deepEqual(cloud.migrations[0].new_sqlite_classes, ['CloudAccount', 'CloudRegistry'])
 assert.deepEqual(cloud.vars, {CLOUD_ORIGIN: 'https://cloud.example.org', CLOUD_ENABLED: '1'})
+const budget = JSON.parse(renderCloudConfig(undefined, {
+  CLOUD_GLOBAL_DAILY_REQUESTS: '20000',
+  CLOUD_GLOBAL_DAILY_BYTES: '1073741824',
+})).vars
+assert.equal(budget.CLOUD_GLOBAL_DAILY_REQUESTS, '20000')
+assert.equal(budget.CLOUD_GLOBAL_DAILY_BYTES, '1073741824')
 assert.equal(JSON.parse(renderCloudConfig(undefined, {})).vars.CLOUD_ENABLED, '0')
 assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://example.org/cloud'}), /canonical HTTPS/)
 assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: origin}), /foreverlink-cloud Worker name/)

@@ -1,11 +1,19 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../live-do.mjs'
 import snapshotWorker, {handleMcp} from '../worker.mjs'
-import {accessTTL, byteLimit, day, empty, fail, idleTTL, json, liveInterval, noStore, pairTTL,
-  rateLimited, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
+import {accessTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairTTL,
+  rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
 
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
+const deadline = account => account.createdAt != null && (account.lastUpload == null || account.pairedAt == null)
+  ? account.createdAt + onboardingTTL : account.lastUpload + idleTTL
+
+function characterLabel(doc) {
+  const value = doc.characters[0]?.name
+  return typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48) || null : null
+}
+
 const mcpDenied = origin => fail(401, 'invalid_token', 'Connect ForeverLink to continue.', {
   'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,
 })
@@ -55,23 +63,42 @@ export class CloudAccount extends DurableObject {
 
   #account() {
     const data = this.#kv.get('account')
-    return data && Date.now() < data.lastUpload + idleTTL ? data : null
+    return data && Date.now() < deadline(data) ? data : null
   }
 
   async create(upload) {
     return this.ctx.blockConcurrencyWhile(async () => {
       if (this.#kv.get('account')) return false
       const now = Date.now()
-      await this.ctx.storage.setAlarm(now + idleTTL)
-      this.#kv.put('account', {upload, lastUpload: now})
+      await this.ctx.storage.setAlarm(now + onboardingTTL)
+      this.#kv.put('account', {upload, createdAt: now})
       return true
     })
   }
 
   async remove(upload) {
     return this.ctx.blockConcurrencyWhile(async () => {
-      if (this.#kv.get('account')?.upload !== upload) return false
+      const account = this.#kv.get('account')
+      if (!account) return 'missing'
+      if (account.upload !== upload) return 'denied'
       await this.#erase()
+      return 'ok'
+    })
+  }
+
+  rotate(upload, next, key) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      if (!account) return false
+      if (account.upload !== upload) {
+        return Boolean(key && account.rotation?.key === key && account.rotation.from === upload && account.upload === next)
+      }
+      if (this.#kv.get('pair')) await registry(this.env).clearPair(this.ctx.id.name)
+      account.upload = next
+      if (key) account.rotation = {from: upload, key}
+      else delete account.rotation
+      this.#kv.delete('pair')
+      this.#kv.put('account', account)
       return true
     })
   }
@@ -87,7 +114,7 @@ export class CloudAccount extends DurableObject {
     await this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#kv.get('account')
       if (!account) return
-      const expires = account.lastUpload + idleTTL
+      const expires = deadline(account)
       if (expires > Date.now()) await this.ctx.storage.setAlarm(expires)
       else await this.#erase()
     })
@@ -105,10 +132,21 @@ export class CloudAccount extends DurableObject {
         if (!await registry(this.env).setPair(this.ctx.id.name, hash, expires)) continue
         this.#kv.put('pair-attempts', [...attempts, now])
         this.#kv.put('pair', {hash, expires})
-        return {index}
+        let connections = 0
+        for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
+          if (grant.refreshUntil > now) connections++
+        }
+        return {index, connections}
       }
       return {retry: 1}
     })
+  }
+
+  pairDetails(hash) {
+    const account = this.#account()
+    const pending = this.#kv.get('pair')
+    if (!account || pending?.hash !== hash || pending.expires <= Date.now()) return null
+    return {label: account.label ?? null, expires: pending.expires}
   }
 
   authorize(pair, id, code, flow) {
@@ -131,25 +169,35 @@ export class CloudAccount extends DurableObject {
   }
 
   exchange(id, proof, next) {
-    if (!this.#account()) return false
+    const account = this.#account()
+    if (!account) return null
     const key = 'grant:' + id
     const grant = this.#kv.get(key)
     const now = Date.now()
-    if (grant?.client !== proof.client) return false
+    if (grant?.client !== proof.client) return null
     if (proof.kind === 'c') {
-      if (grant.code !== proof.hash || grant.codeUntil <= now || grant.redirect !== proof.redirect ||
-        grant.challenge !== proof.challenge) return false
-    } else {
-      if (!(grant.refreshUntil > now)) return false
-      if (grant.refresh !== proof.hash) {
-        // A previously rotated refresh token from this signed grant invalidates the family.
+      if (grant.redirect !== proof.redirect || grant.challenge !== proof.challenge) return null
+      if (grant.usedCode === proof.hash) {
         this.#kv.delete(key)
-        return false
+        return null
+      }
+      if (grant.code !== proof.hash || grant.codeUntil <= now) return null
+      if (account.pairedAt == null) this.#kv.put('account', {...account, pairedAt: now})
+    } else {
+      if (!(grant.refreshUntil > now)) return null
+      if (grant.refresh !== proof.hash) {
+        if (grant.previousRefresh === proof.hash && grant.previousUntil > now &&
+            grant.access === next.access && grant.refresh === next.refresh) return grant.accessUntil
+        this.#kv.delete(key)
+        return null
       }
     }
-    this.#kv.put(key, {client: grant.client, access: next.access, refresh: next.refresh,
-      accessUntil: now + accessTTL, refreshUntil: now + refreshTTL})
-    return true
+    const accessUntil = now + accessTTL
+    this.#kv.put(key, {client: grant.client, redirect: grant.redirect, challenge: grant.challenge,
+      usedCode: grant.usedCode ?? grant.code, access: next.access, refresh: next.refresh,
+      ...(proof.kind === 'r' ? {previousRefresh: grant.refresh, previousUntil: Math.min(now + refreshRetryTTL, grant.refreshUntil)} : {}),
+      accessUntil, refreshUntil: now + refreshTTL})
+    return accessUntil
   }
 
   revoke(id, proof) {
@@ -192,13 +240,20 @@ export class CloudAccount extends DurableObject {
       const interval = liveInterval(this.env)
       const wait = Math.ceil(((usage.nextLive ?? 0) - Date.now()) / 1000)
       if (live && wait > 0) return rateLimited('live_interval', 'Live uploads are too frequent.', wait)
+      const budget = await registry(this.env).acceptData(body.byteLength)
+      if (budget) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
+        {'Retry-After': String(budget.retry)})
       usage.requests++
       usage.bytes += bytes
       if (live) usage.nextLive = Date.now() + interval * 1000
       this.#kv.put('usage', usage)
       const state = () => this.#state ??= new LiveState(this.ctx, {})
+      let label
       const adapter = {LIVE: {idFromName: () => '', get: () => ({
-        putDocument: (kind, doc) => state().putDocument(kind, clean(doc)),
+        putDocument(kind, doc) {
+          if (kind === 'snapshot') label = characterLabel(doc)
+          return state().putDocument(kind, clean(doc))
+        },
         put: (doc, market) => state().put(clean(doc), market),
         callTool: (name, args) => state().callTool(name, args),
       })}}
@@ -211,6 +266,7 @@ export class CloudAccount extends DurableObject {
       const response = await snapshotWorker.fetch(request, {...adapter, WRITE_TOKEN: privateAdapterKey})
       if (response.status === 204) {
         account.lastUpload = Date.now()
+        if (label !== undefined) account.label = label
         this.#kv.put('account', account)
         return empty(204, live ? {'X-ForeverLink-Live-Interval': String(interval)} : {})
       }

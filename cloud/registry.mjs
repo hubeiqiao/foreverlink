@@ -1,12 +1,13 @@
 import {DurableObject} from 'cloudflare:workers'
-import {clientTTL, day, pairTTL} from './protocol.mjs'
+import {clientTTL, day, globalByteLimit, globalRequestLimit, pairTTL, unusedClientTTL} from './protocol.mjs'
 
-const windows = {
-  signup: {ms: day, ip: 5, total: 500},
-  register: {ms: 60_000, ip: 20, total: 120},
-  pair: {ms: 60_000, ip: 10, total: 60},
-}
+const minute = 60_000
+const pairingFailureCeiling = 300
 const counter = (sql, key) => sql.exec('SELECT value FROM records WHERE key = ?', key).toArray()[0]?.value ?? 0
+const increment = (sql, key, expiry) => sql.exec(`INSERT INTO records VALUES (?, ?, 1, NULL)
+  ON CONFLICT(key) DO UPDATE SET value = value + 1`, key, expiry)
+const bucket = (now, size) => Math.floor(now / size)
+const seconds = (now, expiry) => Math.ceil((expiry - now) / 1000)
 
 // Independent OAuth client registrations never contain an account identifier.
 export class CloudRegistry extends DurableObject {
@@ -19,23 +20,71 @@ export class CloudRegistry extends DurableObject {
   }
 
   limit(kind, address) {
-    const rule = windows[kind]
     const now = Date.now()
-    const bucket = Math.floor(now / rule.ms)
-    const expiry = (bucket + 1) * rule.ms
-    const global = `limit:${kind}:${bucket}`
-    const local = global + ':' + address
+    const today = bucket(now, day)
+    const thisMinute = bucket(now, minute)
+    const midnight = (today + 1) * day
+    const rules = kind === 'signup'
+      ? [[`limit:signup:${today}:${address}`, midnight, 5], [`limit:signup:${today}`, midnight, 1500]]
+      : [[`limit:register:${thisMinute}:${address}`, (thisMinute + 1) * minute, 20],
+        [`limit:register-day:${today}:${address}`, midnight, 120]]
     const {sql} = this.ctx.storage
-    if (counter(sql, global) >= rule.total || counter(sql, local) >= rule.ip) return Math.ceil((expiry - now) / 1000)
+    const restricted = rules.filter(([key, , limit]) => counter(sql, key) >= limit)
+    if (restricted.length) return seconds(now, Math.max(...restricted.map(([, until]) => until)))
     this.ctx.storage.transactionSync(() => {
-      for (const key of [global, local]) sql.exec(`INSERT INTO records VALUES (?, ?, 1, NULL)
-        ON CONFLICT(key) DO UPDATE SET value = value + 1`, key, expiry)
+      for (const [key, expiry] of rules) increment(sql, key, expiry)
     })
     return 0
   }
 
+  probePair(address, hash) {
+    const now = Date.now()
+    const period = bucket(now, minute)
+    const expiry = (period + 1) * minute
+    const global = `limit:pair:${period}`
+    const local = global + ':' + address
+    const {sql} = this.ctx.storage
+    const lockKey = 'pair-lock:' + address
+    const lock = sql.exec('SELECT expires FROM records WHERE key = ? AND expires > ?', lockKey, now).toArray()[0]
+    if (lock) return {retry: seconds(now, lock.expires)}
+    const attempts = counter(sql, local)
+    const failures = counter(sql, global)
+    // After a burst of failures, back off prefixes that failed while allowing a fresh prefix to pair.
+    if (attempts >= 10 || (attempts > 0 && failures >= pairingFailureCeiling)) return {retry: seconds(now, expiry)}
+    const account = hash && this.pairAccount(hash)
+    if (account) return {account}
+    this.ctx.storage.transactionSync(() => {
+      increment(sql, local, expiry)
+      if (failures < pairingFailureCeiling) increment(sql, global, expiry)
+      if (attempts === 9) sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, 1, NULL)', lockKey, now + minute)
+    })
+    return {}
+  }
+
+  acceptData(bytes) {
+    const now = Date.now()
+    const today = bucket(now, day)
+    const expiry = (today + 1) * day
+    const key = `budget:${today}`
+    const {sql} = this.ctx.storage
+    const row = sql.exec('SELECT value FROM records WHERE key = ?', key).toArray()[0]
+    const usage = row ? JSON.parse(row.value) : {requests: 0, bytes: 0}
+    if (usage.requests >= globalRequestLimit(this.env)) return {error: 'global_daily_requests', retry: seconds(now, expiry)}
+    if (usage.bytes + bytes > globalByteLimit(this.env)) return {error: 'global_daily_bytes', retry: seconds(now, expiry)}
+    usage.requests++
+    usage.bytes += bytes
+    sql.exec(`INSERT INTO records VALUES (?, ?, ?, NULL)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, expiry, JSON.stringify(usage))
+    return null
+  }
+
   register(id, client) {
-    this.ctx.storage.sql.exec('INSERT INTO records VALUES (?, ?, ?, NULL)', 'client:' + id, Date.now() + clientTTL, JSON.stringify(client))
+    this.ctx.storage.sql.exec('INSERT INTO records VALUES (?, ?, ?, NULL)', 'client:' + id,
+      Date.now() + unusedClientTTL, JSON.stringify(client))
+  }
+
+  touchClient(id) {
+    this.ctx.storage.sql.exec('UPDATE records SET expires = ? WHERE key = ?', Date.now() + clientTTL, 'client:' + id)
   }
 
   client(id) {

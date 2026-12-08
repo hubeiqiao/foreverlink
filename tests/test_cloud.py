@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 import urllib.request
 
 from cloud_client import cloud_command
+from companion import main
 from forever_config import Config, DEFAULT_CLOUD_ORIGIN, load_config
 from live import CloudUploader
 from sync import refresh
@@ -31,7 +32,7 @@ class CloudCompanionTests(unittest.TestCase):
                                              'worker_origin': 'https://self-host.example'}))
         created = {'account_id': 'synthetic-id', 'upload_token': TOKEN, 'live_interval_seconds': 60}
         initial = {'pairing_code': 'ABCD2345'}
-        paired = {'pairing_code': 'EFGH6789'}
+        paired = {'pairing_code': 'EFGH6789', 'active_connections': 2}
         output = io.StringIO()
         with patch('cloud_client.cloud_request', side_effect=[created, initial, paired, None]) as remote, redirect_stdout(output):
             self.assertEqual(cloud_command(self.settings, 'register'), 0)
@@ -51,6 +52,7 @@ class CloudCompanionTests(unittest.TestCase):
                           ('/v1/pairing', 'POST'), ('/v1/accounts/me', 'DELETE')])
         self.assertIn('Pairing code: ABCD2345', output.getvalue())
         self.assertIn('Pairing code: EFGH6789', output.getvalue())
+        self.assertIn('Active connections: 2', output.getvalue())
         self.assertIn('ChatGPT or Claude', output.getvalue())
         self.assertNotIn(TOKEN, output.getvalue())
         after = json.loads(self.settings.read_text())
@@ -68,6 +70,27 @@ class CloudCompanionTests(unittest.TestCase):
         self.assertEqual(self.settings.read_text(), previous)
         self.assertIn('HTTP 503', errors.getvalue())
         self.assertNotIn('untrusted-fixture-detail', errors.getvalue())
+
+    def test_rotation_cli_recovers_a_lost_response_without_exposing_a_token(self):
+        self.settings.write_text(json.dumps({'mode': 'cloud', 'cloud_token': TOKEN}))
+        next_token = 'synthetic-upload-replacement-'.ljust(64, 's')
+        output = io.StringIO()
+        errors = io.StringIO()
+        with patch('sys.argv', ['companion.py', '--config', str(self.settings), '--rotate-cloud-token']), \
+                patch('cloud_client.cloud_request', side_effect=[TimeoutError(), {'upload_token': next_token}]) as remote, \
+                redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(main(), 1)
+            self.assertEqual(main(), 0)
+        self.assertEqual([call.args[1:3] for call in remote.call_args_list],
+                         [('/v1/accounts/me/rotate', 'POST')] * 2)
+        ids = [call.kwargs['idempotency_key'] for call in remote.call_args_list]
+        self.assertTrue(ids[0] and ids[0] == ids[1])
+        settings = json.loads(self.settings.read_text())
+        self.assertTrue(settings['cloud_token'] == next_token)
+        self.assertNotIn('cloud_rotation_id', settings)
+        self.assertNotIn(TOKEN, output.getvalue() + errors.getvalue())
+        self.assertNotIn(next_token, output.getvalue() + errors.getvalue())
+        self.assertIn('Restart', output.getvalue())
 
     def test_cloud_live_interval_retries_and_closing_update(self):
         uploader = CloudUploader(DEFAULT_CLOUD_ORIGIN, lambda: TOKEN, self.root / 'market.sent', 30)

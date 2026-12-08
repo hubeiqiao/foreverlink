@@ -12,8 +12,8 @@
   <h2>Who receives your data</h2>
   <p>When you connect ChatGPT or Claude and use ForeverLink, that provider receives the requested tool results. Its own privacy policy applies to its copies. ForeverLink Cloud does not sell your data or serve ads.</p>
   <h2>Retention and deletion</h2>
-  <p>We keep the latest uploaded documents and bounded activity history while your account is active. Accounts are scheduled for deletion after 90 days without a successful upload. To delete your hosted account sooner, run <code>python companion.py --delete-cloud-account</code> from ForeverLink. That erases active hosted records and ends connected access. Your local files and copies already sent to ChatGPT or Claude stay with you or that provider. Cloudflare's database recovery window may retain deleted data for up to 30 days.</p>
-  <p>Pairing codes expire after ten minutes. OAuth client registrations expire after one year and do not contain player data.</p>
+  <p>We keep the latest uploaded documents and bounded activity history while your account is active. New accounts are scheduled for deletion after seven days unless you upload and complete pairing. Established accounts are scheduled for deletion after 90 days without a successful upload. To delete your hosted account sooner, run <code>python companion.py --delete-cloud-account</code> from ForeverLink. That erases active hosted records and ends connected access. Your local files and copies already sent to ChatGPT or Claude stay with you or that provider. Cloudflare's database recovery window may retain deleted data for up to 30 days.</p>
+  <p>Pairing codes expire after ten minutes. OAuth client registrations contain no player data. An unused registration expires after 30 days. A successful token exchange renews it for one year.</p>
   <p>ForeverLink is an unofficial fan project. <a href="/support">Contact support</a> about privacy or deletion.</p>
 </main>
 </html>

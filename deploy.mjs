@@ -80,6 +80,7 @@ export function renderCloudConfig(accountId, env = process.env) {
       CLOUD_ORIGIN: origin,
       CLOUD_ENABLED: env.CLOUD_ENABLED ?? '0',
       ...Object.fromEntries(['CLOUD_LIVE_INTERVAL_SECONDS', 'CLOUD_DAILY_REQUESTS', 'CLOUD_DAILY_BYTES',
+        'CLOUD_GLOBAL_DAILY_REQUESTS', 'CLOUD_GLOBAL_DAILY_BYTES',
         'CLOUD_OPENAI_CHALLENGE'].filter(key => env[key] !== undefined).map(key => [key, env[key]])),
     },
     durable_objects: {bindings: [

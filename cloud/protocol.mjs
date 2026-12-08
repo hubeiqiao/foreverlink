@@ -6,11 +6,14 @@ const pairingPattern = new RegExp('^[' + alphabet + ']{8}$')
 export const hour = 3600_000
 export const day = 24 * hour
 export const idleTTL = 90 * day
+export const onboardingTTL = 7 * day
 export const pairTTL = 10 * 60_000
 export const codeTTL = 2 * 60_000
 export const accessTTL = 15 * 60_000
 export const refreshTTL = 90 * day
+export const refreshRetryTTL = 10_000
 export const clientTTL = 365 * day
+export const unusedClientTTL = 30 * day
 export const scope = 'mcp:read'
 export const redirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
@@ -27,7 +30,9 @@ export const fail = (status, error, error_description, headers) => json(status, 
 export const rateLimited = (error, message, seconds) => fail(429, error, message, {'Retry-After': String(seconds)})
 export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 3600, 30)
 export const requestLimit = env => integer(env.CLOUD_DAILY_REQUESTS, 1, 20_000, 3600)
-export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 1 << 30, 128 << 20)
+export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 1 << 30, 16 << 20)
+export const globalRequestLimit = env => integer(env.CLOUD_GLOBAL_DAILY_REQUESTS, 1, 1_000_000, 12_000)
+export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 512 << 20)
 
 function integer(value, min, max, fallback) {
   const n = Number(value)
@@ -45,8 +50,16 @@ export async function mac(secret, message) {
   return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await key(secret), encoder.encode(message))))
 }
 
-export async function credential(secret, kind, account, grant = '-') {
-  const body = [kind, account, grant, random()].join('.')
+export async function verifyMac(secret, message, signature) {
+  if (!/^[\w-]{43}$/.test(signature)) return false
+  const bytes = Uint8Array.from(atob(signature.replaceAll('-', '+').replaceAll('_', '/') + '='), c => c.charCodeAt(0))
+  return base64url(bytes) === signature &&
+    crypto.subtle.verify('HMAC', await key(secret), bytes, encoder.encode(message))
+}
+
+export async function credential(secret, kind, account, grant = '-', parentHash) {
+  const nonce = parentHash ? await mac(secret, 'successor:' + kind + ':' + parentHash) : random()
+  const body = [kind, account, grant, nonce].join('.')
   const value = body + '.' + await mac(secret, body)
   return {value, hash: await digest(value)}
 }
@@ -55,10 +68,27 @@ export async function identify(secret, kind, value) {
   if (typeof value !== 'string' || value.length > 200) return null
   const match = /^([ucra])\.([\w-]{22})\.(-|[\w-]{22})\.([\w-]{43})\.([\w-]{43})$/.exec(value)
   if (!match || match[1] !== kind || (kind === 'u') !== (match[3] === '-')) return null
-  const signature = Uint8Array.from(atob(match[5].replaceAll('-', '+').replaceAll('_', '/') + '='), c => c.charCodeAt(0))
-  if (base64url(signature) !== match[5] || !await crypto.subtle.verify('HMAC', await key(secret), signature,
-    encoder.encode(value.slice(0, value.lastIndexOf('.'))))) return null
+  if (!await verifyMac(secret, value.slice(0, value.lastIndexOf('.')), match[5])) return null
   return {account: match[2], grant: match[3], hash: await digest(value)}
+}
+
+export function clientNetwork(address) {
+  if (typeof address !== 'string' || !/^[0-9a-f:.]{1,45}$/i.test(address)) return 'unknown'
+  if (!address.includes(':')) {
+    const octets = address.split('.')
+    return octets.length === 4 && octets.every(part => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255)
+      ? address : 'unknown'
+  }
+  let ip
+  try { ip = new URL('http://[' + address + ']').hostname.slice(1, -1) } catch { return 'unknown' }
+  const [head, tail] = ip.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const expanded = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
+  if (expanded.slice(0, 5).every(word => word === '0') && expanded[5] === 'ffff') {
+    return expanded.slice(6).flatMap(word => [parseInt(word, 16) >> 8, parseInt(word, 16) & 255]).join('.')
+  }
+  return expanded.slice(0, 4).join(':') + '::/64'
 }
 
 export function pairingCode() {

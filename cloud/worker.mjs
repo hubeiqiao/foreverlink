@@ -2,9 +2,9 @@ import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
 import {mcpDenied} from './account.mjs'
-import {accessTTL, accountStub, bearer, bodyFields, boundedBody, codeTTL, credential, digest, empty, fail,
+import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
-  rateLimited, redirects, registry, scope, uploads} from './protocol.mjs'
+  rateLimited, redirects, registry, scope, uploads, verifyMac} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
 
@@ -27,10 +27,9 @@ const invalidClient = () => fail(401, 'invalid_client', 'Client authentication f
 const linkCodeHash = (env, value) => mac(env.CLOUD_SIGNING_KEY, 'pair:' + value)
 const ownerToken = (request, env) => identify(env.CLOUD_SIGNING_KEY, 'u', bearer(request))
 
-async function rate(req, env, kind) {
-  const address = req.headers.get('CF-Connecting-IP')?.slice(0, 64) || 'unknown'
-  return registry(env).limit(kind, await mac(env.CLOUD_SIGNING_KEY, 'rate:' + address))
-}
+const rateKey = (req, env) => mac(env.CLOUD_SIGNING_KEY, 'rate:' + clientNetwork(req.headers.get('CF-Connecting-IP')))
+const rate = async (req, env, kind) => registry(env).limit(kind, await rateKey(req, env))
+const escapeHtml = text => text.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch])
 
 async function signup(req, env) {
   const retry = await rate(req, env, 'signup')
@@ -49,15 +48,26 @@ async function pair(req, env) {
   const result = await accountStub(env, token.account).pair(token.hash, hashes)
   if (result.denied) return uploadDenied()
   if (result.retry) return rateLimited('pairing_limit', 'Too many pairing codes. Try again later.', result.retry)
-  return json(201, {pairing_code: codes[result.index], expires_in: pairTTL / 1000})
+  return json(201, {pairing_code: codes[result.index], expires_in: pairTTL / 1000, active_connections: result.connections})
+}
+
+async function rotate(req, env) {
+  const token = await ownerToken(req, env)
+  if (!token) return uploadDenied()
+  const id = req.headers.get('Idempotency-Key')
+  if (id !== null && !/^[A-Za-z0-9_-]{22,96}$/.test(id)) return fail(400, 'invalid_request', 'Invalid rotation request identifier.')
+  const key = id && await digest(id)
+  const next = await credential(env.CLOUD_SIGNING_KEY, 'u', token.account, '-', key ? token.hash + ':' + key : undefined)
+  const changed = await accountStub(env, token.account).rotate(token.hash, next.hash, key)
+  return changed ? json(200, {upload_token: next.value}) : uploadDenied()
 }
 
 async function remove(req, env) {
   const token = await ownerToken(req, env)
   if (!token) return uploadDenied()
   // A valid signed token for a previously deleted account makes retrying deletion safe.
-  await accountStub(env, token.account).remove(token.hash)
-  return empty(204)
+  const result = await accountStub(env, token.account).remove(token.hash)
+  return result === 'denied' ? uploadDenied() : empty(204)
 }
 
 async function register(req, env) {
@@ -86,8 +96,11 @@ async function register(req, env) {
 
 const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
-function consent(redirect, message = '', status = 200, headers) {
+function consent(redirect, message = '', status = 200, headers, confirmation) {
   const provider = redirects.get(redirect)
+  const detail = confirmation && (confirmation.label
+    ? 'Character: ' + escapeHtml(confirmation.label)
+    : 'Code expires at ' + new Date(confirmation.expires).toISOString().slice(11, 16) + ' UTC')
   return page(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -104,17 +117,18 @@ function consent(redirect, message = '', status = 200, headers) {
   <h1>Connect ForeverLink to ${provider}</h1>
   <p>After you allow access, you’ll return to <strong>${new URL(redirect).host}</strong>.</p>
   <p>Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity. It can’t change your character or play the game.</p>
-  <p>Use the eight-character code from the ForeverLink companion. A code expires after ten minutes and works once.</p>
+  <p>${detail || 'Use the eight-character code from the ForeverLink companion.'}</p>
   ${message ? `<p role="alert">${message}</p>` : ''}
   <form id="cancel" method="post"></form>
   <form method="post">
-    <label for="pair">Pairing code</label>
+    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">
+    <button type="submit">Allow read access</button>` : `<label for="pair">Pairing code</label>
     <input id="pair" name="pair" type="password" required autocomplete="off" autocapitalize="characters" maxlength="8" minlength="8" spellcheck="false">
-    <button type="submit">Allow read access</button>
+    <button type="submit">Continue</button>`}
     <button form="cancel" name="decision" value="cancel">Cancel</button>
   </form>
   <p><a href="/privacy">Privacy</a> <a href="/support">Support</a></p>
-</main></html>`, redirect, status, headers)
+</main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin'})
 }
 
 function authorizationResponse(origin, redirect, state, name, value) {
@@ -144,12 +158,25 @@ async function authorize(req, env, url) {
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
 
-  const retry = await rate(req, env, 'pair')
-  if (retry) return consent(redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(retry)})
-  const value = parsePair(input.pair)
-  const hash = value && await linkCodeHash(env, value)
-  const account = hash && await registry(env).pairAccount(hash)
-  if (!account) return consent(redirect, 'That code is invalid or expired. Run the companion with --pair for a new code.', 403)
+  const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
+  const invalidPair = () => consent(redirect, 'That code is invalid or expired. Run the companion with --pair for a new code.', 403)
+  const control = registry(env)
+  if (!Object.hasOwn(input, 'confirmation')) {
+    const value = parsePair(input.pair)
+    const hash = value && await linkCodeHash(env, value)
+    const outcome = await control.probePair(await rateKey(req, env), hash)
+    if (outcome.retry) return consent(redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
+    if (!outcome.account) return invalidPair()
+    const details = await accountStub(env, outcome.account).pairDetails(hash)
+    if (!details) return invalidPair()
+    const signature = await mac(env.CLOUD_SIGNING_KEY, ticketMessage(hash))
+    return consent(redirect, '', 200, undefined, {...details, ticket: hash + '.' + signature})
+  }
+  const proof = /^([\w-]{43})\.([\w-]{43})$/.exec(input.confirmation)
+  if (!proof || !await verifyMac(env.CLOUD_SIGNING_KEY, ticketMessage(proof[1]), proof[2])) return invalidPair()
+  const hash = proof[1]
+  const account = await control.pairAccount(hash)
+  if (!account) return invalidPair()
   const grant = random(16)
   const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
   const outcome = await accountStub(env, account).authorize(hash, grant, code.hash, {
@@ -203,14 +230,17 @@ async function token(req, env, url) {
     challenge = await digest(fields.code_verifier)
   }
   const secret = env.CLOUD_SIGNING_KEY
+  const parent = kind === 'r' ? proof.hash : undefined
   const [access, refresh] = await Promise.all([
-    credential(secret, 'a', proof.account, proof.grant), credential(secret, 'r', proof.account, proof.grant),
+    credential(secret, 'a', proof.account, proof.grant, parent), credential(secret, 'r', proof.account, proof.grant, parent),
   ])
-  const ok = await accountStub(env, proof.account).exchange(proof.grant, {
+  const expires = await accountStub(env, proof.account).exchange(proof.grant, {
     kind, hash: proof.hash, client: client.id, redirect: fields.redirect_uri, challenge,
   }, {access: access.hash, refresh: refresh.hash})
-  if (!ok) return invalidCode()
-  return json(200, {token_type: 'Bearer', access_token: access.value, refresh_token: refresh.value, expires_in: accessTTL / 1000, scope},
+  if (!expires) return invalidCode()
+  await registry(env).touchClient(client.id).catch(() => {})
+  return json(200, {token_type: 'Bearer', access_token: access.value, refresh_token: refresh.value,
+    expires_in: Math.max(0, Math.ceil((expires - Date.now()) / 1000)), scope},
     {Pragma: 'no-cache'})
 }
 
@@ -288,6 +318,7 @@ export default {
         if (path === '/token') return await token(req, env, url)
         if (path === '/v1/accounts') return await signup(req, env)
         if (path === '/v1/pairing') return await pair(req, env)
+        if (path === '/v1/accounts/me/rotate') return await rotate(req, env)
       }
       return empty(404)
     } catch (error) {

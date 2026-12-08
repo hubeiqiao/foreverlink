@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
+import {existsSync} from 'node:fs'
 import {readdir} from 'node:fs/promises'
+import {createRequire} from 'node:module'
+import {test} from 'node:test'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
@@ -63,6 +66,31 @@ const options = {
           return this.ctx.storage.sql.exec("SELECT count(*) AS n FROM records WHERE account = ?", id).one().n
         }
         clientRecord(id) { return this.client(id) }
+        clientExpiry(id) {
+          return this.ctx.storage.sql.exec('SELECT expires FROM records WHERE key = ?', 'client:' + id).one().expires
+        }
+        seedPairFailures(count) {
+          const minute = Math.floor(Date.now() / 60000)
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
+            'limit:pair:' + minute, (minute + 1) * 60000, count)
+        }
+        pairFailures() {
+          const key = 'limit:pair:' + Math.floor(Date.now() / 60000)
+          return this.ctx.storage.sql.exec('SELECT value FROM records WHERE key = ?', key).one().value
+        }
+        seedSignupTotal(count) {
+          const day = Math.floor(Date.now() / 86400000)
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
+            'limit:signup:' + day, (day + 1) * 86400000, count)
+        }
+        seedRegistrationTotal(count) {
+          const minute = Math.floor(Date.now() / 60000)
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
+            'limit:register:' + minute, (minute + 1) * 60000, count)
+        }
+        resetBudget() {
+          this.ctx.storage.sql.exec("DELETE FROM records WHERE key LIKE 'budget:%'")
+        }
       }
     `},
     {type: 'ESModule', path: resolve(folder, 'worker.js')},
@@ -103,15 +131,24 @@ async function runtime(run, vars = {}) {
     JSON.stringify({jsonrpc: '2.0', id: 1, method, params}),
     {...auth(value), 'X-Cloud-Hash': 'untrusted', 'X-Cloud-Grant': 'untrusted', 'X-Account-Id': requestedAccount ?? ''},
     'application/json')
-  const register = (redirect, method = 'none') => post('/register',
+  const register = (redirect, method = 'none', headers = {}) => post('/register',
     JSON.stringify({redirect_uris: [redirect], token_endpoint_auth_method: method, grant_types: ['authorization_code', 'refresh_token']}),
-    {}, 'application/json')
+    headers, 'application/json')
   const flow = (client, redirect = client.redirect_uris[0], extra = {}) => '/authorize?' + new URLSearchParams({
     client_id: client.client_id, redirect_uri: redirect, response_type: 'code', scope: 'mcp:read',
     state: 'synthetic-oauth-state', resource: host + '/mcp', code_challenge_method: 'S256',
     code_challenge: sha(verifier), ...extra,
   })
   const submit = (flow, code, origin = host) => fieldPost(flow, {pair: code}, {Origin: origin})
+  const confirm = (flow, confirmation, origin = host) => fieldPost(flow, {confirmation}, {Origin: origin})
+  const preview = async (flow, code, headers = {}) => fieldPost(flow, {pair: code}, {Origin: host, ...headers})
+  const approve = async (flow, code, headers) => {
+    const response = await preview(flow, code, headers)
+    if (response.status !== 200) return response
+    const confirmation = (await response.text()).match(/name="confirmation" value="([^"]+)"/)?.[1]
+    assert.ok(confirmation, 'confirmation form supplies a signed field')
+    return confirm(flow, confirmation)
+  }
   const callbackCode = async response => {
     assert.equal(response.status, 302, 'consent redirects to registered client')
     const url = new URL(response.headers.get('Location'))
@@ -129,7 +166,7 @@ async function runtime(run, vars = {}) {
     ...(client.client_secret ? {client_secret: client.client_secret} : {}),
   })
   const link = async (acc, client) => {
-    const code = await callbackCode(await submit(flow(client), await pair(acc)))
+    const code = await callbackCode(await approve(flow(client), await pair(acc)))
     const response = await exchange(client, code)
     assert.equal(response.status, 200)
     return response.json()
@@ -137,10 +174,11 @@ async function runtime(run, vars = {}) {
   const account = async id => (await mf.getDurableObjectNamespace('ACCOUNTS')).getByName(id)
   const registry = async () => (await mf.getDurableObjectNamespace('REGISTRY')).getByName('cloud-control-v1')
   try {
-    await run({request, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, callbackCode, exchange, refresh, link, account, registry})
+    await run({request, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry})
   } finally { await mf.dispose() }
 }
 
+if (!process.argv.includes('--review-only')) {
 await runtime(async f => {
   for (const policy of ['/privacy', '/terms', '/support']) {
     const response = await f.request(policy)
@@ -215,7 +253,7 @@ await runtime(async f => {
   assert.equal((await f.submit(flow, previous)).status, 403)
   assert.equal((await f.submit(flow, current, 'https://other.example')).status, 403)
   assert.equal((await f.fieldPost(flow, {pair: current})).status, 403)
-  const concurrent = await Promise.all([f.submit(flow, current), f.submit(flow, current)])
+  const concurrent = await Promise.all([f.approve(flow, current), f.approve(flow, current)])
   assert.deepEqual(concurrent.map(r => r.status).sort(), [302, 403])
   const code = await f.callbackCode(concurrent.find(r => r.status === 302))
   const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
@@ -227,7 +265,6 @@ await runtime(async f => {
   assert.equal(issued.status, 200)
   const tokens = await issued.json()
   assert.equal(tokens.expires_in, 900)
-  assert.equal((await f.exchange(clientA, code)).status, 400)
   const grant = (await stub.inspect()).data[grantKey]
   assert.equal(grant.access, sha(tokens.access_token))
   assert.equal(grant.refresh, sha(tokens.refresh_token))
@@ -267,6 +304,7 @@ await runtime(async f => {
   assert.equal(rotated.scope, 'mcp:read')
   assert.notEqual(rotated.refresh_token, tokens.refresh_token)
   assert.equal((await f.mcp(rotated.access_token, 'ping')).status, 200)
+  await stub.expire(grantKey, {previousUntil: Date.now() - 1})
   assert.equal((await f.refresh(clientA, tokens.refresh_token)).status, 400)
   assert.equal((await f.mcp(rotated.access_token, 'ping')).status, 401)
   assert.equal((await f.fieldPost('/revoke', {client_id: clientB.client_id, client_secret: clientB.client_secret,
@@ -306,6 +344,7 @@ await runtime(async f => {
   const b = await f.signUp()
   const bstub = await f.account(b.account_id)
   assert.equal((await f.put('/snapshot', b.upload_token, fixtures.b)).status, 204)
+  await f.link(b, client)
   const lastUpload = Date.now() - 500
   await bstub.expire('account', {lastUpload})
   assert.equal(await bstub.runRetention(), lastUpload + 90 * day)
@@ -359,3 +398,237 @@ await runtime(async f => {
   assert.equal((await f.request('/privacy')).status, 200)
 }, {CLOUD_ENABLED: '0'})
 console.log('Per-tenant quotas, UTC rollover, pairing attempt rate limit and kill switch passed.')
+}
+
+await test('consent keeps browser Origin and rejects an explicitly null origin', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const code = await f.pair(account)
+  const page = await f.request(flow)
+  const nullOrigin = await f.preview(flow, code, {Origin: 'null', 'Sec-Fetch-Site': 'same-origin'})
+  assert.equal(nullOrigin.status, 403)
+  assert.equal(page.headers.get('Referrer-Policy'), 'same-origin')
+  const authorized = await f.approve(flow, code)
+  assert.equal(authorized.headers.get('Referrer-Policy'), 'no-referrer')
+  assert.equal(authorized.status, 302)
+}))
+
+await test('headless Chrome submits consent without a synthetic Origin header', async t => {
+  const require = createRequire(import.meta.url)
+  let chromium
+  try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
+  catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error
+    return t.skip('Playwright is unavailable')
+  }
+  const executablePath = [process.env.FOREVERLINK_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(file => file && existsSync(file))
+  if (!executablePath) return t.skip('Chrome or Chromium is unavailable')
+  await runtime(async f => {
+    const account = await f.signUp()
+    const client = await (await f.register(callbacks[0])).json()
+    const flow = f.flow(client)
+    const code = await f.pair(account)
+    const browser = await chromium.launch({executablePath, headless: true})
+    try {
+      const page = await browser.newPage()
+      const posts = []
+      await page.route('**/*', async route => {
+        const req = route.request()
+        const url = new URL(req.url())
+        if (url.origin !== host) return route.fulfill({status: 200, body: 'Synthetic callback'})
+        const headers = await req.allHeaders()
+        const sent = await f.request(url.pathname + url.search, {
+          method: req.method(), headers, body: req.postData() ?? undefined,
+        })
+        if (req.method() === 'POST') posts.push([headers.origin, sent.status])
+        await route.fulfill({status: sent.status, headers: Object.fromEntries(sent.headers), body: await sent.text()})
+      })
+      await page.goto(host + flow)
+      await page.getByLabel('Pairing code').fill(code)
+      await page.locator('form').last().getByRole('button').first().click()
+      assert.deepEqual(posts, [[host, 200]])
+      await page.getByRole('button', {name: 'Allow read access'}).click()
+      await page.waitForURL(url => url.origin === 'https://chatgpt.com')
+      assert.deepEqual(posts, [[host, 200], [host, 302]])
+    } finally { await browser.close() }
+  })
+})
+
+await test('registration limits IPv6 /64, preserves IPv4 addresses and ignores the old global bucket', () => runtime(async f => {
+  const control = await f.registry()
+  for (let i = 0; i < 20; i++) {
+    assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '2001:db8:0:1::' + (i + 1).toString(16)})).status, 201)
+  }
+  assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '2001:0db8:0000:0001::ffaa'})).status, 429)
+  await control.seedRegistrationTotal(120)
+  assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '2001:db8:0:2::1'})).status, 201)
+  assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '192.0.2.1'})).status, 201)
+  assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '192.0.2.2'})).status, 201)
+}))
+
+await test('signup combines a /64 limit with a higher global ceiling', () => runtime(async f => {
+  await (await f.registry()).seedSignupTotal(500)
+  const address = i => ({'CF-Connecting-IP': '2001:db8:321:1::' + i})
+  for (let i = 1; i <= 5; i++) assert.equal((await f.post('/v1/accounts', undefined, address(i))).status, 201)
+  assert.equal((await f.post('/v1/accounts', undefined, address(6))).status, 429)
+  assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'})).status, 201)
+}))
+
+await test('global pairing failure backoff preserves valid attempts from another prefix', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const control = await f.registry()
+  const code = await f.pair(account)
+  await control.seedPairFailures(299)
+  assert.equal((await f.preview(flow, code)).status, 200)
+  assert.equal(await control.pairFailures(), 299)
+  const bad = {'CF-Connecting-IP': '2001:db8:40:1::1'}
+  assert.equal((await f.preview(flow, '0INVALID', bad)).status, 403)
+  assert.equal(await control.pairFailures(), 300)
+  const capped = await f.preview(flow, '0INVALID', {'CF-Connecting-IP': '2001:db8:40:1::2'})
+  assert.equal(capped.status, 429)
+  assert.ok(Number(capped.headers.get('Retry-After')) > 0)
+  const good = await f.approve(flow, code, {'CF-Connecting-IP': '2001:db8:40:2::1'})
+  assert.equal(good.status, 302)
+}))
+
+await test('global authenticated request budget spans accounts and resets', () => runtime(async f => {
+  const [a, b] = [await f.signUp(), await f.signUp()]
+  assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
+  const reply = await f.put('/snapshot', b.upload_token, fixtures.b)
+  assert.equal(reply.status, 503)
+  assert.equal((await reply.json()).error, 'global_daily_requests')
+  assert.ok(Number(reply.headers.get('Retry-After')) > 0)
+  assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(a.upload_token)})).status, 204)
+  await (await f.registry()).resetBudget()
+  assert.equal((await f.put('/snapshot', b.upload_token, fixtures.b)).status, 204)
+}, {CLOUD_GLOBAL_DAILY_REQUESTS: '1'}))
+
+await test('global byte budget is shared across accounts', async () => {
+  const bytes = Buffer.byteLength(JSON.stringify(fixtures.a))
+  await runtime(async f => {
+    const [a, b] = [await f.signUp(), await f.signUp()]
+    assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
+    const reply = await f.put('/snapshot', b.upload_token, fixtures.b)
+    assert.equal(reply.status, 503)
+    assert.equal((await reply.json()).error, 'global_daily_bytes')
+  }, {CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
+})
+
+await test('default account upload quota is capped at 16 MiB', () => runtime(async f => {
+  const a = await f.signUp()
+  const stub = await f.account(a.account_id)
+  assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
+  await stub.expire('usage', {bytes: 16 << 20})
+  const capped = await f.put('/snapshot', a.upload_token, fixtures.a)
+  assert.equal(capped.status, 429)
+  assert.equal((await capped.json()).error, 'daily_upload_bytes')
+}))
+
+await test('seven-day cleanup requires both an upload and successful pairing', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const accounts = [await f.signUp(), await f.signUp(), await f.signUp(), await f.signUp()]
+  await f.put('/snapshot', accounts[1].upload_token, fixtures.a)
+  await f.link(accounts[2], client)
+  await f.put('/snapshot', accounts[3].upload_token, fixtures.a)
+  await f.link(accounts[3], client)
+  const now = Date.now()
+  for (const [i, account] of accounts.entries()) {
+    const stub = await f.account(account.account_id)
+    await stub.expire('account', {createdAt: now - 7 * day - 1})
+    const next = await stub.runRetention()
+    assert.equal(Boolean(next), i === 3, 'only uploaded and paired account survives')
+    assert.equal(Boolean((await stub.inspect()).data.account), i === 3)
+  }
+}))
+
+await test('OAuth registration starts at 30 days and extends only after a token succeeds', () => runtime(async f => {
+  const before = Date.now()
+  const [unused, active] = [await (await f.register(callbacks[0])).json(), await (await f.register(callbacks[0])).json()]
+  const control = await f.registry()
+  const expires = await control.clientExpiry(unused.client_id)
+  assert.ok(expires >= before + 30 * day && expires <= Date.now() + 30 * day)
+  const account = await f.signUp()
+  const code = await f.callbackCode(await f.approve(f.flow(active), await f.pair(account)))
+  const prior = await control.clientExpiry(active.client_id)
+  assert.equal((await f.exchange(active, code, {code_verifier: 'x'.repeat(55)})).status, 400)
+  assert.equal(await control.clientExpiry(active.client_id), prior)
+  assert.equal((await f.exchange(active, code)).status, 200)
+  assert.ok(await control.clientExpiry(active.client_id) >= before + 365 * day)
+}))
+
+await test('redeemed authorization code replay revokes its grant', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const code = await f.callbackCode(await f.approve(f.flow(client), await f.pair(account)))
+  const tokens = await (await f.exchange(client, code)).json()
+  assert.equal((await f.exchange(client, code, {code_verifier: 'x'.repeat(55)})).status, 400)
+  assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 200)
+  assert.equal((await f.exchange(client, code)).status, 400)
+  assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)
+  assert.equal((await f.refresh(client, tokens.refresh_token)).status, 400)
+}))
+
+await test('upload rotation retries safely and leaves only the replacement credential active', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const linked = await f.link(account, client)
+  const priorPair = await f.pair(account)
+  const rotate = (key) => f.post('/v1/accounts/me/rotate', undefined, {...auth(account.upload_token), 'Idempotency-Key': key})
+  const key = 'synthetic-rotation-request-key'
+  const response = await rotate(key)
+  assert.equal(response.status, 200)
+  const {upload_token: next} = await response.json()
+  assert.ok(next && next !== account.upload_token)
+  assert.equal((await rotate(key + '-different')).status, 401)
+  const retry = await rotate(key)
+  assert.equal(retry.status, 200)
+  assert.ok((await retry.json()).upload_token === next)
+  assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, 401)
+  assert.equal((await f.post('/v1/pairing', undefined, auth(account.upload_token))).status, 401)
+  assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(account.upload_token)})).status, 401)
+  assert.equal((await f.preview(f.flow(client), priorPair)).status, 403)
+  assert.equal((await f.put('/snapshot', next, fixtures.a)).status, 204)
+  assert.equal((await f.mcp(linked.access_token, 'ping')).status, 200)
+  const pairing = await f.post('/v1/pairing', undefined, auth(next))
+  assert.equal((await pairing.json()).active_connections, 1)
+}))
+
+await test('consent previews the escaped owner label or expiry before access is granted', () => runtime(async f => {
+  const [a, b] = [await f.signUp(), await f.signUp()]
+  await f.put('/snapshot', a.upload_token, {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixture<X>'}]})
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const code = await f.pair(a)
+  const preview = await f.preview(flow, code)
+  assert.equal(preview.status, 200)
+  const body = await preview.text()
+  assert.match(body, /Fixture&lt;X&gt;/)
+  assert.ok(!body.includes(code))
+  const ticket = body.match(/name="confirmation" value="([^"]+)"/)?.[1]
+  assert.ok(ticket)
+  assert.equal((await f.confirm(f.flow(client, callbacks[0], {state: 'different'}), ticket)).status, 403)
+  assert.equal((await f.confirm(flow, ticket, 'null')).status, 403)
+  assert.equal((await f.confirm(flow, ticket)).status, 302)
+  const fallback = await f.preview(flow, await f.pair(b))
+  assert.equal(fallback.status, 200)
+  assert.match(await fallback.text(), /Code expires.*UTC/)
+}))
+
+await test('immediate refresh retry returns identical tokens, expired retry revokes', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(account, client)
+  const [first, second] = await Promise.all([f.refresh(client, tokens.refresh_token), f.refresh(client, tokens.refresh_token)])
+  assert.deepEqual([first.status, second.status], [200, 200])
+  const [one, two] = await Promise.all([first.json(), second.json()])
+  assert.ok(one.access_token === two.access_token && one.refresh_token === two.refresh_token)
+  const stub = await f.account(account.account_id)
+  const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
+  await stub.expire(grantKey, {previousUntil: Date.now() - 1})
+  assert.equal((await f.refresh(client, tokens.refresh_token)).status, 400)
+  assert.equal((await f.mcp(one.access_token, 'ping')).status, 401)
+}))
