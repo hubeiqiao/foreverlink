@@ -1,4 +1,5 @@
 import {enchantName, english, gearSource} from './name-catalog.mjs'
+import {CLASSIC_ENCHANT_SLOTS, enchantSlots} from './web/shared/readiness-checks.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
@@ -61,24 +62,6 @@ const RANK_KEY = {head: ['head'], neck: ['neck'], shoulder: ['shoulder'], back: 
   hands: ['hands'], waist: ['waist'], legs: ['legs'], feet: ['feet'], finger: ['finger', 'finger2'], trinket: ['trinket', 'trinket2'],
   main: ['main'], off: ['off'], ranged: ['ranged']}
 const SLOT_ARG = {weapon: ['main', 'off'], ring: ['finger'], cloak: ['back']}
-// Translate inventory positions to the profession catalog's enchantSlot keys.
-const ENCHANT_SLOT = {1: 'head', 2: 'neck', 3: 'shoulder', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'boots',
-  9: 'bracer', 10: 'gloves', 11: 'ring', 12: 'ring', 15: 'cloak', 18: 'ranged'}
-const CLASSIC_ENCHANT_SLOTS = ['head', 'legs', 'chest', 'cloak', 'bracer', 'gloves', 'boots', 'weapon_1h', 'weapon_2h', 'shield', 'ranged']
-const SCOPE_WEAPONS = [2, 3, 18] // bow, gun, crossbow
-
-function enchantSlots(slot, row, detail) {
-  const loc = detail.equipLoc, type = row?.[6]
-  if (slot === 16) return [type === 'Two-Hand' || loc === 'INVTYPE_2HWEAPON' ? 'weapon_2h' : 'weapon_1h']
-  if (slot === 17) {
-    if (type === 'Shield' || loc === 'INVTYPE_SHIELD') return ['shield']
-    if (type === 'Held In Off-hand' || loc === 'INVTYPE_HOLDABLE') return ['offhand']
-    return row?.[4] === 2 || loc === 'INVTYPE_WEAPON' || loc === 'INVTYPE_WEAPONOFFHAND' ? ['weapon_1h'] : []
-  }
-  if (slot === 18 && !SCOPE_WEAPONS.includes(detail.subclass ?? (row?.[4] === 2 ? row[5] : null))) return []
-  return ENCHANT_SLOT[slot] ? [ENCHANT_SLOT[slot]] : []
-}
-
 function sourceKind(src) {
   if (src.startsWith('任务奖励')) return 'quest'
   if (src.startsWith('商人')) return 'vendor'

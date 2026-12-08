@@ -2,6 +2,7 @@ import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCash, characterState, defaultCharacter, feedStatus, itemNames, profName } from './live-tools.mjs'
 import {equipmentLoadout} from './gear-tools.mjs'
+import {observedDurability, observedPet, raidChecklist} from './web/shared/readiness-checks.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -214,16 +215,6 @@ function readinessObservation(kind, state, char, select, equipment) {
   }).sort((a, b) => (Date.parse(b.asOf) || 0) - (Date.parse(a.asOf) || 0))[0] ?? null
 }
 
-const observedPet = data => typeof data?.present === 'boolean' ? data : null
-
-function observedDurability(data) {
-  if (!Array.isArray(data?.items)) return null
-  const tracked = data.items.filter(Array.isArray).flatMap(([slot, , d]) =>
-    Number.isFinite(d?.cur) && Number.isFinite(d.max) && d.max > 0 ? [{slot, percent: Math.round(d.cur / d.max * 100)}] : [])
-  return tracked.length ? {observedSlots: tracked.length, lowestPercent: Math.min(...tracked.map(i => i.percent)),
-    low: tracked.filter(i => i.percent < 50)} : null
-}
-
 function observedHit(data, ratingOnly = false) {
   const hitModifier = Number.isFinite(data?.hitModifier) ? data.hitModifier : null
   const rangedHitRatingBonus = Number.isFinite(data?.ratingBonus?.rangedHit) ? data.ratingBonus.rangedHit : null
@@ -276,17 +267,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
     pet: pet && {...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})},
     as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
-    checklist: [
-      {check: 'level', status: meetsLevel == null ? 'unknown' : meetsLevel ? 'ready' : 'needs_level'},
-      {check: 'attunement', status: attunement.status === 'required' && attunement.item
-        ? attunement.owned > 0 ? 'ready' : attunement.owned === 0 ? 'missing_item' : 'unknown' : attunement.status},
-      {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
-      {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
-        ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
-      {check: 'pet', status: pet?.present === false ? 'call_pet' :
-        pet?.happiness == null ? pet ? 'observed' : 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
-      {check: 'hit', status: hit ? 'observed' : 'unknown'},
-    ],
+    checklist: raidChecklist({meetsLevel, attunement, durability, ammo, pet, hit}),
     notes: 'Raid availability tracks the published launch window. Personal access and lockout eligibility require in-game evidence.',
   }
 }
