@@ -4,316 +4,198 @@
 <meta charset="utf-8">
 <title>ForeverLink data layer</title>
 <!--
-  Source for docs/assets/data-layer.png and data-layer-social.png.
-  Facts: docs/DATA.md and docs/CAPABILITIES.md (48 fields, tempo per field as in tools/readme-art/data.py).
-  Render: node tools/readme-art/render-data-layer.mjs
-  Add #social to the URL for the 1200x630 card layout.
+  Source for docs/assets/data-layer.png (1600 wide) and docs/assets/data-layer-social.png (1200x630).
+  Facts: tools/readme-art/data.py (field list and tempo per field), docs/DATA.md and docs/CAPABILITIES.md.
+  Laid out at 1600 CSS px so a CSS px equals a pixel of the committed PNG. GitHub shows it at about
+  900 px, so no text is under 22 px here.
+  Render: see tools/readme-art/render-data-layer.cjs. Add #social to the URL for the 1200x630 card.
 -->
 <style>
   :root {
-    --bg: #0b0a08;
-    --ink: #f4efe4;
-    --soft: #b9b2a3;
-    --faint: #7d776c;
-    --gold: #e3bd72;
-    --gold-hi: #f6dca0;
-    --tile: rgba(255, 244, 222, 0.035);
-    --edge: rgba(255, 236, 200, 0.075);
-    --live: #e9c46a;
-    --open: #6cc4e8;
-    --pull: #f07a5a;
-    --reload: #b89cff;
-    --static: #8d887d;
-    --ease: cubic-bezier(.32,.72,0,1);
+    --bg: #0d1117;          /* GitHub dark canvas, so the image sits flush in dark mode */
+    --panel: #151b23;
+    --line: #262e39;
+    --line-hi: #343e4b;
+    --ink: #eef1f5;         /* 16.9:1 on --bg */
+    --soft: #a3adba;        /* 7.9:1 on --bg */
+    --gold: #e6c27a;        /* 10.9:1 on --bg */
+    --gold-dim: rgba(230, 194, 122, .14);
+    --gold-edge: rgba(230, 194, 122, .42);
+    --red: #f08c7a;         /* 7.3:1 on --bg */
+    --sans: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: var(--bg); }
   body {
-    width: 1200px;
-    font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    color: var(--ink);
-    -webkit-font-smoothing: antialiased;
-    font-synthesis: none;
-    font-variant-numeric: tabular-nums;
+    width: 1600px; font-family: var(--sans); color: var(--ink);
+    -webkit-font-smoothing: antialiased; font-synthesis: none; font-variant-numeric: tabular-nums;
   }
-  .frame {
-    position: relative;
-    width: 1200px;
-    padding: 60px 64px 44px;
-    overflow: hidden;
-    background:
-      radial-gradient(900px 520px at 12% -8%, rgba(227, 189, 114, 0.13), transparent 62%),
-      radial-gradient(700px 500px at 100% 40%, rgba(108, 196, 232, 0.045), transparent 60%),
-      var(--bg);
-  }
-  .frame::before {
-    /* faint star-dust grid of dots */
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background-image: radial-gradient(rgba(255, 236, 200, 0.07) 1px, transparent 1.2px);
-    background-size: 24px 24px;
-    mask-image: radial-gradient(1000px 600px at 20% 0%, #000 0%, transparent 70%);
-  }
-  svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .frame { width: 1600px; padding: 84px 96px 80px; background: var(--bg); }
+  code { font-family: var(--mono); font-size: .92em; letter-spacing: -0.01em; }
 
-  /* ---------- Header ---------- */
-  .head { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; }
-  .numbers { display: flex; gap: 64px; align-items: flex-end; }
-  .num b {
-    display: block; font-size: 128px; line-height: .8; font-weight: 600; letter-spacing: -0.055em;
-    background: linear-gradient(180deg, var(--gold-hi) 10%, #c99a4a 100%);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-  }
-  .num span { display: block; margin-top: 18px; font-size: 19px; font-weight: 500; color: var(--soft); letter-spacing: -0.01em; }
+  h1 { font-size: 52px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
+  h1 em { font-style: normal; color: var(--gold); }
+  h2 { font-size: 28px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
 
-  .flow { display: flex; align-items: flex-start; width: 640px; padding-bottom: 2px; }
-  .node { width: 104px; display: flex; flex-direction: column; align-items: center; text-align: center; }
-  .orb {
-    width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; color: var(--gold);
-    background: radial-gradient(circle at 50% 30%, rgba(227,189,114,.16), rgba(227,189,114,.03) 70%);
-    box-shadow: inset 0 0 0 1px rgba(227,189,114,.28), 0 0 32px rgba(227,189,114,.10);
-  }
-  .orb svg.i { width: 28px; height: 28px; }
-  .node .t { margin-top: 14px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-  .node .s { margin-top: 4px; font-size: 12.5px; line-height: 1.35; color: var(--faint); }
-  .wire { flex: 1; height: 64px; position: relative; margin: 0 -6px; }
-  .wire i { position: absolute; top: 50%; display: block; }
-  .wire .track { left: 8px; right: 8px; height: 2px; margin-top: -1px;
-    background: radial-gradient(circle, rgba(227,189,114,.45) 0.9px, transparent 1.3px) 0 0 / 6px 2px repeat-x; }
-  .wire .trail { width: 48%; height: 2px; margin-top: -1px; border-radius: 2px;
-    background: linear-gradient(90deg, rgba(227,189,114,0), rgba(246,220,160,.95)); }
-  .wire .head { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #fff3cf;
-    box-shadow: 0 0 6px 2px rgba(246,220,160,.8), 0 0 18px 6px rgba(227,189,114,.35); }
+  /* ---------- Matrix: what syncs x how it updates ---------- */
+  .matrix { margin-top: 48px; width: 100%; border-collapse: collapse; }
+  .matrix th, .matrix td { height: 60px; font-size: 24px; text-align: center; padding: 0 8px; }
+  .matrix thead th { height: auto; padding: 0 8px 20px; vertical-align: bottom; border-bottom: 1px solid var(--line-hi); }
+  .matrix thead th b { display: block; font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+  .matrix thead th span { display: block; margin-top: 6px; font-size: 22px; font-weight: 400; color: var(--soft); }
+  .matrix th:first-child, .matrix td:first-child { text-align: left; padding-left: 0; width: 440px; }
+  .matrix th:last-child, .matrix td:last-child { text-align: right; padding-right: 0; width: 120px; }
+  .matrix tbody td { border-bottom: 1px solid var(--line); }
+  .matrix tbody td:first-child { font-weight: 500; }
+  .matrix tbody td:last-child { color: var(--soft); }
+  .cell { display: inline-grid; place-items: center; min-width: 52px; height: 40px; padding: 0 12px; border-radius: 10px;
+    background: rgba(238, 241, 245, .07); box-shadow: inset 0 0 0 1px var(--line-hi); color: var(--ink); font-weight: 600; }
+  .matrix tfoot td { height: 76px; font-weight: 600; color: var(--ink); }
+  .matrix tfoot td:first-child { color: var(--soft); font-weight: 500; }
+  .matrix tfoot td:last-child { color: var(--gold); font-size: 28px; }
 
-  /* ---------- Tempo legend ---------- */
-  .tempo { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 52px; gap: 14px; }
-  .tp { display: flex; align-items: center; gap: 14px; }
-  .tp .glyph { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; flex: none; }
-  .tp .glyph svg.i { width: 26px; height: 26px; }
-  .tp b { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
-  .tp span { display: block; margin-top: 5px; font-size: 13px; color: var(--soft); white-space: nowrap; }
-  .c-live { color: var(--live); }   .bg-live { background: rgba(233,196,106,.11); }
-  .c-open { color: var(--open); }   .bg-open { background: rgba(108,196,232,.10); }
-  .c-pull { color: var(--pull); }   .bg-pull { background: rgba(240,122,90,.11); }
-  .c-reload { color: var(--reload); } .bg-reload { background: rgba(184,156,255,.10); }
-  .c-static { color: var(--static); } .bg-static { background: rgba(141,136,125,.12); }
+  /* ---------- Flow: where it goes ---------- */
+  .flow { margin-top: 72px; display: flex; align-items: stretch; }
+  .node { flex: 1; padding: 26px 28px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-hi); }
+  .node b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.015em; }
+  .node span { display: block; margin-top: 8px; font-size: 22px; line-height: 1.35; color: var(--soft); }
+  .node.end { background: linear-gradient(180deg, rgba(230,194,122,.10), rgba(230,194,122,.04)); box-shadow: inset 0 0 0 1.5px var(--gold-edge); }
+  .node.end b { color: var(--gold); }
+  .arrow { flex: none; width: 64px; display: grid; place-items: center; color: var(--soft); }
+  .arrow svg { width: 40px; height: 20px; }
 
-  /* ---------- Family tiles ---------- */
-  .tiles { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 26px; }
-  .tile {
-    position: relative; height: 136px; border-radius: 20px; padding: 18px 18px 16px;
-    background: var(--tile); box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 rgba(255,240,210,.06);
-    display: flex; flex-direction: column;
-  }
-  .tile .top { display: flex; justify-content: space-between; align-items: flex-start; }
-  .tile .top svg.i { width: 36px; height: 36px; color: var(--gold); stroke-width: 1.3; filter: drop-shadow(0 0 10px rgba(227,189,114,.35)); }
-  .tile .top b { font-size: 34px; font-weight: 600; letter-spacing: -0.04em; line-height: .9; color: var(--ink); }
-  .tile .name { margin-top: auto; font-size: 14.5px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.25; color: var(--ink); }
-  .dots { display: flex; gap: 5px; margin-top: 10px; }
-  .dots i { width: 9px; height: 9px; border-radius: 50%; display: block; }
-  .dots i.L { background: var(--live); box-shadow: 0 0 8px rgba(233,196,106,.55); }
-  .dots i.O { background: var(--open); }
-  .dots i.P { background: var(--pull); }
-  .dots i.S { background: var(--reload); }
-  .dots i.K { background: transparent; box-shadow: inset 0 0 0 1.5px var(--static); }
+  /* ---------- Examples ---------- */
+  .ex-head { margin-top: 72px; display: flex; align-items: baseline; justify-content: space-between; }
+  .examples { margin-top: 24px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+  .ex { padding: 24px 26px 26px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; }
+  .tag { align-self: flex-start; font-size: 22px; font-weight: 500; color: var(--gold); padding: 3px 14px; border-radius: 99px; background: var(--gold-dim); }
+  .ex .do { margin-top: 18px; margin-bottom: 4px; font-size: 24px; line-height: 1.3; color: var(--soft); }
+  .ex .get { margin-top: auto; padding-top: 18px; font-size: 24px; line-height: 1.3; color: var(--ink); display: flex; gap: 10px; }
+  .ex .get i { font-style: normal; color: var(--gold); flex: none; }
 
-  /* ---------- Traces ---------- */
-  .traces { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 40px; }
-  .trace {
-    border-radius: 22px; padding: 6px;
-    background: rgba(255,244,222,.025); box-shadow: inset 0 0 0 1px rgba(255,236,200,.06);
-  }
-  .trace .core {
-    border-radius: 17px; padding: 20px 20px 18px; height: 100%;
-    background: linear-gradient(180deg, rgba(255,244,222,.045), rgba(255,244,222,.015));
-    box-shadow: inset 0 1px 0 rgba(255,240,210,.08);
-  }
-  .story { display: flex; align-items: center; }
-  .step { width: 48px; height: 48px; border-radius: 15px; display: grid; place-items: center; flex: none;
-    background: rgba(255,244,222,.06); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(255,236,200,.08); }
-  .step.end { background: rgba(227,189,114,.13); color: var(--gold); box-shadow: inset 0 0 0 1px rgba(227,189,114,.3), 0 0 28px rgba(227,189,114,.12); }
-  .link { flex: 1; position: relative; height: 48px; }
-  .link svg.line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .chip { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    display: flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px; border-radius: 99px;
-    background: #15130f; box-shadow: inset 0 0 0 1px rgba(255,236,200,.10); font-size: 13px; font-weight: 600; white-space: nowrap; }
-  .chip svg.i { width: 16px; height: 16px; stroke-width: 1.8; }
-  .caps { display: flex; justify-content: space-between; margin-top: 14px; gap: 12px; }
-  .caps .a { font-size: 15px; color: var(--ink); line-height: 1.3; max-width: 170px; align-self: flex-end; padding-bottom: 1px; }
-  .caps .z { text-align: right; }
-  .caps .z small { display: block; font-size: 12.5px; color: var(--faint); }
-  .caps .z strong { display: block; margin-top: 2px; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; color: var(--gold-hi); }
-
-  /* ---------- Footer ---------- */
-  .foot { position: relative; display: flex; align-items: center; justify-content: space-between; margin-top: 34px; }
-  .never { display: flex; gap: 26px; font-size: 13.5px; color: var(--soft); }
-  .never span { display: flex; align-items: center; gap: 8px; }
-  .never svg.i { width: 17px; height: 17px; color: var(--pull); stroke-width: 1.7; }
-  .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
-  .brand svg.i { width: 20px; height: 20px; color: var(--gold); }
+  /* ---------- Never read ---------- */
+  .never { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 40px; font-size: 24px; }
+  .never h2 { font-size: 24px; }
+  .never span { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+  .never svg { width: 24px; height: 24px; fill: none; stroke: var(--red); stroke-width: 2; stroke-linecap: round; }
+  .brand { margin-left: auto; font-weight: 600; color: var(--soft); }
 
   /* ---------- Social card (1200x630) ---------- */
-  .tagline { display: none; font-size: 17px; font-weight: 500; color: var(--soft); letter-spacing: -0.01em; }
-  body.social .frame { height: 630px; padding: 58px 64px 0; }
-  body.social .traces, body.social .never { display: none; }
-  body.social .tagline { display: block; }
-  body.social .num b { font-size: 112px; }
-  body.social .num span { margin-top: 14px; font-size: 18px; }
-  body.social .numbers { gap: 52px; }
-  body.social .flow { width: 600px; }
-  body.social .tempo { margin-top: 34px; }
-  body.social .tiles { margin-top: 20px; gap: 10px; }
-  body.social .tile { height: 118px; padding: 15px 16px 14px; }
-  body.social .tile .top svg.i { width: 32px; height: 32px; }
-  body.social .tile .top b { font-size: 30px; }
-  body.social .foot { margin-top: 24px; }
+  .social { display: none; }
+  body.is-social { width: 1200px; }
+  body.is-social .frame { display: none; }
+  body.is-social .social { display: flex; flex-direction: column; width: 1200px; height: 630px; padding: 72px 72px 64px; background: var(--bg); }
+  .social h1 { font-size: 60px; }
+  .social .flow { margin-top: auto; }
+  .social .node { padding: 24px 22px; }
+  .social .node b { font-size: 25px; }
+  .social .node span { font-size: 21px; }
+  .social .arrow { width: 40px; }
+  .social .arrow svg { width: 28px; }
+  .social .sub { margin-top: 28px; font-size: 30px; color: var(--soft); letter-spacing: -0.01em; }
+  .social .node b { white-space: nowrap; }
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute">
-  <defs>
-    <!-- families -->
-    <symbol id="helm" viewBox="0 0 24 24"><path d="M5 20.5V12a7 7 0 0 1 14 0v8.5h-4.2l-1-4.5h-3.6l-1 4.5z"/><path d="M8 11.5h8M12 5V2.5"/></symbol>
-    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 2.8v5.4c0 4.4-2.9 8-7 9.8-4.1-1.8-7-5.4-7-9.8V5.8z"/><path d="M12 7.5v9M8.5 11h7"/></symbol>
-    <symbol id="spark" viewBox="0 0 24 24"><path d="M11 3l1.9 5.6L18.5 10.5l-5.6 1.9L11 18l-1.9-5.6L3.5 10.5l5.6-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
-    <symbol id="scroll" viewBox="0 0 24 24"><path d="M8 4h10a2 2 0 0 1 0 4h-2v10a2 2 0 0 1-2 2H5a2 2 0 0 1 0-4h1V6a2 2 0 0 1 2-2z"/><path d="M6 16h7v2a2 2 0 0 0 1 1.7M9.5 9h3.5M9.5 12.5h3.5"/></symbol>
-    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="16" r="4.5"/><path d="M11.2 12.8L20 4M16 8l2.5 2.5M18.5 5.5L21 8"/></symbol>
-    <symbol id="hammer" viewBox="0 0 24 24"><path d="M13.5 10.5L4 20"/><path d="M11 6.5l3.5-3.5 6.5 6.5-3.5 3.5z"/><path d="M14.5 3L17 1.5"/></symbol>
-    <symbol id="pouch" viewBox="0 0 24 24"><path d="M9 4h6l-1.6 3.2C17 8.8 19 11.8 19 15.5A4.5 4.5 0 0 1 14.5 20h-5A4.5 4.5 0 0 1 5 15.5c0-3.7 2-6.7 5.6-8.3z"/><path d="M10.5 7.2h3M9 7.5L7.5 6M15 7.5l1.5-1.5"/><circle cx="12" cy="14" r="2.2"/></symbol>
-    <symbol id="scales" viewBox="0 0 24 24"><path d="M12 4v16M8 20h8M5 7h14M12 4l0 0"/><path d="M5 7l-2.8 6a2.8 2.8 0 0 0 5.6 0z"/><path d="M19 7l-2.8 6a2.8 2.8 0 0 0 5.6 0z"/></symbol>
-    <symbol id="coins" viewBox="0 0 24 24"><ellipse cx="9" cy="6.5" rx="6" ry="2.5"/><path d="M3 6.5v4c0 1.4 2.7 2.5 6 2.5M3 10.5v4c0 1.4 2.7 2.5 6 2.5M15 6.5v3"/><circle cx="16" cy="15.5" r="5"/><circle cx="16" cy="15.5" r="2"/></symbol>
-    <symbol id="swords" viewBox="0 0 24 24"><path d="M4.5 3l10 10M19.5 3l-10 10"/><path d="M12 15.5l5-5M7 10.5l5 5M14.5 13l4 4M9.5 13l-4 4"/><circle cx="19.2" cy="17.7" r="1"/><circle cx="4.8" cy="17.7" r="1"/></symbol>
-    <!-- tempos -->
-    <symbol id="pulse" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="6" opacity=".7"/><circle cx="12" cy="12" r="9.8" opacity=".35"/></symbol>
-    <symbol id="door" viewBox="0 0 24 24"><path d="M3.5 21h17M6 21V3.5h12V21"/><path d="M6 3.5l7.5 2.2V21" /><circle cx="11.3" cy="13" r=".6" fill="currentColor"/></symbol>
-    <symbol id="flame" viewBox="0 0 24 24"><path d="M12 2.8c.9 3.4 5.5 5.6 5.5 10.6a5.5 5.5 0 0 1-11 0c0-2.6 1.4-4.3 2.6-5.4.2 1.7 1 2.7 2 3.2.5-2.7-.1-5.6.9-8.4z"/><path d="M12 20c-1.6 0-2.6-1.1-2.6-2.5 0-1.5 1.3-2.4 1.8-3.6.9 1 3.4 2 3.4 3.6 0 1.4-1 2.5-2.6 2.5z"/></symbol>
-    <symbol id="reload" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 3.5v4.2h-4.2"/></symbol>
-    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6.3C9.8 4.8 6.9 4.3 3.5 4.7v14c3.4-.4 6.3.1 8.5 1.6 2.2-1.5 5.1-2 8.5-1.6v-14c-3.4-.4-6.3.1-8.5 1.6z"/><path d="M12 6.3v14"/></symbol>
-    <!-- path -->
-    <symbol id="tower" viewBox="0 0 24 24"><path d="M5 21V8.5h2.5V5H10v3.5h4V5h2.5v3.5H19V21z"/><path d="M10 21v-4a2 2 0 0 1 4 0v4M3 21h18M10.5 12h3"/></symbol>
-    <symbol id="sieve" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20h7M12 16.5V20"/><path d="M8 8h8l-3 3.4v2.6l-2-1v-1.6z"/></symbol>
-    <symbol id="vault" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/><path d="M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></symbol>
-    <symbol id="ask" viewBox="0 0 24 24"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5z"/><path d="M12 7.2l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></symbol>
-    <!-- traces -->
-    <symbol id="cloak" viewBox="0 0 24 24"><path d="M9 3.5h6l1.2 3L19.5 20c-2.4 1-4.9 1-7.5 0-2.6 1-5.1 1-7.5 0L7.8 6.5z"/><circle cx="12" cy="5.8" r="1.1"/><path d="M10 9.5L9 19.5M14 9.5l1 10"/></symbol>
-    <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20h16M4 4v16"/><path d="M7 15l4-4.5 3 3 5.5-6"/><path d="M16 7.5h3.5V11"/></symbol>
-    <symbol id="gem" viewBox="0 0 24 24"><path d="M7 4h10l4 5-9 11.5L3 9z"/><path d="M3 9h18M12 20.5L8.5 9 10 4M12 20.5L15.5 9 14 4"/></symbol>
-    <symbol id="hourcoin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></symbol>
-    <symbol id="no" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol>
-    <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
-
-    <linearGradient id="wireG" x1="0" x2="1" y1="0" y2="0">
-      <stop offset="0" stop-color="#e3bd72" stop-opacity=".15"/>
-      <stop offset=".5" stop-color="#e3bd72" stop-opacity=".75"/>
-      <stop offset="1" stop-color="#e3bd72" stop-opacity=".15"/>
-    </linearGradient>
-    <radialGradient id="packet">
-      <stop offset="0" stop-color="#fff3cf"/>
-      <stop offset=".35" stop-color="#f6dca0" stop-opacity=".9"/>
-      <stop offset="1" stop-color="#e3bd72" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-</svg>
 
 <div class="frame">
-  <header class="head">
-    <div class="numbers">
-      <div class="num"><b>10</b><span>kinds of data</span></div>
-      <div class="num"><b>48</b><span>fields synced</span></div>
-    </div>
+  <h1><em>10</em> kinds of data, <em>48</em> fields</h1>
 
-    <div class="flow" id="flow"></div>
-  </header>
+  <table class="matrix">
+    <thead><tr id="mhead"></tr></thead>
+    <tbody id="mbody"></tbody>
+    <tfoot><tr id="mfoot"></tr></tfoot>
+  </table>
 
-  <section class="tempo" id="tempo"></section>
-  <section class="tiles" id="tiles"></section>
-  <section class="traces" id="traces"></section>
+  <div class="flow" id="flow"></div>
 
-  <footer class="foot">
-    <div class="never" id="never"></div>
-    <div class="tagline">Your WoW Forever character, in ChatGPT and Claude</div>
-    <div class="brand"><svg class="i"><use href="#link"/></svg>ForeverLink</div>
-  </footer>
+  <div class="ex-head"><h2>For example</h2></div>
+  <div class="examples" id="examples"></div>
+
+  <div class="never" id="never"></div>
+</div>
+
+<div class="social">
+  <h1>Your WoW Forever character,<br>in <em>ChatGPT</em> or <em>Claude</em></h1>
+  <div class="sub">10 kinds of data, 48 fields, read-only</div>
+  <div class="flow" id="sflow"></div>
 </div>
 
 <script>
-const ic = (id, cls = "") => `<svg class="i ${cls}"><use href="#${id}"/></svg>`;
-
-// Pipeline: game -> companion -> storage -> AI
-const nodes = [
-  ["tower", "WoW Forever", "addon + game log"],
-  ["sieve", "Your PC", "keeps only you"],
-  ["vault", "Your storage", "local or your Worker"],
-  ["ask", "Your AI", "8 read-only tools"],
-];
-function wire(i) {
-  // Dotted track with a comet: a fading trail ending in a bright packet, offset per wire.
-  const p = [0.62, 0.78, 0.9][i];
-  return `<div class="wire"><i class="track"></i><i class="trail" style="left:${(p*100-48).toFixed(0)}%"></i><i class="head" style="left:${(p*100).toFixed(0)}%"></i></div>`;
-}
-document.getElementById("flow").innerHTML = nodes.map((n, i) =>
-  `<div class="node"><div class="orb">${ic(n[0])}</div><div class="t">${n[1]}</div><div class="s">${n[2]}</div></div>` +
-  (i < nodes.length - 1 ? wire(i) : "")).join("");
-
-// Update tempos. Counts must add up to 48.
+// Update tempos, in column order. Keys match tools/readme-art/data.py (L live, O open, C combat log, S /reload, K catalog).
 const tempos = [
-  ["L", "live",   "pulse",  24, "live, 1–3 s"],
-  ["O", "open",   "door",   10, "when you open a panel"],
-  ["P", "pull",   "flame",   1, "after a boss pull"],
-  ["S", "reload", "reload",  8, "on /reload"],
-  ["K", "static", "book",    5, "addon catalog"],
+  ["L", "Live", "1–3 s"],
+  ["O", "Panel open", "bank, AH, mailbox"],
+  ["C", "Boss pull", "when log flushes"],
+  ["S", "<code>/reload</code>", "within 5 min"],
+  ["K", "Addon catalog", "on addon update"],
 ];
-document.getElementById("tempo").innerHTML = tempos.map(t =>
-  `<div class="tp"><div class="glyph bg-${t[1]} c-${t[1]}">${ic(t[2])}</div><div><b class="c-${t[1]}">${t[3]}</b><span>${t[4]}</span></div></div>`).join("");
-
-// Families: field tempos in the order of tools/readme-art/data.py (L live, O open, P pull, S reload, K catalog).
+// Field tempos per family, field by field in the order of tools/readme-art/data.py.
 const fams = [
-  ["helm",   "Character & stats",        "LLLLLLLO"],
-  ["shield", "Gear & durability",        "LLLOK"],
-  ["spark",  "Action bars, spells & pet","LLLLK"],
-  ["scroll", "Quests & chains",          "LOSK"],
-  ["key",    "Reputation & attunements", "LSK"],
-  ["hammer", "Professions & recipes",    "LOSK"],
-  ["pouch",  "Bags, bank & money",       "LOSS"],
-  ["scales", "Auction house & prices",   "OOOOOS"],
-  ["coins",  "Farming, loot & income",   "LLLLSS"],
-  ["swords", "Combat & encounters",      "LLP"],
+  ["Character & stats",         "LLLLLLLO"],
+  ["Gear & durability",         "LLLOK"],
+  ["Action bars, spells & pet", "LLLLK"],
+  ["Quests & chains",           "LOSK"],
+  ["Reputation & attunements",  "LSK"],
+  ["Professions & recipes",     "LOSK"],
+  ["Bags, bank & money",        "LOSS"],
+  ["Auction house & prices",    "OOOOOS"],
+  ["Farming, loot & income",    "LLLLSS"],
+  ["Combat & encounters",       "LLC"],
 ];
-const total = fams.reduce((s, f) => s + f[2].length, 0);
-const tally = {}; fams.forEach(f => [...f[2]].forEach(k => tally[k] = (tally[k] || 0) + 1));
-const expect = { L: 24, O: 10, P: 1, S: 8, K: 5 };
-if (total !== 48 || Object.keys(expect).some(k => tally[k] !== expect[k])) throw new Error("field tally mismatch " + JSON.stringify(tally));
-document.getElementById("tiles").innerHTML = fams.map(f =>
-  `<div class="tile"><div class="top">${ic(f[0])}<b>${f[2].length}</b></div>
-   <div class="name">${f[1]}</div>
-   <div class="dots">${[...f[2]].map(k => `<i class="${k}"></i>`).join("")}</div></div>`).join("");
+const count = (s, k) => [...s].filter(c => c === k).length;
+const total = fams.reduce((n, f) => n + f[1].length, 0);
+const tally = Object.fromEntries(tempos.map(t => [t[0], fams.reduce((n, f) => n + count(f[1], t[0]), 0)]));
+const expect = { L: 24, O: 10, C: 1, S: 8, K: 5 };
+if (fams.length !== 10 || total !== 48 || tempos.some(t => tally[t[0]] !== expect[t[0]]))
+  throw new Error("field tally mismatch " + JSON.stringify(tally));
 
-// Traces: action -> tempo -> what your AI can answer. From the worked examples in docs/DATA.md.
-const traces = [
-  { a: "cloak", at: "Equip Emberscale Cape", t: ["live", "pulse", "1–3 s"],    z: "shield", tool: "Onyxia readiness", res: "Fire resistance +4" },
-  { a: "scales", at: "Close the auction house",      t: ["open", "door", "on close"], z: "chart",  tool: "Price history",    res: "Craft profit" },
-  { a: "gem",   at: "Loot an Arcane Crystal",        t: ["live", "pulse", "1–3 s"],  z: "coins",  tool: "Farm session",     res: "Gold per hour" },
+document.getElementById("mhead").innerHTML =
+  `<th></th>` + tempos.map(t => `<th><b>${t[1]}</b><span>${t[2]}</span></th>`).join("") + `<th><b>Fields</b><span>&nbsp;</span></th>`;
+document.getElementById("mbody").innerHTML = fams.map(f =>
+  `<tr><td>${f[0].replace("&", "&amp;")}</td>` +
+  tempos.map(t => { const n = count(f[1], t[0]); return `<td>${n ? `<span class="cell">${n}</span>` : ""}</td>`; }).join("") +
+  `<td>${f[1].length}</td></tr>`).join("");
+document.getElementById("mfoot").innerHTML =
+  `<td>Total</td>` + tempos.map(t => `<td>${tally[t[0]]}</td>`).join("") + `<td>${total}</td>`;
+
+// Path from the game to the assistant. Facts: README and docs/DATA.md.
+const arrow = `<div class="arrow"><svg viewBox="0 0 40 20"><path d="M2 10h34M28 3l8 7-8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
+const nodes = [
+  ["WoW Forever", "ForeverLink addon and the game’s own logs"],
+  ["Your PC", "Companion keeps only your character"],
+  ["Your storage", "This PC or your own Cloudflare Worker"],
+  ["ChatGPT or Claude", "8 read-only tools"],
 ];
-document.getElementById("traces").innerHTML = traces.map(tr =>
-  `<div class="trace"><div class="core">
-     <div class="story">
-       <div class="step">${ic(tr.a)}</div>
-       <div class="link">
-         <svg class="line" viewBox="0 0 100 48" preserveAspectRatio="none">
-           <defs><linearGradient id="g-${tr.a}" x1="0" x2="1"><stop offset="0" stop-color="#f4efe4" stop-opacity=".12"/><stop offset="1" stop-color="#e3bd72" stop-opacity=".8"/></linearGradient></defs>
-           <line x1="2" y1="24" x2="98" y2="24" stroke="url(#g-${tr.a})" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-         </svg>
-         <div class="chip c-${tr.t[0]}">${ic(tr.t[1])}${tr.t[2]}</div>
-       </div>
-       <div class="step end">${ic(tr.z)}</div>
-     </div>
-     <div class="caps"><div class="a">${tr.at}</div><div class="z"><small>${tr.tool}</small><strong>${tr.res}</strong></div></div>
-   </div></div>`).join("");
+const flow = nodes.map((n, i) => `<div class="node${i === nodes.length - 1 ? " end" : ""}"><b>${n[0]}</b><span>${n[1]}</span></div>`).join(arrow);
+document.getElementById("flow").innerHTML = flow;
+const short = [
+  ["WoW Forever", "Addon and game logs"],
+  ["Your PC", "Your character only"],
+  ["Your storage", "This PC or your Worker"],
+  ["ChatGPT or Claude", "8 read-only tools"],
+];
+document.getElementById("sflow").innerHTML =
+  short.map((n, i) => `<div class="node${i === short.length - 1 ? " end" : ""}"><b>${n[0]}</b><span>${n[1]}</span></div>`).join(arrow);
 
-document.getElementById("never").innerHTML =
-  ["Memory reading", "Input automation", "Chat text", "Other players’ names"]
-  .map(s => `<span>${ic("no")}${s}</span>`).join("");
+// One worked example per tempo, from docs/DATA.md "Worked examples".
+const examples = [
+  ["Live", "You loot an Arcane Crystal", "Gold per hour for the zone"],
+  ["Panel open", "You close the auction house", "Price history and craft costs"],
+  ["Boss pull", "You kill a boss", "Your DPS from pull to kill"],
+  ["<code>/reload</code>", "You <code>/reload</code> after turning in quests", "Quest chain steps marked done"],
+];
+document.getElementById("examples").innerHTML = examples.map(e =>
+  `<div class="ex"><span class="tag">${e[0]}</span><div class="do">${e[1]}</div><div class="get"><i>→</i>${e[2]}</div></div>`).join("");
 
-if (location.hash === "#social") document.body.classList.add("social");
+const no = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>`;
+document.getElementById("never").innerHTML = `<h2>Never collected</h2>` +
+  ["Game memory", "Chat text", "Other players’ names"].map(s => `<span>${no}${s}</span>`).join("") +
+  `<span class="brand">ForeverLink</span>`;
+
+
+if (location.hash === "#social") document.body.classList.add("is-social");
 </script>
 </body>
 </html>

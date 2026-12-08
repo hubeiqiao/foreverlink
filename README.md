@@ -74,7 +74,7 @@ English is the default for localized lookup names. Where a view supports it, pas
 ## What it sees
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten data families and 48 fields, each tagged with how it updates: live from addon events in 1 to 3 seconds, when you open a game panel, after a boss pull, on /reload, or from installed addon catalogs. The companion filters other players and keeps one character." width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected." width="100%"></a>
 </p>
 
 The ForeverLink addon alone covers everything marked 1–3 s, on open and after pull. Questie, Auctionator, Journalator, Syndicator, BagBrother, Attune and the DungeonsForever suite add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
