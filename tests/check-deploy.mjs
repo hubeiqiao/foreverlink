@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {parse} from 'smol-toml'
-import {isWorkerName, parseWorkersDevOrigin, renderCloudConfig, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../deploy.mjs'
+import {isWorkerName, parseWorkersDevOrigin, renderCloudConfig, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../server/deploy.mjs'
 
-const template = await readFile(new URL('../wrangler.example.toml', import.meta.url), 'utf8')
+const template = await readFile(new URL('../examples/wrangler.example.toml', import.meta.url), 'utf8')
 const accountId = 'a'.repeat(32)
 const secondId = 'b'.repeat(32)
 const name = 'guild-mcp'
@@ -16,6 +16,7 @@ for (const invalid of ['', '-guild', 'Guild', 'guild.mcp', 'guild/mcp', 'guild\n
 
 const rendered = parse(renderWranglerConfig(template, {name, ownerId: 'owner-0123abcd', origin, accountId}))
 assert.equal(rendered.name, name)
+assert.equal(rendered.main, 'server/oauth.mjs')
 assert.equal(rendered.account_id, accountId)
 assert.equal(rendered.vars.OAUTH_OWNER_ID, 'owner-0123abcd')
 assert.equal(rendered.vars.OAUTH_ORIGIN, origin)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { companionQuery } from '../companion-tools.mjs'
-import { callTool } from '../mcp-core.mjs'
-import { resolveTool } from '../tool-query.mjs'
+import { companionQuery } from '../server/companion-tools.mjs'
+import { callTool } from '../server/mcp-core.mjs'
+import { resolveTool } from '../server/tool-query.mjs'
 
 const now = 1796410000
 const id = 'synthetic-owner'

@@ -1,10 +1,10 @@
-import w from './worker.mjs'
-import {assembleState} from './mcp-core.mjs'
-import {executeTool, tools} from './tool-query.mjs'
+import w from '../server/worker.mjs'
+import {assembleState} from '../server/mcp-core.mjs'
+import {executeTool, tools} from '../server/tool-query.mjs'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
-import {fixture} from './tests/eval/fixture.mjs'
-import {checkIconRoutes, checkServerIcons} from './tests/check-icons.mjs'
+import {fixture} from './eval/fixture.mjs'
+import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 const d=process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2])) : fixture().snapshot
 const e={READ_TOKEN:'r'.repeat(32),WRITE_TOKEN:'w'.repeat(32),DATA:{put:(_,v)=>e.v=v,get:()=>JSON.parse(e.v)}}
 const call=(token,body,put=false)=>w.fetch(new Request('https://example.org/'+(put?'snapshot':'mcp'),{method:put?'PUT':'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)}),e)

@@ -1,15 +1,16 @@
 import {spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile} from 'node:fs/promises'
-import {dirname, join} from 'node:path'
+import {join} from 'node:path'
 import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
 
-const root = dirname(fileURLToPath(import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
 const configFile = join(root, 'forever.config.json')
-const template = join(root, 'wrangler.example.toml')
+const template = join(root, 'examples', 'wrangler.example.toml')
 const wranglerFile = join(root, 'wrangler.toml')
+const privateMain = 'server/oauth.mjs'
 const placeholder = '0'.repeat(32)
 const pendingOrigin = 'https://foreverlink.invalid'
 const legacyPendingOrigin = 'https://forever-mcp.invalid'
@@ -39,6 +40,7 @@ function withTemplateOrigin(raw, origin) {
 export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin = pendingOrigin, accountId}) {
   const rendered = withTemplateOrigin(raw, origin)
     .replace(/^name = "foreverlink"$/m, () => `name = ${JSON.stringify(name)}`)
+    .replace(/^main = "\.\.\/server\/oauth\.mjs"$/m, `main = "${privateMain}"`)
     .replace(/^OAUTH_OWNER_ID = "owner"$/m, () => `OAUTH_OWNER_ID = ${JSON.stringify(ownerId)}`)
   return accountId ? withAccountId(rendered, accountId) : rendered
 }
@@ -108,7 +110,11 @@ export function resolveAccountId(identity, configuredId) {
   return accountId
 }
 
-function wrangler(args, {config = wranglerFile, accountId} = {}) {
+function legacyPrivateEntrypoint(main) {
+  if (main === 'oauth.mjs' || main === './oauth.mjs' || main === '.\\oauth.mjs') return privateMain
+}
+
+function wrangler(args, {config = wranglerFile, accountId, entrypoint} = {}) {
   const env = {...process.env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_SEND_METRICS: 'false'}
   if (accountId) env.CLOUDFLARE_ACCOUNT_ID = accountId
   const login = args[0] === 'login'
@@ -121,7 +127,8 @@ function wrangler(args, {config = wranglerFile, accountId} = {}) {
     for (const marker of agentMarkers) delete env[marker]
     if (env.HOME === '/home/jules' && env.USER === 'swebot') delete env.USER
   }
-  const result = spawnSync(process.execPath, [wranglerCli, ...args, '--config', config], {
+  const commandArgs = entrypoint ? [args[0], entrypoint, ...args.slice(1)] : args
+  const result = spawnSync(process.execPath, [wranglerCli, ...commandArgs, '--config', config], {
     cwd: root, encoding: 'utf8', stdio: login ? 'inherit' : 'pipe', windowsHide: true, env,
   })
   if (result.error || result.status !== 0) {
@@ -229,13 +236,14 @@ async function deploy({name, 'account-id': requestedAccount}) {
     const secrets = join(folder, 'bindings.json')
     await writeFile(secrets, JSON.stringify({WRITE_TOKEN: writeToken, OWNER_TOKEN: ownerToken}), {mode: 0o600, flag: 'wx'})
     const deployArgs = ['deploy', '--secrets-file', secrets]
+    const deployment = {accountId, entrypoint: legacyPrivateEntrypoint(config.main)}
     if (needsOrigin) {
       // The .invalid origin rejects requests until the second deploy sets the real origin.
-      origin = parseWorkersDevOrigin(wrangler(deployArgs, {accountId}), config.name)
+      origin = parseWorkersDevOrigin(wrangler(deployArgs, deployment), config.name)
       if (!origin) throw new DeployError('Wrangler did not report a workers.dev URL for the Worker. Check the workers.dev route and rerun npm run deploy.')
       await replacePrivate(wranglerFile, withTemplateOrigin(raw, origin))
     }
-    const output = wrangler(deployArgs, {accountId})
+    const output = wrangler(deployArgs, deployment)
     if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
       throw new DeployError('Wrangler did not confirm a deployed version. Check your Worker configuration and rerun npm run deploy.')
     }
@@ -247,7 +255,7 @@ async function deploy({name, 'account-id': requestedAccount}) {
 In ChatGPT on the web, open Plugins (or Apps), add a custom MCP server and select OAuth.
 Use dynamic client registration. If ChatGPT shows a callback, copy that exact URL into CHATGPT_REDIRECT_URI and rerun this command.
 Connect and enter owner_token from your private forever.config.json only on your Worker’s consent page.
-Run python3 companion.py to start the companion.`)
+Run python3 companion/companion.py to start the companion.`)
 }
 
 async function deployDemo(dryRun, accountId) {
@@ -330,7 +338,11 @@ async function main(args) {
   await mkdir(wranglerDir, {recursive: true})
   if (options['dry-run']) {
     const nameArgs = options.name ? ['--name', options.name] : []
-    wrangler(['deploy', '--dry-run', '--outdir', '.wrangler/dry-run', ...nameArgs], {config: template})
+    const local = await read(wranglerFile)
+    wrangler(['deploy', '--dry-run', '--outdir', join(wranglerDir, 'dry-run'), ...nameArgs], {
+      config: local === null ? template : wranglerFile,
+      entrypoint: local === null ? undefined : legacyPrivateEntrypoint(parse(local).main),
+    })
     console.log('Wrangler dry run passed.')
     return
   }

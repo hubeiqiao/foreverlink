@@ -1,6 +1,6 @@
 import {DurableObject} from 'cloudflare:workers'
-import {LiveState} from '../live-do.mjs'
-import snapshotWorker, {handleMcp} from '../worker.mjs'
+import {LiveState} from '../server/live-do.mjs'
+import snapshotWorker, {handleMcp} from '../server/worker.mjs'
 import {accessTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairTTL,
   rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
 

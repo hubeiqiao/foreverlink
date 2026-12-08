@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {pathToFileURL} from 'node:url'
 
 const pngs = {'/icon.png': 512, '/apple-touch-icon.png': 192, '/favicon.png': 48}
 
@@ -25,4 +26,11 @@ export function checkServerIcons(serverInfo, origin) {
   assert.deepEqual(serverInfo.icons, Object.entries(pngs).map(([path, size]) => ({
     src: origin + path, mimeType: 'image/png', sizes: [`${size}x${size}`],
   })))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const origin = 'https://icons.example'
+  const {default: worker} = await import('../server/worker.mjs')
+  await checkIconRoutes(path => worker.fetch(new Request(origin + path), {}))
+  console.log('Worker icon routes, file bytes, media types, and dimensions passed.')
 }

@@ -3,10 +3,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import live  # noqa: E402
-from test_live import addon_lines  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests.test_live import addon_lines, live  # noqa: E402
 
 now = 1796400005
 st = live.State(lambda name, realm: 'x-1', now=lambda: now)

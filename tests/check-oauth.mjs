@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { basename, dirname, resolve } from 'node:path'
-import {checkIconRoutes} from './tests/check-icons.mjs'
+import {checkIconRoutes} from './check-icons.mjs'
 
 const require = createRequire(import.meta.url)
 const { Miniflare, convertV4MiniflareOptions } = require(process.env.FOREVER_MINIFLARE || 'miniflare')

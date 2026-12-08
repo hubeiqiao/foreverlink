@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { liveQuery } from '../live-tools.mjs'
+import { liveQuery } from '../server/live-tools.mjs'
 
 const now = Date.UTC(2026, 11, 5, 1) / 1000
 const day = Math.floor(now / 86400)

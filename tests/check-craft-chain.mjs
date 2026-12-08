@@ -1,6 +1,6 @@
 // node tests/check-craft-chain.mjs: reagents are costed through the player's own recipes (ore -> bar -> tube).
 import assert from 'node:assert/strict'
-import { liveQuery } from '../live-tools.mjs'
+import { liveQuery } from '../server/live-tools.mjs'
 
 const now = 1796450000
 const knownBinding = {4: [null, null, 0]}

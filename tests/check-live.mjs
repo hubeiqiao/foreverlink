@@ -1,7 +1,7 @@
 // node tests/check-live.mjs <live-state.json>: exercises the live tools on a synthetic state.
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
-import { liveQuery, feedStatus, characterState } from '../live-tools.mjs'
+import { liveQuery, feedStatus, characterState } from '../server/live-tools.mjs'
 
 const live = JSON.parse(fs.readFileSync(process.argv[2]))
 const snapshot = {characters: [{id: 'x-1', market: 'm', questieCompleted: [1, 2, 3]}], markets: {m: {'2452': {copper: 70, scanDay: '2020-01-01'}, '9999': {copper: 5, scanDay: '2026-12-01'}}}}

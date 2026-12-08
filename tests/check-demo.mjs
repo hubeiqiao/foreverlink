@@ -3,7 +3,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import data from '../demo/character.json' with {type: 'json'}
 import demo from '../demo/worker.mjs'
-import normal from '../worker.mjs'
+import normal from '../server/worker.mjs'
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 
 const site = 'https://demo.example'

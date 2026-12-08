@@ -89,7 +89,7 @@ def load_goals(path):
     if isinstance(goals.get('priorities'), list):
         result['priorities'] = [x for x in goals['priorities'] if x in ('gold', 'gear', 'rep', 'attunements')]
     if isinstance(goals.get('raid_dates'), list):
-        content = json.loads(Path(__file__).with_name('data').joinpath('forever_content.json').read_text(encoding='utf-8'))
+        content = json.loads((Path(__file__).resolve().parents[1] / 'data/forever_content.json').read_text(encoding='utf-8'))
         names = {name.casefold(): entry['name'] for entry in content['raids']
                  if entry['status'] == 'confirmed' for name in (entry['name'], *entry['aliases'])}
         dates = []

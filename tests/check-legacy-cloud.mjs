@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {dirname, resolve} from 'node:path'
+import {existsSync} from 'node:fs'
+import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Accept an archived main checkout to regenerate the reference bytes during an explicit baseline audit.
 const source = process.argv[2] ?? project
 const at = path => pathToFileURL(resolve(source, path))
+const server = existsSync(at('server/worker.mjs')) ? 'server' : '.'
 const [{default: standard}, {default: demo}, {cardResources}] = await Promise.all([
-  import(at('worker.mjs')), import(at('demo/worker.mjs')), import(at('character-card.mjs')),
+  import(at(join(server, 'worker.mjs'))), import(at('demo/worker.mjs')), import(at(join(server, 'character-card.mjs'))),
 ])
 
 const url = 'https://legacy.example'
@@ -55,7 +57,7 @@ for (const [name, worker, env, token] of [
 const hash = createHash('sha256').update(JSON.stringify(bytes)).digest('hex')
 if (process.argv[2]) console.log(hash)
 else {
-  // Synthetic wire responses from local main at deeb4b7, before the Cloud Worker was added.
-  assert.equal(hash, '3927058fc187939f5056c8518bae96711589da3a61068a8304a72eb3f0dc5e85')
-  console.log('Legacy self-host and demo status, headers and response bytes match local main.')
+  // Synthetic wire responses from local main at b52395b, including the Worker icons.
+  assert.equal(hash, 'c319b0a09cf223e8bb4fa63d441f55b192a39118ff4e2ffb428927823daa5bd4')
+  console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

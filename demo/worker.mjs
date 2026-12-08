@@ -1,8 +1,8 @@
 import data from './character.json' with {type: 'json'}
-import {assembleState, instructions, mergeMarket} from '../mcp-core.mjs'
-import {tools} from '../tool-query.mjs'
-import {handleMcp} from '../worker.mjs'
-import {iconResponse} from '../icons.mjs'
+import {assembleState, instructions, mergeMarket} from '../server/mcp-core.mjs'
+import {tools} from '../server/tool-query.mjs'
+import {handleMcp} from '../server/worker.mjs'
+import {iconResponse} from '../server/icons.mjs'
 
 const about = 'Uses a synthetic sample character. Install ForeverLink for your own character at https://github.com/hubeiqiao/foreverlink.'
 const securitySchemes = [{type: 'noauth'}]

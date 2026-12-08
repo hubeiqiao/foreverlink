@@ -39,7 +39,7 @@ Use [the 512 px logo](../public/icon.png) for the connector icon in the Claude l
 
 ## Synthetic review account and evidence
 
-Create a dedicated Cloud account from an isolated companion config. Upload the `snapshot`, `db`, `live`, and `market` objects in [the synthetic demo fixture](../demo/character.json) to `/snapshot`, `/questdb`, `/live`, and `/live/market`. The local Cloud integration test exercises this route and reads raid readiness with an OAuth access token. Generate each reviewer's pairing code with `python companion.py --config <review-config> --pair` and share it only through the agreed review channel. Use separate accounts for isolation tests. The synthetic fixture has fixed observation times. Refresh its relative timestamps for capture freshness demonstrations, or show the dated records. Public tool-only exploration is available through [the existing demo Worker](DEMO.md).
+Create a dedicated Cloud account from an isolated companion config. Upload the `snapshot`, `db`, `live`, and `market` objects in [the synthetic demo fixture](../demo/character.json) to `/snapshot`, `/questdb`, `/live`, and `/live/market`. The local Cloud integration test exercises this route and reads raid readiness with an OAuth access token. Generate each reviewer's pairing code with `python companion/companion.py --config <review-config> --pair` and share it only through the agreed review channel. Use separate accounts for isolation tests. The synthetic fixture has fixed observation times. Refresh its relative timestamps for capture freshness demonstrations, or show the dated records. Public tool-only exploration is available through [the existing demo Worker](DEMO.md).
 
 Suggested cases for the walkthrough and portal:
 
@@ -71,7 +71,7 @@ Default quotas are 3,600 companion and MCP requests and 16 MiB of incoming uploa
 
 Signup allows five requests per IPv4 address or IPv6 /64 per UTC day and 1,500 across the service. OAuth client registration allows 20 per minute and 120 per UTC day per address or prefix. Pairing temporarily locks a prefix after ten failures in a minute. When 300 failures accumulate in one minute across the service, prefixes that have already failed back off until the next minute. Valid code previews consume no failure allowance.
 
-Use `python companion.py --pair` to see the current number of active connections and get a new code. To replace the upload token, run `python companion.py --rotate-cloud-token` and restart the companion. Rerun the same command if its response was interrupted. Token rotation clears any pending pairing code and preserves established read connections. Use the assistant's disconnect control to revoke an existing connection.
+Use `python companion/companion.py --pair` to see the current number of active connections and get a new code. To replace the upload token, run `python companion/companion.py --rotate-cloud-token` and restart the companion. Rerun the same command if its response was interrupted. Token rotation clears any pending pairing code and preserves established read connections. Use the assistant's disconnect control to revoke an existing connection.
 
 - [ ] Set up and test Cloudflare Turnstile for public signup once the owner configures it.
 

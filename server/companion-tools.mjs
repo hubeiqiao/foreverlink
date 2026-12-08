@@ -269,7 +269,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const attunement = selected?.attunement ?? {status: 'unknown'}
 
   return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
-    ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using goals.example.json as a template.'}),
+    ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using examples/goals.example.json as a template.'}),
     level, meets_level: meetsLevel, attunement, ammo, hit,
     durability: durability && {...durability, as_of: durability.asOf,
       repairQuote: state?.repair?.copper != null ? state.repair : null},

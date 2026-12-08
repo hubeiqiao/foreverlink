@@ -12,7 +12,7 @@ import demo from '../demo/character.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 
 const project = fileURLToPath(new URL('..', import.meta.url))
-const build = spawnSync(process.execPath, ['deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8'})
+const build = spawnSync(process.execPath, ['server/deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8'})
 assert.equal(build.status, 0, build.stderr)
 const folder = resolve(project, '.wrangler/cloud/dry-run')
 const host = 'https://cloud.fixture.example'

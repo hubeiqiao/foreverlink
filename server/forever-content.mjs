@@ -1,4 +1,4 @@
-import registry from './data/forever_content.json' with {type: 'json'}
+import registry from '../data/forever_content.json' with {type: 'json'}
 
 export const classicOrigin = {origin: 'classic-addon-data', forever_verified: false}
 export const foreverRaids = registry.raids.filter(raid => raid.status === 'confirmed')
