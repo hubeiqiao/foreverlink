@@ -1,5 +1,7 @@
 # Set up ForeverLink in ChatGPT
 
+English | [简体中文](CHATGPT.zh-CN.md)
+
 ChatGPT reaches ForeverLink through a Cloudflare Worker in your own account. The companion on your computer uploads your character data to that Worker, and ChatGPT reads it over OAuth. Nothing goes to a shared server.
 
 You need:
