@@ -10,6 +10,10 @@
   <a href="https://www.curseforge.com/wow/addons/foreverlink"><img src="docs/assets/badges/curseforge.svg" alt="CurseForge 上的 ForeverLink 插件"></a>
 </p>
 
+<p align="center">
+  <a href="https://www.producthunt.com/posts/foreverlink?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-foreverlink"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1350926&theme=light" alt="ForeverLink on Product Hunt" width="250" height="54"></a>
+</p>
+
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界：无限 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
