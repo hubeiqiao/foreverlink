@@ -229,7 +229,7 @@ try {
     {jsonrpc: '2.0', id: 1, method: 'resources/list'}, authHeaders)).json()
   assert.ok(listedResources.result.resources.some(row =>
     row.uri === characterTool._meta['openai/outputTemplate'] && row.mimeType === 'text/html+skybridge'))
-  assert.ok(listed.result.tools.every(t => t.description.includes('character / sources')))
+  assert.ok(listed.result.tools.every(t => t.annotations.title && !/character \/ sources/.test(t.description)))
   const oversizedId = await (await post('/mcp', {jsonrpc: '2.0', id: '测'.repeat(60000), method: 'tools/list'}, authHeaders)).text()
   assert.ok(Buffer.byteLength(oversizedId) < 240)
   assert.equal(JSON.parse(oversizedId).error.code, -32600)
