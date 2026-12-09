@@ -44,6 +44,6 @@ Pass `lang: "zh"` for Chinese item and place names where a view supports it.
 Ask which assistant the user wants to use, then follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md:
 
 - **Claude Code, Codex, Gemini CLI, Cursor or Claude Desktop:** local stdio. Clone the repo into a permanent folder, install the addon into `_forever_/Interface/AddOns`, run the companion once, then register `server/local-mcp.mjs` with the client (for Claude Code: `claude mcp add --transport stdio --scope user forever -- <node> <repo>/server/local-mcp.mjs`).
-- **ChatGPT or Claude on the web:** ForeverLink Cloud at `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` as a custom OAuth connector. Without the addon, the user can choose "No addon? Use your Armory character" on its sign-in page and enter the character's name and surname.
+- **ChatGPT or Claude on the web:** ForeverLink Cloud at `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. Without the addon, the user can choose "No addon? Use your Armory character" on its sign-in page and enter the character's name and surname.
 
 The user enters pairing codes, tokens and passwords themselves. Never type them, ask for them in chat or print them.

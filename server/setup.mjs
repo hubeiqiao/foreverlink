@@ -385,6 +385,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     let deployApproved = false
     const cloud = mode === '4'
     let pairing
+    let connector = 'https://mcp.wowforeverlink.com/mcp'
     const pythonOptions = {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000}
     if (mode === '1') {
       try {
@@ -448,6 +449,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       } else {
         const registered = run(python, [join(repo, 'companion', 'companion.py'), '--register-cloud'], pythonOptions)
         pairing = registered.stdout?.match(/^Pairing code: ([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8})\r?$/m)?.[1]
+        connector = registered.stdout?.match(/^Add (https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/mcp) as a custom connector /m)?.[1] ?? connector
         if (registered.status !== 0 || !pairing) {
           const status = registered.stderr?.match(/\(HTTP (\d{3})(?:, retry in (\d+) seconds)?\)\./)
           throw new SetupError(status
@@ -498,7 +500,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
     if (cloud && pairing) {
       print(`\nPairing code: ${pairing}`)
-      print('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.')
+      print(`Add ${connector} as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.`)
       print(`For a fresh code, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py --pair.`)
     }
     if (deployed && !installAtLogin) {

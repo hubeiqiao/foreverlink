@@ -20,6 +20,21 @@ export const redirects = new Map([
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
 ])
 
+// CLOUD_ORIGIN is the primary origin. CLOUD_LEGACY_ORIGINS lists earlier origins, separated by commas or spaces,
+// that keep serving existing connections and companions. Each host answers with its own origin.
+const originCache = new Map()
+export function allowedOrigins(env) {
+  const key = [env.CLOUD_ORIGIN, env.CLOUD_LEGACY_ORIGINS].join('\n')
+  let origins = originCache.get(key)
+  if (!origins) {
+    origins = new Set([env.CLOUD_ORIGIN, ...String(env.CLOUD_LEGACY_ORIGINS ?? '').split(/[\s,]+/)].filter(value => {
+      try { return typeof value === 'string' && value !== '' && new URL(value).origin === value } catch { return false }
+    }))
+    originCache.set(key, origins)
+  }
+  return origins
+}
+
 export const uploads = new Map([
   ['/snapshot', 16 << 20], ['/questdb', 8 << 20], ['/live', 4 << 20], ['/live/market', 4 << 20],
 ])

@@ -27,6 +27,18 @@ class CloudCompanionTests(unittest.TestCase):
         self.game = self.root / 'World of Warcraft/_forever_'
         self.game.joinpath('Interface/AddOns').mkdir(parents=True)
 
+    def test_saved_origin_is_kept_and_named_in_pairing_instructions(self):
+        legacy = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+        self.settings.write_text(json.dumps({'wow_dir': str(self.game), 'mode': 'cloud', 'cloud_origin': legacy,
+                                             'cloud_token': TOKEN}))
+        output = io.StringIO()
+        with patch('cloud_client.cloud_request', side_effect=[{'pairing_code': 'ABCD2345', 'active_connections': 1}]) as remote, \
+                redirect_stdout(output):
+            self.assertEqual(cloud_command(self.settings, 'pair'), 0)
+        self.assertEqual(remote.call_args.args[0], legacy)
+        self.assertEqual(load_config(self.settings).origin, legacy)
+        self.assertIn(f'Add {legacy}/mcp as a custom connector', output.getvalue())
+
     def test_registration_pairing_deletion_and_credential_file(self):
         self.settings.write_text(json.dumps({'wow_dir': str(self.game), 'mode': 'cloudflare',
                                              'worker_origin': 'https://self-host.example'}))
@@ -39,6 +51,7 @@ class CloudCompanionTests(unittest.TestCase):
             config = load_config(self.settings)
             self.assertTrue(config.cloud)
             self.assertEqual(config.origin, DEFAULT_CLOUD_ORIGIN)
+            self.assertEqual(DEFAULT_CLOUD_ORIGIN, 'https://mcp.wowforeverlink.com')
             self.assertEqual(config.cloud_live_interval, 60)
             self.assertTrue(config.write_token == TOKEN)
             self.assertNotIn(TOKEN, repr(config))
@@ -53,7 +66,7 @@ class CloudCompanionTests(unittest.TestCase):
         self.assertIn('Pairing code: ABCD2345', output.getvalue())
         self.assertIn('Pairing code: EFGH6789', output.getvalue())
         self.assertIn('Active connections: 2', output.getvalue())
-        self.assertIn('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude',
+        self.assertIn('Add https://mcp.wowforeverlink.com/mcp as a custom connector in ChatGPT or Claude',
                       output.getvalue())
         self.assertNotIn(TOKEN, output.getvalue())
         after = json.loads(self.settings.read_text())

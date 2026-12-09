@@ -4,7 +4,7 @@ Checklist checked against official platform documentation on December 8, 2026. T
 
 ## Public URLs and implementation
 
-Use one owner-controlled HTTPS origin for both listings. The current companion fallback and Wrangler default are `https://foreverlink-cloud.hubeiqiao.workers.dev`, a proposed Worker URL. Choose the public origin before distributing the companion and update its default if the public hostname differs.
+Use one owner-controlled HTTPS origin for both listings: `https://mcp.wowforeverlink.com`, the companion default and the Wrangler default `CLOUD_ORIGIN`. The earlier `https://foreverlink-cloud.hubeiqiao.workers.dev` host stays in `CLOUD_LEGACY_ORIGINS`, so existing connections and companions keep working. Each host answers with its own origin in OAuth metadata, issuer and pages, and the clients, codes and tokens it issues work only on that host.
 
 | URL on the chosen origin | Implementation and release task |
 | --- | --- |
@@ -60,8 +60,10 @@ Use Node 22 and a Cloudflare account you control. Dry runs use a separate genera
 
 ```sh
 npm run deploy -- --cloud --dry-run
-CLOUD_ENABLED=1 FOREVERLINK_CLOUD_ORIGIN=https://your-owned-host.example npm run deploy -- --cloud --account-id <account-id>
+CLOUD_ENABLED=1 npm run deploy -- --cloud --account-id <account-id>
 ```
+
+The default deploy adds `mcp.wowforeverlink.com` as a Workers custom domain, which creates its DNS record and certificate, and keeps `workers.dev` enabled. To run your own instance, set `FOREVERLINK_CLOUD_ORIGIN=https://your-owned-host.example` and optionally `FOREVERLINK_CLOUD_LEGACY_ORIGINS` to a comma-separated list of earlier origins. The zone of every custom hostname must be on the deploying account.
 
 Before production, provision `CLOUD_SIGNING_KEY` as a Worker secret with at least 32 random bytes of independent key material. For a first deploy, the operator can set `FOREVERLINK_CLOUD_SECRETS_FILE` to a private Wrangler secrets file outside the repository. Later deploys preserve the stored secret. Keep the signing key stable and backed up securely. Replacing it invalidates issued credentials. Set `CLOUD_ENABLED=0` to pause new activity while keeping deletion, revocation, public pages and retention jobs available. Set the Cloud origin to the permanent TLS host and ensure the shipped companion uses it. [Cloudflare secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 

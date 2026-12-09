@@ -7,7 +7,7 @@ import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
-  rateLimited, redirects, registry, scope, uploads, verifyMac} from './protocol.mjs'
+  rateLimited, redirects, registry, scope, uploads, verifyMac, allowedOrigins} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
 
@@ -73,7 +73,7 @@ async function remove(req, env) {
   return result === 'denied' ? uploadDenied() : empty(204)
 }
 
-async function register(req, env) {
+async function register(req, env, url) {
   const retry = await rate(req, env, 'register')
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
@@ -90,12 +90,16 @@ async function register(req, env) {
   }
   const clientId = random(16)
   const secret = method === 'none' ? null : random()
-  await registry(env).register(clientId, {redirect: data.redirect_uris[0], method, secret: secret && await digest(secret)})
+  await registry(env).register(clientId, {redirect: data.redirect_uris[0], method, secret: secret && await digest(secret),
+    origin: url.origin})
   return json(201, {client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000),
     ...(secret ? {client_secret: secret, client_secret_expires_at: 0} : {}),
     redirect_uris: data.redirect_uris, token_endpoint_auth_method: method,
     grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope})
 }
+
+// Clients and grants belong to the origin that issued them. Records from before multi-origin support have none.
+const sameIssuer = (record, url) => record.origin === undefined || record.origin === url.origin
 
 const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
@@ -167,7 +171,7 @@ async function authorize(req, env, url) {
   if (new Set(query.keys()).size !== query.size || !validId(id) || !redirects.has(redirect) ||
       (state !== null && state.length > 1024)) return empty(400)
   const client = await registry(env).client(id)
-  if (client?.redirect !== redirect) return empty(400)
+  if (client?.redirect !== redirect || !sameIssuer(client, url)) return empty(400)
   const challenge = query.get('code_challenge')
   if (query.get('response_type') !== 'code' || query.get('code_challenge_method') !== 'S256' ||
     !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
@@ -180,7 +184,7 @@ async function authorize(req, env, url) {
   const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
   const invalidPair = () => consent(redirect, 'That code is invalid or expired. Run the companion with --pair for a new code.', 403)
   const control = registry(env)
-  const flow = {client: id, redirect, challenge}
+  const flow = {client: id, redirect, challenge, origin: url.origin}
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) return armoryLookup(req, env, url, redirect, input)
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
     return armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
@@ -259,14 +263,14 @@ function basicCredentials(request) {
   } catch { return null }
 }
 
-async function authenticatedClient(req, env, fields) {
+async function authenticatedClient(req, env, url, fields) {
   const basic = basicCredentials(req)
   if (req.headers.has('Authorization') && !basic) return null
   const [id, secret] = basic ?? [fields.client_id, fields.client_secret]
   if (!validId(id) || (basic && (fields.client_secret !== undefined ||
       (fields.client_id !== undefined && fields.client_id !== id)))) return null
   const client = await registry(env).client(id)
-  if (!client) return null
+  if (!client || !sameIssuer(client, url)) return null
   const method = basic ? 'client_secret_basic' : secret === undefined ? 'none' : 'client_secret_post'
   if (client.method !== method || (method !== 'none' &&
       (!secret || secret.length > 128 || client.secret !== await digest(secret)))) return null
@@ -279,7 +283,7 @@ async function token(req, env, url) {
   if (kind !== 'c' && kind !== 'r') return fail(400, 'unsupported_grant_type', 'Use authorization code or refresh token.')
   const proof = await identify(env.CLOUD_SIGNING_KEY, kind, kind === 'c' ? fields.code : fields.refresh_token)
   if (!proof) return invalidCode()
-  const client = await authenticatedClient(req, env, fields)
+  const client = await authenticatedClient(req, env, url, fields)
   if (!client) return invalidClient()
   if (fields.scope !== undefined && fields.scope !== scope) return fail(400, 'invalid_scope', 'Only mcp:read is supported.')
   if (fields.resource !== undefined && fields.resource !== url.origin + '/mcp') {
@@ -296,7 +300,7 @@ async function token(req, env, url) {
     credential(secret, 'a', proof.account, proof.grant, parent), credential(secret, 'r', proof.account, proof.grant, parent),
   ])
   const expires = await accountStub(env, proof.account).exchange(proof.grant, {
-    kind, hash: proof.hash, client: client.id, redirect: fields.redirect_uri, challenge,
+    kind, hash: proof.hash, client: client.id, redirect: fields.redirect_uri, challenge, origin: url.origin,
   }, {access: access.hash, refresh: refresh.hash})
   if (!expires) return invalidCode()
   await registry(env).touchClient(client.id).catch(() => {})
@@ -305,14 +309,14 @@ async function token(req, env, url) {
     {Pragma: 'no-cache'})
 }
 
-async function revoke(req, env) {
+async function revoke(req, env, url) {
   const fields = await form(req)
-  const client = await authenticatedClient(req, env, fields)
+  const client = await authenticatedClient(req, env, url, fields)
   if (!client) return invalidClient()
   const kind = fields.token?.[0]
   if (kind === 'a' || kind === 'r') {
     const proof = await identify(env.CLOUD_SIGNING_KEY, kind, fields.token)
-    if (proof) await accountStub(env, proof.account).revoke(proof.grant, {hash: proof.hash, kind, client: client.id})
+    if (proof) await accountStub(env, proof.account).revoke(proof.grant, {hash: proof.hash, kind, client: client.id, origin: url.origin})
   }
   return empty(200)
 }
@@ -353,14 +357,14 @@ export default {
 
   async fetch(req, env) {
     const url = new URL(req.url)
-    if (url.origin !== env.CLOUD_ORIGIN) return empty(404)
+    if (!allowedOrigins(env).has(url.origin)) return empty(404)
     const path = url.pathname
     const icon = iconResponse(req.method, path)
     if (icon) return icon
     if (req.method === 'GET') {
       if (path === '/privacy') return page(privacy)
       if (path === '/terms') return page(terms)
-      if (path === '/support' || path === '/') return page(support)
+      if (path === '/support' || path === '/') return page(support.replaceAll('{{origin}}', url.origin))
       if (path === '/.well-known/openai-apps-challenge' && env.CLOUD_OPENAI_CHALLENGE) {
         return new Response(env.CLOUD_OPENAI_CHALLENGE, {headers: {...noStore, 'Content-Type': 'text/plain'}})
       }
@@ -368,7 +372,7 @@ export default {
     if (typeof env.CLOUD_SIGNING_KEY !== 'string' || env.CLOUD_SIGNING_KEY.length < 32) return empty(503)
     try {
       if (path === '/v1/accounts/me' && req.method === 'DELETE') return await remove(req, env)
-      if (path === '/revoke' && req.method === 'POST') return await revoke(req, env)
+      if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
       if (env.CLOUD_ENABLED !== '1') return fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
       if (req.method === 'GET') {
         const document = metadata(path, url.origin)
@@ -377,7 +381,7 @@ export default {
       if (path === '/mcp' || uploads.has(path)) return await data(req, env, url)
       if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
       if (req.method === 'POST') {
-        if (path === '/register') return await register(req, env)
+        if (path === '/register') return await register(req, env, url)
         if (path === '/token') return await token(req, env, url)
         if (path === '/v1/accounts') return await signup(req, env)
         if (path === '/v1/pairing') return await pair(req, env)

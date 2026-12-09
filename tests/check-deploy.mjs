@@ -51,6 +51,24 @@ const budget = JSON.parse(renderCloudConfig(undefined, {
 assert.equal(budget.CLOUD_GLOBAL_DAILY_REQUESTS, '20000')
 assert.equal(budget.CLOUD_GLOBAL_DAILY_BYTES, '1073741824')
 assert.equal(JSON.parse(renderCloudConfig(undefined, {})).vars.CLOUD_ENABLED, '0')
+// The default Cloud deploy serves the custom domain and keeps the original workers.dev host for existing connections.
+const hosted = JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1'}))
+assert.equal(hosted.workers_dev, true)
+assert.deepEqual(hosted.routes, [{pattern: 'mcp.wowforeverlink.com', custom_domain: true}])
+assert.deepEqual(hosted.vars, {CLOUD_ORIGIN: 'https://mcp.wowforeverlink.com',
+  CLOUD_LEGACY_ORIGINS: 'https://foreverlink-cloud.hubeiqiao.workers.dev', CLOUD_ENABLED: '1'})
+const moved = JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://cloud.example.org',
+  FOREVERLINK_CLOUD_LEGACY_ORIGINS: 'https://foreverlink-cloud.example-account.workers.dev, https://old.example.org,https://cloud.example.org'}))
+assert.equal(moved.workers_dev, true)
+assert.deepEqual(moved.routes, [{pattern: 'cloud.example.org', custom_domain: true}, {pattern: 'old.example.org', custom_domain: true}])
+assert.equal(moved.vars.CLOUD_LEGACY_ORIGINS, 'https://foreverlink-cloud.example-account.workers.dev,https://old.example.org')
+const workersOnly = JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://foreverlink-cloud.example-account.workers.dev'}))
+assert.equal(workersOnly.workers_dev, true)
+assert.equal(workersOnly.routes, undefined)
+assert.equal(workersOnly.vars.CLOUD_LEGACY_ORIGINS, undefined)
+assert.equal(JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: ''})).workers_dev, false)
+assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: 'https://old.example.org/'}), /LEGACY_ORIGINS/)
+assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: origin}), /foreverlink-cloud Worker name/)
 assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://example.org/cloud'}), /canonical HTTPS/)
 assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: origin}), /foreverlink-cloud Worker name/)
 

@@ -67,6 +67,11 @@ const options = {
           return this.ctx.storage.sql.exec("SELECT count(*) AS n FROM records WHERE account = ?", id).one().n
         }
         clientRecord(id) { return this.client(id) }
+        // Clients registered before the multi-origin change carry no origin.
+        dropClientOrigin(id) {
+          const {redirect, method, secret} = this.client(id)
+          this.ctx.storage.sql.exec('UPDATE records SET value = ? WHERE key = ?', JSON.stringify({redirect, method, secret}), 'client:' + id)
+        }
         clientExpiry(id) {
           return this.ctx.storage.sql.exec('SELECT expires FROM records WHERE key = ?', 'client:' + id).one().expires
         }
@@ -109,7 +114,8 @@ const options = {
 async function runtime(run, vars = {}, extra = {}) {
   const config = {...options, ...extra, bindings: {...options.bindings, ...vars}}
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
-  const request = (path, init) => mf.dispatchFetch(host + path, {redirect: 'manual', ...init})
+  const at = (origin, path, init) => mf.dispatchFetch(origin + path, {redirect: 'manual', ...init})
+  const request = (path, init) => at(host, path, init)
   const post = (path, body, headers = {}, type = 'application/x-www-form-urlencoded') =>
     request(path, {method: 'POST', body, headers: {'Content-Type': type, ...headers}})
   const fieldPost = (path, fields, headers) => post(path, new URLSearchParams(fields).toString(), headers)
@@ -175,7 +181,7 @@ async function runtime(run, vars = {}, extra = {}) {
   const account = async id => (await mf.getDurableObjectNamespace('ACCOUNTS')).getByName(id)
   const registry = async () => (await mf.getDurableObjectNamespace('REGISTRY')).getByName('cloud-control-v1')
   try {
-    await run({request, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry})
+    await run({at, request, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry})
   } finally { await mf.dispose() }
 }
 
@@ -882,3 +888,146 @@ await test('Armory-only accounts survive onboarding, expire after 90 idle days a
   assert.deepEqual(gone.data, {})
   assert.deepEqual(gone.tables, [])
 }))
+
+// --- Two allowed origins: the primary custom domain and the legacy workers.dev host. ---
+const legacy = 'https://foreverlink-cloud.fixture.workers.dev'
+const hosts = [host, legacy]
+function onOrigin(f, origin) {
+  const post = (path, fields, headers = {}) => f.at(origin, path, {method: 'POST', body: new URLSearchParams(fields).toString(),
+    headers: {'Content-Type': 'application/x-www-form-urlencoded', ...headers}})
+  const register = async (redirect = callbacks[0]) => (await f.at(origin, '/register', {method: 'POST',
+    body: JSON.stringify({redirect_uris: [redirect], token_endpoint_auth_method: 'none'}),
+    headers: {'Content-Type': 'application/json'}})).json()
+  const flow = (client, resource = origin + '/mcp') => f.flow(client, undefined, {resource})
+  const preview = (path, code, from = origin) => post(path, {pair: code}, {Origin: from})
+  const confirm = (path, confirmation, from = origin) => post(path, {confirmation}, {Origin: from})
+  const exchange = (client, code) => post('/token', {client_id: client.client_id, redirect_uri: client.redirect_uris[0],
+    code_verifier: verifier, grant_type: 'authorization_code', code})
+  const refresh = (client, value) => post('/token', {client_id: client.client_id, grant_type: 'refresh_token', refresh_token: value})
+  const mcp = (value, method = 'ping', params) => f.at(origin, '/mcp', {method: 'POST',
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), headers: {...auth(value), 'Content-Type': 'application/json'}})
+  const code = async (path, pairing) => {
+    const shown = await preview(path, pairing)
+    assert.equal(shown.status, 200)
+    const response = await confirm(path, await ticketOf(shown))
+    assert.equal(response.status, 302)
+    const location = new URL(response.headers.get('Location'))
+    assert.equal(location.searchParams.get('iss'), origin)
+    return location.searchParams.get('code')
+  }
+  return {origin, post, register, flow, preview, confirm, exchange, refresh, mcp, code}
+}
+
+await test('both allowed origins serve self-consistent metadata and pages; other hosts get 404', () => runtime(async f => {
+  for (const unknown of ['https://evil.example', 'http://cloud.fixture.example', 'https://cloud.fixture.example:8443',
+    'https://other.fixture.workers.dev']) {
+    for (const path of ['/', '/.well-known/oauth-authorization-server', '/mcp', '/icon.png']) {
+      assert.equal((await f.at(unknown, path)).status, 404, unknown + path)
+    }
+    assert.equal((await f.at(unknown, '/v1/accounts', {method: 'POST'})).status, 404)
+  }
+  for (const origin of hosts) {
+    const other = hosts.find(value => value !== origin)
+    const server = await (await f.at(origin, '/.well-known/oauth-authorization-server')).json()
+    assert.equal(server.issuer, origin)
+    for (const key of ['authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint', 'logo_uri']) {
+      assert.ok(server[key].startsWith(origin + '/'), key)
+    }
+    for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource']) {
+      const resource = await (await f.at(origin, path)).json()
+      assert.equal(resource.resource, origin + '/mcp')
+      assert.deepEqual(resource.authorization_servers, [origin])
+    }
+    const missing = await f.at(origin, '/mcp', {method: 'POST'})
+    assert.equal(missing.status, 401)
+    assert.match(missing.headers.get('WWW-Authenticate'), new RegExp(`resource_metadata="${origin}/\\.well-known/oauth-protected-resource/mcp"`))
+    for (const path of ['/', '/support']) {
+      const html = await (await f.at(origin, path)).text()
+      assert.ok(html.includes(`<code>${origin}/mcp</code>`), path)
+      assert.ok(!html.includes(other), path)
+    }
+    assert.equal((await f.at(origin, '/icon.png')).status, 200)
+  }
+}, {CLOUD_LEGACY_ORIGINS: legacy}))
+
+await test('each origin completes OAuth on its own and keeps grants, codes, clients and tickets on that origin', () => runtime(async f => {
+  const [main, old] = hosts.map(origin => onOrigin(f, origin))
+  const account = await f.signUp()
+  // Companion endpoints are account-scoped, so a companion saved with either origin keeps uploading.
+  assert.equal((await f.at(legacy, '/snapshot', {method: 'PUT', body: JSON.stringify(fixtures.a), headers: auth(account.upload_token)})).status, 204)
+  const pairedOnLegacy = await (await f.at(legacy, '/v1/pairing', {method: 'POST', headers: auth(account.upload_token)})).json()
+
+  // A client registered before origin binding has no stored origin, so only the grant binding applies to it.
+  const shared = await main.register()
+  await (await f.registry()).dropClientOrigin(shared.client_id)
+  const legacyFlow = old.flow(shared)
+  // A resource or POST Origin naming the other host is refused.
+  assert.equal((await f.at(legacy, old.flow(shared, host + '/mcp'))).status, 400)
+  assert.equal((await old.preview(legacyFlow, pairedOnLegacy.pairing_code, host)).status, 403)
+  // The pairing ticket signs the full request URL, so it only verifies on the host that showed it.
+  const ticket = await ticketOf(await old.preview(legacyFlow, pairedOnLegacy.pairing_code))
+  assert.ok(ticket)
+  assert.equal((await main.confirm(main.flow(shared), ticket)).status, 403)
+  const response = await old.confirm(legacyFlow, ticket)
+  assert.equal(response.status, 302)
+  const legacyCode = new URL(response.headers.get('Location')).searchParams.get('code')
+  assert.equal(new URL(response.headers.get('Location')).searchParams.get('iss'), legacy)
+  const legacyClient = shared
+
+  // A code minted on the legacy host cannot be redeemed on the primary host, even by a client without a stored origin.
+  assert.notEqual((await main.exchange(legacyClient, legacyCode)).status, 200)
+  const issued = await old.exchange(legacyClient, legacyCode)
+  assert.equal(issued.status, 200)
+  const tokens = await issued.json()
+  assert.equal((await old.mcp(tokens.access_token)).status, 200)
+  const card = await (await old.mcp(tokens.access_token, 'tools/list')).json()
+  const uri = card.result.tools.find(tool => tool.name === 'character')._meta.ui.resourceUri
+  const resource = (await (await old.mcp(tokens.access_token, 'resources/read', {uri})).json()).result.contents[0]
+  assert.equal(resource._meta.ui.domain, legacy)
+  assert.equal(resource._meta['openai/widgetDomain'], legacy)
+  // Legacy-host tokens stay on the legacy host.
+  const crossCall = await main.mcp(tokens.access_token)
+  assert.equal(crossCall.status, 401)
+  assert.match(crossCall.headers.get('WWW-Authenticate'), new RegExp(host.replaceAll('.', '\\.') + '/'))
+  assert.notEqual((await main.refresh(legacyClient, tokens.refresh_token)).status, 200)
+  const rotated = await old.refresh(legacyClient, tokens.refresh_token)
+  assert.equal(rotated.status, 200)
+  const next = await rotated.json()
+  assert.equal((await old.mcp(next.access_token)).status, 200)
+  assert.equal((await main.mcp(next.access_token)).status, 401)
+
+  // A client registered on one host is unknown to the other.
+  const bound = await old.register()
+  assert.equal((await f.at(host, main.flow(bound))).status, 400)
+  assert.equal((await f.at(legacy, old.flow(bound))).status, 200)
+  assert.equal((await main.refresh(bound, next.refresh_token)).status, 401)
+
+  // The primary host runs the same flow independently for the same account.
+  const mainClient = await main.register()
+  const pairedOnMain = await f.pair(account)
+  const mainTokens = await (await main.exchange(mainClient, await main.code(main.flow(mainClient), pairedOnMain))).json()
+  assert.equal((await main.mcp(mainTokens.access_token)).status, 200)
+  assert.equal((await old.mcp(mainTokens.access_token)).status, 401)
+  assert.notEqual((await old.refresh(mainClient, mainTokens.refresh_token)).status, 200)
+  assert.equal((await main.mcp(mainTokens.access_token)).status, 200)
+}, {CLOUD_LEGACY_ORIGINS: legacy}))
+
+await test('grants and clients issued before origin binding keep working and bind at their next refresh', () => runtime(async f => {
+  const [main, old] = hosts.map(origin => onOrigin(f, origin))
+  const account = await f.signUp()
+  const client = await old.register()
+  const tokens = await (await old.exchange(client, await old.code(old.flow(client), await f.pair(account)))).json()
+  const stub = await f.account(account.account_id)
+  const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
+  assert.equal((await stub.inspect()).data[grantKey].origin, legacy)
+  await stub.expire(grantKey, {origin: undefined})
+  await (await f.registry()).dropClientOrigin(client.client_id)
+  assert.equal((await (await f.registry()).clientRecord(client.client_id)).origin, undefined)
+  assert.equal((await old.mcp(tokens.access_token)).status, 200)
+  const rotated = await old.refresh(client, tokens.refresh_token)
+  assert.equal(rotated.status, 200)
+  const next = await rotated.json()
+  assert.equal((await stub.inspect()).data[grantKey].origin, legacy)
+  assert.equal((await old.mcp(next.access_token)).status, 200)
+  assert.equal((await main.mcp(next.access_token)).status, 401)
+}, {CLOUD_LEGACY_ORIGINS: legacy}))

@@ -20,10 +20,10 @@
 
 **ChatGPT 托管版：用我的服务器（最简单）**
 
-ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服务器，你的角色数据存在我这里，不在你自己的账号里。90 天没有上传会自动删除，也可以随时用 `--delete-cloud-account` 删除。[隐私说明](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
+ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服务器，你的角色数据存在我这里，不在你自己的账号里。90 天没有上传会自动删除，也可以随时用 `--delete-cloud-account` 删除。[隐私说明](https://mcp.wowforeverlink.com/privacy)
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界：无限 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://foreverlink-cloud.hubeiqiao.workers.dev/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界：无限 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://mcp.wowforeverlink.com/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
 ```
 
 **ChatGPT 自托管版（用自己的 Cloudflare 账号）**
@@ -60,8 +60,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 ## 试一试
 
 - **不用安装：** 把 `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
-- **用自己的角色连接 ChatGPT：** 无需 Cloudflare 账号。[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev) · [托管设置](#foreverlink-cloud-设置)
-- **不装插件连接 ChatGPT：** 把 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加为 OAuth 自定义连接器，在登录页选择 **No addon? Use your Armory character**，输入角色的名字和姓氏。[英雄榜](#没装插件也能用英雄榜)
+- **用自己的角色连接 ChatGPT：** 无需 Cloudflare 账号。[ForeverLink Cloud](https://mcp.wowforeverlink.com) · [托管设置](#foreverlink-cloud-设置)
+- **不装插件连接 ChatGPT：** 把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器，在登录页选择 **No addon? Use your Armory character**，输入角色的名字和姓氏。[英雄榜](#没装插件也能用英雄榜)
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 ForeverLink Cloud、Claude Desktop 或自托管的 ChatGPT 连接。[Windows 设置](docs/WINDOWS.md)
 - **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本）或 [Wago](https://addons.wago.io/addons/foreverlink)，然后按[快速开始](#快速开始)操作。
 - **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
@@ -96,7 +96,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | 模式 | 客户端 | companion 把数据发到哪里 |
 | --- | --- | --- |
 | **本地（stdio）** | Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 stdio MCP 客户端 | 你电脑上的客户端进程。不需要服务器，也不需要 Cloudflare 账号。 |
-| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用一次性配对码，没装插件也可以只填英雄榜角色。 |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用一次性配对码，没装插件也可以只填英雄榜角色。 |
 | **自托管（HTTPS + OAuth）** | ChatGPT 和兼容的远程 MCP 客户端 | 你自己 Cloudflare 账号里的 Worker 和存储。用 Workers 免费版时只需要一个 SQLite Durable Object 和一个 KV 命名空间。 |
 
 | 工具 | 视图 |
@@ -146,7 +146,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **No addon? Use your Armory character**，输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **No addon? Use your Armory character**，输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 快速开始
 
@@ -219,9 +219,11 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 ### ForeverLink Cloud 设置
 
 1. 把 ForeverLink 放在长期使用的目录下。在该目录运行 `npm run setup`（Windows 可双击 `Setup-ForeverLink.cmd`），选择 **ForeverLink Cloud (easiest)**。向导会注册托管账号、设置伴侣程序登录时启动并显示八位配对码。
-2. 登录角色并执行 `/reload`，让伴侣程序上传数据。在 ChatGPT 网页版打开 **Plugins** 或 **Apps**，选择 **Add custom MCP server**，填入 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp`，选择 **OAuth** 并使用动态客户端注册。
+2. 登录角色并执行 `/reload`，让伴侣程序上传数据。在 ChatGPT 网页版打开 **Plugins** 或 **Apps**，选择 **Add custom MCP server**，填入 `https://mcp.wowforeverlink.com/mcp`，选择 **OAuth** 并使用动态客户端注册。
 3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**，在 ForeverLink 授权页面亲自输入配对码，点 **Continue**，再选择 **Allow read access**。配对码有效期为十分钟，过期可运行 `python3 companion/companion.py --pair` 获取新码（Windows 可用 `python`）。
 4. 新开对话，选择 `@ForeverLink`，让 ChatGPT 调用 `character` 的 `sources` 视图，确认实时数据带有近期时间戳。[ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)
+
+之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 建立的连接和伴侣程序可以照常使用，无需改动。
 
 ### 自托管 Cloudflare 设置
 
@@ -252,7 +254,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 - companion 在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
-- ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy) · [服务条款](https://foreverlink-cloud.hubeiqiao.workers.dev/terms)
+- ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://mcp.wowforeverlink.com/privacy) · [服务条款](https://mcp.wowforeverlink.com/terms)
 - Cloudflare 模式下，companion 会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止 companion。想清除远端数据，删除 Worker 的存储和 OAuth KV。
 - 关联英雄榜角色后，服务器会从 worldofwarcraft.blizzard.com 请求这一个角色的公开英雄榜页面，并把关联信息和精简摘要与你的其他数据保存在一起。它不会列出或搜索其他角色。
 - SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。通过 ForeverLink Cloud 时最多每 30 秒上传一次。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
