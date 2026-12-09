@@ -163,8 +163,16 @@ async function runtime(run, vars = {}, extra = {}) {
     return confirm(flow, confirmation)
   }
   const callbackCode = async response => {
-    assert.equal(response.status, 302, 'consent redirects to registered client')
-    const url = new URL(response.headers.get('Location'))
+    let location = response.headers.get('Location')
+    if (response.status === 200) {
+      // ChatGPT per-app callbacks are reached through a self-navigating page, not a 302 after the form POST.
+      const html = await response.text()
+      location = html.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+      assert.ok(location?.startsWith('https://chatgpt.com/connector/oauth/'), 'only ChatGPT per-app callbacks use the page')
+      assert.match(response.headers.get('Content-Security-Policy'), /default-src 'none'/)
+      assert.match(html, /<a href="https:\/\/chatgpt\.com\/connector\/oauth\//)
+    } else assert.equal(response.status, 302, 'consent redirects to registered client')
+    const url = new URL(location)
     assert.equal(url.searchParams.get('state'), 'synthetic-oauth-state')
     assert.equal(url.searchParams.get('iss'), host)
     return url.searchParams.get('code')

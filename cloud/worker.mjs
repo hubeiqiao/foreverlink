@@ -309,6 +309,17 @@ function authorizationResponse(origin, redirect, state, name, value, headers) {
   callback.searchParams.set(name, value)
   if (state !== null) callback.searchParams.set('state', state)
   callback.searchParams.set('iss', origin)
+  // Chrome checks form-action against every redirect that follows a form POST. The ChatGPT per-app callback
+  // can redirect again inside OpenAI when the browser is signed in, so it is reached by a page that navigates
+  // on its own instead of a 302 from the consent form.
+  if (callback.protocol === 'https:' && callback.host === 'chatgpt.com' && callback.pathname.startsWith('/connector/oauth/')) {
+    const href = escapeHtml(callback.href)
+    return new Response(`<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${href}"><title>Returning to ChatGPT</title>
+<p style="font:1rem system-ui;margin:3rem;text-align:center"><a href="${href}">Continue to ChatGPT</a></p>`, {status: 200,
+      headers: {...noStore, ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}})
+  }
   return empty(302, {...headers, Location: callback.href, 'Referrer-Policy': 'no-referrer'})
 }
 
