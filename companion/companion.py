@@ -15,6 +15,7 @@ import time
 
 from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
 import live
+import processes
 from state_files import file_lock
 from sync import UPLOAD_ERRORS, refresh, upload_status
 
@@ -78,8 +79,8 @@ def news_loop(state_dir, region, node):
     script = REPO_ROOT / 'server/news-refresh.mjs'
     while True:
         try:
-            subprocess.run([node, str(script), '--state-dir', str(state_dir), '--region', region or 'US'],
-                           check=True, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            processes.run([node, str(script), '--state-dir', str(state_dir), '--region', region or 'US'],
+                          check=True, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as error:
             print(f'Official news refresh failed ({type(error).__name__})', file=sys.stderr)
         time.sleep(1800)

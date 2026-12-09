@@ -27,6 +27,7 @@ from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 
 from character_context import character_matches, number, split_character_key
 from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config, player_body, saved_body, saved_records
+import processes
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -804,7 +805,8 @@ class CloudUploader(Uploader):
             self.disabled = error.code == 401
             retry = error.headers.get('Retry-After', '')
             if error.code == 429 and retry.isdigit():
-                self.next_attempt = max(self.next_attempt, time.monotonic() + min(86400, int(retry)))
+                # The Worker times its interval from arrival, so a request can land a moment early: retry when it says.
+                self.next_attempt = time.monotonic() + min(86400, int(retry))
             raise
         self.next_attempt = now + self.interval
         if sent:
@@ -822,16 +824,33 @@ class CloudUploader(Uploader):
         super().put(path, body, on_success=interval_from_server if path == '/live' else None)
 
 
+WINDOWS_CLIENTS = {'wow.exe', 'wowclassic.exe', 'wowforever.exe', 'wowclassicforever.exe'}
+RECENT_RECORD = 120  # seconds: an addon record this fresh shows the client is running
+
+
+def windows_clients(game):
+    """Image names that run the client: the known names plus the executables in the game folder."""
+    try:
+        found = {path.name.lower() for path in Path(game).glob('*.exe')}
+    except OSError:
+        found = set()
+    return WINDOWS_CLIENTS | found
+
+
 def game_running(game, observed_at=None):
     """Use the client process when visible, and allow unknown when detection is unavailable."""
+    recent = bool(observed_at) and time.time() - observed_at < RECENT_RECORD
     try:
         if sys.platform == 'win32':
-            response = subprocess.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True, timeout=5)
+            # tasklist writes in the OEM code page; image names of interest are ASCII.
+            response = processes.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True,
+                                     errors='replace', timeout=5)
             if response.returncode == 0:
-                return any(row and row[0].lower() in {'wow.exe', 'wowclassic.exe', 'wowforever.exe', 'wowclassicforever.exe'}
-                           for row in csv.reader(response.stdout.splitlines()))
+                clients = windows_clients(game)
+                return recent or any(row and row[0].lower() in clients
+                                     for row in csv.reader(response.stdout.splitlines()))
         else:
-            response = subprocess.run(['ps', '-ax', '-o', 'command='], capture_output=True, text=True, timeout=5)
+            response = processes.run(['ps', '-ax', '-o', 'command='], capture_output=True, text=True, timeout=5)
             if response.returncode == 0 and any(line.lstrip().startswith(str(game) + os.sep)
                                                  for line in response.stdout.splitlines()):
                 return True
@@ -839,7 +858,7 @@ def game_running(game, observed_at=None):
                 return False
     except (OSError, subprocess.SubprocessError):
         pass
-    return True if observed_at and time.time() - observed_at < 120 else None
+    return True if recent else None
 
 
 def local_history(snap, prior, owner, now):
@@ -930,12 +949,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     next_beat = 0.0
     saved_file = saved / 'ForeverLink.lua'
     while True:
-        heartbeat = time.time() >= next_beat
-        if heartbeat:
-            # Heartbeat: lets the server tell "game closed" from "companion offline".
-            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, state.data['sources'].get('general.log', {}).get('lastLineAt'))}
-            state.changed = True
-            next_beat = time.time() + 60
         resets = general.resets
         lines = general.read()
         if general.resets != resets:
@@ -943,6 +956,14 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
         if general.gaps:
             state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
         feed(state.feed_general, lines)
+        # Heartbeat: lets the server tell "game closed" from "companion offline". Check again as soon as
+        # addon records arrive while the game is not known to be running: Cloud uploads wait for it.
+        heartbeat = time.time() >= next_beat or bool(lines) and state.data.get('heartbeat', {}).get('gameRunning') is not True
+        if heartbeat:
+            last_line = state.data['sources'].get('general.log', {}).get('lastLineAt')
+            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line)}
+            state.changed = True
+            next_beat = time.time() + 60
         feed(state.feed_chat, chat.read())
         previous_mtime = saved_mtime
         try:
@@ -1025,7 +1046,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         state.trim()
                     if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
                         e.close()
-                    backoff = time.time() + 15
+                    if not (cloud_interval is not None and code == 429):
+                        backoff = time.time() + 15  # CloudUploader already waits for the Worker's Retry-After
             elif not uploader:
                 state.changed = False
         if once:
