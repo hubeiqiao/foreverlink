@@ -15,6 +15,9 @@ export const pairWindow = hour
 export const pairLimit = 10
 // An unconfirmed Armory lookup is kept this long.
 export const armoryTTL = 10 * 60_000
+// A browser link offer from the companion lasts this long. A linked browser keeps its cookie for half a year.
+export const linkTTL = 10 * 60_000
+export const browserTTL = 180 * day
 // The companion's local pairing page. The consent page links to it.
 export const pairPage = 'http://127.0.0.1:47615/'
 export const codeTTL = 2 * 60_000

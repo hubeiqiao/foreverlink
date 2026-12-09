@@ -17,7 +17,9 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-from cloud_client import PAIR_PAGE, pairing
+from cloud_client import PAIR_PAGE, link_browser, pairing
+from forever_config import cloud_origin
+from state_files import read_json
 from sync import UPLOAD_ERRORS, upload_status
 
 HOST = '127.0.0.1'
@@ -27,7 +29,8 @@ SHORTCUT = 'ForeverLink Pairing'
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
-        'intro': 'Connect ChatGPT, Claude or another AI app to your WoW Forever character.',
+        'intro': 'Link this browser once. After that, choose Allow on the ForeverLink page your AI app opens. No code needed.',
+        'link': 'Link this browser', 'alt': 'Use a pairing code instead',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
         'left': lambda uses, until: f'Connects {uses} more app{"s" if uses != 1 else ""} until {until}.',
@@ -39,7 +42,8 @@ TEXT = {
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
-        'intro': '把 ChatGPT、Claude 或其他 AI 应用连接到你的魔兽世界：无限角色。',
+        'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
+        'link': '关联此浏览器', 'alt': '改用配对码',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
         'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
@@ -90,6 +94,7 @@ def render(t, found, message, nonce):
 <p style="margin-top:16px">{escape(t['paste'])} {escape(t['left'](found['uses_left'], until))}</p>
 {f"<p>{escape(t['connected'](count))}</p>" if type(count) is int and count >= 0 else ''}
 <form method="post" action="/new"><button class="quiet" type="submit">{escape(t['new'])}</button></form>
+<form method="post" action="/link"><button class="quiet" type="submit">{escape(t['link'])}</button></form>
 <script nonce="{nonce}">
 document.getElementById('copy').addEventListener('click', async event => {{
   const code = document.getElementById('code').textContent
@@ -102,7 +107,8 @@ document.getElementById('copy').addEventListener('click', async event => {{
 </script>"""
     else:
         body = f"""<p>{escape(t['intro'])}</p>
-<form method="post" action="/code"><button class="primary" type="submit" autofocus>{escape(t['get'])}</button></form>"""
+<form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
+<form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
     # While a code is shown, refresh now and then so its remaining uses and expiry stay current.
     refresh = '<meta http-equiv="refresh" content="60">' if found else ''
@@ -192,9 +198,15 @@ class Handler(BaseHTTPRequestHandler):
                     error.close()
         nonce = secrets.token_urlsafe(16)
         page = render(t, found, message, nonce).encode()
+        # Link this browser redirects to Cloud, and form-action also governs where a form's redirect may go.
+        try:
+            settings = read_json(self.server.config)
+            cloud = cloud_origin(settings if isinstance(settings, dict) else {})
+        except (OSError, ValueError):
+            cloud = ''
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
-                                                         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                                         f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
 
     do_HEAD = do_GET
 
@@ -203,9 +215,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.trusted_host() or self.headers.get('Origin') not in self.server.origins or \
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
-        if self.path not in ('/code', '/new'):
+        if self.path not in ('/code', '/new', '/link'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
+        if self.path == '/link':
+            try:
+                return self.send(303, headers={'Location': link_browser(self.server.config)})
+            except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
+                result = (failure_message(t, error), None)
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                key = secrets.token_urlsafe(9)
+                self.server.flash = {key: result}
+                return self.send(303, headers={'Location': '/?m=' + key})
         try:
             result = (None, pairing(self.server.config, fresh=self.path == '/new'))
         except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
