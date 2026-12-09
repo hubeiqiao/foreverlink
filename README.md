@@ -61,6 +61,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 - **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures ForeverLink Cloud, Claude Desktop or self-hosted ChatGPT. [Windows setup](docs/WINDOWS.md)
 - **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
 - **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
+- **Claude Code, Codex, Cursor and other agents:** run `npx skills add hubeiqiao/foreverlink`. The skill tells your agent how to use the tools and walks it through setup when they are missing.
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
