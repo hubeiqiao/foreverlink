@@ -14,6 +14,16 @@ Every field reaches the companion by one of five paths:
 
 Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a Cloudflare Worker, live state uploads at most every 2 seconds and saved snapshots upload when they change.
 
+## Without the addon
+
+A player without the addon can link one character by name and surname on `character` → `armory`. ForeverLink then reads the official WoW Forever Armory page for that character and keeps a compact copy with the account. Addon data always wins for any section the addon has sent.
+
+| Source | Fields | Trigger | Typical delay | Needs |
+|---|---|---|---|---|
+| Official Armory page (`worldofwarcraft.blizzard.com`, region `us` or `eu`) | Level, class, race, faction, guild, equipped gear with enchants, item stats and equip effects, set names, talents per tree, character stats, hit from gear, professions | You ask with the character's name and surname; later questions reuse the saved link | Blizzard updates the page after logout. ForeverLink reads it at most once every 30 minutes per account | Nothing installed. The character must be level 10 or higher |
+
+The Armory has no bags, bank, quests, auctions, currencies or live state. Media, render and avatar URLs and PvP ratings are dropped.
+
 ## Families
 
 The count is every distinct synced field in the [capability reference](CAPABILITIES.md). Values computed when you ask, such as net worth, sell-through or flips, are tool output and are not counted.

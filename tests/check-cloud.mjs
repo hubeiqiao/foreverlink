@@ -106,8 +106,8 @@ const options = {
     CLOUD_OPENAI_CHALLENGE: 'synthetic-domain-proof'},
 }
 
-async function runtime(run, vars = {}) {
-  const config = {...options, bindings: {...options.bindings, ...vars}}
+async function runtime(run, vars = {}, extra = {}) {
+  const config = {...options, ...extra, bindings: {...options.bindings, ...vars}}
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
   const request = (path, init) => mf.dispatchFetch(host + path, {redirect: 'manual', ...init})
   const post = (path, body, headers = {}, type = 'application/x-www-form-urlencoded') =>
@@ -628,6 +628,39 @@ await test('consent previews the escaped owner label or expiry before access is 
   assert.equal(fallback.status, 200)
   assert.match(await fallback.text(), /Code expires.*UTC/)
 }))
+
+await test('each account links and caches its own Armory character', async () => {
+  const armoryRequests = []
+  const armoryPage = slug => '<script>var characterProfileInitialState = ' + JSON.stringify({character: {
+    slug, level: 60, class: {name: 'Hunter'}, lastUpdatedTimestamp: {iso8601: '2026-12-07T09:15:00Z'},
+    gear: {ranged: {id: 123456, name: 'Fixture Bow', quality: 'Rare', stats: [], spells: []}},
+  }}) + ';</script>'
+  await runtime(async f => {
+    const call = (token, args) => f.mcp(token, 'tools/call', {name: 'character', arguments: args}).then(r => r.json())
+    const a = await f.signUp()
+    const b = await f.signUp()
+    const client = await (await f.register(callbacks[0])).json()
+    const tokensA = await f.link(a, client)
+    const tokensB = await f.link(b, client)
+    const linked = (await call(tokensA.access_token, {view: 'armory', armory: 'testy-fixturewood'})).result.structuredContent
+    assert.deepEqual([linked.status, linked.source, linked.data.gear[0].name], ['known', 'armory', 'Fixture Bow'])
+    const detail = (await call(tokensA.access_token, {view: 'detail', section: 'equipment'})).result.structuredContent
+    assert.equal(detail.equipment[0].source, 'armory')
+    assert.equal((await call(tokensB.access_token, {view: 'armory'})).result.structuredContent.status, 'not_linked')
+    assert.equal((await call(tokensA.access_token, {view: 'armory'})).result.structuredContent.status, 'known')
+    assert.deepEqual(armoryRequests, ['/en-us/forever/us/armory/character/testy-fixturewood'])
+    const stored = await (await f.account(a.account_id)).inspect()
+    assert.ok(stored.tables.includes('live'))
+    const remove = await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(a.upload_token)})
+    assert.equal(remove.status, 204)
+    assert.deepEqual((await (await f.account(a.account_id)).inspect()).data, {})
+  }, {}, {outboundService: request => {
+    const url = new URL(request.url)
+    assert.equal(url.origin, 'https://worldofwarcraft.blizzard.com')
+    armoryRequests.push(url.pathname)
+    return new Response(armoryPage(url.pathname.split('/').at(-1)))
+  }})
+})
 
 await test('immediate refresh retry returns identical tokens, expired retry revokes', () => runtime(async f => {
   const account = await f.signUp()

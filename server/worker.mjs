@@ -2,6 +2,7 @@ import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
 import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
+import {loadArmory} from './armory.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -127,7 +128,10 @@ export async function handleMcp(req, env, demo) {
           env.DATA.get('latest', 'json'),
           loadCatalog(name) ? env.DATA.get('catalog', 'json') : null,
         ])
-        result = callTool(name, args, assembleState(snapshot, null, catalog))
+        const armory = await loadArmory(name, args, {
+          read: () => env.DATA.get('armory', 'json'), write: value => env.DATA.put('armory', JSON.stringify(value)),
+        }, {hasAddon: Boolean(snapshot?.characters?.length)})
+        result = callTool(name, args, {...assembleState(snapshot, null, catalog), armory})
       }
     } catch {
       return reply({error: {code: -32602, message: 'Check snapshot, character and arguments'}})

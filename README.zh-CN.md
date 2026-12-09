@@ -130,6 +130,12 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 每个插件具体提供哪些数据，见[支持的插件](docs/ADDONS.md)。
 
+### 没装插件也能用：英雄榜
+
+把角色的名字和姓氏告诉 ChatGPT 或 Claude，ForeverLink 就会读取 worldofwarcraft.blizzard.com 上魔兽世界：无限官方英雄榜里这个角色的页面：等级、职业、公会、身上的装备及附魔和物品属性、天赋、角色属性、装备提供的命中和专业技能。角色会保存在你的账户里，之后的提问直接沿用；给出另一个名字和姓氏就会替换。欧服角色加上 region `eu`。
+
+英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
+
 ## 快速开始
 
 克隆这个仓库，或者下载并解压源码包。在 ForeverLink 目录里打开终端。想要引导式安装，就在这个目录里打开 Claude Code、Codex 或 Gemini CLI，把 [SETUP_PROMPT.md](docs/SETUP_PROMPT.md) 粘贴进去。
@@ -236,6 +242,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
 - ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy) · [服务条款](https://foreverlink-cloud.hubeiqiao.workers.dev/terms)
 - Cloudflare 模式下，companion 会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止 companion。想清除远端数据，删除 Worker 的存储和 OAuth KV。
+- 关联英雄榜角色后，服务器会从 worldofwarcraft.blizzard.com 请求这一个角色的公开英雄榜页面，并把关联信息和精简摘要与你的其他数据保存在一起。它不会列出或搜索其他角色。
 - SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
 - 上架价格是观测值，销售收入来自能归属到你的结果，采集不完整时有些字段可能未知。输出循环建议目前只覆盖猎人。插件和 companion 只读取游戏数据，不执行任何游戏操作。
 

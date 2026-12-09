@@ -5,6 +5,7 @@ import {loadCatalog, needsNews} from './tool-query.mjs'
 import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
+import {ArmoryCache, loadArmory} from './armory.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
@@ -134,7 +135,14 @@ export class LiveState extends DurableObject {
     const newsDocument = needsNews.has(name) && this.env.LIVE
       ? await this.env.LIVE.get(this.env.LIVE.idFromName('official-news-' + region)).officialNews().catch(() => null)
       : null
+    // The linked Armory character and its last result live in this object's storage, one per owner or Cloud account.
+    this.armory ??= new ArmoryCache({
+      read: () => JSON.parse(this.read('a*') ?? 'null'),
+      write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
+    })
+    const armory = await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner)})
     const input = assembleState(snapshot, state, db, {
+      armory,
       news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,

@@ -8,6 +8,10 @@ import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
 import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
 import {cardTool} from './character-card.mjs'
+import {applyArmory, armoryView} from './armory.mjs'
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
@@ -26,10 +30,19 @@ const newsTool = {
   inputSchema: {type: 'object', properties: {since: {type: 'string', description: 'First day to include (YYYY-MM-DD). Defaults to the past seven days.'}}},
 }
 
-const legacy = [newsTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
+const armoryTool = {
+  name: 'armory',
+  description: 'Read the official WoW Forever Armory for the linked character: level, class, guild, equipped gear with enchants and stats, talents, character stats, hit from gear and professions. A player without the addon can give their character name and surname; pass armory "name-surname" once and it is saved for this account. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state.',
+  inputSchema: {type: 'object', properties: {
+    armory: {type: 'string', description: 'Character name and surname as name-surname. Saved for this account; a different one replaces it.'},
+    region: {type: 'string', enum: ['us', 'eu'], description: 'Armory region. Defaults to us.'},
+  }},
+}
+
+const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory.', views: {
-    sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status',
+  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory. Without the addon, ask for the character name and surname and pass armory "name-surname" to read the official Armory, which updates only after logout and has no bags, bank, quests, auctions, currencies or live state.', views: {
+    sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
     quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps', news: 'official_news',
@@ -97,7 +110,9 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   if (name === 'official_news') return {character: id ?? null, origin: 'blizzard-forums',
     ...news, status: news.changes.length ? 'known' : 'no_relevant_changes',
     ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
-  const result = guardForever(queryTool(name, args, input, now)) ?? {status: 'not_in_forever', forever_verified: false}
+  const out = queryTool(name, args, input, now)
+  if (applyArmory(name, out, input.armory, args) || (name === 'armory' && input.armory?.status === 'known')) input.armoryUsed = true
+  const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
   return {...result, ...(classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
     ...(news ? {recent_changes: news.changes} : {})}
 }
@@ -134,6 +149,7 @@ function queryTool(name, args, input, now) {
       {status: upgrades?.status ?? 'unknown', reason: upgrades?.reason ?? 'No owner data for auction upgrades.'}
     return out
   }
+  if (name === 'armory') return armoryView(input.armory)
   if (name === 'character') {
     const cached = d?.characters?.find(c => c.id === id)
     const liveChar = live?.characters?.[id]
@@ -154,6 +170,11 @@ function queryTool(name, args, input, now) {
         ({...r, name: factionName(d, db, r.id, r.name)}))
       if (Array.isArray(context.runs?.entries)) raw.context.runs = {...context.runs, entries: context.runs.entries.map(r =>
         ({...r, instance: placeName(db, r.instance, r.instanceID, 'instances')}))}
+    }
+    if (field === 'stats' && !Object.hasOwn(raw, 'stats')) {
+      const saved = cached?.readiness?.stats
+      const stats = state?.stats ?? (record(saved?.data) ? {...saved.data, as_of: iso(saved.eventTime), src: 'Owner snapshot/ForeverLink/stats'} : null)
+      if (stats) return {id, stats}
     }
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}

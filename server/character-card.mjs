@@ -37,7 +37,7 @@ export const cardTool = {
   }},
 }
 
-const cardViews = new Set(['whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status', 'raid_ready', 'loadout_audit'])
+const cardViews = new Set(['whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status', 'raid_ready', 'loadout_audit', 'armory'])
 const shortText = value => typeof value === 'string' && value.trim() ? value.slice(0, 100) : null
 const observed = value => Number.isFinite(value) && value >= 0 ? value : null
 const resistanceTypes = ['fire', 'frost', 'nature', 'shadow', 'arcane', 'holy']
@@ -63,11 +63,15 @@ export function characterCard(view, out, input, lang) {
   const player = current?.sections?.player?.data
   const [copper] = characterCash(snapshot, char, current)
   const loadout = equipmentLoadout(gear, db, snapshot, char, current, lang)
-  const equipment = (loadout?.items ?? []).filter(item => item.id > 0 && ![4, 19].includes(item.slot)).map(item => {
-    const catalogItem = gear?.items?.[item.id]
-    return {name: shortText(item.name) ?? `Item #${item.id}`,
-      itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(catalogItem?.[1])}
-  })
+  // Without addon equipment, the card shows the linked Armory character.
+  const armory = !loadout && input.armory?.status === 'known' ? input.armory.data : null
+  const equipment = armory ? armory.gear.filter(item => !['shirt', 'tabard'].includes(item.slot))
+    .map(item => ({name: shortText(item.name) ?? `Item #${item.id}`, itemLevel: null, quality: null}))
+    : (loadout?.items ?? []).filter(item => item.id > 0 && ![4, 19].includes(item.slot)).map(item => {
+      const catalogItem = gear?.items?.[item.id]
+      return {name: shortText(item.name) ?? `Item #${item.id}`,
+        itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(catalogItem?.[1])}
+    })
   const rated = equipment.filter(item => item.itemLevel > 0)
   const average = rated.length ? rated.reduce((sum, item) => sum + item.itemLevel, 0) / rated.length : null
   const stats = current?.sections?.stats
@@ -76,8 +80,8 @@ export function characterCard(view, out, input, lang) {
   const identity = demo ? char : view === 'whoami' ? out.character : view === 'character' ? out : null
   return {
     name: shortText(identity?.name),
-    race: shortText(char?.race ?? player?.race), class: shortText(player?.class ?? char?.job),
-    level: observed(player?.level ?? char?.level),
+    race: shortText(char?.race ?? player?.race ?? armory?.race), class: shortText(player?.class ?? char?.job ?? armory?.class),
+    level: observed(player?.level ?? char?.level ?? armory?.level),
     copper, itemLevel: average === null ? null : Math.round(average * 10) / 10,
     resistances: Object.fromEntries(resistanceTypes.filter(key => observed(resistances?.[key]) !== null)
       .map(key => [key, resistances[key]])),
