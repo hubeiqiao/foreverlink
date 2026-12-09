@@ -7,7 +7,7 @@ import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
-  rateLimited, redirects, registry, scope, uploads, verifyMac, allowedOrigins} from './protocol.mjs'
+  rateLimited, redirects, registry, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
 
@@ -17,7 +17,7 @@ const pageHeaders = {
   'X-Content-Type-Options': 'nosniff',
 }
 function page(html, redirect, status = 200, headers) {
-  const action = redirect ? `'self' ${new URL(redirect).origin}` : "'none'"
+  const action = redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
   return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
     'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
   }})
@@ -78,7 +78,10 @@ async function register(req, env, url) {
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
   if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length !== 1 || !redirects.has(data.redirect_uris[0])) {
-    return fail(400, 'invalid_redirect_uri', 'Register one exact ChatGPT or Claude callback.')
+    // Log the rejected callbacks (no secrets) so new MCP hosts can be added on evidence.
+    console.warn('register: unsupported redirect_uris', JSON.stringify(data.redirect_uris)?.slice(0, 500),
+      JSON.stringify(data.client_name ?? null)?.slice(0, 100))
+    return fail(400, 'invalid_redirect_uri', 'Register one supported callback: ChatGPT, Claude, WorkBuddy or a loopback address.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
   if (!clientMethods.includes(method) || (data.grant_types !== undefined &&

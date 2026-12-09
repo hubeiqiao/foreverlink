@@ -225,6 +225,24 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 建立的连接和伴侣程序可以照常使用，无需改动。
 
+### 国服与国内 AI 应用
+
+ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧服用法相同。支持远程 MCP 和浏览器授权的国内 AI 应用，都可以连接 ForeverLink Cloud。先按上面第 1、2 步装好伴侣程序、拿到配对码。
+
+**WorkBuddy**：打开「专家·技能·连接器」→「连接器」→「自定义连接器」→「添加 MCP」，在配置里加入下面这一项，保存后点「信任」，再点「连接」。浏览器会打开 ForeverLink 授权页，填入配对码并允许读取，回到 WorkBuddy 后 ForeverLink 旁边亮绿点即可。
+
+```json
+{
+  "mcpServers": {
+    "foreverlink": {"type": "http", "url": "https://mcp.wowforeverlink.com/mcp"}
+  }
+}
+```
+
+**豆包、千问办公、Kimi** 等应用：在自定义连接器里选择 HTTP（Streamable HTTP），填入同一个地址 `https://mcp.wowforeverlink.com/mcp`，按提示去浏览器授权。授权页支持应用自己的回调和本机回调（`127.0.0.1`）。如果授权时提示回调地址不受支持，请[提交 issue](https://github.com/hubeiqiao/foreverlink/issues) 并附上应用名称和版本。
+
+不想用 Cloud 的话，支持本地命令（stdio）的应用也可以照[本地客户端设置](#本地客户端设置)，用 `command` 和 `args` 启动本地服务器。
+
 ### 自托管 Cloudflare 设置
 
 1. 在 Cloudflare 控制台的 **Workers & Pages** 下，如果账号还没有 `workers.dev` 子域名，先启用一个。

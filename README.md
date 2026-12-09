@@ -225,6 +225,10 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 Connections and companions set up with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working unchanged.
 
+### Other MCP apps
+
+Desktop apps that support remote MCP with browser sign-in, such as WorkBuddy, Doubao, Qwen Work and Kimi, can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
+
 ### Self-hosted Cloudflare setup
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
