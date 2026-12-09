@@ -142,7 +142,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ### 没装插件也能用：英雄榜
 
-把角色的名字和姓氏告诉 ChatGPT 或 Claude，ForeverLink 就会读取 worldofwarcraft.blizzard.com 上魔兽世界：无限官方英雄榜里这个角色的页面：等级、职业、公会、身上的装备及附魔和物品属性、天赋、角色属性、装备提供的命中和专业技能。角色会保存在你的账户里，之后的提问直接沿用；给出另一个名字和姓氏就会替换。欧服角色加上 region `eu`。
+把角色的名字和姓氏告诉 ChatGPT 或 Claude，ForeverLink 就会读取 worldofwarcraft.blizzard.com 上魔兽世界：无限官方英雄榜里这个角色的页面：等级、职业、公会、身上的装备及附魔和物品属性、天赋、角色属性、装备提供的命中和专业技能。用 ForeverLink Cloud 时，在登录页连接的角色会一直关联，之后的提问直接沿用。在对话里给出的名字只用于那一次回答，不会改动任何东西。欧服角色加上 region `eu`。
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 

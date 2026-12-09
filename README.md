@@ -142,7 +142,7 @@ The ForeverLink addon alone covers everything in the Live, Panel open and Boss p
 
 ### Without the addon: the Armory
 
-Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads that character's page on the official WoW Forever Armory at worldofwarcraft.blizzard.com: level, class, guild, equipped gear with enchants and item stats, talents, character stats, hit from gear and professions. The character is saved for your account and later questions reuse it. A different name and surname replaces it. Add region `eu` for a European character.
+Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads that character's page on the official WoW Forever Armory at worldofwarcraft.blizzard.com: level, class, guild, equipped gear with enchants and item stats, talents, character stats, hit from gear and professions. On ForeverLink Cloud, the character you connect on the sign-in page stays linked and later questions reuse it. A name given in chat is read for that answer only and changes nothing. Add region `eu` for a European character.
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 

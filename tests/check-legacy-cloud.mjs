@@ -59,7 +59,8 @@ if (process.argv[2]) console.log(hash)
 else {
   // Synthetic wire responses after the Armory link (character view armory, armory and region arguments, character
   // description), on top of the 0.4.4 tool descriptions (currencies), including the Worker icons, plus the enchant
-  // effect rule in the character, equipment, economy, readiness and professions descriptions.
-  assert.equal(hash, '5eae501998c341111ccab8bcbce72d2908ae343d201b3f0af97edfd9890becda')
+  // effect rule in the character, equipment, economy, readiness and professions descriptions, plus the read-only
+  // Armory lookup wording and openWorldHint on character.
+  assert.equal(hash, '377d398beffded7e64b2d8f936f144602bbc5fae740ecd57d50b67372ddf03ea')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

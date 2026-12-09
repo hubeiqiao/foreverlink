@@ -819,10 +819,12 @@ await test('each account links and caches its own Armory character', async () =>
     const tokensB = await f.link(b, client)
     const linked = (await call(tokensA.access_token, {view: 'armory', armory: 'testy-fixturewood'})).result.structuredContent
     assert.deepEqual([linked.status, linked.source, linked.data.gear[0].name], ['known', 'armory', 'Fixture Bow'])
+    // A name in chat is read for that call only and never becomes the account's linked character.
     const detail = (await call(tokensA.access_token, {view: 'detail', section: 'equipment'})).result.structuredContent
-    assert.equal(detail.equipment[0].source, 'armory')
+    assert.notEqual(detail.equipment?.[0]?.source, 'armory')
     assert.equal((await call(tokensB.access_token, {view: 'armory'})).result.structuredContent.status, 'not_linked')
-    assert.equal((await call(tokensA.access_token, {view: 'armory'})).result.structuredContent.status, 'known')
+    assert.equal((await call(tokensA.access_token, {view: 'armory'})).result.structuredContent.status, 'not_linked')
+    assert.equal((await call(tokensA.access_token, {view: 'armory', armory: 'testy-fixturewood'})).result.structuredContent.status, 'known')
     assert.deepEqual(armoryRequests, ['/en-us/forever/us/armory/character/testy-fixturewood'])
     const stored = await (await f.account(a.account_id)).inspect()
     assert.ok(stored.tables.includes('live'))
@@ -1170,7 +1172,7 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   const sources = (await call('character', {view: 'sources'})).structuredContent
   assert.equal(sources.sources.armory.status, 'known')
   assert.equal(sources.sources.addon.status, 'not_connected')
-  assert.match(sources.sources.addon.reason, /--pair/)
+  assert.match(sources.sources.addon.reason, /run setup with ForeverLink Cloud/)
   const quests = await call('journal', {view: 'quests'})
   assert.notEqual(quests.isError, true)
   assert.deepEqual(requests, ['/en-us/forever/us/armory/character/testy-fixturewood'], 'the preview fetch is reused')
