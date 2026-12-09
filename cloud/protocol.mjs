@@ -22,7 +22,7 @@ const exactRedirects = new Map([
 const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
 
 // Returns the name shown on the consent page, or undefined when the callback is not allowed.
-// Besides the ChatGPT and Claude callbacks, desktop MCP hosts may use their own callback scheme
+// Besides the fixed ChatGPT and Claude callbacks, desktop MCP hosts may use their own callback scheme
 // (WorkBuddy names it after the configured server) or a loopback port chosen at run time (RFC 8252).
 // Every client is still bound to the one exact callback it registered.
 export function redirectProvider(value) {
@@ -32,6 +32,9 @@ export function redirectProvider(value) {
   let url
   try { url = new URL(value) } catch { return undefined }
   if (url.href !== value || url.username || url.password || url.search || url.hash) return undefined
+  // The ChatGPT developer portal and published apps call back to a per-app path.
+  if (url.protocol === 'https:' && url.host === 'chatgpt.com' &&
+    /^\/connector\/oauth\/[A-Za-z0-9_-]{1,64}$/.test(url.pathname)) return 'ChatGPT'
   if (url.protocol === 'workbuddy-ai:' && url.host === 'workbuddy' &&
     /^\/mcp\/[A-Za-z0-9%._~-]{1,100}\/oauth\/callback$/.test(url.pathname)) return 'WorkBuddy'
   if (url.protocol === 'http:' && loopbackHosts.has(url.hostname) && url.port !== '' &&
