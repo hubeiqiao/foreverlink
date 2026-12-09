@@ -6,8 +6,16 @@ import {accessTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, 
 
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
-const deadline = account => account.createdAt != null && (account.lastUpload == null || account.pairedAt == null)
-  ? account.createdAt + onboardingTTL : account.lastUpload + idleTTL
+// Companion accounts need an upload and a pairing. Armory-only accounts are established by their first token
+// exchange, then stay while uploads or successful tool calls continue.
+const deadline = account => account.armory
+  ? account.pairedAt == null ? account.createdAt + onboardingTTL
+    : Math.max(account.pairedAt, account.lastUpload ?? 0, account.lastCall ?? 0) + idleTTL
+  : account.createdAt != null && (account.lastUpload == null || account.pairedAt == null)
+    ? account.createdAt + onboardingTTL : account.lastUpload + idleTTL
+const isToolCall = body => {
+  try { return JSON.parse(new TextDecoder().decode(body))?.method === 'tools/call' } catch { return false }
+}
 
 function characterLabel(doc) {
   const value = doc.characters[0]?.name
@@ -61,6 +69,8 @@ export class CloudAccount extends DurableObject {
 
   get #kv() { return this.ctx.storage.kv }
 
+  #live() { return this.#state ??= new LiveState(this.ctx, {}) }
+
   #account() {
     const data = this.#kv.get('account')
     return data && Date.now() < deadline(data) ? data : null
@@ -69,10 +79,41 @@ export class CloudAccount extends DurableObject {
   async create(upload) {
     return this.ctx.blockConcurrencyWhile(async () => {
       if (this.#kv.get('account')) return false
-      const now = Date.now()
-      await this.ctx.storage.setAlarm(now + onboardingTTL)
-      this.#kv.put('account', {upload, createdAt: now})
+      await this.#create({upload})
       return true
+    })
+  }
+
+  async #create(fields) {
+    const now = Date.now()
+    await this.ctx.storage.setAlarm(now + onboardingTTL)
+    this.#kv.put('account', {...fields, createdAt: now})
+  }
+
+  // An Armory lookup waiting for confirmation. It is stored as this object's Armory record, so a confirmed account
+  // starts with it and needs no refetch. Unconfirmed lookups are erased by the alarm after the pairing window.
+  async armoryPending(record) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      if (this.#kv.get('account') || this.#kv.get('armory-pending')) return false
+      const expires = Date.now() + pairTTL
+      await this.ctx.storage.setAlarm(expires)
+      this.#kv.put('armory-pending', {expires})
+      const live = this.#live()
+      this.ctx.storage.transactionSync(() => live.replace('a', JSON.stringify(record)))
+      return true
+    })
+  }
+
+  armorySignup(upload, id, code, flow) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const pending = this.#kv.get('armory-pending')
+      const now = Date.now()
+      if (this.#kv.get('account') || !(pending?.expires > now)) return 'invalid'
+      if (this.#activeGrants(now) >= 16) return 'limit'
+      await this.#create({upload, armory: true})
+      this.#kv.delete('armory-pending')
+      this.#kv.put('grant:' + id, {...flow, code})
+      return 'ok'
     })
   }
 
@@ -113,7 +154,12 @@ export class CloudAccount extends DurableObject {
   async alarm() {
     await this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#kv.get('account')
-      if (!account) return
+      if (!account) {
+        const pending = this.#kv.get('armory-pending')
+        if (pending?.expires > Date.now()) await this.ctx.storage.setAlarm(pending.expires)
+        else if (pending) await this.#erase()
+        return
+      }
       const expires = deadline(account)
       if (expires > Date.now()) await this.ctx.storage.setAlarm(expires)
       else await this.#erase()
@@ -154,18 +200,21 @@ export class CloudAccount extends DurableObject {
       const pending = this.#kv.get('pair')
       const now = Date.now()
       if (!this.#account() || pending?.hash !== pair || pending.expires <= now) return 'invalid'
-      const grants = this.#kv.list({prefix: 'grant:'})
-      let active = 0
-      for (const [key, grant] of grants) {
-        if ((grant.refreshUntil ?? grant.codeUntil) <= now) this.#kv.delete(key)
-        else active++
-      }
-      if (active >= 16) return 'limit'
+      if (this.#activeGrants(now) >= 16) return 'limit'
       await registry(this.env).clearPair(this.ctx.id.name)
       this.#kv.delete('pair')
       this.#kv.put('grant:' + id, {...flow, code})
       return 'ok'
     })
+  }
+
+  #activeGrants(now) {
+    let active = 0
+    for (const [key, grant] of this.#kv.list({prefix: 'grant:'})) {
+      if ((grant.refreshUntil ?? grant.codeUntil) <= now) this.#kv.delete(key)
+      else active++
+    }
+    return active
   }
 
   exchange(id, proof, next) {
@@ -247,7 +296,7 @@ export class CloudAccount extends DurableObject {
       usage.bytes += bytes
       if (live) usage.nextLive = Date.now() + interval * 1000
       this.#kv.put('usage', usage)
-      const state = () => this.#state ??= new LiveState(this.ctx, {})
+      const state = () => this.#live()
       let label
       const adapter = {LIVE: {idFromName: () => '', get: () => ({
         putDocument(kind, doc) {
@@ -259,7 +308,12 @@ export class CloudAccount extends DurableObject {
       })}}
       if (!upload) {
         const message = await handleMcp(new Request(url, {method: req.method, body: req.method === 'POST' ? body : null}), adapter)
-        return mcpResponse(message, url.origin)
+        const response = await mcpResponse(message, url.origin)
+        if (account.armory && response.status === 200 && isToolCall(body)) {
+          const {result} = await response.clone().json()
+          if (result && !result.isError) this.#kv.put('account', {...account, lastCall: Date.now()})
+        }
+        return response
       }
 
       const request = new Request(url, {method: 'PUT', body, headers: {Authorization: 'Bearer ' + privateAdapterKey}})

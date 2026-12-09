@@ -57,6 +57,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 - **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
 - **Your character in ChatGPT:** connect without a Cloudflare account. [ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev) · [Hosted setup](#foreverlink-cloud-setup)
+- **Your character in ChatGPT, no addon:** add `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` as a custom OAuth connector, choose **No addon? Use your Armory character** on the sign-in page and enter your character's name and surname. [Armory](#without-the-addon-the-armory)
 - **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures ForeverLink Cloud, Claude Desktop or self-hosted ChatGPT. [Windows setup](docs/WINDOWS.md)
 - **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
 - **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
@@ -137,6 +138,8 @@ The ForeverLink addon alone covers everything in the Live, Panel open and Boss p
 Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads that character's page on the official WoW Forever Armory at worldofwarcraft.blizzard.com: level, class, guild, equipped gear with enchants and item stats, talents, character stats, hit from gear and professions. The character is saved for your account and later questions reuse it. A different name and surname replaces it. Add region `eu` for a European character.
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
+
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, add `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, set up the companion and connect again with its pairing code. The companion brings its own account, so link the Armory character there too.
 
 ## Quick start
 

@@ -26,8 +26,12 @@ export class CloudRegistry extends DurableObject {
     const midnight = (today + 1) * day
     const rules = kind === 'signup'
       ? [[`limit:signup:${today}:${address}`, midnight, 5], [`limit:signup:${today}`, midnight, 1500]]
-      : [[`limit:register:${thisMinute}:${address}`, (thisMinute + 1) * minute, 20],
-        [`limit:register-day:${today}:${address}`, midnight, 120]]
+      // Every Armory lookup can reach the Blizzard Armory, so it has its own network and global ceilings.
+      : kind === 'armory'
+        ? [[`limit:armory:${thisMinute}:${address}`, (thisMinute + 1) * minute, 10],
+          [`limit:armory-day:${today}:${address}`, midnight, 50], [`limit:armory:${thisMinute}`, (thisMinute + 1) * minute, 120]]
+        : [[`limit:register:${thisMinute}:${address}`, (thisMinute + 1) * minute, 20],
+          [`limit:register-day:${today}:${address}`, midnight, 120]]
     const {sql} = this.ctx.storage
     const restricted = rules.filter(([key, , limit]) => counter(sql, key) >= limit)
     if (restricted.length) return seconds(now, Math.max(...restricted.map(([, until]) => until)))

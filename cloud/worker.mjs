@@ -4,6 +4,7 @@ import support from './support.html'
 import {iconPath, iconResponse} from '../server/icons.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied} from './account.mjs'
+import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
   rateLimited, redirects, registry, scope, uploads, verifyMac} from './protocol.mjs'
@@ -98,7 +99,25 @@ async function register(req, env) {
 
 const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
-function consent(redirect, message = '', status = 200, headers, confirmation) {
+const alert = message => message ? `<p class="alert" role="alert">${message}</p>` : ''
+
+// With an entry, the form repeats what was typed and holds the message, so the focus lands beside it.
+function armoryForm(entry, message) {
+  const region = entry?.region === 'eu' ? 'eu' : 'us'
+  const value = typeof entry?.armory === 'string' ? ` value="${escapeHtml(entry.armory.slice(0, 80))}"` : ''
+  return `<form class="decide armory" method="post">
+    <h2 id="armory-title">No addon? Use your Armory character</h2>
+    ${entry ? alert(message) : ''}
+    <input class="name" name="armory" type="text" required${entry ? ' autofocus' : ''}${value} aria-labelledby="armory-title" placeholder="Name Surname" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="49" enterkeyhint="go">
+    <div class="region" role="radiogroup" aria-label="Region">
+      <label><input type="radio" name="region" value="us"${region === 'us' ? ' checked' : ''}><span>US</span></label>
+      <label><input type="radio" name="region" value="eu"${region === 'eu' ? ' checked' : ''}><span>EU</span></label>
+    </div>
+    <div class="actions"><button class="quiet" type="submit">Continue</button></div>
+  </form>`
+}
+
+function consent(redirect, message = '', status = 200, headers, confirmation, entry) {
   const provider = redirects.get(redirect)
   const detail = confirmation && (confirmation.label
     ? 'Character: <strong>' + escapeHtml(confirmation.label) + '</strong>'
@@ -116,17 +135,18 @@ function consent(redirect, message = '', status = 200, headers, confirmation) {
   <p class="scope">Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.</p>
   <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>It can’t change your character or play the game.</span></p>
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
-  ${message ? `<p class="alert" role="alert">${message}</p>` : ''}
+  ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
   <form class="decide" method="post">
     ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">` : `<label for="pair">Pairing code</label>
-    <input class="code" id="pair" name="pair" type="text" required autofocus autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
+    <input class="code" id="pair" name="pair" type="text" required${entry ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
     <p class="hint" id="pair-hint">Use the eight-character code from the ForeverLink companion.</p>`}
     <div class="actions">
       <button class="primary" type="submit">${confirmation ? 'Allow read access' : 'Continue'}</button>
       <button class="quiet" form="cancel" name="decision" value="cancel">Cancel</button>
     </div>
   </form>
+  ${confirmation ? '' : armoryForm(entry, message)}
 </main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin'})
 }
 
@@ -160,6 +180,11 @@ async function authorize(req, env, url) {
   const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
   const invalidPair = () => consent(redirect, 'That code is invalid or expired. Run the companion with --pair for a new code.', 403)
   const control = registry(env)
+  const flow = {client: id, redirect, challenge}
+  if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) return armoryLookup(req, env, url, redirect, input)
+  if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
+    return armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
+  }
   if (!Object.hasOwn(input, 'confirmation')) {
     const value = parsePair(input.pair)
     const hash = value && await linkCodeHash(env, value)
@@ -178,11 +203,48 @@ async function authorize(req, env, url) {
   if (!account) return invalidPair()
   const grant = random(16)
   const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
-  const outcome = await accountStub(env, account).authorize(hash, grant, code.hash, {
-    client: id, redirect, challenge, codeUntil: Date.now() + codeTTL,
-  })
+  const outcome = await accountStub(env, account).authorize(hash, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
   if (outcome === 'limit') return consent(redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return consent(redirect, 'That code has expired or has already been used.', 403)
+  return authorizationResponse(url.origin, redirect, state, 'code', code.value)
+}
+
+// Armory-only sign-in: look the character up, confirm it, then create an account that holds only that Armory link.
+const armoryTicket = /^([\w-]{22})\.([\w-]{43})$/
+const armoryTicketMessage = (url, account) => JSON.stringify(['armory', url.href, account])
+
+async function armoryLookup(req, env, url, redirect, input) {
+  const retry = await rate(req, env, 'armory')
+  if (retry) return consent(redirect, 'Too many lookups. Try again in a minute.', 429, {'Retry-After': String(retry)}, undefined, input)
+  const region = input.region ?? 'us'
+  const link = (region === 'us' || region === 'eu') && parseArmoryName(input.armory, region)
+  if (!link) return consent(redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
+  const result = await fetchArmory(link)
+  if (result.status === 'not_found') return consent(redirect, NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
+  if (result.status !== 'known') return consent(redirect, 'The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
+  const account = random(16)
+  if (!await accountStub(env, account).armoryPending({link, attemptAt: Date.now(), result})) {
+    return consent(redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
+  }
+  const {level, class: job} = result.data
+  const label = [armoryName(link), ['level ' + level, job].filter(Boolean).join(' ')].join(', ')
+  const ticket = account + '.' + await mac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account))
+  return consent(redirect, '', 200, undefined, {label, ticket})
+}
+
+async function armoryConfirm(req, env, url, redirect, state, ticket, flow) {
+  const invalid = () => consent(redirect, 'That confirmation has expired. Enter the character again.', 403)
+  const [, account, signature] = armoryTicket.exec(ticket)
+  if (!await verifyMac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account), signature)) return invalid()
+  const retry = await rate(req, env, 'signup')
+  if (retry) return consent(redirect, 'Too many new accounts. Try again later.', 429, {'Retry-After': String(retry)})
+  // The upload credential is never shown, so only the OAuth grant can reach this account.
+  const {hash: upload} = await credential(env.CLOUD_SIGNING_KEY, 'u', account)
+  const grant = random(16)
+  const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
+  const outcome = await accountStub(env, account).armorySignup(upload, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+  if (outcome === 'limit') return consent(redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
+  if (outcome !== 'ok') return invalid()
   return authorizationResponse(url.origin, redirect, state, 'code', code.value)
 }
 
