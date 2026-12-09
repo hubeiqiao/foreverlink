@@ -312,7 +312,7 @@ class State:
         wanted.update(row.get('item') for row in sections.get('auctionResults', {}).get('data', {}).get('items', []))
         for prof in c.get('recipes', {}).values():
             for recipe in prof['data'].get('recipes', []):
-                wanted.update(i for i, _ in recipe.get('mats', []))
+                wanted.update(m[0] for m in recipe.get('mats', []) if isinstance(m, list) and m)
                 wanted.add(recipe.get('item'))
         day = int(self.now()) // 86400
         # Character and bag/recipe inputs determine which items fit the history limit.

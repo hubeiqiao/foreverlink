@@ -392,6 +392,10 @@ local function collectSkills()
 end
 
 -- Reads the currently open profession window.
+local function reagentCount(n)
+  if type(n) == "number" and n > 0 and n == math.floor(n) then return n end
+end
+
 local function collectRecipes()
   local ui = C_TradeSkillUI
   local profession, rank, maxRank, skillLine
@@ -408,19 +412,30 @@ local function collectRecipes()
       if info and info.learned then
         local r = { id = rid, name = info.name, mats = {} }
         local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
+        -- Every required reagent is kept; an unreadable count is sent as 0 (unknown), never dropped or guessed.
+        local mats, exact = {}, true
         if type(sch) == "table" then
           r.item, r.min, r.max = sch.outputItemID, sch.quantityMin, sch.quantityMax
           for _, slot in ipairs(sch.reagentSlotSchematics or {}) do
             local c = slot.reagents and slot.reagents[1]
-            if not slot.optional and c and c.itemID then r.mats[#r.mats + 1] = { c.itemID, slot.quantityRequired } end
+            if not slot.optional and c and c.itemID then
+              local n = reagentCount(slot.quantityRequired)
+              mats[#mats + 1] = { c.itemID, n or 0 }
+              exact = exact and n ~= nil
+            end
           end
         end
-        if #r.mats == 0 and ui.GetRecipeNumReagents then
+        r.mats = mats
+        if (#mats == 0 or not exact) and ui.GetRecipeNumReagents and ui.GetRecipeReagentInfo and ui.GetRecipeReagentItemLink then
+          local alt, altExact = {}, true
           for i = 1, ui.GetRecipeNumReagents(rid) or 0 do
             local _, _, qty = ui.GetRecipeReagentInfo(rid, i)
             local id = itemIDFromLink(ui.GetRecipeReagentItemLink(rid, i))
-            if id and qty then r.mats[#r.mats + 1] = { id, qty } end
+            local n = reagentCount(qty)
+            if id then alt[#alt + 1] = { id, n or 0 } end
+            altExact = altExact and id ~= nil and n ~= nil
           end
+          if #alt > 0 and (altExact or #mats == 0) then r.mats = alt end
         end
         if not r.item and ui.GetRecipeItemLink then r.item = itemIDFromLink(ui.GetRecipeItemLink(rid)) end
         if not r.min and ui.GetRecipeNumItemsProduced then r.min, r.max = ui.GetRecipeNumItemsProduced(rid) end
@@ -437,7 +452,7 @@ local function collectRecipes()
         for n = 1, GetTradeSkillNumReagents(i) or 0 do
           local _, _, count = GetTradeSkillReagentInfo(i, n)
           local id = itemIDFromLink(GetTradeSkillReagentItemLink(i, n))
-          if id and count then r.mats[#r.mats + 1] = { id, count } end
+          if id then r.mats[#r.mats + 1] = { id, reagentCount(count) or 0 } end
         end
         r.id = GetTradeSkillRecipeLink and tonumber((GetTradeSkillRecipeLink(i) or ""):match("enchant:(%d+)")) or nil
         recipes[#recipes + 1] = r
@@ -734,6 +749,16 @@ local function offeredQuests(event)
   end
 end
 
+-- The game's next weekly reset (epoch seconds), or nil when the client has no such API.
+local WEEK = 7 * 86400
+local function nextWeeklyReset()
+  local api = C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset
+  if type(api) ~= "function" then return nil end
+  local ok, seconds = pcall(api)
+  if not ok or type(seconds) ~= "number" or seconds <= 0 or seconds > WEEK then return nil end
+  return time() + math.floor(seconds)
+end
+
 local function recordOffers(event)
   local npc = dialogNpc()
   if not npc then return end
@@ -743,9 +768,13 @@ local function recordOffers(event)
   local level = UnitLevel("player")
   local prev = chardb.offers[npc]
   local q = {}
-  if not full and prev and prev.lvl == level then
+  local since = time()
+  local reset = nextWeeklyReset()
+  -- A detail window adds to the same week's list only: weekly givers rotate what they offer at reset.
+  if not full and prev and prev.lvl == level and (not reset or (prev.since or prev.t or 0) >= reset - WEEK) then
     for _, id in ipairs(prev.q or {}) do q[#q + 1] = id end
     full = prev.full
+    since = prev.since or prev.t or since
   end
   for _, id in ipairs(ids) do
     local seen = false
@@ -753,12 +782,12 @@ local function recordOffers(event)
     if not seen then q[#q + 1] = id end
   end
   table.sort(q)
-  chardb.offers[npc] = { t = time(), lvl = level, q = q, full = full or false }
+  chardb.offers[npc] = { t = time(), since = since, lvl = level, q = q, full = full or false }
   local list = {}
-  for id, e in pairs(chardb.offers) do list[#list + 1] = { npc = id, t = e.t, lvl = e.lvl, q = e.q, full = e.full } end
+  for id, e in pairs(chardb.offers) do list[#list + 1] = { npc = id, t = e.t, since = e.since or e.t, lvl = e.lvl, q = e.q, full = e.full } end
   table.sort(list, function(a, b) return a.t > b.t end)
   for i = #list, MAX_OFFER_NPCS + 1, -1 do chardb.offers[list[i].npc] = nil; list[i] = nil end
-  emit("offers", { npcs = list })
+  emit("offers", { npcs = list, nextWeeklyReset = reset })
 end
 
 local EQUIP_TOOLTIP = "ForeverLinkEquipmentTooltip"

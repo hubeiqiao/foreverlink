@@ -22,9 +22,44 @@ const ACCESS_NOTES = {
 // Prerequisites QuestieDB leaves out, confirmed in game. "Return to Jereman" was not offered at
 // level 59 before meeting Jereman, who is first reached in the Mount Hyjal story at "Heading Up the Mountain".
 const PREREQ_FIXES = {99670: {p1: [96931], zh: '前置是手动补的：Questie 数据里没有登记，游戏里没见过杰雷曼时接不到。', en: 'Prerequisite added by hand: QuestieDB lists none, but the quest is not offered before meeting Jereman.'}}
+// Weeklies where the giver offers only one quest of the set each week. Which one is known only from
+// a dialog (or the quest log) seen since the last weekly reset; the others are not offered that week.
+// Sources: warcraft.wiki.gg/wiki/In_Demand_-_Plague_Records (quest 96087, removed from the log at weekly
+// reset) and wowhandbook.com/news/wow-forever-weekly-in-demand-quest (Pix offers one of the four).
+const IN_DEMAND = {name: 'Pix Xizzix In Demand', npc: 227853, quests: [
+  {id: 96075, n: 'In Demand - Blackrock Legal Records', zn: '紧俏货——黑石山法律卷宗'},
+  {id: 96076, n: 'In Demand - Ancient Elven Curiosities', zn: '紧俏货——远古精灵奇珍'},
+  {id: 96087, n: 'In Demand - Plague Records', o: "Acquire Headmaster's Records from Darkmaster Gandling, Grain Shipment Orders from Baron Rivendare, and Dathrohan's Correspondence from Grand Crusader Saidan Dathrohan, and bring them to Pix Xizzix in Booty Bay."},
+  {id: 96088, n: 'In Demand - Titan Relics', zn: '紧俏货——泰坦圣物'},
+]}
+export const ROTATING_WEEKLIES = [IN_DEMAND]
+const rotationOf = q => ROTATING_WEEKLIES.find(set => set.quests.some(x => x.id === Number(q)))
+
+// Weekly reset in UTC: US Tuesday 15:00, EU Wednesday 04:00. The game's own next-reset time
+// (C_DateAndTime.GetSecondsUntilWeeklyReset, sent with NPC offers) wins when present.
+const WEEK = 7 * 86400
+const WEEKLY_RESET = {US: {day: 2, hour: 15}, EU: {day: 3, hour: 4}}
+export function lastWeeklyReset(now, region = 'US', nextReset = null) {
+  if (Number.isFinite(nextReset) && nextReset > 0) {
+    let t = nextReset
+    while (t > now) t -= WEEK
+    while (t + WEEK <= now) t += WEEK
+    return t
+  }
+  const rule = WEEKLY_RESET[String(region).toUpperCase() === 'EU' ? 'EU' : 'US']
+  const d = new Date(now * 1000)
+  const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000
+  let t = midnight - ((d.getUTCDay() - rule.day + 7) % 7) * 86400 + rule.hour * 3600
+  if (t > now) t -= WEEK
+  return t
+}
+
 const withFixes = quests => {
   const out = {...quests}
   for (const [q, fix] of Object.entries(PREREQ_FIXES)) if (out[q]) out[q] = {...out[q], p1: fix.p1}
+  // Rotation members QuestieDB does not list yet (96087).
+  for (const set of ROTATING_WEEKLIES) for (const x of set.quests) out[x.id] ??= {n: x.n, ...(x.zn ? {zn: x.zn} : {}),
+    ...(x.o ? {o: x.o} : {}), l: 60, rl: 60, z: 'Stranglethorn Vale', s: {npc: [set.npc]}, f: {npc: [set.npc]}}
   return out
 }
 const questIndexes = new WeakMap()
@@ -65,7 +100,7 @@ function bearing(pos, zone, x, y, L) {
 export const questTools = [{
   name: 'quest_chain',
   title: 'Quest chain progress',
-  description: 'Find the giver and turn-in for a quest, or show progress through a quest chain or attunement. Pass a quest name (English or Chinese) from any step, a quest ID, or ubrs. Returns steps for this character\'s race and class with their status and observed locations.',
+  description: 'Find the giver and turn-in for a quest, or show progress through a quest chain or attunement. Pass a quest name (English or Chinese) from any step, a quest ID, or ubrs. Returns steps for this character\'s race and class with their status and observed locations. For rotating weeklies (Pix Xizzix In Demand), weeklyRotation says which one is offered this week; suggest only offered_this_week.',
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or ubrs.'},
@@ -233,6 +268,27 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     if (seen.current) return L.zh ? `你 ${seen.level} 级时和${who}对话，没有提供这个任务（${seen.at}）。可能缺前置任务，或等级要求比数据写的高。` : `${who} did not offer this quest when you talked at level ${seen.level} (${seen.at}). A prerequisite or level gate is probably missing from the quest data.`
     return L.zh ? `你 ${seen.level} 级时${who}没有提供这个任务，现在等级更高了，可以再去试试。` : `${who} did not offer it at level ${seen.level}; you have levelled since, so try again.`
   }
+  // Rotating weeklies: only a dialog or quest log seen since the last weekly reset says which one is offered.
+  const nextReset = offerSec?.data?.nextWeeklyReset
+  const resetAt = lastWeeklyReset(now, snapshot?.region ?? 'US', nextReset)
+  const logThisWeek = (logSec?.eventTime ?? 0) >= resetAt
+  const weekly = set => {
+    const rec = offers.get(set.npc)
+    // since: when the record's merged list began (a detail window adds to an earlier list).
+    const fresh = Boolean(rec && (rec.since ?? rec.t) >= resetAt && rec.t <= now)
+    const ids = set.quests.map(x => x.id)
+    const offered = [...new Set([...(fresh ? ids.filter(q => (rec.q || []).includes(q)) : []),
+      ...(logThisWeek ? ids.filter(q => inLog.has(q)) : [])])]
+    return {offered, known: offered.length > 0, dialogAt: rec?.t ?? null, fresh}
+  }
+  const weeklyNote = (set, w, q) => {
+    const who = L.name(db?.npcs?.[set.npc]) || 'Pix Xizzix'
+    const names = w.offered.map(x => L.name(Q[x]) || x).join(L.zh ? '、' : ', ')
+    if (w.offered.includes(q)) return L.zh ? `${who}本周提供的是这个任务（本周重置 ${when(resetAt)} 之后的记录）。` : `${who} offers this one this week (seen since the weekly reset at ${when(resetAt)}).`
+    if (w.known) return L.zh ? `${who}每周只提供四个紧俏货任务中的一个，本周是${names}。这个本周没有提供。` : `${who} offers one of the four In Demand quests each week; this week it is ${names}. This one is not offered this week.`
+    return L.zh ? `${who}每周只提供四个紧俏货任务中的一个。本周重置（${when(resetAt)}）后还没有和${who}的对话记录，不知道本周是哪个；去和${who}对话确认。`
+      : `${who} offers one of the four In Demand quests each week. No dialog with ${who} has been recorded since the weekly reset (${when(resetAt)}), so this week's quest is unknown; talk to ${who} to check.`
+  }
   const steps = order.map(q => {
     const d = Q[q]
     let state
@@ -248,6 +304,12 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       const seen = offerCheck(q, d)
       if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
       else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }
+    }
+    const set = rotationOf(q)
+    if (set && !['in_log', 'ready_to_turn_in', 'locked', 'needs_level', 'skipped_other_branch'].includes(state)) {
+      const w = weekly(set)
+      state = w.offered.includes(q) ? 'available' : w.known ? 'not_offered_this_week' : 'offer_unknown'
+      note = weeklyNote(set, w, q)
     }
     const locations = order.length === 1 || (q === target && inLog.has(q))
       ? {pickUpFrom: place(db, d.s, L), turnInTo: place(db, d.f, L)} : {}
@@ -266,10 +328,20 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       ...(log ? {progress: (log.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))} : {})}
   })
   const questieSaved = snapshot?.savedUTC?.[String(id).split('-')[0] + '-Questie'] ?? null
+  const rotating = rotationOf(target)
+  const weeklyRotation = rotating && (w => ({
+    name: rotating.name, giver: L.name(db?.npcs?.[rotating.npc]) || 'Pix Xizzix', weekStart: when(resetAt),
+    resetFrom: Number.isFinite(nextReset) ? 'game' : `${String(snapshot?.region ?? 'US').toUpperCase() === 'EU' ? 'EU' : 'US'} weekly reset`,
+    dialogSinceReset: w.fresh ? when(w.dialogAt) : null, lastDialog: when(w.dialogAt),
+    quests: rotating.quests.map(x => ({quest: x.id, name: L.name(Q[x.id]) || x.n,
+      status: w.offered.includes(x.id) ? 'offered_this_week' : w.known ? 'not_offered_this_week' : 'unknown'})),
+    rule: 'Only quests marked offered_this_week can be picked up this week. Never suggest the others.',
+  }))(weekly(rotating))
   return {
     character: id, level: me.level, target: {quest: target, name: L.name(Q[target])},
     ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: L.name(Q[q]), level: Q[q].l}))} : {}),
     doneCount: steps.filter(s => s.state === 'done').length, stepCount: steps.length,
+    ...(weeklyRotation ? {weeklyRotation} : {}),
     next: focus, steps,
     sources: {
       completed: {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
@@ -278,7 +350,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       chain: logOnly ? {from: 'ForeverLink live quest log', note: 'QuestieDB has no entry for this quest. Giver and turn-in coordinates are unavailable.'}
         : {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
       offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
-        note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite.'}
+        note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite. For rotating weeklies, not_offered_this_week and offer_unknown mean the quest cannot be suggested this week.'}
         : {status: 'unknown', note: 'No NPC dialogs recorded yet (needs the ForeverLink version that records offered quests).'},
       position: posSec ? {...posSec.data, eventTime: posSec.eventTime ? new Date(posSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live position yet (needs the ForeverLink version with position reporting).'},

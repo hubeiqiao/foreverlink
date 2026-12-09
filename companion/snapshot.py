@@ -185,7 +185,8 @@ def saved_recipes(db,names,who,facts=None,zh=None):
   for sid in sorted(k for k in ros.get('ids',{}) if isinstance(k,int)):
    r=recs.get(sid)
    if not isinstance(r,dict) or not r.get('learned'):continue
-   mats=[[m[1],m[2]] for m in r.get('mats',{}).values() if isinstance(m,dict) and isinstance(m.get(1),int) and isinstance(m.get(2),int)]
+   # Keep every reagent; an unreadable count becomes 0 (unknown) instead of dropping the reagent.
+   mats=[[m[1],m[2] if type(m.get(2)) is int and m[2]>0 else 0] for m in (r.get('mats') or {}).values() if isinstance(m,dict) and type(m.get(1)) is int]
    items.update([r.get('item')]+[m[0] for m in mats])
    learned.append(dict(spell=sid,name=names['spell'].get(sid),nameZh=zh['spell'].get(sid),item=r.get('item'),min=r.get('outputMin'),max=r.get('outputMax',r.get('outputMin')),mats=mats))
   profs[slug]=dict(name=names['profession'].get(slug,slug.replace('-',' ').title()),nameZh=zh['profession'].get(slug),observedAt=ros.get('observedAt'),complete=ros.get('complete') is True,learnedCount=len(learned),windowCount=len(ros.get('ids',{})),recipes=learned)

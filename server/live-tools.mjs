@@ -48,7 +48,7 @@ export const liveTools = [
   tool('quests', 'Current quest log',
     'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
   tool('professions', 'Professions and known recipes',
-    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time.'),
+    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time. Every reagent has its quantity (null when unreadable); reagentCostCopper is quantity times unit price, summed.'),
   tool('dungeon_log', 'Dungeon and loot log',
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
@@ -60,7 +60,7 @@ export const liveTools = [
   tool('vendor_flips', 'Vendor flips',
     'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
   tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
-  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house.',
+  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house. quote is the price to use: every quote has seen and age; current false or kind last_seen means the newest full scan did not list the item, so the price is stale and not current.',
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
@@ -285,21 +285,41 @@ function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
   return book
 }
 
+// One quote per item. The newest observation wins: Auctionator reads carry only a UTC day, so they beat
+// the newest full scan only from a later day. An item the newest full scan did not list keeps its older
+// price as kind 'last_seen' (stale, not current): it was not on sale when that scan ran.
 export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted = null) {
-  const book = scanPrices(fullScan(c, snapshot, snapChar, house), house, now)
+  const newest = fullScan(c, snapshot, snapChar, house)
+  const scanAt = newest?.at > 0 ? newest.at : null
+  const book = scanPrices(newest, house, now)
   const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
   const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
   const unknown = houseUnknownPrices(c, snapshot, snapChar, now, wanted)
+  const dayNumber = p => p?.day ? dayOf(Date.parse(p.day) / 1000) : null
   for (const id of new Set(wanted ?? [...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
-    const scan = book[id], local = tagged[id], fallback = unknown[id]
-    const pick = scan?.kind === 'lowest' ? scan
-      : local && (!scan || local.day === today(now)) ? local
-      : house === 'faction' && fallback && (!scan || fallback.day === today(now)) ? fallback : scan
+    const scan = book[id], local = tagged[id], fallback = house === 'faction' ? unknown[id] : undefined
+    let pick = scan
+    for (const read of [local, fallback]) {
+      const day = dayNumber(read)
+      if (day === null) continue
+      const best = pick === scan ? (scanAt ? dayOf(scanAt) : null) : dayNumber(pick)
+      if (!pick || best === null || day > best) pick = read
+    }
+    pick ??= local ?? fallback
     if (!pick) continue
     const disagreement = [local, fallback].some(other => scan && other && differs(scan, other)) ||
       (local && fallback && differs(local, fallback))
-    book[id] = {...pick, comparison: disagreement ? 'source_disagreement' : undefined,
-      reference: scan?.reference ?? null, stale: pick.ageDays === null || pick.ageDays > STALE_PRICE_DAYS}
+    const seen = pick.seen ?? pick.day ?? null
+    // Absent from the newest full scan: a read from an earlier day is stale; a same-day read cannot be ordered.
+    const absent = scanAt !== null && !scan
+    const missing = absent && !(dayNumber(pick) >= dayOf(scanAt))
+    const stale = missing || pick.ageDays == null || pick.ageDays > STALE_PRICE_DAYS
+    const date = seen ? seen.slice(0, 10) : 'an unknown date'
+    book[id] = {...pick, ...(missing ? {kind: 'last_seen', lastSeenKind: pick.kind} : {}), ...(absent ? {notInNewestScan: iso(scanAt)} : {}),
+      seen, comparison: disagreement ? 'source_disagreement' : undefined,
+      reference: scan?.reference ?? null, current: !missing, stale,
+      ...(stale ? {label: missing ? `stale: last seen ${date}; not listed in the newest full scan (${iso(scanAt)}). Not a current price.`
+        : `stale: observed ${date}, ${pick.ageDays == null ? 'age unknown' : `${Math.floor(pick.ageDays)} days old`}.`} : {})}
   }
   return book
 }
@@ -310,11 +330,22 @@ function warnings(item, p, need = 1, resale = true) {
   if (!p) return []
   const codes = [p.comparison]
   if (p.kind === 'reference') codes.push('reference_only')
+  if (p.notInNewestScan) codes.push('not_in_newest_scan')
   if (p.house === unknownHouse) codes.push('house_unknown')
-  if (resale && (p.ageSeconds == null || p.ageSeconds > 3600)) codes.push('stale_price')
+  if (p.kind === 'last_seen' || (resale && (p.ageSeconds == null || p.ageSeconds > 3600))) codes.push('stale_price')
   if (p.unitsAtLowest != null && p.unitsAtLowest < need) codes.push('insufficient_at_lowest')
   if (p.kind === 'lowest' && p.unitsAtLowest == null && need > 1) codes.push('unknown_depth')
   return codes.filter(Boolean).map(code => ({code, item, house: p.house}))
+}
+
+// A reagent row is [item, count]; the count is a positive whole number or unknown (null), never assumed to be one.
+export const reagentQuantity = m => Number.isSafeInteger(m?.[1]) && m[1] > 0 ? m[1] : null
+// Unit price for reagent totals: the vendor price or the current lowest faction listing, whichever is lower.
+function reagentUnit(item, book, facts) {
+  const p = book[item], vbuy = facts[item]?.buy
+  const ah = p?.kind === 'lowest' && p.current !== false ? p : null
+  if (vbuy > 0 && (!ah || vbuy <= ah.copper)) return {copper: vbuy, source: 'vendor'}
+  return ah ? {copper: ah.copper, source: 'auction', seen: ah.seen ?? null} : null
 }
 
 export function auctionCost(p, need) {
@@ -433,6 +464,8 @@ function priceHistory(live, snapshot, args, now, db) {
     const anchor = rows.findLast(row => row[0] <= dayOf(now) - 7 && row[1] != null)
     const current = rows.findLast(row => row[0] <= dayOf(now) && row[1] != null)
     series[house] = {latest: latest ? {...latest, lowest: latest.kind === 'lowest' ? latest.copper : null} : null,
+      ...(unlabelled ? {} : {newestScan: scan?.at > 0 ? {at: iso(scan.at), ageSeconds: age(scan.at, now), listed: Boolean(latest)} : null}),
+      quote: used ?? null,
       days: rows.filter(row => row[0] >= oldest && row[0] <= dayOf(now))
         .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
       change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
@@ -501,15 +534,31 @@ function professions(live, snapshot, args, now, db) {
   const names = itemNames(c, snapChar, args)
   const rname = recipeNamer(snapChar, args, db)
   const itemName = id => zh(args) ? names[id] : englishItem(db, id, names[id], snapshot?.auctionItems?.itemNames?.[id], snapshot?.auctionItems?.itemNamesZh?.[id])
-  const recipes = Object.fromEntries(Object.entries(recipeSets(c, snapChar)).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
+  const sets = recipeSets(c, snapChar)
+  const wanted = Object.values(sets).flatMap(p => (p.data.recipes || []).flatMap(x => (x.mats || []).map(m => m?.[0])))
+  const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const reagentRows = x => {
+    const reagents = (x.mats || []).map(m => {
+      const item = m?.[0], quantity = reagentQuantity(m), unit = reagentUnit(item, book, facts)
+      return {item, name: itemName(item), quantity, unitCopper: unit?.copper ?? null, ...(unit ? {unitSource: unit.source} : {}),
+        ...(unit?.seen ? {unitSeen: unit.seen} : {}), lineCopper: quantity !== null && unit ? quantity * unit.copper : null}
+    })
+    const complete = reagents.length > 0 && reagents.every(m => m.quantity !== null)
+    return {reagents, reagentsComplete: complete,
+      reagentCostCopper: complete && reagents.every(m => m.lineCopper !== null) ? reagents.reduce((s, m) => s + m.lineCopper, 0) : null,
+      ...(complete ? {} : {warning: 'Some reagent counts were unreadable (quantity null). Open the profession window again; do not assume one of each.'})}
+  }
+  const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
     ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
     recipes: r.data.recipes.map(x => ({name: rname(x), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
-      reagents: (x.mats || []).map(([mid, n]) => ({item: mid, name: itemName(mid), count: n}))})),
+      ...reagentRows(x)})),
   }]))
   return {character: id, feed,
     skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
       : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
-    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'}}
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
+    ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {})}
 }
 
 function dungeonLog(live, snapshot, args, now, db) {
@@ -798,12 +847,18 @@ function craftPlan(live, snapshot, args, now, db) {
       if (filter && ![x.name, chineseRecipe(x), englishRecipe(x)].some(n => String(n ?? '').toLowerCase().includes(filter))) continue
       const bound = boundPlace(x, chineseRecipe, englishRecipe)
       if (bound && !withBound) continue
-      const mats = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0 && m[1] > 0)
-      if (!mats.length) continue
-      const incomplete = mats.length !== (x.mats || []).length
+      const rows = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0)
+      const mats = rows.filter(m => reagentQuantity(m) !== null)
+      if (!rows.length) continue
+      const incomplete = mats.length !== rows.length
       const makes = yieldOf(x)
-      const reagents = mats.map(([mid, n]) => {
-        const need = n * qty, have = stock(mid), ah = book[mid]
+      const reagents = rows.map(([mid, n]) => {
+        const have = stock(mid), ah = book[mid]
+        // An unreadable count stays listed with an unknown need; it is never costed as one.
+        if (reagentQuantity([mid, n]) === null) return {item: mid, name: itemName(mid), need: null, quantityKnown: false,
+          have: {...have, ...stockStamp}, toBuy: null, unitCost: null, auction: priceOf(ah), costForNeed: null, costForMissing: null,
+          resaleEach: null}
+        const need = n * qty
         const toBuy = have.total === null ? null : Math.max(0, need - have.total)
         const full = purchase(mid, need), missing = toBuy === null ? null : purchase(mid, toBuy)
         const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
@@ -811,7 +866,8 @@ function craftPlan(live, snapshot, args, now, db) {
           costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
           resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
       })
-      const all = basket(reagents.map(m => m._full)), missing = basket(reagents.map(m => m._missing))
+      const known = reagents.filter(m => m.need !== null)
+      const all = basket(known.map(m => m._full)), missing = basket(known.map(m => m._missing))
       const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
       const sellThrough = Object.fromEntries(['faction', 'neutral'].flatMap(house => {
         const m = byHouse[house][x.item]
@@ -821,11 +877,11 @@ function craftPlan(live, snapshot, args, now, db) {
       const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
         ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: binding,
         ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
-      const missingPrices = [...new Set([...reagents.filter(m => !m.unitCost).map(m => m.item),
+      const missingPrices = [...new Set([...known.filter(m => !m.unitCost).map(m => m.item),
         ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
       const raw = all.raw
       const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
-        ...reagents.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
+        ...known.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
         ...(!f.bop ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
       if (!f.bop && rank !== 'vendor') {
         const house = rank === 'neutral' ? 'neutral' : 'faction'
@@ -836,10 +892,11 @@ function craftPlan(live, snapshot, args, now, db) {
       const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
       for (const m of reagents) { delete m._full; delete m._missing }
       const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source, product, reagents,
+        reagentsComplete: !incomplete, reagentCostCopper: incomplete ? null : all.total,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
         canCraftNow: stockKnown && !incomplete ? Math.min(...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
-        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable; totals cover the readable reagents only.'} : {})}
+        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable (need null). No total is given; do not assume one of each.'} : {})}
       if (all.total !== null && !incomplete && makes !== null) {
         const sellReagentsNet = reagents.every(m => m.resaleEach != null)
           ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
@@ -880,7 +937,7 @@ function craftPlan(live, snapshot, args, now, db) {
       neutralAuctionHouse: 'Neutral prices use that house only. The sale cut is 15%. Reagents use the faction price book.',
       deposit: 'Excluded from estimates.',
       prices: 'Lowest prices are observed listings. Reference-only selling estimates carry low confidence and are excluded from profit comparisons.',
-      reagents: 'Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
+      reagents: 'reagentCostCopper sums each reagent need (quantity per craft times crafts) at its cost. Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
