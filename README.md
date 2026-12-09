@@ -96,7 +96,7 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code, or just your Armory character with no addon. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a short-lived pairing code from a page on your computer, or just your Armory character with no addon. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -218,9 +218,9 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 ### ForeverLink Cloud setup
 
-1. Keep ForeverLink in a permanent folder. From that folder, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows, then choose **ForeverLink Cloud (easiest)**. The wizard registers your account, configures the companion to start at sign-in and prints an eight-character pairing code.
+1. Keep ForeverLink in a permanent folder. From that folder, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows, then choose **ForeverLink Cloud (easiest)**. The wizard registers your account, configures the companion to start at sign-in and opens **ForeverLink Pairing** in your browser. That page runs on your own computer and shows an eight-character pairing code with a **Copy** button. Setup also adds a **ForeverLink Pairing** shortcut to your desktop so you can open it again later.
 2. Log into your character and run `/reload` so the companion can upload. In ChatGPT on the web, open **Plugins** or **Apps**, add a custom MCP server at `https://mcp.wowforeverlink.com/mcp` and select **OAuth** with dynamic client registration.
-3. Create the connector, review its tools and select **Install** if offered. Choose **Connect** and enter the code yourself on the ForeverLink consent page, select **Continue**, then **Allow read access**. The code expires after ten minutes. Run `python3 companion/companion.py --pair` for a fresh one (use `python` on Windows if needed).
+3. Create the connector, review its tools and select **Install** if offered. Choose **Connect**, paste the code on the ForeverLink consent page, select **Continue**, then **Allow read access**. One code connects up to six apps within 30 minutes, so you can add ChatGPT, Claude and other apps in one sitting. When it runs out, open the desktop shortcut (or `http://127.0.0.1:47615/`) and select **New code**. The page works while the companion runs, which it does from sign-in. In a terminal, `python3 companion/companion.py --pair` shows the same code (use `python` on Windows if needed).
 4. In a new chat, select `@ForeverLink`, ask it to call `character` with `view: "sources"` and confirm a recent live timestamp. [Detailed ChatGPT setup](docs/CHATGPT.md)
 
 Connections and companions set up with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working unchanged.

@@ -51,12 +51,32 @@ def main():
                        help='Set up ForeverLink Cloud and display a pairing code')
     cloud.add_argument('--pair', action='store_const', const='pair', dest='cloud_action',
                        help='Display a fresh ForeverLink Cloud pairing code and the active connection count')
+    cloud.add_argument('--pair-page', action='store_const', const='page', dest='cloud_action',
+                       help='Open ForeverLink Pairing, a page on this computer that shows a pairing code')
+    cloud.add_argument('--pairing-shortcut', action='store_const', const='shortcut', dest='cloud_action',
+                       help=argparse.SUPPRESS)
+    parser.add_argument('--open-only', action='store_true', help=argparse.SUPPRESS)
     cloud.add_argument('--rotate-cloud-token', action='store_const', const='rotate', dest='cloud_action',
                        help='Replace the ForeverLink Cloud upload token')
     cloud.add_argument('--delete-cloud-account', action='store_const', const='delete', dest='cloud_action',
                        help='Erase your hosted account and unlink this companion')
     args = parser.parse_args()
     os.umask(0o077)
+    if args.cloud_action in ('page', 'shortcut'):
+        import pair_page
+
+        if args.cloud_action == 'page':
+            # Setup waits for the companion it just started and never serves the page itself.
+            if args.open_only:
+                return pair_page.open_page(args.config, wait=20, serve=False)
+            return pair_page.open_page(args.config, wait=3)
+        try:
+            made = pair_page.create_shortcut()
+        except OSError as error:
+            print(f'Could not create the ForeverLink Pairing shortcut ({type(error).__name__})', file=sys.stderr)
+            return 1
+        print(f'ForeverLink Pairing shortcut: {made}' if made else 'No desktop folder for the ForeverLink Pairing shortcut.')
+        return 0
     if args.cloud_action:
         from cloud_client import cloud_command
 
@@ -177,6 +197,10 @@ def run(args):
                 return 1
         else:
             threading.Thread(target=snapshot_loop, daemon=True).start()
+            if config.cloud:
+                from pair_page import serve_in_background
+
+                serve_in_background(args.config)
             if config.official_news and not config.origin:
                 node = config.news_node or os.environ.get('FOREVER_NEWS_NODE') or shutil.which('node')
                 if not node and sys.platform == 'win32':

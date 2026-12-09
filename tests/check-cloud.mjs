@@ -132,7 +132,9 @@ async function runtime(run, vars = {}, extra = {}) {
     const response = await post('/v1/pairing', undefined, auth(account.upload_token))
     assert.equal(response.status, 201, 'issue pairing code')
     const data = await response.json()
-    assert.equal(data.expires_in, 600)
+    assert.equal(data.expires_in, 1800)
+    assert.equal(data.uses_left, 6)
+    assert.match(data.pairing_id, /^[\w-]{16}$/)
     assert.match(data.pairing_code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/)
     return data.pairing_code
   }
@@ -264,17 +266,22 @@ await runtime(async f => {
   assert.equal((await f.request('/__fixture_cron')).status, 204)
   assert.equal(await registry.countPair(a.account_id), 0)
 
-  const previous = await f.pair(a), current = await f.pair(a)
+  // Ten codes an hour per account, counting the expired one above.
+  const previous = await f.pair(a)
+  for (let i = 0; i < 7; i++) await f.pair(a)
+  const current = await f.pair(a)
   const limited = await f.post('/v1/pairing', undefined, auth(a.upload_token))
   assert.equal(limited.status, 429)
   assert.ok(Number(limited.headers.get('Retry-After')) > 0)
   assert.equal((await f.submit(flow, previous)).status, 403)
   assert.equal((await f.submit(flow, current, 'https://other.example')).status, 403)
   assert.equal((await f.fieldPost(flow, {pair: current})).status, 403)
+  // A code serves several connections, so concurrent approvals each get their own grant and spend one use each.
   const concurrent = await Promise.all([f.approve(flow, current), f.approve(flow, current)])
-  assert.deepEqual(concurrent.map(r => r.status).sort(), [302, 403])
-  const code = await f.callbackCode(concurrent.find(r => r.status === 302))
-  const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
+  assert.deepEqual(concurrent.map(r => r.status), [302, 302])
+  assert.equal((await stub.inspect()).data.pair.uses, 4)
+  const code = await f.callbackCode(concurrent[0])
+  const grantKey = Object.entries((await stub.inspect()).data).find(([key, value]) => key.startsWith('grant:') && value.code === sha(code))[0]
   assert.equal((await stub.inspect()).data[grantKey].code, sha(code))
   assert.equal((await f.exchange(clientA, code, {code_verifier: 'x'.repeat(50)})).status, 400)
   assert.equal((await f.exchange(clientA, code, {redirect_uri: callbacks[1]})).status, 400)
@@ -591,7 +598,7 @@ await test('reviewer code grants only the configured account, repeatedly, withou
   // The other account's own code still links that account, not the reviewer one.
   const client = await (await f.register(callbacks[0])).json()
   assert.equal((await f.callbackCode(await f.approve(f.flow(client), otherPair))).length > 0, true)
-  assert.equal(await control.countPair(other.account_id), 0)
+  assert.equal(await control.countPair(other.account_id), 1, 'the code keeps its remaining uses')
   // At the connection limit the earliest-lapsing grant makes room.
   for (let i = 0; i < 17; i++) {
     const extra = await (await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '198.51.100.' + (i + 1)})).json()
@@ -884,6 +891,78 @@ await test('consent page offers the pairing code and a separate Armory path', ()
   assert.match(page, /name="region" value="eu"/)
   assert.equal((page.match(/<form class="decide/g) ?? []).length, 2)
   assert.deepEqual(requests, [])
+}))
+
+await test('one pairing code connects several apps within its window, then runs out', () => runtime(async f => {
+  const account = await f.signUp()
+  assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, 204)
+  const status = async (token = account.upload_token) => f.request('/v1/pairing', {headers: auth(token)})
+  assert.equal((await f.request('/v1/pairing')).status, 401)
+  assert.equal((await status('u.bogus')).status, 401)
+  const idle = await (await status()).json()
+  assert.deepEqual([idle.pairing_id, idle.uses_left, idle.expires_in, idle.active_connections], [null, 0, 0, 0])
+  const minted = await (await f.post('/v1/pairing', undefined, auth(account.upload_token))).json()
+  const code = minted.pairing_code
+  const control = await f.registry()
+  for (let i = 1; i <= 6; i++) {
+    const client = await (await f.register(callbacks[i % 2])).json()
+    const tokens = await (await f.exchange(client, await f.callbackCode(await f.approve(f.flow(client), code.toLowerCase())))).json()
+    assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 200)
+    const current = await (await status()).json()
+    assert.equal(current.active_connections, i)
+    assert.equal(current.pairing_id, i < 6 ? minted.pairing_id : null)
+    assert.equal(current.uses_left, 6 - i)
+    if (i < 6) assert.ok(current.expires_in > 1790 && current.expires_in <= 1800)
+  }
+  assert.equal(await control.countPair(account.account_id), 0, 'the last use clears the code')
+  const client = await (await f.register(callbacks[0])).json()
+  const spent = await f.submit(f.flow(client), code)
+  assert.equal(spent.status, 403)
+  assert.match(await spent.text(), /Open .*ForeverLink Pairing.* for a new code/)
+  // A preview shown before the last use cannot be confirmed once the code is spent.
+  const again = await (await f.post('/v1/pairing', undefined, auth(account.upload_token))).json()
+  const [first, second] = [await (await f.register(callbacks[0])).json(), await (await f.register(callbacks[1])).json()]
+  const shown = await f.preview(f.flow(first), again.pairing_code)
+  const ticket = (await shown.text()).match(/name="confirmation" value="([^"]+)"/)[1]
+  const stub = await f.account(account.account_id)
+  await stub.expire('pair', {uses: 1})
+  assert.equal((await f.approve(f.flow(second), again.pairing_code)).status, 302)
+  const late = await f.confirm(f.flow(first), ticket)
+  assert.equal(late.status, 403)
+  assert.match(await late.text(), /ForeverLink Pairing.* for a new code/)
+  // Codes minted before this change carry no use count and stay single-use.
+  const legacy = await (await f.post('/v1/pairing', undefined, auth(account.upload_token))).json()
+  const {uses, id, ...previous} = (await stub.inspect()).data.pair
+  await (await f.account(account.account_id)).expire('pair', {...previous, uses: undefined, id: undefined})
+  assert.equal((await (await status()).json()).uses_left, 1)
+  const one = await (await f.register(callbacks[0])).json()
+  assert.equal((await f.approve(f.flow(one), legacy.pairing_code)).status, 302)
+  assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
+}))
+
+await test('consent page says where the code comes from, in Chinese for zh browsers', () => runtime(async f => {
+  const client = await (await f.register('workbuddy-ai://workbuddy/mcp/foreverlink/oauth/callback')).json()
+  const english = await (await f.request(f.flow(client))).text()
+  assert.match(english, /<html lang="en">/)
+  assert.match(english, /<a href="http:\/\/127\.0\.0\.1:47615\/" target="_blank" rel="noopener noreferrer">ForeverLink Pairing<\/a>/)
+  assert.match(english, /One code connects up to 6 apps for 30 minutes/)
+  assert.doesNotMatch(english, /--pair/)
+  const zh = {'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'}
+  const chinese = await f.request(f.flow(client), {headers: zh})
+  assert.equal(chinese.headers.get('Content-Language'), 'zh-CN')
+  assert.match(chinese.headers.get('Vary'), /Accept-Language/)
+  const page = await chinese.text()
+  assert.match(page, /<html lang="zh-CN">/)
+  assert.match(page, /将 ForeverLink 连接到 WorkBuddy/)
+  assert.match(page, /从桌面快捷方式打开 <a href="http:\/\/127\.0\.0\.1:47615\/"/)
+  assert.match(page, /30 分钟内最多可连接 6 个应用/)
+  assert.match(page, /没装插件？使用英雄榜角色/)
+  const wrong = await f.fieldPost(f.flow(client), {pair: 'ZZZZZZZZ'}, {Origin: host, ...zh})
+  assert.equal(wrong.status, 403)
+  assert.match(await wrong.text(), /配对码无效或已过期/)
+  const loopback = await (await f.register('http://127.0.0.1:33418/callback')).json()
+  assert.match(await (await f.request(f.flow(loopback), {headers: zh})).text(), /连接到 桌面应用/)
+  assert.match(await (await f.request(f.flow(loopback), {headers: {'Accept-Language': 'en-US,zh;q=0.5'}})).text(), /Connect ForeverLink to a desktop app/)
 }))
 
 await test('Armory sign-in refuses cross-origin, foreign redirects, bad names and missing characters', () => armoryRuntime(async (f, requests) => {

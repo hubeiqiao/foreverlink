@@ -1,0 +1,185 @@
+"""ForeverLink Pairing: code reuse, the local page's host and origin checks, and the desktop shortcut."""
+from contextlib import redirect_stdout
+import http.client
+import io
+import json
+from pathlib import Path
+import plistlib
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from cloud_client import cloud_command, pairing
+import pair_page
+
+TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
+MINTED = {'pairing_code': 'ABCD2345', 'pairing_id': 'synthetic-pair01', 'expires_in': 1800, 'uses_left': 6,
+          'active_connections': 0}
+
+
+def status(pairing_id='synthetic-pair01', uses=4, expires=1500, connections=2):
+    return {'pairing_id': pairing_id, 'uses_left': uses, 'expires_in': expires, 'active_connections': connections}
+
+
+class Settings(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.settings = self.root / 'synthetic-settings.json'
+        self.settings.write_text(json.dumps({'mode': 'cloud', 'cloud_token': TOKEN}))
+
+
+class PairingReuseTests(Settings):
+    def test_current_code_is_reused_while_cloud_still_accepts_it(self):
+        with patch('cloud_client.cloud_request', side_effect=[MINTED, status()]) as remote:
+            first = pairing(self.settings)
+            second = pairing(self.settings)
+        self.assertEqual([call.args[1:3] for call in remote.call_args_list],
+                         [('/v1/pairing', 'POST'), ('/v1/pairing', 'GET')])
+        self.assertEqual(first['code'], 'ABCD2345')
+        self.assertEqual((second['code'], second['uses_left'], second['active_connections']), ('ABCD2345', 4, 2))
+        saved = json.loads(self.settings.read_text())['cloud_pairing']
+        self.assertEqual(saved['id'], 'synthetic-pair01')
+
+    def test_spent_replaced_or_expired_codes_are_not_shown(self):
+        with patch('cloud_client.cloud_request', return_value=MINTED):
+            pairing(self.settings)
+        for reply in (status(uses=0), status(pairing_id=None, uses=0, expires=0), status(pairing_id='synthetic-pair02')):
+            with patch('cloud_client.cloud_request', return_value=reply):
+                self.assertIsNone(pairing(self.settings, mint=False))
+        data = json.loads(self.settings.read_text())
+        data['cloud_pairing']['expires_at'] = int(time.time()) + 10
+        self.settings.write_text(json.dumps(data))
+        with patch('cloud_client.cloud_request', side_effect=AssertionError('no request for an expired code')):
+            self.assertIsNone(pairing(self.settings, mint=False))
+
+    def test_new_code_skips_the_saved_one_and_cli_pair_reuses(self):
+        replacement = {**MINTED, 'pairing_code': 'EFGH6789', 'pairing_id': 'synthetic-pair02'}
+        output = io.StringIO()
+        with patch('cloud_client.cloud_request', side_effect=[MINTED, replacement, status('synthetic-pair02')]) as remote, \
+                redirect_stdout(output):
+            pairing(self.settings)
+            self.assertEqual(pairing(self.settings, fresh=True)['code'], 'EFGH6789')
+            self.assertEqual(cloud_command(self.settings, 'pair'), 0)
+        self.assertEqual([call.args[2] for call in remote.call_args_list], ['POST', 'POST', 'GET'])
+        self.assertIn('Pairing code: EFGH6789', output.getvalue())
+        self.assertIn('It connects 4 more app(s)', output.getvalue())
+        self.assertNotIn(TOKEN, output.getvalue())
+
+    def test_local_settings_cannot_pair(self):
+        self.settings.write_text(json.dumps({'mode': 'local'}))
+        with self.assertRaisesRegex(ValueError, 'setup'):
+            pairing(self.settings)
+
+    def test_deletion_forgets_the_saved_code(self):
+        with patch('cloud_client.cloud_request', side_effect=[MINTED, None]):
+            pairing(self.settings)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cloud_command(self.settings, 'delete'), 0)
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+
+
+class PairingPageTests(Settings):
+    def setUp(self):
+        super().setUp()
+        self.server = pair_page.PairingServer(self.settings, 0)
+        self.port = self.server.server_address[1]
+        self.server.origins = {f'http://127.0.0.1:{self.port}', f'http://localhost:{self.port}'}
+        self.server.hosts = {f'127.0.0.1:{self.port}', f'localhost:{self.port}'}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, method, path, headers=None, host=None):
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.putrequest(method, path, skip_host=True)
+        connection.putheader('Host', host or f'127.0.0.1:{self.port}')
+        for key, value in (headers or {}).items():
+            connection.putheader(key, value)
+        connection.putheader('Content-Length', '0')
+        connection.endheaders()
+        response = connection.getresponse()
+        return response, response.read().decode()
+
+    def press(self, path='/code', headers=None):
+        own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
+        return self.call('POST', path, {**own, **(headers or {})})
+
+    def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
+        with patch('cloud_client.cloud_request', return_value=MINTED):
+            empty, page = self.call('GET', '/')
+            self.assertEqual(empty.status, 200)
+            self.assertIn('Get pairing code', page)
+            self.assertIn("frame-ancestors 'none'", empty.getheader('Content-Security-Policy'))
+            self.assertEqual(empty.getheader('X-Frame-Options'), 'DENY')
+            moved, _ = self.press()
+        self.assertEqual(moved.status, 303)
+        shown, page = self.call('GET', moved.getheader('Location'))
+        self.assertIn('<div class="code" id="code">ABCD2345</div>', page)
+        self.assertIn('Connects 6 more apps until', page)
+        nonce = shown.getheader('Content-Security-Policy').split("'nonce-")[1].split("'")[0]
+        self.assertIn(f'<script nonce="{nonce}">', page)
+        self.assertNotIn(TOKEN, page)
+        with patch('cloud_client.cloud_request', return_value=status()):
+            _, again = self.call('GET', '/', {'Accept-Language': 'zh-CN,zh;q=0.9'})
+        self.assertIn('ABCD2345', again)
+        self.assertIn('还可以连接 4 个应用', again)
+        self.assertIn('已连接的应用：2', again)
+
+    def test_other_sites_and_rebound_hosts_are_refused(self):
+        with patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')):
+            for headers in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Origin': ''},
+                            {'Sec-Fetch-Site': 'cross-site'}):
+                response, _ = self.press(headers=headers)
+                self.assertEqual(response.status, 403, headers)
+            response, _ = self.call('POST', '/code', {})
+            self.assertEqual(response.status, 403)
+            response, _ = self.call('GET', '/', host=f'rebind.example:{self.port}')
+            self.assertEqual(response.status, 403)
+            response, _ = self.call('POST', '/code', {'Origin': f'http://rebind.example:{self.port}'},
+                                    host=f'rebind.example:{self.port}')
+            self.assertEqual(response.status, 403)
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+
+    def test_failures_are_explained_in_plain_words(self):
+        limited = HTTPError('https://cloud.invalid', 429, 'synthetic', {'Retry-After': '90'}, None)
+        with patch('cloud_client.cloud_request', side_effect=limited), patch('sys.stderr', io.StringIO()):
+            moved, _ = self.press()
+        _, page = self.call('GET', moved.getheader('Location'))
+        self.assertIn('Try again in 2 minutes', page)
+        with patch('cloud_client.cloud_request', side_effect=TimeoutError()), patch('sys.stderr', io.StringIO()):
+            moved, _ = self.press('/new', {'Accept-Language': 'zh'})
+        _, page = self.call('GET', moved.getheader('Location'), {'Accept-Language': 'zh'})
+        self.assertIn('无法连接 ForeverLink Cloud', page)
+        self.settings.write_text(json.dumps({'mode': 'local'}))
+        _, page = self.call('GET', '/')
+        self.assertIn('Run ForeverLink setup and choose ForeverLink Cloud', page)
+
+    def test_ping_identifies_the_page(self):
+        response, _ = self.call('GET', '/ping')
+        self.assertEqual(response.status, 204)
+        self.assertTrue(response.getheader('Server').startswith('ForeverLink'))
+        self.assertEqual(self.call('GET', '/other')[0].status, 404)
+        with patch('pair_page.HOST', '127.0.0.1'):
+            self.assertTrue(pair_page.page_running(self.port))
+
+
+class ShortcutTests(unittest.TestCase):
+    def test_shortcuts_are_plain_links_for_each_platform(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mac = pair_page.create_shortcut('darwin', folder)
+            self.assertEqual(mac.name, 'ForeverLink Pairing.webloc')
+            self.assertEqual(plistlib.loads(mac.read_bytes()), {'URL': 'http://127.0.0.1:47615/'})
+            windows = pair_page.create_shortcut('win32', folder)
+            self.assertEqual(windows.read_bytes(), b'[InternetShortcut]\r\nURL=http://127.0.0.1:47615/\r\n')
+            self.assertIn(b'Type=Link', pair_page.create_shortcut('linux', folder).read_bytes())
+            self.assertIsNone(pair_page.create_shortcut('darwin', Path(folder) / 'missing'))
+
+
+if __name__ == '__main__':
+    unittest.main()

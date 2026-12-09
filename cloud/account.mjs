@@ -1,8 +1,8 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import snapshotWorker, {handleMcp} from '../server/worker.mjs'
-import {accessTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairTTL,
-  rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
+import {accessTTL, armoryTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
 
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
@@ -98,7 +98,7 @@ export class CloudAccount extends DurableObject {
   async armoryPending(record) {
     return this.ctx.blockConcurrencyWhile(async () => {
       if (this.#kv.get('account') || this.#kv.get('armory-pending')) return false
-      const expires = Date.now() + pairTTL
+      const expires = Date.now() + armoryTTL
       await this.ctx.storage.setAlarm(expires)
       this.#kv.put('armory-pending', {expires})
       const live = this.#live()
@@ -174,21 +174,37 @@ export class CloudAccount extends DurableObject {
       const account = this.#account()
       if (account?.upload !== upload) return {denied: true}
       const now = Date.now()
-      const attempts = (this.#kv.get('pair-attempts') ?? []).filter(at => at > now - pairTTL)
-      if (attempts.length >= 3) return {retry: Math.ceil((attempts[0] + pairTTL - now) / 1000)}
+      const attempts = (this.#kv.get('pair-attempts') ?? []).filter(at => at > now - pairWindow)
+      if (attempts.length >= pairLimit) return {retry: Math.ceil((attempts[0] + pairWindow - now) / 1000)}
       const expires = now + pairTTL
       for (const [index, hash] of hashes.entries()) {
         if (!await registry(this.env).setPair(this.ctx.id.name, hash, expires)) continue
+        const id = random(12)
         this.#kv.put('pair-attempts', [...attempts, now])
-        this.#kv.put('pair', {hash, expires})
-        let connections = 0
-        for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
-          if (grant.refreshUntil > now) connections++
-        }
-        return {index, connections}
+        this.#kv.put('pair', {hash, expires, uses: pairUses, id})
+        return {index, id, expires, uses: pairUses, connections: this.#connections(now)}
       }
       return {retry: 1}
     })
+  }
+
+  // The current code's state, so the companion can keep showing a code that still works instead of minting another.
+  pairStatus(upload) {
+    const account = this.#account()
+    if (account?.upload !== upload) return {denied: true}
+    const now = Date.now()
+    const pending = this.#kv.get('pair')
+    const live = pending && pending.expires > now
+    return {id: live ? pending.id ?? null : null, expires: live ? pending.expires : null,
+      uses: live ? pending.uses ?? 1 : 0, connections: this.#connections(now)}
+  }
+
+  #connections(now) {
+    let connections = 0
+    for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
+      if (grant.refreshUntil > now) connections++
+    }
+    return connections
   }
 
   pairDetails(hash) {
@@ -198,14 +214,19 @@ export class CloudAccount extends DurableObject {
     return {label: account.label ?? null, expires: pending.expires}
   }
 
+  // Each connection uses up one of the code's uses. The last one clears the code.
   authorize(pair, id, code, flow) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const pending = this.#kv.get('pair')
       const now = Date.now()
       if (!this.#account() || pending?.hash !== pair || pending.expires <= now) return 'invalid'
       if (this.#activeGrants(now) >= 16) return 'limit'
-      await registry(this.env).clearPair(this.ctx.id.name)
-      this.#kv.delete('pair')
+      const uses = (pending.uses ?? 1) - 1
+      if (uses > 0) this.#kv.put('pair', {...pending, uses})
+      else {
+        await registry(this.env).clearPair(this.ctx.id.name)
+        this.#kv.delete('pair')
+      }
       this.#kv.put('grant:' + id, {...flow, code})
       return 'ok'
     })

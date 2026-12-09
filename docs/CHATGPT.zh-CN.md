@@ -10,7 +10,7 @@ ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者�
 
 1. 在 ForeverLink 目录运行 `python3 companion/companion.py --register-cloud`，注册并获取八位配对码。在 Windows 上可用 `python`。
 2. 登录角色，执行 `/reload`。准备好向 ForeverLink Cloud 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`，让伴侣程序在登录后自动上传。
-3. 用 `https://mcp.wowforeverlink.com/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。配对码十分钟后过期，可运行 `python3 companion/companion.py --pair` 获取新码。
+3. 用 `https://mcp.wowforeverlink.com/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。一个配对码 30 分钟内最多可连接六个应用。需要新码时，在伴侣程序运行期间打开 **ForeverLink Pairing**（`http://127.0.0.1:47615/`，安装向导也会在桌面放一个快捷方式），或运行 `python3 companion/companion.py --pair`。
 4. 新开对话，[检查连接](#检查连接)。
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。

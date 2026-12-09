@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -16,6 +17,8 @@ from state_files import NoRedirect, file_lock, read_json, write_json
 from sync import UPLOAD_ERRORS, upload_status
 
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
+PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
+PAIR_PAGE = 'http://127.0.0.1:47615/'
 
 
 def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
@@ -29,8 +32,8 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
     with opener.open(request, timeout=20) as response:
         if method == 'DELETE' and response.status == 204:
             return None
-        expected = 200 if path == '/v1/accounts/me/rotate' else 201
-        if method == 'POST' and response.status == expected:
+        expected = 201 if method == 'POST' and path != '/v1/accounts/me/rotate' else 200
+        if method in ('GET', 'POST') and response.status == expected:
             data = json.loads(response.read(4096))
             if isinstance(data, dict):
                 return data
@@ -67,11 +70,82 @@ def rotate_cloud_token(path, data, origin, token):
         raise ValueError('Cloud did not return a replacement upload credential.')
     data['cloud_token'] = replacement
     data.pop('cloud_rotation_id')
+    data.pop('cloud_pairing', None)
     write_private_config(path, data)
     print('ForeverLink Cloud upload token rotated. Restart the companion to resume uploads.')
 
 
+def mint_pairing(path, data, origin, token):
+    reply = cloud_request(origin, '/v1/pairing', 'POST', token)
+    code = reply.get('pairing_code')
+    if not isinstance(code, str) or not PAIR_PATTERN.fullmatch(code):
+        raise ValueError('Cloud did not return a valid pairing code.')
+    pairing_id = reply.get('pairing_id')
+    expires = reply.get('expires_in')
+    expires = expires if type(expires) is int and 0 < expires <= 86400 else 600
+    uses = reply.get('uses_left')
+    # Keep the code so the pairing page and --pair show it again instead of minting another one.
+    if isinstance(pairing_id, str) and PAIR_ID_PATTERN.fullmatch(pairing_id):
+        data['cloud_pairing'] = {'code': code, 'id': pairing_id, 'expires_at': int(time.time()) + expires}
+    else:
+        data.pop('cloud_pairing', None)
+    write_private_config(path, data)
+    return {'code': code, 'expires_in': expires, 'uses_left': uses if type(uses) is int and uses >= 0 else 1,
+            'active_connections': reply.get('active_connections')}
+
+
+def current_pairing(data, origin, token):
+    """The saved code while Cloud still accepts it, else None."""
+    saved = data.get('cloud_pairing')
+    if not isinstance(saved, dict) or not isinstance(saved.get('code'), str) or \
+            not isinstance(saved.get('expires_at'), int) or saved['expires_at'] < time.time() + 30:
+        return None
+    status = cloud_request(origin, '/v1/pairing', 'GET', token)
+    expires, uses = status.get('expires_in'), status.get('uses_left')
+    if status.get('pairing_id') != saved.get('id') or type(uses) is not int or uses < 1 or \
+            type(expires) is not int or expires < 30:
+        return None
+    return {'code': saved['code'], 'expires_in': expires, 'uses_left': uses,
+            'active_connections': status.get('active_connections')}
+
+
+def pairing(path, *, fresh=False, mint=True):
+    """Return the current pairing code, minting one when needed. With mint=False, only report a live code."""
+    path = path.expanduser().resolve()
+    with file_lock(path.with_name(path.name + '.lock'), timeout=20) as acquired:
+        if not acquired:
+            raise ValueError('The companion settings are busy. Try again shortly.')
+        data = read_json(path) or {}
+        if not isinstance(data, dict):
+            raise ValueError('Check the private companion settings.')
+        token = data.get('cloud_token')
+        if data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
+            raise ValueError('Choose ForeverLink Cloud in setup first.')
+        origin = cloud_origin(data)
+        found = None if fresh else current_pairing(data, origin, token)
+        if found is None and mint:
+            found = mint_pairing(path, data, origin, token)
+        if found is not None:
+            found['origin'] = origin
+        return found
+
+
+def print_pairing(found, origin):
+    print(f'Pairing code: {found["code"]}')
+    count = found.get('active_connections')
+    if type(count) is int and count >= 0:
+        print(f'Active connections: {count}')
+    until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
+    print(f'Add {origin}/mcp as a custom connector in your AI app, choose Connect, and enter the code. '
+          f'It connects {found["uses_left"]} more app(s) until {until}.')
+    print(f'For a code without the terminal, open ForeverLink Pairing: {PAIR_PAGE}')
+
+
 def manage_cloud(path, action):
+    if action == 'pair':
+        found = pairing(path)
+        print_pairing(found, found['origin'])
+        return
     path = path.expanduser().resolve()
     with file_lock(path.with_name(path.name + '.lock'), timeout=20) as acquired:
         if not acquired:
@@ -95,43 +169,35 @@ def manage_cloud(path, action):
             cloud_request(origin, '/v1/accounts/me', 'DELETE', token)
             data.pop('cloud_token', None)
             data.pop('cloud_live_interval', None)
+            data.pop('cloud_pairing', None)
             if data.get('mode') == 'cloud':
                 data['mode'] = 'local'
             write_private_config(path, data)
             print('ForeverLink Cloud account deleted.')
             return
-        if registered and action == 'register':
+        if registered:
+            # A saved token that Cloud no longer knows means the account expired: register again.
             try:
-                reply = cloud_request(origin, '/v1/pairing', 'POST', token)
+                cloud_request(origin, '/v1/pairing', 'GET', token)
             except urllib.error.HTTPError as error:
                 if error.code != 401:
                     raise
                 error.close()
                 registered = False
-        if action == 'register':
-            if not registered:
-                created = cloud_request(origin, '/v1/accounts', 'POST')
-                token = created.get('upload_token')
-                if not isinstance(token, str) or len(token) < 32:
-                    raise ValueError('Cloud did not return an upload credential.')
-                data['cloud_live_interval'] = cloud_interval(created.get('live_interval_seconds'))
-            data.update(mode='cloud', cloud_origin=origin, cloud_token=token)
-            write_private_config(path, data)
         if not registered:
-            if action != 'register':
-                raise ValueError('Choose ForeverLink Cloud in setup first.')
-            reply = cloud_request(origin, '/v1/pairing', 'POST', token)
-        elif action == 'pair':
-            reply = cloud_request(origin, '/v1/pairing', 'POST', token)
-        code = reply.get('pairing_code')
-        if not isinstance(code, str) or not PAIR_PATTERN.fullmatch(code):
-            raise ValueError('Cloud did not return a valid pairing code.')
-        print(f'Pairing code: {code}')
-        if action == 'pair':
-            count = reply.get('active_connections')
-            if type(count) is int and count >= 0:
-                print(f'Active connections: {count}')
-        print(f'Add {origin}/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.')
+            created = cloud_request(origin, '/v1/accounts', 'POST')
+            token = created.get('upload_token')
+            if not isinstance(token, str) or len(token) < 32:
+                raise ValueError('Cloud did not return an upload credential.')
+            data['cloud_live_interval'] = cloud_interval(created.get('live_interval_seconds'))
+            data.pop('cloud_pairing', None)
+        data.update(mode='cloud', cloud_origin=origin, cloud_token=token)
+        found = registered and current_pairing(data, origin, token)
+        if found:
+            write_private_config(path, data)
+        else:
+            found = mint_pairing(path, data, origin, token)
+        print_pairing(found, origin)
 
 
 def cloud_command(path, action):

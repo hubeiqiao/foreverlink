@@ -73,7 +73,7 @@ Default quotas are 3,600 companion and MCP requests and 16 MiB of incoming uploa
 
 Signup allows five requests per IPv4 address or IPv6 /64 per UTC day and 1,500 across the service. OAuth client registration allows 20 per minute and 120 per UTC day per address or prefix. Pairing temporarily locks a prefix after ten failures in a minute. When 300 failures accumulate in one minute across the service, prefixes that have already failed back off until the next minute. Valid code previews consume no failure allowance.
 
-Use `python companion/companion.py --pair` to see the current number of active connections and get a new code. To replace the upload token, run `python companion/companion.py --rotate-cloud-token` and restart the companion. Rerun the same command if its response was interrupted. Token rotation clears any pending pairing code and preserves established read connections. Use the assistant's disconnect control to revoke an existing connection.
+Use **ForeverLink Pairing** (`http://127.0.0.1:47615/`, served by the running companion) or `python companion/companion.py --pair` to see the current code, its remaining uses and the number of active connections. A code lasts 30 minutes and connects up to six apps; **New code** on the page replaces it. To replace the upload token, run `python companion/companion.py --rotate-cloud-token` and restart the companion. Rerun the same command if its response was interrupted. Token rotation clears any pending pairing code and preserves established read connections. Use the assistant's disconnect control to revoke an existing connection.
 
 - [ ] Set up and test Cloudflare Turnstile for public signup once the owner configures it.
 

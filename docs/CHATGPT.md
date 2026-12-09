@@ -10,7 +10,7 @@ ForeverLink Cloud is run by the ForeverLink author. Your character data is store
 
 1. From the ForeverLink folder, run `python3 companion/companion.py --register-cloud` to register and get an eight-character pairing code. Use `python` on Windows if needed.
 2. Log into your character and run `/reload`. When ready to send your data to ForeverLink Cloud, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install` to keep uploading at sign-in.
-3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://mcp.wowforeverlink.com/mcp`. If the code expires after ten minutes, run `python3 companion/companion.py --pair` for a fresh one.
+3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://mcp.wowforeverlink.com/mcp`. One code connects up to six apps within 30 minutes. For a new one, open **ForeverLink Pairing** at `http://127.0.0.1:47615/` (setup also puts a shortcut on your desktop) while the companion runs, or run `python3 companion/companion.py --pair`.
 4. [Check the connection](#check-the-connection) in a new chat.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
