@@ -61,6 +61,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 ForeverLink Cloud、Claude Desktop 或自托管的 ChatGPT 连接。[Windows 设置](docs/WINDOWS.md)
 - **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本），然后按[快速开始](#快速开始)操作。
 - **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
+- **Claude Code、Codex、Cursor 等编程助手：** 运行 `npx skills add hubeiqiao/foreverlink`。这个技能会告诉助手怎么用这些工具，没装好时还会带它完成设置。
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
