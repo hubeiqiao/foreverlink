@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "foreverlink": {
+      "type": "streamable-http",
+      "url": "https://mcp.wowforeverlink.com/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://mcp.wowforeverlink.com/authorize",
+            "tokenUrl": "https://mcp.wowforeverlink.com/token",
+            "registrationUrl": "https://mcp.wowforeverlink.com/register",
+            "resource": "https://mcp.wowforeverlink.com/mcp",
+            "defaultScopes": ["mcp:read"],
+            "client": {"mode": "dcr"}
+          }
+        }
+      }
+    }
+  }
+}

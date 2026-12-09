@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
+import {execFile, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {existsSync} from 'node:fs'
-import {readdir} from 'node:fs/promises'
+import {mkdtemp, readdir, readFile, rm, stat} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {promisify} from 'node:util'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
-import {resolve} from 'node:path'
+import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
+import {credential} from '../cloud/protocol.mjs'
 
+const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
 const build = spawnSync(process.execPath, ['server/deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8'})
 assert.equal(build.status, 0, build.stderr)
@@ -540,6 +544,121 @@ await test('global pairing failure backoff preserves valid attempts from another
   const good = await f.approve(flow, code, {'CF-Connecting-IP': '2001:db8:40:2::1'})
   assert.equal(good.status, 302)
 }))
+
+const reviewCode = 'REVW2345'
+const reviewAccountId = 'review-fixture-account'
+const reviewVars = {CLOUD_REVIEW_CODE: reviewCode, CLOUD_REVIEW_ACCOUNT: reviewAccountId}
+// The operator creates the reviewer account like any companion account and uploads the synthetic fixture.
+async function seedReviewAccount(f) {
+  const upload = await credential(options.bindings.CLOUD_SIGNING_KEY, 'u', reviewAccountId)
+  assert.equal(await (await f.account(reviewAccountId)).create(upload.hash), true)
+  for (const [path, document] of [['/snapshot', demo.snapshot], ['/questdb', demo.db], ['/live', demo.live], ['/live/market', demo.market]]) {
+    assert.equal((await f.put(path, upload.value, document)).status, 204)
+  }
+}
+
+await test('reviewer code grants only the configured account, repeatedly, without being consumed', () => runtime(async f => {
+  await seedReviewAccount(f)
+  const other = await f.signUp()
+  assert.equal((await f.put('/snapshot', other.upload_token, fixtures.a)).status, 204)
+  const otherPair = await f.pair(other)
+  const control = await f.registry()
+  const connect = async () => {
+    const client = await (await f.register(callbacks[1])).json()
+    const shown = await f.preview(f.flow(client), reviewCode.toLowerCase())
+    assert.equal(shown.status, 200)
+    const ticket = (await shown.text()).match(/name="confirmation" value="([^"]+)"/)[1]
+    const code = await f.callbackCode(await f.confirm(f.flow(client), ticket))
+    const response = await f.exchange(client, code)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  for (let i = 0; i < 3; i++) {
+    const tokens = await connect()
+    const tool = await (await f.mcp(tokens.access_token, 'tools/call',
+      {name: 'readiness', arguments: {view: 'raid', instance: 'Onyxia'}})).json()
+    assert.equal(tool.result.structuredContent.attunement.owned, 1, 'reviewer reads the synthetic account')
+  }
+  const reviewState = (await (await f.account(reviewAccountId)).inspect()).data
+  assert.equal(reviewState.pair, undefined, 'no pending code is created or consumed')
+  assert.ok(reviewState.account.pairedAt, 'the first exchange establishes the reviewer account')
+  // The other account's own code still links that account, not the reviewer one.
+  const client = await (await f.register(callbacks[0])).json()
+  assert.equal((await f.callbackCode(await f.approve(f.flow(client), otherPair))).length > 0, true)
+  assert.equal(await control.countPair(other.account_id), 0)
+  // At the connection limit the earliest-lapsing grant makes room.
+  for (let i = 0; i < 17; i++) {
+    const extra = await (await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '198.51.100.' + (i + 1)})).json()
+    assert.equal((await f.approve(f.flow(extra), reviewCode)).status, 302)
+  }
+  const grants = Object.keys((await (await f.account(reviewAccountId)).inspect()).data).filter(key => key.startsWith('grant:'))
+  assert.equal(grants.length, 16)
+}, reviewVars))
+
+await test('wrong reviewer codes fail and count toward the pairing limit', () => runtime(async f => {
+  await seedReviewAccount(f)
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const control = await f.registry()
+  assert.equal((await f.preview(flow, reviewCode)).status, 200)
+  assert.equal(await control.countPair(reviewAccountId), 0)
+  for (let i = 0; i < 10; i++) assert.equal((await f.preview(flow, 'REVW2346')).status, 403)
+  assert.equal(await control.pairFailures(), 10)
+  const locked = await f.preview(flow, reviewCode)
+  assert.equal(locked.status, 429, 'a locked network cannot use the reviewer code either')
+  assert.equal((await f.preview(flow, reviewCode, {'CF-Connecting-IP': '2001:db8:50:1::1'})).status, 200)
+  // A forged ticket for the reviewer hash is refused, and requests from another origin are rejected.
+  assert.equal((await f.confirm(flow, 'A'.repeat(43) + '.' + 'B'.repeat(43))).status, 403)
+  assert.equal((await f.submit(flow, reviewCode, 'https://evil.example')).status, 403)
+}, reviewVars))
+
+await test('reviewer code is disabled unless both values are set and the account exists', async () => {
+  for (const vars of [{}, {CLOUD_REVIEW_CODE: reviewCode}, {CLOUD_REVIEW_ACCOUNT: reviewAccountId},
+    {CLOUD_REVIEW_CODE: 'REVIEW01', CLOUD_REVIEW_ACCOUNT: reviewAccountId}]) {
+    await runtime(async f => {
+      await seedReviewAccount(f)
+      const client = await (await f.register(callbacks[0])).json()
+      assert.equal((await f.preview(f.flow(client), reviewCode)).status, 403)
+      assert.equal(await (await f.registry()).pairFailures(), 1)
+    }, vars)
+  }
+  await runtime(async f => {
+    const client = await (await f.register(callbacks[0])).json()
+    assert.equal((await f.preview(f.flow(client), reviewCode)).status, 403, 'no account, no access')
+  }, reviewVars)
+})
+
+await test('review-account script creates an isolated account, uploads the fixture and prints only its ID', async () => {
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const origin = 'http://127.0.0.1:' + port
+  const dir = await mkdtemp(join(tmpdir(), 'foreverlink-review-'))
+  const config = join(dir, 'review.config.json')
+  const script = (...args) => run(process.execPath, ['scripts/review-account.mjs', '--origin', origin, '--config', config, ...args],
+    {cwd: project, encoding: 'utf8'}).catch(error => error)
+  try {
+    await runtime(async f => {
+      const created = await script()
+      assert.equal(created.stderr, '')
+      const id = created.stdout.trim()
+      assert.match(id, /^[\w-]{22}$/)
+      const saved = JSON.parse(await readFile(config, 'utf8'))
+      assert.equal(saved.mode, 'cloud')
+      assert.equal(saved.cloud_origin, origin)
+      assert.equal(saved.cloud_token.split('.')[1], id)
+      assert.equal((await stat(config)).mode & 0o777, 0o600)
+      assert.ok(!created.stdout.includes(saved.cloud_token), 'the token is never printed')
+      const state = (await (await f.account(id)).inspect())
+      assert.ok(state.data.account.lastUpload)
+      assert.ok(state.tables.includes('live'))
+      const again = await script()
+      assert.notEqual(again.code ?? 0, 0, 'an existing config is never overwritten')
+      assert.equal(JSON.parse(await readFile(config, 'utf8')).cloud_token, saved.cloud_token)
+    }, {CLOUD_ORIGIN: origin}, {port, host: '127.0.0.1'})
+  } finally { await rm(dir, {recursive: true, force: true}) }
+  const refused = await run(process.execPath, ['scripts/review-account.mjs', '--origin', 'https://mcp.wowforeverlink.com',
+    '--config', resolve(project, 'cloud.forever.config.json')], {cwd: project, encoding: 'utf8'}).catch(error => error)
+  assert.notEqual(refused.code ?? 0, 0, 'shared companion settings are refused before any request')
+})
 
 await test('global authenticated request budget spans accounts and resets', () => runtime(async f => {
   const [a, b] = [await f.signUp(), await f.signUp()]
