@@ -1,0 +1,48 @@
+name: Upload to WoWInterface
+
+# The BigWigs packager has no WoWInterface game type for Forever, so this
+# uploads the GitHub release zip through the WoWInterface API instead.
+on:
+  workflow_run:
+    workflows: [Release addon]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.4.5
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      GH_TOKEN: ${{ github.token }}
+      WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
+    steps:
+      - name: Download release zip
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'ForeverLink-*.zip' -D dist
+          ls dist
+      - name: Upload
+        run: |
+          set -euo pipefail
+          zip=$(ls dist/ForeverLink-*.zip | head -1)
+          unzip -p "$zip" ForeverLink/ForeverLink.toc > toc
+          id=$(sed -n 's/^## X-WoWI-ID: *\([0-9]*\).*/\1/p' toc | tr -d '\r')
+          version=$(sed -n 's/^## Version: *//p' toc | tr -d '\r')
+          unzip -p "$zip" ForeverLink/CHANGELOG.md > changelog.txt || echo "$TAG" > changelog.txt
+          code=$(curl -sS -o out.json -w '%{http_code}' \
+            -H "x-api-token: $WOWI_API_TOKEN" \
+            --form-string "id=$id" \
+            --form-string "version=$version" \
+            --form-string "compatible=1.60.1" \
+            -F "changelog=<changelog.txt" \
+            -F "updatefile=@$zip" \
+            https://api.wowinterface.com/addons/update)
+          cat out.json; echo
+          test "$code" = 202 || test "$code" = 200
