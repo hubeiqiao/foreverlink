@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
-import {credential} from '../cloud/protocol.mjs'
+import {credential, redirectProvider} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
@@ -434,9 +434,10 @@ await test('consent keeps browser Origin and rejects an explicitly null origin',
   assert.equal(authorized.status, 302)
 }))
 
-await test('desktop MCP hosts link through their own scheme or a loopback port, bound to that exact callback', () => runtime(async f => {
+await test('ChatGPT per-app and desktop MCP hosts link through their own scheme or a loopback port, bound to that exact callback', () => runtime(async f => {
   const accepted = [
     ['workbuddy-ai://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback', 'WorkBuddy', 'workbuddy-ai:'],
+    ['https://chatgpt.com/connector/oauth/gFb7zVzks99c', 'ChatGPT', 'https://chatgpt.com'],
     ['http://127.0.0.1:56572/oauth/callback', 'a desktop app', 'http://127.0.0.1:56572'],
     ['http://localhost:33418/callback', 'a desktop app', 'http://localhost:33418'],
   ]
@@ -461,6 +462,11 @@ await test('desktop MCP hosts link through their own scheme or a loopback port, 
     'workbuddy-ai://workbuddy/mcp/x/oauth/callback/extra', 'javascript://workbuddy/mcp/x/oauth/callback',
     'https://chatgpt.com/connector_platform_oauth_redirect/', 'HTTP://127.0.0.1:5000/cb',
   ]) assert.equal((await f.register(redirect)).status, 400, redirect)
+  for (const redirect of ['https://chatgpt.com/connector/oauth/', 'https://chatgpt.com/connector/oauth/a/b',
+    'http://chatgpt.com/connector/oauth/abc', 'https://chatgpt.com.evil.example/connector/oauth/abc',
+    'https://evil.chatgpt.com/connector/oauth/abc', 'https://chatgpt.com/connector/oauth/abc?x=1',
+    'https://chatgpt.com:8443/connector/oauth/abc', 'https://chatgpt.com/connector/oauth/' + 'a'.repeat(65),
+  ]) assert.equal(redirectProvider(redirect), undefined, redirect)
 }))
 
 await test('headless Chrome submits consent without a synthetic Origin header', async t => {
