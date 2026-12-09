@@ -1,4 +1,5 @@
 import {enchantName, english, gearSource} from './name-catalog.mjs'
+import {ENCHANT_RULE, enchantEffect, slotOptions} from './enchant-effects.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
@@ -8,7 +9,7 @@ import { englishItem, inventoryCapture, priceBook, vendorFacts } from './live-to
 export const gearTools = [{
   name: 'gear_upgrades',
   title: 'Gear upgrades',
-  description: 'Compare equipped gear, usable items already in the bags and bank, and upgrades to obtain. Shows applied enchants, item level, BiS rank and quest reward progress.',
+  description: 'Compare equipped gear, usable items already in the bags and bank, and upgrades to obtain. Shows applied enchants with their effect, enchanting options for unenchanted slots, item level, BiS rank and quest reward progress. ' + ENCHANT_RULE,
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     where: {type: 'string', description: 'Zone, dungeon or boss name in Chinese as the game shows it (for example 海加尔山, 黑石塔下层). Part is fine.'},
@@ -22,7 +23,7 @@ export const gearTools = [{
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }, {
   name: 'upgrade_per_gold', title: 'Auction upgrades per gold',
-  description: 'Show equipped gear and enchants, and rank usable bind-on-equip upgrades by item-level gain per gold from recent faction listings. Listing prices can change.',
+  description: 'Show equipped gear and enchants with their effect, and rank usable bind-on-equip upgrades by item-level gain per gold from recent faction listings. Listing prices can change. ' + ENCHANT_RULE,
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character ID from summary. Omit for the owner.'},
     lang: {type: 'string', enum: ['zh', 'en']},
@@ -165,11 +166,12 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
     const keys = enchantSlots(slot, gear?.items?.[id], detail)
     const enchantId = detail.enchant
     const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
-      id: enchantId, source: eq.from, ...stamp,
+      id: enchantId, ...enchantEffect(db, enchantId), source: eq.from, ...stamp,
     } : enchantId === null ? 'none' : undefined
     const enchantLabel = enchant && typeof enchant === 'object' ? enchantName(db, enchantId, lang, keys) : null
     if (enchantLabel) enchant.name = enchantLabel
-    if (enchant && typeof enchant === 'object' && !enchant.name && detail.enchantText) enchant.text = detail.enchantText
+    // The game's own tooltip line for the applied enchant, as captured.
+    if (enchant && typeof enchant === 'object' && detail.enchantText) enchant.text = detail.enchantText
     const suffixID = Number.isSafeInteger(detail.suffixID) && detail.suffixID !== 0 ? detail.suffixID : null
     const displayName = typeof detail.displayName === 'string' ? detail.displayName.slice(0, 320) : null
     const name = (suffixID && displayName) || itemName(gear, db, snapshot, snapChar, id, lang, detail.name || displayName)
@@ -183,19 +185,24 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
   return {items, source: {from, at, ...(note ? {note} : {}), ...stamp}}
 }
 
-function enchantSummary(items, db, gear, lang) {
+function enchantSummary(items, db, gear, lang, itemName) {
   const supported = new Set([...CLASSIC_ENCHANT_SLOTS, ...(db?.names?.enchantSlots ?? []), 'neck'])
   const enchanted = [], unenchanted = []
   for (const row of items) {
     const {slot, id, enchant, src, as_of} = row
     const slotName = lang === 'zh' ? SLOT_ZH[INV[slot]] : INV[slot]
+    const keys = enchantSlots(slot, gear?.items?.[id], row)
     if (enchant && enchant !== 'none') enchanted.push({slot, slotName, enchant, src, as_of})
-    else if (enchant === 'none' && id && enchantSlots(slot, gear?.items?.[id], row).some(key => supported.has(key))) {
-      unenchanted.push({slot, slotName, src, as_of})
+    else if (enchant === 'none' && id && keys.some(key => supported.has(key))) {
+      const found = keys.map(key => slotOptions(db, key, itemName))
+      const options = found.flatMap(x => x.options), unverified = found.reduce((n, x) => n + x.unverified, 0)
+      unenchanted.push({slot, slotName, src, as_of, ...(options.length ? {options} : {}),
+        ...(unverified ? {unverifiedOptions: unverified} : {})})
     }
   }
-  return {enchanted, unenchanted}
+  return {enchanted, unenchanted, rule: ENCHANT_RULE + ' ' + UNKNOWN_NOTE}
 }
+const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say effect unknown and check in game. options lists enchanting recipes with a verified effect; unverifiedOptions counts the others.'
 
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
   const excluded = blockedInstance(args.where)
@@ -212,9 +219,9 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const noGear = {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
   if (!eq && !gear?.items) return noGear
   if (!eq) return {character: id, status: 'unknown', reason: 'No equipment recorded for this character yet. /reload once so BagBrother or ForeverLink saves it.'}
-  const enchants = listings ? null : {...enchantSummary(eq.items, db, gear, lang), src: eq.source.src, as_of: eq.source.at}
-
   const name = itemId => itemName(gear, db, snapshot, snapChar, itemId, lang)
+  const enchants = listings ? null : {...enchantSummary(eq.items, db, gear, lang, name), src: eq.source.src, as_of: eq.source.at}
+
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
   const info = (itemId, displayName = name(itemId), owned = false) => {
     const r = gear?.items?.[itemId]

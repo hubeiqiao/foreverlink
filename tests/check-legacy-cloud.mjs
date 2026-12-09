@@ -58,7 +58,8 @@ const hash = createHash('sha256').update(JSON.stringify(bytes)).digest('hex')
 if (process.argv[2]) console.log(hash)
 else {
   // Synthetic wire responses after the Armory link (character view armory, armory and region arguments, character
-  // description), on top of the 0.4.4 tool descriptions (currencies), including the Worker icons.
-  assert.equal(hash, '9789f0f46dbd94be9de62640f1a0bc0e062d353dd7e5d68bf9ccf20b93722c11')
+  // description), on top of the 0.4.4 tool descriptions (currencies), including the Worker icons, plus the enchant
+  // effect rule in the character, equipment, economy, readiness and professions descriptions.
+  assert.equal(hash, '5eae501998c341111ccab8bcbce72d2908ae343d201b3f0af97edfd9890becda')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

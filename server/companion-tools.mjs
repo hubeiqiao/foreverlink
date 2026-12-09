@@ -2,6 +2,7 @@ import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCash, characterState, defaultCharacter, feedStatus, itemNames, profName } from './live-tools.mjs'
 import {equipmentLoadout} from './gear-tools.mjs'
+import {ENCHANT_RULE} from './enchant-effects.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -11,7 +12,7 @@ const tool = (name, title, description, properties = {}) => ({
 const lang = {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'}
 export const companionTools = [
   tool('whoami', 'Character and data sources', 'Orient a new client with the owner, available tools and their data freshness.'),
-  tool('loadout_audit', 'Hunter loadout audit', 'Review equipped gear and enchants, missing Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo.',
+  tool('loadout_audit', 'Hunter loadout audit', 'Review equipped gear and enchants with their effect, missing Hunter abilities, lower ranks on bars or macros, unknown macro spells and remaining ammo. ' + ENCHANT_RULE,
     {lang, spec: {type: 'string', enum: ['bm', 'mm', 'surv'], description: 'Optional Hunter specialization override.'}}),
   tool('raid_ready', 'Raid readiness', 'See announced Forever raids, entry requirements, reputation gates and observed character readiness.',
     {lang, instance: {type: 'string', description: 'A Forever raid name, such as Barrow Deeps, Hyjal Summit or Onyxia.'}}),

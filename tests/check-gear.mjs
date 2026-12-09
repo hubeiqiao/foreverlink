@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
 import { assembleState, callTool } from '../server/mcp-core.mjs'
-import { resolveTool } from '../server/tool-query.mjs'
+import { resolveTool, tools } from '../server/tool-query.mjs'
+
+const stampOf = value => ({src: value?.src, as_of: value?.as_of})
 
 // Pack fields: [zhName, quality, ilvl, reqLevel, class (2 weapon / 4 armor), subclass, slot, source, quest, classMask]
 const gear = {version: 1, items: {
@@ -177,6 +179,57 @@ test('Equipment and character views report applied enchants, names and capture p
   assert.deepEqual(heldSummary.map(row => row.slot), [1, 2, 8, 17])
   held.live.characters[id].sections.equip.data.items.find(row => row[0] === 18)[2] = {name: 'Fixture Bow', subclass: 2}
   assert.deepEqual(read('equipment', {view: 'upgrades'}, held).enchants.unenchanted.map(row => row.slot), [1, 2, 8, 17, 18])
+})
+
+test('Enchant effects come from the effect table, never from the enchant name', () => {
+  const id = snapshot.characters[0].id
+  const at = live.characters[id].sections.equip.eventTime
+  // Minor Agility (+1) and Lesser Agility (+3) on the cloak, Lesser Agility (+4) on boots: the names do not fix the amount.
+  const agility = amount => ({verified: true, effect: {stat: 'agility', amount}, text: `+${amount} Agility`, source: 'fixture'})
+  const enchantEffects = {
+    enchants: {247: agility(1), 849: agility(3), 8204: agility(4), 77: {verified: false, effect: null, text: null}},
+    spells: {
+      13419: {enchant: 247, slot: 'cloak', profession: 'enchanting', name: 'Enchant Cloak - Minor Agility', learnedAt: 110, reagents: [[10998, 1]]},
+      13882: {enchant: 849, slot: 'cloak', profession: 'enchanting', name: 'Enchant Cloak - Lesser Agility', learnedAt: 225, reagents: [[11174, 1]]},
+      13637: {enchant: 8204, slot: 'boots', profession: 'enchanting', name: 'Enchant Boots - Lesser Agility', learnedAt: 225, reagents: [[11083, 1]]},
+      99001: {enchant: 77, slot: 'boots', profession: 'enchanting', name: 'Fixture Unverified Boots'},
+    }}
+  const equip = items => ({characters: {[id]: {sections: {equip: {source: 'general.log', eventTime: at, data: {items}}}}}})
+  const catalog = {...db, gear, enchantEffects, names: {items: {10998: 'Lesser Astral Essence', 11174: 'Lesser Nether Essence'},
+    enchants: {247: {name: 'Enchant Cloak - Minor Agility', spell: 13419, slot: 'cloak'}, 77: {name: 'Fixture Unverified', spell: 99001, slot: 'boots'}}}}
+  const read = (tool, args, items) => callTool(resolveTool(tool, args), args, assembleState(snapshot, equip(items), catalog), at + 1).structuredContent
+  const minor = read('equipment', {view: 'upgrades', perSlot: 1}, [[15, 10249, {enchant: 247}], [8, 280017, {enchant: 77}]])
+  const cloak = minor.enchants.enchanted.find(row => row.slot === 15).enchant
+  assert.deepEqual([cloak.name, cloak.effect, cloak.effectText], ['Enchant Cloak - Minor Agility', {stat: 'agility', amount: 1, ...stampOf(cloak.effect)}, '+1 Agility'])
+  const boots = minor.enchants.enchanted.find(row => row.slot === 8).enchant
+  assert.equal(boots.effect, undefined)
+  assert.equal(boots.effectText, 'effect unknown — check in game')
+  assert.match(minor.enchants.rule, /Never infer an enchant's stat amount from its name; use effect\./)
+
+  const bare = read('equipment', {view: 'upgrades', perSlot: 1}, [[15, 10249, {enchant: null}], [8, 280017, {enchant: null}]])
+  const options = slot => bare.enchants.unenchanted.find(row => row.slot === slot)
+  assert.deepEqual(options(15).options.map(o => [o.spell, o.effect.amount, o.effectText, o.reagents.map(r => [r.item, r.count, r.name])]), [
+    [13419, 1, '+1 Agility', [[10998, 1, 'Lesser Astral Essence']]],
+    [13882, 3, '+3 Agility', [[11174, 1, 'Lesser Nether Essence']]],
+  ])
+  assert.deepEqual(options(8).options.map(o => [o.spell, o.effectText]), [[13637, '+4 Agility']])
+  assert.equal(options(8).unverifiedOptions, 1)
+  assert.deepEqual(read('readiness', {view: 'loadout'}, [[15, 10249, {enchant: 849}]]).equipment[0].enchant.effectText, '+3 Agility')
+
+  // Shipped Forever data, without the fixture table.
+  const shipped = {...catalog}
+  delete shipped.enchantEffects
+  const real = callTool('gear_upgrades', {perSlot: 1}, assembleState(snapshot, equip([[15, 10249, {enchant: 849}], [8, 280017, {enchant: 8204}],
+    [5, 280019, {enchant: 928}], [9, 501, {enchant: 247}]]), shipped), at + 1).structuredContent.enchants.enchanted
+  assert.deepEqual(Object.fromEntries(real.map(row => [row.enchant.id, row.enchant.effectText])),
+    {849: '+3 Agility', 8204: '+4 Agility', 928: '+3 All Stats', 247: 'effect unknown — check in game'})
+})
+
+test('Tools that show enchants carry the no-inference rule', () => {
+  const rule = "Never infer an enchant's stat amount from its name; use effect."
+  for (const name of ['character', 'equipment', 'economy', 'readiness', 'professions']) {
+    assert.ok(tools.find(t => t.name === name).description.includes(rule), name)
+  }
 })
 
 test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {
