@@ -218,17 +218,30 @@ test('loadArmory reads the link only from the character group and fetches only w
   assert.equal(await loadArmory('price', {armory: link.slug}, store, options(false)), undefined)
   assert.equal(await loadArmory('raid_ready', {armory: link.slug}, store, options(false)), null)
   assert.equal(record, undefined)
+  // A name in a tool call is a one-call lookup: it never becomes the linked character.
   assert.equal((await loadArmory('whoami', {armory: 'Testy Fixturewood'}, store, options(true))).status, 'known')
-  assert.deepEqual(record.link, link)
+  assert.equal(record.link, undefined)
+  assert.deepEqual(record.lookup.link, link)
+  assert.equal(await loadArmory('gear_upgrades', {}, store, options(false)), null)
+  assert.equal((await loadArmory('whoami', {armory: 'testy-fixturewood'}, store, options(true))).status, 'known')
   assert.equal(requests, 1)
+  const other = await loadArmory('whoami', {armory: next.slug, region: 'eu'}, store, options(true))
+  assert.equal(other.status, 'unavailable')
+  assert.ok(other.retry_after)
+  assert.equal(requests, 1)
+  // Only the sign-in page links a character; tool calls then reuse it.
+  record = {link, attemptAt: 0, result: null, lookup: record.lookup}
+  assert.equal((await loadArmory('whoami', {armory: 'Testy Fixturewood'}, store, options(true))).status, 'known')
+  assert.equal(requests, 2)
+  assert.ok(record.lookup)
   record.attemptAt = 0
   assert.equal((await loadArmory('gear_upgrades', {}, store, options(true))).status, 'known')
-  assert.equal(requests, 1)
-  assert.equal((await loadArmory('talents', {}, store, options(false))).status, 'known')
   assert.equal(requests, 2)
+  assert.equal((await loadArmory('talents', {}, store, options(false))).status, 'known')
+  assert.equal(requests, 3)
   record.attemptAt = 0
   assert.equal((await loadArmory('armory', {}, store, options(true))).status, 'known')
-  assert.equal(requests, 3)
+  assert.equal(requests, 4)
   assert.equal((await loadArmory('armory', {armory: 'bad slug!'}, store, options(true))).status, 'unavailable')
   assert.deepEqual(record.link, link)
 })
@@ -262,6 +275,11 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.deepEqual(character.inputSchema.properties.region.enum, ['us', 'eu'])
   assert.match(character.description, /surname/)
   assert.ok(!tools.find(tool => tool.name === 'readiness').inputSchema.properties.armory)
+  // Every tool is read-only; only character reaches public pages beyond the player's own data.
+  for (const tool of tools) {
+    assert.deepEqual(tool.annotations, {readOnlyHint: true, destructiveHint: false, openWorldHint: tool.name === 'character'})
+    assert.doesNotMatch(JSON.stringify(tool), /saved for|replaces it|it is saved/i)
+  }
 
   assert.equal((await call('character', 'sources')).sources.armory.status, 'not_linked')
   assert.equal((await call('character', 'armory')).status, 'not_linked')
@@ -273,7 +291,13 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.equal(armory.as_of, asOf)
   assert.equal(armory.data.hitFromGear.percent.ranged, 2)
   assert.ok(armory.evidence.some(row => row.src === 'armory'))
-  assert.equal(JSON.parse(rows.get('armory')).link.slug, link.slug)
+  // The lookup links nothing: later calls without a name still see no linked character.
+  assert.equal(JSON.parse(rows.get('armory')).link, undefined)
+  assert.equal((await call('character', 'sources')).sources.armory.status, 'not_linked')
+  assert.equal((await call('character', 'armory')).status, 'not_linked')
+  assert.equal(requests, 1)
+  // The sign-in page links a character by writing the same record; tool calls then reuse it.
+  rows.set('armory', JSON.stringify(JSON.parse(rows.get('armory')).lookup))
   const sources = (await call('character', 'sources')).sources.armory
   assert.deepEqual([sources.status, sources.as_of, sources.source], ['known', asOf, 'armory'])
   const equipment = (await call('character', 'detail', {section: 'equipment'})).equipment

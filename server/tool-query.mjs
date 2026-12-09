@@ -33,16 +33,16 @@ const newsTool = {
 
 const armoryTool = {
   name: 'armory',
-  description: 'Read the official WoW Forever Armory for the linked character: level, class, guild, equipped gear with enchants and stats, talents, character stats, hit from gear and professions. A player without the addon can give their character name and surname; pass armory "name-surname" once and it is saved for this account. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state.',
+  description: 'Read the public official WoW Forever Armory page for the character linked at sign-in: level, class, guild, equipped gear with enchants and stats, talents, character stats, hit from gear and professions. For another character, pass armory "name-surname" to read its public page for this call only; nothing is saved. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state.',
   inputSchema: {type: 'object', properties: {
-    armory: {type: 'string', description: 'Character name and surname as name-surname. Saved for this account; a different one replaces it.'},
+    armory: {type: 'string', description: 'Character name and surname as name-surname, read from the public Armory for this call only. Nothing is saved.'},
     region: {type: 'string', enum: ['us', 'eu'], description: 'Armory region. Defaults to us.'},
   }},
 }
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory. Without the addon, ask for the character name and surname and pass armory "name-surname" to read the official Armory, which updates only after logout and has no bags, bank, quests, auctions, currencies or live state.', views: {
+  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory. Without the addon, ask for the character name and surname and pass armory "name-surname" to read that character’s public official Armory page for this call, which updates only after logout and has no bags, bank, quests, auctions, currencies or live state.', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
@@ -73,7 +73,8 @@ export const tools = Object.entries(groups).map(([name, {question, views}]) => (
     ...Object.assign({}, ...Object.values(views).map(v => byName.get(v).inputSchema.properties)),
     view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},
   }},
-  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+  // character reads public Armory pages by name, so it reaches beyond the player's own account.
+  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
   ...(['character', 'readiness'].includes(name) ? cardTool : {}),
 }))
 const catalog = tools.map(t => ({...t, views: Object.fromEntries(Object.entries(groups[t.name].views)

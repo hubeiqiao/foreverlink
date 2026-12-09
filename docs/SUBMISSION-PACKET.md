@@ -25,7 +25,7 @@ Copy-ready listing text for the ChatGPT app directory, the Claude connector dire
 | Price | Free |
 | Contact email | `support@joespeaking.com` |
 
-Access disclosure for forms: "Read-only access to the WoW Forever character data your own ForeverLink companion uploads, or to an Armory character you confirm. The connection cannot change your character, post auctions or play the game. Disconnect ForeverLink in your assistant to end access, or run the companion with --delete-cloud-account to erase the hosted account."
+Access disclosure for forms: "Read-only access to the WoW Forever character data your own ForeverLink companion uploads, or to an Armory character you confirm. Given a character name in chat, it reads that character's public official Armory page for one answer and saves nothing. No tool writes or changes data: the connection cannot change your character, post auctions or play the game. Disconnect ForeverLink in your assistant to end access, or run the companion with --delete-cloud-account to erase the hosted account."
 
 Prerequisites to declare: the ForeverLink addon and companion app (Windows or macOS) for full data, or a WoW Forever character name for the Armory-only path.
 
