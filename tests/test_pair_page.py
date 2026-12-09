@@ -70,6 +70,20 @@ class PairingReuseTests(Settings):
         self.assertIn('It connects 4 more app(s)', output.getvalue())
         self.assertNotIn(TOKEN, output.getvalue())
 
+    def test_older_cloud_without_status_route_still_pairs(self):
+        older = {'pairing_code': 'EFGH6789', 'expires_in': 600, 'active_connections': 1}
+        with patch('cloud_client.cloud_request', return_value=MINTED):
+            pairing(self.settings)
+        missing = HTTPError('https://cloud.invalid', 404, 'synthetic', {}, None)
+        output = io.StringIO()
+        with patch('cloud_client.cloud_request', side_effect=[missing, older, missing, older]) as remote, \
+                redirect_stdout(output):
+            self.assertEqual(pairing(self.settings)['code'], 'EFGH6789')
+            self.assertEqual(cloud_command(self.settings, 'register'), 0)
+        self.assertEqual([call.args[2] for call in remote.call_args_list], ['GET', 'POST', 'GET', 'POST'])
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+        self.assertIn('It connects 1 more app(s)', output.getvalue())
+
     def test_local_settings_cannot_pair(self):
         self.settings.write_text(json.dumps({'mode': 'local'}))
         with self.assertRaisesRegex(ValueError, 'setup'):

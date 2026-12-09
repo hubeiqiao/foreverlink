@@ -100,7 +100,14 @@ def current_pairing(data, origin, token):
     if not isinstance(saved, dict) or not isinstance(saved.get('code'), str) or \
             not isinstance(saved.get('expires_at'), int) or saved['expires_at'] < time.time() + 30:
         return None
-    status = cloud_request(origin, '/v1/pairing', 'GET', token)
+    try:
+        status = cloud_request(origin, '/v1/pairing', 'GET', token)
+    except urllib.error.HTTPError as error:
+        # A Cloud without the status route answers 404 or 405: mint a code as before.
+        if error.code not in (404, 405):
+            raise
+        error.close()
+        return None
     expires, uses = status.get('expires_in'), status.get('uses_left')
     if status.get('pairing_id') != saved.get('id') or type(uses) is not int or uses < 1 or \
             type(expires) is not int or expires < 30:
@@ -180,10 +187,11 @@ def manage_cloud(path, action):
             try:
                 cloud_request(origin, '/v1/pairing', 'GET', token)
             except urllib.error.HTTPError as error:
-                if error.code != 401:
+                if error.code not in (401, 404, 405):
                     raise
                 error.close()
-                registered = False
+                # 404 or 405: an older Cloud without the status route. Minting below still checks the token.
+                registered = error.code != 401
         if not registered:
             created = cloud_request(origin, '/v1/accounts', 'POST')
             token = created.get('upload_token')
