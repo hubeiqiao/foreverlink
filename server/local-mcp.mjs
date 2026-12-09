@@ -1,6 +1,6 @@
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {readFile} from 'node:fs/promises'
+import {readFile, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -14,6 +14,7 @@ import {loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, 
 import {FARM_DAYS} from './farm-tools.mjs'
 import {newsRegion} from './forever-news.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
+import {ArmoryCache, loadArmory} from './armory.mjs'
 
 const {values: options} = parseArgs({options: {
   config: {type: 'string'}, 'state-dir': {type: 'string'}, 'no-companion': {type: 'boolean'}, health: {type: 'boolean'},
@@ -112,6 +113,9 @@ async function main() {
     companion.on('error', () => console.error('Could not start Python. Set python to its absolute path in forever.config.json.'))
     companion.on('exit', code => { if (code) console.error('Companion exited. Check ForeverLink’s setup and restart the MCP server.') })
   }
+  const armoryPath = resolve(stateDir, 'armory.json')
+  const armory = new ArmoryCache({read: () => readJson(armoryPath),
+    write: value => writeFile(armoryPath, JSON.stringify(value), {mode: 0o600})})
   const server = new Server(serverInfo, {capabilities: {tools: {}, resources: {}}, instructions})
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}))
   server.setRequestHandler(ListResourcesRequestSchema, () => ({resources: cardResources}))
@@ -126,7 +130,9 @@ async function main() {
     if (!name) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool or view')
     try {
       const now = Date.now() / 1000
-      return callTool(name, args, await readState(name, now, args.lang ?? 'en'), now)
+      const input = await readState(name, now, args.lang ?? 'en')
+      input.armory = await loadArmory(name, args, armory, {hasAddon: Boolean(input.owner)})
+      return callTool(name, args, input, now)
     } catch {
       throw new McpError(ErrorCode.InvalidParams, 'Check snapshot, character and arguments')
     }

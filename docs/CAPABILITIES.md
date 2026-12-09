@@ -11,7 +11,8 @@ The original channel observations date to 2026-12-05. The coverage below for ver
 | `Logs/WoWCombatLog*.txt` | Source: flush lag varies (near real time to minutes) | Warcraft Recorder has a `ForeverLogHandler`; ForeverLink turns logging on inside dungeons and raids | Blizzard feature used by Warcraft Logs and Warcraft Recorder; community practice, not explicit authorization |
 | `Logs/WoWChatLog.txt` | Source: buffered until close on Classic-family clients unless toggled | Community reports (dustinlyons/nixos-config, BabelChat). Only used for the probe | Blizzard feature |
 | SavedVariables (BagBrother, Questie, Auctionator, ForeverLink) | No: written only at /reload, logout or exit | Verified (existing prototype) | Normal addon storage |
-| Battle.net Game Data / Profile API | n/a | No Forever namespace found in docs or search | Official, but does not cover Forever |
+| Official Armory page `/{en-us,en-gb}/forever/{us,eu}/armory/character/{name-surname}` | No: Blizzard updates it after logout | Checked 2026-12-08: the public page embeds `characterProfileInitialState` with gear, talents, stats and professions. Missing or unlisted characters answer HTTP 500 | Public Blizzard page; robots.txt disallows only login. Read only for the one linked character, on request, at most once every 30 minutes per account |
+| Battle.net Game Data / Profile API | n/a | The `profile-forever-{region}` namespace needs client credentials and its realmless character route was reported as not routed | Official, but not used |
 | Pixel strip, OCR, memory, input automation | Excluded | | Excluded by the brief |
 
 ## Fields
@@ -100,6 +101,7 @@ The `live_status.client.caps` flags show function presence. Verify the returned 
 | `raid_ready` | Published Forever launch raids and entry requirements, owner goals, The Watchers reputation, and observed equipment durability, ammo, pet, resistances and buffs. Includes relevant official changes. |
 | `my_combat` | Completed boss windows from the native combat log, associated by timestamps with the owner GUID and pet/owned combat unit. DPS uses pull-to-end seconds and excludes overkill. Personal and pet damage rates are shown separately. |
 | `pvp_status` | Recorded honorable kills, rank, rank progress and honor. Next-rank point thresholds come from the installed static table. |
+| `armory` (`character` → `armory`) | The linked character's official Armory page: level, class, race, faction, guild, gear per slot (enchant, up to 12 item stats, up to 4 equip effects, set name), talents per tree, stats groups, `hitFromGear` (summed "+N Hit" and "+N Spell Hit" rating, and "Improves your chance to hit" percentages for melee, ranged and spells) and professions. Pass `armory: "name-surname"` and optional `region` once; a different one replaces it. Cached per account and read at most once every 30 minutes. Without the addon section, `character` → `detail` (equipment, stats), `character` → `talents`, `readiness` → `loadout` and `raid`, and `equipment` → `upgrades` and `value` fall back to it with `source: "armory"` and `as_of`. |
 
 Macro capture uploads the slot ID, scope, numeric icon ID, resolved spell IDs and ranks, and a count of unrecognized references. Free-form labels, bodies, selectors and error text stay local. The audit can flag commands for review from that count. See [the owner-only boundary and provenance checks](PART-D.md).
 

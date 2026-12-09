@@ -130,6 +130,12 @@ The ForeverLink addon alone covers everything in the Live, Panel open and Boss p
 
 [Supported addons](docs/ADDONS.md) lists exactly what each one feeds.
 
+### Without the addon: the Armory
+
+Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads that character's page on the official WoW Forever Armory at worldofwarcraft.blizzard.com: level, class, guild, equipped gear with enchants and item stats, talents, character stats, hit from gear and professions. The character is saved for your account and later questions reuse it. A different name and surname replaces it. Add region `eu` for a European character.
+
+The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
+
 ## Quick start
 
 Clone the repository or download and extract its source archive. Open a terminal in the ForeverLink directory. For guided setup, paste [SETUP_PROMPT.md](docs/SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI opened in that directory.
@@ -236,6 +242,7 @@ The local news refresh runs while the companion is active and Node is available.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
 - Hosted data is stored on ForeverLink Cloud (Cloudflare). Established accounts are deleted after 90 days without an upload. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy) · [Terms](https://foreverlink-cloud.hubeiqiao.workers.dev/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
+- When you link an Armory character, the server requests that one character's public Armory page from worldofwarcraft.blizzard.com and keeps the link and a compact summary with your other data. It never lists or searches other characters.
 - SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
 
