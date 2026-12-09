@@ -1,6 +1,5 @@
 """Print, install or remove per-user companion autostart."""
 import argparse
-import csv
 import getpass
 import os
 from pathlib import Path, PureWindowsPath
@@ -12,6 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from forever_config import DEFAULT_CONFIG
+import processes
 
 LABEL = 'local.forever-mcp.companion'
 
@@ -138,7 +138,7 @@ def unload_launchd(run, target, sleep):
     raise InstallError(f'launchctl did not unload the companion (bootout status {result.returncode})')
 
 
-def install_launchd(plist, rendered, domain, *, run=subprocess.run, sleep=time.sleep):
+def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sleep):
     previous = plist.read_bytes() if plist.exists() else None
     target = f'{domain}/{LABEL}'
     was_loaded = launchd_loaded(run, target)
@@ -165,7 +165,7 @@ def install_launchd(plist, rendered, domain, *, run=subprocess.run, sleep=time.s
         restore_job(failure, restore, message)
 
 
-def install_systemd(file, unit, rendered, *, run=subprocess.run):
+def install_systemd(file, unit, rendered, *, run=processes.run):
     previous = file.read_bytes() if file.exists() else None
 
     def call(*args, allowed=(0,)):
@@ -212,7 +212,7 @@ def task_xml(raw):
     return xml, enabled
 
 
-def install_windows_task(task, rendered, *, run=subprocess.run):
+def install_windows_task(task, rendered, *, run=processes.run):
     def call(action, *args, allowed=(0,)):
         return scheduler(run, 'schtasks', action, '/TN', task, *args, allowed=allowed)
 
@@ -282,19 +282,17 @@ def main():
             install_launchd(plist, rendered, domain)
         elif options.uninstall:
             target = f'{domain}/{LABEL}'
-            if launchd_loaded(subprocess.run, target):
-                unload_launchd(subprocess.run, target, time.sleep)
+            if launchd_loaded(processes.run, target):
+                unload_launchd(processes.run, target, time.sleep)
             plist.unlink(missing_ok=True)
         else:
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
         task = 'Forever MCP Companion'
         if options.uninstall:
-            subprocess.run(['schtasks', '/Delete', '/TN', task, '/F'], check=True)
+            processes.run(['schtasks', '/Delete', '/TN', task, '/F'], check=True)
         elif options.install:
-            who = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True)
-            sid = next(csv.reader(who.splitlines()))[1]
-            install_windows_task(task, windows_task(args, log, sid))
+            install_windows_task(task, windows_task(args, log, processes.windows_sid()))
         else:
             print(windows_task(args, log, getpass.getuser()))
     else:
@@ -304,9 +302,9 @@ def main():
         if options.install:
             install_systemd(file, unit, systemd_unit(args, log))
         elif options.uninstall:
-            subprocess.run(['systemctl', '--user', 'disable', '--now', unit], check=True)
+            processes.run(['systemctl', '--user', 'disable', '--now', unit], check=True)
             file.unlink(missing_ok=True)
-            subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
+            processes.run(['systemctl', '--user', 'daemon-reload'], check=True)
         else:
             print(systemd_unit(args, log), end='')
 
@@ -314,5 +312,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (InstallError, OSError, subprocess.SubprocessError) as error:
+    except (InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f'Companion autostart failed. {error}') from None

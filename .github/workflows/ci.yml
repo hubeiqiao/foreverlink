@@ -58,6 +58,8 @@ jobs:
           python-version: '3.13'
       - name: Check setup wizard
         run: node --test tests/check-setup.mjs
+      - name: Check Windows companion paths
+        run: python -m unittest tests.test_windows
       - name: Preview Windows setup against a synthetic install
         shell: pwsh
         run: |

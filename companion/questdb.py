@@ -8,13 +8,13 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import shutil
-import subprocess
 import re
 import zlib
 from pathlib import Path
 
 from optional_cbor import cbor2
 from name_catalog import read_names, zone_translations
+import processes
 
 ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
 
@@ -137,8 +137,8 @@ def gear(data):
     luajit = shutil.which('luajit')
     if not (data / 'Data_Gear.lua').exists() or not luajit:
         return None
-    out = subprocess.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
-                         check=True, capture_output=True, timeout=60).stdout
+    out = processes.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
+                        check=True, capture_output=True, timeout=60).stdout
     result = json.loads(out)
     result['as_of'] = datetime.fromtimestamp(max(p.stat().st_mtime for p in data.glob('*.lua')), timezone.utc).isoformat()
     return result

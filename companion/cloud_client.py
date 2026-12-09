@@ -1,5 +1,4 @@
 """Manage a ForeverLink Cloud account from its private companion settings."""
-import csv
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import urllib.error
 import urllib.request
 
 from forever_config import cloud_interval, cloud_origin
+import processes
 from state_files import NoRedirect, file_lock, read_json, write_json
 from sync import UPLOAD_ERRORS, upload_status
 
@@ -42,16 +42,13 @@ def write_private_config(path, data):
         write_json(path, data)
         return
     # Windows chmod cannot restrict inherited read access. Apply the user's ACL before writing.
-    user = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True)
-    sid = next(csv.reader(user))[1]
-    if not re.fullmatch(r'S-1-(?:\d+-)+\d+', sid):
-        raise ValueError('Could not identify the Windows account for private settings.')
+    sid = processes.windows_sid()
     fd, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
     os.close(fd)
     temp = Path(name)
     try:
-        subprocess.run(['icacls', str(temp), '/inheritance:r', '/grant:r', f'*{sid}:(F)'], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        processes.run(['icacls', str(temp), '/inheritance:r', '/grant:r', f'*{sid}:(F)'], check=True,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
         temp.replace(path)
     finally:
@@ -140,7 +137,7 @@ def manage_cloud(path, action):
 def cloud_command(path, action):
     try:
         manage_cloud(path, action)
-    except (*UPLOAD_ERRORS, OSError, ValueError, TypeError, subprocess.SubprocessError, StopIteration) as error:
+    except (*UPLOAD_ERRORS, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         reason = str(error) if type(error) is ValueError else upload_status(error)
         if isinstance(error, urllib.error.HTTPError):
             wait = error.headers.get('Retry-After', '') if error.headers is not None else ''
