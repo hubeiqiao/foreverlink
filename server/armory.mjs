@@ -31,6 +31,14 @@ export function armoryLink(value) {
   return SLUG.test(slug) ? {region, slug} : null
 }
 
+// "Name Surname" or "name-surname" as typed by a person, with an optional region. Returns a link or null.
+export function parseArmoryName(value, region) {
+  if (typeof value !== 'string' || value.length > 80) return null
+  return armoryLink({slug: value.trim().replace(/^(\S+)\s+(\S+)$/u, '$1-$2'), ...(region != null ? {region} : {})})
+}
+
+export const armoryName = ({slug}) => slug.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ')
+
 export const armoryUrl = ({region, slug}) =>
   `${HOST}/${LOCALES[region]}/forever/${region}/armory/character/${encodeURIComponent(slug)}`
 
@@ -313,6 +321,9 @@ const statsBlock = armory => ({...stamp(armory), groups: armory.data.stats, hitF
 export const notLinked = {status: 'not_linked',
   reason: 'No Armory character is linked. Ask for the character name and surname, then call character with view armory and armory "name-surname" (region us or eu). ' + ARMORY_LIMITS}
 
+export const addonMissing = {status: 'not_connected',
+  reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them later, install the addon and companion (https://github.com/hubeiqiao/foreverlink#quick-start). On ForeverLink Cloud, run the companion with --pair and connect again with that pairing code. The companion uses its own account, so link the Armory character again there.'}
+
 export function armorySummary(armory) {
   if (!armory) return {...notLinked}
   return {status: armory.status, source: 'armory', as_of: armory.as_of ?? null,
@@ -329,6 +340,7 @@ export function armoryView(armory) {
 export function applyArmory(name, out, armory, args = {}) {
   if (name === 'whoami' && record(out?.sources)) {
     out.sources.armory = armorySummary(armory)
+    if (out.addon == null) out.sources.addon = {...addonMissing}
     return armory?.status === 'known'
   }
   if (armory?.status !== 'known' || !record(out)) return false

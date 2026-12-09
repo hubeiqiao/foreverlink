@@ -79,6 +79,28 @@ label { display: block; margin-bottom: 8px; font-weight: 600; color: var(--ink);
 }
 .code:focus { outline: none; box-shadow: inset 0 0 0 1px var(--gold-edge), 0 0 0 4px var(--gold-dim), inset 0 2px 6px rgba(0,0,0,.45); }
 .hint { margin: 8px 0 0; font-size: .875rem; }
+form.armory { margin-top: 28px; padding-top: 24px; box-shadow: 0 -1px 0 var(--hair); }
+form.armory h2 { margin: 0 0 12px; }
+form.armory .alert { margin: 0 0 12px; }
+.name {
+  display: block; width: 100%; min-height: 48px; margin: 0; padding: 0 14px;
+  border: 0; border-radius: var(--r-inner); background: var(--well); color: var(--ink);
+  box-shadow: inset 0 0 0 1px rgba(232,204,150,.18), inset 0 2px 6px rgba(0,0,0,.45);
+  font: 1rem/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; caret-color: var(--gold);
+  transition-property: box-shadow; transition-duration: .15s;
+}
+.name::placeholder { color: var(--soft); opacity: .6; }
+.name:focus { outline: none; box-shadow: inset 0 0 0 1px var(--gold-edge), 0 0 0 4px var(--gold-dim), inset 0 2px 6px rgba(0,0,0,.45); }
+.region { display: flex; gap: 8px; margin-top: 10px; }
+.region label { position: relative; flex: 1; margin: 0; }
+.region input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.region span {
+  display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: var(--r-inner);
+  color: var(--soft); font-weight: 600; letter-spacing: .04em; box-shadow: inset 0 0 0 1px var(--hair);
+  transition-property: background-color, box-shadow, color; transition-duration: .15s;
+}
+.region input:checked + span { color: var(--ink); background: var(--gold-dim); box-shadow: inset 0 0 0 1px var(--gold-edge); }
+.region input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
 .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
 button {
   min-height: 48px; width: 100%; padding: 0 20px; border: 0; border-radius: var(--r-inner);
@@ -105,7 +127,7 @@ footer a:hover { color: var(--gold); }
   h1 { font-size: 1.4375rem; }
   .code { font-size: 1.5rem; letter-spacing: .32em; padding-left: calc(12px + .32em); }
 }
-@media (prefers-reduced-motion: reduce) { button, .code { transition: none; } button:active { scale: none; } }
+@media (prefers-reduced-motion: reduce) { button, .code, .name, .region span { transition: none; } button:active { scale: none; } }
 `
 
 const brand = '<header class="brand"><img src="/icon.png" alt="" width="40" height="40"><span>ForeverLink</span></header>'

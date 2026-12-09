@@ -57,6 +57,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 - **不用安装：** 把 `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
 - **用自己的角色连接 ChatGPT：** 无需 Cloudflare 账号。[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev) · [托管设置](#foreverlink-cloud-设置)
+- **不装插件连接 ChatGPT：** 把 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加为 OAuth 自定义连接器，在登录页选择 **No addon? Use your Armory character**，输入角色的名字和姓氏。[英雄榜](#没装插件也能用英雄榜)
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 ForeverLink Cloud、Claude Desktop 或自托管的 ChatGPT 连接。[Windows 设置](docs/WINDOWS.md)
 - **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本），然后按[快速开始](#快速开始)操作。
 - **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
@@ -137,6 +138,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 把角色的名字和姓氏告诉 ChatGPT 或 Claude，ForeverLink 就会读取 worldofwarcraft.blizzard.com 上魔兽世界：无限官方英雄榜里这个角色的页面：等级、职业、公会、身上的装备及附魔和物品属性、天赋、角色属性、装备提供的命中和专业技能。角色会保存在你的账户里，之后的提问直接沿用；给出另一个名字和姓氏就会替换。欧服角色加上 region `eu`。
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
+
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **No addon? Use your Armory character**，输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 快速开始
 

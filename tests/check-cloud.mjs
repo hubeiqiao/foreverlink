@@ -458,7 +458,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       })
       await page.goto(host + flow)
       await page.getByLabel('Pairing code').fill(code)
-      await page.locator('form').last().getByRole('button').first().click()
+      await page.locator('form', {has: page.getByLabel('Pairing code')}).getByRole('button').first().click()
       assert.deepEqual(posts, [[host, 200]])
       await page.getByRole('button', {name: 'Allow read access'}).click()
       await page.waitForURL(url => url.origin === 'https://chatgpt.com')
@@ -675,4 +675,210 @@ await test('immediate refresh retry returns identical tokens, expired retry revo
   await stub.expire(grantKey, {previousUntil: Date.now() - 1})
   assert.equal((await f.refresh(client, tokens.refresh_token)).status, 400)
   assert.equal((await f.mcp(one.access_token, 'ping')).status, 401)
+}))
+
+// --- Armory-only sign-in: no addon, no companion. Synthetic characters and a mocked Armory only. ---
+const armoryFixture = slug => '<script>var characterProfileInitialState = ' + JSON.stringify({character: {
+  slug, level: 60, class: {name: 'Hunter'}, race: {name: 'Night Elf'}, lastUpdatedTimestamp: {iso8601: '2026-12-07T09:15:00Z'},
+  gear: {ranged: {id: 123456, name: 'Fixture Bow', quality: 'Rare', stats: [], spells: []}},
+  specs: [{name: 'Marksmanship', spentPoints: 31, active: true, talents: [{name: 'Fixture Aim', rank: 5}]}],
+}}) + ';</script>'
+function armoryService(requests) {
+  return request => {
+    const url = new URL(request.url)
+    assert.equal(url.origin, 'https://worldofwarcraft.blizzard.com')
+    requests.push(url.pathname)
+    const slug = decodeURIComponent(url.pathname.split('/').at(-1))
+    if (slug === 'nobody-fixturewood') return new Response('<html>missing</html>', {status: 404})
+    if (slug === 'flaky-fixturewood') return new Response('busy', {status: 503})
+    return new Response(armoryFixture(slug))
+  }
+}
+const armoryRuntime = (run, vars = {}) => {
+  const requests = []
+  return runtime(f => run(f, requests), vars, {outboundService: armoryService(requests)})
+}
+const lookUp = (f, flow, armory, region, headers = {}) =>
+  f.fieldPost(flow, region === undefined ? {armory} : {armory, region}, {Origin: host, ...headers})
+const ticketOf = async response => (await response.text()).match(/name="confirmation" value="([^"]+)"/)?.[1]
+const accountOf = code => code.split('.')[1]
+async function armorySignIn(f, client, name = 'Testy Fixturewood') {
+  const flow = f.flow(client)
+  const preview = await lookUp(f, flow, name)
+  assert.equal(preview.status, 200)
+  const code = await f.callbackCode(await f.confirm(flow, await ticketOf(preview)))
+  const issued = await f.exchange(client, code)
+  assert.equal(issued.status, 200)
+  return {account: accountOf(code), tokens: await issued.json()}
+}
+
+await test('consent page offers the pairing code and a separate Armory path', () => armoryRuntime(async (f, requests) => {
+  const client = await (await f.register(callbacks[0])).json()
+  const response = await f.request(f.flow(client))
+  assert.equal(response.status, 200)
+  const page = await response.text()
+  assert.match(page, /Pairing code/)
+  assert.match(page, /No addon\? Use your Armory character/)
+  assert.match(page, /name="armory"/)
+  assert.match(page, /name="region" value="us" checked/)
+  assert.match(page, /name="region" value="eu"/)
+  assert.equal((page.match(/<form class="decide/g) ?? []).length, 2)
+  assert.deepEqual(requests, [])
+}))
+
+await test('Armory sign-in refuses cross-origin, foreign redirects, bad names and missing characters', () => armoryRuntime(async (f, requests) => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  assert.equal((await f.fieldPost(flow, {armory: 'Testy Fixturewood'}, {Origin: 'https://other.example'})).status, 403)
+  assert.equal((await f.fieldPost(flow, {armory: 'Testy Fixturewood'})).status, 403)
+  assert.equal((await f.fieldPost(flow, {armory: 'Testy Fixturewood'}, {Origin: 'null'})).status, 403)
+  assert.equal((await lookUp(f, f.flow(client, callbacks[1]), 'Testy Fixturewood')).status, 400)
+  assert.equal((await lookUp(f, f.flow(client, 'https://example.org/callback'), 'Testy Fixturewood')).status, 400)
+  assert.deepEqual(requests, [])
+  for (const [name, region] of [['x', undefined], ['Testy Fixture Wood', undefined], ['Testy-<b>', undefined],
+    ['Testy Fixturewood', 'cn'], ['', undefined]]) {
+    const invalid = await lookUp(f, flow, name, region)
+    assert.equal(invalid.status, 400, name)
+    const body = await invalid.text()
+    assert.match(body, /name and surname/i)
+    assert.doesNotMatch(body, /<b>/)
+  }
+  assert.deepEqual(requests, [])
+  const missing = await lookUp(f, flow, 'Nobody Fixturewood', 'eu')
+  assert.equal(missing.status, 404)
+  const missingPage = await missing.text()
+  assert.match(missingPage, /level 10/)
+  assert.match(missingPage, /logs out/)
+  assert.doesNotMatch(missingPage, /name="confirmation"/)
+  const down = await lookUp(f, flow, 'Flaky Fixturewood')
+  assert.equal(down.status, 503)
+  const downPage = await down.text()
+  assert.match(downPage, /Try again/)
+  assert.doesNotMatch(downPage, /HTTP|503|format/)
+  assert.deepEqual(requests, ['/en-gb/forever/eu/armory/character/nobody-fixturewood',
+    '/en-us/forever/us/armory/character/flaky-fixturewood'])
+}))
+
+await test('Armory lookups are rate limited per network and account creation uses the signup limit', () => armoryRuntime(async (f, requests) => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const from = i => ({'CF-Connecting-IP': '2001:db8:77:1::' + i})
+  for (let i = 1; i <= 10; i++) assert.equal((await lookUp(f, flow, 'x', undefined, from(i))).status, 400)
+  const limited = await lookUp(f, flow, 'Testy Fixturewood', undefined, from(11))
+  assert.equal(limited.status, 429)
+  assert.ok(Number(limited.headers.get('Retry-After')) > 0)
+  assert.deepEqual(requests, [])
+  const other = await lookUp(f, flow, 'Testy Fixturewood', undefined, {'CF-Connecting-IP': '2001:db8:77:2::1'})
+  assert.equal(other.status, 200)
+  await (await f.registry()).seedSignupTotal(1500)
+  const capped = await f.confirm(flow, await ticketOf(other))
+  assert.equal(capped.status, 429)
+  assert.ok(Number(capped.headers.get('Retry-After')) > 0)
+}))
+
+await test('Armory confirmation refuses tampered, replayed and rebound tickets', () => armoryRuntime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const preview = await lookUp(f, flow, ' testy   FIXTUREWOOD ')
+  assert.equal(preview.status, 200)
+  const page = await preview.text()
+  assert.match(page, /Character: <strong>Testy Fixturewood, level 60 Hunter<\/strong>/)
+  assert.match(page, /Allow read access/)
+  assert.doesNotMatch(page, /name="armory"/)
+  const ticket = page.match(/name="confirmation" value="([^"]+)"/)[1]
+  const [id, signature] = ticket.split('.')
+  const flip = text => text.slice(0, -1) + (text.at(-1) === 'A' ? 'B' : 'A')
+  for (const forged of [flip(ticket), flip(id) + '.' + signature, id + '.' + flip(signature), id, ticket + '.x']) {
+    assert.equal((await f.confirm(flow, forged)).status, 403)
+  }
+  const other = await ticketOf(await lookUp(f, flow, 'Other Fixturewood'))
+  assert.equal((await f.confirm(flow, other.split('.')[0] + '.' + signature)).status, 403)
+  assert.equal((await f.confirm(f.flow(client, callbacks[0], {state: 'different'}), ticket)).status, 403)
+  assert.equal((await f.confirm(flow, ticket, 'https://other.example')).status, 403)
+  assert.equal((await f.confirm(flow, ticket, 'null')).status, 403)
+  const pending = await (await f.account(id)).inspect()
+  assert.equal(pending.data.account, undefined, 'a preview alone creates no account')
+  const concurrent = await Promise.all([f.confirm(flow, ticket), f.confirm(flow, ticket)])
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [302, 403])
+  const code = await f.callbackCode(concurrent.find(r => r.status === 302))
+  assert.equal(accountOf(code), id)
+  assert.equal((await f.confirm(flow, ticket)).status, 403)
+}))
+
+await test('Armory-only account exchanges a PKCE code and answers tools from the stored Armory result', () => armoryRuntime(async (f, requests) => {
+  const client = await (await f.register(callbacks[1], 'client_secret_post')).json()
+  const flow = f.flow(client)
+  const code = await f.callbackCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Testy Fixturewood'))))
+  assert.equal((await f.exchange(client, code, {code_verifier: 'x'.repeat(55)})).status, 400)
+  const issued = await f.exchange(client, code)
+  assert.equal(issued.status, 200)
+  const tokens = await issued.json()
+  assert.equal(tokens.upload_token, undefined)
+  const stub = await f.account(accountOf(code))
+  const stored = await stub.inspect()
+  assert.deepEqual(Object.keys(stored.data).filter(key => !key.startsWith('grant:')).sort(), ['account'])
+  assert.ok(stored.data.account.upload && stored.data.account.armory)
+  assert.ok(stored.tables.includes('live'))
+  const list = await (await f.mcp(tokens.access_token, 'tools/list')).json()
+  assert.equal(list.result.tools.length, 8)
+  const call = async (name, args) => (await (await f.mcp(tokens.access_token, 'tools/call', {name, arguments: args})).json()).result
+  const armory = (await call('character', {view: 'armory'})).structuredContent
+  assert.deepEqual([armory.status, armory.source, armory.data.level, armory.data.gear[0].name], ['known', 'armory', 60, 'Fixture Bow'])
+  const detail = (await call('character', {view: 'detail', section: 'equipment'})).structuredContent
+  assert.equal(detail.equipment[0].source, 'armory')
+  const talents = (await call('character', {view: 'talents'})).structuredContent
+  assert.equal(talents.trees[0].name, 'Marksmanship')
+  const raid = await call('readiness', {view: 'raid', instance: 'Onyxia'})
+  assert.notEqual(raid.isError, true)
+  const sources = (await call('character', {view: 'sources'})).structuredContent
+  assert.equal(sources.sources.armory.status, 'known')
+  assert.equal(sources.sources.addon.status, 'not_connected')
+  assert.match(sources.sources.addon.reason, /--pair/)
+  const quests = await call('journal', {view: 'quests'})
+  assert.notEqual(quests.isError, true)
+  assert.deepEqual(requests, ['/en-us/forever/us/armory/character/testy-fixturewood'], 'the preview fetch is reused')
+  assert.equal((await f.put('/snapshot', tokens.access_token, fixtures.a)).status, 401)
+}))
+
+await test('Armory-only accounts survive onboarding, expire after 90 idle days and erase the Armory record', () => armoryRuntime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const now = Date.now()
+  const kept = await armorySignIn(f, client)
+  const keptStub = await f.account(kept.account)
+  await keptStub.expire('account', {createdAt: now - 7 * day - 1})
+  assert.ok(await keptStub.runRetention(), 'established after a completed Armory authorization')
+  assert.ok((await keptStub.inspect()).data.account)
+
+  await keptStub.expire('account', {pairedAt: now - 90 * day + 60_000})
+  const before = Date.now()
+  assert.equal((await (await f.mcp(kept.tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'armory'}})).json())
+    .result.structuredContent.status, 'known')
+  await keptStub.expire('account', {pairedAt: now - 90 * day - 1})
+  const next = await keptStub.runRetention()
+  assert.ok(next >= before + 90 * day - 1000, 'a successful tool call extends retention')
+
+  const idle = await armorySignIn(f, client, 'Idle Fixturewood')
+  const idleStub = await f.account(idle.account)
+  await idleStub.expire('account', {createdAt: now - 100 * day, pairedAt: now - 90 * day - 1})
+  assert.equal(await idleStub.runRetention(), null)
+  const erased = await idleStub.inspect()
+  assert.deepEqual(erased.data, {})
+  assert.deepEqual(erased.tables, [])
+  assert.equal((await f.mcp(idle.tokens.access_token, 'ping')).status, 401)
+
+  const flow = f.flow(client)
+  const unexchanged = accountOf(await f.callbackCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Unused Fixturewood')))))
+  const unexchangedStub = await f.account(unexchanged)
+  await unexchangedStub.expire('account', {createdAt: now - 7 * day - 1})
+  assert.equal(await unexchangedStub.runRetention(), null)
+  assert.deepEqual((await unexchangedStub.inspect()).tables, [])
+
+  const abandoned = (await ticketOf(await lookUp(f, flow, 'Abandoned Fixturewood'))).split('.')[0]
+  const abandonedStub = await f.account(abandoned)
+  assert.ok((await abandonedStub.inspect()).tables.includes('live'))
+  await abandonedStub.expire('armory-pending', {expires: Date.now() - 1})
+  assert.equal(await abandonedStub.runRetention(), null)
+  const gone = await abandonedStub.inspect()
+  assert.deepEqual(gone.data, {})
+  assert.deepEqual(gone.tables, [])
 }))
