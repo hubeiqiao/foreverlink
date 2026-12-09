@@ -11,7 +11,9 @@ from character_context import character_id, number, realm_key, split_character_k
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO_ROOT / 'forever.config.json'
-DEFAULT_CLOUD_ORIGIN = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+# New registrations use the custom domain. Saved configs keep their cloud_origin; the original
+# https://foreverlink-cloud.hubeiqiao.workers.dev host keeps serving them.
+DEFAULT_CLOUD_ORIGIN = 'https://mcp.wowforeverlink.com'
 REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
 
 

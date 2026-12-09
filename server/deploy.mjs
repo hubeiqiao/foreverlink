@@ -18,7 +18,10 @@ const wranglerDir = join(root, '.wrangler')
 const wranglerCli = join(root, 'node_modules/wrangler/bin/wrangler.js')
 const demoName = 'foreverlink-demo'
 const cloudName = 'foreverlink-cloud'
-const cloudOrigin = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+const cloudOrigin = 'https://mcp.wowforeverlink.com'
+// Existing ChatGPT and Claude connections and saved companion configs still use the original Worker URL.
+const cloudLegacyOrigins = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
+const cloudOriginShape = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, --cloud, or --dry-run after --.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
@@ -59,27 +62,37 @@ export function renderDemoConfig(accountId) {
 
 export function renderCloudConfig(accountId, env = process.env) {
   const origin = env.FOREVERLINK_CLOUD_ORIGIN || cloudOrigin
-  if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(origin)) {
+  if (!cloudOriginShape.test(origin)) {
     throw new DeployError('Set FOREVERLINK_CLOUD_ORIGIN to the canonical HTTPS origin without a trailing slash.')
   }
-  const host = new URL(origin).hostname
-  const workersDev = host.endsWith('.workers.dev')
-  if (workersDev && !parseWorkersDevOrigin(origin, cloudName)) {
+  // The default legacy origin belongs to the default deployment. A custom primary origin starts without one.
+  const legacyList = env.FOREVERLINK_CLOUD_LEGACY_ORIGINS ?? (env.FOREVERLINK_CLOUD_ORIGIN ? '' : cloudLegacyOrigins)
+  const legacy = [...new Set(legacyList.split(/[\s,]+/).filter(Boolean))].filter(value => value !== origin)
+  if (legacy.some(value => !cloudOriginShape.test(value))) {
+    throw new DeployError('Set FOREVERLINK_CLOUD_LEGACY_ORIGINS to canonical HTTPS origins without trailing slashes, separated by commas.')
+  }
+  const origins = [origin, ...legacy]
+  const isWorkersDev = value => new URL(value).hostname.endsWith('.workers.dev')
+  if (origins.some(value => isWorkersDev(value) && !parseWorkersDevOrigin(value, cloudName))) {
     throw new DeployError('Use the foreverlink-cloud Worker name in the workers.dev origin.')
   }
+  const workersDev = origins.some(isWorkersDev)
+  // Wrangler creates the DNS record and certificate for each custom domain on deploy.
+  const routes = origins.filter(value => !isWorkersDev(value)).map(value => ({pattern: new URL(value).hostname, custom_domain: true}))
   return JSON.stringify({
     name: cloudName,
     main: '../../cloud/worker.mjs',
     compatibility_date: '2026-03-17',
     workers_dev: workersDev,
     preview_urls: false,
-    ...(workersDev ? {} : {routes: [{pattern: host, custom_domain: true}]}),
+    ...(routes.length ? {routes} : {}),
     ...(accountId ? {account_id: accountId} : {}),
     observability: {enabled: false},
     secrets: {required: ['CLOUD_SIGNING_KEY']},
     rules: [{type: 'Text', globs: ['**/*.html']}],
     vars: {
       CLOUD_ORIGIN: origin,
+      ...(legacy.length ? {CLOUD_LEGACY_ORIGINS: legacy.join(',')} : {}),
       CLOUD_ENABLED: env.CLOUD_ENABLED ?? '0',
       ...Object.fromEntries(['CLOUD_LIVE_INTERVAL_SECONDS', 'CLOUD_DAILY_REQUESTS', 'CLOUD_DAILY_BYTES',
         'CLOUD_GLOBAL_DAILY_REQUESTS', 'CLOUD_GLOBAL_DAILY_BYTES',
@@ -309,7 +322,9 @@ async function deployCloud(dryRun, accountId) {
     if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
       throw new DeployError('Wrangler did not confirm the ForeverLink Cloud version.')
     }
-    console.log(`ForeverLink Cloud MCP URL: ${JSON.parse(raw).vars.CLOUD_ORIGIN}/mcp`)
+    const {vars} = JSON.parse(raw)
+    console.log(`ForeverLink Cloud MCP URL: ${vars.CLOUD_ORIGIN}/mcp`)
+    for (const legacy of vars.CLOUD_LEGACY_ORIGINS?.split(',') ?? []) console.log(`Still served for existing connections: ${legacy}/mcp`)
   } finally {
     await rmdir(lock)
   }

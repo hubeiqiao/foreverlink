@@ -22,6 +22,9 @@ function characterLabel(doc) {
   return typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48) || null : null
 }
 
+// Grants keep the origin that issued them. Grants from before multi-origin support have none until their next refresh.
+const issuedBy = (grant, origin) => grant.origin === undefined || grant.origin === origin
+
 const mcpDenied = origin => fail(401, 'invalid_token', 'Connect ForeverLink to continue.', {
   'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,
 })
@@ -223,7 +226,7 @@ export class CloudAccount extends DurableObject {
     const key = 'grant:' + id
     const grant = this.#kv.get(key)
     const now = Date.now()
-    if (grant?.client !== proof.client) return null
+    if (grant?.client !== proof.client || !issuedBy(grant, proof.origin)) return null
     if (proof.kind === 'c') {
       if (grant.redirect !== proof.redirect || grant.challenge !== proof.challenge) return null
       if (grant.usedCode === proof.hash) {
@@ -242,7 +245,7 @@ export class CloudAccount extends DurableObject {
       }
     }
     const accessUntil = now + accessTTL
-    this.#kv.put(key, {client: grant.client, redirect: grant.redirect, challenge: grant.challenge,
+    this.#kv.put(key, {client: grant.client, redirect: grant.redirect, challenge: grant.challenge, origin: grant.origin ?? proof.origin,
       usedCode: grant.usedCode ?? grant.code, access: next.access, refresh: next.refresh,
       ...(proof.kind === 'r' ? {previousRefresh: grant.refresh, previousUntil: Math.min(now + refreshRetryTTL, grant.refreshUntil)} : {}),
       accessUntil, refreshUntil: now + refreshTTL})
@@ -252,7 +255,7 @@ export class CloudAccount extends DurableObject {
   revoke(id, proof) {
     const key = 'grant:' + id
     const grant = this.#kv.get(key)
-    if (grant?.client === proof.client && grant[proof.kind === 'a' ? 'access' : 'refresh'] === proof.hash) this.#kv.delete(key)
+    if (grant?.client === proof.client && issuedBy(grant, proof.origin) && grant[proof.kind === 'a' ? 'access' : 'refresh'] === proof.hash) this.#kv.delete(key)
   }
 
   #usage() {
@@ -273,7 +276,8 @@ export class CloudAccount extends DurableObject {
       } else {
         if (url.pathname !== '/mcp') return empty(404)
         const grant = this.#kv.get('grant:' + req.headers.get('X-Cloud-Grant'))
-        if (!account || !hash || grant?.access !== hash || grant.accessUntil <= Date.now()) return mcpDenied(url.origin)
+        if (!account || !hash || grant?.access !== hash || grant.accessUntil <= Date.now() ||
+          !issuedBy(grant, url.origin)) return mcpDenied(url.origin)
       }
 
       const usage = this.#usage()

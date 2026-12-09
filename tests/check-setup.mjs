@@ -36,7 +36,8 @@ function fixture(t) {
     : join(home, 'Library/Application Support/Claude', claudeName)
   const calls = []
   const output = []
-  return {dir, repo, source, home, wow, game, addons, destination, claude, calls, output,
+  const cloud = {stdout: 'Pairing code: ABCD2345\nfixture-diagnostic'}
+  return {dir, repo, cloud, source, home, wow, game, addons, destination, claude, calls, output,
     invoke: async (answers, options = {}) => {
       calls.length = 0
       output.length = 0
@@ -50,7 +51,7 @@ function fixture(t) {
             snapshot: true, companionHeartbeat: true, capture: 'saved-variables', unrelated: 'fixture-diagnostic',
           }), stderr: 'fixture-diagnostic'}
           if (args.includes('deploy')) return {status: 0, stdout: 'MCP URL: https://fixture.workers.dev/mcp\nfixture-diagnostic'}
-          if (args.includes('--register-cloud')) return {status: 0, stdout: 'Pairing code: ABCD2345\nfixture-diagnostic'}
+          if (args.includes('--register-cloud')) return {status: 0, stdout: cloud.stdout}
           return {status: 0, stdout: 'fixture-diagnostic'}
         },
         ...options,
@@ -233,12 +234,22 @@ test('Cloud choice registers, installs uploading autostart, and prints pairing i
   const output = await f.invoke('4\n')
   assert.match(output, /ForeverLink Cloud \(easiest\)/)
   assert.match(output, /Pairing code: ABCD2345/)
-  assert.ok(output.includes('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude'))
+  assert.ok(output.includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector in ChatGPT or Claude'))
   assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:/)
   const indices = f.calls.map(({args}) => args.at(-1))
   assert.ok(indices.includes('--register-cloud'))
   assert.ok(indices.indexOf('--install') > indices.indexOf('--register-cloud'))
   assert.ok(!indices.includes('deploy'))
+})
+
+test('Cloud setup names the MCP URL the companion reports for an existing saved origin', async t => {
+  const f = fixture(t)
+  f.cloud.stdout = 'Pairing code: ABCD2345\nAdd https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.\n'
+  const output = await f.invoke('4\n')
+  assert.ok(output.includes('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude'))
+  assert.ok(!output.includes('mcp.wowforeverlink.com'))
+  f.cloud.stdout = 'Pairing code: ABCD2345\nAdd https://evil.example/mcp" onload as a custom connector\n'
+  assert.ok((await f.invoke('4\n')).includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector'))
 })
 
 test('Cloud preview does not register or install uploading autostart', async t => {

@@ -6,12 +6,14 @@
 
 ## ForeverLink Cloud（最简单）
 
-ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy)
+ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://mcp.wowforeverlink.com/privacy)
 
 1. 在 ForeverLink 目录运行 `python3 companion/companion.py --register-cloud`，注册并获取八位配对码。在 Windows 上可用 `python`。
 2. 登录角色，执行 `/reload`。准备好向 ForeverLink Cloud 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`，让伴侣程序在登录后自动上传。
-3. 用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。配对码十分钟后过期，可运行 `python3 companion/companion.py --pair` 获取新码。
+3. 用 `https://mcp.wowforeverlink.com/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。配对码十分钟后过期，可运行 `python3 companion/companion.py --pair` 获取新码。
 4. 新开对话，[检查连接](#检查连接)。
+
+之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。
 
 ## 自托管 Cloudflare
 
@@ -52,7 +54,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 4. 看完风险提示，勾选 **I understand and want to continue**，然后创建。
 5. 打开刚创建的连接器，检查工具列表。如果出现 **Install** 就点击它，然后选择 **Connect**。
-6. 使用 ForeverLink Cloud 时，确认授权页面的域名是 `foreverlink-cloud.hubeiqiao.workers.dev`，亲自输入配对码，点 **Continue**，再选择 **Allow read access**。使用自托管 Worker 时，确认域名是你自己的 `workers.dev` 地址，把私有 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，然后点 **Allow**。
+6. 使用 ForeverLink Cloud 时，确认授权页面的域名是 `mcp.wowforeverlink.com`，亲自输入配对码，点 **Continue**，再选择 **Allow read access**。使用自托管 Worker 时，确认域名是你自己的 `workers.dev` 地址，把私有 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，然后点 **Allow**。
 
 ## 检查连接
 
