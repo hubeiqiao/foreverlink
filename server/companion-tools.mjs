@@ -227,7 +227,14 @@ function observedDurability(data) {
 function observedHit(data, ratingOnly = false) {
   const hitModifier = Number.isFinite(data?.hitModifier) ? data.hitModifier : null
   const rangedHitRatingBonus = Number.isFinite(data?.ratingBonus?.rangedHit) ? data.ratingBonus.rangedHit : null
-  return (ratingOnly ? rangedHitRatingBonus !== null : hitModifier !== null) ? {hitModifier, rangedHitRatingBonus} : null
+  if (!(ratingOnly ? rangedHitRatingBonus !== null : hitModifier !== null)) return null
+  // The two APIs do not overlap: GetHitModifier excludes hit rating, as on the game's own paper doll.
+  const itemHitPercent = Number.isFinite(data?.itemHitPercent) ? data.itemHitPercent : null
+  const totalPercent = Math.round(((hitModifier ?? 0) + (rangedHitRatingBonus ?? 0) + (itemHitPercent ?? 0)) * 100) / 100
+  return {hitModifier, rangedHitRatingBonus, itemHitPercent, totalPercent,
+    note: itemHitPercent === null
+      ? 'totalPercent = hitModifier + rangedHitRatingBonus. Gear "+X% hit" equip effects were not captured by this addon version and are missing from the total. Against raid bosses, also apply the weapon-skill penalty shown on the skill tab.'
+      : 'totalPercent = hitModifier (talents) + rangedHitRatingBonus (hit rating) + itemHitPercent (gear "+X% hit" equip effects). Against raid bosses, also apply the weapon-skill penalty shown on the skill tab.'}
 }
 
 function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {

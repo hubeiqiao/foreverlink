@@ -242,6 +242,7 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['stats']['rangedDamage'], {'min': 150, 'max': 200, 'speed': 2.8})
                 self.assertEqual(data['stats']['attributes']['agility'], 104)
                 self.assertEqual(data['stats']['ratingBonus']['rangedHit'], 2.5)
+                self.assertEqual(data['stats'].get('itemHitPercent'), 1 if scenario == 'basic' else None)
                 self.assertNotIn('meleeCrit', data['stats'])
                 expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411', 'displayName': 'Neck'}
                 if scenario == 'basic':

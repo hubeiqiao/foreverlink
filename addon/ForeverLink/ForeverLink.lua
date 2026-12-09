@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.3"
+local VERSION = "0.4.4"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -860,6 +860,33 @@ local function attackPower(fn)
   if type(base) == "number" then return { base = base, pos = pos, neg = neg } end
 end
 
+-- Equip effects such as "Improves your chance to hit by 1%" are not counted by
+-- GetHitModifier or the hit rating APIs in Forever (checked in game, Dec 2026), so
+-- read them from the equipped items' tooltips. Spell hit lines are left out.
+local function equippedHitPercent()
+  equipTooltip = equipTooltip or api(CreateFrame, "GameTooltip", EQUIP_TOOLTIP, UIParent, "GameTooltipTemplate")
+  local tip = equipTooltip
+  if not (tip and GetInventoryItemID) then return end
+  local total, found = 0, false
+  for slot = 1, 19 do
+    if api(GetInventoryItemID, "player", slot) then
+      api(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
+      api(tip.ClearLines, tip)
+      api(tip.SetInventoryItem, tip, "player", slot)
+      for i = 1, api(tip.NumLines, tip) or 0 do
+        local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+        local text = line and api(line.GetText, line)
+        if type(text) == "string" and #text <= 200 and not text:find("法术", 1, true) and not text:lower():find("spell", 1, true) then
+          local n = text:match("命中几率提高%s*(%d+%.?%d*)%s*%%") or text:match("击中目标的几率提高%s*(%d+%.?%d*)%s*%%") or text:match("[Cc]hance to hit[^%d]-by%s*(%d+%.?%d*)%s*%%")
+          if n then total = total + tonumber(n); found = true end
+        end
+      end
+    end
+  end
+  if found then return total end
+  return 0
+end
+
 local function collectStats()
   local speed, min, max = api(UnitRangedDamage, "player")
   local main, off = api(UnitAttackSpeed, "player")
@@ -889,6 +916,7 @@ local function collectStats()
     manaMax = api(UnitPowerMax, "player", 0) or api(UnitManaMax, "player"),
     ratingBonus = next(ratingBonus) and ratingBonus or nil,
   }
+  if next(data) then data.itemHitPercent = equippedHitPercent() end
   if next(data) then return data end
   return nil, "no supported stat reads"
 end

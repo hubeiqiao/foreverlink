@@ -57,7 +57,7 @@ for (const [name, worker, env, token] of [
 const hash = createHash('sha256').update(JSON.stringify(bytes)).digest('hex')
 if (process.argv[2]) console.log(hash)
 else {
-  // Synthetic wire responses from local main at b52395b, including the Worker icons.
-  assert.equal(hash, 'c319b0a09cf223e8bb4fa63d441f55b192a39118ff4e2ffb428927823daa5bd4')
+  // Synthetic wire responses after the 0.4.4 tool descriptions (currencies), including the Worker icons.
+  assert.equal(hash, '6e6bcc9adcf7c766a85bc772b65f73fc5e73131a969cc55b19f5e70b6dcc231a')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

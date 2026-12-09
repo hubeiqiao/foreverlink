@@ -46,8 +46,14 @@ function CreateFrame(kind, name)
       end
     end
     function f:SetInventoryItem(unit, slot)
-      assert(unit == "player" and slot == 2)
-      setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+      assert(unit == "player")
+      if slot == 11 then
+        setLines(self, {"Fixture Belt", "Equip: Improves your chance to hit with ranged weapons by 1.0%.", "Equip: Improves your chance to hit with spells by 1%."})
+      elseif slot == 2 then
+        setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+      else
+        setLines(self, {})
+      end
     end
     function f:SetHyperlink(link)
       assert(link:find("item:15411:0:0", 1, true), "only the enchant field should change")
