@@ -38,7 +38,7 @@ assert.equal(read('journal', 'quests').quests[0].objectiveSummary, 'Speak to the
 assert.equal(q.questieCompletedCount, 3)
 
 const p = liveQuery(snapshot, live, 'professions', {}, now)
-assert.equal(p.recipes['炼金术'].recipes[0].reagents[0].count, 1) // Chinese names by default
+assert.equal(p.recipes['炼金术'].recipes[0].reagents[0].quantity, 1) // Chinese names by default
 assert.equal(p.skills.list[0].name, '炼金术')
 const pe = liveQuery(snapshot, live, 'professions', {lang: 'en'}, now)
 assert.equal(pe.skills.list[0].name, 'Alchemy')

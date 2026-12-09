@@ -142,6 +142,7 @@ C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetS
 local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
+if scenario == "basic" then C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 3600 end } end
 function GetQuestID() return 92533 end
 function GetInventoryItemID(_, slot)
   return ({ [0] = 3030, [2] = 15411, [11] = 19325, [15] = scenario == "basic" and 10249 or nil })[slot]
@@ -370,7 +371,11 @@ C_TradeSkillUI = {
   GetRecipeInfo = function(id) return { name = id == 3171 and "Mana Potion" or "Unknown", learned = id == 3171 } end,
   GetBaseProfessionInfo = function() return { professionName = scenario == "utf8" and "First Aid" or "Alchemy", skillLevel = 150, maxSkillLevel = 225, professionID = 171 } end,
   GetRecipeSchematic = function() return { outputItemID = 3827, quantityMin = 1, quantityMax = 1,
-    reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { quantityRequired = 1, reagents = { { itemID = 2452 } } } } } end,
+    -- The second count is unreadable in the schematic; the reagent-info API still has it.
+    reagentSlotSchematics = { { quantityRequired = 1, reagents = { { itemID = 2453 } } }, { reagents = { { itemID = 2452 } } } } } end,
+  GetRecipeNumReagents = function() return 2 end,
+  GetRecipeReagentInfo = function(_, i) return "Reagent", 0, 1, 99 end,
+  GetRecipeReagentItemLink = function(_, i) return ({ "|Hitem:2453::|h[a]|h", "|Hitem:2452::|h[b]|h" })[i] end,
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
@@ -482,6 +487,11 @@ if scenario == "basic" then
   assert(equipment:find('"displayName":"大师披风 of the Monkey"', 1, true), "missing full link name")
   assert(not equipment:find('"suffixID":0', 1, true), "zero means no suffix")
   assert(output:find('"quantity":3', 1, true), "missing captured currency quantity")
+end
+assert(output:find('"mats":[[2453,1],[2452,1]]', 1, true), "reagent counts lost")
+if scenario == "basic" then
+  assert(output:find('"nextWeeklyReset":', 1, true), "missing weekly reset with offers")
+  assert(output:find('"since":', 1, true), "offers missing when their list began")
 end
 if scenario == "basic" or scenario == "legacy-state-apis" then
   assert(output:find('"objectiveText":"Stranglethorn Raptor slain: 3/10"', 1, true), "missing objective text")
