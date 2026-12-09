@@ -6,5 +6,7 @@
 ## SavedVariablesPerCharacter: ForeverLinkCharDB
 ## OptionalDeps: Auctionator
 ## X-Curse-Project-ID: 1859855
+## X-Wago-ID: QNl4v8Ne
+## X-WoWI-ID: 27374
 
 ForeverLink.lua
