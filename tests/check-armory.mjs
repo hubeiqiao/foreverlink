@@ -72,7 +72,7 @@ test('fetches the official locale and extracts only normalized JSON', async () =
   const [bow, grips, band] = data.gear
   assert.deepEqual([bow.slot, bow.id, bow.name, bow.quality, bow.setName],
     ['ranged', 123456, 'Fixture Bow of the Falcon', 'Rare', 'Fixture Set'])
-  assert.deepEqual(bow.enchant, {id: 17, text: 'Fixture Scope', sourceItem: {id: 123, name: 'Scope Kit'}})
+  assert.deepEqual(bow.enchant, {id: 17, text: 'Fixture Scope', effectText: 'effect unknown — check in game', sourceItem: {id: 123, name: 'Scope Kit'}})
   assert.deepEqual(bow.stats.slice(0, 2), ['+8 Agility', '+10 Hit'])
   assert.equal(bow.stats.length, 12)
   assert.equal(bow.equipEffects.length, 4)

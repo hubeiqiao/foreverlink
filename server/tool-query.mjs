@@ -9,13 +9,14 @@ import {farmTool, farmReport} from './farm-tools.mjs'
 import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
 import {cardTool} from './character-card.mjs'
 import {applyArmory, armoryView} from './armory.mjs'
+import {ENCHANT_RULE} from './enchant-effects.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
-  description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank contents, equipped items and enchants. Use section "bank" or "bags" for an inventory list.',
+  description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank contents, equipped items and enchants with their effect. Use section "bank" or "bags" for an inventory list. ' + ENCHANT_RULE,
     price: 'What was the last observed item price?'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
@@ -64,8 +65,10 @@ const groups = {
   professions: {question: 'What are my profession ranks and learned recipes?', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
+// Groups whose views show applied enchants or enchant recipes.
+const ENCHANT_GROUPS = new Set(['character', 'equipment', 'economy', 'readiness', 'professions'])
 export const tools = Object.entries(groups).map(([name, {question, views}]) => ({
-  name, description: question + ' Start with character / sources for data freshness.',
+  name, description: question + ' Start with character / sources for data freshness.' + (ENCHANT_GROUPS.has(name) ? ' ' + ENCHANT_RULE : ''),
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     ...Object.assign({}, ...Object.values(views).map(v => byName.get(v).inputSchema.properties)),
     view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},

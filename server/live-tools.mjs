@@ -3,6 +3,7 @@
 
 import {blockedInstance, blockedQuest} from './forever-content.mjs'
 import {byKey, english, englishQuest, englishStanding, factionName, locationNames, placeName, spellName} from './name-catalog.mjs'
+import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
 
 export const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
 const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
@@ -48,7 +49,7 @@ export const liveTools = [
   tool('quests', 'Current quest log',
     'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
   tool('professions', 'Professions and known recipes',
-    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time. Every reagent has its quantity (null when unreadable); reagentCostCopper is quantity times unit price, summed.'),
+    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time. Every reagent has its quantity (null when unreadable); reagentCostCopper is quantity times unit price, summed. Enchant recipes carry enchantId, effect and effectText ("effect unknown — check in game" when not verified for Forever). ' + ENCHANT_RULE),
   tool('dungeon_log', 'Dungeon and loot log',
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
@@ -64,7 +65,7 @@ export const liveTools = [
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags.',
+    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. ' + ENCHANT_RULE,
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
@@ -552,7 +553,7 @@ function professions(live, snapshot, args, now, db) {
   const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
     ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
     recipes: r.data.recipes.map(x => ({name: rname(x), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
-      ...reagentRows(x)})),
+      ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
   }]))
   return {character: id, feed,
     skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
@@ -891,7 +892,8 @@ function craftPlan(live, snapshot, args, now, db) {
       const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
       const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
       for (const m of reagents) { delete m._full; delete m._missing }
-      const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source, product, reagents,
+      const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source,
+        ...recipeEffect(db, x.id ?? x.spell), product, reagents,
         reagentsComplete: !incomplete, reagentCostCopper: incomplete ? null : all.total,
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),

@@ -1,0 +1,4638 @@
+{
+ "about": "Effects of WoW Forever enchants. Built by tools/build_enchant_effects.py from Wowhead WoW Forever spell pages (Effect: Enchant Item rows) and DungeonsForeverProf recipe data. inGame is the tooltip line the game showed for the applied enchant. verified false means effect unknown.",
+ "enchants": {
+  "1883": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20008
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1884": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20009
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1885": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20010
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1886": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20011,
+    20017
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1887": {
+   "effect": {
+    "amount": 7,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +7",
+   "source": "game tooltip",
+   "spells": [
+    13815,
+    20023,
+    1248500
+   ],
+   "text": "+7 Agility",
+   "verified": true
+  },
+  "1888": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20014
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1889": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20015
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1890": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20016
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1891": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20025
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1892": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20026
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1893": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20028
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1894": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20029
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1896": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20030
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1897": {
+   "effect": {
+    "amount": 5,
+    "stat": "weapon_damage"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13529,
+    20031
+   ],
+   "text": "+5 Weapon Damage",
+   "url": "https://www.wowhead.com/forever/spell=13529",
+   "verified": true,
+   "wowhead": "Weapon Damage +5"
+  },
+  "1898": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20032
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1899": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20033
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1900": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20034
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1901": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248661
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1903": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20035
+   ],
+   "text": null,
+   "verified": false
+  },
+  "1904": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20036
+   ],
+   "text": null,
+   "verified": false
+  },
+  "24": {
+   "effect": {
+    "amount": 2,
+    "stat": "intellect"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7443
+   ],
+   "text": "+2 Intellect",
+   "url": "https://www.wowhead.com/forever/spell=7443",
+   "verified": true,
+   "wowhead": "Intellect +2"
+  },
+  "241": {
+   "effect": {
+    "amount": 2,
+    "stat": "weapon_damage"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13503
+   ],
+   "text": "+2 Weapon Damage",
+   "url": "https://www.wowhead.com/forever/spell=13503",
+   "verified": true,
+   "wowhead": "Weapon Damage +2"
+  },
+  "242": {
+   "effect": {
+    "amount": 3,
+    "stat": "stamina"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7748
+   ],
+   "text": "+3 Stamina",
+   "url": "https://www.wowhead.com/forever/spell=7748",
+   "verified": true,
+   "wowhead": "Stamina +3"
+  },
+  "243": {
+   "effect": {
+    "amount": 3,
+    "stat": "spirit"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7766
+   ],
+   "text": "+3 Spirit",
+   "url": "https://www.wowhead.com/forever/spell=7766",
+   "verified": true,
+   "wowhead": "Spirit +3"
+  },
+  "2443": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    21931
+   ],
+   "text": null,
+   "verified": false
+  },
+  "246": {
+   "effect": {
+    "amount": 3,
+    "stat": "intellect"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7776,
+    1248458
+   ],
+   "text": "+3 Intellect",
+   "url": "https://www.wowhead.com/forever/spell=7776",
+   "verified": true,
+   "wowhead": "Intellect +3"
+  },
+  "2463": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13657
+   ],
+   "text": null,
+   "verified": false
+  },
+  "247": {
+   "effect": null,
+   "note": "Wowhead WoW Forever lists Agility +3 for the bracer, boots and cloak recipes, but an in-game record of Enchant Cloak - Minor Agility (13419) showed +1 Agility. Check the tooltip in game.",
+   "spells": [
+    7779,
+    7867,
+    13419
+   ],
+   "text": null,
+   "url": "https://www.wowhead.com/forever/spell=7779",
+   "verified": false,
+   "wowhead": [
+    "Agility +3"
+   ]
+  },
+  "248": {
+   "effect": {
+    "amount": 3,
+    "stat": "strength"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7782
+   ],
+   "text": "+3 Strength",
+   "url": "https://www.wowhead.com/forever/spell=7782",
+   "verified": true,
+   "wowhead": "Strength +3"
+  },
+  "249": {
+   "effect": {
+    "amount": 2,
+    "stat": "beastslaying"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7786
+   ],
+   "text": "+2 Beastslaying",
+   "url": "https://www.wowhead.com/forever/spell=7786",
+   "verified": true,
+   "wowhead": "Beastslaying +2"
+  },
+  "250": {
+   "effect": {
+    "amount": 1,
+    "stat": "weapon_damage"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7788
+   ],
+   "text": "+1 Weapon Damage",
+   "url": "https://www.wowhead.com/forever/spell=7788",
+   "verified": true,
+   "wowhead": "Weapon Damage +1"
+  },
+  "2504": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    22749
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2505": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    22750
+   ],
+   "text": null,
+   "verified": false
+  },
+  "254": {
+   "effect": {
+    "amount": 4,
+    "stat": "stamina"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7857,
+    13501,
+    13644
+   ],
+   "text": "+4 Stamina",
+   "url": "https://www.wowhead.com/forever/spell=7857",
+   "verified": true,
+   "wowhead": "Stamina +4"
+  },
+  "255": {
+   "effect": {
+    "amount": 3,
+    "stat": "spirit"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13485
+   ],
+   "text": "+3 Spirit",
+   "url": "https://www.wowhead.com/forever/spell=13485",
+   "verified": true,
+   "wowhead": "Spirit +3"
+  },
+  "256": {
+   "effect": {
+    "amount": 10,
+    "stat": "fire_resistance"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7861
+   ],
+   "text": "+10 Fire Resistance",
+   "url": "https://www.wowhead.com/forever/spell=7861",
+   "verified": true,
+   "wowhead": "+10 Fire Resistance"
+  },
+  "2563": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23799,
+    1248511,
+    1248640
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2564": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23800,
+    25080
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2565": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23801
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2566": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23802
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2567": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23803
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2568": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    23804
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2613": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25072
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2614": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25073
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2615": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25074
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2616": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25078
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2617": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25079
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2618": {
+   "effect": {
+    "amount": 15,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +15",
+   "source": "game tooltip",
+   "spells": [
+    1248510
+   ],
+   "text": "+15 Agility",
+   "verified": true
+  },
+  "2619": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25081
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2620": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25082
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2621": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25084
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2622": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25086
+   ],
+   "text": null,
+   "verified": false
+  },
+  "2646": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    27837
+   ],
+   "text": null,
+   "verified": false
+  },
+  "41": {
+   "effect": {
+    "amount": 2,
+    "stat": "stamina"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7418,
+    7420
+   ],
+   "text": "+2 Stamina",
+   "url": "https://www.wowhead.com/forever/spell=7418",
+   "verified": true,
+   "wowhead": "Stamina +2"
+  },
+  "44": {
+   "effect": {
+    "description": "Enchant a piece of chest armor so it has a 2% chance per hit of giving you 10 points of damage absorption. Cannot occur more often than once every 5 sec.",
+    "special": "Minor Absorption"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7426
+   ],
+   "text": "Enchant a piece of chest armor so it has a 2% chance per hit of giving you 10 points of damage absorption. Cannot occur more often than once every 5 sec.",
+   "url": "https://www.wowhead.com/forever/spell=7426",
+   "verified": true,
+   "wowhead": "Minor Absorption"
+  },
+  "63": {
+   "effect": {
+    "description": "Enchant a piece of chest armor so it has a 5% chance per hit of giving you 25 points of damage absorption. Cannot occur more often than once every 5 sec.",
+    "special": "Lesser Absorption"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13538
+   ],
+   "text": "Enchant a piece of chest armor so it has a 5% chance per hit of giving you 25 points of damage absorption. Cannot occur more often than once every 5 sec.",
+   "url": "https://www.wowhead.com/forever/spell=13538",
+   "verified": true,
+   "wowhead": "Lesser Absorption"
+  },
+  "65": {
+   "effect": {
+    "amount": 2,
+    "stat": "all_resistances"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7454
+   ],
+   "text": "+2 All Resistances",
+   "url": "https://www.wowhead.com/forever/spell=7454",
+   "verified": true,
+   "wowhead": "+2 All Resistances"
+  },
+  "66": {
+   "effect": {
+    "amount": 3,
+    "stat": "stamina"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7457,
+    7863,
+    13378
+   ],
+   "text": "+3 Stamina",
+   "url": "https://www.wowhead.com/forever/spell=7457",
+   "verified": true,
+   "wowhead": "Stamina +3"
+  },
+  "664": {
+   "effect": {
+    "description": "Attaches a permanent scope to a bow or gun that increases its damage by 7.",
+    "special": "Scope (+7 Damage)"
+   },
+   "inGame": "附魔：瞄准镜（+7 伤害）",
+   "source": "Wowhead WoW Forever; game tooltip",
+   "spells": [
+    12460
+   ],
+   "text": "Attaches a permanent scope to a bow or gun that increases its damage by 7.",
+   "url": "https://www.wowhead.com/forever/spell=12460",
+   "verified": true,
+   "wowhead": "Scope (+7 Damage)"
+  },
+  "723": {
+   "effect": {
+    "amount": 5,
+    "stat": "intellect"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7793
+   ],
+   "text": "+5 Intellect",
+   "url": "https://www.wowhead.com/forever/spell=7793",
+   "verified": true,
+   "wowhead": "Intellect +5"
+  },
+  "744": {
+   "effect": {
+    "amount": 20,
+    "stat": "armor"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13421
+   ],
+   "text": "+20 Armor",
+   "url": "https://www.wowhead.com/forever/spell=13421",
+   "verified": true,
+   "wowhead": "Armor +20"
+  },
+  "7646": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1213622
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7647": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1213626
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7656": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248599
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7659": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219577
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7660": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219578
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7661": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219579
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7662": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219580
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7663": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219581
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7664": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1220623
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7665": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1220624
+   ],
+   "text": null,
+   "verified": false
+  },
+  "7667": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1219587
+   ],
+   "text": null,
+   "verified": false
+  },
+  "783": {
+   "effect": {
+    "amount": 10,
+    "stat": "armor"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7771
+   ],
+   "text": "+10 Armor",
+   "url": "https://www.wowhead.com/forever/spell=7771",
+   "verified": true,
+   "wowhead": "Armor +10"
+  },
+  "803": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13898
+   ],
+   "text": null,
+   "verified": false
+  },
+  "804": {
+   "effect": {
+    "amount": 10,
+    "stat": "shadow_resistance"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13522
+   ],
+   "text": "+10 Shadow Resistance",
+   "url": "https://www.wowhead.com/forever/spell=13522",
+   "verified": true,
+   "wowhead": "+10 Shadow Resistance"
+  },
+  "805": {
+   "effect": {
+    "amount": 4,
+    "stat": "weapon_damage"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7745,
+    13943
+   ],
+   "text": "+4 Weapon Damage",
+   "url": "https://www.wowhead.com/forever/spell=7745",
+   "verified": true,
+   "wowhead": "Weapon Damage +4"
+  },
+  "8203": {
+   "effect": {
+    "amount": 4,
+    "stat": "spirit"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7859,
+    13687
+   ],
+   "text": "+4 Spirit",
+   "url": "https://www.wowhead.com/forever/spell=7859",
+   "verified": true,
+   "wowhead": "Spirit +4"
+  },
+  "8204": {
+   "effect": {
+    "amount": 4,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +4",
+   "source": "Wowhead WoW Forever; game tooltip",
+   "spells": [
+    13637,
+    1248460
+   ],
+   "text": "+4 Agility",
+   "url": "https://www.wowhead.com/forever/spell=13637",
+   "verified": true,
+   "wowhead": "Agility +4"
+  },
+  "8205": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13695
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8206": {
+   "effect": {
+    "amount": 10,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +10",
+   "source": "game tooltip",
+   "spells": [
+    20012
+   ],
+   "text": "+10 Agility",
+   "verified": true
+  },
+  "8207": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    20013
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8208": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248459
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8209": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248498
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8210": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248528
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8211": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248607
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8212": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248636
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8213": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248645
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8214": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248665
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8215": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248668
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8216": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248757
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8217": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248805
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8218": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1249057
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8219": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1249058
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8220": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1249071
+   ],
+   "text": null,
+   "verified": false
+  },
+  "823": {
+   "effect": {
+    "amount": 4,
+    "stat": "strength"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13536
+   ],
+   "text": "+4 Strength",
+   "url": "https://www.wowhead.com/forever/spell=13536",
+   "verified": true,
+   "wowhead": "Strength +4"
+  },
+  "843": {
+   "effect": {
+    "amount": 4,
+    "stat": "intellect"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13607
+   ],
+   "text": "+4 Intellect",
+   "url": "https://www.wowhead.com/forever/spell=13607",
+   "verified": true,
+   "wowhead": "Intellect +4"
+  },
+  "844": {
+   "effect": {
+    "amount": 2,
+    "stat": "mining"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13612
+   ],
+   "text": "+2 Mining",
+   "url": "https://www.wowhead.com/forever/spell=13612",
+   "verified": true,
+   "wowhead": "Mining +2"
+  },
+  "845": {
+   "effect": {
+    "amount": 2,
+    "stat": "herbalism"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13617
+   ],
+   "text": "+2 Herbalism",
+   "url": "https://www.wowhead.com/forever/spell=13617",
+   "verified": true,
+   "wowhead": "Herbalism +2"
+  },
+  "846": {
+   "effect": {
+    "amount": 2,
+    "stat": "fishing"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13620
+   ],
+   "text": "+2 Fishing",
+   "url": "https://www.wowhead.com/forever/spell=13620",
+   "verified": true,
+   "wowhead": "Fishing +2"
+  },
+  "847": {
+   "effect": {
+    "amount": 1,
+    "stat": "all_stats"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13626
+   ],
+   "text": "+1 All Stats",
+   "url": "https://www.wowhead.com/forever/spell=13626",
+   "verified": true,
+   "wowhead": "All Stats +1"
+  },
+  "848": {
+   "effect": {
+    "amount": 30,
+    "stat": "armor"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13464,
+    13635
+   ],
+   "text": "+30 Armor",
+   "url": "https://www.wowhead.com/forever/spell=13464",
+   "verified": true,
+   "wowhead": "Armor +30"
+  },
+  "8488": {
+   "effect": [
+    {
+     "amount": 8,
+     "stat": "attack_power"
+    },
+    {
+     "amount": 32,
+     "stat": "armor"
+    }
+   ],
+   "inGame": "附魔：攻击强度 +8，护甲 +32",
+   "source": "game tooltip",
+   "spells": [
+    1254768
+   ],
+   "text": "+8 Attack Power, +32 Armor",
+   "verified": true
+  },
+  "849": {
+   "effect": {
+    "amount": 3,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +3",
+   "source": "Wowhead WoW Forever; game tooltip",
+   "spells": [
+    13882
+   ],
+   "text": "+3 Agility",
+   "url": "https://www.wowhead.com/forever/spell=13882",
+   "verified": true,
+   "wowhead": "Agility +3"
+  },
+  "850": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13640
+   ],
+   "text": null,
+   "verified": false
+  },
+  "851": {
+   "effect": {
+    "amount": 5,
+    "stat": "spirit"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13380,
+    13642,
+    13659,
+    20024
+   ],
+   "text": "+5 Spirit",
+   "url": "https://www.wowhead.com/forever/spell=13380",
+   "verified": true,
+   "wowhead": "Spirit +5"
+  },
+  "852": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13631,
+    13648,
+    13836
+   ],
+   "text": null,
+   "verified": false
+  },
+  "853": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13653
+   ],
+   "text": null,
+   "verified": false
+  },
+  "854": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13655
+   ],
+   "text": null,
+   "verified": false
+  },
+  "856": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13661,
+    1249019
+   ],
+   "text": null,
+   "verified": false
+  },
+  "857": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13663
+   ],
+   "text": null,
+   "verified": false
+  },
+  "863": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13689
+   ],
+   "text": null,
+   "verified": false
+  },
+  "865": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13698
+   ],
+   "text": null,
+   "verified": false
+  },
+  "866": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13700
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8695": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1294054
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8721": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1248760
+   ],
+   "text": null,
+   "verified": false
+  },
+  "8734": {
+   "effect": {
+    "amount": 3,
+    "stat": "intellect"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    13622
+   ],
+   "text": "+3 Intellect",
+   "url": "https://www.wowhead.com/forever/spell=13622",
+   "verified": true,
+   "wowhead": "Intellect +3"
+  },
+  "8737": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    1328948
+   ],
+   "text": null,
+   "verified": false
+  },
+  "884": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13746
+   ],
+   "text": null,
+   "verified": false
+  },
+  "903": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13794
+   ],
+   "text": null,
+   "verified": false
+  },
+  "904": {
+   "effect": {
+    "amount": 5,
+    "stat": "agility"
+   },
+   "inGame": "附魔：敏捷 +5",
+   "source": "game tooltip",
+   "spells": [
+    13935,
+    1248497,
+    1249059
+   ],
+   "text": "+5 Agility",
+   "verified": true
+  },
+  "905": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13822
+   ],
+   "text": null,
+   "verified": false
+  },
+  "906": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13841
+   ],
+   "text": null,
+   "verified": false
+  },
+  "907": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13846,
+    13905
+   ],
+   "text": null,
+   "verified": false
+  },
+  "908": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13858
+   ],
+   "text": null,
+   "verified": false
+  },
+  "909": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13868
+   ],
+   "text": null,
+   "verified": false
+  },
+  "910": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    25083
+   ],
+   "text": null,
+   "verified": false
+  },
+  "911": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13890
+   ],
+   "text": null,
+   "verified": false
+  },
+  "912": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13915
+   ],
+   "text": null,
+   "verified": false
+  },
+  "913": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13917
+   ],
+   "text": null,
+   "verified": false
+  },
+  "923": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13931
+   ],
+   "text": null,
+   "verified": false
+  },
+  "924": {
+   "effect": {
+    "amount": 3,
+    "stat": "defense"
+   },
+   "source": "Wowhead WoW Forever",
+   "spells": [
+    7428
+   ],
+   "text": "+3 Defense",
+   "url": "https://www.wowhead.com/forever/spell=7428",
+   "verified": true,
+   "wowhead": "Defense +3"
+  },
+  "925": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13646,
+    1249060
+   ],
+   "text": null,
+   "verified": false
+  },
+  "926": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13933
+   ],
+   "text": null,
+   "verified": false
+  },
+  "927": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13887,
+    13939
+   ],
+   "text": null,
+   "verified": false
+  },
+  "928": {
+   "effect": {
+    "amount": 3,
+    "stat": "all_stats"
+   },
+   "inGame": "附魔：所有属性 +3",
+   "source": "game tooltip",
+   "spells": [
+    13941
+   ],
+   "text": "+3 All Stats",
+   "verified": true
+  },
+  "929": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13817,
+    13945,
+    20020
+   ],
+   "text": null,
+   "verified": false
+  },
+  "930": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13947
+   ],
+   "text": null,
+   "verified": false
+  },
+  "931": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13948
+   ],
+   "text": null,
+   "verified": false
+  },
+  "943": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13693
+   ],
+   "text": null,
+   "verified": false
+  },
+  "963": {
+   "effect": null,
+   "note": "No WoW Forever source with this enchant's effect.",
+   "spells": [
+    13937
+   ],
+   "text": null,
+   "verified": false
+  }
+ },
+ "spells": {
+  "1213622": {
+   "enchant": 7646,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Holy Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12735,
+     2
+    ],
+    [
+     13180,
+     5
+    ],
+    [
+     14344,
+     5
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1213626": {
+   "enchant": 7647,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Arcane Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12753,
+     2
+    ],
+    [
+     14344,
+     5
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1219577": {
+   "enchant": 7659,
+   "learnedAt": 300,
+   "name": "Enchant Off-Hand - Superior Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7082,
+     2
+    ],
+    [
+     16204,
+     18
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "offhand"
+  },
+  "1219578": {
+   "enchant": 7660,
+   "learnedAt": 300,
+   "name": "Enchant Off-Hand - Excellent Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     2
+    ],
+    [
+     16204,
+     18
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "offhand"
+  },
+  "1219579": {
+   "enchant": 7661,
+   "learnedAt": 300,
+   "name": "Enchant Off-Hand - Wisdom",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     1
+    ],
+    [
+     7082,
+     1
+    ],
+    [
+     14344,
+     6
+    ],
+    [
+     16204,
+     18
+    ]
+   ],
+   "slot": "offhand"
+  },
+  "1219580": {
+   "enchant": 7662,
+   "learnedAt": 300,
+   "name": "Enchant 2H Weapon - Spellblasting",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     8831,
+     6
+    ],
+    [
+     12938,
+     1
+    ],
+    [
+     16204,
+     24
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1219581": {
+   "enchant": 7663,
+   "learnedAt": 300,
+   "name": "Enchant Shield - Excellent Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7076,
+     2
+    ],
+    [
+     14344,
+     6
+    ],
+    [
+     16204,
+     18
+    ]
+   ],
+   "slot": "shield"
+  },
+  "1219587": {
+   "enchant": 7667,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7078,
+     1
+    ],
+    [
+     16203,
+     3
+    ],
+    [
+     16204,
+     9
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "1220623": {
+   "enchant": 7664,
+   "learnedAt": 300,
+   "name": "Enchant Shield - Critical Strike",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12938,
+     1
+    ],
+    [
+     14344,
+     5
+    ],
+    [
+     16204,
+     15
+    ]
+   ],
+   "slot": "shield"
+  },
+  "1220624": {
+   "enchant": 7665,
+   "learnedAt": 300,
+   "name": "Enchant Bracer - Greater Spellpower",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     8831,
+     2
+    ],
+    [
+     12808,
+     12
+    ],
+    [
+     16203,
+     3
+    ],
+    [
+     16204,
+     9
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "12460": {
+   "enchant": 664,
+   "learnedAt": null,
+   "name": "Sniper Scope",
+   "profession": null,
+   "reagents": [],
+   "slot": "ranged"
+  },
+  "1248458": {
+   "enchant": 246,
+   "learnedAt": 70,
+   "name": "Enchant Bracer - Minor Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248459": {
+   "enchant": 8208,
+   "learnedAt": 90,
+   "name": "Enchant Bracer - Minor Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     2
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248460": {
+   "enchant": 8204,
+   "learnedAt": 140,
+   "name": "Enchant Bracer - Lesser Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248497": {
+   "enchant": 904,
+   "learnedAt": 190,
+   "name": "Enchant Bracer - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248498": {
+   "enchant": 8209,
+   "learnedAt": 205,
+   "name": "Enchant Bracer - Lesser Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     2
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248500": {
+   "enchant": 1887,
+   "learnedAt": 240,
+   "name": "Enchant Bracer - Greater Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     1
+    ],
+    [
+     11176,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248510": {
+   "enchant": 2618,
+   "learnedAt": 210,
+   "name": "Enchant 2H Weapon - Lesser Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     2
+    ],
+    [
+     11139,
+     1
+    ],
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1248511": {
+   "enchant": 2563,
+   "learnedAt": 220,
+   "name": "Enchant 2H Weapon - Lesser Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ],
+    [
+     11139,
+     1
+    ],
+    [
+     11174,
+     2
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1248528": {
+   "enchant": 8210,
+   "learnedAt": 250,
+   "name": "Enchant Gloves - Advanced Skinning",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     2
+    ],
+    [
+     15407,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1248599": {
+   "enchant": 7656,
+   "learnedAt": 295,
+   "name": "Enchant Bracer - Superior Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     1
+    ],
+    [
+     16203,
+     3
+    ],
+    [
+     16204,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248607": {
+   "enchant": 8211,
+   "learnedAt": 300,
+   "name": "Enchant 2H Weapon - Mighty Spell Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7076,
+     4
+    ],
+    [
+     12808,
+     4
+    ],
+    [
+     16203,
+     6
+    ],
+    [
+     20725,
+     4
+    ],
+    [
+     248819,
+     4
+    ],
+    [
+     248820,
+     2
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1248636": {
+   "enchant": 8212,
+   "learnedAt": 300,
+   "name": "Enchant 2H Weapon - Mighty Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     6
+    ],
+    [
+     20725,
+     4
+    ],
+    [
+     248819,
+     4
+    ],
+    [
+     248820,
+     4
+    ],
+    [
+     249274,
+     4
+    ],
+    [
+     249726,
+     4
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1248640": {
+   "enchant": 2563,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Superior Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7076,
+     4
+    ],
+    [
+     16203,
+     8
+    ],
+    [
+     20725,
+     4
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1248645": {
+   "enchant": 8213,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Natural Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     5
+    ],
+    [
+     20725,
+     2
+    ],
+    [
+     248822,
+     4
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1248661": {
+   "enchant": 1901,
+   "learnedAt": 300,
+   "name": "Enchant Bracer - Superior Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     10
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248665": {
+   "enchant": 8214,
+   "learnedAt": 300,
+   "name": "Enchant Bracer - Superior Deflection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "1248668": {
+   "enchant": 8215,
+   "learnedAt": 290,
+   "name": "Enchant 2H Weapon - Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12363,
+     4
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     16203,
+     10
+    ],
+    [
+     16204,
+     8
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "1248757": {
+   "enchant": 8216,
+   "learnedAt": 140,
+   "name": "Enchant Weapon - Insight",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     10
+    ],
+    [
+     11082,
+     4
+    ],
+    [
+     11084,
+     4
+    ],
+    [
+     249391,
+     4
+    ],
+    [
+     249399,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "1248760": {
+   "enchant": 8721,
+   "learnedAt": 140,
+   "name": "Enchant Weapon - Recovery",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     2775,
+     4
+    ],
+    [
+     11082,
+     6
+    ],
+    [
+     11083,
+     6
+    ],
+    [
+     11084,
+     4
+    ],
+    [
+     249391,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "1248805": {
+   "enchant": 8217,
+   "learnedAt": 140,
+   "name": "Enchant Weapon - Revelation",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11082,
+     2
+    ],
+    [
+     11083,
+     8
+    ],
+    [
+     11084,
+     6
+    ],
+    [
+     249409,
+     4
+    ],
+    [
+     249410,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "1249019": {
+   "enchant": 856,
+   "learnedAt": 210,
+   "name": "Enchant Necklace - Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     4
+    ],
+    [
+     11176,
+     10
+    ],
+    [
+     11178,
+     4
+    ],
+    [
+     249410,
+     4
+    ],
+    [
+     249425,
+     4
+    ]
+   ],
+   "slot": "neck"
+  },
+  "1249057": {
+   "enchant": 8218,
+   "learnedAt": 210,
+   "name": "Enchant Necklace - Spell Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     5
+    ],
+    [
+     11176,
+     8
+    ],
+    [
+     11178,
+     3
+    ],
+    [
+     249409,
+     4
+    ],
+    [
+     249430,
+     4
+    ]
+   ],
+   "slot": "neck"
+  },
+  "1249058": {
+   "enchant": 8219,
+   "learnedAt": 210,
+   "name": "Enchant Necklace - Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     3
+    ],
+    [
+     11176,
+     4
+    ],
+    [
+     11178,
+     5
+    ],
+    [
+     249391,
+     4
+    ],
+    [
+     249424,
+     4
+    ]
+   ],
+   "slot": "neck"
+  },
+  "1249059": {
+   "enchant": 904,
+   "learnedAt": 210,
+   "name": "Enchant Necklace - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     2
+    ],
+    [
+     11176,
+     6
+    ],
+    [
+     11178,
+     8
+    ],
+    [
+     249410,
+     4
+    ],
+    [
+     249430,
+     4
+    ]
+   ],
+   "slot": "neck"
+  },
+  "1249060": {
+   "enchant": 925,
+   "learnedAt": 210,
+   "name": "Enchant Necklace - Deflection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     8
+    ],
+    [
+     11176,
+     2
+    ],
+    [
+     11178,
+     2
+    ],
+    [
+     249409,
+     4
+    ],
+    [
+     249430,
+     4
+    ]
+   ],
+   "slot": "neck"
+  },
+  "1249071": {
+   "enchant": 8220,
+   "learnedAt": 220,
+   "name": "Enchant Chest - Absorption",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     4
+    ],
+    [
+     11176,
+     10
+    ],
+    [
+     11178,
+     2
+    ]
+   ],
+   "slot": "chest"
+  },
+  "1254768": {
+   "enchant": 8488,
+   "learnedAt": null,
+   "name": null,
+   "profession": null,
+   "reagents": [],
+   "slot": "armor_kit"
+  },
+  "1294054": {
+   "enchant": 8695,
+   "learnedAt": 295,
+   "name": "Enchant Gloves - Lotus Claw",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14343,
+     2
+    ],
+    [
+     16202,
+     4
+    ],
+    [
+     16204,
+     12
+    ],
+    [
+     248822,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "1328948": {
+   "enchant": 8737,
+   "learnedAt": 280,
+   "name": "Enchant Boots - Speed",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     2
+    ],
+    [
+     11176,
+     8
+    ],
+    [
+     11178,
+     2
+    ],
+    [
+     12361,
+     1
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13378": {
+   "enchant": 66,
+   "learnedAt": 105,
+   "name": "Enchant Shield - Minor Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     1
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13380": {
+   "enchant": 851,
+   "learnedAt": 110,
+   "name": "Enchant 2H Weapon - Lesser Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     3
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "13419": {
+   "enchant": 247,
+   "learnedAt": 110,
+   "name": "Enchant Cloak - Minor Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13421": {
+   "enchant": 744,
+   "learnedAt": 115,
+   "name": "Enchant Cloak - Lesser Protection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     3
+    ],
+    [
+     10978,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13464": {
+   "enchant": 848,
+   "learnedAt": 115,
+   "name": "Enchant Shield - Lesser Protection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     1
+    ],
+    [
+     10978,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13485": {
+   "enchant": 255,
+   "learnedAt": 130,
+   "name": "Enchant Shield - Lesser Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     2
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13501": {
+   "enchant": 254,
+   "learnedAt": 130,
+   "name": "Enchant Bracer - Lesser Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13503": {
+   "enchant": 241,
+   "learnedAt": 140,
+   "name": "Enchant Weapon - Lesser Striking",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ],
+    [
+     11084,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13522": {
+   "enchant": 804,
+   "learnedAt": 135,
+   "name": "Enchant Cloak - Lesser Shadow Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     6048,
+     1
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13529": {
+   "enchant": 1897,
+   "learnedAt": 145,
+   "name": "Enchant 2H Weapon - Lesser Impact",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ],
+    [
+     11084,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "13536": {
+   "enchant": 823,
+   "learnedAt": 140,
+   "name": "Enchant Bracer - Lesser Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13538": {
+   "enchant": 63,
+   "learnedAt": 140,
+   "name": "Enchant Chest - Lesser Absorption",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     1
+    ],
+    [
+     10998,
+     1
+    ],
+    [
+     11084,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13607": {
+   "enchant": 843,
+   "learnedAt": 145,
+   "name": "Enchant Chest - Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11082,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13612": {
+   "enchant": 844,
+   "learnedAt": 145,
+   "name": "Enchant Gloves - Mining",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     2772,
+     1
+    ],
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13617": {
+   "enchant": 845,
+   "learnedAt": 145,
+   "name": "Enchant Gloves - Herbalism",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     3356,
+     1
+    ],
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13620": {
+   "enchant": 846,
+   "learnedAt": 145,
+   "name": "Enchant Gloves - Fishing",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     6370,
+     1
+    ],
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13622": {
+   "enchant": 8734,
+   "learnedAt": 150,
+   "name": "Enchant Bracer - Lesser Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11082,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13626": {
+   "enchant": 847,
+   "learnedAt": 150,
+   "name": "Enchant Chest - Minor Stats",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10998,
+     1
+    ],
+    [
+     11083,
+     1
+    ],
+    [
+     11084,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13631": {
+   "enchant": 852,
+   "learnedAt": 155,
+   "name": "Enchant Shield - Lesser Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13635": {
+   "enchant": 848,
+   "learnedAt": 155,
+   "name": "Enchant Cloak - Defense",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ],
+    [
+     11138,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13637": {
+   "enchant": 8204,
+   "learnedAt": 160,
+   "name": "Enchant Boots - Lesser Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13640": {
+   "enchant": 850,
+   "learnedAt": 160,
+   "name": "Enchant Chest - Greater Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     2
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13642": {
+   "enchant": 851,
+   "learnedAt": 165,
+   "name": "Enchant Bracer - Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13644": {
+   "enchant": 254,
+   "learnedAt": 170,
+   "name": "Enchant Boots - Lesser Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     2
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13646": {
+   "enchant": 925,
+   "learnedAt": 170,
+   "name": "Enchant Bracer - Lesser Deflection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     1
+    ],
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13648": {
+   "enchant": 852,
+   "learnedAt": 170,
+   "name": "Enchant Bracer - Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11083,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13653": {
+   "enchant": 853,
+   "learnedAt": 175,
+   "name": "Enchant Weapon - Lesser Beastslayer",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     5637,
+     1
+    ],
+    [
+     11138,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13655": {
+   "enchant": 854,
+   "learnedAt": 175,
+   "name": "Enchant Weapon - Lesser Elemental Slayer",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7067,
+     1
+    ],
+    [
+     11138,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13657": {
+   "enchant": 2463,
+   "learnedAt": 175,
+   "name": "Enchant Cloak - Fire Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7068,
+     1
+    ],
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13659": {
+   "enchant": 851,
+   "learnedAt": 180,
+   "name": "Enchant Shield - Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     1
+    ],
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13661": {
+   "enchant": 856,
+   "learnedAt": 180,
+   "name": "Enchant Bracer - Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13663": {
+   "enchant": 857,
+   "learnedAt": 185,
+   "name": "Enchant Chest - Greater Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13687": {
+   "enchant": 8203,
+   "learnedAt": 190,
+   "name": "Enchant Boots - Lesser Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11134,
+     2
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13689": {
+   "enchant": 863,
+   "learnedAt": 195,
+   "name": "Enchant Shield - Lesser Block",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11135,
+     1
+    ],
+    [
+     11137,
+     1
+    ],
+    [
+     11139,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13693": {
+   "enchant": 943,
+   "learnedAt": 195,
+   "name": "Enchant Weapon - Striking",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11135,
+     1
+    ],
+    [
+     11139,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13695": {
+   "enchant": 8205,
+   "learnedAt": 200,
+   "name": "Enchant 2H Weapon - Impact",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     2
+    ],
+    [
+     11139,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "13698": {
+   "enchant": 865,
+   "learnedAt": 200,
+   "name": "Enchant Gloves - Skinning",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7392,
+     1
+    ],
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13700": {
+   "enchant": 866,
+   "learnedAt": 200,
+   "name": "Enchant Chest - Lesser Stats",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11135,
+     1
+    ],
+    [
+     11137,
+     1
+    ],
+    [
+     11139,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13746": {
+   "enchant": 884,
+   "learnedAt": 205,
+   "name": "Enchant Cloak - Greater Defense",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13794": {
+   "enchant": 903,
+   "learnedAt": 205,
+   "name": "Enchant Cloak - Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13815": {
+   "enchant": 1887,
+   "learnedAt": 210,
+   "name": "Enchant Gloves - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13817": {
+   "enchant": 929,
+   "learnedAt": 210,
+   "name": "Enchant Shield - Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     2
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13822": {
+   "enchant": 905,
+   "learnedAt": 210,
+   "name": "Enchant Bracer - Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13836": {
+   "enchant": 852,
+   "learnedAt": 215,
+   "name": "Enchant Boots - Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     2
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13841": {
+   "enchant": 906,
+   "learnedAt": 215,
+   "name": "Enchant Gloves - Advanced Mining",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     6037,
+     1
+    ],
+    [
+     11137,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13846": {
+   "enchant": 907,
+   "learnedAt": 220,
+   "name": "Enchant Bracer - Greater Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     1
+    ],
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13858": {
+   "enchant": 908,
+   "learnedAt": 220,
+   "name": "Enchant Chest - Superior Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     3
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13868": {
+   "enchant": 909,
+   "learnedAt": 225,
+   "name": "Enchant Gloves - Advanced Herbalism",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     8838,
+     1
+    ],
+    [
+     11137,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13882": {
+   "enchant": 849,
+   "learnedAt": 225,
+   "name": "Enchant Cloak - Lesser Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "13887": {
+   "enchant": 927,
+   "learnedAt": 225,
+   "name": "Enchant Gloves - Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11137,
+     2
+    ],
+    [
+     11174,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13890": {
+   "enchant": 911,
+   "learnedAt": 225,
+   "name": "Enchant Boots - Minor Speed",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7909,
+     1
+    ],
+    [
+     11174,
+     1
+    ],
+    [
+     11177,
+     1
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13898": {
+   "enchant": 803,
+   "learnedAt": 265,
+   "name": "Enchant Weapon - Fiery Weapon",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7078,
+     1
+    ],
+    [
+     11177,
+     2
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13905": {
+   "enchant": 907,
+   "learnedAt": 230,
+   "name": "Enchant Shield - Greater Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     2
+    ],
+    [
+     11176,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13915": {
+   "enchant": 912,
+   "learnedAt": 230,
+   "name": "Enchant Weapon - Demonslaying",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     9224,
+     1
+    ],
+    [
+     11176,
+     1
+    ],
+    [
+     11177,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13917": {
+   "enchant": 913,
+   "learnedAt": 230,
+   "name": "Enchant Chest - Superior Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13931": {
+   "enchant": 923,
+   "learnedAt": 235,
+   "name": "Enchant Bracer - Deflection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     2
+    ],
+    [
+     11176,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13933": {
+   "enchant": 926,
+   "learnedAt": 235,
+   "name": "Enchant Shield - Frost Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     3829,
+     1
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "shield"
+  },
+  "13935": {
+   "enchant": 904,
+   "learnedAt": 235,
+   "name": "Enchant Boots - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     1
+    ]
+   ],
+   "slot": "boots"
+  },
+  "13937": {
+   "enchant": 963,
+   "learnedAt": 240,
+   "name": "Enchant 2H Weapon - Greater Impact",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     1
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "13939": {
+   "enchant": 927,
+   "learnedAt": 240,
+   "name": "Enchant Bracer - Greater Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11174,
+     2
+    ],
+    [
+     11176,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13941": {
+   "enchant": 928,
+   "learnedAt": 245,
+   "name": "Enchant Chest - Stats",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     1
+    ],
+    [
+     11176,
+     1
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "13943": {
+   "enchant": 805,
+   "learnedAt": 245,
+   "name": "Enchant Weapon - Greater Striking",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11175,
+     1
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "13945": {
+   "enchant": 929,
+   "learnedAt": 245,
+   "name": "Enchant Bracer - Greater Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "13947": {
+   "enchant": 930,
+   "learnedAt": 250,
+   "name": "Enchant Gloves - Riding Skill",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     2
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "13948": {
+   "enchant": 931,
+   "learnedAt": 250,
+   "name": "Enchant Gloves - Minor Haste",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     8153,
+     1
+    ],
+    [
+     11178,
+     1
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "20008": {
+   "enchant": 1883,
+   "learnedAt": 255,
+   "name": "Enchant Bracer - Greater Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16202,
+     2
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "20009": {
+   "enchant": 1884,
+   "learnedAt": 270,
+   "name": "Enchant Bracer - Superior Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     7
+    ],
+    [
+     16202,
+     2
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "20010": {
+   "enchant": 1885,
+   "learnedAt": 295,
+   "name": "Enchant Bracer - Superior Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     6
+    ],
+    [
+     16204,
+     6
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "20011": {
+   "enchant": 1886,
+   "learnedAt": 300,
+   "name": "Enchant Bracer - Superior Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16204,
+     15
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "20012": {
+   "enchant": 8206,
+   "learnedAt": 270,
+   "name": "Enchant Gloves - Greater Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16202,
+     2
+    ],
+    [
+     16204,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "20013": {
+   "enchant": 8207,
+   "learnedAt": 295,
+   "name": "Enchant Gloves - Greater Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     4
+    ],
+    [
+     16204,
+     4
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "20014": {
+   "enchant": 1888,
+   "learnedAt": 265,
+   "name": "Enchant Cloak - Greater Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7075,
+     1
+    ],
+    [
+     7077,
+     1
+    ],
+    [
+     7079,
+     1
+    ],
+    [
+     7081,
+     1
+    ],
+    [
+     7972,
+     1
+    ],
+    [
+     16202,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "20015": {
+   "enchant": 1889,
+   "learnedAt": 285,
+   "name": "Enchant Cloak - Superior Defense",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16204,
+     8
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "20016": {
+   "enchant": 1890,
+   "learnedAt": 280,
+   "name": "Enchant Shield - Superior Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     2
+    ],
+    [
+     16204,
+     4
+    ]
+   ],
+   "slot": "shield"
+  },
+  "20017": {
+   "enchant": 1886,
+   "learnedAt": 265,
+   "name": "Enchant Shield - Greater Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     6
+    ]
+   ],
+   "slot": "shield"
+  },
+  "20020": {
+   "enchant": 929,
+   "learnedAt": 260,
+   "name": "Enchant Boots - Greater Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11176,
+     6
+    ]
+   ],
+   "slot": "boots"
+  },
+  "20023": {
+   "enchant": 1887,
+   "learnedAt": 295,
+   "name": "Enchant Boots - Greater Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16203,
+     8
+    ]
+   ],
+   "slot": "boots"
+  },
+  "20024": {
+   "enchant": 851,
+   "learnedAt": 275,
+   "name": "Enchant Boots - Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     16202,
+     1
+    ],
+    [
+     16203,
+     2
+    ]
+   ],
+   "slot": "boots"
+  },
+  "20025": {
+   "enchant": 1891,
+   "learnedAt": 300,
+   "name": "Enchant Chest - Greater Stats",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     4
+    ],
+    [
+     16203,
+     10
+    ],
+    [
+     16204,
+     15
+    ]
+   ],
+   "slot": "chest"
+  },
+  "20026": {
+   "enchant": 1892,
+   "learnedAt": 275,
+   "name": "Enchant Chest - Major Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14343,
+     1
+    ],
+    [
+     16204,
+     6
+    ]
+   ],
+   "slot": "chest"
+  },
+  "20028": {
+   "enchant": 1893,
+   "learnedAt": 290,
+   "name": "Enchant Chest - Major Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14343,
+     1
+    ],
+    [
+     16203,
+     3
+    ]
+   ],
+   "slot": "chest"
+  },
+  "20029": {
+   "enchant": 1894,
+   "learnedAt": 285,
+   "name": "Enchant Weapon - Icy Chill",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     1
+    ],
+    [
+     7082,
+     1
+    ],
+    [
+     13467,
+     1
+    ],
+    [
+     14343,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "20030": {
+   "enchant": 1896,
+   "learnedAt": 295,
+   "name": "Enchant 2H Weapon - Superior Impact",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     4
+    ],
+    [
+     16204,
+     10
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "20031": {
+   "enchant": 1897,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Superior Striking",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     2
+    ],
+    [
+     16203,
+     10
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "20032": {
+   "enchant": 1898,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Lifestealing",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12803,
+     6
+    ],
+    [
+     12808,
+     6
+    ],
+    [
+     14344,
+     6
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "20033": {
+   "enchant": 1899,
+   "learnedAt": 295,
+   "name": "Enchant Weapon - Unholy Weapon",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12808,
+     4
+    ],
+    [
+     14344,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "20034": {
+   "enchant": 1900,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Crusader",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12811,
+     2
+    ],
+    [
+     14344,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "20035": {
+   "enchant": 1903,
+   "learnedAt": 300,
+   "name": "Enchant 2H Weapon - Major Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     2
+    ],
+    [
+     16203,
+     12
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "20036": {
+   "enchant": 1904,
+   "learnedAt": 300,
+   "name": "Enchant 2H Weapon - Major Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     2
+    ],
+    [
+     16203,
+     12
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "21931": {
+   "enchant": 2443,
+   "learnedAt": 190,
+   "name": "Enchant Weapon - Winter's Might",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     3819,
+     1
+    ],
+    [
+     11135,
+     1
+    ],
+    [
+     11137,
+     1
+    ],
+    [
+     11139,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "22749": {
+   "enchant": 2504,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Spell Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7078,
+     4
+    ],
+    [
+     7080,
+     4
+    ],
+    [
+     7082,
+     4
+    ],
+    [
+     13926,
+     2
+    ],
+    [
+     14344,
+     4
+    ],
+    [
+     16203,
+     12
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "22750": {
+   "enchant": 2505,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     6
+    ],
+    [
+     12803,
+     6
+    ],
+    [
+     12811,
+     1
+    ],
+    [
+     14344,
+     4
+    ],
+    [
+     16203,
+     8
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "23799": {
+   "enchant": 2563,
+   "learnedAt": 290,
+   "name": "Enchant Weapon - Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7076,
+     2
+    ],
+    [
+     14344,
+     6
+    ],
+    [
+     16203,
+     6
+    ],
+    [
+     16204,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "23800": {
+   "enchant": 2564,
+   "learnedAt": 290,
+   "name": "Enchant Weapon - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7082,
+     2
+    ],
+    [
+     14344,
+     6
+    ],
+    [
+     16203,
+     6
+    ],
+    [
+     16204,
+     4
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "23801": {
+   "enchant": 2565,
+   "learnedAt": 290,
+   "name": "Enchant Bracer - Mana Regeneration",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     2
+    ],
+    [
+     16203,
+     4
+    ],
+    [
+     16204,
+     16
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "23802": {
+   "enchant": 2566,
+   "learnedAt": 300,
+   "name": "Enchant Bracer - Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12803,
+     6
+    ],
+    [
+     14344,
+     2
+    ],
+    [
+     16203,
+     4
+    ],
+    [
+     16204,
+     20
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "23803": {
+   "enchant": 2567,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Mighty Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     10
+    ],
+    [
+     16203,
+     8
+    ],
+    [
+     16204,
+     15
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "23804": {
+   "enchant": 2568,
+   "learnedAt": 300,
+   "name": "Enchant Weapon - Mighty Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     15
+    ],
+    [
+     16203,
+     12
+    ],
+    [
+     16204,
+     20
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "25072": {
+   "enchant": 2613,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Threat",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     14344,
+     6
+    ],
+    [
+     18512,
+     8
+    ],
+    [
+     20725,
+     4
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25073": {
+   "enchant": 2614,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Shadow Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12808,
+     6
+    ],
+    [
+     14344,
+     10
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25074": {
+   "enchant": 2615,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Frost Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7080,
+     4
+    ],
+    [
+     14344,
+     10
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25078": {
+   "enchant": 2616,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Fire Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7078,
+     4
+    ],
+    [
+     14344,
+     10
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25079": {
+   "enchant": 2617,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Healing Power",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12811,
+     1
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25080": {
+   "enchant": 2564,
+   "learnedAt": 300,
+   "name": "Enchant Gloves - Superior Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7082,
+     4
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "gloves"
+  },
+  "25081": {
+   "enchant": 2619,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Greater Fire Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7078,
+     4
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "25082": {
+   "enchant": 2620,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Greater Nature Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12803,
+     4
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     2
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "25083": {
+   "enchant": 910,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Stealth",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     13468,
+     2
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "25084": {
+   "enchant": 2621,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Subtlety",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     11754,
+     2
+    ],
+    [
+     14344,
+     6
+    ],
+    [
+     20725,
+     4
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "25086": {
+   "enchant": 2622,
+   "learnedAt": 300,
+   "name": "Enchant Cloak - Dodge",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     12809,
+     8
+    ],
+    [
+     14344,
+     8
+    ],
+    [
+     20725,
+     3
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "27837": {
+   "enchant": 2646,
+   "learnedAt": 290,
+   "name": "Enchant 2H Weapon - Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     7082,
+     4
+    ],
+    [
+     14344,
+     10
+    ],
+    [
+     16203,
+     6
+    ],
+    [
+     16204,
+     14
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "7418": {
+   "enchant": 41,
+   "learnedAt": 1,
+   "name": "Enchant Bracer - Inferior Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     247786,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7420": {
+   "enchant": 41,
+   "learnedAt": 15,
+   "name": "Enchant Chest - Inferior Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7426": {
+   "enchant": 44,
+   "learnedAt": 40,
+   "name": "Enchant Chest - Minor Absorption",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7428": {
+   "enchant": 924,
+   "learnedAt": 1,
+   "name": "Enchant Bracer - Minor Deflect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7443": {
+   "enchant": 24,
+   "learnedAt": 20,
+   "name": "Enchant Chest - Minor Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7454": {
+   "enchant": 65,
+   "learnedAt": 45,
+   "name": "Enchant Cloak - Minor Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ],
+    [
+     10940,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "7457": {
+   "enchant": 66,
+   "learnedAt": 50,
+   "name": "Enchant Bracer - Minor Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     2
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7745": {
+   "enchant": 805,
+   "learnedAt": 100,
+   "name": "Enchant 2H Weapon - Minor Impact",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     1
+    ],
+    [
+     10978,
+     1
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "7748": {
+   "enchant": 242,
+   "learnedAt": 60,
+   "name": "Enchant Chest - Lesser Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ],
+    [
+     10940,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7766": {
+   "enchant": 243,
+   "learnedAt": 60,
+   "name": "Enchant Bracer - Minor Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7771": {
+   "enchant": 783,
+   "learnedAt": 90,
+   "name": "Enchant Cloak - Minor Protection",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     2
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "7776": {
+   "enchant": 246,
+   "learnedAt": 80,
+   "name": "Enchant Chest - Lesser Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     2
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7779": {
+   "enchant": 247,
+   "learnedAt": 80,
+   "name": "Enchant Bracer - Minor Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     2
+    ],
+    [
+     10940,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7782": {
+   "enchant": 248,
+   "learnedAt": 80,
+   "name": "Enchant Bracer - Minor Strength",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     3
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7786": {
+   "enchant": 249,
+   "learnedAt": 90,
+   "name": "Enchant Weapon - Minor Beastslayer",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10939,
+     1
+    ],
+    [
+     10940,
+     2
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "7788": {
+   "enchant": 250,
+   "learnedAt": 90,
+   "name": "Enchant Weapon - Minor Striking",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     1
+    ],
+    [
+     10940,
+     1
+    ],
+    [
+     10978,
+     1
+    ]
+   ],
+   "slot": "weapon_1h"
+  },
+  "7793": {
+   "enchant": 723,
+   "learnedAt": 100,
+   "name": "Enchant 2H Weapon - Lesser Intellect",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10938,
+     4
+    ]
+   ],
+   "slot": "weapon_2h"
+  },
+  "7857": {
+   "enchant": 254,
+   "learnedAt": 120,
+   "name": "Enchant Chest - Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     2
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "chest"
+  },
+  "7859": {
+   "enchant": 8203,
+   "learnedAt": 120,
+   "name": "Enchant Bracer - Lesser Spirit",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "bracer"
+  },
+  "7861": {
+   "enchant": 256,
+   "learnedAt": 125,
+   "name": "Enchant Cloak - Lesser Fire Resistance",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     6371,
+     1
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "cloak"
+  },
+  "7863": {
+   "enchant": 66,
+   "learnedAt": 125,
+   "name": "Enchant Boots - Minor Stamina",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     4
+    ]
+   ],
+   "slot": "boots"
+  },
+  "7867": {
+   "enchant": 247,
+   "learnedAt": 125,
+   "name": "Enchant Boots - Minor Agility",
+   "profession": "enchanting",
+   "reagents": [
+    [
+     10940,
+     3
+    ],
+    [
+     10998,
+     1
+    ]
+   ],
+   "slot": "boots"
+  }
+ }
+}

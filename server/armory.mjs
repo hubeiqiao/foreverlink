@@ -2,6 +2,8 @@
 // The page embeds `var characterProfileInitialState = {...}`; it is extracted with a bracket scanner and
 // JSON.parse, never evaluated. Only a compact summary is kept: no media, render, avatar or PvP data.
 
+import {enchantEffect} from './enchant-effects.mjs'
+
 const HOST = 'https://worldofwarcraft.blizzard.com'
 const LOCALES = {us: 'en-us', eu: 'en-gb'}
 const MAX_BYTES = 2 * 1024 * 1024
@@ -135,7 +137,8 @@ function gearRow(slot, item) {
   const source = record(enchant?.source_item) ? {id: count(enchant.source_item.id), name: text(enchant.source_item.name)} : null
   return {
     slot, id: item.id, name: label(item.name), quality: label(item.quality) ?? text(item.quality?.type),
-    enchant: enchant ? {id: count(enchant.enchantment_id), text: text(enchant.display_string, 160), sourceItem: source} : null,
+    enchant: enchant ? {id: count(enchant.enchantment_id), text: text(enchant.display_string, 160),
+      ...(count(enchant.enchantment_id) ? enchantEffect(null, count(enchant.enchantment_id)) : {}), sourceItem: source} : null,
     stats: list(item.stats).map(stat => text(stat?.display?.display_string, 80) ??
       (Number.isFinite(stat?.value) && label(stat?.type) ? `+${stat.value} ${label(stat.type)}` : null)).filter(Boolean).slice(0, 12),
     equipEffects: list(item.spells).map(spell => text(spell?.description, 300)).filter(Boolean).slice(0, 4),

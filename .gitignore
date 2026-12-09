@@ -40,6 +40,7 @@ last-upload*
 !data/forever_content.json
 !data/forever_news_seed.json
 !data/foreverlink-icons.json
+!data/enchant_effects.json
 !demo/character.json
 !/plugins/foreverlink/plugin.json
 !/plugins/foreverlink/mcp.json
