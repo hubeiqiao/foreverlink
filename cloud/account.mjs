@@ -214,8 +214,65 @@ export class CloudAccount extends DurableObject {
     return {label: account.label ?? null, expires: pending.expires}
   }
 
+  // A linked browser connects with one click: the companion offers a one-time link, the browser redeems it and
+  // keeps a signed cookie naming this link. Links last as long as the account. At most ten are kept.
+  linkOffer(upload, nonce, expires) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      if (account?.upload !== upload) return 'denied'
+      const now = Date.now()
+      let open = 0
+      for (const [key, offer] of this.#kv.list({prefix: 'offer:'})) {
+        if (offer.expires <= now) this.#kv.delete(key)
+        else open++
+      }
+      if (open >= 5) return 'limit'
+      this.#kv.put('offer:' + nonce, {expires})
+      return 'ok'
+    })
+  }
+
+  redeemLink(nonce, id) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      const offer = this.#kv.get('offer:' + nonce)
+      if (!account || !(offer?.expires > Date.now())) return null
+      this.#kv.delete('offer:' + nonce)
+      this.#addLink(id)
+      return {label: account.label ?? null}
+    })
+  }
+
+  #addLink(id) {
+    const links = [...this.#kv.list({prefix: 'link:'})].sort(([, a], [, b]) => a.createdAt - b.createdAt)
+    for (const [key] of links.slice(0, Math.max(0, links.length - 9))) this.#kv.delete(key)
+    this.#kv.put('link:' + id, {createdAt: Date.now()})
+  }
+
+  linkDetails(id) {
+    const account = this.#account()
+    return account && this.#kv.get('link:' + id) ? {label: account.label ?? null} : null
+  }
+
+  linkAuthorize(link, id, code, flow) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now()
+      const record = this.#kv.get('link:' + link)
+      if (!this.#account() || !record) return 'invalid'
+      if (this.#activeGrants(now) >= 16) return 'limit'
+      this.#kv.put('link:' + link, {...record, lastUsed: now})
+      this.#kv.put('grant:' + id, {...flow, code})
+      return 'ok'
+    })
+  }
+
+  unlink(id) {
+    this.#kv.delete('link:' + id)
+  }
+
   // Each connection uses up one of the code's uses. The last one clears the code.
-  authorize(pair, id, code, flow) {
+  // A successful code connection also links the browser it came from, when given a link id.
+  authorize(pair, id, code, flow, link) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const pending = this.#kv.get('pair')
       const now = Date.now()
@@ -228,6 +285,7 @@ export class CloudAccount extends DurableObject {
         this.#kv.delete('pair')
       }
       this.#kv.put('grant:' + id, {...flow, code})
+      if (link) this.#addLink(link)
       return 'ok'
     })
   }

@@ -128,7 +128,9 @@ class PairingPageTests(Settings):
         with patch('cloud_client.cloud_request', return_value=MINTED):
             empty, page = self.call('GET', '/')
             self.assertEqual(empty.status, 200)
-            self.assertIn('Get pairing code', page)
+            self.assertIn('Link this browser', page)
+            self.assertIn('Use a pairing code instead', page)
+            self.assertIn("form-action 'self' https://mcp.wowforeverlink.com;", empty.getheader('Content-Security-Policy'))
             self.assertIn("frame-ancestors 'none'", empty.getheader('Content-Security-Policy'))
             self.assertEqual(empty.getheader('X-Frame-Options'), 'DENY')
             moved, _ = self.press()
@@ -174,6 +176,20 @@ class PairingPageTests(Settings):
         _, page = self.call('GET', '/')
         self.assertIn('Run ForeverLink setup and choose ForeverLink Cloud', page)
 
+    def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
+        url = 'https://mcp.wowforeverlink.com/link?t=synthetic-one-time-link'
+        with patch('cloud_client.cloud_request', return_value={'link_url': url}) as remote:
+            moved, _ = self.press('/link')
+        self.assertEqual(moved.status, 303)
+        self.assertEqual(moved.getheader('Location'), url)
+        self.assertEqual(remote.call_args.args[1:3], ('/v1/links', 'POST'))
+        with patch('cloud_client.cloud_request', return_value={'link_url': 'https://evil.example/link?t=x'}), \
+                patch('sys.stderr', io.StringIO()):
+            moved, _ = self.press('/link')
+        self.assertTrue(moved.getheader('Location').startswith('/?m='))
+        with patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')):
+            self.assertEqual(self.press('/link', {'Origin': 'https://evil.example'})[0].status, 403)
+
     def test_ping_identifies_the_page(self):
         response, _ = self.call('GET', '/ping')
         self.assertEqual(response.status, 204)
@@ -181,6 +197,20 @@ class PairingPageTests(Settings):
         self.assertEqual(self.call('GET', '/other')[0].status, 404)
         with patch('pair_page.HOST', '127.0.0.1'):
             self.assertTrue(pair_page.page_running(self.port))
+
+
+class LinkCommandTests(Settings):
+    def test_link_command_opens_the_browser_and_never_prints_the_link(self):
+        url = 'https://mcp.wowforeverlink.com/link?t=synthetic-one-time-link'
+        output = io.StringIO()
+        with patch('sys.argv', ['companion.py', '--config', str(self.settings), '--link-browser']), \
+                patch('cloud_client.cloud_request', return_value={'link_url': url}), \
+                patch('webbrowser.open', return_value=True) as browser, redirect_stdout(output):
+            from companion import main
+            self.assertEqual(main(), 0)
+        browser.assert_called_once_with(url)
+        self.assertNotIn('synthetic-one-time-link', output.getvalue())
+        self.assertIn('Allow read access', output.getvalue())
 
 
 class ShortcutTests(unittest.TestCase):

@@ -940,6 +940,96 @@ await test('one pairing code connects several apps within its window, then runs 
   assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
 }))
 
+await test('a linked browser connects with one Allow and no code', () => runtime(async f => {
+  const [a, b] = [await f.signUp(), await f.signUp()]
+  assert.equal((await f.put('/snapshot', a.upload_token, {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixture<A>'}]})).status, 204)
+  assert.equal((await f.post('/v1/links')).status, 401)
+  const offer = await f.post('/v1/links', undefined, auth(a.upload_token))
+  assert.equal(offer.status, 201)
+  const {link_url: linkUrl, expires_in: expiresIn} = await offer.json()
+  assert.equal(expiresIn, 600)
+  assert.ok(linkUrl.startsWith(host + '/link?t=' + a.account_id + '.'))
+  const tampered = linkUrl.slice(0, -1) + (linkUrl.at(-1) === 'A' ? 'B' : 'A')
+  assert.equal((await f.request(tampered.slice(host.length))).status, 403)
+  const linked = await f.request(linkUrl.slice(host.length), {headers: {'Accept-Language': 'zh-CN'}})
+  assert.equal(linked.status, 200)
+  const setCookie = linked.headers.get('Set-Cookie')
+  assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
+  const linkedPage = await linked.text()
+  assert.match(linkedPage, /此浏览器已关联/)
+  assert.match(linkedPage, /Fixture&lt;A&gt;/)
+  assert.equal((await f.request(linkUrl.slice(host.length))).status, 403, 'a link URL works once')
+  const cookie = {Cookie: 'other=1; ' + setCookie.split(';')[0]}
+
+  const client = await (await f.register(callbacks[1])).json()
+  const flow = f.flow(client)
+  const page = await (await f.request(flow, {headers: cookie})).text()
+  assert.match(page, /Character: <strong>Fixture&lt;A&gt;<\/strong>/)
+  assert.match(page, /name="link" value="1"/)
+  assert.match(page, /<details class="other">/)
+  assert.doesNotMatch(page, /autofocus/)
+  assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: 'https://other.example', ...cookie})).status, 403)
+  const refused = await f.fieldPost(flow, {link: '1'}, {Origin: host})
+  assert.equal(refused.status, 403, 'no cookie, no link')
+  assert.match(await refused.text(), /no longer linked/)
+  const tokens = await (await f.exchange(client, await f.callbackCode(await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})))).json()
+  const tool = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})).json()
+  assert.notEqual(tool.result.isError, true)
+  const stub = await f.account(a.account_id)
+  assert.equal(Object.keys((await stub.inspect()).data).filter(key => key.startsWith('grant:')).length, 1)
+  assert.equal(Object.keys((await (await f.account(b.account_id)).inspect()).data).filter(key => key.startsWith('grant:')).length, 0)
+
+  // A forged or foreign cookie is ignored and the page falls back to the code form.
+  const [name, value] = setCookie.split(';')[0].split('=')
+  const [, link, signature] = value.split('.')
+  for (const forged of [`${b.account_id}.${link}.${signature}`, `${a.account_id}.${link}.${signature.slice(0, -1)}${signature.at(-1) === 'A' ? 'B' : 'A'}`]) {
+    const shown = await (await f.request(flow, {headers: {Cookie: `${name}=${forged}`}})).text()
+    assert.match(shown, /id="pair"/)
+    assert.doesNotMatch(shown, /name="link"/)
+  }
+  const legacy = await f.at('https://legacy.fixture.example', flow, {headers: cookie})
+  assert.ok(legacy.status === 404 || !/name="link"/.test(await legacy.text()))
+
+  // Unlinking clears the cookie and the link.
+  const unlinked = await f.fieldPost(flow, {unlink: '1'}, {Origin: host, ...cookie})
+  assert.match(unlinked.headers.get('Set-Cookie'), /^__Host-flk_link=; Path=\/; Max-Age=0/)
+  assert.doesNotMatch(await (await f.request(flow, {headers: cookie})).text(), /name="link"/)
+
+  // Offers are capped, and deleting the account ends every link.
+  for (let i = 0; i < 5; i++) assert.equal((await f.post("/v1/links", undefined, auth(a.upload_token))).status, 201)
+  assert.equal((await f.post('/v1/links', undefined, auth(a.upload_token))).status, 429)
+  const fresh = await (await f.post('/v1/links', undefined, auth(b.upload_token))).json()
+  const bCookie = {Cookie: (await f.request(fresh.link_url.slice(host.length))).headers.get('Set-Cookie').split(';')[0]}
+  assert.match(await (await f.request(flow, {headers: bCookie})).text(), /name="link"/)
+  assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(b.upload_token)})).status, 204)
+  assert.doesNotMatch(await (await f.request(flow, {headers: bCookie})).text(), /name="link"/)
+}))
+
+await test('a player code links the browser, a reviewer code never does, and links keep the newest ten', () => runtime(async f => {
+  await seedReviewAccount(f)
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const paired = await f.approve(f.flow(client), await f.pair(account))
+  assert.equal(paired.status, 302)
+  const setCookie = paired.headers.get('Set-Cookie')
+  assert.match(setCookie, /^__Host-flk_link=/)
+  const next = await (await f.register(callbacks[1])).json()
+  assert.match(await (await f.request(f.flow(next), {headers: {Cookie: setCookie.split(';')[0]}})).text(), /name="link"/)
+  const reviewed = await f.approve(f.flow(next), reviewCode)
+  assert.equal(reviewed.status, 302)
+  assert.equal(reviewed.headers.get('Set-Cookie'), null)
+  const stub = await f.account(account.account_id)
+  for (let i = 0; i < 10; i++) {
+    const {link_url: url} = await (await f.post('/v1/links', undefined, auth(account.upload_token))).json()
+    assert.equal((await f.request(url.slice(host.length))).status, 200)
+    for (const key of Object.keys((await stub.inspect()).data).filter(key => key.startsWith('offer:'))) await stub.expire(key, {expires: 0})
+  }
+  const links = Object.keys((await stub.inspect()).data).filter(key => key.startsWith('link:'))
+  assert.equal(links.length, 10)
+  assert.doesNotMatch(await (await f.request(f.flow(next), {headers: {Cookie: setCookie.split(';')[0]}})).text(), /name="link"/,
+    'the oldest link is dropped')
+}, reviewVars))
+
 await test('consent page says where the code comes from, in Chinese for zh browsers', () => runtime(async f => {
   const client = await (await f.register('workbuddy-ai://workbuddy/mcp/foreverlink/oauth/callback')).json()
   const english = await (await f.request(f.flow(client))).text()

@@ -137,6 +137,20 @@ def pairing(path, *, fresh=False, mint=True):
         return found
 
 
+def link_browser(path):
+    """A one-time URL that links the browser opening it, so AI apps connect there with one Allow and no code."""
+    path = path.expanduser().resolve()
+    data = read_json(path) or {}
+    token = data.get('cloud_token') if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
+        raise ValueError('Choose ForeverLink Cloud in setup first.')
+    origin = cloud_origin(data)
+    url = cloud_request(origin, '/v1/links', 'POST', token).get('link_url')
+    if not isinstance(url, str) or not url.startswith(origin + '/link?t=') or len(url) > 400:
+        raise ValueError('Cloud did not return a browser link.')
+    return url
+
+
 def print_pairing(found, origin):
     print(f'Pairing code: {found["code"]}')
     count = found.get('active_connections')

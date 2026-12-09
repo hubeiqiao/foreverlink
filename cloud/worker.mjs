@@ -6,7 +6,7 @@ import {themed} from './theme.mjs'
 import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
-  form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
+  browserTTL, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -64,6 +64,65 @@ async function pairStatus(req, env) {
   return json(200, {pairing_id: result.id, uses_left: result.uses,
     expires_in: result.expires ? Math.max(0, Math.floor((result.expires - Date.now()) / 1000)) : 0,
     active_connections: result.connections})
+}
+
+// A browser linked to an account connects with one click and no code. The companion asks for a one-time link URL
+// and opens it in the player's browser, which then keeps a signed cookie for this origin. A link only routes this
+// browser's own consent pages to the account; the player still chooses Allow on each one.
+const linkCookie = '__Host-flk_link'
+const browserMessage = (origin, account, id) => JSON.stringify(['browser', origin, account, id])
+const offerMessage = (origin, account, nonce, expires) => JSON.stringify(['link', origin, account, nonce, expires])
+async function browserCookie(env, origin, account, id) {
+  const value = `${account}.${id}.${await mac(env.CLOUD_SIGNING_KEY, browserMessage(origin, account, id))}`
+  return `${linkCookie}=${value}; Path=/; Max-Age=${browserTTL / 1000}; Secure; HttpOnly; SameSite=Lax`
+}
+const clearBrowser = `${linkCookie}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`
+
+async function browserLink(req, env, url) {
+  const raw = (req.headers.get('Cookie') ?? '').split(/;\s*/).find(part => part.startsWith(linkCookie + '='))
+  const match = /^([\w-]{22})\.([\w-]{22})\.([\w-]{43})$/.exec(raw?.slice(linkCookie.length + 1) ?? '')
+  if (!match || !await verifyMac(env.CLOUD_SIGNING_KEY, browserMessage(url.origin, match[1], match[2]), match[3])) return null
+  const details = await accountStub(env, match[1]).linkDetails(match[2])
+  return details && {account: match[1], id: match[2], label: details.label}
+}
+
+async function linkOffer(req, env, url) {
+  const token = await ownerToken(req, env)
+  if (!token) return uploadDenied()
+  const nonce = random(16)
+  const expires = Date.now() + linkTTL
+  const result = await accountStub(env, token.account).linkOffer(token.hash, nonce, expires)
+  if (result === 'denied') return uploadDenied()
+  if (result === 'limit') return rateLimited('link_limit', 'Too many open browser links. Try again later.', linkTTL / 1000)
+  const signature = await mac(env.CLOUD_SIGNING_KEY, offerMessage(url.origin, token.account, nonce, expires))
+  return json(201, {link_url: `${url.origin}/link?t=${token.account}.${nonce}.${expires}.${signature}`, expires_in: linkTTL / 1000})
+}
+
+async function redeemLink(req, env, url) {
+  const lang = language(req)
+  const match = /^([\w-]{22})\.([\w-]{22})\.(\d{13})\.([\w-]{43})$/.exec(url.searchParams.get('t') ?? '')
+  const id = random(16)
+  const valid = match && Number(match[3]) > Date.now() &&
+    await verifyMac(env.CLOUD_SIGNING_KEY, offerMessage(url.origin, match[1], match[2], Number(match[3])), match[4])
+  const result = valid && await accountStub(env, match[1]).redeemLink(match[2], id)
+  if (!result) return linkPage(lang, null, 403)
+  return linkPage(lang, result, 200, {'Set-Cookie': await browserCookie(env, url.origin, match[1], id)})
+}
+
+function linkPage(lang, result, status, headers) {
+  const t = strings[lang] ?? strings.en
+  const [title, body] = result ? [t.linkedTitle, t.linkedBody(result.label ? escapeHtml(result.label) : t.yourCharacter)]
+    : [t.expiredTitle, t.expiredBody]
+  return page(`<!doctype html>
+<html lang="${t.lang}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main class="consent">
+  <h1>${title}</h1>
+  <p>${body}</p>
+</main></html>`, undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language'})
 }
 
 async function rotate(req, env) {
@@ -135,6 +194,11 @@ const strings = {
     hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
+    yourCharacter: 'your ForeverLink character', other: 'Use a different character', unlink: 'Unlink this browser',
+    linkedTitle: 'This browser is linked',
+    linkedBody: label => `Character: <strong>${label}</strong>. When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
+    expiredTitle: 'This link has expired',
+    expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
     messages: {},
   },
   zh: {
@@ -148,7 +212,13 @@ const strings = {
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
+    yourCharacter: '你的 ForeverLink 角色', other: '使用其他角色', unlink: '取消关联此浏览器',
+    linkedTitle: '此浏览器已关联',
+    linkedBody: label => `角色：<strong>${label}</strong>。以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
+    expiredTitle: '链接已过期',
+    expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
     messages: {
+      'This browser is no longer linked. Use a pairing code.': '此浏览器已不再关联。请使用配对码。',
       'That code is invalid or expired. Open ForeverLink Pairing for a new code.': '配对码无效或已过期。请打开 ForeverLink Pairing 获取新的配对码。',
       'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.': '配对码已过期或连接次数已用完。请打开 ForeverLink Pairing 获取新的配对码。',
       'Too many attempts. Try again in a minute.': '尝试次数过多，请一分钟后再试。',
@@ -182,8 +252,18 @@ function armoryForm(t, entry, message) {
   </form>`
 }
 
-function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry) {
+function codeFields(t, entry, autofocus) {
+  return `<label for="pair">${t.code}</label>
+    <input class="code" id="pair" name="pair" type="text" required${entry || !autofocus ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
+    <p class="hint" id="pair-hint">${t.hint}</p>`
+}
+
+function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked) {
   const t = strings[lang] ?? strings.en
+  // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
+  if (linked && !confirmation && !entry) {
+    confirmation = {label: linked.label ?? t.yourCharacter, ticket: null}
+  }
   message = t.messages[message] ?? message
   const provider = t.provider(redirects.get(redirect))
   const detail = confirmation && (confirmation.label
@@ -205,24 +285,31 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
   <form class="decide" method="post">
-    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">` : `<label for="pair">${t.code}</label>
-    <input class="code" id="pair" name="pair" type="text" required${entry ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
-    <p class="hint" id="pair-hint">${t.hint}</p>`}
+    ${confirmation ? (confirmation.ticket === null ? '<input type="hidden" name="link" value="1">'
+      : `<input type="hidden" name="confirmation" value="${confirmation.ticket}">`) : codeFields(t, entry, true)}
     <div class="actions">
       <button class="primary" type="submit">${confirmation ? t.allow : t.next}</button>
       <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
     </div>
   </form>
-  ${confirmation ? '' : armoryForm(t, entry, message)}
+  ${confirmation?.ticket === null ? `<details class="other">
+    <summary>${t.other}</summary>
+    <form class="decide" method="post">
+      ${codeFields(t, entry, false)}
+      <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
+    </form>
+    ${armoryForm(t, undefined, '')}
+    <form class="unlink" method="post"><button class="quiet" name="unlink" value="1">${t.unlink}</button></form>
+  </details>` : confirmation ? '' : armoryForm(t, entry, message)}
 </main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
 }
 
-function authorizationResponse(origin, redirect, state, name, value) {
+function authorizationResponse(origin, redirect, state, name, value, headers) {
   const callback = new URL(redirect)
   callback.searchParams.set(name, value)
   if (state !== null) callback.searchParams.set('state', state)
   callback.searchParams.set('iss', origin)
-  return empty(302, {Location: callback.href, 'Referrer-Policy': 'no-referrer'})
+  return empty(302, {...headers, Location: callback.href, 'Referrer-Policy': 'no-referrer'})
 }
 
 async function authorize(req, env, url) {
@@ -241,14 +328,30 @@ async function authorize(req, env, url) {
     (query.has('scope') && query.get('scope') !== scope) ||
     (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return empty(400)
   const lang = language(req)
-  if (!post) return consent(lang, redirect)
+  const linked = await browserLink(req, env, url)
+  const show = (message, status, headers, confirmation, entry) =>
+    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked)
+  if (!post) return show()
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
+  const flow = {client: id, redirect, challenge, origin: url.origin}
+  if (input.unlink === '1') {
+    if (linked) await accountStub(env, linked.account).unlink(linked.id)
+    return consent(lang, redirect, '', 200, {'Set-Cookie': clearBrowser})
+  }
+  if (input.link === '1') {
+    if (!linked) return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
+    const grant = random(16)
+    const code = await credential(env.CLOUD_SIGNING_KEY, 'c', linked.account, grant)
+    const outcome = await accountStub(env, linked.account).linkAuthorize(linked.id, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+    if (outcome === 'limit') return show('This account has too many connections. Disconnect an existing connection first.', 429)
+    if (outcome !== 'ok') return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
+    return authorizationResponse(url.origin, redirect, state, 'code', code.value)
+  }
 
   const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
   const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
   const control = registry(env)
-  const flow = {client: id, redirect, challenge, origin: url.origin}
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) return armoryLookup(req, env, url, redirect, input)
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
     return armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
@@ -278,12 +381,15 @@ async function authorize(req, env, url) {
   const grant = random(16)
   const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
   const pending = {...flow, codeUntil: Date.now() + codeTTL}
+  // A player's own code also links this browser, so the next app connects without one. Reviewer codes never link.
+  const browser = isReview ? null : random(16)
   const outcome = isReview
     ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
-    : await accountStub(env, account).authorize(hash, grant, code.hash, pending)
+    : await accountStub(env, account).authorize(hash, grant, code.hash, pending, browser)
   if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return consent(lang, redirect, usedPairMessage, 403)
-  return authorizationResponse(url.origin, redirect, state, 'code', code.value)
+  return authorizationResponse(url.origin, redirect, state, 'code', code.value,
+    browser ? {'Set-Cookie': await browserCookie(env, url.origin, account, browser)} : undefined)
 }
 
 // Armory-only sign-in: look the character up, confirm it, then create an account that holds only that Armory link.
@@ -456,11 +562,13 @@ export default {
       if (path === '/mcp' || uploads.has(path)) return await data(req, env, url)
       if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
       if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
+      if (path === '/link' && req.method === 'GET') return await redeemLink(req, env, url)
       if (req.method === 'POST') {
         if (path === '/register') return await register(req, env, url)
         if (path === '/token') return await token(req, env, url)
         if (path === '/v1/accounts') return await signup(req, env)
         if (path === '/v1/pairing') return await pair(req, env)
+        if (path === '/v1/links') return await linkOffer(req, env, url)
         if (path === '/v1/accounts/me/rotate') return await rotate(req, env)
       }
       return empty(404)

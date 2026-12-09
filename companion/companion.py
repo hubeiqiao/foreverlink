@@ -53,6 +53,8 @@ def main():
                        help='Display a fresh ForeverLink Cloud pairing code and the active connection count')
     cloud.add_argument('--pair-page', action='store_const', const='page', dest='cloud_action',
                        help='Open ForeverLink Pairing, a page on this computer that shows a pairing code')
+    cloud.add_argument('--link-browser', action='store_const', const='link', dest='cloud_action',
+                       help='Link your default browser, so AI apps connect there with one Allow and no code')
     cloud.add_argument('--pairing-shortcut', action='store_const', const='shortcut', dest='cloud_action',
                        help=argparse.SUPPRESS)
     parser.add_argument('--open-only', action='store_true', help=argparse.SUPPRESS)
@@ -62,6 +64,22 @@ def main():
                        help='Erase your hosted account and unlink this companion')
     args = parser.parse_args()
     os.umask(0o077)
+    if args.cloud_action == 'link':
+        import webbrowser
+        from cloud_client import link_browser
+        from sync import UPLOAD_ERRORS, upload_status
+
+        try:
+            url = link_browser(args.config)
+        except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
+            print(f'Could not link the browser ({error if type(error) is ValueError else upload_status(error)}).', file=sys.stderr)
+            return 1
+        # The URL is a one-time secret, so it goes to the browser and never to the terminal.
+        if not webbrowser.open(url):
+            print('Could not open a browser. Open ForeverLink Pairing and choose Link this browser.', file=sys.stderr)
+            return 1
+        print('ForeverLink opened in your browser to link it. Then, in ChatGPT, Claude or another AI app, choose Connect and Allow read access.')
+        return 0
     if args.cloud_action in ('page', 'shortcut'):
         import pair_page
 

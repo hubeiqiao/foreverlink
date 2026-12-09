@@ -491,16 +491,17 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       note('Health check', `${health.status === 0 ? 'passed' : 'needs attention'}${status ? '. ' + status : ''}`)
     }
     if (!installAtLogin || dryRun) note('Start at sign-in', installAtLogin ? 'installation planned' : 'skipped')
-    // ForeverLink Pairing is a page the companion serves on this computer. It shows a code with a Copy button.
-    let pairingPage = false
+    // Linking the default browser lets AI apps connect there with one Allow and no code. ForeverLink Pairing, a page
+    // the companion serves on this computer, links another browser or shows a code for other devices.
+    let browserLinked = false
     if (cloud && dryRun) {
-      print('Would add a ForeverLink Pairing shortcut to the desktop and open it in the browser.')
+      print('Would link your default browser to ForeverLink Cloud and add a ForeverLink Pairing shortcut to the desktop.')
     } else if (cloud) {
       const companion = join(repo, 'companion', 'companion.py')
+      browserLinked = run(python, [companion, '--link-browser'], pythonOptions).status === 0
       const shortcut = run(python, [companion, '--pairing-shortcut'], pythonOptions)
-      pairingPage = installAtLogin && run(python, [companion, '--pair-page', '--open-only'], pythonOptions).status === 0
-      note('ForeverLink Pairing', [shortcut.status === 0 ? 'desktop shortcut added' : 'no desktop shortcut',
-        pairingPage ? 'open in your browser' : `open ${pairPage} once the companion runs`].join(', '))
+      note('Browser', browserLinked ? 'linked, no code needed' : 'not linked, use the pairing code')
+      note('ForeverLink Pairing', shortcut.status === 0 ? 'desktop shortcut added' : `open ${pairPage} while the companion runs`)
     }
     print('\nSetup checklist')
     checklist.forEach(print)
@@ -511,9 +512,10 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     print('4. Run setup again to recheck health if the first check needs a character capture.')
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
     if (cloud && pairing) {
-      print(`\nPairing code: ${pairing}`)
-      print(`Add ${connector} as a custom connector in ChatGPT, Claude or another AI app, choose Connect, and enter the code. One code connects up to 6 apps within 30 minutes.`)
-      print(`ForeverLink Pairing${pairingPage ? ' is open in your browser. It' : ''} shows a code with a Copy button whenever you need one. Open it from the ForeverLink Pairing shortcut on your desktop or at ${pairPage}`)
+      print(`\nAdd ${connector} as a custom connector in ChatGPT, Claude or another AI app and choose Connect.`)
+      if (browserLinked) print('Your browser is linked: on the ForeverLink page, choose Allow read access. No code needed.')
+      print(`${browserLinked ? 'In another browser or on another device, enter' : 'Enter'} this pairing code: ${pairing}. One code connects up to 6 apps within 30 minutes.`)
+      print(`For a new code or to link another browser, open the ForeverLink Pairing shortcut on your desktop or ${pairPage}`)
     }
     if (deployed && !installAtLogin) {
       print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)

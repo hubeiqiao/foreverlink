@@ -79,6 +79,10 @@ label { display: block; margin-bottom: 8px; font-weight: 600; color: var(--ink);
 }
 .code:focus { outline: none; box-shadow: inset 0 0 0 1px var(--gold-edge), 0 0 0 4px var(--gold-dim), inset 0 2px 6px rgba(0,0,0,.45); }
 .hint { margin: 8px 0 0; font-size: .875rem; }
+details.other { margin-top: 28px; padding-top: 20px; box-shadow: 0 -1px 0 var(--hair); }
+details.other summary { cursor: pointer; color: var(--soft); font-size: .9375rem; }
+details.other form.armory { margin-top: 20px; padding-top: 0; box-shadow: none; }
+form.unlink { margin-top: 20px; }
 form.armory { margin-top: 28px; padding-top: 24px; box-shadow: 0 -1px 0 var(--hair); }
 form.armory h2 { margin: 0 0 12px; }
 form.armory .alert { margin: 0 0 12px; }
