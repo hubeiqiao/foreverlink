@@ -86,10 +86,12 @@ See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES
 
 The addon writes records to the client’s local log with `C_Log`, and its saved state reaches disk on `/reload`, logout or exit. The companion tails those files, keeps one character’s records and serves them as eight tools. Every tool is marked read-only.
 
+The Armory path skips the addon. When you give a character's name and surname, the server fetches that character's public page on the official WoW Forever Armory, reads the profile data Blizzard embeds in it (gear, talents, stats, professions) and keeps a compact copy for your account. It refetches only when you ask, at most every 30 minutes, and addon data always wins where both exist.
+
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code. |
+| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a one-time pairing code, or just your Armory character with no addon. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
