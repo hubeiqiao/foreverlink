@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
-import { assembleState, callTool } from '../server/mcp-core.mjs'
+import { assembleState, callTool, instructions } from '../server/mcp-core.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 
 const stampOf = value => ({src: value?.src, as_of: value?.as_of})
@@ -225,11 +225,9 @@ test('Enchant effects come from the effect table, never from the enchant name', 
     {849: '+3 Agility', 8204: '+4 Agility', 928: '+3 All Stats', 247: 'effect unknown — check in game'})
 })
 
-test('Tools that show enchants carry the no-inference rule', () => {
-  const rule = "Never infer an enchant's stat amount from its name; use effect."
-  for (const name of ['character', 'equipment', 'economy', 'readiness', 'professions']) {
-    assert.ok(tools.find(t => t.name === name).description.includes(rule), name)
-  }
+test('The enchant no-inference rule lives in the server instructions, not in tool descriptions', () => {
+  assert.match(instructions, /never infer a stat amount from the enchant name/)
+  for (const tool of tools) assert.doesNotMatch(tool.description, /never|always|infer|Start with/i, tool.name)
 })
 
 test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {

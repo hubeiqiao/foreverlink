@@ -18,7 +18,7 @@ export const gearTools = [{
     maxRequiredLevel: {type: 'integer', description: 'Highest required level to include. Default the character level + 2, at most 60.'},
     perSlot: {type: 'integer', description: 'Total owned and acquisition options per slot, default 3.'},
     includeDoneQuests: {type: 'boolean', description: 'Also list rewards of quests already turned in. Default false.'},
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. zh gives Chinese names where available.'},
   }, additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }, {

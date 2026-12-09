@@ -13,7 +13,7 @@ const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
 
 const props = {
   id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
-  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
+  lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. zh gives Chinese names where available.'},
 }
 // Classic profession names in Chinese (zhCN client terms).
 const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附魔', Engineering: '工程学', Herbalism: '草药学', Leatherworking: '制皮',

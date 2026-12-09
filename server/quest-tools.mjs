@@ -104,7 +104,7 @@ export const questTools = [{
   inputSchema: {type: 'object', properties: {
     id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
     quest: {type: 'string', description: 'Quest name in English or Chinese (part is fine), quest ID, or ubrs.'},
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. Pass zh for available Chinese names.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Name language. Defaults to English. zh gives Chinese names where available.'},
   }, required: ['quest'], additionalProperties: false},
   annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: false},
 }]

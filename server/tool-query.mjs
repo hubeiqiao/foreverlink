@@ -22,7 +22,7 @@ const snapshotTools = ['summary', 'character', 'price'].map(name => ({
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
     ...(name === 'price' ? {item: {type: 'string'}} : {}),
     ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string',
-      description: 'For detail, return one section. Use bank or bags for a paginated item list, or equipment for equipped items.'}} : {}),
+      description: 'For detail, one section only. bank and bags give a paginated item list; equipment gives equipped items.'}} : {}),
   }},
 }))
 
@@ -42,39 +42,38 @@ const armoryTool = {
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Who am I, and what does the server know about my character? Use detail with section bank or bags to list inventory. Without the addon, ask for the character name and surname and pass armory "name-surname" to read that character’s public official Armory page for this call, which updates only after logout and has no bags, bank, quests, auctions, currencies or live state.', views: {
+  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank and equipment, live status, talents and PvP status. The armory view reads the character’s public official Armory page, for the character linked at sign-in or for a character given in armory as name-surname for that call only; the Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
-  journal: {question: 'What quests, attunements or reputation steps should I do next?', views: {
+  journal: {question: 'Reads quest progress, quest chains, attunements, reputation standing and plans, suggested next steps, and recent official Blizzard news relevant to the character.', title: 'Quests & journal', views: {
     quests: 'quests', chain: 'quest_chain', attunements: 'attunements', standing: 'reputation', reputation: 'reputation_plan', next: 'next_steps', news: 'official_news',
   }},
-  equipment: {question: 'What gear and enchants do I have, and which upgrades give the most per gold?', views: {
+  equipment: {question: 'Reads equipped gear with applied enchants and their effects, upgrades to obtain, and bind-on-equip upgrades ranked by item-level gain per gold from recent auction listings.', title: 'Equipment & upgrades', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
-  economy: {question: 'What are my gold and currency balances, and what can I buy, craft or sell?', views: {
+  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings, vendor flips, and crafting plans with reagent costs and enchant effects.', title: 'Gold & economy', views: {
     wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
     listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
   }},
-  activity: {question: 'What happened during play, and which farming locations paid best?', views: {
+  activity: {question: 'Reads recent farming sessions with income per location, and dungeon runs.', title: 'Play activity', views: {
     farm: 'farm_report', dungeon: 'dungeon_log',
   }},
-  readiness: {question: 'What is missing from my loadout or raid preparation?', views: {
+  readiness: {question: 'Reads raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
-  combat: {question: 'How did I and my pet perform in completed encounters?', views: {encounters: 'my_combat'}},
-  professions: {question: 'What are my profession ranks and learned recipes?', views: {recipes: 'professions'}},
+  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters.', title: 'Combat log', views: {encounters: 'my_combat'}},
+  professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
-// Groups whose views show applied enchants or enchant recipes.
-const ENCHANT_GROUPS = new Set(['character', 'equipment', 'economy', 'readiness', 'professions'])
-export const tools = Object.entries(groups).map(([name, {question, views}]) => ({
-  name, description: question + ' Start with character / sources for data freshness.' + (ENCHANT_GROUPS.has(name) ? ' ' + ENCHANT_RULE : ''),
+// Descriptions say only what each tool reads; guidance for the model lives in the server instructions.
+export const tools = Object.entries(groups).map(([name, {question, title, views}]) => ({
+  name, title, description: question,
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     ...Object.assign({}, ...Object.values(views).map(v => byName.get(v).inputSchema.properties)),
     view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},
   }},
   // character reads public Armory pages by name, so it reaches beyond the player's own account.
-  annotations: {readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
+  annotations: {title, readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
   ...(['character', 'readiness'].includes(name) ? cardTool : {}),
 }))
 const catalog = tools.map(t => ({...t, views: Object.fromEntries(Object.entries(groups[t.name].views)

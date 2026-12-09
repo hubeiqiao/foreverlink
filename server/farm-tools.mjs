@@ -22,7 +22,7 @@ export const farmTool = {
   name: 'farm_report', title: 'Measured farm sessions',
   description: 'Where the owner earned gold during observed play in the requested recent window. Compare vendor and estimated auction gold per hour, with session duration, costs, confidence and hours of play to the gold goal.',
   inputSchema: {type: 'object', properties: {
-    lang: {type: 'string', enum: ['zh', 'en'], description: 'Item names default to English. Pass zh for available Chinese names.'},
+    lang: {type: 'string', enum: ['zh', 'en'], description: 'Item names default to English; zh gives Chinese names where available.'},
     days: {type: 'integer', minimum: 1, maximum: FARM_DAYS, default: FARM_DAYS, description: 'Past days to include. Defaults to 14.'},
     limit: {type: 'integer', minimum: 1, maximum: 20, description: 'Maximum rows per session or zone list. Default 8.'},
   }, additionalProperties: false},
