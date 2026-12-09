@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { questChain } from '../server/quest-tools.mjs'
 import { executeTool, resolveTool } from '../server/tool-query.mjs'
+import { assembleState, callTool } from '../server/mcp-core.mjs'
 
 const db = {source: 'test', build: 'x',
   quests: {
@@ -20,7 +21,18 @@ const db = {source: 'test', build: 'x',
 const snapshot = {savedUTC: {'aaaa1111-Questie': '2026-12-04T23:37:00Z'},
   characters: [{id: 'aaaa1111-h', job: 'HUNTER', race: 'NightElf', faction: 'Alliance', level: 54, questieCompleted: [1]}]}
 const live = {characters: {'aaaa1111-h': {sections: {quests: {eventTime: 1796450000, data: {quests: [
-  {id: 2, title: 'Middle', objectives: [{text: 'Windsor found', done: false, have: 0, need: 1}]}]}}}}}}
+  {id: 2, title: 'Middle', objectiveSummary: 'Speak to the marshal for a disguise.',
+    objectives: [{objectiveText: 'Windsor found', text: 'Legacy untrusted text', done: false, have: 0, need: 1},
+      {type: 'player', objectiveText: 'Private player'}]}]}}}}}}
+
+const input = assembleState(snapshot, structuredClone(live), db)
+const read = args => callTool(resolveTool('journal', args), args, input, 1796450005).structuredContent
+assert.equal(read({view: 'quests'}).quests[0].objectiveSummary, 'Speak to the marshal for a disguise.')
+assert.equal(read({view: 'quests'}).quests[0].objectives[0].text, 'Windsor found')
+assert.equal(read({view: 'quests'}).quests[0].objectives[1].text, undefined)
+const chain = read({view: 'chain', quest: '2'}).next[0]
+assert.equal(chain.objectiveSummary, 'Speak to the marshal for a disguise.')
+assert.equal(chain.progress[0].text, 'Windsor found')
 
 const r = questChain(db, snapshot, live, {quest: 'finale', lang: 'en'}, 1796450005, 'aaaa1111-h')
 assert.deepEqual(r.steps.map(s => [s.name, s.state]), [['Start', 'done'], ['Middle', 'in_log'], ['Note', 'locked'], ['Finale', 'locked'], ['Drakefire Amulet', 'locked']])

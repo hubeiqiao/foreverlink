@@ -197,6 +197,15 @@ export function characterCash(snapshot, char, c) {
   return sources[0] || [null, null]
 }
 
+export function characterCurrencies(c) {
+  const sec = c?.sections?.meta
+  if (!Array.isArray(sec?.data?.currencies)) return undefined
+  const list = sec.data.currencies.slice(0, 100)
+    .filter(row => typeof row?.name === 'string' && row.name && Number.isSafeInteger(row.quantity) && row.quantity >= 0)
+    .map(({id, name, quantity}) => ({...(Number.isSafeInteger(id) ? {id} : {}), name: name.slice(0, 160), quantity}))
+  return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime)}
+}
+
 function missing(c, kind, hint) {
   const u = c?.unavailable?.[kind]
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
@@ -468,6 +477,7 @@ function quests(live, snapChar, args, now, questdb = null) {
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
     const objectives = (q.objectives || []).map(o => ({
+      ...(o.objectiveText ? {text: o.objectiveText} : {}),
       type: o.type ?? null, done: o.done ?? null,
       have: o.have ?? null, need: o.need ?? null,
       remaining: Number.isFinite(o.need) && Number.isFinite(o.have) ? Math.max(0, o.need - o.have) : null,
@@ -476,7 +486,8 @@ function quests(live, snapChar, args, now, questdb = null) {
     const id = q.id ?? q.questID
     const zq = questdb?.quests?.[id]
     return {id, title: zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title), ...(zh(args) && zq?.zo ? {descriptionZh: zq.zo} : {}), level: q.level,
-      zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state, objectives}
+      zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state,
+      ...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}), objectives}
   })
   return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length,
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}

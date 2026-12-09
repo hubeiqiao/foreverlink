@@ -523,7 +523,7 @@ class State:
         if kind == 'quests':
             for quest in body.get('quests', []):
                 for obj in quest.get('objectives', []):
-                    obj.pop('text', None)
+                    obj.pop('text', None)  # Only objectiveText comes from the addon quest APIs.
                     if obj.get('type') not in ('monster', 'item', 'object', 'event', 'log', 'spell', 'player', 'money', 'progressbar', 'reputation'):
                         obj.pop('type', None)
         if kind == 'macros' and self.farm_owner:

@@ -108,12 +108,13 @@ test('Equipment and character views report applied enchants, names and capture p
       [1, 280019], [2, 280009, {name: '试验项链'}], [7, 500, {enchant: 8488, name: 'Fixture Legs', enchantText: '+8 Fixture Power'}],
       [8, 280017, {name: 'Incorrect fallback'}], [9, 501, {enchant: 1887, name: 'Fixture Cuffs', cur: 30, max: 40}],
       [10, 502, {enchant: 8206, name: 'Fixture Gloves'}], [11, 503, {name: 'Fixture Ring'}],
+      [15, 10249, {name: 'Fixture Cloak', displayName: 'Fixture Cloak of the Monkey', suffixID: -15, enchantUnknown: true}],
       [17, 504, {name: 'Fixture Held Item', equipLoc: 'INVTYPE_HOLDABLE'}],
       [18, 505, {enchant: 664, name: 'Fixture Bow'}], [19, 506, {name: 'Fixture Tabard', enchantUnknown: true}],
     ]},
   }}}}}
   const catalog = {...db, gear, names: {
-    items: {280019: 'Catalog Helm', 280009: 'Catalog Necklace', 280017: 'Catalog Boots'},
+    items: {280019: 'Catalog Helm', 280009: 'Catalog Necklace', 280017: 'Catalog Boots', 10249: 'Catalog Cloak'},
     enchants: {
       1887: {name: 'Fixture Glove Agility', spell: 11, slot: 'gloves', variants: {
         bracer: {name: 'Fixture Bracer Agility', nameZh: '试验护腕敏捷', spell: 12, slot: 'bracer'},
@@ -128,6 +129,11 @@ test('Equipment and character views report applied enchants, names and capture p
   assert.deepEqual(upgrades.enchants.enchanted.map(row => row.slot), [7, 9, 10, 18])
   assert.deepEqual(upgrades.enchants.unenchanted.map(row => row.slot), [1, 2, 8])
   const current = upgrades.slots.flatMap(slot => slot.current)
+  const assertSuffix = row => {
+    assert.equal(row.name, 'Fixture Cloak of the Monkey')
+    assert.equal(row.suffixID, -15)
+  }
+  assertSuffix(current.find(row => row.item === 10249))
   assert.deepEqual(current.find(row => row.item === 501).enchant.name, 'Fixture Bracer Agility')
   assert.equal(current.find(row => row.item === 501).itemLevel, null)
   assert.equal(current.find(row => row.item === 500).enchant.text, '+8 Fixture Power')
@@ -138,12 +144,14 @@ test('Equipment and character views report applied enchants, names and capture p
   assert.equal(current.find(row => row.item === 280017).name, 'Catalog Boots')
   assert.equal(current.find(row => row.item === 280017).enchant, 'none')
   const value = read('equipment', {view: 'value'})
+  assertSuffix(value.equipment.find(row => row.id === 10249))
   assert.equal(value.equipment.find(row => row.id === 280019).name, 'Catalog Helm')
   assert.equal(value.equipment.find(row => row.id === 501).enchant.as_of, seen)
   assert.equal(value.equipment.find(row => row.id === 501).enchant.src, 'general.log/equip')
   assert.equal(value.equipment.find(row => row.id === 501).enchant.source, 'ForeverLink live equipment')
   for (const args of [{view: 'detail'}, {view: 'detail', includeLoadout: true, lang: 'zh'}]) {
     const detail = read('character', args)
+    assertSuffix(detail.equipment.find(row => row.id === 10249))
     assert.equal(detail.equipment.find(row => row.id === 280009).name, args.lang === 'zh' ? '试验项链' : 'Catalog Necklace')
     assert.equal(detail.live.equip.items.find(row => row.id === 501).enchant.name,
       args.lang === 'zh' ? '试验护腕敏捷' : 'Fixture Bracer Agility')

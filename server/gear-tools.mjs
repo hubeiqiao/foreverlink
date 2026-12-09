@@ -170,7 +170,10 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
     const enchantLabel = enchant && typeof enchant === 'object' ? enchantName(db, enchantId, lang, keys) : null
     if (enchantLabel) enchant.name = enchantLabel
     if (enchant && typeof enchant === 'object' && !enchant.name && detail.enchantText) enchant.text = detail.enchantText
-    return {slot, id, name: itemName(gear, db, snapshot, snapChar, id, lang, detail.name),
+    const suffixID = Number.isSafeInteger(detail.suffixID) && detail.suffixID !== 0 ? detail.suffixID : null
+    const displayName = typeof detail.displayName === 'string' ? detail.displayName.slice(0, 320) : null
+    const name = (suffixID && displayName) || itemName(gear, db, snapshot, snapChar, id, lang, detail.name || displayName)
+    return {slot, id, name, ...(suffixID ? {suffixID} : {}),
       ...(count != null ? {count} : {}), ...(cur != null ? {cur} : {}), ...(max != null ? {max} : {}),
       ...(Number.isFinite(itemLevel) && itemLevel > 0 ? {itemLevel} : {}),
       ...(equipLoc ? {equipLoc} : {}), ...(subclass != null ? {subclass} : {}),
@@ -223,12 +226,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 
   // Current items per slot group.
   const current = {}
-  for (const {slot, id: itemId, itemLevel, name, enchant, src, as_of} of eq.items) {
+  for (const {slot, id: itemId, itemLevel, name, enchant, suffixID, src, as_of} of eq.items) {
     const g = INV[slot]
     if (!g) continue
     const item = info(itemId, name)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
-    ;(current[g] ||= []).push({...item, slot, ...(enchant !== undefined ? {enchant} : {}),
+    ;(current[g] ||= []).push({...item, slot, ...(suffixID ? {suffixID} : {}), ...(enchant !== undefined ? {enchant} : {}),
       bis: gear ? bisRank(gear, job, g, itemId) : null, src, as_of})
   }
   if (!gear?.items) return {character: id, ...noGear,

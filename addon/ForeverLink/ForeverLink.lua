@@ -283,13 +283,35 @@ local function collectPos()
     zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
 end
 
+local function boundedText(text, limit)
+  if type(text) ~= "string" or text == "" then return end
+  local count = 0
+  for offset in text:gmatch("()[%z\1-\127\194-\244]") do
+    if count == limit then return text:sub(1, offset - 1) end
+    count = count + 1
+  end
+  return text
+end
+
+local function questText(text)
+  if type(text) == "string" and not text:lower():find("|hplayer:", 1, true) then
+    return boundedText(text, 300)
+  end
+end
+
+local function objectiveSummary(logIndex)
+  local _, text = api(GetQuestLogQuestText, logIndex)
+  return questText(text)
+end
+
 local function objectivesFor(questID, logIndex)
   local list = {}
   if C_QuestLog and C_QuestLog.GetQuestObjectives then
     local objs = C_QuestLog.GetQuestObjectives(questID)
     if type(objs) == "table" then
       for _, o in ipairs(objs) do
-        list[#list + 1] = { type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
+        list[#list + 1] = { objectiveText = o.type ~= "player" and questText(o.text) or nil, type = o.type,
+          done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
       end
       return list
     end
@@ -298,7 +320,8 @@ local function objectivesFor(questID, logIndex)
     for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
       local text, otype, finished = GetQuestLogLeaderBoard(i, logIndex)
       local have, need = (text or ""):match("(%d+)%s*/%s*(%d+)")
-      list[#list + 1] = { type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
+      list[#list + 1] = { objectiveText = otype ~= "player" and questText(text) or nil, type = otype,
+        done = finished and true or false, have = tonumber(have), need = tonumber(need) }
     end
   end
   return list
@@ -318,7 +341,7 @@ local function collectQuests()
           complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false,
           failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false,
           readyForTurnIn = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id) or nil,
-          objectives = objectivesFor(id, i),
+          objectives = objectivesFor(id, i), objectiveSummary = objectiveSummary(i),
         }
       end
     end
@@ -327,7 +350,9 @@ local function collectQuests()
       local title, level, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
       if isHeader then header = title
       elseif title and id then
-        quests[#quests + 1] = { id = id, title = title, level = level, zone = header, complete = isComplete == 1, failed = isComplete == -1, objectives = objectivesFor(id, i) }
+        quests[#quests + 1] = { id = id, title = title, level = level, zone = header,
+          complete = isComplete == 1, failed = isComplete == -1,
+          objectives = objectivesFor(id, i), objectiveSummary = objectiveSummary(i) }
       end
     end
   else
@@ -800,7 +825,13 @@ local function collectEquip(durabilityOnly)
           detail.enchantText = enchantTooltipText(slot, link)
         end
         local name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subclassID = api(ItemInfo, link or id)
-        detail.name = type(name) == "string" and name or type(link) == "string" and link:match("|h%[(.-)%]|h") or nil
+        if type(link) == "string" then
+          -- Preserve empty enchant and gem fields when reading the signed suffix ID.
+          local suffix = tonumber(link:match("item:%d+:[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d+)[:|]"))
+          if suffix and suffix ~= 0 then detail.suffixID = suffix end
+          detail.displayName = boundedText(link:match("|h%[(.-)%]|h"), 160)
+        end
+        detail.name = type(name) == "string" and name or detail.displayName
         if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
         if slot == 18 and classID == 2 then detail.subclass = subclassID end
       end
