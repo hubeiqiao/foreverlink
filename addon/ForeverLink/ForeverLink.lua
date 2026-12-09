@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.3"
+local VERSION = "0.4.4"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -283,13 +283,35 @@ local function collectPos()
     zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
 end
 
+local function boundedText(text, limit)
+  if type(text) ~= "string" or text == "" then return end
+  local count = 0
+  for offset in text:gmatch("()[%z\1-\127\194-\244]") do
+    if count == limit then return text:sub(1, offset - 1) end
+    count = count + 1
+  end
+  return text
+end
+
+local function questText(text)
+  if type(text) == "string" and not text:lower():find("|hplayer:", 1, true) then
+    return boundedText(text, 300)
+  end
+end
+
+local function objectiveSummary(logIndex)
+  local _, text = api(GetQuestLogQuestText, logIndex)
+  return questText(text)
+end
+
 local function objectivesFor(questID, logIndex)
   local list = {}
   if C_QuestLog and C_QuestLog.GetQuestObjectives then
     local objs = C_QuestLog.GetQuestObjectives(questID)
     if type(objs) == "table" then
       for _, o in ipairs(objs) do
-        list[#list + 1] = { type = o.type, done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
+        list[#list + 1] = { objectiveText = o.type ~= "player" and questText(o.text) or nil, type = o.type,
+          done = o.finished and true or false, have = o.numFulfilled, need = o.numRequired }
       end
       return list
     end
@@ -298,7 +320,8 @@ local function objectivesFor(questID, logIndex)
     for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
       local text, otype, finished = GetQuestLogLeaderBoard(i, logIndex)
       local have, need = (text or ""):match("(%d+)%s*/%s*(%d+)")
-      list[#list + 1] = { type = otype, done = finished and true or false, have = tonumber(have), need = tonumber(need) }
+      list[#list + 1] = { objectiveText = otype ~= "player" and questText(text) or nil, type = otype,
+        done = finished and true or false, have = tonumber(have), need = tonumber(need) }
     end
   end
   return list
@@ -318,7 +341,7 @@ local function collectQuests()
           complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false,
           failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false,
           readyForTurnIn = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id) or nil,
-          objectives = objectivesFor(id, i),
+          objectives = objectivesFor(id, i), objectiveSummary = objectiveSummary(i),
         }
       end
     end
@@ -327,7 +350,9 @@ local function collectQuests()
       local title, level, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
       if isHeader then header = title
       elseif title and id then
-        quests[#quests + 1] = { id = id, title = title, level = level, zone = header, complete = isComplete == 1, failed = isComplete == -1, objectives = objectivesFor(id, i) }
+        quests[#quests + 1] = { id = id, title = title, level = level, zone = header,
+          complete = isComplete == 1, failed = isComplete == -1,
+          objectives = objectivesFor(id, i), objectiveSummary = objectiveSummary(i) }
       end
     end
   else
@@ -800,7 +825,13 @@ local function collectEquip(durabilityOnly)
           detail.enchantText = enchantTooltipText(slot, link)
         end
         local name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subclassID = api(ItemInfo, link or id)
-        detail.name = type(name) == "string" and name or type(link) == "string" and link:match("|h%[(.-)%]|h") or nil
+        if type(link) == "string" then
+          -- Preserve empty enchant and gem fields when reading the signed suffix ID.
+          local suffix = tonumber(link:match("item:%d+:[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d+)[:|]"))
+          if suffix and suffix ~= 0 then detail.suffixID = suffix end
+          detail.displayName = boundedText(link:match("|h%[(.-)%]|h"), 160)
+        end
+        detail.name = type(name) == "string" and name or detail.displayName
         if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
         if slot == 18 and classID == 2 then detail.subclass = subclassID end
       end
@@ -827,6 +858,33 @@ end
 local function attackPower(fn)
   local base, pos, neg = api(fn, "player")
   if type(base) == "number" then return { base = base, pos = pos, neg = neg } end
+end
+
+-- Equip effects such as "Improves your chance to hit by 1%" are not counted by
+-- GetHitModifier or the hit rating APIs in Forever (checked in game, Dec 2026), so
+-- read them from the equipped items' tooltips. Spell hit lines are left out.
+local function equippedHitPercent()
+  equipTooltip = equipTooltip or api(CreateFrame, "GameTooltip", EQUIP_TOOLTIP, UIParent, "GameTooltipTemplate")
+  local tip = equipTooltip
+  if not (tip and GetInventoryItemID) then return end
+  local total, found = 0, false
+  for slot = 1, 19 do
+    if api(GetInventoryItemID, "player", slot) then
+      api(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
+      api(tip.ClearLines, tip)
+      api(tip.SetInventoryItem, tip, "player", slot)
+      for i = 1, api(tip.NumLines, tip) or 0 do
+        local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
+        local text = line and api(line.GetText, line)
+        if type(text) == "string" and #text <= 200 and not text:find("法术", 1, true) and not text:lower():find("spell", 1, true) then
+          local n = text:match("命中几率提高%s*(%d+%.?%d*)%s*%%") or text:match("击中目标的几率提高%s*(%d+%.?%d*)%s*%%") or text:match("[Cc]hance to hit[^%d]-by%s*(%d+%.?%d*)%s*%%")
+          if n then total = total + tonumber(n); found = true end
+        end
+      end
+    end
+  end
+  if found then return total end
+  return 0
 end
 
 local function collectStats()
@@ -858,6 +916,7 @@ local function collectStats()
     manaMax = api(UnitPowerMax, "player", 0) or api(UnitManaMax, "player"),
     ratingBonus = next(ratingBonus) and ratingBonus or nil,
   }
+  if next(data) then data.itemHitPercent = equippedHitPercent() end
   if next(data) then return data end
   return nil, "no supported stat reads"
 end

@@ -8,12 +8,26 @@ export const instructions = 'Start with character using view sources. Classic ad
 export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
 
+function capQuestText(row, field) {
+  const value = row[field]
+  if (typeof value === 'string' && value && !/\|hplayer:/i.test(value)) {
+    row[field] = Array.from(value.slice(0, 600)).slice(0, 300).join('')
+  } else delete row[field]
+}
+
 export function cleanLive(doc) {
   for (const c of Object.values(doc?.characters || {})) {
     const sections = c?.sections || {}
     const player = sections.player?.data
     if (player) for (const field of ['name', 'realm', 'guid']) delete player[field]
-    for (const q of sections.quests?.data?.quests || []) for (const o of q.objectives || []) delete o.text
+    for (const q of sections.quests?.data?.quests || []) {
+      capQuestText(q, 'objectiveSummary')
+      for (const o of q.objectives || []) {
+        delete o.text
+        if (o.type === 'player') delete o.objectiveText
+        else capQuestText(o, 'objectiveText')
+      }
+    }
     for (const e of c?.errors || []) e.data = {err: 'collector_failed'}
     for (const u of Object.values(c?.unavailable || {})) u.reason = 'collector_unavailable'
     for (const macro of sections.macros?.data?.items || []) {

@@ -262,7 +262,8 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     return {...s, objective: L.objective(d),
       ...(s.state === 'available' || s.state === 'needs_level' ? {pickUpFrom: place(db, d.s, L)} : {}),
       turnInTo: s.turnInTo ?? place(db, d.f, L),
-      ...(log ? {progress: (log.objectives || []).map(o => ({text: o.text, done: o.done, have: o.have, need: o.need}))} : {})}
+      ...(log?.objectiveSummary ? {objectiveSummary: log.objectiveSummary} : {}),
+      ...(log ? {progress: (log.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))} : {})}
   })
   const questieSaved = snapshot?.savedUTC?.[String(id).split('-')[0] + '-Questie'] ?? null
   return {

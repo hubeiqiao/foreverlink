@@ -1,6 +1,6 @@
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCash, feedStatus, englishItem, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCash, characterCurrencies, feedStatus, englishItem, itemNames, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -33,7 +33,7 @@ const tool = (name, title, description, extra = {}) => ({
 
 const page = {type: 'integer', minimum: 0, description: 'Skip this many rows in the main list.'}
 export const contextTools = [
-  tool('net_worth', 'Net worth', 'Estimate the owner’s cash, last seen own auction buyouts, and unbound inventory using observed auction prices and vendor values. Includes the private gold goal and a seven-day ledger ETA.'),
+  tool('net_worth', 'Net worth', 'Estimate the owner’s cash, last seen own auction buyouts, and unbound inventory using observed auction prices and vendor values. Shows captured currency balances, the private gold goal and a seven-day ledger ETA.'),
   tool('income', 'Income and expenses', 'Read the owner’s 30-day gold ledger. Shows income and costs by kind, UTC day, and play session, with cash per hour for measured instance windows and the five-entry lockout window.'),
   tool('attunements', 'Attunements and keys', 'Read saved attunement completion, the next steps and their IDs and locations, and owned key items such as the Seal of Ascension. Use search or offset to browse.', {
     search: {type: 'string', description: 'Match an attunement name, group or ID.'}, offset: page,
@@ -444,12 +444,14 @@ function nextSteps(view) {
 
 export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now() / 1000, db = null, gear = null) {
   const char = snapshot?.characters?.find(c => c.context && (!args.id || args.id === c.id))
-  const c = live?.characters?.[char?.id]
+  const c = live?.characters?.[char?.id ?? args.id]
+  const currencies = toolName === 'net_worth' ? characterCurrencies(c) : undefined
+  const balances = currencies ? {currencies} : {}
   const feed = feedStatus(live, c, now)
   if (!char && toolName === 'attunements') {
     return {character: args.id ?? null, feed, ...attunements({ctx: {}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
   }
-  if (!char) return {character: args.id ?? null, status: 'unknown', feed, as_of: null,
+  if (!char) return {character: args.id ?? null, status: 'unknown', feed, as_of: null, ...balances,
     reason: 'This tool needs an owner character context snapshot.'}
   const view = {snapshot, ctx: char.context, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
@@ -460,5 +462,5 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   }
   const run = {net_worth: netWorth, income, attunements, reputation_plan: reputationPlan, next_steps: nextSteps}[toolName]
   if (!run) throw Error('Unknown context tool')
-  return {character: char.id, feed, ...run(view)}
+  return {character: char.id, feed, ...run(view), ...balances}
 }

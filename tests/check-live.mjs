@@ -2,9 +2,11 @@
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { liveQuery, feedStatus, characterState } from '../server/live-tools.mjs'
+import { assembleState, callTool } from '../server/mcp-core.mjs'
+import { resolveTool } from '../server/tool-query.mjs'
 
 const live = JSON.parse(fs.readFileSync(process.argv[2]))
-const snapshot = {characters: [{id: 'x-1', market: 'm', questieCompleted: [1, 2, 3]}], markets: {m: {'2452': {copper: 70, scanDay: '2020-01-01'}, '9999': {copper: 5, scanDay: '2026-12-01'}}}}
+const snapshot = {characters: [{id: 'x-1', market: 'm', context: {}, questieCompleted: [1, 2, 3]}], markets: {m: {'2452': {copper: 70, scanDay: '2020-01-01'}, '9999': {copper: 5, scanDay: '2026-12-01'}}}}
 // The harness clock is fixed in 2026-12; pretend we query 10 s after the newest record.
 const now = Math.max(...Object.values(live.characters['x-1'].sections).map(s => s.observedAt)) + 10
 live.heartbeat.at = now - 5
@@ -19,12 +21,20 @@ assert.equal(state.auras.buffs[0].remainingSeconds, 200 - state.auras.ageSeconds
 assert.equal(state.played.totalSeconds, 50000)
 assert.equal(state.meta.ridingRank, 75)
 assert.ok(state.stats.eventTime)
+const input = assembleState(snapshot, structuredClone(live))
+const read = (tool, view) => callTool(resolveTool(tool, {view}), {view}, input, now).structuredContent
+const stamp = {src: state.meta.source, as_of: state.meta.eventTime}
+const currencies = {list: [{id: 7, name: 'Badge', quantity: 3, ...stamp}], source: state.meta.source, ...stamp}
+assert.deepEqual(read('economy', 'wealth').currencies, currencies)
+assert.deepEqual(read('character', 'overview').characters[0].currencies, currencies)
 
 const q = liveQuery(snapshot, live, 'quests', {}, now)
 assert.equal(q.feed.status, 'live')
 assert.equal(q.count, 2)
 assert.deepEqual(q.readyToTurnIn, ['Bloodscalp Insight'])
 assert.equal(q.quests[0].objectives[0].remaining, 7)
+assert.equal(read('journal', 'quests').quests[0].objectives[0].text, 'Stranglethorn Raptor slain: 3/10')
+assert.equal(read('journal', 'quests').quests[0].objectiveSummary, 'Speak to the marshal to receive a disguise.')
 assert.equal(q.questieCompletedCount, 3)
 
 const p = liveQuery(snapshot, live, 'professions', {}, now)

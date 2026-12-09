@@ -67,6 +67,8 @@ function raidReadinessUsesDatedCaptures() {
   const ratingOnly = {...live, characters: {[id]: {sections: {...c.sections, stats: sec({ratingBonus: {rangedHit: 1}})}}}}
   assert.equal(raid(offline, ratingOnly).hit.hitModifier, 0)
   assert.equal(raid(snapshot, ratingOnly).hit.rangedHitRatingBonus, 1)
+  assert.equal(raid(snapshot, ratingOnly).hit.totalPercent, 1)
+  assert.equal(raid(snapshot, {...live, characters: {[id]: {sections: {...c.sections, stats: sec({hitModifier: 2, ratingBonus: {rangedHit: 1.8999999761581}, itemHitPercent: 1})}}}}).hit.totalPercent, 4.9)
   assert.equal(raid(snapshot, null).hit, null)
   const equipment = {...snapshot, savedUTC: {'synthetic-BagBrother': stamp(now - 100)},
     characters: [{...char, equipment: [{slot: 3, id: 12, cur: 4, max: 20}]}]}

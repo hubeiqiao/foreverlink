@@ -1,7 +1,7 @@
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterState, englishItem, inventoryCapture, itemNames} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCurrencies, characterState, englishItem, inventoryCapture, itemNames} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
@@ -11,7 +11,7 @@ import {cardTool} from './character-card.mjs'
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
-  description: {summary: 'Which character is available?', character: 'Show character state, bank contents, equipped items and enchants. Use section "bank" or "bags" for an inventory list.',
+  description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank contents, equipped items and enchants. Use section "bank" or "bags" for an inventory list.',
     price: 'What was the last observed item price?'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
@@ -37,7 +37,7 @@ const groups = {
   equipment: {question: 'What gear and enchants do I have, and which upgrades give the most per gold?', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
-  economy: {question: 'What is my gold position, and what can I buy, craft or sell?', views: {
+  economy: {question: 'What are my gold and currency balances, and what can I buy, craft or sell?', views: {
     wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
     listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
   }},
@@ -165,6 +165,13 @@ function queryTool(name, args, input, now) {
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db)
   if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
+  if (name === 'summary') {
+    const out = query(d, name, args)
+    return {...out, characters: out.characters.map(char => {
+      const currencies = characterCurrencies(live?.characters?.[char.id])
+      return currencies ? {...char, currencies} : char
+    })}
+  }
   if (name === 'price') return priceNow(d, live, args, now, db)
   return query(d, name, args)
 }

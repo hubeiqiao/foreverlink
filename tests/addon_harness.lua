@@ -46,8 +46,14 @@ function CreateFrame(kind, name)
       end
     end
     function f:SetInventoryItem(unit, slot)
-      assert(unit == "player" and slot == 2)
-      setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+      assert(unit == "player")
+      if slot == 11 then
+        setLines(self, {"Fixture Belt", "Equip: Improves your chance to hit with ranged weapons by 1.0%.", "Equip: Improves your chance to hit with spells by 1%."})
+      elseif slot == 2 then
+        setLines(self, {"Fixture Necklace", "Soulbound", "+3 Stamina", "+7 Fixture Agility", "Durability 30 / 40"})
+      else
+        setLines(self, {})
+      end
     end
     function f:SetHyperlink(link)
       assert(link:find("item:15411:0:0", 1, true), "only the enchant field should change")
@@ -137,7 +143,9 @@ local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
 function GetQuestID() return 92533 end
-function GetInventoryItemID(_, slot) return ({ [0] = 3030, [2] = 15411, [11] = 19325 })[slot] end
+function GetInventoryItemID(_, slot)
+  return ({ [0] = 3030, [2] = 15411, [11] = 19325, [15] = scenario == "basic" and 10249 or nil })[slot]
+end
 local combat = false
 local attackPower, durability = 800, 35
 if scenario ~= "no-state-apis" then
@@ -158,7 +166,8 @@ if scenario ~= "no-state-apis" then
   CR_HIT_RANGED = 8
   function GetCombatRatingBonus() return 2.5 end
   function GetInventoryItemLink(_, slot)
-    return ({ [2] = "|Hitem:15411:1503:0|h[Neck]|h", [11] = "|Hitem:19325::0|h[Ring]|h" })[slot]
+    return ({ [2] = "|Hitem:15411:1503:0|h[Neck]|h", [11] = "|Hitem:19325::0:0:0:0:0:42|h[Ring]|h",
+      [15] = scenario == "basic" and "|Hitem:10249::::::-15:42|h[大师披风 of the Monkey]|h" })[slot]
   end
   function GetInventoryItemDurability(slot)
     assert(type(slot) == "number", "durability API requires an inventory slot")
@@ -233,6 +242,23 @@ C_QuestLog = {
   IsFailed = function() return false end,
   GetQuestObjectives = function(id) for _, e in ipairs(entries) do if e.questID == id then return e.objectives end end end,
 }
+function GetQuestLogQuestText(i)
+  if i == 2 then return "Long description", "Speak to the marshal to receive a disguise." end
+  if i == 3 then return "Long description", string.rep("雪", 301) end
+end
+if scenario == "legacy-state-apis" then
+  C_QuestLog = nil
+  function GetNumQuestLogEntries() return #entries end
+  function GetQuestLogTitle(i)
+    local e = entries[i]
+    return e.title, e.level, nil, e.isHeader, nil, e.complete and 1, nil, e.questID
+  end
+  function GetNumQuestLeaderBoards(i) return #(entries[i].objectives or {}) end
+  function GetQuestLogLeaderBoard(i, logIndex)
+    local o = entries[logIndex].objectives[i]
+    return o.text, o.type, o.finished
+  end
+end
 function GetProfessions() return 1, nil, nil, 2, 3 end
 local profs = { { "Alchemy", 150, 225, 171 }, [2] = { "Fishing", 75, 150, 356 }, [3] = { "Cooking", 120, 150, 185 } }
 function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
@@ -452,6 +478,15 @@ if scenario == "basic" then
   assert(equipment:find('"enchantText":"+7 Fixture Agility"', 1, true), "missing applied enchant text")
   assert(not equipment:find("Soulbound", 1, true), "inventory-only line is not an enchant")
   assert(not equipment:find("enchantUnknown", 1, true), "empty enchant field means no enchant")
+  assert(equipment:find('"suffixID":-15', 1, true), "missing signed suffix ID")
+  assert(equipment:find('"displayName":"大师披风 of the Monkey"', 1, true), "missing full link name")
+  assert(not equipment:find('"suffixID":0', 1, true), "zero means no suffix")
+  assert(output:find('"quantity":3', 1, true), "missing captured currency quantity")
+end
+if scenario == "basic" or scenario == "legacy-state-apis" then
+  assert(output:find('"objectiveText":"Stranglethorn Raptor slain: 3/10"', 1, true), "missing objective text")
+  assert(output:find('"objectiveSummary":"Speak to the marshal to receive a disguise."', 1, true), "missing objective summary")
+  assert(not output:find("Long description", 1, true), "long quest description was collected")
 end
 for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
   assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)

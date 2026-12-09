@@ -242,12 +242,13 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['stats']['rangedDamage'], {'min': 150, 'max': 200, 'speed': 2.8})
                 self.assertEqual(data['stats']['attributes']['agility'], 104)
                 self.assertEqual(data['stats']['ratingBonus']['rangedHit'], 2.5)
+                self.assertEqual(data['stats'].get('itemHitPercent'), 1 if scenario == 'basic' else None)
                 self.assertNotIn('meleeCrit', data['stats'])
-                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411'}
+                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411', 'displayName': 'Neck'}
                 if scenario == 'basic':
                     expected['enchantText'] = '+7 Fixture Agility'
                 self.assertEqual(data['equip']['items'][0], [2, 15411, expected])
-                self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325'}])
+                self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325', 'displayName': 'Ring'}])
                 self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
                 self.assertEqual(data['pet']['name'], 'Testcat')
                 self.assertEqual(data['pet']['trainingPoints'], 130)
@@ -363,6 +364,9 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(raptor['title'], 'Raptor Mastery | test')
         self.assertEqual(raptor['objectives'][0]['have'], 3)
         self.assertEqual(raptor['objectives'][0]['need'], 10)
+        self.assertEqual(raptor['objectives'][0]['objectiveText'], 'Stranglethorn Raptor slain: 3/10')
+        self.assertEqual(raptor['objectiveSummary'], 'Speak to the marshal to receive a disguise.')
+        self.assertEqual(q['quests'][1]['objectiveSummary'], '雪' * 300)
         self.assertTrue(q['quests'][1]['complete'])
         self.assertEqual(c['recipes']['Alchemy']['data']['recipes'][0]['mats'], [[2453, 1], [2452, 1]])
         self.assertEqual(dict(map(tuple, c['sections']['bags']['data']['items'])), {2452: 4, 2453: 10, 3030: 100})
@@ -376,7 +380,10 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(st.data['probe']['seen'].keys() >= {'clog-nopad@general.log', 'clog-padded@general.log'}, True)
         pos = c['sections']['pos']['data']
         self.assertEqual((pos['map'], pos['x'], pos['y'], pos['localMap']), ('冬泉谷', 54.9, 51.0, '麦索瑞尔'))
-        self.assertEqual([row[:2] for row in c['sections']['equip']['data']['items']], [[2, 15411], [11, 19325]])
+        equipped = c['sections']['equip']['data']['items']
+        self.assertEqual([row[:2] for row in equipped], [[2, 15411], [11, 19325], [15, 10249]])
+        self.assertEqual(equipped[2][2]['suffixID'], -15)
+        self.assertEqual(equipped[2][2]['displayName'], '大师披风 of the Monkey')
         tal = c['sections']['talents']['data']
         self.assertEqual((tal['active'], tal['unspent']), (1, 0))
         g1 = tal['groups'][0]['trees']
