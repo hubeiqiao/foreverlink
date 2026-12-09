@@ -36,6 +36,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
 
+它还会读取你角色在官方[英雄榜](#没装插件也能用英雄榜)上的页面，所以插件还没发数据时，装备、天赋、属性和专业也能问。
+
 <p align="center">
   <a href="docs/EXAMPLES.zh-CN.md#金币这周哪里刷金最快"><img src="docs/assets/examples/gold.png" alt="ChatGPT 真实截图：本周各区域每小时金币收益，以及距离 900g 目标的进度（现有 329.72g）" width="49%"></a>
   <a href="docs/EXAMPLES.zh-CN.md#任务现在有哪些可以交接下来做什么"><img src="docs/assets/examples/quests.png" alt="ChatGPT 真实截图：36 个进行中的任务，其中 4 个可以交，附交给谁和地点" width="49%"></a>
@@ -259,6 +261,8 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 暴雪没有明确批准读取游戏文件的配套程序。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。这一条针对的是读取内存或网络流量的工具，没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
 
 ## 常见问题
+
+**ChatGPT 不是已经能看英雄榜了吗？** ForeverLink 也能读：告诉它角色的名字和姓氏，它会从官方英雄榜拿到装备、附魔、随机词缀、天赋、属性、装备命中和专业。英雄榜要下线后才更新，也只到身上穿的为止。插件再补上背包、银行、任务、拍卖价格、代币和游戏中的实时更新。[详情](#没装插件也能用英雄榜)
 
 **不装其他插件能用吗？** 能。ForeverLink 插件提供实时角色数据和一份简短的保存备份。装上其他插件能解锁更丰富的任务、库存、经济和准备视图。[支持的插件](docs/ADDONS.md)
 

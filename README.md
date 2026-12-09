@@ -36,6 +36,8 @@ https://github.com/user-attachments/assets/981a1b95-e7f5-467a-94c9-c7a5646f44d6
 
 A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
 
+It also reads your character's official [WoW Forever Armory](#without-the-addon-the-armory) page, so gear, talents, stats and professions work even before the addon has sent anything.
+
 <p align="center">
   <a href="docs/EXAMPLES.md#gold-where-did-i-earn-the-most-per-hour"><img src="docs/assets/examples/gold.png" alt="Real ChatGPT capture: gold per hour by zone this week, and 329.72g of a 900g goal" width="49%"></a>
   <a href="docs/EXAMPLES.md#quests-what-can-i-turn-in-and-what-next"><img src="docs/assets/examples/quests.png" alt="Real ChatGPT capture: 36 active quests, four ready to turn in, with who to turn them in to and where" width="49%"></a>
@@ -259,6 +261,8 @@ Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/0
 Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
 
 ## FAQ
+
+**Doesn't ChatGPT already read my Armory?** ForeverLink reads it too: give it your character's name and surname and it pulls gear, enchants, random suffixes, talents, stats, hit from gear and professions from the official Armory. The Armory only updates after you log out and stops at what you wear. The addon adds bags, bank, quests, auction prices, currencies and live updates while you play. [Details](#without-the-addon-the-armory)
 
 **Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 
