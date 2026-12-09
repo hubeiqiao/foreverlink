@@ -7,7 +7,7 @@ import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
-  rateLimited, redirects, registry, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirects, registry, reviewAccess, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
 
@@ -192,13 +192,17 @@ async function authorize(req, env, url) {
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
     return armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
   }
+  const review = reviewAccess(env)
   if (!Object.hasOwn(input, 'confirmation')) {
     const value = parsePair(input.pair)
     const hash = value && await linkCodeHash(env, value)
-    const outcome = await control.probePair(await rateKey(req, env), hash)
+    const isReview = Boolean(review && value && sameSecret(value, review.code))
+    const outcome = await control.probePair(await rateKey(req, env), hash, isReview)
     if (outcome.retry) return consent(redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
-    if (!outcome.account) return invalidPair()
-    const details = await accountStub(env, outcome.account).pairDetails(hash)
+    if (!outcome.account && !outcome.review) return invalidPair()
+    const details = outcome.review
+      ? await accountStub(env, review.account).reviewDetails()
+      : await accountStub(env, outcome.account).pairDetails(hash)
     if (!details) return invalidPair()
     const signature = await mac(env.CLOUD_SIGNING_KEY, ticketMessage(hash))
     return consent(redirect, '', 200, undefined, {...details, ticket: hash + '.' + signature})
@@ -206,11 +210,16 @@ async function authorize(req, env, url) {
   const proof = /^([\w-]{43})\.([\w-]{43})$/.exec(input.confirmation)
   if (!proof || !await verifyMac(env.CLOUD_SIGNING_KEY, ticketMessage(proof[1]), proof[2])) return invalidPair()
   const hash = proof[1]
-  const account = await control.pairAccount(hash)
+  // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
+  const isReview = Boolean(review && sameSecret(hash, await linkCodeHash(env, review.code)))
+  const account = isReview ? review.account : await control.pairAccount(hash)
   if (!account) return invalidPair()
   const grant = random(16)
   const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
-  const outcome = await accountStub(env, account).authorize(hash, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+  const pending = {...flow, codeUntil: Date.now() + codeTTL}
+  const outcome = isReview
+    ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
+    : await accountStub(env, account).authorize(hash, grant, code.hash, pending)
   if (outcome === 'limit') return consent(redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return consent(redirect, 'That code has expired or has already been used.', 403)
   return authorizationResponse(url.origin, redirect, state, 'code', code.value)

@@ -211,6 +211,27 @@ export class CloudAccount extends DurableObject {
     })
   }
 
+  // Reviewer access never consumes a code. At the connection limit the grant that lapses first makes room,
+  // so the shared reviewer code keeps working for later reviews.
+  reviewDetails() {
+    const account = this.#account()
+    return account ? {label: account.label ?? null, expires: Date.now() + pairTTL} : null
+  }
+
+  reviewAuthorize(id, code, flow) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now()
+      if (!this.#account()) return 'invalid'
+      if (this.#activeGrants(now) >= 16) {
+        const [oldest] = [...this.#kv.list({prefix: 'grant:'})]
+          .sort(([, a], [, b]) => (a.refreshUntil ?? a.codeUntil) - (b.refreshUntil ?? b.codeUntil))[0]
+        this.#kv.delete(oldest)
+      }
+      this.#kv.put('grant:' + id, {...flow, code})
+      return 'ok'
+    })
+  }
+
   #activeGrants(now) {
     let active = 0
     for (const [key, grant] of this.#kv.list({prefix: 'grant:'})) {

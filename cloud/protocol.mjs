@@ -144,6 +144,23 @@ export function pairingCode() {
   return value
 }
 
+// Compares two short secrets without returning early on the first differing character.
+export function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
+  let difference = 0
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return difference === 0
+}
+
+// The operator's reviewer access: a reusable pairing code that only ever grants one configured account.
+// It is active only when both values are set and well formed.
+export function reviewAccess(env) {
+  const code = typeof env.CLOUD_REVIEW_CODE === 'string' && pairingPattern.test(env.CLOUD_REVIEW_CODE) ? env.CLOUD_REVIEW_CODE : null
+  const account = typeof env.CLOUD_REVIEW_ACCOUNT === 'string' && /^[\w-]{22}$/.test(env.CLOUD_REVIEW_ACCOUNT)
+    ? env.CLOUD_REVIEW_ACCOUNT : null
+  return code && account ? {code, account} : null
+}
+
 export const parsePair = value => typeof value === 'string' && pairingPattern.test(value.trim().toUpperCase())
   ? value.trim().toUpperCase() : null
 export const accountStub = (env, id) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(id))

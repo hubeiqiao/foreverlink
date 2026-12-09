@@ -41,7 +41,8 @@ export class CloudRegistry extends DurableObject {
     return 0
   }
 
-  probePair(address, hash) {
+  // A matched reviewer code passes the same lock and backoff checks as any code but, being valid, records no failure.
+  probePair(address, hash, review = false) {
     const now = Date.now()
     const period = bucket(now, minute)
     const expiry = (period + 1) * minute
@@ -55,6 +56,7 @@ export class CloudRegistry extends DurableObject {
     const failures = counter(sql, global)
     // After a burst of failures, back off prefixes that failed while allowing a fresh prefix to pair.
     if (attempts >= 10 || (attempts > 0 && failures >= pairingFailureCeiling)) return {retry: seconds(now, expiry)}
+    if (review) return {review: true}
     const account = hash && this.pairAccount(hash)
     if (account) return {account}
     this.ctx.storage.transactionSync(() => {

@@ -41,5 +41,9 @@ last-upload*
 !data/forever_news_seed.json
 !data/foreverlink-icons.json
 !demo/character.json
+!/plugins/foreverlink/plugin.json
+!/plugins/foreverlink/mcp.json
+!/server.json
+dist/
 
 /_status.md

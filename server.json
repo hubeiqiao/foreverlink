@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.hubeiqiao/foreverlink",
+  "title": "ForeverLink",
+  "description": "Read-only access to your own WoW Forever character: gear, quests, gold and raid readiness.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/hubeiqiao/foreverlink",
+  "repository": {
+    "url": "https://github.com/hubeiqiao/foreverlink",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.wowforeverlink.com/mcp"
+    }
+  ]
+}
