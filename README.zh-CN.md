@@ -255,7 +255,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 - ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://foreverlink-cloud.hubeiqiao.workers.dev/privacy) · [服务条款](https://foreverlink-cloud.hubeiqiao.workers.dev/terms)
 - Cloudflare 模式下，companion 会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止 companion。想清除远端数据，删除 Worker 的存储和 OAuth KV。
 - 关联英雄榜角色后，服务器会从 worldofwarcraft.blizzard.com 请求这一个角色的公开英雄榜页面，并把关联信息和精简摘要与你的其他数据保存在一起。它不会列出或搜索其他角色。
-- SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
+- SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。通过 ForeverLink Cloud 时最多每 30 秒上传一次。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
 - 上架价格是观测值，销售收入来自能归属到你的结果，采集不完整时有些字段可能未知。输出循环建议目前只覆盖猎人。插件和 companion 只读取游戏数据，不执行任何游戏操作。
 
 ## 暴雪政策
