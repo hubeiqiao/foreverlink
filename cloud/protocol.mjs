@@ -7,7 +7,16 @@ export const hour = 3600_000
 export const day = 24 * hour
 export const idleTTL = 90 * day
 export const onboardingTTL = 7 * day
-export const pairTTL = 10 * 60_000
+// One pairing code connects several AI apps in one sitting: it lasts half an hour and works for a few connections.
+export const pairTTL = 30 * 60_000
+export const pairUses = 6
+// Each account can mint a limited number of codes per hour. The companion reuses its current code, so this is rarely met.
+export const pairWindow = hour
+export const pairLimit = 10
+// An unconfirmed Armory lookup is kept this long.
+export const armoryTTL = 10 * 60_000
+// The companion's local pairing page. The consent page links to it.
+export const pairPage = 'http://127.0.0.1:47615/'
 export const codeTTL = 2 * 60_000
 export const accessTTL = 15 * 60_000
 export const refreshTTL = 90 * day

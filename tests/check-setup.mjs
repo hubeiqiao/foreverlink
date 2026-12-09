@@ -234,19 +234,40 @@ test('Cloud choice registers, installs uploading autostart, and prints pairing i
   const output = await f.invoke('4\n')
   assert.match(output, /ForeverLink Cloud \(easiest\)/)
   assert.match(output, /Pairing code: ABCD2345/)
-  assert.ok(output.includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector in ChatGPT or Claude'))
-  assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:/)
+  assert.ok(output.includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector in ChatGPT, Claude or another AI app'))
+  assert.match(output, /One code connects up to 6 apps within 30 minutes/)
+  assert.match(output, /ForeverLink Pairing — desktop shortcut added, open in your browser/)
+  assert.match(output, /ForeverLink Pairing is open in your browser\. It shows a code with a Copy button/)
+  assert.ok(output.includes('http://127.0.0.1:47615/'))
+  assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:|--pair\b/)
   const indices = f.calls.map(({args}) => args.at(-1))
   assert.ok(indices.includes('--register-cloud'))
   assert.ok(indices.indexOf('--install') > indices.indexOf('--register-cloud'))
+  // The page opens only after the companion that serves it is installed, and setup never serves it itself.
+  assert.ok(indices.indexOf('--open-only') > indices.indexOf('--install'))
+  assert.ok(f.calls.some(({args}) => args.at(-1) === '--open-only' && args.includes('--pair-page')))
+  assert.ok(indices.includes('--pairing-shortcut'))
   assert.ok(!indices.includes('deploy'))
+})
+
+test('Cloud setup still prints the code when the pairing page cannot open', async t => {
+  const f = fixture(t)
+  const output = await f.invoke('4\n', {run(command, args) {
+    if (args.includes('-c')) return {status: 0, stdout: JSON.stringify(join(f.dir, 'Python/python'))}
+    if (args.includes('--register-cloud')) return {status: 0, stdout: f.cloud.stdout}
+    if (args.includes('--open-only') || args.includes('--pairing-shortcut')) return {status: 1, stdout: ''}
+    return {status: 0, stdout: ''}
+  }})
+  assert.match(output, /Pairing code: ABCD2345/)
+  assert.match(output, /ForeverLink Pairing — no desktop shortcut, open http:\/\/127\.0\.0\.1:47615\/ once the companion runs/)
+  assert.match(output, /\nForeverLink Pairing shows a code with a Copy button/)
 })
 
 test('Cloud setup names the MCP URL the companion reports for an existing saved origin', async t => {
   const f = fixture(t)
   f.cloud.stdout = 'Pairing code: ABCD2345\nAdd https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.\n'
   const output = await f.invoke('4\n')
-  assert.ok(output.includes('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT or Claude'))
+  assert.ok(output.includes('Add https://foreverlink-cloud.hubeiqiao.workers.dev/mcp as a custom connector in ChatGPT, Claude'))
   assert.ok(!output.includes('mcp.wowforeverlink.com'))
   f.cloud.stdout = 'Pairing code: ABCD2345\nAdd https://evil.example/mcp" onload as a custom connector\n'
   assert.ok((await f.invoke('4\n')).includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector'))
@@ -258,7 +279,9 @@ test('Cloud preview does not register or install uploading autostart', async t =
   assert.match(output, /Would register with ForeverLink Cloud/)
   assert.match(output, /Would run companion\/launch_agent\.py --install\./)
   assert.doesNotMatch(output, /Pairing code:/)
-  assert.ok(f.calls.every(({args}) => !args.includes('--register-cloud') && !args.includes('--install')))
+  assert.match(output, /Would add a ForeverLink Pairing shortcut/)
+  assert.ok(f.calls.every(({args}) => !args.includes('--register-cloud') && !args.includes('--install') &&
+    !args.includes('--pair-page') && !args.includes('--pairing-shortcut')))
 })
 
 test('Windows launcher uses CRLF exclusively', () => {

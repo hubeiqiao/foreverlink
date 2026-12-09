@@ -96,7 +96,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | 模式 | 客户端 | companion 把数据发到哪里 |
 | --- | --- | --- |
 | **本地（stdio）** | Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 stdio MCP 客户端 | 你电脑上的客户端进程。不需要服务器，也不需要 Cloudflare 账号。 |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用一次性配对码，没装插件也可以只填英雄榜角色。 |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用电脑上 ForeverLink Pairing 页面给出的短时配对码，没装插件也可以只填英雄榜角色。 |
 | **自托管（HTTPS + OAuth）** | ChatGPT 和兼容的远程 MCP 客户端 | 你自己 Cloudflare 账号里的 Worker 和存储。用 Workers 免费版时只需要一个 SQLite Durable Object 和一个 KV 命名空间。 |
 
 | 工具 | 视图 |
@@ -146,7 +146,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **No addon? Use your Armory character**，输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 快速开始
 
@@ -218,16 +218,16 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 ### ForeverLink Cloud 设置
 
-1. 把 ForeverLink 放在长期使用的目录下。在该目录运行 `npm run setup`（Windows 可双击 `Setup-ForeverLink.cmd`），选择 **ForeverLink Cloud (easiest)**。向导会注册托管账号、设置伴侣程序登录时启动并显示八位配对码。
+1. 把 ForeverLink 放在长期使用的目录下。在该目录运行 `npm run setup`（Windows 可双击 `Setup-ForeverLink.cmd`），选择 **ForeverLink Cloud (easiest)**。向导会注册托管账号、设置伴侣程序登录时启动，并在浏览器打开 **ForeverLink Pairing**。这个页面运行在你自己的电脑上，显示八位配对码和 **复制** 按钮。向导还会在桌面添加 **ForeverLink Pairing** 快捷方式，以后随时可以再打开。
 2. 登录角色并执行 `/reload`，让伴侣程序上传数据。在 ChatGPT 网页版打开 **Plugins** 或 **Apps**，选择 **Add custom MCP server**，填入 `https://mcp.wowforeverlink.com/mcp`，选择 **OAuth** 并使用动态客户端注册。
-3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**，在 ForeverLink 授权页面亲自输入配对码，点 **Continue**，再选择 **Allow read access**。配对码有效期为十分钟，过期可运行 `python3 companion/companion.py --pair` 获取新码（Windows 可用 `python`）。
+3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**，把配对码粘贴到 ForeverLink 授权页面，点 **继续**（英文界面为 **Continue**），再选择 **允许读取**（**Allow read access**）。一个配对码 30 分钟内最多可连接六个应用，一次就能把 ChatGPT、Claude、WorkBuddy 等都连上。用完后打开桌面快捷方式（或 `http://127.0.0.1:47615/`），点 **换一个配对码**。伴侣程序运行时这个页面就可用，开机登录后它会自动运行。在终端运行 `python3 companion/companion.py --pair` 也能看到同一个配对码（Windows 可用 `python`）。
 4. 新开对话，选择 `@ForeverLink`，让 ChatGPT 调用 `character` 的 `sources` 视图，确认实时数据带有近期时间戳。[ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 建立的连接和伴侣程序可以照常使用，无需改动。
 
 ### 国服与国内 AI 应用
 
-ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧服用法相同。支持远程 MCP 和浏览器授权的国内 AI 应用，都可以连接 ForeverLink Cloud。先按上面第 1、2 步装好伴侣程序、拿到配对码。
+ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧服用法相同。支持远程 MCP 和浏览器授权的国内 AI 应用，都可以连接 ForeverLink Cloud。先按上面第 1、2 步装好伴侣程序。需要配对码时，打开桌面上的 **ForeverLink Pairing** 快捷方式，点 **获取配对码** 再点 **复制**。浏览器为中文时，授权页面也会显示中文。
 
 **WorkBuddy**：打开「专家·技能·连接器」→「连接器」→「自定义连接器」→「添加 MCP」，在配置里加入下面这一项，保存后点「信任」，再点「连接」。浏览器会打开 ForeverLink 授权页，填入配对码并允许读取，回到 WorkBuddy 后 ForeverLink 旁边亮绿点即可。
 

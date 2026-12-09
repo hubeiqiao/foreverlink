@@ -6,7 +6,7 @@ import {themed} from './theme.mjs'
 import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
-  form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairTTL, parsePair, random,
+  form, identify, InputError, json, liveInterval, mac, noStore, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -51,7 +51,19 @@ async function pair(req, env) {
   const result = await accountStub(env, token.account).pair(token.hash, hashes)
   if (result.denied) return uploadDenied()
   if (result.retry) return rateLimited('pairing_limit', 'Too many pairing codes. Try again later.', result.retry)
-  return json(201, {pairing_code: codes[result.index], expires_in: pairTTL / 1000, active_connections: result.connections})
+  return json(201, {pairing_code: codes[result.index], pairing_id: result.id, expires_in: pairTTL / 1000,
+    uses_left: result.uses, active_connections: result.connections})
+}
+
+// Lets the companion keep showing its current code while that code still works.
+async function pairStatus(req, env) {
+  const token = await ownerToken(req, env)
+  if (!token) return uploadDenied()
+  const result = await accountStub(env, token.account).pairStatus(token.hash)
+  if (result.denied) return uploadDenied()
+  return json(200, {pairing_id: result.id, uses_left: result.uses,
+    expires_in: result.expires ? Math.max(0, Math.floor((result.expires - Date.now()) / 1000)) : 0,
+    active_connections: result.connections})
 }
 
 async function rotate(req, env) {
@@ -108,53 +120,101 @@ const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
 const alert = message => message ? `<p class="alert" role="alert">${message}</p>` : ''
 
+// The consent page follows the browser's first language: Chinese for zh, otherwise English.
+const language = req => /^\s*zh\b/i.test(req.headers.get('Accept-Language') ?? '') ? 'zh' : 'en'
+const pairLink = text => `<a href="${pairPage}" target="_blank" rel="noopener noreferrer">${text}</a>`
+const strings = {
+  en: {
+    lang: 'en', provider: name => name,
+    title: provider => `Connect ForeverLink to ${provider}`,
+    dest: host => `After you allow access, you’ll return to <strong class="pill">${host}</strong>`,
+    scope: provider => `Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.`,
+    safe: 'It can’t change your character or play the game.',
+    character: 'Character', expires: time => `Code expires at ${time} UTC`,
+    code: 'Pairing code',
+    hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
+    allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
+    armory: 'No addon? Use your Armory character', region: 'Region',
+    messages: {},
+  },
+  zh: {
+    lang: 'zh-CN', provider: name => name === 'a desktop app' ? '桌面应用' : name,
+    title: provider => `将 ForeverLink 连接到 ${provider}`,
+    dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
+    scope: provider => `允许 ${provider} 读取你的魔兽世界：无限角色的装备、背包、任务、专业、拍卖和游戏动态。`,
+    safe: '它不能修改你的角色，也不能代你玩游戏。',
+    character: '角色', expires: time => `配对码将于 UTC ${time} 过期`,
+    code: '配对码',
+    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
+    allow: '允许读取', next: '继续', cancel: '取消',
+    armory: '没装插件？使用英雄榜角色', region: '地区',
+    messages: {
+      'That code is invalid or expired. Open ForeverLink Pairing for a new code.': '配对码无效或已过期。请打开 ForeverLink Pairing 获取新的配对码。',
+      'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.': '配对码已过期或连接次数已用完。请打开 ForeverLink Pairing 获取新的配对码。',
+      'Too many attempts. Try again in a minute.': '尝试次数过多，请一分钟后再试。',
+      'This account has too many connections. Disconnect an existing connection first.': '这个账号的连接太多了，请先断开一个已有连接。',
+      'Too many lookups. Try again in a minute.': '查询次数过多，请一分钟后再试。',
+      'Enter the character’s name and surname, like Name Surname.': '请输入角色的名字和姓氏，例如 Name Surname。',
+      [NOT_FOUND + ' Check the spelling and region.']: '英雄榜只显示 10 级以上并已下线的角色。请检查拼写和地区。',
+      'The Armory could not be reached. Try again in a few minutes.': '暂时无法访问英雄榜，请几分钟后再试。',
+      'Try again in a few minutes.': '请几分钟后再试。',
+      'That confirmation has expired. Enter the character again.': '确认已过期，请重新输入角色。',
+      'Too many new accounts. Try again later.': '新账号过多，请稍后再试。',
+    },
+  },
+}
+const invalidPairMessage = 'That code is invalid or expired. Open ForeverLink Pairing for a new code.'
+const usedPairMessage = 'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.'
+
 // With an entry, the form repeats what was typed and holds the message, so the focus lands beside it.
-function armoryForm(entry, message) {
+function armoryForm(t, entry, message) {
   const region = entry?.region === 'eu' ? 'eu' : 'us'
   const value = typeof entry?.armory === 'string' ? ` value="${escapeHtml(entry.armory.slice(0, 80))}"` : ''
   return `<form class="decide armory" method="post">
-    <h2 id="armory-title">No addon? Use your Armory character</h2>
+    <h2 id="armory-title">${t.armory}</h2>
     ${entry ? alert(message) : ''}
     <input class="name" name="armory" type="text" required${entry ? ' autofocus' : ''}${value} aria-labelledby="armory-title" placeholder="Name Surname" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="49" enterkeyhint="go">
-    <div class="region" role="radiogroup" aria-label="Region">
+    <div class="region" role="radiogroup" aria-label="${t.region}">
       <label><input type="radio" name="region" value="us"${region === 'us' ? ' checked' : ''}><span>US</span></label>
       <label><input type="radio" name="region" value="eu"${region === 'eu' ? ' checked' : ''}><span>EU</span></label>
     </div>
-    <div class="actions"><button class="quiet" type="submit">Continue</button></div>
+    <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
   </form>`
 }
 
-function consent(redirect, message = '', status = 200, headers, confirmation, entry) {
-  const provider = redirects.get(redirect)
+function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry) {
+  const t = strings[lang] ?? strings.en
+  message = t.messages[message] ?? message
+  const provider = t.provider(redirects.get(redirect))
   const detail = confirmation && (confirmation.label
-    ? 'Character: <strong>' + escapeHtml(confirmation.label) + '</strong>'
-    : 'Code expires at ' + new Date(confirmation.expires).toISOString().slice(11, 16) + ' UTC')
+    ? t.character + ': <strong>' + escapeHtml(confirmation.label) + '</strong>'
+    : t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)))
   const host = new URL(redirect).host
   return page(`<!doctype html>
-<html lang="en">
+<html lang="${t.lang}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect ForeverLink to ${provider}</title>
+<title>${t.title(provider)}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
 <main class="consent">
-  <h1>Connect ForeverLink to ${provider}</h1>
-  <p class="dest">After you allow access, you’ll return to <strong class="pill">${host}</strong></p>
-  <p class="scope">Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.</p>
-  <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>It can’t change your character or play the game.</span></p>
+  <h1>${t.title(provider)}</h1>
+  <p class="dest">${t.dest(host)}</p>
+  <p class="scope">${t.scope(provider)}</p>
+  <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${t.safe}</span></p>
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
   <form class="decide" method="post">
-    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">` : `<label for="pair">Pairing code</label>
+    ${confirmation ? `<input type="hidden" name="confirmation" value="${confirmation.ticket}">` : `<label for="pair">${t.code}</label>
     <input class="code" id="pair" name="pair" type="text" required${entry ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
-    <p class="hint" id="pair-hint">Use the eight-character code from the ForeverLink companion.</p>`}
+    <p class="hint" id="pair-hint">${t.hint}</p>`}
     <div class="actions">
-      <button class="primary" type="submit">${confirmation ? 'Allow read access' : 'Continue'}</button>
-      <button class="quiet" form="cancel" name="decision" value="cancel">Cancel</button>
+      <button class="primary" type="submit">${confirmation ? t.allow : t.next}</button>
+      <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
     </div>
   </form>
-  ${confirmation ? '' : armoryForm(entry, message)}
-</main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin'})
+  ${confirmation ? '' : armoryForm(t, entry, message)}
+</main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
 }
 
 function authorizationResponse(origin, redirect, state, name, value) {
@@ -180,12 +240,13 @@ async function authorize(req, env, url) {
     !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
     (query.has('scope') && query.get('scope') !== scope) ||
     (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return empty(400)
-  if (!post) return consent(redirect)
+  const lang = language(req)
+  if (!post) return consent(lang, redirect)
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
 
   const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
-  const invalidPair = () => consent(redirect, 'That code is invalid or expired. Run the companion with --pair for a new code.', 403)
+  const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
   const control = registry(env)
   const flow = {client: id, redirect, challenge, origin: url.origin}
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) return armoryLookup(req, env, url, redirect, input)
@@ -198,14 +259,14 @@ async function authorize(req, env, url) {
     const hash = value && await linkCodeHash(env, value)
     const isReview = Boolean(review && value && sameSecret(value, review.code))
     const outcome = await control.probePair(await rateKey(req, env), hash, isReview)
-    if (outcome.retry) return consent(redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
+    if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
     if (!outcome.account && !outcome.review) return invalidPair()
     const details = outcome.review
       ? await accountStub(env, review.account).reviewDetails()
       : await accountStub(env, outcome.account).pairDetails(hash)
     if (!details) return invalidPair()
     const signature = await mac(env.CLOUD_SIGNING_KEY, ticketMessage(hash))
-    return consent(redirect, '', 200, undefined, {...details, ticket: hash + '.' + signature})
+    return consent(lang, redirect, '', 200, undefined, {...details, ticket: hash + '.' + signature})
   }
   const proof = /^([\w-]{43})\.([\w-]{43})$/.exec(input.confirmation)
   if (!proof || !await verifyMac(env.CLOUD_SIGNING_KEY, ticketMessage(proof[1]), proof[2])) return invalidPair()
@@ -220,8 +281,8 @@ async function authorize(req, env, url) {
   const outcome = isReview
     ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
     : await accountStub(env, account).authorize(hash, grant, code.hash, pending)
-  if (outcome === 'limit') return consent(redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
-  if (outcome !== 'ok') return consent(redirect, 'That code has expired or has already been used.', 403)
+  if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
+  if (outcome !== 'ok') return consent(lang, redirect, usedPairMessage, 403)
   return authorizationResponse(url.origin, redirect, state, 'code', code.value)
 }
 
@@ -230,36 +291,38 @@ const armoryTicket = /^([\w-]{22})\.([\w-]{43})$/
 const armoryTicketMessage = (url, account) => JSON.stringify(['armory', url.href, account])
 
 async function armoryLookup(req, env, url, redirect, input) {
+  const lang = language(req)
   const retry = await rate(req, env, 'armory')
-  if (retry) return consent(redirect, 'Too many lookups. Try again in a minute.', 429, {'Retry-After': String(retry)}, undefined, input)
+  if (retry) return consent(lang, redirect, 'Too many lookups. Try again in a minute.', 429, {'Retry-After': String(retry)}, undefined, input)
   const region = input.region ?? 'us'
   const link = (region === 'us' || region === 'eu') && parseArmoryName(input.armory, region)
-  if (!link) return consent(redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
+  if (!link) return consent(lang, redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
   const result = await fetchArmory(link)
-  if (result.status === 'not_found') return consent(redirect, NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
-  if (result.status !== 'known') return consent(redirect, 'The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
+  if (result.status === 'not_found') return consent(lang, redirect, NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
+  if (result.status !== 'known') return consent(lang, redirect, 'The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
   const account = random(16)
   if (!await accountStub(env, account).armoryPending({link, attemptAt: Date.now(), result})) {
-    return consent(redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
+    return consent(lang, redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
   }
   const {level, class: job} = result.data
   const label = [armoryName(link), ['level ' + level, job].filter(Boolean).join(' ')].join(', ')
   const ticket = account + '.' + await mac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account))
-  return consent(redirect, '', 200, undefined, {label, ticket})
+  return consent(lang, redirect, '', 200, undefined, {label, ticket})
 }
 
 async function armoryConfirm(req, env, url, redirect, state, ticket, flow) {
-  const invalid = () => consent(redirect, 'That confirmation has expired. Enter the character again.', 403)
+  const lang = language(req)
+  const invalid = () => consent(lang, redirect, 'That confirmation has expired. Enter the character again.', 403)
   const [, account, signature] = armoryTicket.exec(ticket)
   if (!await verifyMac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account), signature)) return invalid()
   const retry = await rate(req, env, 'signup')
-  if (retry) return consent(redirect, 'Too many new accounts. Try again later.', 429, {'Retry-After': String(retry)})
+  if (retry) return consent(lang, redirect, 'Too many new accounts. Try again later.', 429, {'Retry-After': String(retry)})
   // The upload credential is never shown, so only the OAuth grant can reach this account.
   const {hash: upload} = await credential(env.CLOUD_SIGNING_KEY, 'u', account)
   const grant = random(16)
   const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
   const outcome = await accountStub(env, account).armorySignup(upload, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
-  if (outcome === 'limit') return consent(redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
+  if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return invalid()
   return authorizationResponse(url.origin, redirect, state, 'code', code.value)
 }
@@ -392,6 +455,7 @@ export default {
       }
       if (path === '/mcp' || uploads.has(path)) return await data(req, env, url)
       if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
+      if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
       if (req.method === 'POST') {
         if (path === '/register') return await register(req, env, url)
         if (path === '/token') return await token(req, env, url)

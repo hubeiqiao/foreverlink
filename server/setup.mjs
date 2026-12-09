@@ -12,6 +12,7 @@ const configName = 'forever.config.json'
 const claudeName = 'claude_desktop_config.json'
 const nodeDownload = 'https://nodejs.org/en/download/'
 const pythonDownload = 'https://www.python.org/downloads/windows/'
+const pairPage = 'http://127.0.0.1:47615/'
 
 class SetupError extends Error {}
 
@@ -490,6 +491,17 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       note('Health check', `${health.status === 0 ? 'passed' : 'needs attention'}${status ? '. ' + status : ''}`)
     }
     if (!installAtLogin || dryRun) note('Start at sign-in', installAtLogin ? 'installation planned' : 'skipped')
+    // ForeverLink Pairing is a page the companion serves on this computer. It shows a code with a Copy button.
+    let pairingPage = false
+    if (cloud && dryRun) {
+      print('Would add a ForeverLink Pairing shortcut to the desktop and open it in the browser.')
+    } else if (cloud) {
+      const companion = join(repo, 'companion', 'companion.py')
+      const shortcut = run(python, [companion, '--pairing-shortcut'], pythonOptions)
+      pairingPage = installAtLogin && run(python, [companion, '--pair-page', '--open-only'], pythonOptions).status === 0
+      note('ForeverLink Pairing', [shortcut.status === 0 ? 'desktop shortcut added' : 'no desktop shortcut',
+        pairingPage ? 'open in your browser' : `open ${pairPage} once the companion runs`].join(', '))
+    }
     print('\nSetup checklist')
     checklist.forEach(print)
     print('\nIn WoW Forever:')
@@ -500,8 +512,8 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
     if (cloud && pairing) {
       print(`\nPairing code: ${pairing}`)
-      print(`Add ${connector} as a custom connector in ChatGPT or Claude, choose Connect, and enter the code within 10 minutes.`)
-      print(`For a fresh code, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py --pair.`)
+      print(`Add ${connector} as a custom connector in ChatGPT, Claude or another AI app, choose Connect, and enter the code. One code connects up to 6 apps within 30 minutes.`)
+      print(`ForeverLink Pairing${pairingPage ? ' is open in your browser. It' : ''} shows a code with a Copy button whenever you need one. Open it from the ForeverLink Pairing shortcut on your desktop or at ${pairPage}`)
     }
     if (deployed && !installAtLogin) {
       print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)
