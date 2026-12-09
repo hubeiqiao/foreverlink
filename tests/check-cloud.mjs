@@ -430,6 +430,35 @@ await test('consent keeps browser Origin and rejects an explicitly null origin',
   assert.equal(authorized.status, 302)
 }))
 
+await test('desktop MCP hosts link through their own scheme or a loopback port, bound to that exact callback', () => runtime(async f => {
+  const accepted = [
+    ['workbuddy-ai://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback', 'WorkBuddy', 'workbuddy-ai:'],
+    ['http://127.0.0.1:56572/oauth/callback', 'a desktop app', 'http://127.0.0.1:56572'],
+    ['http://localhost:33418/callback', 'a desktop app', 'http://localhost:33418'],
+  ]
+  for (const [redirect, provider, source] of accepted) {
+    const response = await f.register(redirect)
+    assert.equal(response.status, 201, redirect)
+    const client = await response.json()
+    const page = await f.request(f.flow(client))
+    assert.equal(page.status, 200)
+    assert.match(await page.text(), new RegExp('Connect ForeverLink to ' + provider))
+    assert.match(page.headers.get('Content-Security-Policy'), new RegExp("form-action 'self' " + source + ';'))
+    const other = accepted.find(([value]) => value !== redirect)[0]
+    assert.equal((await f.request(f.flow(client, other))).status, 400, 'client stays bound to its own callback')
+    const account = await f.signUp()
+    const code = await f.callbackCode(await f.approve(f.flow(client), await f.pair(account)))
+    assert.equal((await f.exchange(client, code)).status, 200)
+  }
+  for (const redirect of [
+    'http://127.0.0.1/oauth/callback', 'http://192.168.1.2:8080/oauth/callback', 'https://127.0.0.1:443/cb',
+    'http://127.0.0.1:5000/cb?next=x', 'http://127.0.0.1:5000/cb#x', 'http://user@127.0.0.1:5000/cb',
+    'http://127.0.0.1.evil.example:5000/cb', 'workbuddy-ai://evil/mcp/x/oauth/callback',
+    'workbuddy-ai://workbuddy/mcp/x/oauth/callback/extra', 'javascript://workbuddy/mcp/x/oauth/callback',
+    'https://chatgpt.com/connector_platform_oauth_redirect/', 'HTTP://127.0.0.1:5000/cb',
+  ]) assert.equal((await f.register(redirect)).status, 400, redirect)
+}))
+
 await test('headless Chrome submits consent without a synthetic Origin header', async t => {
   const require = createRequire(import.meta.url)
   let chromium

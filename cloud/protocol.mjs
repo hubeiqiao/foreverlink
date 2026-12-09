@@ -15,10 +15,36 @@ export const refreshRetryTTL = 10_000
 export const clientTTL = 365 * day
 export const unusedClientTTL = 30 * day
 export const scope = 'mcp:read'
-export const redirects = new Map([
+const exactRedirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
 ])
+const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
+
+// Returns the name shown on the consent page, or undefined when the callback is not allowed.
+// Besides the ChatGPT and Claude callbacks, desktop MCP hosts may use their own callback scheme
+// (WorkBuddy names it after the configured server) or a loopback port chosen at run time (RFC 8252).
+// Every client is still bound to the one exact callback it registered.
+export function redirectProvider(value) {
+  if (typeof value !== 'string' || value.length > 300) return undefined
+  const exact = exactRedirects.get(value)
+  if (exact) return exact
+  let url
+  try { url = new URL(value) } catch { return undefined }
+  if (url.href !== value || url.username || url.password || url.search || url.hash) return undefined
+  if (url.protocol === 'workbuddy-ai:' && url.host === 'workbuddy' &&
+    /^\/mcp\/[A-Za-z0-9%._~-]{1,100}\/oauth\/callback$/.test(url.pathname)) return 'WorkBuddy'
+  if (url.protocol === 'http:' && loopbackHosts.has(url.hostname) && url.port !== '' &&
+    /^\/[A-Za-z0-9._~\/-]{0,100}$/.test(url.pathname)) return 'a desktop app'
+  return undefined
+}
+export const redirects = {has: value => redirectProvider(value) !== undefined, get: redirectProvider}
+
+// The form-action source that lets the consent form's 302 reach the callback.
+export function callbackSource(redirect) {
+  const url = new URL(redirect)
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : url.protocol
+}
 
 // CLOUD_ORIGIN is the primary origin. CLOUD_LEGACY_ORIGINS lists earlier origins, separated by commas or spaces,
 // that keep serving existing connections and companions. Each host answers with its own origin.
