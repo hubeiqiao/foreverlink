@@ -45,8 +45,8 @@ const profile = {
     {name: 'Attack', stats: [{enum: 'RANGED_CRIT', value: '6%'}, {enum: 'RANGED_ATTACK_POWER', value: 700}]},
     {name: 'Spell', stats: [{enum: 'SPELL_CRIT', value: 2.5}, {enum: 'SPELL_POWER', value: 0}]},
   ]},
-  professions: {primaries: [{name: 'Engineering', skill: 285, max: 300}],
-    secondaries: [{profession: {name: 'Cooking'}, skill_points: 150, max_skill_points: 225}]},
+  professions: {primaries: [{id: 202, name: 'Engineering', tiers: [{id: 1, name: 'Engineering', skillPoints: 285, maxSkillPoints: 300}]}],
+    secondaries: [{id: 185, name: 'Cooking', tiers: [{id: 2, name: 'Cooking', skillPoints: 150, maxSkillPoints: 225}]}]},
 }
 const html = (character = profile) => '<html><script>var characterProfileInitialState = ' +
   JSON.stringify({character, ignore: 'a string with }]; and \\"'}) + '; throw Error("must not run")</script></html>'

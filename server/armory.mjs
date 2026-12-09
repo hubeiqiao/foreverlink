@@ -159,10 +159,13 @@ export function normalizeCharacter(character) {
       name: text(group.name), stats: list(group.stats).filter(record).slice(0, 32)
         .map(stat => ({enum: text(stat.enum ?? stat.slug, 60), value: scalar(stat.value)})),
     })),
-    professions: professions.filter(record).slice(0, 8).map(row => ({
-      name: label(row) ?? label(row.profession), skill: count(row.skill ?? row.skill_points ?? row.skillPoints),
-      max: count(row.max ?? row.max_skill_points ?? row.maxSkillPoints),
-    })),
+    // The real page nests ranks in tiers[] ({skillPoints, maxSkillPoints}); use the highest tier.
+    professions: professions.filter(record).slice(0, 8).map(row => {
+      const tier = list(row.tiers).filter(record).at(-1) ?? row
+      return {name: label(row) ?? label(row.profession),
+        skill: count(tier.skillPoints ?? tier.skill_points ?? tier.skill),
+        max: count(tier.maxSkillPoints ?? tier.max_skill_points ?? tier.max)}
+    }),
   }
 }
 
