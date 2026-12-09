@@ -86,10 +86,12 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 插件用 `C_Log` 把记录写进客户端的本地日志，它保存的状态会在 `/reload`、登出或退出游戏时写入硬盘。companion 持续读取这些文件，只保留一个角色的记录，并把它们作为八个工具提供出去。每个工具都标记为只读。
 
+英雄榜这条路不经过插件。你给出角色的名字和姓氏后，服务器会打开这个角色在魔兽世界：无限官方英雄榜上的公开页面，读取暴雪嵌在页面里的角色数据（装备、天赋、属性、专业），为你的账户保存一份精简副本。只有你提问时才会重新读取，最多 30 分钟一次；插件和英雄榜都有的数据以插件为准。
+
 | 模式 | 客户端 | companion 把数据发到哪里 |
 | --- | --- | --- |
 | **本地（stdio）** | Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 stdio MCP 客户端 | 你电脑上的客户端进程。不需要服务器，也不需要 Cloudflare 账号。 |
-| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用一次性配对码。 |
+| **[ForeverLink Cloud](https://foreverlink-cloud.hubeiqiao.workers.dev)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用一次性配对码，没装插件也可以只填英雄榜角色。 |
 | **自托管（HTTPS + OAuth）** | ChatGPT 和兼容的远程 MCP 客户端 | 你自己 Cloudflare 账号里的 Worker 和存储。用 Workers 免费版时只需要一个 SQLite Durable Object 和一个 KV 命名空间。 |
 
 | 工具 | 视图 |
