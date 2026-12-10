@@ -66,6 +66,7 @@ else {
   // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes), plus the
   // turnover ranking (craft_plan sort turnover, posting prices and sales-rate wording in the economy description) and the
   // turnover, check-before-asking and no-realms guidance in the instructions (only initialize and tools/list change).
-  assert.equal(hash, 'f5431d7c3dc8f8aa1db054d440e079144b12a80fe4b12f21a7e05142adacd70f')
+  // The one-call Armory privacy wording changes tools/list in both fixtures.
+  assert.equal(hash, 'a19e977437dfee284e3d46aaf8ae79fab20236f832d03e9c9fed9acbeb25fffe')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

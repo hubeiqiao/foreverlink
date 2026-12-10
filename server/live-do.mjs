@@ -5,7 +5,8 @@ import {loadCatalog, needsNews} from './tool-query.mjs'
 import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
-import {ArmoryCache, loadArmory} from './armory.mjs'
+import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
+import {projectMarket} from './live-schema.mjs'
 import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refreshReferencePrices} from './reference-prices.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
@@ -41,10 +42,11 @@ function takeMarket(state) {
       delete sections[key]
     }
   }
-  const {priceHistory} = state
+  const {priceHistory, historyCoverage} = state
   delete state.priceHistory
-  return priceHistory !== undefined || Object.keys(scans).length
-    ? {version: 1, scans, priceHistory: priceHistory ?? {}} : null
+  delete state.historyCoverage
+  return priceHistory !== undefined || historyCoverage !== undefined || Object.keys(scans).length
+    ? {version: 1, scans, priceHistory: priceHistory ?? {}, historyCoverage} : null
 }
 
 // One strongly consistent copy of the live state. Workers KV can lag up to 60 s between
@@ -55,6 +57,9 @@ export class LiveState extends DurableObject {
     this.documents = new Map()
     this.liveCache = new Map()
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
+    const armory = JSON.parse(this.read('a*') ?? 'null')
+    const migrated = migrateArmoryRecord(armory)
+    if (migrated !== armory) ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(migrated)))
     for (const {table} of histories) {
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (
         owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL,
@@ -202,7 +207,7 @@ export class LiveState extends DurableObject {
         // Move pre-split rows before the first small state replaces them.
         if (!embedded && !this.read('m*')) {
           const legacy = takeMarket(JSON.parse(this.read('[0-9]*')))
-          if (legacy) this.putMarket(legacy)
+          if (legacy) this.putMarket(projectMarket(legacy))
         }
         sql.exec("DELETE FROM live WHERE k GLOB '[0-9]*'")
       }
@@ -255,11 +260,12 @@ export class LiveState extends DurableObject {
   putMarket(doc) {
     const old = this.read('m*')
     if (old) {
-      const previous = JSON.parse(old)
+      const previous = projectMarket(JSON.parse(old))
       if (previous.generation != null && doc.generation == null) {
         doc = {...doc, generation: previous.generation, priceHistory: previous.priceHistory,
           historyCoverage: previous.historyCoverage}
       } else if (generation(doc) < generation(previous)) return false
+      doc.scans = Object.assign(Object.create(null), doc.scans)
       for (const [id, rows] of Object.entries(previous.scans || {})) {
         const next = doc.scans[id] ??= {}
         for (const [section, value] of Object.entries(rows)) {

@@ -26,6 +26,8 @@ const day = 86400_000
 const verifier = 'Z'.repeat(55)
 const sha = value => createHash('sha256').update(value).digest('base64url')
 const auth = token => ({Authorization: 'Bearer ' + token})
+const confirmBrowser = (f, url, headers) =>
+  f.fieldPost('/link', {t: new URL(url).searchParams.get('t')}, {Origin: host, ...headers})
 const fixtures = {
   a: {region: 'US', savedUTC: {}, markets: {}, characters: [{id: 'fixture-a', job: 'HUNTER', copper: 10101}]},
   b: {region: 'US', savedUTC: {}, markets: {}, characters: [{id: 'fixture-b', job: 'MAGE', copper: 20202}]},
@@ -56,6 +58,15 @@ const options = {
             await Promise.all(jobs)
             return new Response(null, {status: 204})
           }
+          if (new URL(req.url).pathname === '/__fixture_registration_log') {
+            const messages = []
+            const warn = console.warn
+            console.warn = (...args) => messages.push(args)
+            try {
+              const response = await worker.fetch(new Request(new URL('/register', req.url), req), env, ctx)
+              return Response.json({status: response.status, messages})
+            } finally { console.warn = warn }
+          }
           return worker.fetch(req, env, ctx)
         },
       }
@@ -73,6 +84,10 @@ const options = {
         }
         async runRetention() { await this.alarm(); return this.ctx.storage.getAlarm() }
         async scheduleRetention() { await this.ctx.storage.setAlarm(Date.now()) }
+        readLive(prefix) {
+          const rows = this.ctx.storage.sql.exec('SELECT v FROM live WHERE k GLOB ? ORDER BY k', prefix + '*').toArray()
+          return JSON.parse(rows.map(row => row.v).join(''))
+        }
       }
       export class CloudRegistry extends Registry {
         expirePair(id) {
@@ -562,6 +577,12 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
     const client = await (await f.register(callbacks[0])).json()
     const flow = f.flow(client)
     const code = await f.pair(account)
+    assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a,
+      characters: [{...fixtures.a.characters[0], name: 'Fixture Alpha'}]})).status, 204)
+    const replacement = await f.signUp()
+    assert.equal((await f.put('/snapshot', replacement.upload_token, {...fixtures.b,
+      characters: [{...fixtures.b.characters[0], name: 'Fixture Beta'}]})).status, 204)
+    const {link_url: linkUrl} = await (await f.post('/v1/links', undefined, auth(replacement.upload_token))).json()
     const browser = await chromium.launch({executablePath, headless: true})
     try {
       const page = await browser.newPage()
@@ -585,6 +606,15 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       await page.getByRole('button', {name: 'Allow read access'}).click()
       await page.waitForURL(url => url.origin === 'https://chatgpt.com')
       assert.deepEqual(posts, [[host, 200], [host, 302]])
+      await page.goto(linkUrl)
+      assert.equal(await page.locator('main p').first().textContent(), 'Character: Fixture Beta')
+      assert.match(await page.getByRole('alert').textContent(), /linked to Fixture Alpha/)
+      const screenshot = process.env.FOREVERLINK_BROWSER_SCREENSHOT
+      if (screenshot) await page.screenshot({path: screenshot})
+      await page.getByRole('button', {name: 'Confirm link'}).click()
+      assert.deepEqual(posts.at(-1), [host, 200])
+      assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
+      assert.match(await page.locator('main p').textContent(), /Fixture Beta/)
     } finally { await browser.close() }
   })
 })
@@ -902,10 +932,14 @@ await test('each account links and caches its own Armory character', async () =>
     assert.notEqual(detail.equipment?.[0]?.source, 'armory')
     assert.equal((await call(tokensB.access_token, {view: 'armory'})).result.structuredContent.status, 'not_linked')
     assert.equal((await call(tokensA.access_token, {view: 'armory'})).result.structuredContent.status, 'not_linked')
-    assert.equal((await call(tokensA.access_token, {view: 'armory', armory: 'testy-fixturewood'})).result.structuredContent.status, 'known')
+    assert.equal((await call(tokensA.access_token, {view: 'armory', armory: 'testy-fixturewood'})).result.structuredContent.status, 'unavailable')
     assert.deepEqual(armoryRequests, ['/en-us/forever/us/armory/character/testy-fixturewood'])
-    const stored = await (await f.account(a.account_id)).inspect()
+    const stub = await f.account(a.account_id)
+    const stored = await stub.inspect()
     assert.ok(stored.tables.includes('live'))
+    const armory = await stub.readLive('a')
+    assert.equal(typeof armory.lookupAttemptAt, 'number')
+    assert.deepEqual(Object.keys(armory), ['lookupAttemptAt'])
     const remove = await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(a.upload_token)})
     assert.equal(remove.status, 204)
     assert.deepEqual((await (await f.account(a.account_id)).inspect()).data, {})
@@ -1028,6 +1062,140 @@ await test('one pairing code connects several apps within its window, then runs 
   assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
 }))
 
+await test('browser links expire from their original creation time', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const paired = await f.approve(f.flow(client), await f.pair(owner))
+  const cookie = paired.headers.get('Set-Cookie').split(';')[0]
+  const id = cookie.split('.')[1]
+  const stub = await f.account(owner.account_id)
+  const now = Date.now()
+  await stub.expire('link:' + id, {createdAt: now - 179 * day, lastUsed: now})
+  assert.ok(await stub.linkDetails(id))
+  await stub.expire('link:' + id, {createdAt: now - 180 * day, lastUsed: now})
+  assert.equal(await stub.linkDetails(id), null)
+  assert.equal(await stub.linkAuthorize(id, 'fixture-grant', 'fixture-code', {codeUntil: now + day}), 'invalid')
+  const page = await f.request(f.flow(client), {headers: {Cookie: cookie}})
+  assert.doesNotMatch(await page.text(), /name="link"/)
+}))
+
+await test('owner can revoke connections directly or during token rotation', () => runtime(async f => {
+  for (const rotate of [false, true]) {
+    const owner = await f.signUp()
+    const client = await (await f.register(callbacks[0])).json()
+    const tokens = await f.link(owner, client)
+    const code = await f.pair(owner)
+    const pending = await f.callbackCode(await f.approve(f.flow(client), code))
+    await f.post('/v1/links', undefined, auth(owner.upload_token))
+    const revokePath = '/v1/accounts/me/revoke-connections'
+    assert.equal((await f.post(revokePath, undefined, auth(tokens.access_token))).status, 401)
+    const rotationHeaders = {...auth(owner.upload_token), 'Idempotency-Key': 'synthetic-rotation-request-key'}
+    const rotatePath = '/v1/accounts/me/rotate?revoke_connections=true'
+    const result = rotate
+      ? await f.post(rotatePath, undefined, rotationHeaders)
+      : await f.post(revokePath, undefined, auth(owner.upload_token))
+    assert.equal(result.status, rotate ? 200 : 204)
+    const saved = (await (await f.account(owner.account_id)).inspect()).data
+    assert.ok(Object.keys(saved).every(key => !/^(link:|grant:|offer:|pair$)/.test(key)))
+    assert.equal((await f.preview(f.flow(client), code)).status, 403)
+    assert.equal((await f.exchange(client, pending)).status, 400)
+    assert.equal((await f.refresh(client, tokens.refresh_token)).status, 400)
+    assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)
+    const token = rotate ? (await result.json()).upload_token : owner.upload_token
+    assert.equal((await f.put('/snapshot', token, fixtures.a)).status, 204)
+    if (rotate) {
+      assert.equal((await f.post('/v1/accounts/me/rotate', undefined, rotationHeaders)).status, 401)
+      const retry = await f.post(rotatePath, undefined, rotationHeaders)
+      assert.equal((await retry.json()).upload_token, token)
+    }
+  }
+}))
+
+await test('browser link GET previews both characters and only same-origin confirmation changes the link', () => runtime(async f => {
+  const [a, b] = [await f.signUp(), await f.signUp()]
+  assert.equal((await f.put('/snapshot', a.upload_token, {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixture Alpha'}]})).status, 204)
+  assert.equal((await f.put('/snapshot', b.upload_token, {...fixtures.b, characters: [{...fixtures.b.characters[0], name: 'Fixture <Beta>'}]})).status, 204)
+  const client = await (await f.register(callbacks[0])).json()
+  const paired = await f.approve(f.flow(client), await f.pair(a))
+  const cookie = {Cookie: paired.headers.get('Set-Cookie').split(';')[0]}
+  const {link_url: offer} = await (await f.post('/v1/links', undefined, auth(b.upload_token))).json()
+  const url = new URL(offer)
+  const preview = () => f.request(url.pathname + url.search, {headers: cookie})
+  const first = await preview()
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get('Set-Cookie'), null)
+  const html = await first.text()
+  assert.match(html, /Fixture &lt;Beta&gt;/)
+  assert.match(html, /Fixture Alpha/)
+  assert.match(html, /<button[^>]*>Confirm link<\/button>/)
+  const ticket = html.match(/name="t" value="([^"]+)"/)?.[1]
+  const previous = html.match(/name="previous" value="([^"]+)"/)?.[1]
+  assert.ok(ticket)
+  assert.ok(previous)
+  const confirm = origin => f.fieldPost('/link', {t: ticket, previous}, {...cookie, ...(origin ? {Origin: origin} : {})})
+  for (const origin of [undefined, 'null', 'https://elsewhere.example']) {
+    const denied = await confirm(origin)
+    assert.equal(denied.status, 403)
+    assert.equal(denied.headers.get('Set-Cookie'), null)
+  }
+  assert.equal((await preview()).status, 200)
+  const stale = await f.fieldPost('/link', {t: ticket}, {Origin: host, ...cookie})
+  assert.equal(stale.headers.get('Set-Cookie'), null)
+  assert.match(await stale.text(), /Fixture Alpha/)
+  const confirmed = await confirm(host)
+  assert.equal(confirmed.status, 200)
+  assert.match(confirmed.headers.get('Set-Cookie'), new RegExp('^__Host-flk_link=' + b.account_id + '\\.'))
+  assert.equal((await confirm(host)).status, 403)
+}))
+
+await test('rejected OAuth metadata records only the rejection category', () => runtime(async f => {
+  const response = await f.post('/__fixture_registration_log', JSON.stringify({
+    redirect_uris: ['https://callback.fixture.example/synthetic-path?sample=synthetic-value'],
+    client_name: 'Fixture Client',
+  }), {}, 'application/json')
+  const report = await response.json()
+  assert.equal(report.status, 400)
+  assert.equal(report.messages.length, 1)
+  assert.equal(report.messages[0][0], 'register: invalid_redirect_uri')
+  assert.ok(report.messages[0].slice(1).every(value => value === 'callback.fixture.example'))
+}))
+
+await test('cloud projects live uploads onto typed section and record fields', () => runtime(async f => {
+  const owner = await f.signUp()
+  const at = Math.floor(Date.now() / 1000)
+  const meta = {eventTime: at, source: 'savedvariables'}
+  const id = 'fixture-a'
+  const live = {version: 1, currentCharacter: id, unexpected: 'fixture note', characters: {[id]: {
+    sections: {unknown: {data: {note: 'fixture note'}}, equip: {...meta, note: 'fixture note',
+      data: {note: 'fixture note', items: [[16, 2, {name: 'Fixture Sword', cur: 5, max: 10, note: 'fixture note', enchant: {note: 'fixture note'}}]]}},
+      macros: {...meta, data: {items: [{id: 1, scope: 'account', spells: [7], label: 'fixture note'}]}}},
+    events: [{...meta, kind: 'loot', key: 'fixture:1', data: {id: 2, count: 1, note: 'fixture note'}}],
+  }}}
+  assert.equal((await f.put('/live', owner.upload_token, live)).status, 204)
+  const stub = await f.account(owner.account_id)
+  const stored = await stub.readLive('s')
+  assert.equal(stored.unexpected, undefined)
+  const character = stored.characters[id]
+  assert.deepEqual(Object.keys(character.sections).sort(), ['equip', 'macros'])
+  assert.deepEqual(character.sections.equip, {...meta, data: {items: [[16, 2, {name: 'Fixture Sword', cur: 5, max: 10}]]}})
+  assert.deepEqual(character.sections.macros.data.items, [{id: 1, scope: 'account', spells: [7]}])
+  assert.deepEqual(character.events[0].data, {id: 2, count: 1})
+  assert.equal((await f.put('/live/market', owner.upload_token, {version: 1, priceHistory: {}, scans: {[id]: {
+    ahScan: {...meta, data: {market: 'faction', at, items: [[2, 10, 20, 1, 15, [[10, 20]]]], ref: [], note: 'fixture note'}},
+    unknown: {data: {note: 'fixture note'}},
+  }}})).status, 204)
+  assert.deepEqual((await stub.readLive('m')).scans[id],
+    {ahScan: {...meta, data: {market: 'faction', at, items: [[2, 10, 20, 1, 15, [[10, 20]]]], ref: []}}})
+}))
+
+await test('privacy distinguishes onboarding, companion uploads and successful Armory tool calls', () => runtime(async f => {
+  const policy = await (await f.request('/privacy')).text()
+  assert.match(policy, /first successful OAuth token exchange/)
+  assert.match(policy, /90 days after the latest of.*first successful OAuth token exchange.*successful upload.*successful assistant tool call/)
+  assert.match(policy, /only a rate-limit timestamp/)
+  assert.match(policy, /revoke all linked browsers and assistant grants/)
+}))
+
 await test('a linked browser connects with one Allow and no code', () => runtime(async f => {
   const [a, b] = [await f.signUp(), await f.signUp()]
   assert.equal((await f.put('/snapshot', a.upload_token, {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixture<A>'}]})).status, 204)
@@ -1039,7 +1207,10 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   assert.ok(linkUrl.startsWith(host + '/link?t=' + a.account_id + '.'))
   const tampered = linkUrl.slice(0, -1) + (linkUrl.at(-1) === 'A' ? 'B' : 'A')
   assert.equal((await f.request(tampered.slice(host.length))).status, 403)
-  const linked = await f.request(linkUrl.slice(host.length), {headers: {'Accept-Language': 'zh-CN'}})
+  const zh = {'Accept-Language': 'zh-CN'}
+  const preview = await f.request(linkUrl.slice(host.length), {headers: zh})
+  assert.match(await preview.text(), /确认关联/)
+  const linked = await confirmBrowser(f, linkUrl, zh)
   assert.equal(linked.status, 200)
   const setCookie = linked.headers.get('Set-Cookie')
   assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
@@ -1096,7 +1267,7 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   for (let i = 0; i < 5; i++) assert.equal((await f.post("/v1/links", undefined, auth(a.upload_token))).status, 201)
   assert.equal((await f.post('/v1/links', undefined, auth(a.upload_token))).status, 429)
   const fresh = await (await f.post('/v1/links', undefined, auth(b.upload_token))).json()
-  const bCookie = {Cookie: (await f.request(fresh.link_url.slice(host.length))).headers.get('Set-Cookie').split(';')[0]}
+  const bCookie = {Cookie: (await confirmBrowser(f, fresh.link_url)).headers.get('Set-Cookie').split(';')[0]}
   assert.match(await (await f.request(flow, {headers: bCookie})).text(), /name="link"/)
   assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(b.upload_token)})).status, 204)
   assert.doesNotMatch(await (await f.request(flow, {headers: bCookie})).text(), /name="link"/)
@@ -1118,7 +1289,7 @@ await test('a player code links the browser, a reviewer code never does, and lin
   const stub = await f.account(account.account_id)
   for (let i = 0; i < 10; i++) {
     const {link_url: url} = await (await f.post('/v1/links', undefined, auth(account.upload_token))).json()
-    assert.equal((await f.request(url.slice(host.length))).status, 200)
+    assert.equal((await confirmBrowser(f, url)).status, 200)
     for (const key of Object.keys((await stub.inspect()).data).filter(key => key.startsWith('offer:'))) await stub.expire(key, {expires: 0})
   }
   const links = Object.keys((await stub.inspect()).data).filter(key => key.startsWith('link:'))

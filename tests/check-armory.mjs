@@ -211,6 +211,28 @@ test('coalesces concurrent cache reads and discards an old response after replac
   assert.equal(requests, 1)
 })
 
+test('one-call Armory lookups persist only a timestamp and remove the legacy lookup field', async () => {
+  const now = Date.parse(asOf)
+  const result = {status: 'known', data: {name: 'Fixture Alpha'}}
+  let saved = {link: next, attemptAt: now, result, lookup: {link, attemptAt: now - 100, result}}
+  let requests = 0
+  const store = {read: () => saved, write: value => { saved = value }}
+  const options = {now: () => now, fetchImpl: async () => { requests++; return good() }}
+  const cache = new ArmoryCache(store, options)
+  assert.deepEqual(await cache.peek(), result)
+  assert.deepEqual(saved, {link: next, attemptAt: now, result, lookupAttemptAt: now - 100})
+  assert.equal((await cache.lookup(link)).status, 'unavailable')
+  assert.equal(requests, 0)
+
+  saved = null
+  const [first, concurrent] = await Promise.all([cache.lookup(link), cache.lookup(link)])
+  assert.equal(first.status, 'known')
+  assert.equal(concurrent.status, 'known')
+  assert.deepEqual(saved, {lookupAttemptAt: now})
+  assert.equal((await new ArmoryCache(store, options).lookup(link)).status, 'unavailable')
+  assert.equal(requests, 1)
+})
+
 test('loadArmory reads the link only from the character group and fetches only when needed', async () => {
   let record, requests = 0
   const store = {read: () => record, write: value => { record = value }}
@@ -220,20 +242,19 @@ test('loadArmory reads the link only from the character group and fetches only w
   assert.equal(record, undefined)
   // A name in a tool call is a one-call lookup: it never becomes the linked character.
   assert.equal((await loadArmory('whoami', {armory: 'Testy Fixturewood'}, store, options(true))).status, 'known')
-  assert.equal(record.link, undefined)
-  assert.deepEqual(record.lookup.link, link)
+  assert.deepEqual(record, {lookupAttemptAt: Date.parse(asOf)})
   assert.equal(await loadArmory('gear_upgrades', {}, store, options(false)), null)
-  assert.equal((await loadArmory('whoami', {armory: 'testy-fixturewood'}, store, options(true))).status, 'known')
+  assert.equal((await loadArmory('whoami', {armory: 'testy-fixturewood'}, store, options(true))).status, 'unavailable')
   assert.equal(requests, 1)
   const other = await loadArmory('whoami', {armory: next.slug, region: 'eu'}, store, options(true))
   assert.equal(other.status, 'unavailable')
   assert.ok(other.retry_after)
   assert.equal(requests, 1)
   // Only the sign-in page links a character; tool calls then reuse it.
-  record = {link, attemptAt: 0, result: null, lookup: record.lookup}
+  record = {...record, link, attemptAt: 0, result: null}
   assert.equal((await loadArmory('whoami', {armory: 'Testy Fixturewood'}, store, options(true))).status, 'known')
   assert.equal(requests, 2)
-  assert.ok(record.lookup)
+  assert.equal(record.lookupAttemptAt, Date.parse(asOf))
   record.attemptAt = 0
   assert.equal((await loadArmory('gear_upgrades', {}, store, options(true))).status, 'known')
   assert.equal(requests, 2)
@@ -304,7 +325,7 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.equal((await call('character', 'armory')).status, 'not_linked')
   assert.equal(requests, 1)
   // The sign-in page links a character by writing the same record; tool calls then reuse it.
-  rows.set('armory', JSON.stringify(JSON.parse(rows.get('armory')).lookup))
+  rows.set('armory', JSON.stringify({link, attemptAt: Date.now(), result: armory}))
   const sources = (await call('character', 'sources')).sources.armory
   assert.deepEqual([sources.status, sources.as_of, sources.source], ['known', asOf, 'armory'])
   const equipment = (await call('character', 'detail', {section: 'equipment'})).equipment

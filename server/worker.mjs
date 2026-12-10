@@ -3,6 +3,7 @@ import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
+import {projectLive, projectMarket} from './live-schema.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -14,9 +15,8 @@ const optional = (value, check) => value == null || check(value)
 const rows = (value, check = record) => Array.isArray(value) && value.every(check)
 const cash = value => Number.isSafeInteger(value) && value >= 0
 const validGeneration = d => optional(d.generation, value => Number.isSafeInteger(value) && value > 0)
-const validMarket = d => record(d.scans) && record(d.priceHistory) && Object.values(d.scans).every(sections =>
-  record(sections) && Object.entries(sections).every(([key, sec]) =>
-    (key === 'ahScan' || key === 'ahScanNeutral') && record(sec) && record(sec.data)))
+const validMarket = d => [d.scans, d.priceHistory].every(map => record(map) &&
+  Object.entries(map).every(([id, value]) => idKey(id) && record(value)))
 const validSnapshot = d => Array.isArray(d.characters) && d.characters.length === 1 && d.characters.every(c =>
   record(c) && idKey(c.id) && optional(c.context, record) && optional(c.equipment, rows) &&
   optional(c.copper, cash) && optional(c.context?.money, cash) &&
@@ -24,14 +24,9 @@ const validSnapshot = d => Array.isArray(d.characters) && d.characters.length ==
   optional(c.questieCompleted, quests => rows(quests, Number.isSafeInteger))) &&
   optional(d.savedUTC, record) &&
   record(d.markets) && Object.values(d.markets).every(record)
-const validCharacter = c => record(c) && record(c.sections) && Object.values(c.sections).every(section =>
-  record(section) && optional(section.data, record)) && optional(c.errors, rows) && optional(c.events, rows) &&
-  optional(c.recipes, record) && optional(c.unavailable, unavailable => record(unavailable) && Object.values(unavailable).every(record)) &&
-  optional(c.sections.quests?.data?.quests, quests => rows(quests, q => record(q) && optional(q.objectives, rows))) &&
-  optional(c.sections.macros?.data?.items, rows) && optional(c.sections.actionbars?.data?.slots, rows)
 const validLive = d => record(d.characters) && Object.entries(d.characters).length <= 1 &&
   optional(d.currentCharacter, id => idKey(id) && Object.hasOwn(d.characters, id)) &&
-  Object.entries(d.characters).every(([id, c]) => idKey(id) && validCharacter(c))
+  Object.entries(d.characters).every(([id, c]) => idKey(id) && record(c) && record(c.sections))
 const validCatalog = d => record(d.quests) && Object.values(d.quests).every(record) && record(d.npcs) &&
   optional(d.gear, gear => record(gear) && record(gear.items) && Object.values(gear.items).every(Array.isArray))
 
@@ -64,7 +59,7 @@ export default {async fetch(req, env) {
     else await env.DATA.put(snapshot ? 'latest' : 'catalog', JSON.stringify(d))
   } else {
     if (d.version !== 1 || !(market ? validMarket(d) : validLive(d)) || !env.LIVE) return new Response(null, {status: 400})
-    if (await liveStub(env).put(d, market) === false) return new Response(null, {status: 409})
+    if (await liveStub(env).put(market ? projectMarket(d) : projectLive(d), market) === false) return new Response(null, {status: 409})
   }
   return new Response(null, {status: 204})
 }}

@@ -1,6 +1,6 @@
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {readFile, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -115,7 +115,15 @@ async function main() {
   }
   const armoryPath = resolve(stateDir, 'armory.json')
   const armory = new ArmoryCache({read: () => readJson(armoryPath),
-    write: value => writeFile(armoryPath, JSON.stringify(value), {mode: 0o600})})
+    async write(value) {
+      const staging = await mkdtemp(resolve(stateDir, '.armory-'))
+      const replacement = resolve(staging, 'record.json')
+      try {
+        await writeFile(replacement, JSON.stringify(value), {mode: 0o600})
+        await rename(replacement, armoryPath)
+      } finally { await rm(staging, {recursive: true, force: true}) }
+    }})
+  await armory.migrate().catch(() => {})
   const server = new Server(serverInfo, {capabilities: {tools: {}, resources: {}}, instructions})
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}))
   server.setRequestHandler(ListResourcesRequestSchema, () => ({resources: cardResources}))

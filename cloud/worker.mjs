@@ -17,7 +17,7 @@ const pageHeaders = {
   'X-Content-Type-Options': 'nosniff',
 }
 function page(html, redirect, status = 200, headers) {
-  const action = redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
+  const action = redirect === 'self' ? "'self'" : redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
   return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
     'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
   }})
@@ -98,21 +98,43 @@ async function linkOffer(req, env, url) {
   return json(201, {link_url: `${url.origin}/link?t=${token.account}.${nonce}.${expires}.${signature}`, expires_in: linkTTL / 1000})
 }
 
-async function redeemLink(req, env, url) {
+async function browserLinkPage(req, env, url) {
   const lang = language(req)
-  const match = /^([\w-]{22})\.([\w-]{22})\.(\d{13})\.([\w-]{43})$/.exec(url.searchParams.get('t') ?? '')
-  const id = random(16)
+  const post = req.method === 'POST'
+  if (post && req.headers.get('Origin') !== url.origin) return empty(403)
+  const fields = post ? await form(req) : null
+  const ticket = post ? fields.t : url.searchParams.get('t')
+  const match = /^([\w-]{22})\.([\w-]{22})\.(\d{13})\.([\w-]{43})$/.exec(ticket ?? '')
   const valid = match && Number(match[3]) > Date.now() &&
     await verifyMac(env.CLOUD_SIGNING_KEY, offerMessage(url.origin, match[1], match[2], Number(match[3])), match[4])
-  const result = valid && await accountStub(env, match[1]).redeemLink(match[2], id)
-  if (!result) return linkPage(lang, null, 403)
-  return linkPage(lang, result, 200, {'Set-Cookie': await browserCookie(env, url.origin, match[1], id)})
+  if (!valid) return linkPage(lang, {status: 403})
+  const [, account, nonce] = match
+  const stub = accountStub(env, account)
+  const current = await browserLink(req, env, url)
+  const previous = current?.account === account ? null : current
+  if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
+    const result = await stub.linkOfferDetails(nonce)
+    if (!result) return linkPage(lang, {status: 403})
+    return linkPage(lang, {label: result.label, ticket, previous})
+  }
+  const id = random(16)
+  const result = await stub.redeemLink(nonce, id)
+  if (!result) return linkPage(lang, {status: 403})
+  return linkPage(lang, {label: result.label, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, result, status, headers) {
+function linkPage(lang, {label, ticket, previous, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
-  const [title, body] = result ? [t.linkedTitle, t.linkedBody(result.label ? escapeHtml(result.label) : t.yourCharacter)]
-    : [t.expiredTitle, t.expiredBody]
+  const character = label ? escapeHtml(label) : t.yourCharacter
+  const [title, body] = ticket ? [t.confirmLinkTitle, t.confirmLinkBody(character)]
+    : status === 200 ? [t.linkedTitle, t.linkedBody(character)] : [t.expiredTitle, t.expiredBody]
+  const confirmation = ticket ? `
+  ${previous ? alert(t.replaceLink(previous.label && escapeHtml(previous.label))) : ''}
+  <form method="post" action="/link">
+    <input type="hidden" name="t" value="${ticket}">
+    ${previous ? `<input type="hidden" name="previous" value="${previous.id}">` : ''}
+    <div class="actions"><button class="primary" type="submit">${t.confirmLink}</button></div>
+  </form>` : ''
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -122,7 +144,9 @@ function linkPage(lang, result, status, headers) {
 <main class="consent">
   <h1>${title}</h1>
   <p>${body}</p>
-</main></html>`, undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language'})
+  ${confirmation}
+</main></html>`, ticket ? 'self' : undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language',
+    ...(ticket ? {'Referrer-Policy': 'strict-origin'} : {})})
 }
 
 async function rotate(req, env) {
@@ -130,10 +154,18 @@ async function rotate(req, env) {
   if (!token) return uploadDenied()
   const id = req.headers.get('Idempotency-Key')
   if (id !== null && !/^[A-Za-z0-9_-]{22,96}$/.test(id)) return fail(400, 'invalid_request', 'Invalid rotation request identifier.')
+  const revoke = new URL(req.url).searchParams.getAll('revoke_connections')
+  if (revoke.length > 1 || (revoke.length && !['true', 'false'].includes(revoke[0]))) throw new InputError(400)
+  const revokeConnections = revoke[0] === 'true'
   const key = id && await digest(id)
   const next = await credential(env.CLOUD_SIGNING_KEY, 'u', token.account, '-', key ? token.hash + ':' + key : undefined)
-  const changed = await accountStub(env, token.account).rotate(token.hash, next.hash, key)
+  const changed = await accountStub(env, token.account).rotate(token.hash, next.hash, key, revokeConnections)
   return changed ? json(200, {upload_token: next.value}) : uploadDenied()
+}
+
+async function revokeConnections(req, env) {
+  const token = await ownerToken(req, env)
+  return token && await accountStub(env, token.account).revokeConnections(token.hash) ? empty(204) : uploadDenied()
 }
 
 async function remove(req, env) {
@@ -152,9 +184,7 @@ async function register(req, env, url) {
   // bound to the first one only.
   if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length < 1 || data.redirect_uris.length > 2 ||
     !data.redirect_uris.every(value => redirects.has(value))) {
-    // Log the rejected callbacks (no secrets) so new MCP hosts can be added on evidence.
-    console.warn('register: unsupported redirect_uris', JSON.stringify(data.redirect_uris)?.slice(0, 500),
-      JSON.stringify(data.client_name ?? null)?.slice(0, 100))
+    console.warn('register: invalid_redirect_uri')
     return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Glama, WorkBuddy or a loopback address.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
@@ -198,6 +228,11 @@ const strings = {
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
     yourCharacter: 'your ForeverLink character', other: 'Use a different character', unlink: 'Unlink this browser',
+    confirmLinkTitle: 'Link this browser',
+    confirmLinkBody: label => `Character: <strong>${label}</strong>`,
+    replaceLink: label => label ? `This browser is linked to <strong>${label}</strong>. Confirming will replace that link.`
+      : 'This browser is linked to a different ForeverLink account. Confirming will replace that link.',
+    confirmLink: 'Confirm link',
     linkedTitle: 'This browser is linked',
     linkedBody: label => `Character: <strong>${label}</strong>. When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
     expiredTitle: 'This link has expired',
@@ -216,6 +251,11 @@ const strings = {
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
     yourCharacter: '你的 ForeverLink 角色', other: '使用其他角色', unlink: '取消关联此浏览器',
+    confirmLinkTitle: '关联此浏览器',
+    confirmLinkBody: label => `角色：<strong>${label}</strong>`,
+    replaceLink: label => label ? `此浏览器已关联到 <strong>${label}</strong>。确认后将替换当前关联。`
+      : '此浏览器已关联到另一个 ForeverLink 账号。确认后将替换当前关联。',
+    confirmLink: '确认关联',
     linkedTitle: '此浏览器已关联',
     linkedBody: label => `角色：<strong>${label}</strong>。以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
     expiredTitle: '链接已过期',
@@ -590,6 +630,7 @@ export default {
     if (typeof env.CLOUD_SIGNING_KEY !== 'string' || env.CLOUD_SIGNING_KEY.length < 32) return empty(503)
     try {
       if (path === '/v1/accounts/me' && req.method === 'DELETE') return await remove(req, env)
+      if (path === '/v1/accounts/me/revoke-connections' && req.method === 'POST') return await revokeConnections(req, env)
       if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
       if (env.CLOUD_ENABLED !== '1') return fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
       if (req.method === 'GET') {
@@ -599,7 +640,7 @@ export default {
       if (path === '/mcp' || uploads.has(path)) return await data(req, env, url)
       if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
       if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
-      if (path === '/link' && req.method === 'GET') return await redeemLink(req, env, url)
+      if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)
       if (req.method === 'POST') {
         if (path === '/register') return await register(req, env, url)
         if (path === '/token') return await token(req, env, url)
