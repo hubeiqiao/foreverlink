@@ -66,9 +66,38 @@ local TEXT = {
   },
 }
 
+-- On a Mac the helper is installed with one Terminal command instead of an .exe.
+local MAC_CMD = "curl -fsSL https://wowforeverlink.com/mac | bash"
+local MAC = {
+  zh = {
+    { id = "mac1", head = "第 1 步：打开「终端」",
+      body = "在 Mac 上同时按 ⌘ Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
+    { id = "mac2", head = "第 2 步：粘贴命令，回车",
+      body = "按 ⌘ Command+C 复制下面这行，粘贴到终端里，按回车。它会下载免费开源的小助手，先校验文件没被改过再安装，插件也一起装好。装完回到游戏输入 /reload，教程会接着第 3 步。", copy = MAC_CMD },
+  },
+  en = {
+    { id = "mac1", head = "Step 1: open Terminal",
+      body = "On your Mac press ⌘ Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
+    { id = "mac2", head = "Step 2: paste one line, press Return",
+      body = "Press ⌘ Command+C to copy the line below, paste it into Terminal and press Return. It downloads the free, open-source helper, checks the file wasn’t changed, and installs it with the addon. Then type /reload in WoW and this guide continues at step 3.", copy = MAC_CMD },
+  },
+}
+for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end
+TEXT.zh.macCopy, TEXT.en.macCopy = "⌘C 复制", "⌘C to copy"
+
+local resolved
 local function text()
+  if resolved then return resolved end
   local locale = GetLocale and GetLocale()
-  return (locale == "zhCN" or locale == "zhTW") and TEXT.zh or TEXT.en
+  local t = (locale == "zhCN" or locale == "zhTW") and TEXT.zh or TEXT.en
+  if IsMacClient and IsMacClient() then
+    local pages = {}
+    for i, page in ipairs(t.pages) do pages[i] = page end
+    pages[2], pages[3] = t.macPages[1], t.macPages[2]
+    t = setmetatable({ pages = pages, copy = t.macCopy }, { __index = t })
+  end
+  resolved = t
+  return t
 end
 
 local function helperInstalled()

@@ -39,6 +39,15 @@ class GuideTest(unittest.TestCase):
     def test_nothing_once_helper_installed_and_guide_finished(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'helperdone'))
 
+    def test_mac_players_get_the_terminal_command_instead_of_the_exe(self):
+        mac = run('zhCN', 'mac')
+        self.assertIn('head2=第 1 步：打开「终端」', mac)
+        self.assertIn('done=true', mac)
+        self.assertIn('copy2=nil', mac)
+        pc = run('zhCN', 'new')
+        self.assertIn('copy2=wowforeverlink.com/go', pc)
+        self.assertIn('curl -fsSL https://wowforeverlink.com/mac | bash', GUIDE.read_text())
+
     def test_reload_stays_quiet(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'reload'))
 
