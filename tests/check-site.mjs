@@ -47,7 +47,7 @@ for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
   assert.ok(html.includes(PAIRING), 'pairing page')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
-  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<label for="app-[a-z]+">[^<]*${app}`), app)
+  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<label for="app-[a-z]+">(?:<svg[\\s\\S]*?</svg>|<img[^>]*>)?[^<]*${app}`), app)
   for (const site of ['curseforge.com/wow/addons/foreverlink', 'addons.wago.io/addons/foreverlink', 'wowinterface.com/downloads/info27374']) {
     assert.ok(html.includes(site), site)
   }
@@ -160,3 +160,11 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   assert.equal(r.status, 200); assert.equal(r.headers.get('Accept-Ranges'), 'bytes')
   assert.equal((await at(null, '/media/nope.mp4')).status, 404)
 }
+
+// Assistant logos and the display font.
+for (const path of ['/', '/zh']) {
+  const html = await (await get(path)).text()
+  for (const logo of ['workbuddy.svg', 'doubao.png', 'qwenwork.png', 'kimi.png']) assert.ok(html.includes(`src="/logos/${logo}"`), logo)
+  assert.equal((html.match(/<label for="app-[a-z]+">(<svg class="logo-svg"|<img class="logo-img")/g) || []).length, 6)
+}
+assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-decorative.woff2'), {display: new Uint8Array([1])})).headers.get('Content-Type'), 'font/woff2')

@@ -8,6 +8,7 @@ const tabRules = appIds.map(id => `
 #app-${id}:checked ~ .panels .p-${id} { display: grid; }`).join('')
 
 export const css = `
+@font-face { font-family: "Cinzel Decorative"; font-style: normal; font-weight: 900; font-display: swap; src: url("/fonts/cinzel-decorative.woff2") format("woff2"); }
 @font-face { font-family: "Cinzel"; font-style: normal; font-weight: 600 700; font-display: swap; src: url("/fonts/cinzel.woff2") format("woff2"); }
 :root {
   color-scheme: dark;
@@ -71,14 +72,15 @@ pre { margin: 10px 0 0; padding: 12px 14px; background: var(--well); border-radi
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(ellipse 60% 50% at 50% 28%, rgba(12,10,8,.62), rgba(12,10,8,.2) 75%), linear-gradient(180deg, rgba(12,10,8,.15) 0%, rgba(12,10,8,.55) 50%, var(--bg) 90%); }
 .hero .wrap { display: flex; flex-direction: column; align-items: center; }
-/* Each line stays on one line: the size follows the viewport, from the widest line's width in em (EN 13.3, ZH 11.4 with Cinzel). */
-h1 { margin: 0; font: 680 min(4.75rem, calc((100vw - 40px) / 13.6))/1.1 var(--sans); letter-spacing: -.04em; }
-:lang(zh) h1 { font-size: min(4.75rem, calc((100vw - 40px) / 11.8)); }
+/* Each line stays on one line: the size follows the viewport, from the widest line's width in em (EN 14.1, ZH 12.3 with Cinzel Decorative). */
+h1 { margin: 0; font: 680 min(4.75rem, calc((100vw - 48px) / 14.4))/1.1 var(--sans); letter-spacing: -.04em; }
+:lang(zh) h1 { font-size: min(4.75rem, calc((100vw - 48px) / 12.6)); }
 h1 .line { display: block; white-space: nowrap; animation: rise .8s var(--out) both; }
-h1 .wf { font-family: "Cinzel", Georgia, serif; font-weight: 700; font-size: 1.08em; letter-spacing: 0; white-space: nowrap;
+h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight: 900; font-size: 1.06em; letter-spacing: 0; white-space: nowrap;
   background: linear-gradient(100deg, var(--gold-lo) 0%, var(--gold) 22%, #fff4d6 45%, var(--gold-hi) 55%, var(--gold) 78%, var(--gold-lo) 100%) 0 50% / 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 6s linear infinite;
-  filter: drop-shadow(0 0 22px rgba(231,194,124,.45)) drop-shadow(0 2px 0 rgba(60,40,10,.6)); }
+  -webkit-text-stroke: .012em rgba(70,44,12,.85); paint-order: stroke fill;
+  filter: drop-shadow(0 .04em 0 #4a2f0d) drop-shadow(0 0 24px rgba(231,194,124,.5)); }
 h1 .l2 { animation-delay: .12s; }
 .nw { white-space: nowrap; }
 .shimmer { background: linear-gradient(100deg, var(--gold-lo) 0%, var(--gold) 25%, #fff3d0 50%, var(--gold) 75%, var(--gold-lo) 100%) 0 50% / 200% 100%;
@@ -275,6 +277,13 @@ ${tabRules}
 .mini small { font-weight: 600; color: #2f8a3a; }
 .mini small.fix { color: #c2462b; }
 
+/* Assistant logos */
+.logo-svg, .logo-img { flex: none; width: 20px; height: 20px; }
+.logo-img { border-radius: 6px; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+.with a, .tablist label { gap: 8px; }
+.tablist label:has(.logo-img), .with a:has(.logo-img) { padding-left: 12px; }
+.btn .logo-svg, .btn .logo-img { width: 18px; height: 18px; }
+
 /* Addons */
 .featured { display: grid; grid-template-columns: auto 1fr auto; gap: 18px; align-items: center; margin-bottom: 14px; }
 .links { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -362,3 +371,4 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .url code { font-size: .9375rem; }
 }
 `
+

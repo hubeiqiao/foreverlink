@@ -58,6 +58,9 @@ export function handle(request, assets = {}) {
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
   }
+  if (path === '/fonts/cinzel-decorative.woff2' && assets.display) {
+    return respond(request, assets.display, 200, 'font/woff2', {'Cache-Control': 'public, max-age=31536000, immutable'})
+  }
   if (path === '/fonts/cinzel.woff2' && assets.font) {
     return respond(request, assets.font, 200, 'font/woff2', {'Cache-Control': 'public, max-age=31536000, immutable'})
   }
