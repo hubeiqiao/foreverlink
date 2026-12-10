@@ -56,6 +56,8 @@ export function redirectProvider(value) {
     /^\/[A-Za-z0-9._~\/-]{0,100}$/.test(url.pathname)) return 'a desktop app'
   return undefined
 }
+// Glama only runs health checks and tool indexing, so it may only ever hold the synthetic reviewer account.
+export const reviewOnly = redirect => redirectProvider(redirect) === 'Glama'
 export const redirects = {has: value => redirectProvider(value) !== undefined, get: redirectProvider}
 
 // The form-action source that lets the consent form's 302 reach the callback.

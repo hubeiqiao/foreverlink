@@ -654,6 +654,22 @@ await test('reviewer code grants only the configured account, repeatedly, withou
   assert.equal(grants.length, 16)
 }, reviewVars))
 
+await test('Glama callbacks connect only with the reviewer code, never a player account', () => runtime(async f => {
+  await seedReviewAccount(f)
+  const player = await f.signUp()
+  assert.equal((await f.put('/snapshot', player.upload_token, fixtures.a)).status, 204)
+  const glama = async () => (await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'http://localhost:6749/callback'])).json()
+  const refused = await glama()
+  assert.equal((await f.preview(f.flow(refused), await f.pair(player))).status, 403, 'a player pairing code is refused')
+  assert.equal((await f.approve(f.flow(refused), await f.pair(player))).status, 403)
+  const client = await glama()
+  const code = await f.callbackCode(await f.approve(f.flow(client), reviewCode))
+  const tokens = await (await f.exchange(client, code)).json()
+  const tool = await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'readiness', arguments: {view: 'raid', instance: 'Onyxia'}})).json()
+  assert.equal(tool.result.structuredContent.attunement.owned, 1, 'Glama reads the synthetic account')
+}, reviewVars))
+
 await test('wrong reviewer codes fail and count toward the pairing limit', () => runtime(async f => {
   await seedReviewAccount(f)
   const client = await (await f.register(callbacks[0])).json()
@@ -1026,6 +1042,15 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   const stub = await f.account(a.account_id)
   assert.equal(Object.keys((await stub.inspect()).data).filter(key => key.startsWith('grant:')).length, 1)
   assert.equal(Object.keys((await (await f.account(b.account_id)).inspect()).data).filter(key => key.startsWith('grant:')).length, 0)
+
+  // Glama never gets the one-click option, and refusing it keeps this browser linked.
+  const glamaClient = await (await f.register(['https://glama.ai/api/app/mcp/oauth/callback'])).json()
+  const glamaFlow = f.flow(glamaClient)
+  assert.doesNotMatch(await (await f.request(glamaFlow, {headers: cookie})).text(), /name="link"/)
+  const glamaLink = await f.fieldPost(glamaFlow, {link: '1'}, {Origin: host, ...cookie})
+  assert.equal(glamaLink.status, 403)
+  assert.equal(glamaLink.headers.get('Set-Cookie'), null)
+  assert.equal(Object.keys((await stub.inspect()).data).filter(key => key.startsWith('grant:')).length, 1)
 
   // A forged or foreign cookie is ignored and the page falls back to the code form.
   const [name, value] = setCookie.split(';')[0].split('=')
