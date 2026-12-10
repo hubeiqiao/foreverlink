@@ -1,0 +1,89 @@
+// Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
+// guides, the required disclaimer, and wording the site must never use.
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {handle} from '../site/worker.mjs'
+import {MCP_URL, PAIRING} from '../site/pages.mjs'
+
+const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init))
+const page = async path => {
+  const response = await get(path)
+  assert.equal(response.status, 200, path)
+  assert.equal(response.headers.get('Content-Type'), 'text/html; charset=utf-8', path)
+  const csp = response.headers.get('Content-Security-Policy')
+  assert.match(csp, /default-src 'none'/, path)
+  assert.doesNotMatch(csp, /script-src/, path)
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff', path)
+  return response.text()
+}
+
+const en = await page('/')
+const zh = await page('/zh')
+const privacy = await page('/zh/privacy')
+assert.equal(await page('/zh/'), zh)
+assert.equal(await page('/index.html'), en)
+
+assert.match(en, /<html lang="en">/)
+assert.match(zh, /<html lang="zh-CN">/)
+assert.match(privacy, /<html lang="zh-CN">/)
+assert.match(en, /Ask your AI assistant about your own WoW Forever character, read-only and live\./)
+assert.match(en, /Unofficial fan project by Just Joe Technologies Inc\., not affiliated with or endorsed by Blizzard Entertainment\./)
+assert.match(zh, /与暴雪娱乐无关/)
+assert.match(privacy, /与暴雪娱乐无关/)
+
+for (const html of [en, zh]) {
+  assert.ok(html.includes(MCP_URL), 'MCP URL')
+  assert.ok(html.includes(PAIRING), 'pairing page')
+  assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
+  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<h3>[^<]*${app}`), app)
+  for (const site of ['curseforge.com/wow/addons/foreverlink', 'addons.wago.io/addons/foreverlink', 'wowinterface.com/downloads/info27374']) {
+    assert.ok(html.includes(site), site)
+  }
+  for (const id of ['answers', 'start', 'connect', 'addon', 'data']) assert.ok(html.includes(`id="${id}"`), id)
+  assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
+  assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
+  assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
+  assert.doesNotMatch(html, /<script/i)
+}
+assert.ok(en.includes('https://mcp.wowforeverlink.com/privacy'), 'English privacy')
+assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
+assert.match(en, /Allow read access/)
+assert.match(zh, /允许读取/)
+assert.match(zh, /尽快点 <strong>允许读取<\/strong>/)
+assert.match(zh, /默认是关闭的/)
+assert.match(zh, /「工作」模式/)
+
+// Never call Forever a private server or mention a realm.
+const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+assert.equal(pkg.scripts.site, 'wrangler deploy -c site/wrangler.site.toml')
+for (const [name, html] of Object.entries({en, zh, privacy})) {
+  assert.doesNotMatch(html, /private server|私服|\brealms?\b/i, name)
+}
+
+// Routing
+let response = await get('/connect?x=1', {}, 'www.wowforeverlink.com')
+assert.equal(response.status, 301)
+assert.equal(response.headers.get('Location'), 'https://wowforeverlink.com/connect?x=1')
+for (const path of ['/privacy', '/terms', '/support', '/icon.png']) {
+  response = await get(path)
+  assert.equal(response.status, 302, path)
+  assert.equal(response.headers.get('Location'), 'https://mcp.wowforeverlink.com' + path)
+}
+for (const path of ['/mcp', '/authorize', '/token', '/register', '/.well-known/oauth-authorization-server']) {
+  assert.equal((await get(path)).status, 404, path)
+}
+response = await get('/', {method: 'POST', body: 'x'})
+assert.equal(response.status, 405)
+response = await get('/', {method: 'HEAD'})
+assert.equal(response.status, 200)
+assert.equal(await response.text(), '')
+assert.match(await (await get('/robots.txt')).text(), /Sitemap: https:\/\/wowforeverlink\.com\/sitemap\.xml/)
+assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
+
+// The English policy links the translation, and both describe self-hosted and local setups.
+const policy = await readFile(new URL('../cloud/privacy.html', import.meta.url), 'utf8')
+assert.ok(policy.includes('https://wowforeverlink.com/zh/privacy'))
+assert.match(policy, /Self-hosted and local setups/)
+assert.match(privacy, /自托管与本地模式/)
+
+console.log('site ok')

@@ -1,0 +1,10 @@
+# Homepage Worker for wowforeverlink.com. Deploy with: npm run site -- --dry-run, then npm run site
+# The MCP endpoint and OAuth stay on the separate ForeverLink Cloud Worker (mcp.wowforeverlink.com).
+name = "foreverlink-site"
+main = "worker.mjs"
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [
+  {pattern = "wowforeverlink.com", custom_domain = true},
+  {pattern = "www.wowforeverlink.com", custom_domain = true},
+]
