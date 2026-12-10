@@ -542,11 +542,28 @@ async function data(req, env, url) {
   if (!isMcp && req.method !== 'PUT') return empty(405, {Allow: 'PUT'})
   const proof = await identify(env.CLOUD_SIGNING_KEY, isMcp ? 'a' : 'u', bearer(req))
   if (!proof) return isMcp ? mcpDenied(url.origin) : uploadDenied()
-  const bytes = await boundedBody(req, isMcp ? 32768 : uploads.get(url.pathname))
+  const limit = isMcp ? 32768 : uploads.get(url.pathname)
+  const wire = await boundedBody(req, limit)
+  const bytes = isMcp ? wire : await decoded(req, wire, limit)
   return accountStub(env, proof.account).fetch(new Request(url.origin + url.pathname, {method: req.method,
     body: req.method === 'GET' || req.method === 'HEAD' ? null : bytes,
-    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant},
+    // Quotas count the bytes the companion sent, so a compressed upload costs what it transferred.
+    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, 'X-Cloud-Wire-Bytes': String(wire.byteLength)},
   }))
+}
+
+// Companions gzip uploads once Cloud advertises it. The decoded body keeps the same size limit.
+async function decoded(req, wire, limit) {
+  const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
+  if (encoding === '' || encoding === 'identity') return wire
+  if (encoding !== 'gzip') throw new InputError(415)
+  // A runtime that already decoded the body leaves plain JSON behind.
+  if (wire[0] !== 0x1f || wire[1] !== 0x8b) return wire
+  try {
+    return await boundedBody(new Response(new Blob([wire]).stream().pipeThrough(new DecompressionStream('gzip'))), limit)
+  } catch (error) {
+    throw error instanceof InputError ? error : new InputError(400)
+  }
 }
 
 export default {

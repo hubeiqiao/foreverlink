@@ -17,7 +17,7 @@ from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
 import live
 import processes
 from state_files import file_lock
-from sync import UPLOAD_ERRORS, refresh, upload_status
+from sync import UPLOAD_ERRORS, http_detail, refresh, upload_status
 
 
 class Stamped:
@@ -146,7 +146,7 @@ def snapshot_worker(config, player, attempts, result):
         try:
             refresh(config, player, attempts=attempts)
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-            failure = upload_status(error)
+            failure = http_detail(error)
         result.send((failure, log.getvalue()))
 
 

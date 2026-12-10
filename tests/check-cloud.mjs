@@ -5,6 +5,7 @@ import {existsSync} from 'node:fs'
 import {mkdtemp, readdir, readFile, rm, stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {promisify} from 'node:util'
+import {gzipSync} from 'node:zlib'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
 import {join, resolve} from 'node:path'
@@ -448,6 +449,29 @@ await runtime(async f => {
   assert.equal(cappedPair.status, 429)
   assert.ok(Number(cappedPair.headers.get('Retry-After')) > 0)
 }, {CLOUD_DAILY_BYTES: '20'})
+
+await runtime(async f => {
+  // Gzip uploads count the bytes sent against the daily quota and are stored decoded.
+  const a = await f.signUp()
+  const doc = {...fixtures.a, characters: [{...fixtures.a.characters[0], notes: 'synthetic '.repeat(400)}]}
+  const plain = Buffer.from(JSON.stringify(doc))
+  const packed = gzipSync(plain)
+  assert.ok(plain.length > 3000 && packed.length < 1000)
+  const zipped = (path, body, encoding = 'gzip') => f.request(path, {method: 'PUT', body,
+    headers: {...auth(a.upload_token), 'Content-Type': 'application/json', 'Content-Encoding': encoding}})
+  const accepted = await zipped('/snapshot', packed)
+  assert.equal(accepted.status, 204)
+  assert.equal(accepted.headers.get('X-ForeverLink-Accept-Encoding'), 'gzip')
+  const usage = (await (await f.account(a.account_id)).inspect()).data.usage
+  assert.equal(usage.bytes, packed.length)
+  assert.equal((await zipped('/snapshot', Buffer.from('not gzip'), 'br')).status, 415)
+  assert.equal((await zipped('/snapshot', Buffer.concat([packed.subarray(0, 20), Buffer.alloc(40)]))).status, 400)
+  const bomb = gzipSync(Buffer.alloc((16 << 20) + 1, 0x20))
+  assert.equal((await zipped('/snapshot', bomb)).status, 413)
+  const plainUpload = await f.put('/snapshot', a.upload_token, doc)
+  assert.equal(plainUpload.status, 429)
+  assert.equal((await plainUpload.json()).error, 'daily_upload_bytes')
+}, {CLOUD_DAILY_BYTES: '3000'})
 
 await runtime(async f => {
   const paused = await f.post('/v1/accounts')
