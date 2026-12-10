@@ -31,6 +31,16 @@ const fixtures = {
 }
 
 const html = (await readdir(folder)).filter(file => file.endsWith('.html'))
+// Synthetic TradeSkillMaster region files for the cron. Other outbound requests pass through unchanged.
+const tsmRequests = []
+const tsmCsv = 'itemId,name,marketValue,historical,avgSalePrice,saleRate,soldPerDay,updatedAt\n' +
+  '2,Fixture Ore,120,110,100,0.5,40.25,' + new Date(Date.now() - 3600_000).toISOString() + '\n'
+const tsmService = request => {
+  const url = new URL(request.url)
+  if (url.origin !== 'https://public-data.tradeskillmaster.com') return fetch(request)
+  tsmRequests.push([url.pathname, request.headers.get('User-Agent')])
+  return new Response(tsmCsv, {headers: {'Content-Type': 'text/csv'}})
+}
 const options = {
   modulesRoot: folder,
   modules: [
@@ -107,6 +117,7 @@ const options = {
     ...html.map(file => ({type: 'Text', path: resolve(folder, file)})),
   ],
   compatibilityDate: '2026-03-17',
+  outboundService: tsmService,
   durableObjects: {
     ACCOUNTS: {className: 'CloudAccount', useSQLite: true},
     REGISTRY: {className: 'CloudRegistry', useSQLite: true},
@@ -273,6 +284,11 @@ await runtime(async f => {
   assert.equal(await registry.countPair(a.account_id), 1)
   assert.equal((await f.request('/__fixture_cron')).status, 204)
   assert.equal(await registry.countPair(a.account_id), 0)
+  // The hourly cron downloads each TradeSkillMaster region file once, then skips until the next daily update.
+  assert.deepEqual(tsmRequests.map(([path]) => path), ['/forever/us/region/items.csv', '/forever/eu/region/items.csv'])
+  assert.ok(tsmRequests.every(([, agent]) => agent === 'ForeverLink (+https://github.com/hubeiqiao/foreverlink)'))
+  assert.equal((await f.request('/__fixture_cron')).status, 204)
+  assert.equal(tsmRequests.length, 2)
 
   // Ten codes an hour per account, counting the expired one above.
   const previous = await f.pair(a)
@@ -332,6 +348,13 @@ await runtime(async f => {
   assert.doesNotMatch(JSON.stringify(bResult), /"(?:realm|guid)"|Player-1-ABCD/i)
   assert.equal((await call(tokens.access_token, 'fixture-b', b.account_id)).error.code, -32602)
   assert.equal((await call(tokensB.access_token, 'fixture-a', a.account_id)).error.code, -32602)
+  // The account reads the shared region reference beside its own (empty) observations, with the credit.
+  const priced = (await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'economy', arguments: {view: 'price', item: '2'}})).json()).result.structuredContent
+  assert.equal(priced.status, 'unknown')
+  assert.deepEqual([priced.regionReference.region, priced.regionReference.marketValue, priced.regionReference.credit,
+    priced.regionReference.link], ['US', 120, 'Pricing data from TradeSkillMaster', 'https://tradeskillmaster.com'])
+  assert.match(priced.regionReference.note, /not a current listing/)
 
   await stub.expire(grantKey, {accessUntil: Date.now() - 1})
   assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)

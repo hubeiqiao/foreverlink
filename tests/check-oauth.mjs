@@ -20,6 +20,7 @@ const options = {
       export class LiveState extends Base {
         writes() { return this.ctx.storage.sql.exec('SELECT total_changes() AS n').one().n }
         seedNews(doc) { this.replace('n', JSON.stringify(doc)) }
+        seedReference(region, doc) { this.replace('t' + region, JSON.stringify(doc)) }
         seedLegacy(doc) {
           const sql = this.ctx.storage.sql
           this.liveCache.clear()
@@ -165,6 +166,15 @@ try {
   assert.equal((await post('/live', { version: 2 }, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
   assert.equal((await post('/live', liveState, {Authorization: 'Bearer ' + write}, 'PUT')).status, 204)
   assert.equal((await post('/live', {...liveState, currentCharacter: 'alt', characters: {alt: liveState.characters.test}}, writeHeaders, 'PUT')).status, 409)
+  // A synthetic TradeSkillMaster region copy in the Worker's shared reference object (the cron stores the real one).
+  const referenceObject = (await mf.getDurableObjectNamespace('LIVE')).idFromName('reference-prices')
+  await (await mf.getDurableObjectNamespace('LIVE')).get(referenceObject).seedReference('US', {region: 'US',
+    updatedAt: new Date(Date.now() - 3600_000).toISOString(), items: {7000: [12000, 11000, 10000, 0.25, 3.5]}})
+  const referenced = (await (await post('/mcp', {jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: {name: 'economy', arguments: {view: 'price', item: '7000'}}}, authHeaders)).json()).result.structuredContent
+  assert.deepEqual([referenced.regionReference.marketValue, referenced.regionReference.region,
+    referenced.regionReference.credit, referenced.regionReference.link],
+    [12000, 'US', 'Pricing data from TradeSkillMaster', 'https://tradeskillmaster.com'])
   if (process.argv.includes('--large-scan')) {
     const items = Array.from({length: 7000}, (_, i) => [i + 1, 12345678, 23456, 123456, 23456789,
       Array.from({length: 5}, (_, level) => [12345678 + level, 23456])])

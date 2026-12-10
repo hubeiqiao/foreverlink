@@ -24,6 +24,10 @@ A player without the addon can link one character by name and surname on `charac
 
 The Armory has no bags, bank, quests, auctions, currencies or live state. Media, render and avatar URLs and PvP ratings are dropped.
 
+## Region reference prices
+
+A Worker or ForeverLink Cloud downloads TradeSkillMaster's public US and EU region files (`public-data.tradeskillmaster.com/forever/{us,eu}/region/items.csv`) at most once a day and sends no player data. Answers look up single items: `regionReference` sits beside the player's own quote in `price` and `price_history`, and beside each reagent in `professions` and `craft_plan`. It is a region-wide market value, never a current listing, and never enters costs or profit. If the files are missing, failed or more than 14 days old, answers simply omit it. Pricing data from [TradeSkillMaster](https://tradeskillmaster.com); ForeverLink is not affiliated with or endorsed by TradeSkillMaster.
+
 ## Families
 
 The count is every distinct synced field in the [capability reference](CAPABILITIES.md). Values computed when you ask, such as net worth, sell-through or flips, are tool output and are not counted.

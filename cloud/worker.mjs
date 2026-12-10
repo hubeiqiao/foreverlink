@@ -545,6 +545,8 @@ async function data(req, env, url) {
 export default {
   scheduled(_event, env, ctx) {
     ctx.waitUntil(registry(env).cleanup())
+    // At most one download per region per day; the registry skips the job until then.
+    ctx.waitUntil(registry(env).refreshReferencePrices().catch(() => {}))
   },
 
   async fetch(req, env) {

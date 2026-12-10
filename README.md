@@ -260,6 +260,7 @@ The local news refresh runs while the companion is active and Node is available.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
 - Hosted data is stored on ForeverLink Cloud (Cloudflare). Established accounts are deleted after 90 days without an upload. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
+- Once a day a Worker (self-hosted or ForeverLink Cloud) downloads TradeSkillMaster's public US and EU region price files. The download sends no player data.
 - When you link an Armory character, the server requests that one character's public Armory page from worldofwarcraft.blizzard.com and keeps the link and a compact summary with your other data. It never lists or searches other characters.
 - SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. Through ForeverLink Cloud they upload at most every 30 seconds. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
@@ -304,6 +305,10 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 3. Confirm the Worker name in the test checkout’s `wrangler.toml`. Run `npx wrangler delete --config wrangler.toml --dry-run` to preview, then remove `--dry-run` when you are ready to delete that Worker and its Durable Object data. In the Cloudflare dashboard, check Workers KV for the test OAuth namespace and delete it if it remains and is dedicated to this Worker. [Wrangler Worker deletion](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 
 </details>
+
+## Price data
+
+Prices come from your own auction scans and Auctionator data. On a Worker or ForeverLink Cloud, price, price history, profession and crafting answers can also show an optional region reference price from [TradeSkillMaster](https://tradeskillmaster.com) public data, beside your own price and never in place of it. Pricing data from TradeSkillMaster. ForeverLink is not affiliated with or endorsed by TradeSkillMaster.
 
 ## Credits
 

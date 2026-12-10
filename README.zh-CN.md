@@ -274,6 +274,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
 - ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://mcp.wowforeverlink.com/privacy) · [服务条款](https://mcp.wowforeverlink.com/terms)
 - Cloudflare 模式下，companion 会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止 companion。想清除远端数据，删除 Worker 的存储和 OAuth KV。
+- Worker（自托管或 ForeverLink Cloud）每天下载一次 TradeSkillMaster 公开的美服和欧服区域价格文件。下载时不发送任何玩家数据。
 - 关联英雄榜角色后，服务器会从 worldofwarcraft.blizzard.com 请求这一个角色的公开英雄榜页面，并把关联信息和精简摘要与你的其他数据保存在一起。它不会列出或搜索其他角色。
 - SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。通过 ForeverLink Cloud 时最多每 30 秒上传一次。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
 - 上架价格是观测值，销售收入来自能归属到你的结果，采集不完整时有些字段可能未知。输出循环建议目前只覆盖猎人。插件和 companion 只读取游戏数据，不执行任何游戏操作。
@@ -318,6 +319,10 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 3. 在测试目录的 `wrangler.toml` 里确认 Worker 名字。运行 `npx wrangler delete --config wrangler.toml --dry-run` 预览，准备好删除这个 Worker 及其 Durable Object 数据时，去掉 `--dry-run` 再运行。在 Cloudflare 控制台的 Workers KV 里找到测试用的 OAuth 命名空间，如果它还在且只给这个 Worker 用，就删除它。[Wrangler 删除 Worker](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 
 </details>
+
+## 价格数据
+
+价格来自你自己的拍卖行扫描和 Auctionator 数据。使用 Worker 或 ForeverLink Cloud 时，物品价格、价格历史、专业和制作的回答还可能附带来自 [TradeSkillMaster](https://tradeskillmaster.com) 公开数据的区域参考价，放在你自己的价格旁边，绝不替代它。Pricing data from TradeSkillMaster（价格数据来自 TradeSkillMaster）。ForeverLink 与 TradeSkillMaster 无关，也未获其认可。
 
 ## 致谢
 

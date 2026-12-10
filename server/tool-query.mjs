@@ -10,6 +10,7 @@ import {companionNames, companionQuery, companionTools} from './companion-tools.
 import {cardTool} from './character-card.mjs'
 import {applyArmory, armoryView} from './armory.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
+import {referenceLookup} from './reference-prices.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -17,7 +18,7 @@ const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
   description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank contents, equipped items and enchants with their effect. Use section "bank" or "bags" for an inventory list. ' + ENCHANT_RULE,
-    price: 'What was the last observed item price?'}[name],
+    price: 'What was the last observed item price? regionReference, when available, is the TradeSkillMaster region-wide market value for comparison, not a current listing.'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
     ...(name === 'price' ? {item: {type: 'string'}} : {}),
@@ -51,7 +52,7 @@ const groups = {
   equipment: {question: 'Reads equipped gear with applied enchants and their effects, upgrades to obtain, and bind-on-equip upgrades ranked by item-level gain per gold from recent auction listings.', title: 'Equipment & upgrades', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
-  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings, vendor flips, and crafting plans with reagent costs and enchant effects.', title: 'Gold & economy', views: {
+  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings, vendor flips, and crafting plans with reagent costs and enchant effects. Prices and reagents can also carry TradeSkillMaster region-wide reference prices beside the player’s own observations.', title: 'Gold & economy', views: {
     wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
     listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
   }},
@@ -62,7 +63,7 @@ const groups = {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
   combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters.', title: 'Combat log', views: {encounters: 'my_combat'}},
-  professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified.', title: 'Professions', views: {recipes: 'professions'}},
+  professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified, and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
 // Descriptions say only what each tool reads; guidance for the model lives in the server instructions.
@@ -113,7 +114,10 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   if (name === 'official_news') return {character: id ?? null, origin: 'blizzard-forums',
     ...news, status: news.changes.length ? 'known' : 'no_relevant_changes',
     ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
-  const out = queryTool(name, args, input, now)
+  const reference = referenceLookup(input.referencePrices, now)
+  const out = queryTool(name, args, input, now, reference)
+  if (reference.used) input.referenceAsOf = reference.updatedAt
+  else delete input.referenceAsOf
   if (applyArmory(name, out, input.armory, args) || (name === 'armory' && input.armory?.status === 'known')) input.armoryUsed = true
   const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
   return {...result, ...(classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
@@ -138,7 +142,7 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
   return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}), src, as_of}
 }
 
-function queryTool(name, args, input, now) {
+function queryTool(name, args, input, now, reference = null) {
   const {snapshot: d, live, db, gear, farm, combat, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
   args = {lang: 'en', ...args, id}
@@ -187,7 +191,7 @@ function queryTool(name, args, input, now) {
   if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id)
   if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
-  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db)
+  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference)
   if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   if (name === 'summary') {
     const out = query(d, name, args)
@@ -196,15 +200,20 @@ function queryTool(name, args, input, now) {
       return currencies ? {...char, currencies} : char
     })}
   }
-  if (name === 'price') return priceNow(d, live, args, now, db)
+  if (name === 'price') return priceNow(d, live, args, now, db, reference)
   return query(d, name, args)
 }
 
 // Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
-function priceNow(d, live, args, now, db) {
+function priceNow(d, live, args, now, db, reference) {
   const saved = /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
-  if (saved && saved.status !== 'unknown') return saved
-  const h = liveQuery(d, live, 'price_history', {...args, days: 1}, now, db)
+  if (saved && saved.status !== 'unknown') {
+    // The reference note follows the player's own price book for this item.
+    const regionReference = reference && /^\d+$/.test(args.item)
+      ? liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference).regionReference : null
+    return regionReference ? {...saved, regionReference} : saved
+  }
+  const h = liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference)
   if (!h.item) return {status: h.status, matches: h.matches ?? [], value: null,
     why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
   const houses = Object.fromEntries(['faction', 'neutral'].map(house => {
@@ -214,6 +223,7 @@ function priceNow(d, live, args, now, db) {
   }))
   const known = Object.values(houses).some(Boolean)
   return {item: h.item, name: h.name, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+    ...(h.regionReference ? {regionReference: h.regionReference} : {}),
     ...(known ? {} : {value: null, why: 'No auction observation for this item in either house.'})}
 }
 

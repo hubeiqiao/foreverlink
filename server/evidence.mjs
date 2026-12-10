@@ -74,6 +74,7 @@ export function evidenceFor(name, out, inputs, id, args) {
     for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
   }
   if (inputs.armoryUsed) put('armory', inputs.armory?.as_of)
+  if (inputs.referenceAsOf) put('TradeSkillMaster region prices', inputs.referenceAsOf)
   if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
   const explicitTime = timeOf(out)
   const as_of = explicitTime ?? chronology([...rows.values()].map(r => r.as_of))[0] ?? null

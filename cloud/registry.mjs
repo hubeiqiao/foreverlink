@@ -1,5 +1,6 @@
 import {DurableObject} from 'cloudflare:workers'
 import {clientTTL, day, globalByteLimit, globalRequestLimit, pairTTL, unusedClientTTL} from './protocol.mjs'
+import {referenceRegion, refreshReferencePrices} from '../server/reference-prices.mjs'
 
 const minute = 60_000
 const pairingFailureCeiling = 300
@@ -118,6 +119,25 @@ export class CloudRegistry extends DurableObject {
 
   clearPair(account) {
     this.ctx.storage.sql.exec('DELETE FROM records WHERE account = ?', account)
+  }
+
+  // Shared TradeSkillMaster region prices (public data, no account data): keys reference:US, reference:EU and
+  // their reference-meta: entries in this object's key-value storage.
+  referencePrices(region) {
+    return this.ctx.storage.kv.get('reference:' + referenceRegion(region)) ?? null
+  }
+
+  refreshReferencePrices() {
+    const {kv} = this.ctx.storage
+    this.referenceRefresh ??= refreshReferencePrices({store: {
+      meta: region => kv.get('reference-meta:' + region) ?? null,
+      mark: (region, meta) => kv.put('reference-meta:' + region, meta),
+      save: (region, json, meta) => this.ctx.storage.transactionSync(() => {
+        kv.put('reference:' + region, json)
+        kv.put('reference-meta:' + region, meta)
+      }),
+    }}).finally(() => { this.referenceRefresh = null })
+    return this.referenceRefresh
   }
 
   cleanup() {
