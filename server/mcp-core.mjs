@@ -3,7 +3,7 @@ import {executeTool} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
 
 export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
-export const instructions = 'Start with character using view sources to check how fresh each data source is. For enchants, report the effect field and never infer a stat amount from the enchant name. Before passing armory to character, ask the player for the character name and surname (name-surname). Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.'
+export const instructions = 'Start with character using view sources to check how fresh each data source is. For enchants, report the effect field and never infer a stat amount from the enchant name. Before passing armory to character, ask the player for the character name and surname (name-surname). Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice. regionReference values are TradeSkillMaster region-wide market values, not the player’s own observations or current listings: prefer the player’s quote, and whenever you cite a TradeSkillMaster number, show "Pricing data from TradeSkillMaster" with a link to https://tradeskillmaster.com.'
 
 export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])

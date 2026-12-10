@@ -6,6 +6,7 @@ import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 import {ArmoryCache, loadArmory} from './armory.mjs'
+import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refreshReferencePrices} from './reference-prices.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
@@ -126,6 +127,23 @@ export class LiveState extends DurableObject {
     }
   }
 
+  // Region reference prices live in one object per Worker (keys tUS*, tEU* and their small rUS*, rEU* metadata).
+  referencePrices(region) {
+    return this.read('t' + referenceRegion(region) + '*')
+  }
+
+  async refreshReferencePrices() {
+    this.referenceRefresh ??= refreshReferencePrices({store: {
+      meta: region => JSON.parse(this.read('r' + region + '*') ?? 'null'),
+      mark: (region, meta) => this.ctx.storage.transactionSync(() => this.replace('r' + region, JSON.stringify(meta))),
+      save: (region, json, meta) => this.ctx.storage.transactionSync(() => {
+        this.replace('t' + region, json)
+        this.replace('r' + region, JSON.stringify(meta))
+      }),
+    }}).finally(() => { this.referenceRefresh = null })
+    return this.referenceRefresh
+  }
+
   async callTool(name, args) {
     const [snapshot, db] = await Promise.all([this.document('snapshot'),
       loadCatalog(name) ? this.document('catalog') : null])
@@ -141,8 +159,16 @@ export class LiveState extends DurableObject {
       write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
     })
     const armory = await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner)})
+    // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
+    const loadReference = this.env.referencePrices ?? (this.env.LIVE
+      ? region => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region) : null)
+    let referencePrices = null
+    if (needsReference.has(name) && loadReference) {
+      const region = referenceRegion(snapshot?.region, state?.region, JSON.parse(this.read('a*') ?? 'null')?.link?.region)
+      referencePrices = {region, doc: await cachedReference(region, loadReference)}
+    }
     const input = assembleState(snapshot, state, db, {
-      armory,
+      armory, referencePrices,
       news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,

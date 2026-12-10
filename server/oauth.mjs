@@ -2,6 +2,7 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import snapshotWorker, { handleMcp } from './worker.mjs'
 import {iconPath, iconResponse} from './icons.mjs'
 export { LiveState } from './live-do.mjs'
+import {REFERENCE_OBJECT} from './reference-prices.mjs'
 
 const readScope = 'mcp:read'
 const chatgptRedirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
@@ -172,6 +173,8 @@ export default {
     if (!env.LIVE) return
     ctx.waitUntil(Promise.all(['US', 'EU'].map(region =>
       env.LIVE.get(env.LIVE.idFromName('official-news-' + region)).refreshOfficialNews(region))))
+    // At most one download per region per day; the object skips the job until then.
+    ctx.waitUntil(env.LIVE.get(env.LIVE.idFromName(REFERENCE_OBJECT)).refreshReferencePrices().catch(() => {}))
   },
 
   async fetch(request, env, ctx) {

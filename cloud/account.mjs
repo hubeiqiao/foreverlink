@@ -72,7 +72,8 @@ export class CloudAccount extends DurableObject {
 
   get #kv() { return this.ctx.storage.kv }
 
-  #live() { return this.#state ??= new LiveState(this.ctx, {}) }
+  // Only the shared region reference prices reach the account's state; it has no other bindings.
+  #live() { return this.#state ??= new LiveState(this.ctx, {referencePrices: region => registry(this.env).referencePrices(region)}) }
 
   #account() {
     const data = this.#kv.get('account')

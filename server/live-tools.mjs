@@ -49,7 +49,7 @@ export const liveTools = [
   tool('quests', 'Current quest log',
     'Use when the player asks what quests they have, how much is left on one, or what can be turned in. Live quest log with objective counts; also gives the Questie completed-quest count.'),
   tool('professions', 'Professions and known recipes',
-    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time. Every reagent has its quantity (null when unreadable); reagentCostCopper is quantity times unit price, summed. Enchant recipes carry enchantId, effect and effectText ("effect unknown — check in game" when not verified for Forever). ' + ENCHANT_RULE),
+    'Use for profession skill levels and learned recipes with their reagents. Recipes come live from ForeverLink, or from DungeonsForeverProf saved data when the game is closed; each profession says its source and capture time. Every reagent has its quantity (null when unreadable); reagentCostCopper is quantity times unit price, summed. Enchant recipes carry enchantId, effect and effectText ("effect unknown — check in game" when not verified for Forever). regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE),
   tool('dungeon_log', 'Dungeon and loot log',
     "Use for what just happened in a dungeon: boss encounters, the player's own loot, skill-ups, and current lockouts.",
     {sinceMinutes: {type: 'number', description: 'How far back to look, default 240.'}}),
@@ -61,11 +61,11 @@ export const liveTools = [
   tool('vendor_flips', 'Vendor flips',
     'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
   tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
-  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house. quote is the price to use: every quote has seen and age; current false or kind last_seen means the newest full scan did not list the item, so the price is stale and not current.',
+  tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house. quote is the price to use: every quote has seen and age; current false or kind last_seen means the newest full scan did not list the item, so the price is stale and not current. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs.',
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. ' + ENCHANT_RULE,
+    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE,
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
@@ -440,7 +440,7 @@ function myAuctions(live, snapshot, args, now, db) {
     notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house.'}
 }
 
-function priceHistory(live, snapshot, args, now, db) {
+function priceHistory(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const en = itemNames(c, snapChar, {lang: 'en'}, null, snapshot?.auctionItems?.itemNames)
@@ -473,8 +473,9 @@ function priceHistory(live, snapshot, args, now, db) {
       sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
+  const regionReference = reference?.full(item, houses.map(house => series[house].quote))
   return {item, name: (zh(args) ? cn[item] || en[item] : englishItem(db, item, en[item], cn[item])) || null, series, warnings: cautions,
-    coverage: live?.historyCoverage?.[id] ?? null}
+    coverage: live?.historyCoverage?.[id] ?? null, ...(regionReference ? {regionReference} : {})}
 }
 
 // Merchant discount from the legacy tree (以物易物 / Barter), read from its effect text.
@@ -527,7 +528,7 @@ function quests(live, snapChar, args, now, questdb = null) {
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
 }
 
-function professions(live, snapshot, args, now, db) {
+function professions(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
@@ -542,8 +543,10 @@ function professions(live, snapshot, args, now, db) {
   const reagentRows = x => {
     const reagents = (x.mats || []).map(m => {
       const item = m?.[0], quantity = reagentQuantity(m), unit = reagentUnit(item, book, facts)
+      const regionReference = reference?.line(item, book[item])
       return {item, name: itemName(item), quantity, unitCopper: unit?.copper ?? null, ...(unit ? {unitSource: unit.source} : {}),
-        ...(unit?.seen ? {unitSeen: unit.seen} : {}), lineCopper: quantity !== null && unit ? quantity * unit.copper : null}
+        ...(unit?.seen ? {unitSeen: unit.seen} : {}), lineCopper: quantity !== null && unit ? quantity * unit.copper : null,
+        ...(regionReference ? {regionReference} : {})}
     })
     const complete = reagents.length > 0 && reagents.every(m => m.quantity !== null)
     return {reagents, reagentsComplete: complete,
@@ -559,7 +562,8 @@ function professions(live, snapshot, args, now, db) {
     skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
       : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
-    ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {})}
+    ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
+    ...(reference?.used ? {regionReference: reference.summary()} : {})}
 }
 
 function dungeonLog(live, snapshot, args, now, db) {
@@ -759,7 +763,7 @@ const RANKS = {
   neutral: p => p.copper?.neutralProfitBuyingAll,
 }
 
-function craftPlan(live, snapshot, args, now, db) {
+function craftPlan(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
@@ -927,6 +931,12 @@ function craftPlan(live, snapshot, args, now, db) {
   const recommends = p => !p.warnings.length && score(p) > 0
   plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || score(b) - score(a))
   const priced = plans.filter(p => p.copper)
+  const shown = plans.slice(0, args.recipe || args.profession ? 25 : 15)
+  // Reference lines only for the plans in the answer, beside each observed auction price.
+  for (const p of shown) for (const m of p.reagents) {
+    const regionReference = reference?.line(m.item, m.auction)
+    if (regionReference) m.regionReference = regionReference
+  }
   return {character: id, feed, quantity: qty, rankedBy: rank,
     counts: {recipes: plans.length, priced: priced.length,
       profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
@@ -943,11 +953,11 @@ function craftPlan(live, snapshot, args, now, db) {
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
-    plans: plans.slice(0, args.recipe || args.profession ? 25 : 15),
+    plans: shown, ...(reference?.used ? {regionReference: reference.summary()} : {}),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
 
-export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, questdb = null) {
+export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, questdb = null, reference = null) {
   const id = args.id || defaultCharacter(live, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   if (name === 'live_status') {
@@ -959,11 +969,11 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
       characters: Object.keys(live?.characters || {})}
   }
   if (name === 'quests') return quests(live, snapChar, {...args, id}, now, questdb)
-  if (name === 'professions') return professions(live, snapshot, args, now, questdb)
+  if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
-  if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now, questdb, reference)
   if (name === 'my_auctions') return myAuctions(live, snapshot, {...args, id}, now, questdb)
-  if (name === 'craft_plan') return craftPlan(live, snapshot, args, now, questdb)
+  if (name === 'craft_plan') return craftPlan(live, snapshot, args, now, questdb, reference)
   if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now, questdb)
   if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now, questdb)
