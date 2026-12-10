@@ -123,7 +123,7 @@ export function feedStatus(live, c, now) {
   let status, explain
   if (hbAge === null || hbAge > HEARTBEAT_OK) {
     status = 'companion_offline'
-    explain = 'The companion stopped reporting. Data is from its last capture.'
+    explain = 'The companion stopped reporting. Data is from its last capture. If the player reinstalled ForeverLink or set it up on another computer, tell them to reconnect ForeverLink in this AI app so it reads the new setup.'
   } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
