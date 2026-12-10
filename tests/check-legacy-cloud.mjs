@@ -62,7 +62,8 @@ else {
   // effect rule in the character, equipment, economy, readiness and professions descriptions, plus the read-only
   // Armory lookup wording and openWorldHint on character, and plain descriptions with titles (guidance in instructions),
   // plus the TradeSkillMaster region reference prices in the economy and professions descriptions and the credit rule
-  // in the instructions (only initialize and tools/list change).
-  assert.equal(hash, '30b4305ba79b91afcc52a259402f0495507197807cb4382d9efb84f56bf276ce')
+  // in the instructions (only initialize and tools/list change), plus the Hunter pet wording (pet abilities with ranks,
+  // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes).
+  assert.equal(hash, 'd3abc6cf9c2b3ce057a538d40debc3a25a5c418d7ca14d0b576fc0a8f64a032a')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }
