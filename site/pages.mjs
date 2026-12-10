@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {copyUrl, copyValue, guideBody, guideCopy, macCommand} from './guide.mjs'
+import {copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -128,12 +128,12 @@ const en = {
     ['addon', 'With the addon', 'Your whole character, near-live', [
       ['inv_gizmo_02', 'Install the helper', `Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste ${copyValue('en', 'mac', macCommand)} in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.`],
       ['inv_misc_rune_01', 'Approve in your browser', `If your character is missing, log in to WoW and type <code>/reload</code>. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI is in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> before confirming and open it there. The in-game guide walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>.`],
-      ['spell_holy_mindvision', 'Connect', 'Add the server below, then <strong>Allow read access</strong>'],
+      ['spell_holy_mindvision', 'Connect', `Add the server below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
     ['armory', 'Armory, no install', 'Public profile, after you log out', [
       ['spell_holy_mindvision', 'Add the server', 'Paste the server URL into your assistant below'],
       ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
-      ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>'],
+      ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”'],
     ], ['Gear', 'Talents', 'Stats', 'Professions']],
   ],
   urlLabel: 'Server URL',
@@ -251,12 +251,12 @@ const zh = {
     ['addon', '装插件', '完整角色，近实时', [
       ['inv_gizmo_02', '安装助手', `Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 ${copyValue('zh', 'mac', macCommand)} 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。`],
       ['inv_misc_rune_01', '在浏览器里批准', '如果页面还没显示角色，请登录游戏并输入 <code>/reload</code>。点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。游戏内的图文教程会带你完成后续步骤。'],
-      ['spell_holy_mindvision', '连接', '在下面添加服务器，点<strong>允许读取</strong>'],
+      ['spell_holy_mindvision', '连接', `在下面添加服务器，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
     ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
       ['spell_holy_mindvision', '添加服务器', '把下面的服务器地址贴进 AI 助手'],
       ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
-      ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>'],
+      ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>。试着问「我哪几件装备没附魔？」'],
     ], ['装备', '天赋', '属性', '专业技能']],
   ],
   urlLabel: '服务器地址',
@@ -417,7 +417,7 @@ const ids = Object.keys(APPS)
 const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
-export function home(t) {
+export function home(t, source = 'addon') {
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
@@ -458,7 +458,7 @@ export function home(t) {
   <h2 class="head reveal">${t.connectTitle}</h2>
   <p class="note guide-entry reveal"><a href="${t.guideLink[0]}">${t.guideLink[1]}</a></p>
   <div class="source reveal" id="start">
-    ${t.paths.map(([id], i) => `<input class="sr" type="radio" name="src" id="src-${id}"${i ? '' : ' checked'}>`).join('')}
+    ${t.paths.map(([id]) => `<input class="sr" type="radio" name="src" id="src-${id}"${id === source ? ' checked' : ''}>`).join('')}
     <div class="seg">${t.paths.map(([id, title, hint]) => `<label for="src-${id}"><b>${title}</b><span>${hint}</span></label>`).join('')}</div>
     ${t.paths.map(([id, , , nodes, gets]) => `<div class="route r-${id}">
       <ol class="nodes">${nodes.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
@@ -586,8 +586,8 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 export const content = {en, zh}
 export const pages = {
-  '/': () => home(en),
-  '/zh': () => home(zh),
+  '/': source => home(en, source),
+  '/zh': source => home(zh, source),
   '/guide': () => guide(en, zh.guideLink[0]),
   '/zh/guide': () => guide(zh, en.guideLink[0]),
 }

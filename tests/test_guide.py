@@ -27,6 +27,10 @@ FEEDBACK = {
     'enUS': 'Questions or bugs? GitHub or X @hubeiqiao',
     'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
 }
+FIRST_QUESTION = {
+    'en': 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
+    'zh': '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+}
 
 
 def run(locale, state):
@@ -132,6 +136,11 @@ class GuideTest(unittest.TestCase):
                     pages = list(rendered_bodies(run(locale, state)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
+                    bodies = {page: body for page, _, body in pages}
+                    intro = bodies[f'intro-{lang}']
+                    ask = bodies[f'ask-{lang}']
+                    self.assertIn(FIRST_QUESTION[lang], ask)
+                    self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     for page, copy, body in pages:
                         with self.subTest(page=page):
                             for char in body.replace('\n', '') + copy:
@@ -144,8 +153,9 @@ class GuideTest(unittest.TestCase):
                     self.assertIn('/flk guide', pages[-1][2])
                     self.assertEqual(pages[-1][2].splitlines()[-1], FEEDBACK[locale])
                     install = 'install' if state == 'new' else 'mac2'
-                    body = next(body for page, _, body in pages if page == f'{install}-{lang}')
+                    body = bodies[f'{install}-{lang}']
                     self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
+                    self.assertNotIn('/reload', body)
 
     def test_guide_command_without_guide_and_feedback_help(self):
         for locale in ('enUS', 'zhCN', 'zhTW'):

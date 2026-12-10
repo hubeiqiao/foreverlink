@@ -6,9 +6,10 @@ import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
 const rendered = new Map()
-const render = path => {
-  if (!rendered.has(path)) rendered.set(path, html[path]())
-  return rendered.get(path)
+const render = (path, source) => {
+  const key = source ? path + '?source=' + source : path
+  if (!rendered.has(key)) rendered.set(key, html[path](source))
+  return rendered.get(key)
 }
 
 // Paths that live on the Cloud host. The MCP and OAuth paths are not here on purpose.
@@ -27,7 +28,7 @@ function respond(request, body, status, type, extra = {}) {
 }
 
 let copyPageCsp
-async function pageResponse(request, path) {
+async function pageResponse(request, path, source) {
   const headers = {'Cache-Control': 'public, max-age=300'}
   if (Object.hasOwn(pages, path)) {
     if (!copyPageCsp) {
@@ -37,7 +38,7 @@ async function pageResponse(request, path) {
     }
     headers['Content-Security-Policy'] = copyPageCsp
   }
-  return respond(request, render(path), 200, 'text/html; charset=utf-8', headers)
+  return respond(request, render(path, source), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -272,7 +273,10 @@ export function handle(request, assets = {}) {
   if (assets.files && (path.startsWith('/media/') || /^\/guide\/[a-z\d-]+\.webp$/.test(path))) {
     return media(request, assets.files, path, assets)
   }
-  if (path in html) return pageResponse(request, path)
+  if (path in html) {
+    const source = (path === '/' || path === '/zh') && url.searchParams.get('source') === 'armory' ? 'armory' : undefined
+    return pageResponse(request, path, source)
+  }
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
   }

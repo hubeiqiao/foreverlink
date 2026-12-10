@@ -62,6 +62,53 @@ for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   assert.ok(lastStep.includes(`<p class="guide-more">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
 }
 
+for (const {lang, home, guide, homePath, first, craft, prerequisites, armory, features, plan, restart} of [
+  {
+    lang: 'en', home: en, guide: guideEn, homePath: '/',
+    first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
+    craft: 'What should I craft for gold at today’s prices?',
+    prerequisites: 'opened your profession window and scanned the auction house',
+    armory: 'Which of my gear has no enchant?', features: ['Gear', 'Talents', 'Stats', 'Professions'],
+    plan: /paid plan/g, restart: 'If WoW was open during setup, fully quit and reopen it. Otherwise, log in and type ',
+  },
+  {
+    lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
+    first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+    craft: '按我的专业和图纸，现在做什么最赚金币？',
+    prerequisites: '先打开专业窗口、扫一次拍卖行',
+    armory: '我哪几件装备没附魔？', features: ['装备', '天赋', '属性', '专业技能'],
+    plan: /付费套餐/g, restart: '如果安装时魔兽世界开着，请完全退出再重新启动；否则，登录游戏后输入 ',
+  },
+]) {
+  const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
+  const link = `${homePath}?source=armory#start`
+  assert.ok(intro.includes(`href="${link}"`), lang)
+  assert.match(intro, /Doubao or Claude|豆包或 Claude/)
+  assert.equal((intro.match(plan) ?? []).length, 1, lang)
+  assert.equal((guide.match(plan) ?? []).length, 1, lang)
+  const armoryHome = await page(link)
+  assert.match(armoryHome, /id="src-armory" checked>/)
+  assert.doesNotMatch(armoryHome, /id="src-addon" checked>/)
+  assert.match(home, /id="src-addon" checked>/)
+  const armoryRoute = armoryHome.match(/<div class="route r-armory">([\s\S]*?)<\/ul><\/div>/)[1]
+  assert.ok(armoryRoute.includes(armory), lang)
+  assert.doesNotMatch(armoryRoute, /\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/i)
+  assert.ok(armoryRoute.includes(`<ul class="gets">${features.map(feature => `<li>${feature}</li>`).join('')}`), lang)
+  const addonRoute = home.match(/<div class="route r-addon">([\s\S]*?)<\/ul><\/div>/)[1]
+  assert.ok(addonRoute.includes(first), lang)
+  const ask = guide.split('<section class="guide-step">').find(step => step.includes(`src="/guide/ask-${lang}.webp"`))
+  assert.ok(ask.indexOf(first) >= 0 && ask.indexOf(first) < ask.indexOf(prerequisites), lang)
+  assert.ok(ask.indexOf(prerequisites) < ask.indexOf(craft), lang)
+  for (const pic of ['install', 'mac2', 'trouble']) {
+    const illustration = guide.match(new RegExp(`<img class="guide-art" src="/guide/${pic}-${lang}\\.webp"[^>]*>`))[0]
+    if (pic === 'trouble') assert.ok(illustration.includes(restart + '/reload'), lang)
+    else {
+      const copy = guide.split(illustration)[0].split('<div class="guide-copy">').at(-1)
+      assert.ok(copy.includes(`<p>${restart}<code>/reload</code>${lang === 'en' ? '.' : '。'}</p>`), pic)
+    }
+  }
+}
+
 const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const prompt = {
@@ -94,7 +141,7 @@ for (const [path, html, lang, expected] of [
 }
 
 // Use the same optional Chrome setup as check-cloud.mjs.
-async function checkCopyButtonsInChrome() {
+async function checkMobileSetupInChrome() {
   const require = createRequire(import.meta.url)
   let chromium
   try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
@@ -116,7 +163,7 @@ async function checkCopyButtonsInChrome() {
     await rendered.route('**/*', async route => {
       const url = new URL(route.request().url())
       if (url.origin !== origin) return route.abort()
-      const response = await get(url.pathname)
+      const response = await get(url.pathname + url.search)
       await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
         body: Buffer.from(await response.arrayBuffer())})
     })
@@ -130,7 +177,16 @@ async function checkCopyButtonsInChrome() {
       assert.ok(await rendered.locator('.url code').evaluate(code =>
         getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
     }
-    console.log('site browser ok: copy controls visible at 375 px on all four pages')
+    for (const [guide, home] of [['/guide', '/'], ['/zh/guide', '/zh']]) {
+      await rendered.goto(origin + guide)
+      await rendered.locator('.guide-intro a').click()
+      assert.equal(rendered.url(), origin + home + '?source=armory#start')
+      assert.ok(await rendered.locator('.r-armory').isVisible(), home)
+      assert.equal(await rendered.locator('.r-addon').isVisible(), false, home)
+      await rendered.locator('label[for="src-addon"]').click()
+      assert.ok(await rendered.locator('.r-addon').isVisible(), home)
+    }
+    console.log('site browser ok: copy controls and guide-to-Armory links at 375 px')
   } finally {
     await browser.close()
   }
@@ -550,5 +606,5 @@ eval "$(cat)"
   }
 }
 
-await checkCopyButtonsInChrome()
+await checkMobileSetupInChrome()
 console.log('site ok')
