@@ -72,9 +72,9 @@ pre { margin: 10px 0 0; padding: 12px 14px; background: var(--well); border-radi
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(ellipse 60% 50% at 50% 28%, rgba(12,10,8,.62), rgba(12,10,8,.2) 75%), linear-gradient(180deg, rgba(12,10,8,.15) 0%, rgba(12,10,8,.55) 50%, var(--bg) 90%); }
 .hero .wrap { display: flex; flex-direction: column; align-items: center; }
-/* Each line stays on one line: the size follows the viewport, from the widest line's width in em (EN 13.3, ZH 11.4 with Cinzel). */
-h1 { margin: 0; font: 680 min(4.75rem, calc((100vw - 40px) / 13.6))/1.1 var(--sans); letter-spacing: -.04em; }
-:lang(zh) h1 { font-size: min(4.75rem, calc((100vw - 40px) / 11.8)); }
+/* Each line stays on one line: the size follows the viewport, from the widest line's width in em (EN 14.1, ZH 12.3 with Cinzel Decorative). */
+h1 { margin: 0; font: 680 min(4.75rem, calc((100vw - 48px) / 14.4))/1.1 var(--sans); letter-spacing: -.04em; }
+:lang(zh) h1 { font-size: min(4.75rem, calc((100vw - 48px) / 12.6)); }
 h1 .line { display: block; white-space: nowrap; animation: rise .8s var(--out) both; }
 h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight: 900; font-size: 1.06em; letter-spacing: 0; white-space: nowrap;
   background: linear-gradient(100deg, var(--gold-lo) 0%, var(--gold) 22%, #fff4d6 45%, var(--gold-hi) 55%, var(--gold) 78%, var(--gold-lo) 100%) 0 50% / 200% 100%;
