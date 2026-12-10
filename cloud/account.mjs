@@ -2,7 +2,7 @@ import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import snapshotWorker, {handleMcp} from '../server/worker.mjs'
 import {accessTTL, armoryTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
-  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, scope, uploads} from './protocol.mjs'
+  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, reviewOnly, scope, uploads} from './protocol.mjs'
 
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
@@ -307,7 +307,7 @@ export class CloudAccount extends DurableObject {
           .sort(([, a], [, b]) => (a.refreshUntil ?? a.codeUntil) - (b.refreshUntil ?? b.codeUntil))[0]
         this.#kv.delete(oldest)
       }
-      this.#kv.put('grant:' + id, {...flow, code})
+      this.#kv.put('grant:' + id, {...flow, code, review: true})
       return 'ok'
     })
   }
@@ -347,6 +347,7 @@ export class CloudAccount extends DurableObject {
     }
     const accessUntil = now + accessTTL
     this.#kv.put(key, {client: grant.client, redirect: grant.redirect, challenge: grant.challenge, origin: grant.origin ?? proof.origin,
+      ...(grant.review ? {review: true} : {}),
       usedCode: grant.usedCode ?? grant.code, access: next.access, refresh: next.refresh,
       ...(proof.kind === 'r' ? {previousRefresh: grant.refresh, previousUntil: Math.min(now + refreshRetryTTL, grant.refreshUntil)} : {}),
       accessUntil, refreshUntil: now + refreshTTL})
@@ -376,7 +377,13 @@ export class CloudAccount extends DurableObject {
         if (!hash || account?.upload !== hash) return uploadDenied()
       } else {
         if (url.pathname !== '/mcp') return empty(404)
-        const grant = this.#kv.get('grant:' + req.headers.get('X-Cloud-Grant'))
+        const key = 'grant:' + req.headers.get('X-Cloud-Grant')
+        const grant = this.#kv.get(key)
+        // A Glama grant that did not come from the reviewer code would expose a real player; drop it.
+        if (grant && reviewOnly(grant.redirect) && !grant.review) {
+          this.#kv.delete(key)
+          return mcpDenied(url.origin)
+        }
         if (!account || !hash || grant?.access !== hash || grant.accessUntil <= Date.now() ||
           !issuedBy(grant, url.origin)) return mcpDenied(url.origin)
       }

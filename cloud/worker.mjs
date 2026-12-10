@@ -7,7 +7,7 @@ import {mcpDenied} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
   browserTTL, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirects, registry, reviewAccess, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {CloudRegistry} from './registry.mjs'
 
@@ -342,13 +342,16 @@ async function authorize(req, env, url) {
     (query.has('scope') && query.get('scope') !== scope) ||
     (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return empty(400)
   const lang = language(req)
-  const linked = await browserLink(req, env, url)
+  // Glama may only receive the reviewer account, so a linked browser gets no one-click option there.
+  const reviewerOnly = reviewOnly(redirect)
+  const linked = reviewerOnly ? null : await browserLink(req, env, url)
   const show = (message, status, headers, confirmation, entry) =>
     consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked)
   if (!post) return show()
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
   const flow = {client: id, redirect, challenge, origin: url.origin}
+  if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return consent(lang, redirect, invalidPairMessage, 403)
   if (input.unlink === '1') {
     if (linked) await accountStub(env, linked.account).unlink(linked.id)
     return consent(lang, redirect, '', 200, {'Set-Cookie': clearBrowser})
@@ -377,7 +380,7 @@ async function authorize(req, env, url) {
     const isReview = Boolean(review && value && sameSecret(value, review.code))
     const outcome = await control.probePair(await rateKey(req, env), hash, isReview)
     if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
-    if (!outcome.account && !outcome.review) return invalidPair()
+    if ((!outcome.account && !outcome.review) || (reviewerOnly && !outcome.review)) return invalidPair()
     const details = outcome.review
       ? await accountStub(env, review.account).reviewDetails()
       : await accountStub(env, outcome.account).pairDetails(hash)
@@ -390,6 +393,7 @@ async function authorize(req, env, url) {
   const hash = proof[1]
   // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
   const isReview = Boolean(review && sameSecret(hash, await linkCodeHash(env, review.code)))
+  if (reviewerOnly && !isReview) return invalidPair()
   const account = isReview ? review.account : await control.pairAccount(hash)
   if (!account) return invalidPair()
   const grant = random(16)
