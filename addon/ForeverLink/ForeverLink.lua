@@ -1971,7 +1971,8 @@ frame:RegisterEvent("ADDON_LOADED")
 SLASH_FOREVERLINK1 = "/flk"
 SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
-  if cmd == "probe" then probe()
+  if cmd == "guide" and ForeverLinkGuideShow then ForeverLinkGuideShow()
+  elseif cmd == "probe" then probe()
   elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
   elseif cmd == "sink" and sinks[arg] then
     db.sinks[arg] = not db.sinks[arg] or nil
@@ -1982,7 +1983,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
   end
 end

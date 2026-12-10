@@ -44,6 +44,24 @@ export async function media(request, files, path) {
     {...base, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': String(end - start + 1)})
 }
 
+// Serves the Windows helper from this domain, so players in China are not sent to GitHub downloads.
+export const HELPER = 'https://github.com/hubeiqiao/foreverlink/releases/latest/download/ForeverLinkSetup.exe'
+async function helper(request, upstream) {
+  let file
+  try {
+    file = await upstream(HELPER, {cf: {cacheTtl: 3600, cacheEverything: true}})
+  } catch {
+    file = null
+  }
+  if (!file || !file.ok) return Response.redirect(`${SITE}/go`, 302)
+  return new Response(request.method === 'HEAD' ? null : file.body, {status: 200, headers: {
+    'Content-Type': 'application/vnd.microsoft.portable-executable',
+    'Content-Disposition': 'attachment; filename="ForeverLinkSetup.exe"',
+    'Cache-Control': 'public, max-age=3600', ...security,
+    ...(file.headers.get('Content-Length') ? {'Content-Length': file.headers.get('Content-Length')} : {}),
+  }})
+}
+
 export function handle(request, assets = {}) {
   const url = new URL(request.url)
   if (url.hostname.startsWith('www.')) return Response.redirect(SITE + url.pathname + url.search, 301)
@@ -65,6 +83,12 @@ export function handle(request, assets = {}) {
     return respond(request, assets.font, 200, 'font/woff2', {'Cache-Control': 'public, max-age=31536000, immutable'})
   }
   if (cloudPages.has(path)) return Response.redirect(CLOUD + path, 302)
+  // The in-game guide links here; it lands on the setup section in the player's language.
+  if (path === '/go') {
+    const zh = /^zh\b/i.test(request.headers.get('Accept-Language') || '')
+    return Response.redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
+  }
+  if (path === '/download/windows') return helper(request, assets.upstream || fetch)
   if (path === '/robots.txt') {
     // Search and AI answer engines are welcome: the site is public documentation.
     const bots = ['*', 'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended', 'Bytespider']

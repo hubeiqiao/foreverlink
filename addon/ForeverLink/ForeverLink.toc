@@ -9,4 +9,6 @@
 ## X-Wago-ID: QNl4v8Ne
 ## X-WoWI-ID: 27374
 
+Helper.lua
 ForeverLink.lua
+Guide.lua

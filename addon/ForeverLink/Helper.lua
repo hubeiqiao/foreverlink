@@ -1,0 +1,1 @@
+-- Rewritten by the ForeverLink helper on this PC. Leave this copy empty.
