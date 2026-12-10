@@ -80,6 +80,8 @@ TEXT = {
         'unknown': 'Unknown',
         'saved_waiting': 'Waiting for a save',
         'approved': 'WoW account approved',
+        'cloud_linked': 'ForeverLink Cloud connected',
+        'linked_intro': 'Keep using your connected AI apps. To connect another app, link this browser or use a pairing code.',
         'copy_hint': 'Open this link in that browser.',
         'copy_next': 'After confirming, click Next in the WoW guide or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
         'link_label': 'One-time link',
@@ -111,6 +113,8 @@ TEXT = {
         'unknown': '未知',
         'saved_waiting': '等待角色存档',
         'approved': '魔兽账号已批准',
+        'cloud_linked': 'ForeverLink Cloud 已连接',
+        'linked_intro': '可以继续使用已连接的 AI 应用，也可以关联此浏览器或获取配对码。',
         'copy_hint': '在那个浏览器里打开这个链接。豆包、千问办公、Kimi 工作电脑版不用这一步。',
         'copy_next': '确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
         'link_label': '一次性链接',
@@ -307,6 +311,15 @@ def needs_approval(data):
                                            not data.get('cloud_token'))
 
 
+def has_linked_account(data, path):
+    account, token = data.get('account'), data.get('cloud_token')
+    if data.get('mode') != 'cloud' or not account or not isinstance(token, str) or len(token) < 32:
+        return False
+    scope, wow = data.get('cloud_scope'), data.get('wow_dir')
+    return not scope or (isinstance(wow, str) and bool(wow) and
+                         scope == account_scope(data, path.parent / Path(wow).expanduser(), account))
+
+
 def complete_approval(path, data, account, expected):
     """Keep the companion pending through enrollment, the first upload, and the link offer."""
     config = load_config(path)
@@ -339,7 +352,7 @@ def complete_approval(path, data, account, expected):
 
 
 def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None, *,
-           approving=False, approved=False):
+           approving=False, status=None):
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
     elif link:
@@ -368,10 +381,12 @@ document.getElementById('copy').addEventListener('click', async event => {{
 }})
 </script>"""
     else:
-        body = f"""{f'<p class="approved">{escape(t["approved"])}</p>' if approved else ''}
-<p>{escape(t['intro'])}</p>
+        intro = t['linked_intro' if status == 'cloud_linked' else 'intro']
+        body = f"""<p>{escape(intro)}</p>
 <form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
 <form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
+    if status:
+        body = f'<p class="approved" role="status">{escape(t[status])}</p>' + body
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
     # Recheck a new installation for incoming account folders. Leave a visible account form in place.
     if approving:
@@ -523,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(16)
         pending, candidates, ticket = False, [], None
         recovering = session and self.path == APPROVAL_STATUS
-        approving = approved = False
+        approving, status = False, None
         cloud = ''
         try:
             if recovering:
@@ -536,7 +551,8 @@ class Handler(BaseHTTPRequestHandler):
             if session and self.command == 'GET':
                 session.pop('preview', None)
                 pending = bool(needs_approval(settings))
-                approved = bool(recovering and not pending and settings.get('cloud_token'))
+                if not pending and has_linked_account(settings, self.server.config):
+                    status = 'approved' if recovering else 'cloud_linked'
                 if pending:
                     candidates = list(approval_candidates(load_config(self.server.config)))
                     eligible = {account: player.id for account, player in candidates if player}
@@ -554,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
         page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link,
-                      approving=approving, approved=approved).encode()
+                      approving=approving, status=status).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})

@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 
 from cloud_client import cloud_command, pairing
-from forever_config import first_player, load_config
+from forever_config import account_scope, first_player, load_config
 import pair_page
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
@@ -46,7 +46,7 @@ class PairingReuseTests(Settings):
                          [('/v1/pairing', 'POST'), ('/v1/pairing', 'GET')])
         self.assertEqual(first['code'], 'ABCD2345')
         self.assertEqual((second['code'], second['uses_left'], second['active_connections']), ('ABCD2345', 4, 2))
-        saved = json.loads(self.settings.read_text())['cloud_pairing']
+        saved = json.loads(self.settings.read_text(encoding='utf-8'))['cloud_pairing']
         self.assertEqual(saved['id'], 'synthetic-pair01')
 
     def test_spent_replaced_or_expired_codes_are_not_shown(self):
@@ -55,7 +55,7 @@ class PairingReuseTests(Settings):
         for reply in (status(uses=0), status(pairing_id=None, uses=0, expires=0), status(pairing_id='synthetic-pair02')):
             with patch('cloud_client.cloud_request', return_value=reply):
                 self.assertIsNone(pairing(self.settings, mint=False))
-        data = json.loads(self.settings.read_text())
+        data = json.loads(self.settings.read_text(encoding='utf-8'))
         data['cloud_pairing']['expires_at'] = int(time.time()) + 10
         self.settings.write_text(json.dumps(data))
         with patch('cloud_client.cloud_request', side_effect=AssertionError('no request for an expired code')):
@@ -85,7 +85,7 @@ class PairingReuseTests(Settings):
             self.assertEqual(pairing(self.settings)['code'], 'EFGH6789')
             self.assertEqual(cloud_command(self.settings, 'register'), 0)
         self.assertEqual([call.args[2] for call in remote.call_args_list], ['GET', 'POST', 'GET', 'POST'])
-        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text(encoding='utf-8')))
         self.assertIn('It connects 1 more app(s)', output.getvalue())
 
     def test_local_settings_cannot_pair(self):
@@ -98,7 +98,7 @@ class PairingReuseTests(Settings):
             pairing(self.settings)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(cloud_command(self.settings, 'delete'), 0)
-        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text(encoding='utf-8')))
 
 
 class PairingPageTests(Settings):
@@ -159,6 +159,32 @@ class PairingPageTests(Settings):
         ticket = re.search(r'name="preview" value="([^"]+)"', page)[1]
         return urlencode({'preview': ticket, 'account': account, 'action': action}).encode()
 
+    def test_reinstalled_account_shows_connected_and_never_offers_approval(self):
+        game = self.prepare_approval()
+        settings = json.loads(self.settings.read_text(encoding='utf-8'))
+        settings.pop('account_pending')
+        settings.update(account='FixtureA', cloud_token=TOKEN,
+                        cloud_scope=account_scope(settings, game, 'FixtureA'))
+        self.settings.write_text(json.dumps(settings), encoding='utf-8')
+        origin = f'http://127.0.0.1:{self.port}'
+        link = 'https://cloud.fixture.example/link?t=synthetic-existing-account'
+        with patch('cloud_client.cloud_request', return_value={'link_url': link}) as remote, \
+                redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+            for locale, status in (('en', 'ForeverLink Cloud connected'), ('zh', 'ForeverLink Cloud 已连接')):
+                _, page = self.call('GET', '/', {'Accept-Language': locale})
+                self.assertIn(f'role="status">{status}', page)
+                self.assertIn('action="/link"', page)
+                self.assertNotIn('action="/approve"', page)
+                self.assertNotIn(TOKEN, page)
+            stale = urlencode({'preview': 'stale-preview', 'account': 'FixtureA', 'action': 'open'}).encode()
+            response, _ = self.call('POST', '/approve', {'Origin': origin}, body=stale)
+            self.assertEqual(response.getheader('Location'), pair_page.APPROVAL_STATUS)
+            remote.assert_not_called()
+            response, _ = self.press('/link')
+            self.assertEqual(response.getheader('Location'), link)
+            remote.assert_called_once_with('https://cloud.fixture.example', '/v1/links', 'POST', TOKEN)
+        self.assertNotIn(TOKEN, output.getvalue() + errors.getvalue())
+
     def test_waiting_and_existing_save_use_one_local_button(self):
         game = self.prepare_approval()
         origin = f'http://127.0.0.1:{self.port}'
@@ -168,12 +194,12 @@ class PairingPageTests(Settings):
         def remote(_origin, path, method, token=None):
             self.assertEqual(_origin, 'https://cloud.fixture.example')
             calls.append((path, method, token))
-            self.assertIn('account_pending', json.loads(self.settings.read_text()))
+            self.assertIn('account_pending', json.loads(self.settings.read_text(encoding='utf-8')))
             return {'upload_token': TOKEN} if path == '/v1/accounts' else {'link_url': url}
 
         def upload(config, player, **kwargs):
             self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN, 'Demohunter'))
-            self.assertIn('account_pending', json.loads(self.settings.read_text()))
+            self.assertIn('account_pending', json.loads(self.settings.read_text(encoding='utf-8')))
             calls.append(('upload', player.name))
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
@@ -244,7 +270,7 @@ class PairingPageTests(Settings):
         game = self.prepare_approval()
         self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
         self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE')
-        data = json.loads(self.settings.read_text())
+        data = json.loads(self.settings.read_text(encoding='utf-8'))
         data.pop('account_pending')
         data.update(account='FixtureA', cloud_token=TOKEN)
         save_account_settings(self.settings, data, game, None, 'choice')
@@ -263,7 +289,7 @@ class PairingPageTests(Settings):
             ('/v1/accounts', 'POST'), ('/v1/links', 'POST', new_token),
         ])
         self.assertEqual(upload.call_args.args[0].write_token, new_token)
-        active = json.loads(self.settings.read_text())
+        active = json.loads(self.settings.read_text(encoding='utf-8'))
         self.assertEqual((active['account'], active['cloud_token']), ('FixtureB', new_token))
 
     def test_approval_retry_reuses_enrollment_and_waits_for_a_successful_upload(self):
@@ -277,7 +303,7 @@ class PairingPageTests(Settings):
             _, page = self.call('GET', '/')
             failed, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(page, 'FixtureA'))
             self.assertTrue(failed.getheader('Location').startswith('/?m='))
-            still_pending = json.loads(self.settings.read_text())
+            still_pending = json.loads(self.settings.read_text(encoding='utf-8'))
             self.assertIn('account_pending', still_pending)
             self.assertNotIn('cloud_token', still_pending)
             _, retry = self.call('GET', failed.getheader('Location'))
@@ -401,7 +427,7 @@ class PairingPageTests(Settings):
             response, _ = self.call('POST', '/code', {'Origin': f'http://rebind.example:{self.port}'},
                                     host=f'rebind.example:{self.port}')
             self.assertEqual(response.status, 403)
-        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
+        self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text(encoding='utf-8')))
 
     def test_failures_are_explained_in_plain_words(self):
         self.authorize()
@@ -487,7 +513,7 @@ class ShortcutTests(Settings):
             mac = pair_page.create_shortcut(self.settings, 'darwin', self.root)
             self.assertEqual(mac.name, 'ForeverLink Pairing.command')
             self.assertTrue(mac.read_bytes().startswith(b'#!/bin/sh'))
-            self.assertIn('--pair-page', mac.read_text())
+            self.assertIn('--pair-page', mac.read_text(encoding='utf-8'))
             windows = pair_page.create_shortcut(self.settings, 'win32', self.root)
             self.assertEqual(windows.name, 'ForeverLink Pairing.lnk')
             self.assertIn('--pair-page', win.call_args.args[1])
