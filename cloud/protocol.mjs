@@ -32,6 +32,7 @@ const exactRedirects = new Map([
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
   // Glama runs health checks and tool indexing as a dedicated test profile.
   ['https://glama.ai/api/mcp/oauth/callback', 'Glama'],
+  ['https://glama.ai/api/app/mcp/oauth/callback', 'Glama'],
 ])
 const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
 

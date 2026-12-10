@@ -501,14 +501,15 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
     'https://chatgpt.com/connector_platform_oauth_redirect/', 'HTTP://127.0.0.1:5000/cb',
   ]) assert.equal((await f.register(redirect)).status, 400, redirect)
   // Glama lists its hosted callback plus a loopback fallback; the client is bound to the first one only.
-  const glama = await f.register(['https://glama.ai/api/mcp/oauth/callback', 'http://localhost:6740/callback'])
+  assert.equal(redirectProvider('https://glama.ai/api/mcp/oauth/callback'), 'Glama')
+  const glama = await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'http://localhost:6749/callback'])
   assert.equal(glama.status, 201)
   const glamaClient = await glama.json()
-  assert.deepEqual(glamaClient.redirect_uris, ['https://glama.ai/api/mcp/oauth/callback'])
+  assert.deepEqual(glamaClient.redirect_uris, ['https://glama.ai/api/app/mcp/oauth/callback'])
   const glamaPage = await f.request(f.flow(glamaClient))
   assert.equal(glamaPage.status, 200)
   assert.match(await glamaPage.text(), /Connect ForeverLink to Glama/)
-  assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6740/callback'))).status, 400, 'fallback is not bound')
+  assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6749/callback'))).status, 400, 'fallback is not bound')
   for (const uris of [[], ['https://glama.ai/api/mcp/oauth/callback', 'https://evil.example/cb'],
     ['https://glama.ai/api/mcp/oauth/callback', 'http://localhost:6740/callback', 'http://localhost:6741/callback']])
     assert.equal((await f.register(uris)).status, 400, JSON.stringify(uris))
