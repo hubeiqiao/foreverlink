@@ -28,8 +28,9 @@ assert.equal(await page('/index.html'), en)
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
-assert.equal(en.match(/<p class="sub">(.*?)<\/p>/s)[1].replace(/<[^>]+>/g, ''),
-  'Ask your AI assistant about your own WoW Forever character, read-only and live.')
+assert.match(en.match(/<p class="sub">(.*?)<\/p>/s)[1], /<b>Read-only<\/b> and <b>near-live<\/b>/)
+assert.match(zh.match(/<p class="sub">(.*?)<\/p>/s)[1], /<b>只读<\/b>，<b>近实时<\/b>/)
+assert.doesNotMatch(en, /read-only and live|>live</i, 'say near-live, not live')
 assert.match(en, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
 assert.match(zh, /<h1>.*<span class="wf">魔兽世界：无限<\/span>.*<\/h1>/s)
 assert.ok(!zh.replace(/<script[\s\S]*?<\/script>|<head>[\s\S]*?<\/head>/g, '').includes('WoW Forever'), 'zh body uses 魔兽世界：无限')
@@ -49,7 +50,9 @@ for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
   assert.ok(html.includes(PAIRING), 'pairing page')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
-  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<label for="app-[a-z]+">(?:<svg[\\s\\S]*?</svg>|<img[^>]*>)?[^<]*${app}`), app)
+}
+for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', 'Qwen Work', 'Kimi']], [zh, ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']]]) {
+  for (const app of names) assert.match(html, new RegExp(`<label for="app-[a-z]+">(?:<svg[\\s\\S]*?</svg>|<img[^>]*>)?[^<]*${app}`), app)
   for (const site of ['curseforge.com/wow/addons/foreverlink', 'addons.wago.io/addons/foreverlink', 'wowinterface.com/downloads/info27374']) {
     assert.ok(html.includes(site), site)
   }
