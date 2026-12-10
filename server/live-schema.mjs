@@ -235,3 +235,84 @@ export const projectMarket = shape({
   scans: dictionary(characterId, sectionRecords({ahScan: scan, ahScanNeutral: scan})),
   priceHistory: marketHistory, historyCoverage,
 })
+
+// SavedVariables and addon lookup data use separate documents from live captures.
+const keys = key => typeof key === 'string' && key.length > 0 && key.length <= 256
+const keyed = project => dictionary(keys, project)
+const numeric = project => dictionary(itemKey, project)
+const names = keyed(text)
+const numbers = keyed(number)
+const ids = list(number)
+const strings = list(text)
+const maybeText = nullable(text), maybeNumber = nullable(number)
+const savedSlot = shape({slot: number, id: maybeNumber, count: maybeNumber, enchant: maybeNumber,
+  why: text, itemLevel: number, name: text, suffixID: number})
+const inventory = dictionary(key => /^-?\d{1,4}$/.test(key), list(savedSlot))
+const savedVendor = numeric(tuple(1, maybeNumber, maybeNumber, maybeNumber))
+const savedRecipes = shape({source: text, vendor: savedVendor, itemNames: names, itemNamesZh: names,
+  professions: keyed(shape({name: text, nameZh: maybeText, observedAt: maybeNumber, complete: boolean,
+    learnedCount: number, windowCount: number, recipes: list(shape({spell: number, name: maybeText,
+      nameZh: maybeText, item: maybeNumber, min: maybeNumber, max: maybeNumber, mats: list(stack)}))}))})
+const attuneStep = shape({id: text, type: text, name: text, location: maybeText, wowhead: maybeNumber,
+  nameZh: text, locationZh: text, count: number, have: number, cost_copper: number})
+const savedContext = shape({
+  saved_at: shape(Object.fromEntries(['ledger', 'bindings', 'attune', 'reputation', 'runs', 'nit'].map(key => [key, text]))),
+  money: maybeNumber, bindings: numeric(shape(Object.fromEntries(['bags', 'bank', 'mail', 'equipped']
+    .map(key => [key, shape({bound: number, unbound: number, unknown: number})])))),
+  ledger: shape({entries: list(shape({kind: text, t: number, gold_copper: number, item: number, qty: number,
+    quest: number, source: oneOf('purchase', 'sell', 'buyback')})), daily: keyed(numbers),
+    observed_from: maybeNumber, unreadable_archives: number}),
+  attune: list(shape({id: text, name: text, nameZh: maybeText, group: maybeText, percent: number,
+    next: list(attuneStep), key_items: ids, hidden_in_addon: boolean})),
+  reputation: list(shape({id: number, name: text, value: number, standing: number, min: number, max: maybeNumber})),
+  runs: shape({entries: list(shape({enter: number, leave: number, instance: maybeText, counts_toward_window: boolean})),
+    window: shape({entries: number, minutes_until_next_slot: maybeNumber, complete: boolean}),
+    unattributed_until: maybeNumber, owner_observation_at: maybeNumber}),
+})
+const savedScan = nullable(shape({at: number, house, prices: numeric(
+  tuple(2, maybeNumber, maybeNumber, maybeNumber, number, scanDepth))}))
+const knowledge = shape({spells: list(shape({ids, name: text, nameZh: maybeText, level: maybeNumber})),
+  rotations: keyed(ids), ranks: numeric(shape({points: maybeNumber, cumulative: maybeNumber})),
+  raids: keyed(shape({items: ids})), petAbilities: keyed(list(shape({key: text, name: text, ranks: ids}))),
+  encountersZh: names, sources: keyed(names)})
+const readiness = sectionRecords({equip: sections.equip, pet: sections.pet, stats: sections.stats})
+const savedCharacter = shape({id: characterId, name: text, job: maybeText, level: maybeNumber, copper: maybeNumber,
+  race: maybeText, faction: maybeText, equipment: list(savedSlot), bags: inventory, bank: inventory,
+  questieCompleted: nullable(ids), savedRecipes: nullable(savedRecipes), market: nullable(characterId),
+  auctionMarket: nullable(characterId), postingAccount: characterId, context: savedContext, readiness})
+export const projectSnapshot = shape({
+  version: number, generation: number, region: text, savedUTC: names, characters: list(savedCharacter),
+  markets: dictionary(characterId, dictionary(key => /^(?:gr:)?[0-9:]+$/.test(key), shape({copper: number, scanDay: maybeText}))),
+  auctionScans: dictionary(characterId, shape({faction: savedScan, neutral: savedScan})),
+  auctionHistory: dictionary(characterId, numeric(list(tuple(2, number, number, maybeNumber, maybeNumber)))),
+  auctionPostings: dictionary(characterId, numeric(list(tuple(3, number, number, number)))),
+  auctionItems: shape({vendor: savedVendor, itemNames: names, itemNamesZh: names}),
+  talentTrees: keyed(list(shape({name: text, nameEn: text, nodes: keyed(tuple(3, number, number, number))}))),
+  goals: shape({gold_target_copper: number, hours_per_day: number, deadline: text, priorities: strings,
+    raid_dates: list(value => text(value) ?? shape({date: text, instance: text})(value))}),
+  staticSources: names, factions: names, factions_en: names, knowledge,
+  rep_npcs: numeric(shape({name: text, map: value => number(value) ?? text(value), x: number, y: number, place: text})),
+  rep_quests: list(shape({ids, faction: number, level: maybeNumber, side: maybeText, start: ids, finish: ids,
+    requirements: list(shape({item: maybeNumber, nameZh: text, qty: number})), rep: numeric(number)})),
+  quest_rewards: numeric(shape({choice_count: number, items: ids})),
+})
+
+const questRefs = shape({npc: ids, obj: ids, item: ids})
+const quest = shape({n: text, zn: text, l: number, rl: number, r: number, c: number, z: text, nx: number,
+  repeatable: boolean, maxl: number, rp: list(tuple(2, number, number)), p1: ids, pg: ids, ex: ids,
+  o: text, zo: text, s: questRefs, f: questRefs})
+const entity = shape({n: maybeText, zn: text, at: tuple(3, text, maybeNumber, maybeNumber), t: number})
+const enchant = {name: maybeText, nameZh: text, spell: number, slot: maybeText}
+const catalogNames = shape({
+  ...Object.fromEntries(['items', 'quests', 'spells', 'skills', 'recipeAliases', 'recipes', 'professions',
+    'places', 'maps', 'instances', 'factionIds', 'bosses', 'labels', 'gearSources', 'legacyTrees', 'sources'].map(key => [key, names])),
+  enchants: numeric(shape({...enchant, variants: keyed(shape(enchant))})), enchantSlots: strings, classTalents: keyed(numbers),
+})
+const gear = shape({version: number, as_of: text, generation: number, items: numeric(tuple(7, text, maybeNumber,
+  maybeNumber, maybeNumber, number, number, text, maybeText, maybeNumber, maybeNumber)),
+  rank: keyed(keyed(keyed(list(tuple(2, number, number)))))})
+export const projectCatalog = shape({
+  version: number, generation: number, source: text, build: maybeText, as_of: maybeText,
+  quests: numeric(quest), npcs: numeric(entity), objects: numeric(entity),
+  items: numeric(shape({n: maybeText, zn: text, d: ids})), zonesZh: names, names: catalogNames, gear: nullable(gear),
+})

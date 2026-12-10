@@ -152,7 +152,7 @@ def pairing(path, *, fresh=False, mint=True):
         if not isinstance(data, dict):
             raise ValueError('Check the private companion settings.')
         token = data.get('cloud_token')
-        if data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
+        if data.get('account_pending') or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
             raise ValueError('Choose ForeverLink Cloud in setup first.')
         origin = cloud_origin(data)
         found = None if fresh else current_pairing(data, origin, token)
@@ -168,7 +168,7 @@ def link_browser(path):
     path = path.expanduser().resolve()
     data = read_json(path) or {}
     token = data.get('cloud_token') if isinstance(data, dict) else None
-    if not isinstance(data, dict) or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
+    if not isinstance(data, dict) or data.get('account_pending') or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
         raise ValueError('Choose ForeverLink Cloud in setup first.')
     origin = cloud_origin(data)
     url = cloud_request(origin, '/v1/links', 'POST', token).get('link_url')
@@ -235,6 +235,8 @@ def manage_cloud(path, action):
             write_private_config(path, data)
             print('ForeverLink Cloud account deleted.')
             return
+        if data.get('account_pending'):
+            raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
         if registered:
             # Keep the old credential available as an ownership proof after signing-key retirement.
             try:
@@ -256,11 +258,11 @@ def manage_cloud(path, action):
             data.pop('cloud_pairing', None)
         data.update(mode='cloud', cloud_origin=origin, cloud_token=token)
         found = registered and current_pairing(data, origin, token)
-        if found:
-            write_private_config(path, data)
-        else:
+        write_private_config(path, data)
+        if not found:
             found = mint_pairing(path, data, origin, token)
         print_pairing(found, origin)
+        return
 
 
 ENROLLMENT_PAUSED = 3

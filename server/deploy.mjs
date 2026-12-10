@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
+import {handle as siteRequest} from '../site/router.mjs'
 import {byteLimit, globalByteLimit, globalRequestLimit, integer, liveInterval, questionLimit, uploadLimit} from '../cloud/protocol.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -23,6 +24,18 @@ const cloudOrigin = 'https://mcp.wowforeverlink.com'
 // Existing ChatGPT and Claude connections and saved companion configs still use the original Worker URL.
 const cloudLegacyOrigins = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
 const cloudOriginShape = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
+export async function verifySiteDownloads(upstream = fetch) {
+  const request = (path, method = 'GET') => siteRequest(new Request('https://wowforeverlink.com' + path, {method}), {upstream})
+  const latest = await request('/download/latest')
+  if (latest.ok) {
+    const tag = (await latest.text()).trim()
+    const assets = await Promise.all(['windows', 'mac', 'sha256sums'].map(
+      asset => request('/download/' + asset + '?tag=' + encodeURIComponent(tag), 'HEAD')))
+    if (assets.every(response => response.ok && response.headers.get('X-ForeverLink-Release') === tag)) return tag
+  }
+  throw new DeployError('Publish a complete immutable helper release and verify its manifest before deploying the site.')
+}
+
 const usage = 'Use npm run deploy -- with exactly one of --cloud, --staging, --demo, --site or --self-host. Add --dry-run for a local build.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
@@ -122,8 +135,9 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       CLOUD_DAILY_BYTES: String(byteLimit(env)),
       CLOUD_GLOBAL_DAILY_QUESTIONS: String(globalRequestLimit(env, 'read')),
       CLOUD_GLOBAL_DAILY_UPLOADS: String(globalRequestLimit(env, 'upload')),
+      CLOUD_GLOBAL_DAILY_STATUS: String(globalRequestLimit(env, 'status')),
       CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),
-      ...Object.fromEntries(['CLOUD_UPLOADS_PAUSED', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
+      ...Object.fromEntries(['CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
         'CLOUD_PREVIOUS_SIGNING_KEY_ID', 'CLOUD_PREVIOUS_SIGNING_KEY_UNTIL', 'CLOUD_SIGNUP_DAILY', 'CLOUD_ARMORY_DAILY',
         'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
         .filter(key => env[key] !== undefined).map(key => [key, env[key]])),
@@ -450,6 +464,7 @@ async function main(args) {
   if (!dryRun) releaseHead(options['skip-ci-check'])
   if (options.demo) return deployDemo(dryRun, accountId)
   if (options.site) {
+    if (!dryRun) await verifySiteDownloads()
     const config = join(root, 'site', 'wrangler.site.toml')
     const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : []
     const output = wrangler(['deploy', ...args], {config, accountId})

@@ -121,9 +121,12 @@ function live(second, closed = false, batch = false) {
   }
 }
 
-const snapshot = second => ({generation: start + second * 1000, savedUTC: {}, markets: {}, characters: [{
-  id: character, name: 'Synthetic Player', copper: 100_000 + second, notes: Array.from({length: 7141}, (_, i) => digest('snapshot:' + i)).join('').slice(0, 300 * 1024 - 175),
-}]})
+const snapshotNames = Object.fromEntries(Array.from({length: 4200}, (_, i) =>
+  [1000 + i, 'Fixture item ' + digest('snapshot:' + i) + digest('caption:' + i).slice(0, 8)]))
+const snapshot = second => ({generation: start + second * 1000, savedUTC: {}, markets: {},
+  characters: [{id: character, name: 'Synthetic Player', copper: 100_000 + second}],
+  auctionItems: {itemNames: snapshotNames},
+})
 const market = {version: 1, scans: {}, priceHistory: {[character]: {faction: Object.fromEntries(
   Array.from({length: 4000}, (_, i) => [1000 + i, Array.from({length: 14}, (_, j) => [20400 + j, 40_000 + i, 1, 1])]))}}}
 
@@ -260,7 +263,7 @@ async function replay(directory, mode) {
     const question = new Set(Array.from({length: 20}, (_, index) => 60 + index * 360))
     const tick = beforeMode ? 30 : mode === 'fallback' ? 1 : 15
     for (second = 0; second <= 7200; second += tick) {
-      const polling = mode === 'fallback' && second % 28 === 0
+      const polling = mode === 'fallback' && second % 120 === 0
       if (mode === 'fallback' && !polling && !question.has(second) && second - checkpointAt < 600 && second !== fallbackUploadAt && second !== 7200) continue
       const clock = start + second * 1000
       await fetch('/__clock?at=' + clock)
@@ -282,7 +285,7 @@ async function replay(directory, mode) {
       pendingEvent ||= question.has(second)
       const final = second === 7200
       let upload = beforeMode || final
-      let checkpoint = !beforeMode && (second - checkpointAt >= 600)
+      const checkpoint = !beforeMode && (second === 0 || !pull && second - checkpointAt >= 600)
       if (polling && !final && !checkpoint) {
         const poll = await send(second, '/live/status', 'GET', auth(owner), null, 200)
         const status = await poll.json()
@@ -379,7 +382,7 @@ try {
   const fallback = await replay(root, 'fallback')
   const liveBytes = Buffer.byteLength(JSON.stringify(projectLive(live(60))))
   const marketBytes = Buffer.byteLength(JSON.stringify(market))
-  console.log(JSON.stringify({baseline: sha, fixture: {liveBytes, marketBytes}, before, after, reconnects, fallback}, null, 2))
+  console.log(JSON.stringify({baseline: sha, fixture: {liveBytes, marketBytes, snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot(0)))}, before, after, reconnects, fallback}, null, 2))
   assert.ok(after.workerRequests < 100 && after.rowsWritten < 300, 'stable session exceeds the operational target')
   assert.ok(Object.values(after.isolatedEdgeCpuMs).every(route => route.p95 < 10), 'a Worker edge path exceeds 10 ms at p95')
   assert.equal(after.socketMessages, 20, 'auto-pongs must never reach the Durable Object message handler')

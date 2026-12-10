@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
@@ -161,7 +162,7 @@ class PairingPageTests(Settings):
             self.assertIn('Waiting for your first save', self.call('GET', '/')[1])
         settings = json.loads(self.settings.read_text())
         self.assertEqual(settings['account'], 'Fixture & A')
-        self.assertEqual(settings['cloud_token'], TOKEN)
+        self.assertNotIn('cloud_token', settings)
 
         def save(account, name):
             player = json.dumps({'name': name, 'realm': 'SyntheticGroup'})
@@ -169,9 +170,17 @@ class PairingPageTests(Settings):
                 'ForeverLinkDB = { last = { player = { t = 100, body = %s } } }' % json.dumps(player))
 
         save('FixtureB', 'FixtureOther')
-        with self.assertRaisesRegex(ValueError, 'No matching character save'):
+        with self.assertRaisesRegex(ValueError, 'Waiting for the first save'):
             first_player(load_config(self.settings))
         save('Fixture & A', 'FixtureChosen')
+        with self.assertRaisesRegex(ValueError, 'Approve'):
+            first_player(load_config(self.settings))
+        _, review = self.call('GET', '/')
+        self.assertIn('WoW account folder: Fixture &amp; A. Character: FixtureChosen.', review)
+        self.assertNotIn('Link this browser', review)
+        ticket = re.search(r'name="preview" value="([^"]+)"', review)[1]
+        approval = urlencode({'preview': ticket}).encode()
+        self.assertEqual(self.call('POST', '/approve', {'Origin': origin}, body=approval)[0].getheader('Location'), '/')
         config, player = first_player(load_config(self.settings))
         self.assertEqual((config.account, player.name), ('Fixture & A', 'FixtureChosen'))
 

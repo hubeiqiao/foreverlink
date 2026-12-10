@@ -19,14 +19,18 @@ const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 const liveFresh = 5_000
 const recentQuestion = 15 * 60_000
-const batchSize = {read: 8, upload: 4}
+const batchSize = {read: 8, upload: 4, status: 12}
 const uploadFreshnessInterval = 60 * 60_000
-const fallbackInterval = (env, usage) => Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
+const fallbackInterval = (env, usage) => env.CLOUD_LIVE_MODE === 'polling' || Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
   ? liveInterval(env) : idleLiveInterval
 
 function characterLabel(doc) {
-  const value = doc.characters[0]?.name
-  return typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48) || null : null
+  const {name, job, level} = doc.characters[0] ?? {}
+  const clipped = typeof name === 'string' && name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48)
+  if (clipped) return clipped
+  const className = typeof job === 'string' && /^[a-z ]{1,24}$/i.test(job)
+    ? job.toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase()) : null
+  return [Number.isInteger(level) && level > 0 && level <= 255 ? 'Level ' + level : null, className].filter(Boolean).join(' ') || null
 }
 
 // Grants keep the origin that issued them. Grants from before multi-origin support have none until their next refresh.
@@ -73,7 +77,6 @@ function mcpResponse(message, origin, call, noteResult) {
 
 export class CloudAccount extends DurableObject {
   #state
-  #leases = {}
   #pull
 
   constructor(ctx, env) {
@@ -284,6 +287,12 @@ export class CloudAccount extends DurableObject {
       uses: live ? pending.uses ?? 1 : 0, connections: this.#connections(now)}
   }
 
+  #character(account) {
+    if (account.saved || account.label) return {label: account.label ?? null, saved: true}
+    const snapshot = this.#live().read('p*')
+    return {label: snapshot ? characterLabel(JSON.parse(snapshot)) : null, saved: !!snapshot}
+  }
+
   #connections(now) {
     let connections = 0
     for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
@@ -296,7 +305,7 @@ export class CloudAccount extends DurableObject {
     const account = this.#account()
     const pending = this.#kv.get('pair')
     if (!account || pending?.hash !== hash || pending.expires <= Date.now()) return null
-    return {label: account.label ?? null, expires: pending.expires}
+    return {...this.#character(account), expires: pending.expires}
   }
 
   // A linked browser connects with one click: the companion offers a one-time link, the browser redeems it and
@@ -320,7 +329,7 @@ export class CloudAccount extends DurableObject {
   linkOfferDetails(nonce) {
     const account = this.#account()
     const offer = this.#kv.get('offer:' + nonce)
-    return account && offer?.expires > Date.now() ? {label: account.label ?? null} : null
+    return account && offer?.expires > Date.now() ? this.#character(account) : null
   }
 
   redeemLink(nonce, id) {
@@ -341,7 +350,7 @@ export class CloudAccount extends DurableObject {
 
   linkDetails(id) {
     const account = this.#account()
-    return account && this.#validLink(id, Date.now()) ? {label: account.label ?? null} : null
+    return account && this.#validLink(id, Date.now()) ? this.#character(account) : null
   }
 
   #validLink(id, now) {
@@ -389,7 +398,7 @@ export class CloudAccount extends DurableObject {
   // so the shared reviewer code keeps working for later reviews.
   reviewDetails() {
     const account = this.#account()
-    return account ? {label: account.label ?? null, expires: Date.now() + pairTTL} : null
+    return account ? {...this.#character(account), expires: Date.now() + pairTTL} : null
   }
 
   reviewAuthorize(id, code, flow) {
@@ -475,16 +484,21 @@ export class CloudAccount extends DurableObject {
     return new Response(null, {status: 101, webSocket: client, headers: renewal})
   }
 
+  livePullDeadline(finish) {
+    const timer = setTimeout(() => finish(false), 2500)
+    return () => clearTimeout(timer)
+  }
+
   async #freshLive() {
     const live = this.#live()
     const socket = this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
-    if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1') return
+    if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return
     if (live.captureAge() <= liveFresh) return
     if (!this.#pull) {
       const id = random(12)
       let finish
       const done = new Promise(resolve => { finish = resolve })
-      const timer = setTimeout(() => finish(false), 2500)
+      const cancelDeadline = this.livePullDeadline(finish)
       this.#pull = {id, socket, done, finish}
       try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish(false) }
       try {
@@ -494,7 +508,7 @@ export class CloudAccount extends DurableObject {
           this.#kv.put('usage', usage)
         }
       } finally {
-        clearTimeout(timer)
+        cancelDeadline()
         this.#pull = undefined
       }
     } else await this.#pull.done
@@ -545,17 +559,16 @@ export class CloudAccount extends DurableObject {
 
   async #admit(lane, bytes, usage = this.#usage(), question = false) {
     const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
-    const reading = lane === 'read'
-    const remaining = (reading ? questionLimit(this.env) : uploadLimit(this.env)) - (usage[lane] ?? 0)
-    let lease = this.#leases[lane]
-    if (lease?.day !== usage.day) lease = {day: usage.day, requests: 0, bytes: 0}
-    if (remaining < 1 && (!reading || lease.requests < 1)) {
+    const limit = lane === 'status' ? 120 : lane === 'read' ? questionLimit(this.env) : uploadLimit(this.env)
+    const remaining = limit - (usage[lane] ?? 0)
+    if (remaining < 1) {
       return rateLimited('daily_request_quota', 'Daily request quota reached. It resets at midnight UTC.', reset)
     }
     if (lane === 'upload' && usage.bytes + bytes > byteLimit(this.env)) {
       return rateLimited('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.', reset)
     }
-    let write = !reading || question
+    const leases = usage.leases ??= {}
+    const lease = leases[lane] ??= {requests: 0, bytes: 0}
     if (lease.requests < 1 || lease.bytes < bytes) {
       const wanted = lease.requests ? 0 : Math.min(batchSize[lane], remaining)
       const needed = Math.max(0, bytes - lease.bytes)
@@ -564,22 +577,15 @@ export class CloudAccount extends DurableObject {
       if (budget.error) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
         {'Retry-After': String(budget.retry)})
       if (usage.day !== budget.day) return this.#admit(lane, bytes, this.#usage(), question)
-      if (reading) {
-        usage.read = (usage.read ?? 0) + budget.requests
-        write = true
-      }
       lease.requests += budget.requests
       lease.bytes += budget.bytes
-      this.#leases[lane] = lease
     }
     lease.requests--
     lease.bytes -= bytes
-    if (!reading) {
-      usage.upload = (usage.upload ?? 0) + 1
-      usage.bytes += bytes
-    }
+    usage[lane] = (usage[lane] ?? 0) + 1
+    if (lane === 'upload') usage.bytes += bytes
     if (question) usage.lastQuestion = Date.now()
-    if (write) this.#kv.put('usage', usage)
+    this.#kv.put('usage', usage)
   }
 
   #adapter(beforeTool, companionAccount) {
@@ -592,7 +598,7 @@ export class CloudAccount extends DurableObject {
   }
 
   async #upload(path, input, account, final = false, socket = false, checkpoint = false) {
-    const upload = normalizeUpload(path, input)
+    const upload = normalizeUpload(path, input, {hosted: true})
     if (!upload) return fail(400, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
     const {kind, market, doc} = upload
     clean(doc)
@@ -602,9 +608,12 @@ export class CloudAccount extends DurableObject {
     if (saved === false) return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
     if (final || !account.lastUpload || Date.now() - account.lastUpload >= uploadFreshnessInterval ||
-        (label !== undefined && account.label !== label)) {
+        (label !== undefined && (!account.saved || account.label !== label))) {
       account.lastUpload = Date.now()
-      if (label !== undefined) account.label = label
+      if (label !== undefined) {
+        account.saved = true
+        account.label = label
+      }
       this.#kv.put('account', account)
     }
     const headers = saved?.history ? {'X-ForeverLink-History-Excluded': String(saved.history.excluded)} : {}
@@ -630,15 +639,22 @@ export class CloudAccount extends DurableObject {
   async fetch(req) {
     const url = new URL(req.url)
     const hash = req.headers.get('X-Cloud-Hash')
-    if (url.pathname === '/live/socket') return this.#connect(req, hash)
+    if (url.pathname === '/live/socket') {
+      if (this.env.CLOUD_LIVE_MODE === 'polling') return empty(426)
+      return this.#connect(req, hash)
+    }
     if (url.pathname === '/live/status') {
       if (!this.#owns(this.#account(), hash)) return uploadDenied()
-      const usage = this.#usage()
-      const interval = fallbackInterval(this.env, usage)
-      const hot = interval < idleLiveInterval
-      const waiting = hot && (usage.lastQuestion ?? 0) > (usage.lastLive ?? 0)
-      const retry = Math.max(0, Math.ceil(((usage.lastLive ?? 0) - Date.now()) / 1000 + interval))
-      return json(200, {hot, due: waiting && retry === 0, ...(waiting && retry > 0 ? {retry} : {})})
+      return this.ctx.blockConcurrencyWhile(async () => {
+        const usage = this.#usage()
+        const limited = await this.#admit('status', 0, usage)
+        if (limited) return limited
+        const interval = fallbackInterval(this.env, usage)
+        const hot = interval < idleLiveInterval
+        const waiting = hot && (usage.lastQuestion ?? 0) > (usage.lastLive ?? 0)
+        const retry = Math.max(0, Math.ceil(((usage.lastLive ?? 0) - Date.now()) / 1000 + interval))
+        return json(200, {hot, due: waiting && retry === 0, ...(waiting && retry > 0 ? {retry} : {})})
+      })
     }
     if (uploads.has(url.pathname)) {
       let wire
@@ -676,7 +692,7 @@ export class CloudAccount extends DurableObject {
     try { message = JSON.parse(decoder.decode(await boundedBody(req, 32768))) }
     catch (error) { return empty(error instanceof InputError ? error.status : 400) }
     const call = message?.method === 'tools/call'
-    const connected = call && this.ctx.getWebSockets().some(socket => socket.readyState === WebSocket.OPEN)
+    const connected = call && this.env.CLOUD_LIVE_MODE !== 'polling' && this.ctx.getWebSockets().some(socket => socket.readyState === WebSocket.OPEN)
     const limited = await this.ctx.blockConcurrencyWhile(() => this.#admit('read', 0, this.#usage(), call && !connected))
     if (limited) return limited
     const adapter = this.#adapter(async name => {

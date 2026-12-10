@@ -12,7 +12,7 @@ import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refr
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
-const checkpointInterval = 600_000
+const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
 const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
@@ -50,6 +50,47 @@ function takeMarket(state) {
   delete state.historyCoverage
   return priceHistory !== undefined || historyCoverage !== undefined || Object.keys(scans).length
     ? {version: 1, scans, priceHistory: priceHistory ?? {}, historyCoverage} : null
+}
+
+// A delta is relative to the last checkpoint, so a cold read only needs two documents.
+function captureDelta(base, next) {
+  const operations = []
+  function compare(before, after, path) {
+    if (before === after) return
+    if (before && after && typeof before === 'object' && typeof after === 'object' &&
+        !Array.isArray(before) && !Array.isArray(after)) {
+      for (const key of Object.keys(before)) {
+        if (!Object.hasOwn(after, key)) operations.push([path.concat(key)])
+      }
+      for (const [key, value] of Object.entries(after)) {
+        compare(Object.hasOwn(before, key) ? before[key] : undefined, value, path.concat(key))
+      }
+    } else if (path.at(-1) === 'events' && Array.isArray(before) && Array.isArray(after) && after.length) {
+      // The recent timeline is a rolling ring. Keep its overlapping suffix and store the new events.
+      const offset = before.findIndex(event => event.key === after[0].key)
+      const overlap = Math.min(before.length - offset, after.length)
+      if (offset >= 0 && JSON.stringify(before.slice(offset, offset + overlap)) === JSON.stringify(after.slice(0, overlap))) {
+        if (offset || overlap !== before.length || overlap !== after.length) {
+          operations.push([path, after.slice(overlap), [offset, offset + overlap]])
+        }
+      } else operations.push([path, after])
+    } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+      operations.push([path, after])
+    }
+  }
+  compare(base, next, [])
+  return operations
+}
+
+function applyCaptureDelta(content, delta) {
+  for (const [path, value, overlap] of delta) {
+    const key = path.at(-1)
+    const row = path.slice(0, -1).reduce((node, part) => node[part], content)
+    if (value === undefined) delete row[key]
+    else Object.defineProperty(row, key, {value: overlap ? row[key].slice(...overlap).concat(value) : value,
+      enumerable: true, writable: true, configurable: true})
+  }
+  return content
 }
 
 // One strongly consistent copy of the live state. Workers KV can lag up to 60 s between
@@ -145,7 +186,6 @@ export class LiveState extends DurableObject {
     }
     this.ctx.storage.transactionSync(() => this.replace(kind === 'snapshot' ? 'p' : 'q', JSON.stringify(doc)))
     this.documents.set(kind, doc)
-    if (kind === 'snapshot' && this.env.hosted) this.flushLive()
     return true
   }
 
@@ -232,18 +272,28 @@ export class LiveState extends DurableObject {
     return live ? Date.now() - latestAt(live) * 1000 : Infinity
   }
 
-  flushLive() {
-    const pending = this.pendingLive
-    if (!pending) return
-    this.ctx.storage.transactionSync(() => {
-      const {sql} = this.ctx.storage
-      this.replace('s', JSON.stringify(pending.content))
-      const value = JSON.stringify({...pending.freshness, persistedAt: pending.at})
+  saveCapture(content, freshness, checkpoint) {
+    const {sql} = this.ctx.storage
+    if (checkpoint) {
+      this.replace('s', JSON.stringify(content))
+      const value = JSON.stringify({...freshness, persistedAt: Date.now()})
       sql.exec(`INSERT INTO live_meta VALUES ('capture', ?)
         ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE live_meta.v <> excluded.v`, value)
-      this.lastCheckpoint = pending.at
-    })
-    this.pendingLive = null
+      sql.exec("DELETE FROM live_meta WHERE k = 'delta'")
+      sql.exec("DELETE FROM live WHERE k GLOB 'd*'")
+      this.checkpointContent = content
+      this.lastCheckpoint = Date.now()
+    } else {
+      const patch = JSON.stringify({delta: captureDelta(this.checkpointContent, content), freshness})
+      if (patch.length < 32768) {
+        sql.exec(`INSERT INTO live_meta VALUES ('delta', ?)
+          ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE live_meta.v <> excluded.v`, patch)
+        sql.exec("DELETE FROM live WHERE k GLOB 'd*'")
+      } else {
+        this.replace('d', patch)
+        sql.exec("DELETE FROM live_meta WHERE k = 'delta'")
+      }
+    }
   }
 
   async put(doc, market = false, {checkpoint = false} = {}) {
@@ -288,19 +338,19 @@ export class LiveState extends DurableObject {
         }
         sql.exec("DELETE FROM live WHERE k GLOB '[0-9]*'")
       }
+      let result
+      if (this.env.hosted) {
+        const {heartbeat, updatedAt, generation, ...content} = doc
+        const checkpointDue = !this.checkpointContent || Date.now() - this.lastCheckpoint >= checkpointInterval
+        const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
+        this.saveCapture(content, {heartbeat, updatedAt, generation}, persist)
+        result = {checkpoint: persist, ...(historyReceived ? {history: {excluded}} : {})}
+      } else {
+        this.replace('s', JSON.stringify(doc))
+      }
       this.liveCache.clear()
       this.liveCache.set(false, doc)
-      if (!this.env.hosted) {
-        this.replace('s', JSON.stringify(doc))
-        return
-      }
-      const {heartbeat, updatedAt, generation, ...content} = doc
-      const freshness = {heartbeat, updatedAt, generation}
-      this.pendingLive = {content, freshness, at: Date.now()}
-      const checkpointDue = Date.now() - this.lastCheckpoint >= checkpointInterval
-      const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
-      if (persist) this.flushLive()
-      return {checkpoint: persist, ...(historyReceived ? {history: {excluded}} : {})}
+      return result
     })
   }
 
@@ -431,11 +481,16 @@ export class LiveState extends DurableObject {
     if (!warm && this.env.hosted && this.lastCheckpoint === undefined) {
       this.capture = JSON.parse(this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k = 'capture'").toArray()[0]?.v ?? 'null')
       this.lastCheckpoint = this.capture?.persistedAt ?? 0
+      this.checkpointContent = state ? JSON.parse(state) : null
     }
     if (!warm && !json) return null
+    const storedDelta = !warm && state && this.env.hosted
+      ? this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k = 'delta'").toArray()[0]?.v ?? this.read('d*') : null
+    const recovered = storedDelta ? JSON.parse(storedDelta) : null
     const doc = warm ? {...warm, characters: Object.fromEntries(Object.entries(warm.characters)
       .map(([id, character]) => [id, {...character}]))}
-      : cleanLive({...JSON.parse(json), ...(state && this.capture)})
+      : cleanLive({...applyCaptureDelta(JSON.parse(json), recovered?.delta ?? []),
+        ...(recovered ? recovered.freshness : state && this.capture)})
     delete doc.persistedAt
     const market = includeMarket ? this.market()?.value : null
     if (market) {

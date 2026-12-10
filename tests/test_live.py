@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 import live
 
@@ -38,6 +39,27 @@ class LiveTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.log = self.dir / 'General.log'
+
+    def test_status_throttle_does_not_delay_a_live_upload(self):
+        uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30,
+                                      pause=self.dir / 'http-pause', socket=Mock(connected=False))
+        uploader.checkpoint_by = float('inf')
+        error = HTTPError('https://fixture.example/live/status', 503, 'fixture', {'Retry-After': '600'}, None)
+        with patch.object(uploader, 'open', side_effect=error), patch.object(live.Uploader, 'send', return_value=True) as send:
+            self.assertTrue(uploader.send({'heartbeat': {'gameRunning': True}}, b'{}', 'market'))
+        self.assertGreater(uploader.status_poll_at - time.monotonic(), 590)
+        self.assertFalse(uploader.pause.exists())
+        send.assert_called_once()
+
+    def test_closed_uploader_drains_all_acknowledged_history_batches(self):
+        uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30)
+        closed = {'heartbeat': {'gameRunning': False}, 'farm': {'events': [{}]}}
+        uploader.was_active = True
+        with patch.object(live.Uploader, 'send', return_value=True) as send:
+            for _ in range(3):
+                self.assertTrue(uploader.send(closed, b'{}', 'market'))
+            self.assertEqual(send.call_count, 3)
+            self.assertIsNone(uploader.send({'heartbeat': {'gameRunning': False}}, b'{}', 'market'))
 
     def state_from(self, text, chunks=1, **options):
         self.log.write_bytes(b'')

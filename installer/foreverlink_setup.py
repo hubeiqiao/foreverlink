@@ -73,7 +73,7 @@ TEXT = {
         'account_confirm': 'Use WoW account {account}? Uploads begin after you approve. First character: {name}, level {level}, class {player_class}.',
         'account_choose': 'Which WoW account folder is yours? Enter its number:',
         'choose_in_guide': 'Choose your WoW account in the local ForeverLink Pairing guide before uploading.',
-        'first_save': 'With the addon enabled, type /reload in game to send your first save.',
+        'first_save': 'With the addon enabled, type /reload in game, then approve the account and character in ForeverLink Pairing.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the local guide.',
         'enrollment_paused': 'New ForeverLink accounts are paused. Try setup again later.',
@@ -110,7 +110,7 @@ TEXT = {
         'account_confirm': '使用魔兽账号 {account}？确认后开始上传。首个角色：{name}，等级 {level}，职业 {player_class}。',
         'account_choose': '哪个魔兽账号文件夹是你的？请输入编号：',
         'choose_in_guide': '首次上传前，请在本地 ForeverLink 配对指南中选择你的魔兽账号。',
-        'first_save': '启用插件后，在游戏中输入 /reload 即可上传首次保存的数据。',
+        'first_save': '启用插件后，在游戏中输入 /reload，然后在 ForeverLink 配对页面批准账号和角色。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开本地指南。',
         'enrollment_paused': '新账号注册暂缓，请稍后再运行安装程序。',
@@ -414,7 +414,7 @@ def select_account(config, game, t, *, choose=False):
     if retained:
         candidates = [folder for folder in candidates if folder.name == previous]
 
-    found = False
+    waiting = []
     for folder in candidates:
         preference = (settings.get('character') or {}) if retained == folder.name else {}
         selection = Config(game, config.parent, account=folder.name, name=preference.get('name'),
@@ -422,8 +422,8 @@ def select_account(config, game, t, *, choose=False):
         try:
             first = discover(selection, foreverlink_only=True)
         except NoCharacterSave:
+            waiting.append(folder)
             continue
-        found = True
         level = first.info.get('level')
         player_class = first.info.get('class') or first.info.get('classFile')
         detail = t['account_confirm'].format(account=folder.name, name=first.name,
@@ -431,7 +431,7 @@ def select_account(config, game, t, *, choose=False):
         if sys.platform == 'win32':
             answer = ctypes.windll.user32.MessageBoxW(None, detail, t['title'], 0x23)
             if answer == 2:
-                break
+                raise ValueError(t['account_missing'])
             accepted = answer == 6
         else:
             try:
@@ -444,8 +444,10 @@ def select_account(config, game, t, *, choose=False):
         if accepted:
             save_account_settings(config, settings, game, folder.name, reset_character=choose)
             return first
-    if found:
+    if candidates and not waiting:
         raise ValueError(t['account_missing'])
+    candidates = waiting
+    settings['mode'] = 'cloud'
     if retained:
         account, pending = retained, 'save'
     elif len(candidates) > 1 or (same_game and settings.get('account_pending') == 'choice'):
@@ -653,7 +655,6 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             running = wow_running()
             restart = running and not target.is_dir()
             install_addon(PAYLOAD / 'addon' / ADDON, game)
-            mark_helper(game)
             show('config')
             config = home / CONFIG
             created = create_config(config, game)
@@ -668,24 +669,25 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
                     first = select_account(config, game, t, choose=choose)
             except ValueError as error:
                 return report_error(t, str(error))
-            show('cloud')
-            # The CLI prints a pairing credential. The helper shows it only on the local guide.
-            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                registration = cloud_command(config, 'register')
-            if registration:
-                key = 'enrollment_paused' if registration == ENROLLMENT_PAUSED else 'cloud_error'
-                return report_error(t, t[key])
+            linked = True
             if first is not None:
+                show('cloud')
+                # The CLI prints a pairing credential. Show it only on the local guide.
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    registration = cloud_command(config, 'register')
+                if registration:
+                    key = 'enrollment_paused' if registration == ENROLLMENT_PAUSED else 'cloud_error'
+                    return report_error(t, t[key])
                 try:
                     refresh(load_config(config), first, attempts=3, manual=True)
                 except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError):
                     return report_error(t, t['cloud_error'])
 
-            show('link')
-            try:
-                linked = webbrowser.open(link_browser(config))
-            except (*UPLOAD_ERRORS, OSError, TypeError, ValueError):
-                linked = False
+                show('link')
+                try:
+                    linked = webbrowser.open(link_browser(config))
+                except (*UPLOAD_ERRORS, OSError, TypeError, ValueError):
+                    linked = False
             show('shortcut')
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=home / launch_agent.helper_program(sys.platform))
@@ -700,12 +702,15 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
                                                    (not opened, 'guide_error')) if failed]
             if warnings:
                 return report_error(t, '\n'.join(warnings))
+            if first is not None:
+                mark_helper(game)
             print(t['done_restart' if restart else 'done_in_game' if running else 'done'], flush=True)
             if first is None:
                 if json.loads(config.read_text(encoding='utf-8')).get('account_pending') == 'choice':
                     print(t['choose_in_guide'], flush=True)
                 print(t['first_save'], flush=True)
-            print(t['confirm_browser'], flush=True)
+            else:
+                print(t['confirm_browser'], flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)
@@ -725,9 +730,24 @@ def main(argv=None):
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--game')
     parser.add_argument('--uninstall', action='store_true')
+    parser.add_argument('--prepare-cloud-config', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--choose-account', action='store_true', help='Explicitly select a different WoW account')
     options = parser.parse_args(argv)
     t = messages()
+    if options.prepare_cloud_config:
+        config = options.prepare_cloud_config.resolve()
+        game = game_folder(options.game) if options.game else None
+        if not game:
+            return report_error(t, t['game_error'], dialog=False)
+        try:
+            with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
+                if not locked:
+                    return report_error(t, t['busy'], dialog=False)
+                player = select_account(config, game, t)
+        except (OSError, ValueError) as error:
+            return report_error(t, str(error), dialog=False)
+        print('approved' if player else 'pending')
+        return 0
     try:
         return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account)
     finally:

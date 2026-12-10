@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
-import {credential, redirectProvider} from '../cloud/protocol.mjs'
+import {credential, mac, redirectProvider} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
@@ -48,7 +48,7 @@ const options = {
   modulesRoot: folder,
   modules: [
     {type: 'ESModule', path: resolve(folder, 'inspect.mjs'), contents: `
-      import worker, {CloudAccount as Account, CloudRegistry as Registry} from './worker.js'
+      import worker, {CloudAccount as Account, CloudRegistry as Registry, LiveState} from './worker.js'
       export default {
         ...worker,
         async fetch(req, env, ctx) {
@@ -71,6 +71,28 @@ const options = {
         },
       }
       export class CloudAccount extends Account {
+        livePullDeadline(finish) {
+          if (this.env.FIXTURE_CONTROLLED_PULL !== '1') return super.livePullDeadline(finish)
+          this.expirePull = finish
+          return () => { this.expirePull = null }
+        }
+        async fixtureReleasePull(reads) {
+          while ((this.ctx.storage.kv.get('usage')?.read ?? 0) < reads) {
+            await new Promise(resolve => setTimeout(resolve, 1))
+          }
+          await new Promise(resolve => setTimeout(resolve, 0))
+          if (!this.expirePull) throw Error('No pull waiting for the fixture deadline')
+          this.expirePull(false)
+        }
+        async fixtureLateReply(message) {
+          if (!this.ctx.getWebSockets()[0]) throw Error('No fixture socket')
+          return this.webSocketMessage(this.ctx.getWebSockets()[0], message)
+        }
+        seedLegacyCapture(doc) {
+          const {sql} = this.ctx.storage
+          sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
+          sql.exec("INSERT INTO live VALUES ('000000', ?)", JSON.stringify(doc))
+        }
         inspect() {
           const {sql, kv} = this.ctx.storage
           const tables = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('live', 'farm_event', 'combat_event')").toArray()
@@ -92,6 +114,39 @@ const options = {
           return this.ctx.storage.sql.exec("SELECT count, newest FROM farm_event_daily WHERE owner = 'fixture-a' ORDER BY day").toArray()
         }
         async scheduleRetention() { await this.ctx.storage.setAlarm(Date.now()) }
+        async fixtureColdDay(grant, hash, origin) {
+          const epoch = Date.now
+          const start = Math.floor(epoch() / 86400000) * 86400000
+          const statuses = []
+          const kv = this.ctx.storage.kv
+          await this.expire('grant:' + grant, {accessUntil: start + 86400000})
+          const previous = kv.get('usage')
+          kv.delete('usage')
+          try {
+            for (let i = 0; i < 192; i++) {
+              Date.now = () => start + Math.floor(i / 2) * 900000 + i % 2
+              const cold = new Account(this.ctx, this.env)
+              statuses.push((await cold.fetch(new Request(origin + '/mcp', {
+                method: 'POST', headers: {'X-Cloud-Hash': hash, 'X-Cloud-Grant': grant},
+                body: JSON.stringify({jsonrpc: '2.0', id: i, method: 'ping'}),
+              }))).status)
+            }
+            return {statuses, reads: this.ctx.storage.kv.get('usage').read}
+          } finally {
+            Date.now = epoch
+            if (previous) kv.put('usage', previous)
+          }
+        }
+        async fixtureColdLive() {
+          const now = Date.now() / 1000
+          const doc = (money, at) => ({version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+            heartbeat: {at, gameRunning: true}, characters: {'fixture-a': {sections: {player: {eventTime: at, data: {money}}}}}})
+          const warm = new LiveState(this.ctx, {hosted: true})
+          await warm.put(doc(100, now - 1))
+          const saved = await warm.put(doc(200, now))
+          const cold = new LiveState(this.ctx, {hosted: true})
+          return {checkpoint: saved.checkpoint, age: cold.captureAge(), money: cold.get(false).characters['fixture-a'].sections.player.data.money}
+        }
         readLive(prefix) {
           const rows = this.ctx.storage.sql.exec('SELECT v FROM live WHERE k GLOB ? ORDER BY k', prefix + '*').toArray()
           return JSON.parse(rows.map(row => row.v).join(''))
@@ -234,7 +289,10 @@ async function runtime(run, vars = {}, extra = {}) {
   const account = async id => (await mf.getDurableObjectNamespace('ACCOUNTS')).getByName(id)
   const registry = async () => (await mf.getDurableObjectNamespace('REGISTRY')).getByName('cloud-control-v1')
   try {
-    await run({at, request, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry})
+    const reconfigure = overrides => mf.setOptions(convertV4MiniflareOptions({
+      ...config, bindings: {...config.bindings, ...overrides},
+    }))
+    await run({at, request, reconfigure, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry})
   } finally { await mf.dispose() }
 }
 
@@ -1785,6 +1843,8 @@ await test('the bilingual Armory receipt erases storage, rejects foreign origins
   const receipt = html.match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
   const code = await f.callbackCode(success)
   const tokens = await (await f.exchange(client, code)).json()
+  const formPage = await f.request('/manage')
+  assert.equal(formPage.headers.get('Referrer-Policy'), 'same-origin')
   const post = origin => f.fieldPost('/manage', {receipt}, {Origin: origin, 'Accept-Language': 'zh-CN'})
   assert.equal((await post('https://foreign.fixture.example')).status, 403)
   assert.equal((await post(host)).status, 200)
@@ -1792,6 +1852,93 @@ await test('the bilingual Armory receipt erases storage, rejects foreign origins
   assert.equal((await post(host)).status, 403)
   assert.match(await (await f.request('/zh/support')).text(), /--delete-cloud-account/)
 }))
+
+await test('headless Chrome submits the real Armory deletion form with its same-origin header', async t => {
+  const require = createRequire(import.meta.url)
+  let chromium
+  try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
+  catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error
+    return t.skip('Playwright is unavailable')
+  }
+  const executablePath = [process.env.FOREVERLINK_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(file => file && existsSync(file))
+  if (!executablePath) return t.skip('Chrome or Chromium is unavailable')
+  await armoryRuntime(async f => {
+    const client = await (await f.register(callbacks[0])).json()
+    const flow = f.flow(client)
+    const preview = await lookUp(f, flow, 'Testy Fixturewood')
+    const receiptPage = await f.fieldPost(flow, {confirmation: await ticketOf(preview)}, {Origin: host})
+    const receipt = (await receiptPage.clone().text()).match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
+    const tokens = await (await f.exchange(client, await f.callbackCode(receiptPage))).json()
+    const browser = await chromium.launch({executablePath, headless: true})
+    try {
+      const page = await browser.newPage()
+      let origin
+      await page.route('**/*', async route => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.origin !== host) return route.abort()
+        const headers = await request.allHeaders()
+        if (request.method() === 'POST') origin = headers.origin
+        const response = await f.request(url.pathname, {method: request.method(), headers, body: request.postData() ?? undefined})
+        await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
+          body: Buffer.from(await response.arrayBuffer())})
+      })
+      await page.goto(host + '/manage')
+      if (process.env.FOREVERLINK_MANAGE_SCREENSHOT) await page.screenshot({path: process.env.FOREVERLINK_MANAGE_SCREENSHOT})
+      await page.getByLabel('Deletion receipt').fill(receipt)
+      await page.getByRole('button', {name: 'Permanently delete account'}).click()
+      await page.getByText('This account’s data and connections have been deleted.').waitFor()
+      assert.equal(origin, host)
+      assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)
+    } finally { await browser.close() }
+  })
+})
+
+await test('polling rollback preserves live age, both owner formats, refresh, and receipt deletion', async () => {
+  const persistence = await mkdtemp(join(tmpdir(), 'flk-rollback-'))
+  try {
+    await runtime(async f => {
+      const owner = await f.signUp()
+      const legacyAccount = 'L'.repeat(22)
+      const legacyBody = ['u', legacyAccount, '-', sha('legacy fixture owner')].join('.')
+      const legacy = legacyBody + '.' + await mac(options.bindings.CLOUD_SIGNING_KEY, legacyBody)
+      const legacyObject = await f.account(legacyAccount)
+      await legacyObject.create(sha(legacy))
+      const at = Math.floor(Date.now() / 1000)
+      const doc = timestamp => ({version: 1, updatedAt: timestamp, heartbeat: {at: timestamp, gameRunning: true},
+        currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+      await legacyObject.seedLegacyCapture(doc(at - 120))
+      const client = await (await f.register(callbacks[0])).json()
+      const tokens = await f.link(owner, client)
+      const legacyTokens = await f.link({upload_token: legacy}, client)
+      const armoryFlow = f.flow(client)
+      const armoryPreview = await lookUp(f, armoryFlow, 'Testy Fixturewood')
+      const armoryConsent = await f.confirm(armoryFlow, await ticketOf(armoryPreview))
+      const receipt = (await armoryConsent.clone().text()).match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
+      const armoryTokens = await (await f.exchange(client, await f.callbackCode(armoryConsent))).json()
+      const latest = await (await f.account(owner.account_id)).fixtureColdLive()
+      assert.equal(latest.checkpoint, false)
+      await f.reconfigure({CLOUD_LIVE_MODE: 'polling'})
+      assert.equal((await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})).status, 426)
+      const status = async grants => (await (await f.mcp(grants.access_token, 'tools/call',
+        {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent.feed
+      assert.equal((await status(legacyTokens)).uploadedAt, new Date((at - 120) * 1000).toISOString())
+      const recovered = await status(tokens)
+      assert.ok(Math.abs(Date.now() - Date.parse(recovered.uploadedAt)) < 10_000)
+      const refreshed = await f.refresh(client, tokens.refresh_token)
+      assert.equal(refreshed.status, 200)
+      const freshAt = Date.now() / 1000
+      for (const token of [owner.upload_token, legacy]) {
+        assert.equal((await f.put('/live', token, doc(freshAt))).status, 204)
+      }
+      assert.equal((await status(await refreshed.json())).uploadedAt, new Date(freshAt * 1000).toISOString())
+      assert.equal((await f.fieldPost('/manage', {receipt}, {Origin: host})).status, 200)
+      assert.equal((await f.mcp(armoryTokens.access_token, 'ping')).status, 401)
+    }, {}, {outboundService: armoryService([]), durableObjectsPersist: persistence})
+  } finally { await rm(persistence, {recursive: true, force: true}) }
+})
 
 await test('the external probe uploads synthetic state and reads the exact value and capture time back', () => runtime(async f => {
   const {probe} = await import('../tools/probe.mjs')
@@ -1843,6 +1990,62 @@ await test('whoami uses migrated daily summaries and empty batches leave history
   assert.equal(await (await f.registry()).clientExpiry(client.client_id), expiry)
 }))
 
+await test('hosted snapshot and catalog allowlists project nested rows before storage', () => runtime(async f => {
+  const owner = await f.signUp()
+  const account = await f.account(owner.account_id)
+  const input = structuredClone(fixtures.a)
+  input.characters[0].readiness = {pet: {eventTime: 123, data: {family: 'Cat', ignored: 'fixture',
+    abilities: [{spell: 101, name: 'Fixture Ability', ignored: 'fixture'}]}}}
+  input.ignored = 'fixture'
+  assert.equal((await f.put('/snapshot', owner.upload_token, input)).status, 204)
+  const snapshot = await account.readLive('p')
+  assert.deepEqual(snapshot.characters[0].readiness.pet.data, {family: 'Cat', abilities: [{spell: 101, name: 'Fixture Ability'}]})
+  assert.equal(snapshot.ignored, undefined)
+  assert.equal((await f.put('/questdb', owner.upload_token, {
+    quests: {10: {n: 'Synthetic Quest', s: {npc: [20], ignored: 'fixture'}, ignored: 'fixture'}},
+    npcs: {20: {n: 'Synthetic NPC', at: ['Synthetic Zone', 1, 2], ignored: 'fixture'}}, ignored: 'fixture',
+  })).status, 204)
+  const catalog = await account.readLive('q')
+  assert.deepEqual(catalog.quests['10'], {n: 'Synthetic Quest', s: {npc: [20]}})
+  assert.deepEqual(catalog.npcs['20'], {n: 'Synthetic NPC', at: ['Synthetic Zone', 1, 2]})
+  assert.equal(catalog.ignored, undefined)
+}))
+
+await test('browser linking and OAuth consent show a saved character even without a name', () => runtime(async f => {
+  const owner = await f.signUp()
+  const offer = await (await f.post('/v1/links', undefined, auth(owner.upload_token))).json()
+  const url = new URL(offer.link_url)
+  assert.match(await (await f.request(url.pathname + url.search)).text(), /Waiting for your first save/)
+  const input = structuredClone(fixtures.a)
+  input.characters[0].level = 42
+  assert.equal((await f.put('/snapshot', owner.upload_token, input)).status, 204)
+  const preview = await (await f.request(url.pathname + url.search)).text()
+  assert.match(preview, /Level 42 Hunter/i)
+  assert.doesNotMatch(preview, /Waiting for your first save/)
+  const linked = await confirmBrowser(f, offer.link_url)
+  const client = await (await f.register(callbacks[0])).json()
+  const consent = await f.request(f.flow(client), {headers: {Cookie: linked.headers.get('Set-Cookie').split(';')[0]}})
+  assert.match(await consent.text(), /Level 42 Hunter/i)
+}))
+
+await test('probe-sized reads survive cold starts throughout a UTC day', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const [, , grant] = tokens.access_token.split('.')
+  const result = await (await f.account(owner.account_id)).fixtureColdDay(grant, sha(tokens.access_token), host)
+  assert.deepEqual(new Set(result.statuses), new Set([200]))
+  assert.equal(result.reads, 192)
+}))
+
+await test('an acknowledged non-checkpoint capture is recovered cold', () => runtime(async f => {
+  const owner = await f.signUp()
+  const saved = await (await f.account(owner.account_id)).fixtureColdLive()
+  assert.equal(saved.checkpoint, false)
+  assert.equal(saved.money, 200)
+  assert.ok(saved.age < 1000)
+}))
+
 await test('one newest socket handles a pull and a late reply does not extend the read deadline', () => runtime(async f => {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
@@ -1860,17 +2063,34 @@ await test('one newest socket handles a pull and a late reply does not extend th
   const replaced = new Promise(resolve => first.addEventListener('close', resolve, {once: true}))
   const second = await connect()
   await replaced
-  let pulls = 0
-  second.addEventListener('message', event => {
-    if (JSON.parse(event.data).type === 'pull') pulls++
+  const stub = await f.account(owner.account_id)
+  const reads = (await stub.inspect()).data.usage?.read ?? 0
+  const pulls = []
+  const firstPull = new Promise(resolve => {
+    second.addEventListener('message', event => {
+      const message = JSON.parse(event.data)
+      if (message.type === 'pull') {
+        pulls.push(message.id)
+        resolve(message.id)
+      }
+    })
   })
-  const started = performance.now()
-  const response = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
-  assert.equal(pulls, 1)
-  assert.ok(performance.now() - started >= 2350 && performance.now() - started < 3750)
-  assert.equal((await response.json()).result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+  const ask = () => f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  const firstQuestion = ask()
+  const id = await Promise.race([firstPull, firstQuestion.then(() => assert.fail('Question finished before sending a pull'))])
+  const secondQuestion = ask()
+  await stub.fixtureReleasePull(reads + 2)
+  for (const response of await Promise.all([firstQuestion, secondQuestion])) {
+    assert.equal((await response.json()).result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+  }
+  const lateAt = Date.now() / 1000
+  await stub.fixtureLateReply(JSON.stringify({type: 'live', id, doc: {version: 1, updatedAt: lateAt,
+    heartbeat: {at: lateAt, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
+  assert.equal((await stub.readLive('s')).currentCharacter, 'fixture-a')
+  assert.equal((await stub.inspect()).data.usage.upload, 1)
+  assert.deepEqual(pulls, [id])
   second.close()
-}))
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
 
 await test('Free fallback polling observes a question without waiting for the idle upload interval', () => runtime(async f => {
   const owner = await f.signUp()
@@ -1890,6 +2110,20 @@ await test('Free fallback polling observes a question without waiting for the id
   assert.equal((await f.put('/live', owner.upload_token, {...live, updatedAt: now})).status, 204)
   assert.equal((await status()).due, false)
 }))
+
+await test('the status budget cannot consume upload or assistant admission', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const grants = await f.link(owner, client)
+  const polling = () => f.request('/live/status', {headers: auth(owner.upload_token)})
+  assert.equal((await polling()).status, 200)
+  const blocked = await polling()
+  assert.equal(blocked.status, 503)
+  assert.ok(Number(blocked.headers.get('Retry-After')) > 0)
+  assert.equal((await blocked.json()).error, 'global_daily_requests')
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  assert.equal((await f.mcp(grants.access_token, 'ping')).status, 200)
+}, {CLOUD_GLOBAL_DAILY_STATUS: '1'}))
 
 await test('application ping replies without consuming upload admission', () => runtime(async f => {
   const owner = await f.signUp()

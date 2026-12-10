@@ -846,9 +846,11 @@ export function mailboxCapture(liveChar, now) {
   if (!Array.isArray(sec?.data?.mails)) return null
   const elapsed = Math.max(0, (now - sec.eventTime) / 86400) || 0
   const counts = new Map(), items = new Map()
-  let money = 0
+  let money = 0, uncertain = false
   for (const m of sec.data.mails) {
     if (!m || typeof m !== 'object') continue
+    if (Number.isFinite(m.days) && m.days <= elapsed) continue
+    uncertain ||= !Number.isFinite(m.days)
     const daysLeft = Number.isFinite(m.days) ? Math.max(0, Math.round((m.days - elapsed) * 10) / 10) : null
     if (Number.isSafeInteger(m.money) && m.money > 0) money += m.money
     for (const row of Array.isArray(m.items) ? m.items : []) {
@@ -866,7 +868,7 @@ export function mailboxCapture(liveChar, now) {
   const {shown, total} = sec.data
   const notRead = Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown ? total - shown : 0
   const meta = {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/mail', as_of: iso(sec.eventTime)}
-  return {counts, items, money, notRead, meta}
+  return {counts, items, money, notRead, uncertain: uncertain || notRead > 0, meta}
 }
 
 // Recipes that only work at one spot in the world. Left out of plans and of self-crafted
@@ -1107,7 +1109,7 @@ function craftPlan(live, snapshot, args, now, db, reference) {
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
-      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.`} : {})},
+      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
     plans: shown, ...(reference?.used ? {regionReference: reference.summary()} : {}),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
