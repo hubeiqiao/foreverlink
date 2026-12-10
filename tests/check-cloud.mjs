@@ -160,10 +160,11 @@ const options = {
           return this.ctx.storage.sql.exec("SELECT count(*) AS n FROM records WHERE account = ?", id).one().n
         }
         clientRecord(id) { return this.client(id) }
-        // Clients registered before the multi-origin change carry no origin.
-        dropClientOrigin(id) {
-          const {redirect, method, secret} = this.client(id)
-          this.ctx.storage.sql.exec('UPDATE records SET value = ? WHERE key = ?', JSON.stringify({redirect, method, secret}), 'client:' + id)
+        // Legacy clients carry a single redirect and may predate origin binding.
+        useLegacyClientRecord(id, keepOrigin = true) {
+          const {redirectUris, method, secret, origin} = this.client(id)
+          const record = {redirect: redirectUris[0], method, secret, origin: keepOrigin ? origin : undefined}
+          this.ctx.storage.sql.exec('UPDATE records SET value = ? WHERE key = ?', JSON.stringify(record), 'client:' + id)
         }
         clientExpiry(id) {
           return this.ctx.storage.sql.exec('SELECT expires FROM records WHERE key = ?', 'client:' + id).one().expires
@@ -609,18 +610,17 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
     'workbuddy-ai://workbuddy/mcp/x/oauth/callback/extra', 'javascript://workbuddy/mcp/x/oauth/callback',
     'https://chatgpt.com/connector_platform_oauth_redirect/', 'HTTP://127.0.0.1:5000/cb',
   ]) assert.equal((await f.register(redirect)).status, 400, redirect)
-  // Glama lists its hosted callback plus a loopback fallback; the client is bound to the first one only.
-  assert.equal(redirectProvider('https://glama.ai/api/mcp/oauth/callback'), 'Glama')
-  const glama = await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'http://localhost:6749/callback'])
+  const glamaCallbacks = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
+  assert.equal(redirectProvider(glamaCallbacks[1]), 'Glama')
+  const glama = await f.register(glamaCallbacks)
   assert.equal(glama.status, 201)
   const glamaClient = await glama.json()
-  assert.deepEqual(glamaClient.redirect_uris, ['https://glama.ai/api/app/mcp/oauth/callback'])
-  const glamaPage = await f.request(f.flow(glamaClient))
+  assert.deepEqual(glamaClient.redirect_uris, glamaCallbacks)
+  const glamaPage = await f.request(f.flow(glamaClient, glamaCallbacks[1]))
   assert.equal(glamaPage.status, 200)
   assert.match(await glamaPage.text(), /Connect ForeverLink to Glama/)
-  assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6749/callback'))).status, 400, 'fallback is not bound')
-  for (const uris of [[], ['https://glama.ai/api/mcp/oauth/callback', 'https://evil.example/cb'],
-    ['https://glama.ai/api/mcp/oauth/callback', 'http://localhost:6740/callback', 'http://localhost:6741/callback']])
+  assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6749/callback'))).status, 400)
+  for (const uris of [[], [glamaCallbacks[1], 'https://evil.example/cb']])
     assert.equal((await f.register(uris)).status, 400, JSON.stringify(uris))
   for (const redirect of ['https://glama.ai/api/mcp/oauth/callback/', 'https://evil.glama.ai/api/mcp/oauth/callback',
     'http://glama.ai/api/mcp/oauth/callback']) assert.equal(redirectProvider(redirect), undefined, redirect)
@@ -629,6 +629,182 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
     'https://evil.chatgpt.com/connector/oauth/abc', 'https://chatgpt.com/connector/oauth/abc?x=1',
     'https://chatgpt.com:8443/connector/oauth/abc', 'https://chatgpt.com/connector/oauth/' + 'a'.repeat(65),
   ]) assert.equal(redirectProvider(redirect), undefined, redirect)
+}))
+
+const grokCallbacks = [
+  'https://grok.com/connectors-oauth-exchange-code/',
+  'https://grok.com/connectors/oauth/callback',
+  'https://console.x.ai/connectors-oauth-exchange-code/',
+]
+const geminiId = 'user_bound_custom-mcp-1a2b3c4d-mcp.wowforeverlink.com'
+const geminiCallbacks = ['', '-sandbox', '-test'].flatMap(suffix =>
+  ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/' + geminiId))
+
+await test('registration rejects mixing a Glama callback with another provider in either order', () => runtime(async f => {
+  const glama = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
+  const otherCallbacks = [...callbacks, geminiCallbacks[0], grokCallbacks[0],
+    'workbuddy-ai://workbuddy/mcp/foreverlink/oauth/callback', 'http://localhost:6749/callback']
+  for (const [index, other] of otherCallbacks.entries()) {
+    const reviewer = glama[index % glama.length]
+    for (const redirects of [[reviewer, other], [other, reviewer]]) {
+      const response = await f.register(redirects)
+      assert.equal(response.status, 400, JSON.stringify(redirects))
+      assert.equal((await response.json()).error, 'invalid_redirect_uri')
+    }
+  }
+}))
+
+await test('Gemini and Grok callbacks match only their allowed HTTPS URLs', () => {
+  for (const redirect of grokCallbacks) assert.equal(redirectProvider(redirect), 'Grok')
+  for (const redirect of geminiCallbacks) assert.equal(redirectProvider(redirect), 'Gemini')
+  const gemini = geminiCallbacks[0]
+  for (const id of ['X', 'Mixed_case-2.dotted', 'a'.repeat(200)]) {
+    assert.equal(redirectProvider(gemini.replace(geminiId, id)), 'Gemini')
+  }
+  for (const redirect of [
+    grokCallbacks[0].slice(0, -1), grokCallbacks[1] + '/',
+    grokCallbacks[0].replace('grok.com', 'grok.com.evil.example'),
+    grokCallbacks[1].replace('https:', 'http:'), grokCallbacks[0] + '?code=x', grokCallbacks[1] + '#x',
+    grokCallbacks[2].slice(0, -1), grokCallbacks[2].replace('console.x.ai', 'console.x.ai.evil.example'),
+    grokCallbacks[2].replace('console.x.ai', 'x.ai'),
+    gemini.replace('https:', 'http:'),
+    gemini.replace('oauth-redirect.', 'other.'), gemini.replace('oauth-redirect.', 'oauth-redirect-dev.'),
+    gemini.replace('googleusercontent.com', 'googleusercontent.com.evil.example'),
+    gemini.replace('https://', 'https://user:pass@'),
+    gemini.replace('.com/', '.com:443/'), gemini.replace('.com/', '.com:8443/'),
+    gemini.replace(geminiId, ''), gemini.replace(geminiId, 'a'.repeat(201)), gemini.replace('/r/', '/s/'),
+    gemini.replace(geminiId, 'abc%2Fdef'), gemini.replace(geminiId, 'abc~def'),
+    gemini + '/', gemini + '/extra', gemini + '?x=1', gemini + '#x', gemini + '?', gemini + '#',
+  ]) assert.equal(redirectProvider(redirect), undefined, redirect)
+})
+
+await test('named web callbacks register and display their provider while lookalikes are rejected', () => runtime(async f => {
+  for (const [provider, redirects] of [
+    ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
+    ['Perplexity', ['https://www.perplexity.ai/rest/connections/oauth_callback', 'https://www.perplexity.com/rest/connections/oauth_callback']],
+    ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
+    ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
+    ['VS Code', ['https://vscode.dev/redirect']],
+  ]) {
+    const response = await f.register(redirects)
+    assert.equal(response.status, 201, provider)
+    const client = await response.json()
+    assert.deepEqual(client.redirect_uris, redirects)
+    for (const redirect of redirects) {
+      const page = await f.request(f.flow(client, redirect))
+      assert.equal(page.status, 200, redirect)
+      assert.ok((await page.text()).includes('Connect ForeverLink to ' + provider), redirect)
+      const {host} = new URL(redirect)
+      for (const other of [redirect + '/', redirect + '?', redirect + '#', redirect.replace('https:', 'http:'),
+        redirect.replace(host, host + '.evil.example')]) {
+        assert.equal(redirectProvider(other), undefined, other)
+      }
+    }
+  }
+  for (const host of ['perplexity.ai', 'perplexity.com', 'staging.perplexity.ai', 'testing.perplexity.com',
+    'enterprise.perplexity.ai']) {
+    const redirect = 'https://' + host + '/rest/connections/oauth_callback'
+    assert.equal((await f.register(redirect)).status, 400, redirect)
+  }
+  for (const redirect of ['https://cursor.com/agents/mcp/oauth/callback', 'https://agents.cursor.com/mcp/oauth/callback',
+    'https://mistral.ai/v1/integrations_auth/oauth2_callback', 'https://insiders.vscode.dev/redirect']) {
+    assert.equal(redirectProvider(redirect), undefined, redirect)
+  }
+}))
+
+await test('desktop callback schemes and known loopback ports register and retain exact paths', () => runtime(async f => {
+  const workbuddy = 'workbuddy://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback'
+  const codebuddy = 'codebuddycn://codebuddy-ide/mcp/custom-mcp%3Aforeverlink/oauth/callback'
+  for (const [provider, redirects] of [
+    ['WorkBuddy', [workbuddy, workbuddy.replace('workbuddy:', 'workbuddy-ai:')]],
+    ['CodeBuddy', [codebuddy]],
+    ['a desktop app', ['http://localhost:8787/callback', 'http://127.0.0.1:8787/callback',
+      'http://127.0.0.1:33418/', 'http://127.0.0.1:33389/callback',
+      'http://localhost:12346/oauth/callback', 'http://[::1]:7777/callback']],
+  ]) {
+    const response = await f.register(redirects)
+    assert.equal(response.status, 201, provider)
+    const client = await response.json()
+    assert.deepEqual(client.redirect_uris, redirects)
+    for (const redirect of redirects) {
+      const page = await f.request(f.flow(client, redirect))
+      assert.equal(page.status, 200, redirect)
+      assert.ok((await page.text()).includes('Connect ForeverLink to ' + provider), redirect)
+      assert.equal((await f.request(f.flow(client, redirect + 'extra'))).status, 400, redirect)
+    }
+  }
+  for (const redirect of [
+    codebuddy.replace('codebuddycn:', 'codebuddy:'), codebuddy.replace('codebuddy-ide', 'codebuddy-ide.evil.example'),
+    codebuddy.replace('codebuddy-ide', 'workbuddy'), codebuddy.replace('codebuddy-ide', 'codebuddy-ide:123'),
+    codebuddy.replace('custom-mcp%3Aforeverlink', 'nested/name'), codebuddy.replace('custom-mcp%3Aforeverlink', 'x'.repeat(101)),
+    workbuddy.replace('workbuddy/mcp', 'codebuddy-ide/mcp'), workbuddy.replace('workbuddy/mcp', 'workbuddy.evil.example/mcp'),
+    codebuddy + '/', codebuddy + '?x=1', codebuddy + '#', workbuddy + '/',
+  ]) assert.equal(redirectProvider(redirect), undefined, redirect)
+}))
+
+await test('cloud OAuth binds Gemini and Grok to their registered callbacks with all supported client auth methods', () => runtime(async f => {
+  const account = await f.signUp()
+  const pairing = await f.pair(account)
+  const unregistered = geminiCallbacks[0].replace('1a2b3c4d', 'fedcba98')
+  for (const redirects of [
+    [geminiCallbacks[0], grokCallbacks[0]],
+    [...geminiCallbacks.slice(0, 2), callbacks[0]],
+    [...geminiCallbacks, unregistered],
+    [...geminiCallbacks.slice(0, 5), geminiCallbacks[5] + '/'],
+  ]) {
+    const response = await f.register(redirects)
+    assert.equal(response.status, 400)
+    const error = await response.json()
+    assert.equal(error.error, 'invalid_redirect_uri')
+    assert.match(error.error_description, /Gemini, Grok/)
+  }
+
+  for (const [provider, redirectUris, method] of [
+    ['Gemini', geminiCallbacks, 'none'],
+    ['Gemini', geminiCallbacks, 'client_secret_basic'],
+    ['Gemini', geminiCallbacks, 'client_secret_post'],
+    ['Grok', grokCallbacks, 'none'],
+  ]) {
+    const response = await f.register(redirectUris, method)
+    assert.equal(response.status, 201, provider + ' ' + method)
+    const client = await response.json()
+    assert.deepEqual(client.redirect_uris, redirectUris)
+    assert.equal(client.token_endpoint_auth_method, method)
+    assert.deepEqual((await (await f.registry()).clientRecord(client.client_id)).redirectUris, redirectUris)
+
+    for (const redirect of redirectUris) {
+      const page = await f.request(f.flow(client, redirect))
+      assert.equal(page.status, 200, redirect)
+      assert.ok((await page.text()).includes('Connect ForeverLink to ' + provider))
+    }
+    const approvedRedirect = redirectUris.at(-1)
+    const otherRedirect = provider === 'Gemini' ? unregistered : geminiCallbacks[0]
+    assert.equal((await f.request(f.flow(client, otherRedirect))).status, 400)
+    assert.equal((await f.submit(f.flow(client, approvedRedirect), pairing, 'https://other.example')).status, 403)
+    const approved = await f.approve(f.flow(client, approvedRedirect), pairing)
+    const destination = new URL(approved.headers.get('Location'))
+    assert.equal(destination.origin + destination.pathname, approvedRedirect)
+    const code = await f.callbackCode(approved)
+    const exchange = redirect => {
+      if (method !== 'client_secret_basic') return f.exchange(client, code, {redirect_uri: redirect})
+      return f.fieldPost('/token', {grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect},
+        {Authorization: 'Basic ' + btoa(client.client_id + ':' + client.client_secret)})
+    }
+    assert.equal((await exchange(otherRedirect)).status, 400)
+    assert.equal((await exchange(redirectUris[0])).status, 400, 'a code is bound to the callback used at consent')
+    assert.equal((await exchange(approvedRedirect)).status, 200)
+  }
+}))
+
+await test('legacy client records retain their single callback through consent and token exchange', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  await (await f.registry()).useLegacyClientRecord(client.client_id)
+  const account = await f.signUp()
+  const approved = await f.approve(f.flow(client), await f.pair(account))
+  const code = await f.callbackCode(approved)
+  assert.equal((await f.request(f.flow(client, callbacks[1]))).status, 400)
+  assert.equal((await f.exchange(client, code, {redirect_uri: callbacks[1]})).status, 400)
+  assert.equal((await f.exchange(client, code)).status, 200)
 }))
 
 await test('headless Chrome submits consent without a synthetic Origin header', async t => {
@@ -790,7 +966,7 @@ await test('Glama callbacks connect only with the reviewer code, never a player 
   await seedReviewAccount(f)
   const player = await f.signUp()
   assert.equal((await f.put('/snapshot', player.upload_token, fixtures.a)).status, 204)
-  const glama = async () => (await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'http://localhost:6749/callback'])).json()
+  const glama = async () => (await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback'])).json()
   const refused = await glama()
   assert.equal((await f.preview(f.flow(refused), await f.pair(player))).status, 403, 'a player pairing code is refused')
   assert.equal((await f.approve(f.flow(refused), await f.pair(player))).status, 403)
@@ -1092,6 +1268,45 @@ await test('consent page offers the pairing code and a separate Armory path', ()
   assert.equal((page.match(/<form class="decide/g) ?? []).length, 2)
   assert.deepEqual(requests, [])
 }))
+
+await test('both registered Glama callbacks enforce reviewer-only consent and MCP grants', () => armoryRuntime(async (f, requests) => {
+  await seedReviewAccount(f)
+  const player = await f.signUp()
+  const pairing = await f.pair(player)
+  const browserClient = await (await f.register(callbacks[0])).json()
+  const linked = await f.approve(f.flow(browserClient), pairing)
+  assert.equal(linked.status, 302)
+  const cookie = {Cookie: linked.headers.get('Set-Cookie').split(';')[0]}
+
+  const response = await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback'])
+  assert.equal(response.status, 201)
+  const client = await response.json()
+  const reviewer = await f.account(reviewAccountId)
+  for (const redirect of client.redirect_uris) {
+    const flow = f.flow(client, redirect)
+    const consent = await f.request(flow, {headers: cookie})
+    assert.equal(consent.status, 200)
+    const page = await consent.text()
+    assert.match(page, /Pairing code/)
+    assert.doesNotMatch(page, /name="(?:link|armory)"/)
+    assert.equal((await f.preview(flow, pairing, cookie)).status, 403)
+    assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})).status, 403)
+    assert.equal((await lookUp(f, flow, 'Testy Fixturewood')).status, 403)
+
+    const code = await f.callbackCode(await f.approve(flow, reviewCode))
+    assert.equal(accountOf(code), reviewAccountId)
+    const issued = await f.exchange(client, code, {redirect_uri: redirect})
+    assert.equal(issued.status, 200)
+    const {access_token: token} = await issued.json()
+    assert.equal((await f.mcp(token, 'ping')).status, 200)
+    const grantKey = 'grant:' + code.split('.')[2]
+    assert.equal((await reviewer.inspect()).data[grantKey].review, true)
+    await reviewer.expire(grantKey, {review: undefined})
+    assert.equal((await f.mcp(token, 'ping')).status, 401)
+    assert.equal((await reviewer.inspect()).data[grantKey], undefined)
+  }
+  assert.deepEqual(requests, [])
+}, reviewVars))
 
 await test('one pairing code connects several apps within its window, then runs out', () => runtime(async f => {
   const account = await f.signUp()
@@ -1674,7 +1889,7 @@ await test('each origin completes OAuth on its own and keeps grants, codes, clie
 
   // A client registered before origin binding has no stored origin, so only the grant binding applies to it.
   const shared = await main.register()
-  await (await f.registry()).dropClientOrigin(shared.client_id)
+  await (await f.registry()).useLegacyClientRecord(shared.client_id, false)
   const legacyFlow = old.flow(shared)
   // A resource or POST Origin naming the other host is refused.
   assert.equal((await f.at(legacy, old.flow(shared, host + '/mcp'))).status, 400)
@@ -1736,7 +1951,7 @@ await test('grants and clients issued before origin binding keep working and bin
   const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
   assert.equal((await stub.inspect()).data[grantKey].origin, legacy)
   await stub.expire(grantKey, {origin: undefined})
-  await (await f.registry()).dropClientOrigin(client.client_id)
+  await (await f.registry()).useLegacyClientRecord(client.client_id, false)
   assert.equal((await (await f.registry()).clientRecord(client.client_id)).origin, undefined)
   assert.equal((await old.mcp(tokens.access_token)).status, 200)
   const rotated = await old.refresh(client, tokens.refresh_token)
