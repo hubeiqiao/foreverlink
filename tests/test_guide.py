@@ -149,6 +149,8 @@ class GuideTest(unittest.TestCase):
                             [(page, copy) for page, copy, _ in pages if page in {'gemini-en', 'grok-en'}],
                             [('gemini-en', url), ('grok-en', url)],
                         )
+                        self.assertIn('Settings → Connected Apps → Custom apps → Add a custom app', bodies['gemini-en'])
+                        self.assertIn('US only, 18+, personal Google account', bodies['gemini-en'])
                     for page, copy, body in pages:
                         with self.subTest(page=page):
                             for char in body.replace('\n', '') + copy:

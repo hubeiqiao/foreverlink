@@ -46,21 +46,27 @@ const privacy = await page('/zh/privacy')
 const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
 const remoteApps = [
-  ['gemini', 'Gemini', 'https://gemini.google.com/', 'Customize → Connectors → + Custom'],
+  ['gemini', 'Gemini', 'https://gemini.google.com/', 'Settings → Connected Apps → Custom apps → Add a custom app'],
   ['grok', 'Grok', 'https://grok.com/connectors', 'New Connector → Custom'],
+  ['perplexity', 'Perplexity', 'https://www.perplexity.ai/', 'Settings → Connectors → + Custom connector → Remote'],
+  ['lechat', 'Le Chat by Mistral', 'https://chat.mistral.ai/', 'Connectors → + Add Connector → Custom MCP Connector'],
 ]
 const fallbackEn = 'Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.'
 const fallbackZh = '其他支持远程 MCP（OAuth 登录）的助手：添加服务器地址并登录即可。'
 const networkNote = '需要能访问 Gemini / Grok 的网络。'
+const geminiEligibility = 'US only, for ages 18+ with a personal Google account.'
 for (const [html, order, fallback, localized] of [
-  [en, ['chatgpt', 'claude', 'gemini', 'grok', 'workbuddy', 'doubao', 'qwen', 'kimi'], fallbackEn, false],
-  [zh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'workbuddy'], fallbackZh, true],
-  [guideEn, ['chatgpt', 'claude', 'gemini', 'grok'], fallbackEn, false],
-  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok'], fallbackZh, true],
+  [en, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy', 'doubao', 'qwen', 'kimi'], fallbackEn, false],
+  [zh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
+  [guideEn, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
+  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackZh, true],
 ]) {
   assert.deepEqual([...html.matchAll(/<label for="app-([a-z]+)">/g)].map(([, id]) => id), order)
   assert.equal(html.split(fallback).length, 2)
   assert.equal(html.includes(networkNote), localized)
+  assert.ok(html.includes(localized ? '仅限美国、18 岁以上、个人谷歌账号' : geminiEligibility))
+  assert.ok(html.includes(localized ? 'Perplexity Pro 或更高套餐' : 'Perplexity Pro or higher'))
+  assert.ok(html.includes(localized ? '客户端密钥留空' : 'leave the client secret empty'))
   for (const [id, name, url, menus] of remoteApps) {
     assert.ok(html.includes(`<label for="app-${id}">${name}</label>`))
     assert.ok(html.includes(`href="${url}"`))
@@ -229,7 +235,7 @@ async function checkMobileSetupInChrome() {
       await rendered.locator('label[for="src-addon"]').click()
       assert.ok(await rendered.locator('.r-addon').isVisible(), home)
     }
-    console.log('site browser ok: copy controls, Claude, Gemini and Grok tabs, and guide-to-Armory links at 375 px')
+    console.log('site browser ok: copy controls, assistant tabs, and guide-to-Armory links at 375 px')
   } finally {
     await browser.close()
   }
@@ -409,9 +415,10 @@ assert.match(await (await get('/robots.txt')).text(), /User-agent: GPTBot\nAllow
 const llmsTxt = await get('/llms.txt')
 assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
-assert.match(llmsBody, /### Claude[\s\S]*### Gemini[\s\S]*### Grok[\s\S]*### WorkBuddy/)
+assert.match(llmsBody, /### Claude[\s\S]*### Gemini[\s\S]*### Grok[\s\S]*### Perplexity[\s\S]*### Le Chat by Mistral[\s\S]*### WorkBuddy/)
 for (const [, , , menus] of remoteApps) assert.ok(llmsBody.includes(menus))
-assert.ok(llmsBody.includes(fallbackEn))
+assert.ok(llmsBody.includes(geminiEligibility))
+assert.match(llmsBody.split('## FAQ')[0].trimEnd(), /Any other assistant that supports remote MCP with OAuth: add the server URL and sign in\.$/)
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
 assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)

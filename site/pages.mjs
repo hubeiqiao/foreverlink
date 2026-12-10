@@ -22,6 +22,8 @@ export const APPS = {
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
   gemini: 'https://gemini.google.com/',
   grok: 'https://grok.com/connectors',
+  perplexity: 'https://www.perplexity.ai/',
+  lechat: 'https://chat.mistral.ai/',
   workbuddy: 'https://www.workbuddy.cn/',
   doubao: 'https://www.doubao.com/download/desktop', qwen: 'https://qwenwork.cn/', kimi: 'https://www.kimi.com/products/download',
 }
@@ -116,7 +118,7 @@ const en = {
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
   answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
@@ -236,7 +238,7 @@ const zh = {
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
   check: ['免费', '开源', '不用邮箱和密码'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
   answers: [
     ['inv_chest_plate04', '装备', '现在最值得换的装备是什么，去哪拿？'],
@@ -418,7 +420,7 @@ const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
 
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
-  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'workbuddy']
+  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>

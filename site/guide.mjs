@@ -38,22 +38,40 @@ const remoteNetworkNote = '需要能访问 Gemini / Grok 的网络。'
 export const remoteAssistantSteps = {
   en: {
     gemini: [
-      'At gemini.google.com, open <strong>Customize → Connectors → + Custom</strong>.',
-      'Copy and paste the server URL, name the connector <strong>ForeverLink</strong>, sign in, and click <strong>Allow read access</strong>.',
+      'Gemini custom apps are US only, for ages 18+ with a personal Google account.',
+      'At gemini.google.com, open <strong>Settings → Connected Apps → Custom apps → Add a custom app</strong>.',
+      'Copy and paste the server URL. If asked for a name, enter <strong>ForeverLink</strong>. Sign in and click <strong>Allow read access</strong>.',
     ],
     grok: [
       'On a paid Grok plan, go to grok.com/connectors and choose <strong>New Connector → Custom</strong>.',
       'Copy and paste the server URL, sign in, and click <strong>Allow read access</strong>.',
     ],
+    perplexity: [
+      'On Perplexity Pro or higher, open <strong>Settings → Connectors → + Custom connector → Remote</strong>.',
+      'Copy and paste the server URL, then sign in.',
+    ],
+    lechat: [
+      'In Le Chat by Mistral, open <strong>Connectors → + Add Connector → Custom MCP Connector</strong>.',
+      'Copy and paste the server URL, leave the client secret empty, then sign in.',
+    ],
   },
   zh: {
     gemini: [
-      '在 gemini.google.com 打开 <strong>Customize → Connectors → + Custom</strong>，粘贴服务器地址，名称填 <strong>ForeverLink</strong>，登录后点<strong>「允许读取」</strong>。',
+      '仅限美国、18 岁以上、个人谷歌账号。',
+      '在 gemini.google.com 打开 <strong>Settings → Connected Apps → Custom apps → Add a custom app</strong>，粘贴服务器地址。如需填写名称，填 <strong>ForeverLink</strong>。登录后点<strong>「允许读取」</strong>。',
       remoteNetworkNote,
     ],
     grok: [
       '使用 Grok 付费套餐，在 grok.com/connectors 打开 <strong>New Connector → Custom</strong>，粘贴服务器地址，登录后点<strong>「允许读取」</strong>。',
       remoteNetworkNote,
+    ],
+    perplexity: [
+      '使用 Perplexity Pro 或更高套餐，打开 <strong>Settings → Connectors → + Custom connector → Remote</strong>。',
+      '粘贴服务器地址，然后登录。',
+    ],
+    lechat: [
+      '在 Le Chat by Mistral 打开 <strong>Connectors → + Add Connector → Custom MCP Connector</strong>。',
+      '粘贴服务器地址，客户端密钥留空，然后登录。',
     ],
   },
 }

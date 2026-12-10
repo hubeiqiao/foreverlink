@@ -61,7 +61,7 @@ local TEXT = {
         { id = "claude", name = "Claude", copy = MCP,
           body = "The website’s Open Claude button fills in the form. Check the URL below, then click Continue, Connect and Allow read access. To add it manually, copy the URL below." },
         { id = "gemini", name = "Gemini", copy = MCP,
-          body = "In Gemini on the web, open Customize → Connectors → + Custom. Paste the URL below, name it ForeverLink, sign in, and click Allow read access." },
+          body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below, sign in, and click Allow read access." },
         { id = "grok", name = "Grok", copy = MCP,
           body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below, sign in, and click Allow read access." },
       } },
