@@ -1,5 +1,6 @@
 -- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
--- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload | helperreload
+-- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state>
+-- State: new | seen | oldseen | mac | helper | helperdone | reload | helperreload
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
@@ -10,6 +11,8 @@ local function frame(name)
   function f:SetScript(k, fn) self.scripts[k] = fn end
   function f:SetText(t) self.text = t end
   function f:GetText() return self.text end
+  function f:SetShown(visible) self.visible = visible end
+  function f:SetTexture(texture) self.texture = texture end
   function f:Show() shown[#shown + 1] = name or "?" end
   function f:CreateFontString() return frame() end
   function f:CreateTexture() return frame() end
@@ -37,13 +40,28 @@ for _, line in ipairs(printed) do io.write(line, "\n") end
 local guide = _G.ForeverLinkGuide
 if guide then
   io.write("page=", tostring(guide.page), "\n")
-  guide.next.scripts.OnClick()
-  io.write("head2=", tostring(guide.head.text), " copy2=", tostring(rawget(guide.box, "value")), "\n")
-  -- walk every page and tab; the last Next marks the guide done
-  for _ = 1, 10 do io.write("body=", tostring(guide.body.text), "\n"); guide.next.scripts.OnClick() end
-  io.write("done=", tostring(ForeverLinkDB and ForeverLinkDB.guideDone), "\n")
-end
-if #shown > 0 then
-  -- the copy box keeps the URL even if the player types into it
   assert(type(ForeverLinkGuideShow) == "function")
+  local function capture()
+    local id = assert(guide.art.texture:match("([^\\]+)$"))
+    local copy = guide.box.visible and guide.box:GetText() or ""
+    assert(guide.box.visible == (rawget(guide.box, "value") ~= nil))
+    assert(guide.hint.visible == guide.box.visible)
+    if guide.box.visible then assert(copy == guide.box.value) end
+    io.write("body\t", id, "\t", copy, "\t", (guide.body.text:gsub("\n", "\\n")), "\n")
+  end
+  for page = guide.page, #guide.dots do
+    assert(guide.page == page)
+    if page == 2 then
+      io.write("head2=", guide.head.text, " copy2=", tostring(rawget(guide.box, "value")), "\n")
+    end
+    if guide.tabs[1].visible then
+      for _, tab in ipairs(guide.tabs) do
+        if tab.visible then tab.scripts.OnClick(); capture() end
+      end
+    else
+      capture()
+    end
+    guide.next.scripts.OnClick()
+  end
+  io.write("done=", tostring(ForeverLinkDB and ForeverLinkDB.guideDone), "\n")
 end

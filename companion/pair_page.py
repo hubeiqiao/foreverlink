@@ -3,10 +3,13 @@
 The companion serves it on 127.0.0.1 while it runs. The page only answers requests addressed to its own host, and
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
+from contextlib import suppress
 from dataclasses import replace
+import errno
 from html import escape
 import hashlib
 import json
+import locale
 import plistlib
 import hmac
 from http.cookies import CookieError, SimpleCookie
@@ -39,11 +42,13 @@ from sync import UPLOAD_ERRORS, refresh, upload_status
 
 HOST = '127.0.0.1'
 PORT = 47615
+PORT_BUSY = 2
 SHORTCUT = 'ForeverLink Pairing'
 COOKIE = 'ForeverLinkLocal'
 SESSION_TTL = 600
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
+APPROVAL_STATUS = '/?approval=1'
 
 
 def launch_secret(config):
@@ -69,6 +74,7 @@ TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
         'approve': 'Approve and link this browser',
+        'approving': 'Approving…',
         'copy_other': 'AI in a different web browser? Copy link',
         'character': '{name} · Level {level} · {job}',
         'unknown': 'Unknown',
@@ -91,12 +97,15 @@ TEXT = {
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
-        'waiting': 'Type /reload in WoW. This page updates by itself.',
+        'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
+        'waiting': 'After logging in, type /reload to save your character. This page updates by itself.',
         'checking': 'Checking for a save…',
+        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing.',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
         'approve': '批准并关联此浏览器',
+        'approving': '正在批准…',
         'copy_other': 'AI 在另一个浏览器的网页里？复制链接',
         'character': '{name} · {level} 级 · {job}',
         'unknown': '未知',
@@ -119,8 +128,10 @@ TEXT = {
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
-        'waiting': '回到游戏输入 /reload，这里会自动更新。',
+        'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
+        'waiting': '登录角色后输入 /reload 保存角色信息，这里会自动更新。',
         'checking': '正在检查存档…',
+        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击 ForeverLink Pairing。',
     },
 }
 
@@ -171,6 +182,17 @@ def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
 
 
+def mac_language(fallback):
+    try:
+        preferred = processes.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
+                                  capture_output=True, text=True, check=True, timeout=5)
+        if first := re.match(r'\s*\(\s*"?([\w-]+)', preferred.stdout):
+            return language(first[1])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fallback
+
+
 CLASS_ZH = dict(WARRIOR='战士', PALADIN='圣骑士', HUNTER='猎人', ROGUE='潜行者', PRIEST='牧师',
                 SHAMAN='萨满祭司', MAGE='法师', WARLOCK='术士', DRUID='德鲁伊', DEATHKNIGHT='死亡骑士',
                 MONK='武僧', DEMONHUNTER='恶魔猎手', EVOKER='唤魔师')
@@ -191,8 +213,10 @@ def character_summary(t, player):
 
 def render_account(t, candidates, ticket, nonce):
     if not ticket:
-        return f'<p>{escape(t["waiting"])}</p><p class="checking">{escape(t["checking"])}</p>'
+        return (f'<p>{escape(t["restart_wow"])}</p><p>{escape(t["waiting"])}</p>'
+                f'<p class="checking">{escape(t["checking"])}</p>')
     choosing = len(candidates) > 1
+    waiting_for_save = any(player is None for _, player in candidates)
     if not choosing:
         account, player = candidates[0]
         options = f"""<div class="account-summary">
@@ -206,33 +230,56 @@ def render_account(t, candidates, ticket, nonce):
 <span><span class="account-name">{character_summary(t, player)}</span>
 <span class="account-details">{escape(account)}</span></span></label>"""
                        for account, player in candidates)
-        options = f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>{rows}</fieldset>'
-    script = ''
-    if choosing:
-        refresh = """
-const refreshWaiting = setInterval(() => {
-  if (!selected() && !approval.contains(document.activeElement)) location.reload();
+        restart_hint = f'<p>{escape(t["restart_wow"])}</p>' if waiting_for_save else ''
+        options = (f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>'
+                   f'{restart_hint}{rows}</fieldset>')
+    refresh = """
+setInterval(() => {
+  if (!submitting && !selected() && !approval.contains(document.activeElement)) location.reload();
 }, 10000);
-approval.addEventListener('submit', () => clearInterval(refreshWaiting), {once: true});
-""" if any(player is None for _, player in candidates) else ''
-        script = f"""<script nonce="{nonce}">
+""" if waiting_for_save else ''
+    disabled = ' disabled' if choosing else ''
+    return f"""<form action="/approve" method="post" data-approving="{escape(t['approving'])}">
+{options}
+<input type="hidden" name="preview" value="{ticket}">
+<input type="hidden" name="action" disabled>
+<button class="primary" type="submit" name="action" value="open"{disabled}>{escape(t['approve'])}</button>
+<button class="quiet" type="submit" name="action" value="copy"{disabled}>{escape(t['copy_other'])}</button>
+</form>
+<script nonce="{nonce}">
 const approval = document.querySelector('form[action="/approve"]');
-const selected = () => approval.querySelector('input[name="account"]:checked:enabled');
+const buttons = [...approval.querySelectorAll('button[type="submit"]')];
+const labels = buttons.map(button => button.textContent);
+const action = approval.querySelector('input[name="action"]');
+const selected = () => !approval.querySelector('fieldset') || approval.querySelector('input[name="account"]:checked:enabled');
+let submitting = false;
 const updateButtons = () => {{
-  for (const button of approval.querySelectorAll('button[type="submit"]')) button.disabled = !selected();
+  for (const button of buttons) button.disabled = submitting || !selected();
 }};
 approval.addEventListener('change', updateButtons);
-window.addEventListener('pageshow', updateButtons);
+approval.addEventListener('submit', event => {{
+  if (submitting) {{
+    event.preventDefault();
+    return;
+  }}
+  const button = event.submitter || buttons[0];
+  // A disabled submit button is omitted from the submitted form.
+  action.value = button.value;
+  action.disabled = false;
+  submitting = true;
+  button.textContent = approval.dataset.approving;
+  updateButtons();
+}});
+window.addEventListener('pageshow', event => {{
+  if (!event.persisted) return;
+  submitting = false;
+  action.disabled = true;
+  buttons.forEach((button, index) => {{ button.textContent = labels[index]; }});
+  updateButtons();
+}});
 updateButtons();
 {refresh}
 </script>"""
-    disabled = ' disabled' if choosing else ''
-    return f"""<form action="/approve" method="post">
-{options}
-<input type="hidden" name="preview" value="{ticket}">
-<button class="primary" type="submit" name="action" value="open"{disabled}>{escape(t['approve'])}</button>
-<button class="quiet" type="submit" name="action" value="copy"{disabled}>{escape(t['copy_other'])}</button>
-</form>{script}"""
 
 
 def render_copy_link(t, nonce, link):
@@ -260,48 +307,45 @@ def needs_approval(data):
                                            not data.get('cloud_token'))
 
 
-def complete_approval(path, account, expected):
+def complete_approval(path, data, account, expected):
     """Keep the companion pending through enrollment, the first upload, and the link offer."""
-    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
-        if not acquired:
-            raise OSError('The companion settings are busy.')
-        data = read_json(path) or {}
-        if not needs_approval(data):
-            raise ValueError('There is no pending approval.')
-        config = load_config(path)
-        player = dict(approval_candidates(config)).get(account)
-        if not player or player.id != expected:
-            raise ValueError('The displayed character changed.')
-        if not config.account_pending:
-            save_account_settings(path, data, config.game, account, 'save')
-        scope = account_scope(data, config.game, account)
-        identities = data.setdefault('cloud_identities', {})
-        previous = data.get('cloud_switch_from')
-        if previous and previous != scope and (old := identities.get(previous, {})).get('cloud_token'):
-            old_origin, _, _ = json.loads(previous)
-            revoke_cloud_connections(cloud_origin({'cloud_origin': old_origin}), old['cloud_token'])
-            old.pop('cloud_pairing', None)
-            data.pop('cloud_switch_from', None)
-            write_private_config(path, data)
-        credentials = identities.setdefault(scope, {})
-        token, _ = ensure_cloud_account(credentials, config.origin)
-        write_private_config(path, data)
-        # This request holds the settings lock. The running companion can renew the token once activated.
-        approved = replace(config, account=account, name=None, realm=None, account_pending=None,
-                           config_path=None, write_token=token,
-                           cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
-        refresh(approved, player, attempts=3, manual=True)
-        link = request_browser_link(config.origin, token)
+    config = load_config(path)
+    player = dict(approval_candidates(config)).get(account)
+    if not player or player.id != expected:
+        raise ValueError('The displayed character changed.')
+    if not config.account_pending:
+        save_account_settings(path, data, config.game, account, 'save')
+    scope = account_scope(data, config.game, account)
+    identities = data.setdefault('cloud_identities', {})
+    previous = data.get('cloud_switch_from')
+    if previous and previous != scope and (old := identities.get(previous, {})).get('cloud_token'):
+        old_origin, _, _ = json.loads(previous)
+        revoke_cloud_connections(cloud_origin({'cloud_origin': old_origin}), old['cloud_token'])
+        old.pop('cloud_pairing', None)
         data.pop('cloud_switch_from', None)
-        save_account_settings(path, data, config.game, account, reset_character=True)
-        return link
+        write_private_config(path, data)
+    credentials = identities.setdefault(scope, {})
+    token, _ = ensure_cloud_account(credentials, config.origin)
+    write_private_config(path, data)
+    # The caller holds the settings lock. The running companion can renew the token once activated.
+    approved = replace(config, account=account, name=None, realm=None, account_pending=None,
+                       config_path=None, write_token=token,
+                       cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
+    refresh(approved, player, attempts=3, manual=True)
+    link = request_browser_link(config.origin, token)
+    data.pop('cloud_switch_from', None)
+    save_account_settings(path, data, config.game, account, reset_character=True)
+    return link
 
 
-def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None):
+def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None, *,
+           approving=False, approved=False):
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
     elif link:
         body = render_copy_link(t, nonce, link)
+    elif approving:
+        body = f'<p role="status">{escape(t["approving"])}</p>'
     elif pending:
         body = render_account(t, candidates, ticket, nonce)
     elif found:
@@ -324,12 +368,15 @@ document.getElementById('copy').addEventListener('click', async event => {{
 }})
 </script>"""
     else:
-        body = f"""<p>{escape(t['intro'])}</p>
+        body = f"""{f'<p class="approved">{escape(t["approved"])}</p>' if approved else ''}
+<p>{escape(t['intro'])}</p>
 <form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
 <form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
     # Recheck a new installation for incoming account folders. Leave a visible account form in place.
-    if authorized and pending and not ticket:
+    if approving:
+        refresh = '<meta http-equiv="refresh" content="2">'
+    elif authorized and pending and not ticket:
         refresh = '<meta http-equiv="refresh" content="10">'
     elif found and not pending and not link:
         refresh = '<meta http-equiv="refresh" content="60">'
@@ -370,6 +417,7 @@ class PairingServer(ThreadingHTTPServer):
 
     def __init__(self, config, port=PORT):
         self.config = Path(config)
+        self.settings_lock = self.config.with_name(self.config.name + '.lock')
         self.secret = launch_secret(config)
         self.instance = secrets.token_urlsafe(24)
         self.private_lock = threading.Lock()
@@ -423,9 +471,10 @@ class Handler(BaseHTTPRequestHandler):
         for key, value in {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
                            'Referrer-Policy': 'same-origin', 'Content-Length': str(len(body)), **(headers or {})}.items():
             self.send_header(key, value)
-        self.end_headers()
-        if self.command != 'HEAD':
-            self.wfile.write(body)
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(body)
 
     # A page reached under another host name (DNS rebinding) is refused, so no other site can read it.
     def trusted_host(self):
@@ -473,13 +522,21 @@ class Handler(BaseHTTPRequestHandler):
             link = copied[0] if copied else None
         nonce = secrets.token_urlsafe(16)
         pending, candidates, ticket = False, [], None
+        recovering = session and self.path == APPROVAL_STATUS
+        approving = approved = False
         cloud = ''
         try:
-            settings = read_json(self.server.config) or {}
+            if recovering:
+                with file_lock(self.server.settings_lock, wait=False) as acquired:
+                    approving = not acquired
+                    settings = (read_json(self.server.config) or {}) if acquired else {}
+            else:
+                settings = read_json(self.server.config) or {}
             cloud = cloud_origin(settings)
             if session and self.command == 'GET':
                 session.pop('preview', None)
                 pending = bool(needs_approval(settings))
+                approved = bool(recovering and not pending and settings.get('cloud_token'))
                 if pending:
                     candidates = list(approval_candidates(load_config(self.server.config)))
                     eligible = {account: player.id for account, player in candidates if player}
@@ -489,14 +546,15 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             if session and pending:
                 message = t['choose_failed']
-        if session and not pending and not link and found is None and message is None:
+        if session and not recovering and not pending and not link and found is None and message is None:
             try:
                 found = pairing(self.server.config, mint=False)
             except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
                 message = failure_message(t, error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-        page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link).encode()
+        page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link,
+                      approving=approving, approved=approved).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
@@ -515,22 +573,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
         if self.path == '/approve':
-            try:
-                fields = self.approval_form()
-                ticket, account, action = (fields[key] for key in ('preview', 'account', 'action'))
-                preview = session.pop('preview', None)
-                if (not preview or ticket != [preview[0]] or len(account) != 1 or
-                        account[0] not in preview[1] or action not in (['open'], ['copy'])):
-                    raise ValueError('The approval preview has changed.')
-                link = complete_approval(self.server.config, account[0], preview[1][account[0]])
-                if action == ['open']:
-                    return self.send(303, headers={'Location': link})
-                return self.flash(session, (None, None, link))
-            except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                message = t['choose_failed'] if isinstance(error, (ValueError, KeyError)) else failure_message(t, error)
-                if isinstance(error, urllib.error.HTTPError):
-                    error.close()
-                return self.flash(session, (message, None))
+            return self.approve(session, t)
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -548,6 +591,31 @@ class Handler(BaseHTTPRequestHandler):
             print(f'Pairing code request failed ({upload_status(error) if not isinstance(error, ValueError) else error})',
                   file=sys.stderr)
         return self.flash(session, result)
+
+    def approve(self, session, t):
+        try:
+            fields = self.approval_form()
+            link = None
+            with file_lock(self.server.settings_lock, wait=False) as acquired:
+                if acquired:
+                    data = read_json(self.server.config) or {}
+                    if needs_approval(data):
+                        ticket, account, action = (fields[key] for key in ('preview', 'account', 'action'))
+                        preview = session.pop('preview', None)
+                        if (not preview or ticket != [preview[0]] or len(account) != 1 or
+                                account[0] not in preview[1] or action not in (['open'], ['copy'])):
+                            raise ValueError('The approval preview has changed.')
+                        link = complete_approval(self.server.config, data, account[0], preview[1][account[0]])
+        except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            message = t['choose_failed'] if isinstance(error, (ValueError, KeyError)) else failure_message(t, error)
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            return self.flash(session, (message, None))
+        if link is None:
+            return self.send(303, headers={'Location': APPROVAL_STATUS})
+        if action == ['open']:
+            return self.send(303, headers={'Location': link})
+        return self.flash(session, (None, None, link))
 
     def flash(self, session, result):
         key = secrets.token_urlsafe(9)
@@ -590,7 +658,25 @@ def page_running(port=PORT):
         return False
 
 
-def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
+def mac_port_in_use(port):
+    # Match the pairing server's bind options so a recently closed socket is reusable.
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((HOST, port))
+        except OSError as error:
+            return error.errno == errno.EADDRINUSE
+    return False
+
+
+def report_port_busy(port, report_errors):
+    if report_errors:
+        lang = mac_language(language(locale.getlocale()[0]))
+        print(TEXT[lang]['port_busy'].format(port=port), file=sys.stderr)
+    return PORT_BUSY
+
+
+def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True):
     """Open ForeverLink Pairing in the browser. Without a running companion, serve it here for half an hour."""
     deadline = time.monotonic() + wait
     while True:
@@ -600,12 +686,18 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
             break
         time.sleep(1)
     if not serve:
-        print('ForeverLink Pairing is not running yet. The companion starts it at sign-in.', file=sys.stderr)
+        if sys.platform == 'darwin' and mac_port_in_use(port):
+            return report_port_busy(port, report_errors)
+        if report_errors:
+            print('ForeverLink Pairing is not running yet. The companion starts it at sign-in.', file=sys.stderr)
         return 1
     try:
         server = PairingServer(config, port)
-    except OSError:
-        print(f'Port {port} is in use by another program, so ForeverLink Pairing cannot open.', file=sys.stderr)
+    except OSError as error:
+        if sys.platform == 'darwin' and error.errno == errno.EADDRINUSE:
+            return report_port_busy(port, report_errors)
+        if report_errors:
+            print(f'Could not start ForeverLink Pairing on port {port}.', file=sys.stderr)
         return 1
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
