@@ -17,7 +17,7 @@ import {credential, redirectProvider} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
-const build = spawnSync(process.execPath, ['server/deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8'})
+const build = spawnSync(process.execPath, ['server/deploy.mjs', '--cloud', '--dry-run'], {cwd: project, encoding: 'utf8', env: {...process.env, CLOUD_ENABLED: '1'}})
 assert.equal(build.status, 0, build.stderr)
 const folder = resolve(project, '.wrangler/cloud/dry-run')
 const host = 'https://cloud.fixture.example'
@@ -83,6 +83,14 @@ const options = {
           return this.ctx.storage.getAlarm()
         }
         async runRetention() { await this.alarm(); return this.ctx.storage.getAlarm() }
+        fixtureOldFarm(now) {
+          const {sql} = this.ctx.storage
+          sql.exec('CREATE TABLE farm_event (owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL, PRIMARY KEY (owner, key))')
+          sql.exec("INSERT INTO farm_event VALUES ('fixture-a', 'old', ?, '{}'), ('fixture-a', 'fresh', ?, '{}')", now - 15 * 86400, now - 60)
+        }
+        fixtureFarmSummary() {
+          return this.ctx.storage.sql.exec("SELECT count, newest FROM farm_event_daily WHERE owner = 'fixture-a' ORDER BY day").toArray()
+        }
         async scheduleRetention() { await this.ctx.storage.setAlarm(Date.now()) }
         readLive(prefix) {
           const rows = this.ctx.storage.sql.exec('SELECT v FROM live WHERE k GLOB ? ORDER BY k', prefix + '*').toArray()
@@ -194,10 +202,14 @@ async function runtime(run, vars = {}, extra = {}) {
     if (response.status === 200) {
       // ChatGPT per-app callbacks are reached through a self-navigating page, not a 302 after the form POST.
       const html = await response.text()
+      if (html.includes('Save your deletion receipt') || html.includes('保存删除凭证')) {
+        location = html.match(/class="primary" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+      } else {
       location = html.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
       assert.ok(location?.startsWith('https://chatgpt.com/connector/oauth/'), 'only ChatGPT per-app callbacks use the page')
       assert.match(response.headers.get('Content-Security-Policy'), /default-src 'none'/)
       assert.match(html, /<a href="https:\/\/chatgpt\.com\/connector\/oauth\//)
+      }
     } else assert.equal(response.status, 302, 'consent redirects to registered client')
     const url = new URL(location)
     assert.equal(url.searchParams.get('state'), 'synthetic-oauth-state')
@@ -446,7 +458,7 @@ await runtime(async f => {
   assert.equal((await f.put('/snapshot', b.upload_token, fixtures.b)).status, 204)
   const live = await f.put('/live', b.upload_token, {version: 1, characters: {}})
   assert.equal(live.status, 204)
-  assert.equal(live.headers.get('X-ForeverLink-Live-Interval'), '75')
+  assert.equal(live.headers.get('X-ForeverLink-Live-Interval'), '600')
   const stub = await f.account(a.account_id)
   await stub.expire('usage', {day: Math.floor(Date.now() / day) - 1})
   assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
@@ -610,7 +622,15 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       assert.equal(await page.locator('main p').first().textContent(), 'Character: Fixture Beta')
       assert.match(await page.getByRole('alert').textContent(), /linked to Fixture Alpha/)
       const screenshot = process.env.FOREVERLINK_BROWSER_SCREENSHOT
-      if (screenshot) await page.screenshot({path: screenshot})
+      if (screenshot) {
+        await page.screenshot({path: screenshot})
+        await page.setExtraHTTPHeaders({'Accept-Language': 'zh-CN'})
+        await page.goto(linkUrl)
+        assert.equal(await page.getByRole('button', {name: '确认关联'}).count(), 1)
+        await page.screenshot({path: screenshot.replace(/\.png$/, '-zh.png')})
+        await page.setExtraHTTPHeaders({})
+        await page.goto(linkUrl)
+      }
       await page.getByRole('button', {name: 'Confirm link'}).click()
       assert.deepEqual(posts.at(-1), [host, 200])
       assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
@@ -636,8 +656,8 @@ await test('signup combines a /64 limit with a higher global ceiling', () => run
   const address = i => ({'CF-Connecting-IP': '2001:db8:321:1::' + i})
   for (let i = 1; i <= 5; i++) assert.equal((await f.post('/v1/accounts', undefined, address(i))).status, 201)
   assert.equal((await f.post('/v1/accounts', undefined, address(6))).status, 429)
-  assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'})).status, 201)
-}))
+  assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'}, {CLOUD_SIGNUP_DAILY: '1500'})).status, 201)
+}, {CLOUD_SIGNUP_DAILY: '1500'}))
 
 await test('global pairing failure backoff preserves valid attempts from another prefix', () => runtime(async f => {
   const account = await f.signUp()
@@ -1155,9 +1175,7 @@ await test('rejected OAuth metadata records only the rejection category', () => 
   }), {}, 'application/json')
   const report = await response.json()
   assert.equal(report.status, 400)
-  assert.equal(report.messages.length, 1)
-  assert.equal(report.messages[0][0], 'register: invalid_redirect_uri')
-  assert.ok(report.messages[0].slice(1).every(value => value === 'callback.fixture.example'))
+  assert.deepEqual(report.messages, [])
 }))
 
 await test('cloud projects live uploads onto typed section and record fields', () => runtime(async f => {
@@ -1192,7 +1210,7 @@ await test('privacy distinguishes onboarding, companion uploads and successful A
   const policy = await (await f.request('/privacy')).text()
   assert.match(policy, /first successful OAuth token exchange/)
   assert.match(policy, /90 days after the latest of.*first successful OAuth token exchange.*successful upload.*successful assistant tool call/)
-  assert.match(policy, /only a rate-limit timestamp/)
+  assert.match(policy, /only the last lookup timestamp/)
   assert.match(policy, /revoke all linked browsers and assistant grants/)
 }))
 
@@ -1213,7 +1231,7 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   const linked = await confirmBrowser(f, linkUrl, zh)
   assert.equal(linked.status, 200)
   const setCookie = linked.headers.get('Set-Cookie')
-  assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
+  assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{1,24}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
   const linkedPage = await linked.text()
   assert.match(linkedPage, /此浏览器已关联/)
   assert.match(linkedPage, /Fixture&lt;A&gt;/)
@@ -1356,7 +1374,7 @@ await test('Armory sign-in refuses cross-origin, foreign redirects, bad names an
     '/en-us/forever/us/armory/character/flaky-fixturewood'])
 }))
 
-await test('Armory lookups are rate limited per network and account creation uses the signup limit', () => armoryRuntime(async (f, requests) => {
+await test('Armory enrollment stays available when the companion signup pool is exhausted', () => armoryRuntime(async (f, requests) => {
   const client = await (await f.register(callbacks[0])).json()
   const flow = f.flow(client)
   const from = i => ({'CF-Connecting-IP': '2001:db8:77:1::' + i})
@@ -1368,9 +1386,9 @@ await test('Armory lookups are rate limited per network and account creation use
   const other = await lookUp(f, flow, 'Testy Fixturewood', undefined, {'CF-Connecting-IP': '2001:db8:77:2::1'})
   assert.equal(other.status, 200)
   await (await f.registry()).seedSignupTotal(1500)
-  const capped = await f.confirm(flow, await ticketOf(other))
-  assert.equal(capped.status, 429)
-  assert.ok(Number(capped.headers.get('Retry-After')) > 0)
+  const allowed = await f.confirm(flow, await ticketOf(other))
+  assert.equal(allowed.status, 200)
+  assert.match(await allowed.text(), /Save your deletion receipt/)
 }))
 
 await test('Armory confirmation refuses tampered, replayed and rebound tickets', () => armoryRuntime(async f => {
@@ -1383,7 +1401,8 @@ await test('Armory confirmation refuses tampered, replayed and rebound tickets',
   assert.match(page, /Allow read access/)
   assert.doesNotMatch(page, /name="armory"/)
   const ticket = page.match(/name="confirmation" value="([^"]+)"/)[1]
-  const [id, signature] = ticket.split('.')
+  const [id, ...parts] = ticket.split('.')
+  const signature = parts.join('.')
   const flip = text => text.slice(0, -1) + (text.at(-1) === 'A' ? 'B' : 'A')
   for (const forged of [flip(ticket), flip(id) + '.' + signature, id + '.' + flip(signature), id, ticket + '.x']) {
     assert.equal((await f.confirm(flow, forged)).status, 403)
@@ -1396,8 +1415,8 @@ await test('Armory confirmation refuses tampered, replayed and rebound tickets',
   const pending = await (await f.account(id)).inspect()
   assert.equal(pending.data.account, undefined, 'a preview alone creates no account')
   const concurrent = await Promise.all([f.confirm(flow, ticket), f.confirm(flow, ticket)])
-  assert.deepEqual(concurrent.map(r => r.status).sort(), [302, 403])
-  const code = await f.callbackCode(concurrent.find(r => r.status === 302))
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 403])
+  const code = await f.callbackCode(concurrent.find(r => r.status === 200))
   assert.equal(accountOf(code), id)
   assert.equal((await f.confirm(flow, ticket)).status, 403)
 }))
@@ -1414,7 +1433,7 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   const stub = await f.account(accountOf(code))
   const stored = await stub.inspect()
   assert.deepEqual(Object.keys(stored.data).filter(key => !key.startsWith('grant:')).sort(), ['account'])
-  assert.ok(stored.data.account.upload && stored.data.account.armory)
+  assert.ok(stored.data.account.receipt && stored.data.account.armory)
   assert.ok(stored.tables.includes('live'))
   const list = await (await f.mcp(tokens.access_token, 'tools/list')).json()
   assert.equal(list.result.tools.length, 8)
@@ -1622,3 +1641,269 @@ await test('grants and clients issued before origin binding keep working and bin
   assert.equal((await old.mcp(next.access_token)).status, 200)
   assert.equal((await main.mcp(next.access_token)).status, 401)
 }, {CLOUD_LEGACY_ORIGINS: legacy}))
+
+await test('operations readiness, isolated upload budget and on-demand live capture', () => runtime(async f => {
+  assert.equal((await f.request('/healthz')).status, 200)
+  assert.equal((await f.request('/readyz')).status, 200)
+  assert.ok((await f.request('/readyz')).headers.has('Strict-Transport-Security'))
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const socketResponse = await f.request('/live/socket', {
+    headers: {...auth(owner.upload_token), Upgrade: 'websocket'},
+  })
+  assert.equal(socketResponse.status, 101)
+  const socket = socketResponse.webSocket
+  socket.accept()
+  let pulls = 0
+  socket.addEventListener('message', event => {
+    const msg = JSON.parse(event.data)
+    if (msg.type !== 'pull') return
+    pulls++
+    const at = Date.now() / 1000
+    socket.send(JSON.stringify({type: 'live', id: msg.id, doc: {
+      version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
+      currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}},
+    }}))
+  })
+  assert.equal((await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})).status, 200)
+  assert.equal(pulls, 1)
+  socket.close()
+}))
+
+await test('read budget is available after the shared upload pool is spent', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const capped = await f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal(capped.status, 503)
+  assert.equal((await capped.json()).error, 'global_daily_requests')
+  assert.ok(Number(capped.headers.get('Retry-After')) > 0)
+  const answer = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})
+  assert.ok((await answer.json()).result)
+  assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(owner.upload_token)})).status, 204)
+}, {CLOUD_GLOBAL_DAILY_UPLOADS: '1', CLOUD_GLOBAL_DAILY_QUESTIONS: '1'}))
+
+await test('active question changes the fallback cadence and a real game close can flush immediately', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  assert.equal((await f.put('/live', owner.upload_token, live)).headers.get('X-ForeverLink-Live-Interval'), '600')
+  await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal((await f.put('/live', owner.upload_token, live, {'X-ForeverLink-Game-Closed': '1'})).status, 409)
+  const done = await f.put('/live', owner.upload_token, {...live, heartbeat: {at, gameRunning: false}},
+    {'X-ForeverLink-Game-Closed': '1'})
+  assert.equal(done.status, 204)
+  assert.equal(done.headers.get('X-ForeverLink-Live-Interval'), '30')
+  const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+  assert.equal(answer.result.structuredContent.feed.status, 'game_closed')
+}))
+
+const priorKey = 'fixture-previous-signing-key-for-rotation-only'
+const afterRotation = {
+  CLOUD_SIGNING_KEY_ID: 'v2', CLOUD_PREVIOUS_SIGNING_KEY: priorKey,
+  CLOUD_PREVIOUS_SIGNING_KEY_ID: 'v1', CLOUD_PREVIOUS_SIGNING_KEY_UNTIL: new Date(Date.now() + day).toISOString(),
+}
+await test('planned rotation renews the exact account credential and both generations can erase', () => runtime(async f => {
+  for (const [id, useOld] of [['A'.repeat(22), true], ['B'.repeat(22), false]]) {
+    const old = await credential(priorKey, 'u', id)
+    const account = await f.account(id)
+    assert.ok(await account.create(old.hash))
+    const response = await f.put('/snapshot', old.value, fixtures.a, {'X-ForeverLink-Key-Renewal': '1'})
+    assert.equal(response.status, 204)
+    const token = response.headers.get('X-ForeverLink-Upload-Token')
+    assert.match(token, /\.v2\./)
+    assert.equal(accountOf(token), id)
+    assert.equal((await f.put('/snapshot', token, fixtures.a)).status, 204)
+    assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(useOld ? old.value : token)})).status, 204)
+    assert.equal((await f.put('/snapshot', token, fixtures.a)).status, 401)
+  }
+}, afterRotation))
+
+await test('compromise recovery requires the exact stored random credential even with the old key retired', () => runtime(async f => {
+  const id = 'C'.repeat(22)
+  const old = await credential(priorKey, 'u', id)
+  const other = await credential(priorKey, 'u', id)
+  await (await f.account(id)).create(old.hash)
+  assert.equal((await f.put('/snapshot', old.value, fixtures.a)).status, 401)
+  assert.equal((await f.post('/v1/accounts/me/recover', null, auth(other.value))).status, 401)
+  const response = await f.post('/v1/accounts/me/recover', null, auth(old.value))
+  assert.equal(response.status, 200)
+  const next = (await response.json()).upload_token
+  assert.equal((await (await f.post('/v1/accounts/me/recover', null, auth(old.value))).json()).upload_token, next)
+  assert.equal((await f.put('/snapshot', next, fixtures.a)).status, 204)
+}, {...afterRotation, CLOUD_PREVIOUS_SIGNING_KEY_UNTIL: new Date(Date.now() - day).toISOString(), CLOUD_OWNER_RECOVERY: '1'}))
+
+await test('the bilingual Armory receipt erases storage, rejects foreign origins and cannot be replayed', () => armoryRuntime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const preview = await lookUp(f, flow, 'Testy Fixturewood', undefined, {'Accept-Language': 'zh-CN'})
+  const success = await f.fieldPost(flow, {confirmation: await ticketOf(preview)}, {Origin: host, 'Accept-Language': 'zh-CN'})
+  assert.equal(success.status, 200)
+  const html = await success.clone().text()
+  assert.match(html, /保存删除凭证/)
+  assert.match(html, /href="\/manage"/)
+  const receipt = html.match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
+  const code = await f.callbackCode(success)
+  const tokens = await (await f.exchange(client, code)).json()
+  const post = origin => f.fieldPost('/manage', {receipt}, {Origin: origin, 'Accept-Language': 'zh-CN'})
+  assert.equal((await post('https://foreign.fixture.example')).status, 403)
+  assert.equal((await post(host)).status, 200)
+  assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)
+  assert.equal((await post(host)).status, 403)
+  assert.match(await (await f.request('/zh/support')).text(), /--delete-cloud-account/)
+}))
+
+await test('the external probe uploads synthetic state and reads the exact value and capture time back', () => runtime(async f => {
+  const {probe} = await import('../tools/probe.mjs')
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  let refreshed
+  const result = await probe({
+    origin: host, uploadToken: owner.upload_token, clientId: client.client_id, refreshToken: tokens.refresh_token,
+  }, updated => { refreshed = updated }, (url, init) => f.request(new URL(url).pathname, {
+    ...init, body: init.body instanceof URLSearchParams ? init.body.toString() : init.body,
+    headers: {...(init.body instanceof URLSearchParams ? {'Content-Type': 'application/x-www-form-urlencoded'} : {}), ...init.headers},
+  }))
+  assert.equal(result.status, 'ok')
+  assert.notEqual(refreshed.refreshToken, tokens.refresh_token)
+}))
+
+await test('link confirmation follows Chinese browser preference without relaxing the same-origin POST check', () => runtime(async f => {
+  const owner = await f.signUp()
+  const offer = await (await f.post('/v1/links', undefined, auth(owner.upload_token))).json()
+  const {pathname, search, searchParams} = new URL(offer.link_url)
+  const response = await f.request(pathname + search, {headers: {'Accept-Language': 'en;q=0.5, zh-CN;q=1'}})
+  assert.equal(response.headers.get('Content-Language'), 'zh-CN')
+  const html = await response.text()
+  assert.match(html, /<button[^>]+>确认关联<\/button>/)
+  assert.match(html, /复制链接，在其他浏览器中打开/)
+  assert.match(html, /id="copy-browser-link" readonly/)
+  assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: 'https://foreign.fixture.example'})).status, 403)
+  assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: host})).status, 200)
+}))
+
+await test('whoami uses migrated daily summaries and empty batches leave history intact', () => runtime(async f => {
+  const owner = await f.signUp()
+  const account = await f.account(owner.account_id)
+  const at = Math.floor(Date.now() / 1000)
+  await account.fixtureOldFarm(at)
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const state = {version: 1, characters: {'fixture-a': {sections: {}}}, currentCharacter: 'fixture-a',
+    updatedAt: at, farm: {id: 'fixture-a', events: []}}
+  assert.equal((await f.put('/live', owner.upload_token, state)).status, 204)
+  const mcp = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})).json()
+  const history = mcp.result.structuredContent.sources.combatAndFarmHistory.farm
+  assert.equal(history.count, 1)
+  assert.equal(history.as_of, new Date((at - 60) * 1000).toISOString())
+  assert.deepEqual(await account.fixtureFarmSummary(), [{count: 1, newest: at - 15 * 86400}, {count: 1, newest: at - 60}])
+  const expiry = await (await f.registry()).clientExpiry(client.client_id)
+  await f.refresh(client, tokens.refresh_token)
+  assert.equal(await (await f.registry()).clientExpiry(client.client_id), expiry)
+}))
+
+await test('one newest socket handles a pull and a late reply does not extend the read deadline', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000 - 20
+  await f.put('/live', owner.upload_token, {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+  const connect = async () => {
+    const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+    assert.equal(response.status, 101)
+    response.webSocket.accept()
+    return response.webSocket
+  }
+  const first = await connect()
+  const replaced = new Promise(resolve => first.addEventListener('close', resolve, {once: true}))
+  const second = await connect()
+  await replaced
+  let pulls = 0
+  second.addEventListener('message', event => {
+    if (JSON.parse(event.data).type === 'pull') pulls++
+  })
+  const started = performance.now()
+  const response = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal(pulls, 1)
+  assert.ok(performance.now() - started >= 2350 && performance.now() - started < 3750)
+  assert.equal((await response.json()).result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+  second.close()
+}))
+
+await test('Free fallback polling observes a question without waiting for the idle upload interval', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000 - 31
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  assert.equal((await f.put('/live', owner.upload_token, live)).status, 204)
+  await (await f.account(owner.account_id)).expire('usage', {lastLive: Date.now() - 31_000})
+  const status = async () => (await f.request('/live/status', {headers: auth(owner.upload_token)})).json()
+  assert.equal((await status()).due, false)
+  const snapshot = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+  assert.equal(snapshot.result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+  assert.equal((await status()).due, true)
+  const now = Date.now() / 1000
+  assert.equal((await f.put('/live', owner.upload_token, {...live, updatedAt: now})).status, 204)
+  assert.equal((await status()).due, false)
+}))
+
+await test('application ping replies without consuming upload admission', () => runtime(async f => {
+  const owner = await f.signUp()
+  assert.equal((await f.request('/live/socket?credential=synthetic', {
+    headers: {...auth(owner.upload_token), Upgrade: 'websocket'},
+  })).status, 400)
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const pong = new Promise(resolve => socket.addEventListener('message', event => resolve(event.data), {once: true}))
+  socket.send('ping')
+  assert.equal(await pong, 'pong')
+  assert.equal((await (await f.account(owner.account_id)).inspect()).data.usage, undefined)
+  socket.close()
+}))
+
+await test('acknowledged timeline deltas remain queryable beyond the current live event window', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Math.floor(Date.now() / 1000)
+  const event = (key, eventTime) => ({key, kind: 'skillup', source: 'addon', eventTime,
+    observedAt: eventTime, data: {skillId: 42, from: 1, to: 2}})
+  const capture = events => ({version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}, events}}})
+  const archived = event('archived', at - 120)
+  const delta = {...archived, kind: 'timeline', data: {}, recent: archived}
+  const initial = {...capture([]), farm: {id: 'fixture-a', events: [delta]}}
+  const saved = await f.put('/live', owner.upload_token, initial)
+  assert.equal(saved.status, 204)
+  assert.equal(saved.headers.get('X-ForeverLink-History-Excluded'), '0')
+  const outside = Array.from({length: 298}, (_, index) => event(`outside-${index}`, at - 16_000 + index))
+  const latest = {...capture([...outside, event('older', at - 180), event('newer', at - 30)]),
+    heartbeat: {at, gameRunning: false}}
+  assert.equal((await f.put('/live', owner.upload_token, latest, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
+  const response = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'activity', arguments: {view: 'dungeon'}})).json()
+  const events = response.result.structuredContent.events
+  assert.deepEqual(events.map(item => item.at), [at - 30, at - 120, at - 180].map(seconds => new Date(seconds * 1000).toISOString()))
+}))
+
+await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const paused = await f.at('https://legacy.fixture.example', '/v1/accounts', {method: 'POST'})
+  assert.equal(paused.status, 429)
+  assert.match((await paused.json()).error_description, /新账号注册暂缓/)
+  const reply = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})
+  assert.equal(reply.status, 200)
+  assert.ok((await reply.json()).result)
+}, {CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example', CLOUD_GLOBAL_DAILY_UPLOADS: '4'}))

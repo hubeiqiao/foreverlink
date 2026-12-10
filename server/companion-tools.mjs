@@ -41,6 +41,20 @@ const HUNTER_SHOTS = new Set([
   3034, 14279, 14280, 3043, 5116, 19503, 19801, // Other stings and shots
 ])
 
+const priceHistoryDays = new WeakMap()
+export function newestPriceHistoryDay(history) {
+  if (!history || typeof history !== 'object') return -Infinity
+  if (priceHistoryDays.has(history)) return priceHistoryDays.get(history)
+  let newest = -Infinity
+  for (const house of Object.values(history)) {
+    for (const days of Object.values(house)) {
+      for (const [day] of days) if (day > newest) newest = day
+    }
+  }
+  priceHistoryDays.set(history, newest)
+  return newest
+}
+
 function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories, args}) {
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
     [name, {as_of: iso(s.eventTime), source: s.source}]))
@@ -56,8 +70,7 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
   const [cash, cashAt] = characterCash(snapshot, char, c)
   const p = c?.sections?.player?.data
   const scans = snapshot?.auctionScans?.[char?.auctionMarket] || {}
-  const priceDays = Object.values(live?.priceHistory?.[id] || {}).flatMap(house =>
-    Object.values(house).flatMap(days => days.map(([day]) => day)))
+  const newestPriceDay = newestPriceHistoryDay(live?.priceHistory?.[id])
   return {
     character: id ? {id, name: p?.name ?? null, realm: p?.realm ?? null, level: p?.level ?? char?.level ?? null,
       class: p?.class ?? char?.job ?? null, race: char?.race ?? null, zone: (args.lang === 'en' ? placeName(db, p?.zone,
@@ -70,7 +83,7 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
       snapshotFiles: snapshot?.savedUTC ?? {}, characterSections: char?.context?.saved_at ?? {},
       snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
       savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
-      livePriceHistory: iso(Math.max(...priceDays) * 86400),
+      livePriceHistory: iso(newestPriceDay * 86400),
       questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
       gearDatabase: gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
       combatAndFarmHistory: histories ?? null,

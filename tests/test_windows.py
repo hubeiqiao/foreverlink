@@ -131,7 +131,11 @@ class HiddenConsoleTest(unittest.TestCase):
                                                   'subprocess.call(', 'subprocess.check_call(', 'os.system(')):
                     offenders.append(f'{path.name}:{number}')
         # sync.py reads the macOS Keychain only on darwin.
-        self.assertEqual(offenders, ['sync.py:167'])
+        self.assertEqual([name.split(':')[0] for name in offenders], ['sync.py'])
+        line = int(offenders[0].split(':')[1])
+        sync = (root / 'sync.py').read_text().splitlines()
+        self.assertIn("sys.platform == 'darwin'", sync[line - 2])
+        self.assertIn("'/usr/bin/security'", sync[line])
 
     def test_tasklist_is_hidden(self):
         with patch.object(live.sys, 'platform', 'win32'), patch.object(processes, 'os', WINDOWS_OS), \
@@ -251,6 +255,8 @@ class CloudRetryAfterTest(unittest.TestCase):
             requests = []
 
             def put(req, **_options):
+                if req.selector == '/live/status':
+                    return nullcontext(Mock(status=200, read=lambda _limit: b'{"due":false}'))
                 requests.append(req.selector)
                 if len(requests) == 1:
                     raise HTTPError(req.full_url, 429, 'synthetic', {'Retry-After': '1'}, None)

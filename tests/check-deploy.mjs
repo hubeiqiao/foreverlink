@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {parse} from 'smol-toml'
-import {isWorkerName, parseWorkersDevOrigin, renderCloudConfig, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../server/deploy.mjs'
+import {greenCI, previousVersions, isWorkerName, parseWorkersDevOrigin, renderCloudConfig, renderDemoConfig, renderWranglerConfig, resolveAccountId} from '../server/deploy.mjs'
 
 const template = await readFile(new URL('../examples/wrangler.example.toml', import.meta.url), 'utf8')
 const accountId = 'a'.repeat(32)
@@ -47,34 +47,41 @@ assert.equal(cloud.workers_dev, false)
 assert.deepEqual(cloud.routes, [{pattern: 'cloud.example.org', custom_domain: true}])
 assert.deepEqual(cloud.secrets.required, ['CLOUD_SIGNING_KEY'])
 assert.deepEqual(cloud.migrations[0].new_sqlite_classes, ['CloudAccount', 'CloudRegistry'])
-assert.deepEqual(cloud.vars, {CLOUD_ORIGIN: 'https://cloud.example.org', CLOUD_ENABLED: '1'})
+assert.equal(cloud.vars.CLOUD_ORIGIN, 'https://cloud.example.org')
+assert.equal(cloud.vars.CLOUD_ENABLED, '1')
+assert.equal(cloud.observability.logs.invocation_logs, false)
+assert.equal(cloud.observability.logs.enabled, true)
+assert.equal(cloud.vars.CLOUD_DAILY_UPLOADS, '360')
+assert.equal(cloud.limits, undefined)
+assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_UPLOADS, '12000')
 const budget = JSON.parse(renderCloudConfig(undefined, {
+  CLOUD_ENABLED: '0',
   CLOUD_GLOBAL_DAILY_REQUESTS: '20000',
   CLOUD_GLOBAL_DAILY_BYTES: '1073741824',
 })).vars
-assert.equal(budget.CLOUD_GLOBAL_DAILY_REQUESTS, '20000')
+assert.equal(budget.CLOUD_GLOBAL_DAILY_UPLOADS, '20000')
 assert.equal(budget.CLOUD_GLOBAL_DAILY_BYTES, '1073741824')
-assert.equal(JSON.parse(renderCloudConfig(undefined, {})).vars.CLOUD_ENABLED, '0')
+assert.throws(() => renderCloudConfig(undefined, {}), /CLOUD_ENABLED explicitly/)
 // The default Cloud deploy serves the custom domain and keeps the original workers.dev host for existing connections.
 const hosted = JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1'}))
 assert.equal(hosted.workers_dev, true)
 assert.deepEqual(hosted.routes, [{pattern: 'mcp.wowforeverlink.com', custom_domain: true}])
-assert.deepEqual(hosted.vars, {CLOUD_ORIGIN: 'https://mcp.wowforeverlink.com',
-  CLOUD_LEGACY_ORIGINS: 'https://foreverlink-cloud.hubeiqiao.workers.dev', CLOUD_ENABLED: '1'})
-const moved = JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://cloud.example.org',
+assert.equal(hosted.vars.CLOUD_ORIGIN, 'https://mcp.wowforeverlink.com')
+assert.ok(hosted.vars.CLOUD_LEGACY_ORIGINS.endsWith('.workers.dev'))
+const moved = JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_ORIGIN: 'https://cloud.example.org',
   FOREVERLINK_CLOUD_LEGACY_ORIGINS: 'https://foreverlink-cloud.example-account.workers.dev, https://old.example.org,https://cloud.example.org'}))
 assert.equal(moved.workers_dev, true)
 assert.deepEqual(moved.routes, [{pattern: 'cloud.example.org', custom_domain: true}, {pattern: 'old.example.org', custom_domain: true}])
 assert.equal(moved.vars.CLOUD_LEGACY_ORIGINS, 'https://foreverlink-cloud.example-account.workers.dev,https://old.example.org')
-const workersOnly = JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://foreverlink-cloud.example-account.workers.dev'}))
+const workersOnly = JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_ORIGIN: 'https://foreverlink-cloud.example-account.workers.dev'}))
 assert.equal(workersOnly.workers_dev, true)
 assert.equal(workersOnly.routes, undefined)
 assert.equal(workersOnly.vars.CLOUD_LEGACY_ORIGINS, undefined)
-assert.equal(JSON.parse(renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: ''})).workers_dev, false)
-assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: 'https://old.example.org/'}), /LEGACY_ORIGINS/)
-assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_LEGACY_ORIGINS: origin}), /foreverlink-cloud Worker name/)
-assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: 'https://example.org/cloud'}), /canonical HTTPS/)
-assert.throws(() => renderCloudConfig(undefined, {FOREVERLINK_CLOUD_ORIGIN: origin}), /foreverlink-cloud Worker name/)
+assert.equal(JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_LEGACY_ORIGINS: ''})).workers_dev, false)
+assert.throws(() => renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_LEGACY_ORIGINS: 'https://old.example.org/'}), /LEGACY_ORIGINS/)
+assert.throws(() => renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_LEGACY_ORIGINS: origin}), /foreverlink-cloud Worker name/)
+assert.throws(() => renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_ORIGIN: 'https://example.org/cloud'}), /canonical HTTPS/)
+assert.throws(() => renderCloudConfig(undefined, {CLOUD_ENABLED: '1', FOREVERLINK_CLOUD_ORIGIN: origin}), /foreverlink-cloud Worker name/)
 
 const legacyConfig = template.replace('name = "foreverlink"', 'name = "forever-mcp"')
   .replace('https://foreverlink.invalid', 'https://forever-mcp.invalid')
@@ -101,3 +108,21 @@ assert.equal(resolveAccountId({accounts: [firstAccount, secondAccount]}, secondI
 assert.equal(resolveAccountId({accounts: []}, accountId), accountId)
 
 console.log('Deploy setup checks passed.')
+
+const staging = JSON.parse(renderCloudConfig(accountId, {
+  CLOUD_ENABLED: '1', FOREVERLINK_STAGING_ORIGIN: 'https://staging.example.org',
+}, true))
+assert.equal(staging.name, 'foreverlink-cloud-staging')
+assert.equal(staging.vars.CLOUD_SYNTHETIC_ONLY, '1')
+assert.equal(staging.vars.CLOUD_LEGACY_ORIGINS, undefined)
+assert.notEqual(staging.ratelimits[0].namespace_id, hosted.ratelimits[0].namespace_id)
+assert.throws(() => renderCloudConfig(accountId, {CLOUD_ENABLED: '1', FOREVERLINK_STAGING_ORIGIN: hosted.vars.CLOUD_ORIGIN}, true), /dedicated/)
+assert.equal(greenCI([{headSha: 'other', conclusion: 'success'}, {headSha: 'exact', conclusion: 'failure'}], 'exact'), false)
+assert.equal(greenCI([{headSha: 'exact', conclusion: 'success'}], 'exact'), true)
+const version = '00000000-0000-4000-8000-000000000000'
+assert.deepEqual(previousVersions([{versions: [{version_id: version, percentage: 100}]}]), [{id: version, percentage: 100}])
+
+const previous = '00000000-0000-4000-8000-000000000001'
+assert.deepEqual(previousVersions([{versions: [{version_id: previous, percentage: 100}]},
+  {versions: [{version_id: version, percentage: 80}, {version_id: previous, percentage: 20}]}]),
+  [{id: version, percentage: 80}, {id: previous, percentage: 20}])

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeverLink Cloud 支持</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main>
+  <h1>ForeverLink Cloud 支持</h1>
+  <p><a href="/support" hreflang="en" lang="en">English</a></p>
+  <h2>连接助手</h2>
+  <p>在 ChatGPT、Claude、Kimi、豆包、千问 Work 或 WorkBuddy 中添加 <code>{{origin}}/mcp</code>，选择 OAuth。安装插件和伴侣程序后，在安装程序打开的浏览器中点击<strong>确认关联</strong>。当助手在同一浏览器中打开 ForeverLink 时，点击<strong>允许读取</strong>。使用其他浏览器时，从桌面打开 ForeverLink Pairing，复制配对码，然后点击<strong>继续</strong>和<strong>允许读取</strong>。配对码有效 30 分钟，最多连接六个助手。</p>
+  <p>只用英雄榜的玩家请选择<strong>没装插件？使用英雄榜角色</strong>。确认角色后，请妥善保存删除凭证，再继续连接助手。英雄榜在角色下线后更新，提供公开角色信息。</p>
+  <h2>删除数据</h2>
+  <p>只使用英雄榜时，请在<a href="/manage">账号删除页面</a>提交注册时保存的凭证。伴侣程序用户请保留原有配置，并按安装方式运行以下命令。</p>
+  <ul>
+    <li>Windows PowerShell <code>&amp; "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account</code></li>
+    <li>macOS 终端 <code>"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account</code></li>
+    <li>从源码安装 <code>python companion/companion.py --delete-cloud-account</code></li>
+  </ul>
+  <p>若遗失凭证，或注册时还没有发放凭证，请先在各个助手内断开 ForeverLink，然后联系支持。公开的角色名无法验证账号所有权。请勿通过邮件发送凭证、配对码、配置文件或游戏记录。</p>
+  <h2>联系</h2>
+  <p>请发邮件至 <a href="mailto:support@joespeaking.com">support@joespeaking.com</a>，并附上操作系统和错误状态。</p>
+</main>
+</html>

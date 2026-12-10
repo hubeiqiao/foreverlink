@@ -71,6 +71,7 @@ class Config:
     news_node: Path | None = None
     cloud: bool = False
     cloud_live_interval: int = 30
+    config_path: Path | None = None
 
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
@@ -107,7 +108,7 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
                   character.get('realm'), data.get('region'), origin, token,
                   path.with_name('goals.json'), data.get('official_news') is not False,
                   (path.parent / Path(news_node).expanduser()).resolve() if news_node else None,
-                  cloud, cloud_interval(data.get('cloud_live_interval')))
+                  cloud, cloud_interval(data.get('cloud_live_interval')), path)
 
 
 @dataclass(frozen=True)

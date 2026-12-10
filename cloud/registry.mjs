@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers'
-import {clientTTL, day, globalByteLimit, globalRequestLimit, pairTTL, unusedClientTTL} from './protocol.mjs'
+import {clientTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, unusedClientTTL} from './protocol.mjs'
 import {referenceRegion, refreshReferencePrices} from '../server/reference-prices.mjs'
 
 const minute = 60_000
@@ -20,20 +20,26 @@ export class CloudRegistry extends DurableObject {
     sql.exec('CREATE INDEX IF NOT EXISTS records_account ON records (account) WHERE account IS NOT NULL')
   }
 
-  limit(kind, address) {
+  limit(kind, address, human = false) {
     const now = Date.now()
     const today = bucket(now, day)
     const thisMinute = bucket(now, minute)
     const midnight = (today + 1) * day
     const rules = kind === 'signup'
-      ? [[`limit:signup:${today}:${address}`, midnight, 5], [`limit:signup:${today}`, midnight, 1500]]
+      ? [[`limit:signup:${today}:${address}`, midnight, human ? 50 : 5], [`limit:signup:${today}`, midnight, integer(this.env.CLOUD_SIGNUP_DAILY, 1, 100_000, 100)]]
       // Every Armory lookup can reach the Blizzard Armory, so it has its own network and global ceilings.
       : kind === 'armory'
         ? [[`limit:armory:${thisMinute}:${address}`, (thisMinute + 1) * minute, 10],
-          [`limit:armory-day:${today}:${address}`, midnight, 50], [`limit:armory:${thisMinute}`, (thisMinute + 1) * minute, 120]]
+          [`limit:armory-day:${today}:${address}`, midnight, human ? 150 : 50], [`limit:armory-day:${today}`, midnight, integer(this.env.CLOUD_ARMORY_DAILY, 1, 100_000, 200)], [`limit:armory:${thisMinute}`, (thisMinute + 1) * minute, 120]]
         : [[`limit:register:${thisMinute}:${address}`, (thisMinute + 1) * minute, 20],
-          [`limit:register-day:${today}:${address}`, midnight, 120]]
+          [`limit:register-day:${today}:${address}`, midnight, 120], [`limit:register-day:${today}`, midnight, integer(this.env.CLOUD_REGISTER_DAILY, 1, 100_000, 800)]]
     const {sql} = this.ctx.storage
+    if (kind !== 'register' && (this.env.CLOUD_ENROLLMENT_PAUSED === '1' ||
+        ['read', 'upload'].some(lane => {
+          const row = sql.exec('SELECT value FROM records WHERE key = ?', `budget:${lane}:${today}`).toArray()[0]
+          return row && JSON.parse(row.value).requests >= globalRequestLimit(this.env, lane) *
+            integer(this.env.CLOUD_ENROLLMENT_CUTOFF_PERCENT, 1, 100, 75) / 100
+        }))) return seconds(now, midnight)
     const restricted = rules.filter(([key, , limit]) => counter(sql, key) >= limit)
     if (restricted.length) return seconds(now, Math.max(...restricted.map(([, until]) => until)))
     this.ctx.storage.transactionSync(() => {
@@ -43,7 +49,7 @@ export class CloudRegistry extends DurableObject {
   }
 
   // A matched reviewer code passes the same lock and backoff checks as any code but, being valid, records no failure.
-  probePair(address, hash, review = false) {
+  probePair(address, hashes, review = false) {
     const now = Date.now()
     const period = bucket(now, minute)
     const expiry = (period + 1) * minute
@@ -58,32 +64,40 @@ export class CloudRegistry extends DurableObject {
     // After a burst of failures, back off prefixes that failed while allowing a fresh prefix to pair.
     if (attempts >= 10 || (attempts > 0 && failures >= pairingFailureCeiling)) return {retry: seconds(now, expiry)}
     if (review) return {review: true}
-    const account = hash && this.pairAccount(hash)
-    if (account) return {account}
+    for (const hash of hashes) {
+      const account = this.pairAccount(hash)
+      if (account) return {account, hash}
+    }
+    if (failures >= pairingFailureCeiling) return {retry: seconds(now, expiry)}
     this.ctx.storage.transactionSync(() => {
       increment(sql, local, expiry)
-      if (failures < pairingFailureCeiling) increment(sql, global, expiry)
+      increment(sql, global, expiry)
       if (attempts === 9) sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, 1, NULL)', lockKey, now + minute)
     })
     return {}
   }
 
-  acceptData(bytes) {
+  reserveData(lane, requests, bytes, wantedBytes) {
     const now = Date.now()
     const today = bucket(now, day)
     const expiry = (today + 1) * day
-    const key = `budget:${today}`
+    const key = `budget:${lane}:${today}`
     const {sql} = this.ctx.storage
     const row = sql.exec('SELECT value FROM records WHERE key = ?', key).toArray()[0]
-    const usage = row ? JSON.parse(row.value) : {requests: 0, bytes: 0}
-    if (usage.requests >= globalRequestLimit(this.env)) return {error: 'global_daily_requests', retry: seconds(now, expiry)}
-    if (usage.bytes + bytes > globalByteLimit(this.env)) return {error: 'global_daily_bytes', retry: seconds(now, expiry)}
-    usage.requests++
-    usage.bytes += bytes
+    const used = row ? JSON.parse(row.value) : {requests: 0, bytes: 0}
+    const granted = Math.max(0, Math.min(requests, globalRequestLimit(this.env, lane) - used.requests))
+    const availableBytes = lane === 'upload' ? globalByteLimit(this.env) - used.bytes : 0
+    if (requests && granted < 1) return {error: 'global_daily_requests', retry: seconds(now, expiry)}
+    if (availableBytes < bytes) return {error: 'global_daily_bytes', retry: seconds(now, expiry)}
+    const grant = {day: today, requests: granted, bytes: Math.min(availableBytes, wantedBytes)}
+    used.requests += grant.requests
+    used.bytes += grant.bytes
     sql.exec(`INSERT INTO records VALUES (?, ?, ?, NULL)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, expiry, JSON.stringify(usage))
-    return null
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, expiry, JSON.stringify(used))
+    return grant
   }
+
+  ready() { return this.ctx.storage.sql.exec('SELECT 1 AS ready FROM records LIMIT 1').toArray().length >= 0 }
 
   register(id, client) {
     this.ctx.storage.sql.exec('INSERT INTO records VALUES (?, ?, ?, NULL)', 'client:' + id,
@@ -91,13 +105,13 @@ export class CloudRegistry extends DurableObject {
   }
 
   touchClient(id) {
-    this.ctx.storage.sql.exec('UPDATE records SET expires = ? WHERE key = ?', Date.now() + clientTTL, 'client:' + id)
+    this.ctx.storage.sql.exec('UPDATE records SET expires = ? WHERE key = ? AND expires < ?', Date.now() + clientTTL, 'client:' + id, Date.now() + clientTTL - 7 * day)
   }
 
   client(id) {
-    const row = this.ctx.storage.sql.exec('SELECT value FROM records WHERE key = ? AND expires > ?', 'client:' + id, Date.now())
+    const row = this.ctx.storage.sql.exec('SELECT value, expires FROM records WHERE key = ? AND expires > ?', 'client:' + id, Date.now())
       .toArray()[0]
-    return row ? JSON.parse(row.value) : null
+    return row ? {...JSON.parse(row.value), expires: row.expires} : null
   }
 
   setPair(account, hash, expires) {
@@ -129,7 +143,7 @@ export class CloudRegistry extends DurableObject {
 
   refreshReferencePrices() {
     const {kv} = this.ctx.storage
-    this.referenceRefresh ??= refreshReferencePrices({store: {
+    this.referenceRefresh ??= refreshReferencePrices({log: () => {}, store: {
       meta: region => kv.get('reference-meta:' + region) ?? null,
       mark: (region, meta) => kv.put('reference-meta:' + region, meta),
       save: (region, json, meta) => this.ctx.storage.transactionSync(() => {
@@ -138,6 +152,17 @@ export class CloudRegistry extends DurableObject {
       }),
     }}).finally(() => { this.referenceRefresh = null })
     return this.referenceRefresh
+  }
+
+  async runCron() {
+    this.cleanup()
+    await this.refreshReferencePrices()
+    const now = Date.now()
+    const fresh = ['US', 'EU'].every(region => {
+      const meta = this.ctx.storage.kv.get('reference-meta:' + region)
+      return meta?.ok === true && now - meta.checkedAt < 30 * 3600_000
+    })
+    return fresh ? 'fresh' : 'stale'
   }
 
   cleanup() {

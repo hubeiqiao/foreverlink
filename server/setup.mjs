@@ -423,7 +423,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
           note('Cloudflare Worker', 'deployment planned')
         } else {
           const dependencies = hasDependencies(true, repo) || npm(['ci', '--include=dev']).status === 0
-          const result = dependencies ? npm(['run', 'deploy'], {stdio: ['inherit', 'pipe', 'pipe']}) : null
+          const result = dependencies ? npm(['run', 'deploy', '--', '--self-host'], {stdio: ['inherit', 'pipe', 'pipe']}) : null
           const mcpUrl = result?.stdout?.match(/^MCP URL: (https:\/\/[a-z0-9.-]+\/mcp)\r?$/m)?.[1]
           deployed = result?.status === 0
           if (deployed) {

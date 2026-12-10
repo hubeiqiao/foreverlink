@@ -246,12 +246,12 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 ### 自托管 Cloudflare 设置
 
 1. 在 Cloudflare 控制台的 **Workers & Pages** 下，如果账号还没有 `workers.dev` 子域名，先启用一个。
-2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
+2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy -- --self-host`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --self-host --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
 3. 在网页版 ChatGPT 里打开 **Plugins**，用命令打印出的 `/mcp` URL 添加一个自定义 MCP 服务器。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py --once` 上传第一份快照，再用 `python3 companion/launch_agent.py --install` 设置开机自动上传，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 默认的 OAuth 回调地址是 `https://chatgpt.com/connector_platform_oauth_redirect`。如果 ChatGPT 显示的回调地址不同，在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 设为那个地址，然后重新部署。Worker 在注册和授权两个环节都会校验回调地址必须完全一致，要求 PKCE S256，并检查授权 POST 请求的来源。它的读取权限和上传密钥是分开的。手动配置的 `READ_TOKEN` 密钥可以支持兼容的私有 bearer 客户端。[ChatGPT OAuth 与回调](https://developers.openai.com/plugins/build/auth)
 
-默认的 Worker 名字是 `foreverlink`。新建 Worker 时想换个名字，运行 `npm run deploy -- --name <worker-name>`。要用自定义域名，把 `examples/wrangler.example.toml` 复制到仓库根目录并命名为 `wrangler.toml`，设置 `main = "server/oauth.mjs"`、Worker 名字、路由、对应的 HTTPS `OAUTH_ORIGIN` 和一个固定的 `OAUTH_OWNER_ID`，然后运行 `npm run deploy`。
+默认的 Worker 名字是 `foreverlink`。新建 Worker 时想换个名字，运行 `npm run deploy -- --self-host --name <worker-name>`。要用自定义域名，把 `examples/wrangler.example.toml` 复制到仓库根目录并命名为 `wrangler.toml`，设置 `main = "server/oauth.mjs"`、Worker 名字、路由、对应的 HTTPS `OAUTH_ORIGIN` 和一个固定的 `OAUTH_OWNER_ID`，然后运行 `npm run deploy -- --self-host`。
 
 ## 魔兽世界：无限与经典旧世数据
 

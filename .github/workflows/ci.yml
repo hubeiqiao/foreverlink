@@ -36,7 +36,7 @@ jobs:
           done
           node tests/check.mjs
           node tests/property/mcp.mjs
-          npm run deploy -- --dry-run
+          npm run deploy -- --self-host --dry-run
           node tests/check-oauth.mjs .wrangler/dry-run/oauth.js
       - name: Check Python companion
         run: |

@@ -63,14 +63,21 @@ for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', '
   }
   for (const id of ['answers', 'start', 'connect', 'addons', 'data']) assert.ok(html.includes(`id="${id}"`), id)
   assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
+  const policyPrefix = html === zh ? '/zh' : 'https://mcp.wowforeverlink.com'
+  assert.ok(html.includes(`href="${policyPrefix}/terms"`), 'terms')
+  assert.ok(html.includes(`href="${policyPrefix}/support"`), 'support')
   assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
 }
 assert.ok(en.includes('https://mcp.wowforeverlink.com/privacy'), 'English privacy')
+for (const path of ['/zh/terms', '/zh/support']) {
+  const localized = await get(path)
+  assert.equal(localized.status, 302)
+  assert.equal(localized.headers.get('Location'), 'https://mcp.wowforeverlink.com' + path)
+}
+
 assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
 assert.match(en, /Allow read access/)
 assert.match(zh, /允许读取/)
@@ -91,7 +98,7 @@ for (const html of [en, zh]) {
 
 // Never call Forever a private server or mention a realm.
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(pkg.scripts.site, 'wrangler deploy -c site/wrangler.site.toml')
+assert.equal(pkg.scripts.site, 'node server/deploy.mjs --site')
 for (const [name, html] of Object.entries({en, zh, privacy})) {
   assert.doesNotMatch(html, /private server|私服|\brealms?\b/i, name)
 }
@@ -156,8 +163,12 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 {
   const {readFileSync} = await import('node:fs')
   const bytes = readFileSync(new URL('../site/public/media/film-en.mp4', import.meta.url))
-  const files = {fetch: async req => new URL(req.url).pathname === '/media/film-en.mp4'
-    ? new Response(bytes, {headers: {'Content-Type': 'video/mp4'}}) : new Response('no', {status: 404})}
+  const methods = []
+  const files = {fetch: async req => {
+    methods.push(req.method)
+    if (new URL(req.url).pathname !== '/media/film-en.mp4') return new Response('no', {status: 404})
+    return new Response(req.method === 'HEAD' ? null : bytes, {headers: {'Content-Type': 'video/mp4', 'Content-Length': String(bytes.length)}})
+  }}
   const at = (range, path = '/media/film-en.mp4') => handle(new Request(`https://wowforeverlink.com${path}`, {headers: range ? {Range: range} : {}}), {files})
   let r = await at('bytes=0-1')
   assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 0-1/${bytes.length}`); assert.equal((await r.arrayBuffer()).byteLength, 2)
@@ -169,6 +180,10 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   r = await at(null)
   assert.equal(r.status, 200); assert.equal(r.headers.get('Accept-Ranges'), 'bytes')
   assert.equal((await at(null, '/media/nope.mp4')).status, 404)
+  const head = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {method: 'HEAD'}), {files})
+  assert.equal(methods.at(-1), 'HEAD')
+  assert.equal(head.headers.get('Content-Length'), String(bytes.length))
+  assert.equal(await head.text(), '')
 }
 
 // Assistant logos and the display font.
@@ -179,82 +194,57 @@ for (const path of ['/', '/zh']) {
 }
 assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-decorative.woff2'), {display: new Uint8Array([1])})).headers.get('Content-Type'), 'font/woff2')
 
-// /go follows the player's language; /download/windows serves the helper from this domain or falls back to /go.
+// Immutable helper selection ignores releases that are incomplete, mutable or disagree with the manifest.
 {
-  const go = lang => handle(new Request('https://wowforeverlink.com/go', {headers: {'Accept-Language': lang}}))
-  assert.equal((await go('zh-CN,zh;q=0.9')).headers.get('Location'), 'https://wowforeverlink.com/zh#start')
-  assert.equal((await go('en-US')).headers.get('Location'), 'https://wowforeverlink.com/#start')
-  const exe = upstream => handle(new Request('https://wowforeverlink.com/download/windows'), {upstream})
-  const ok = await exe(async url => { assert.match(url, /releases\/latest\/download\/ForeverLinkSetup\.exe$/); return new Response('MZ', {headers: {'Content-Length': '2'}}) })
-  assert.equal(ok.status, 200)
-  assert.match(ok.headers.get('Content-Disposition'), /ForeverLinkSetup\.exe/)
-  assert.equal(await ok.text(), 'MZ')
-  for (const upstream of [
-    async () => new Response('', {status: 404}),
-    async () => new Response('piece', {status: 206}),
-    async () => new Response('piece', {headers: {'Content-Range': 'bytes 0-4/100'}}),
-    async () => { throw new Error('offline') },
-  ]) {
-    const response = await exe(upstream)
-    assert.equal(response.status, 502)
-    assert.equal(response.headers.get('Cache-Control'), 'no-store')
-  }
-}
-
-// The macOS proxies resolve latest once and require an explicit tag for each asset.
-{
-  const releases = 'https://github.com/hubeiqiao/foreverlink/releases'
   const proxy = (path, upstream, init) => handle(new Request(`https://wowforeverlink.com/download/${path}`, init), {upstream})
+  const names = {'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum'}
+  const manifest = {version: 1, tag: 'v1.2.3', assets: Object.fromEntries(Object.entries(names)
+    .map(([name, body]) => [name, {size: body.length, sha256: 'a'.repeat(64)}]))}
+  const good = {tag_name: manifest.tag, immutable: true, assets: [
+    {name: 'helper-manifest.json', size: 500},
+    ...Object.entries(manifest.assets).map(([name, meta]) => ({name, state: 'uploaded', size: meta.size, digest: 'sha256:' + meta.sha256})),
+  ]}
   const calls = []
+  let binaryFailure = false
   const upstream = async (url, options) => {
     calls.push(url)
-    assert.deepEqual(options.cf, {cacheTtl: 3600, cacheEverything: true})
-    if (url === `${releases}/latest`) {
-      assert.equal(options.redirect, 'manual')
-      return Response.redirect(`${releases}/tag/v1.2.3`, 302)
-    }
-    if (url === `${releases}/download/v1.2.3/ForeverLinkSetup-macos`) return new Response('Mach-O', {headers: {'Content-Length': '6'}})
-    if (url === `${releases}/download/v1.2.3/SHA256SUMS.txt`) return new Response('checksum')
-    throw new Error('Unexpected upstream URL')
+    assert.equal(options.cf.cacheTtlByStatus['201-599'], -1)
+    if (new URL(url).hostname === 'api.github.com') return Response.json([
+      {tag_name: 'v1.2.5', immutable: true, assets: []},
+      {...good, tag_name: 'v1.2.4', immutable: false}, good,
+    ])
+    assert.match(url, /\/download\/v1\.2\.3\//)
+    if (url.endsWith('helper-manifest.json')) return Response.json(manifest)
+    const body = names[url.split('/').at(-1)]
+    return binaryFailure ? new Response(null, {status: 503}) : new Response(body, {headers: {'Content-Length': String(body.length)}})
   }
   const latest = await proxy('latest', upstream)
-  assert.equal(latest.status, 200)
-  assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=3600')
-  const tag = (await latest.text()).trim()
-  assert.equal(tag, 'v1.2.3')
-  const binary = await proxy(`mac?tag=${tag}`, upstream)
-  assert.equal(binary.status, 200)
-  assert.equal(binary.headers.get('Content-Type'), 'application/octet-stream')
-  assert.equal(binary.headers.get('Content-Disposition'), 'attachment; filename="ForeverLinkSetup-macos"')
-  assert.equal(binary.headers.get('Content-Length'), '6')
-  assert.equal(binary.headers.get('Cache-Control'), 'public, max-age=3600')
-  assert.equal(await binary.text(), 'Mach-O')
-  const sums = await proxy(`sha256sums?tag=${tag}`, upstream)
-  assert.equal(sums.status, 200)
-  assert.equal(sums.headers.get('Content-Type'), 'text/plain; charset=utf-8')
-  assert.equal(sums.headers.get('Cache-Control'), 'public, max-age=3600')
-  assert.equal(await sums.text(), 'checksum')
-  assert.deepEqual(calls, [`${releases}/latest`, `${releases}/download/${tag}/ForeverLinkSetup-macos`, `${releases}/download/${tag}/SHA256SUMS.txt`])
-  assert.equal(await (await proxy(`mac?tag=${tag}`, upstream, {method: 'HEAD'})).text(), '')
-  assert.equal((await proxy('mac', upstream)).status, 400)
-  assert.equal((await proxy('sha256sums?tag=v1%2F..', upstream)).status, 400)
-  assert.equal(calls.length, 4)
-  const unavailable = await proxy(`mac?tag=${tag}`, async () => new Response('', {status: 404}))
-  for (const route of ['mac?tag=v1.2.3', 'sha256sums?tag=v1.2.3']) {
-    for (const status of [200, 206]) {
-      const partial = await proxy(route, async () => new Response('piece', {
-        status, headers: {'Content-Range': 'bytes 0-4/100'},
-      }))
-      assert.equal(partial.status, 502)
-      assert.equal(partial.headers.get('Cache-Control'), 'no-store')
-    }
+  assert.equal(await latest.text(), 'v1.2.3\n')
+  assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=60')
+  const windows = await proxy('windows', upstream)
+  assert.equal(windows.headers.get('X-ForeverLink-Release'), 'v1.2.3')
+  assert.equal(await windows.text(), 'MZ')
+  const mac = await proxy('mac?tag=v1.2.3', upstream)
+  assert.match(mac.headers.get('Cache-Control'), /immutable/)
+  assert.equal(mac.headers.get('X-ForeverLink-SHA256'), 'a'.repeat(64))
+  assert.equal(await mac.text(), 'Mach-O')
+  assert.equal(await (await proxy('sha256sums?tag=v1.2.3', upstream)).text(), 'checksum')
+  assert.equal(await (await proxy('mac?tag=v1.2.3', upstream, {method: 'HEAD'})).text(), '')
+  assert.equal(calls.length, 6)
+  assert.equal((await proxy('mac?tag=v1%2F..', upstream)).status, 400)
+  binaryFailure = true
+  for (const path of ['mac', 'windows']) {
+    const response = await proxy(path, upstream)
+    assert.equal(response.status, 503)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    assert.match(await response.text(), /Verified download unavailable.*\n已验证的下载暂不可用/)
   }
-  assert.equal(unavailable.status, 502)
-  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store')
-  assert.equal((await proxy('latest', async () => Response.redirect('https://example.com/tag/v1.2.3', 302))).status, 502)
-  assert.equal(await (await proxy('latest', async () => new Response(null, {
-    status: 302, headers: {Location: '/hubeiqiao/foreverlink/releases/tag/v1.2.3'},
-  }))).text(), 'v1.2.3\n')
+  assert.equal((await proxy('windows', async () => new Response(null, {status: 503}))).status, 503)
+}
+
+for (const url of ['https://www.wowforeverlink.com/', 'https://wowforeverlink.com/go', 'https://wowforeverlink.com/support']) {
+  const response = await handle(new Request(url, {headers: {'Accept-Language': 'zh-CN'}}))
+  assert.ok(response.headers.has('Strict-Transport-Security'))
 }
 
 // The Terminal installer verifies the binary before making it executable.
@@ -318,7 +308,6 @@ source /dev/stdin
       assert.ok(!existsSync(join(fixture, 'download')))
 
       for (const [failure, after, fallback] of [
-        ['latest', 0, `${releases}/latest`],
         ['sha256sums', 1, `${releases}/download/v1.2.3/SHA256SUMS.txt`],
         ['mac', 2, `${releases}/download/v1.2.3/ForeverLinkSetup-macos`],
       ]) {
@@ -328,6 +317,10 @@ source /dev/stdin
         expected.splice(after + 1, 0, fallback)
         assert.deepEqual(await requests(), expected)
       }
+
+      const noManifest = run(script, checksum, 'en-US', 'latest')
+      assert.equal(noManifest.status, 1)
+      assert.deepEqual(await requests(), [siteRequests[0]])
 
       const mismatch = run(script, '0'.repeat(64), 'zh-Hans-CN')
       assert.equal(mismatch.status, 1, mismatch.stderr)

@@ -97,7 +97,10 @@ class ReleaseBoundaries(unittest.TestCase):
     def test_release_actions_and_installer_dependencies_are_pinned(self):
         for workflow in (ROOT / '.github/workflows').glob('*.yml'):
             for action in re.findall(r'^\s*(?:- )?uses:\s*(.+)$', workflow.read_text(), re.M):
-                self.assertRegex(action, r'@[0-9a-f]{40} # v\d')
+                if action.startswith('./.github/workflows/'):
+                    self.assertTrue((ROOT / action).is_file())
+                else:
+                    self.assertRegex(action, r'@[0-9a-f]{40} # v\d')
         helper = (ROOT / '.github/workflows/helper.yml').read_text()
         self.assertEqual(helper.count('install --require-hashes -r installer/requirements-build.txt'), 2)
 

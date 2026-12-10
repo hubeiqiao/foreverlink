@@ -48,21 +48,25 @@ export default {async fetch(req, env) {
   if (body.byteLength > max) return new Response(null, {status: 413})
   let d
   try { d = JSON.parse(new TextDecoder().decode(body)) } catch { return new Response(null, {status: 400}) }
-  if (!record(d) || !validGeneration(d)) return new Response(null, {status: 400})
-  if (path === '/snapshot' || path === '/questdb') {
-    const snapshot = path === '/snapshot'
-    const valid = snapshot ? validSnapshot(d) : validCatalog(d)
-    if (!valid) return new Response(null, {status: 400})
-    if (env.LIVE) {
-      if (await liveStub(env).putDocument(snapshot ? 'snapshot' : 'catalog', d) === false) return new Response(null, {status: 409})
-    }
-    else await env.DATA.put(snapshot ? 'latest' : 'catalog', JSON.stringify(d))
-  } else {
-    if (d.version !== 1 || !(market ? validMarket(d) : validLive(d)) || !env.LIVE) return new Response(null, {status: 400})
-    if (await liveStub(env).put(market ? projectMarket(d) : projectLive(d), market) === false) return new Response(null, {status: 409})
-  }
+  const upload = normalizeUpload(path, d)
+  if (!upload || (!env.LIVE && !upload.kind)) return new Response(null, {status: 400})
+  const {kind, doc} = upload
+  if (env.LIVE) {
+    const stub = liveStub(env)
+    const result = kind ? await stub.putDocument(kind, doc) : await stub.put(doc, market)
+    if (result === false) return new Response(null, {status: 409})
+  } else await env.DATA.put(kind === 'snapshot' ? 'latest' : 'catalog', JSON.stringify(doc))
   return new Response(null, {status: 204})
 }}
+
+export function normalizeUpload(path, doc) {
+  if (!record(doc) || !validGeneration(doc)) return null
+  if (path === '/snapshot') return validSnapshot(doc) ? {kind: 'snapshot', doc} : null
+  if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc} : null
+  const market = path === '/live/market'
+  if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
+  return {doc: market ? projectMarket(doc) : projectLive(doc), market}
+}
 
 async function readBoundedJson(req, limit) {
   if (Number(req.headers.get('Content-Length')) > limit) return new Response(null, {status: 413})
@@ -89,18 +93,26 @@ export async function handleMcp(req, env, demo) {
   let m
   try { m = demo ? await readBoundedJson(req, 32 * 1024) : await req.json() }
   catch { return new Response(null, {status: 400}) }
+  return dispatchMcp(m, url.origin, env, demo)
+}
+
+export async function dispatchMcp(m, origin, env, demo, format) {
   if (m instanceof Response) return m
   if (demo && (!record(m) || typeof m.method !== 'string')) return new Response(null, {status: 400})
   if (m?.id === undefined) return new Response(null, {status: 202})
   if (m.id !== null && !Number.isFinite(m.id) && (typeof m.id !== 'string' || m.id.length > 128)) {
-    return Response.json({jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid request ID'}})
+    const invalid = {jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid request ID'}}
+    return format ? format(invalid) : Response.json(invalid)
   }
-  const reply = x => Response.json({jsonrpc: '2.0', id: m.id, ...x}, {headers: {'Cache-Control': 'no-store'}})
+  const reply = x => {
+    const message = {jsonrpc: '2.0', id: m.id, ...x}
+    return format ? format(message) : Response.json(message, {headers: {'Cache-Control': 'no-store'}})
+  }
   let result = {}
   if (m.method === 'initialize') result = {
     protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
     capabilities: {tools: {}, resources: {}},
-    serverInfo: {...serverInfo, icons: serverIcons(url.origin)}, instructions: demo?.instructions ?? instructions,
+    serverInfo: {...serverInfo, icons: serverIcons(origin)}, instructions: demo?.instructions ?? instructions,
   }
   else if (m.method === 'tools/list') result = {tools: demo?.tools ?? tools}
   else if (m.method === 'resources/list') result = {resources: cardResources}

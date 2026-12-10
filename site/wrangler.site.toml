@@ -14,6 +14,9 @@ rules = [
 
 # The launch film and its posters (site/public/media). /media/* runs the Worker first so it can answer
 # HTTP Range requests (Safari needs 206 responses to play video); the files come from the ASSETS binding.
+[version_metadata]
+binding = "DEPLOYMENT_VERSION"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

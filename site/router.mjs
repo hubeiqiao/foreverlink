@@ -1,7 +1,7 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, llms, SITE, CLOUD, ICON_CDN} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN, REPO} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -12,7 +12,7 @@ const render = path => {
 }
 
 // Paths that live on the Cloud host. The MCP and OAuth paths are not here on purpose.
-const cloudPages = new Set(['/privacy', '/terms', '/support', '/icon.png', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png'])
+const cloudPages = new Set(['/privacy', '/terms', '/support', '/zh/terms', '/zh/support', '/icon.png', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png'])
 
 const security = {
   'Content-Security-Policy': `default-src 'none'; img-src 'self' ${CLOUD} ${ICON_CDN} https://glama.ai; font-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -27,76 +27,149 @@ function respond(request, body, status, type, extra = {}) {
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
-export async function media(request, files, path) {
-  const file = await files.fetch(new Request(new URL(path, SITE), {method: 'GET'}))
-  if (!file.ok) return respond(request, 'Not found\n', 404, 'text/plain; charset=utf-8')
-  const body = new Uint8Array(await file.arrayBuffer())
-  const type = file.headers.get('Content-Type') || 'application/octet-stream'
+export async function media(request, files, path, assets = {}) {
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
+  const ranged = range && (range[1] || range[2])
+  const url = new URL(path, SITE)
+  const type = path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg'
   const base = {'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800'}
-  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') || '')
-  if (!range || (!range[1] && !range[2])) return respond(request, body, 200, type, {...base, 'Content-Length': String(body.length)})
-  let start = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]))
-  let end = range[1] && range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1
-  if (start >= body.length || start > end) {
-    return respond(request, null, 416, type, {...base, 'Content-Range': `bytes */${body.length}`})
+  const {cache, version, waitUntil} = assets
+  const cacheKey = new URL(url)
+  if (version) cacheKey.searchParams.set('assetVersion', version)
+  if (ranged && request.method === 'GET' && cache && version) {
+    const hit = await cache.match(new Request(cacheKey, {headers: {Range: range[0]}})).catch(() => null)
+    if (hit?.status === 206) return respond(request, hit.body, 206, type, {...base,
+      'Content-Range': hit.headers.get('Content-Range'), 'Content-Length': hit.headers.get('Content-Length')})
   }
-  return respond(request, body.subarray(start, end + 1), 206, type,
-    {...base, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': String(end - start + 1)})
-}
-
-// Serve release downloads from this domain so players can reach them without direct GitHub access.
-const RELEASES = 'https://github.com/hubeiqiao/foreverlink/releases'
-export const HELPER = `${RELEASES}/latest/download/ForeverLinkSetup.exe`
-const releaseCache = {cf: {cacheTtl: 3600, cacheEverything: true}}
-const releaseHeaders = {'Cache-Control': 'public, max-age=3600'}
-const releaseTag = /^v[A-Za-z0-9._-]+$/
-
-async function fromRelease(upstream, url, options = releaseCache) {
-  try {
-    return await upstream(url, options)
-  } catch {
-    return null
+  const file = await files.fetch(new Request(url, {method: request.method}))
+  if (!file.ok) return respond(request, 'Not found\n', 404, 'text/plain; charset=utf-8')
+  const length = Number(file.headers.get('Content-Length'))
+  const contentType = file.headers.get('Content-Type') || type
+  if (!ranged || !(length > 0)) {
+    const headers = length > 0 ? {...base, 'Content-Length': String(length)} : base
+    const full = respond(request, file.body, 200, contentType, headers)
+    if (request.method === 'GET' && full.body && cache && version && waitUntil && length > 0) {
+      waitUntil(cache.put(new Request(cacheKey), full.clone()).catch(() => {}))
+    }
+    return full
   }
-}
-
-function wholeFile(file) {
-  return file?.status === 200 && !file.headers.has('Content-Range')
-}
-
-function releaseFile(request, file, name, type) {
-  return respond(request, file.body, 200, type, {
-    ...releaseHeaders, 'Content-Disposition': `attachment; filename="${name}"`,
-    ...(file.headers.get('Content-Length') ? {'Content-Length': file.headers.get('Content-Length')} : {}),
+  const start = range[1] ? Number(range[1]) : Math.max(0, length - Number(range[2]))
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), length - 1) : length - 1
+  if (start >= length || start > end) {
+    void file.body?.cancel()
+    return respond(request, null, 416, contentType, {...base, 'Content-Range': `bytes */${length}`})
+  }
+  const headers = {...base, 'Content-Range': `bytes ${start}-${end}/${length}`, 'Content-Length': String(end - start + 1)}
+  if (request.method === 'HEAD') return respond(request, null, 206, contentType, headers)
+  // Static Assets does not serve Range itself. Slice the stream and cancel it as soon as the range ends.
+  const reader = file.body.getReader()
+  let offset = 0
+  const body = new ReadableStream({
+    async pull(controller) {
+      const {done, value} = await reader.read()
+      if (done) { controller.close(); return }
+      const next = offset + value.byteLength
+      if (next > start) controller.enqueue(value.subarray(Math.max(0, start - offset), end - offset + 1))
+      offset = next
+      if (next > end) { controller.close(); await reader.cancel() }
+    },
+    cancel: reason => reader.cancel(reason),
   })
+  return respond(request, body, 206, contentType, headers)
 }
 
-async function helper(request, upstream) {
-  const file = await fromRelease(upstream, HELPER)
-  if (!wholeFile(file)) return unavailable(request)
-  return releaseFile(request, file, 'ForeverLinkSetup.exe', 'application/vnd.microsoft.portable-executable')
+// The releases API supplies immutable tags and each attached asset's authenticated GitHub digest.
+const repoPath = new URL(REPO).pathname
+const releases = new URL(repoPath + '/releases', 'https://github.com').href
+const releaseIndex = new URL('/repos' + repoPath + '/releases?per_page=20', 'https://api.github.com').href
+const releaseTag = /^v[0-9][A-Za-z0-9._-]{0,63}$/
+const assetTypes = {
+  'ForeverLinkSetup.exe': 'application/vnd.microsoft.portable-executable',
+  'ForeverLinkSetup-macos': 'application/octet-stream',
+  'SHA256SUMS.txt': 'text/plain; charset=utf-8',
+}
+const cacheSuccess = seconds => ({cacheEverything: true, cacheTtlByStatus: {'200': seconds, '201-599': -1}})
+
+async function upstreamFile(upstream, url, seconds, headers, method = 'GET') {
+  try {
+    const file = await upstream(url, {method, headers, signal: AbortSignal.timeout(6000), cf: cacheSuccess(seconds)})
+    return file.status === 200 && !file.headers.has('Content-Range') ? file : null
+  } catch { return null }
 }
 
 function unavailable(request) {
-  return respond(request, 'Release download unavailable\n', 502, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
+  return respond(request, 'Verified download unavailable. Try again shortly.\n已验证的下载暂不可用，请稍后重试。\n', 503,
+    'text/plain; charset=utf-8', {'Cache-Control': 'no-store', 'Retry-After': '60'})
 }
 
-async function latestTag(request, upstream) {
-  const release = await fromRelease(upstream, `${RELEASES}/latest`, {...releaseCache, redirect: 'manual'})
-  if (!release || release.status < 300 || release.status >= 400) return unavailable(request)
-  const origin = new URL(RELEASES).origin
-  const location = release.headers.get('Location') || ''
-  const target = location.startsWith('/') ? origin + location : location
-  const prefix = `${RELEASES}/tag/`
-  const tag = target.startsWith(prefix) ? target.slice(prefix.length) : ''
-  if (!releaseTag.test(tag)) return unavailable(request)
-  return respond(request, `${tag}\n`, 200, 'text/plain; charset=utf-8', releaseHeaders)
+const isRecord = value => value != null && typeof value === 'object' && !Array.isArray(value)
+const manifestName = 'helper-manifest.json'
+const tagAsset = (tag, name) => `${releases}/download/${tag}/${name}`
+const manifests = new WeakMap()
+
+async function manifestsFor(upstream) {
+  const now = Date.now()
+  const state = manifests.get(upstream) ?? {manifests: [], checked: 0, pending: null}
+  manifests.set(upstream, state)
+  if (now - state.checked < 60_000) return state.manifests
+  state.pending ??= (async () => {
+    const listing = await upstreamFile(upstream, releaseIndex, 60, {Accept: 'application/vnd.github+json', 'User-Agent': 'ForeverLink'})
+    const entries = await listing?.json().catch(() => null)
+    if (!Array.isArray(entries)) return state.manifests
+    const next = []
+    for (const release of entries.filter(entry => entry?.immutable === true && !entry.draft && !entry.prerelease &&
+      releaseTag.test(entry.tag_name) && Array.isArray(entry.assets) && entry.assets.some(asset => asset.name === manifestName)).slice(0, 3)) {
+      const {tag_name: tag, assets} = release
+      const prior = state.manifests.find(item => item.tag === tag)
+      if (prior) { next.push(prior); continue }
+      const meta = assets.find(asset => asset.name === manifestName)
+      if (!Number.isSafeInteger(meta.size) || meta.size < 1 || meta.size > 4096) continue
+      const file = await upstreamFile(upstream, tagAsset(tag, manifestName), 60)
+      const doc = await file?.json().catch(() => null)
+      if (doc?.tag !== tag || doc.version !== 1 || !isRecord(doc.assets)) continue
+      const names = Object.keys(assetTypes)
+      if (names.every(name => {
+        const entry = doc.assets[name]
+        const published = assets.find(asset => asset.name === name && asset.state === 'uploaded')
+        return entry && Number.isSafeInteger(entry.size) && entry.size > 0 && /^[a-f0-9]{64}$/.test(entry.sha256 ?? '') &&
+          published?.size === entry.size && published.digest === 'sha256:' + entry.sha256
+      })) next.push(doc)
+    }
+    state.checked = Date.now()
+    if (next.length) state.manifests = next
+    return state.manifests
+  })().finally(() => { state.pending = null })
+  return state.pending
 }
 
-async function taggedAsset(request, upstream, tag, name, type) {
-  if (!releaseTag.test(tag || '')) return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
-  const file = await fromRelease(upstream, `${RELEASES}/download/${tag}/${name}`)
-  if (!wholeFile(file)) return unavailable(request)
-  return releaseFile(request, file, name, type)
+async function download(request, upstream, path, requestedTag) {
+  if (requestedTag !== null && !releaseTag.test(requestedTag)) {
+    return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
+  }
+  const verified = await manifestsFor(upstream)
+  const candidates = requestedTag ? verified.filter(item => item.tag === requestedTag) : verified
+  if (path === '/download/latest') {
+    return candidates.length ? respond(request, candidates[0].tag + '\n', 200, 'text/plain; charset=utf-8',
+      {'Cache-Control': 'public, max-age=60'}) : unavailable(request)
+  }
+  const name = path.endsWith('/windows') ? 'ForeverLinkSetup.exe'
+    : path.endsWith('/mac') ? 'ForeverLinkSetup-macos' : 'SHA256SUMS.txt'
+  for (const {tag, assets} of candidates) {
+    const {size, sha256} = assets[name]
+    const file = await upstreamFile(upstream, tagAsset(tag, name), 31536000, undefined, request.method)
+    if (!file) continue
+    if (Number(file.headers.get('Content-Length')) !== size) {
+      await file.body?.cancel()
+      continue
+    }
+    return respond(request, file.body, 200, assetTypes[name], releaseHeaders(tag, name, size, sha256, requestedTag))
+  }
+  return unavailable(request)
+}
+
+function releaseHeaders(tag, name, size, hash, pinned) {
+  return {'Cache-Control': pinned ? 'public, max-age=31536000, immutable' : 'public, max-age=60', 'Content-Length': String(size),
+    'Content-Disposition': `attachment; filename="${name}"`, 'X-ForeverLink-Release': tag, 'X-ForeverLink-SHA256': hash}
 }
 
 // Bash parses the whole block before executing it, including when curl's output is cut short.
@@ -123,13 +196,9 @@ download() { curl -q --proto '=https' --proto-redir '=https' -fsSL "$@"; }
 
 printf '%s\\n' "$downloading"
 site='${SITE}'
-releases='${RELEASES}'
+releases='${releases}'
 valid_tag() { [[ "$1" =~ ^v[A-Za-z0-9._-]+$ ]]; }
-if ! tag=$(download "$site/download/latest") || ! valid_tag "$tag"; then
-  release=$(download -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "$download_error"
-  tag=\${release#"$releases/tag/"}
-  valid_tag "$tag" || fail "$download_error"
-fi
+tag=$(download "$site/download/latest") && valid_tag "$tag" || fail "$download_error"
 assets="$releases/download/$tag"
 tmp=$(mktemp -d) || fail "$download_error"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -152,16 +221,22 @@ fi
 }
 `
 
+const redirect = (location, status) => new Response(null, {status, headers: {...security, Location: location}})
+
+export function siteError(request) {
+  return respond(request, 'Service unavailable\n', 503, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
+}
+
 export function handle(request, assets = {}) {
   const url = new URL(request.url)
-  if (url.hostname.startsWith('www.')) return Response.redirect(SITE + url.pathname + url.search, 301)
+  if (url.hostname.startsWith('www.')) return redirect(SITE + url.pathname + url.search, 301)
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return respond(request, 'Method not allowed\n', 405, 'text/plain; charset=utf-8', {Allow: 'GET, HEAD'})
   }
   let path = url.pathname
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
   if (path === '/index.html') path = '/'
-  if (path.startsWith('/media/') && assets.files) return media(request, assets.files, path)
+  if (path.startsWith('/media/') && assets.files) return media(request, assets.files, path, assets)
   if (path in html) return respond(request, render(path), 200, 'text/html; charset=utf-8', {'Cache-Control': 'public, max-age=300'})
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
@@ -172,19 +247,14 @@ export function handle(request, assets = {}) {
   if (path === '/fonts/cinzel.woff2' && assets.font) {
     return respond(request, assets.font, 200, 'font/woff2', {'Cache-Control': 'public, max-age=31536000, immutable'})
   }
-  if (cloudPages.has(path)) return Response.redirect(CLOUD + path, 302)
+  if (cloudPages.has(path)) return redirect(CLOUD + path, 302)
   // The in-game guide links here; it lands on the setup section in the player's language.
   if (path === '/go') {
     const zh = /^zh\b/i.test(request.headers.get('Accept-Language') || '')
-    return Response.redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
+    return redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
   }
-  if (path === '/download/windows') return helper(request, assets.upstream || fetch)
-  if (path === '/download/latest') return latestTag(request, assets.upstream || fetch)
-  if (path === '/download/mac') {
-    return taggedAsset(request, assets.upstream || fetch, url.searchParams.get('tag'), 'ForeverLinkSetup-macos', 'application/octet-stream')
-  }
-  if (path === '/download/sha256sums') {
-    return taggedAsset(request, assets.upstream || fetch, url.searchParams.get('tag'), 'SHA256SUMS.txt', 'text/plain; charset=utf-8')
+  if (['/download/windows', '/download/mac', '/download/latest', '/download/sha256sums'].includes(path)) {
+    return download(request, assets.upstream || fetch, path, url.searchParams.get('tag'))
   }
   if (path === '/mac') return respond(request, macSetup, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
   if (path === '/robots.txt') {

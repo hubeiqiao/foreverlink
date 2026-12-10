@@ -23,7 +23,7 @@ ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者�
 
 ```sh
 npm ci
-npm run deploy
+npm run deploy -- --self-host
 ```
 
 在弹出的浏览器窗口里登录 Cloudflare。如果 Cloudflare 提示需要子域名，先到 **Workers & Pages** 里开通 `workers.dev` 子域名。命令会部署一个名为 `foreverlink` 的 Worker，并打印出 MCP 地址：
@@ -36,7 +36,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 登录角色后执行 `/reload`。准备好向自己的 Worker 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`。用部署命令打印的地址，按下面的步骤添加连接器。
 
-如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy`。
+如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy -- --self-host`。
 
 ## 把 ForeverLink 添加到 ChatGPT
 

@@ -174,6 +174,7 @@ EVENTS = {
     'skillup': fields(numbers='skillId from to'),
 }
 FARM = {
+    'timeline': {},
     'location': fields(strings='zone instance', numbers='mapID instanceID'),
     'equip': fields(items=[(NUM, NUM, NULL_NUM, NUM, NUM)]),
     'loot': LOOT, 'encounter': fields(strings='instance'),
@@ -194,10 +195,19 @@ def records(rows, schemas):
 
 
 def events(rows, schemas):
-    return [clean for row in rows if isinstance(row, dict) and isinstance(row.get('kind'), str)
-            and row['kind'] in schemas
-            and (clean := project(row, {**META, 'kind': TEXT, 'key': TEXT, 'data': schemas[row['kind']],
-                                       'alsoSeenIn': [SOURCE]})) is not DROP]
+    clean_rows = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('kind'), str) or row['kind'] not in schemas:
+            continue
+        clean = project(row, {**META, 'kind': TEXT, 'key': TEXT, 'data': schemas[row['kind']], 'alsoSeenIn': [SOURCE]})
+        if clean is DROP:
+            continue
+        if schemas is FARM and isinstance(row.get('recent'), dict):
+            recent = events([row['recent']], EVENTS)
+            if recent:
+                clean['recent'] = recent[0]
+        clean_rows.append(clean)
+    return clean_rows
 
 
 def character(value):
