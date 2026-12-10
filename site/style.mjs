@@ -1,7 +1,7 @@
 // Look for wowforeverlink.com: warm near-black, one gold, modern sans headings, Cinzel only for the wordmark,
 // game icons in gold-rimmed tiles (as in the README diagrams), layered shadows instead of borders.
 // Tabs are radio inputs. Cinzel is self-hosted (OFL, site/assets/Cinzel-OFL.txt).
-export const appIds = ['chatgpt', 'claude', 'workbuddy', 'doubao', 'qwen', 'kimi']
+export const appIds = ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy', 'doubao', 'qwen', 'kimi']
 const tabRules = (group, ids) => ids.map(id => `
 #${group}-${id}:checked ~ .tablist label[for="${group}-${id}"] { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 4px 14px rgba(0,0,0,.35); }
 #${group}-${id}:focus-visible ~ .tablist label[for="${group}-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }

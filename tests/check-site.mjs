@@ -45,6 +45,39 @@ const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
 const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
+const remoteApps = [
+  ['gemini', 'Gemini', 'https://gemini.google.com/', 'Settings → Connected Apps → Custom apps → Add a custom app'],
+  ['grok', 'Grok', 'https://grok.com/connectors', 'New Connector → Custom'],
+  ['perplexity', 'Perplexity', 'https://www.perplexity.ai/', 'Settings → Connectors → + Custom connector → Remote'],
+  ['lechat', 'Le Chat by Mistral', 'https://chat.mistral.ai/', 'Connectors → + Add Connector → Custom MCP Connector'],
+]
+const fallbackEn = 'Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.'
+const fallbackZh = '其他支持远程 MCP（OAuth 登录）的助手：添加服务器地址并登录即可。'
+const networkNote = '需要能访问 Gemini / Grok 的网络。'
+const geminiEligibility = 'US only, for ages 18+ with a personal Google account.'
+for (const [html, order, fallback, localized] of [
+  [en, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy', 'doubao', 'qwen', 'kimi'], fallbackEn, false],
+  [zh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
+  [guideEn, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
+  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackZh, true],
+]) {
+  assert.deepEqual([...html.matchAll(/<label for="app-([a-z]+)">/g)].map(([, id]) => id), order)
+  assert.equal(html.split(fallback).length, 2)
+  assert.equal(html.includes(networkNote), localized)
+  assert.ok(html.includes(localized ? '仅限美国、18 岁以上、个人谷歌账号' : geminiEligibility))
+  assert.ok(html.includes(localized ? 'Perplexity Pro 或更高套餐' : 'Perplexity Pro or higher'))
+  assert.ok(html.includes(localized ? '客户端密钥留空' : 'leave the client secret empty'))
+  for (const [id, name, url, menus] of remoteApps) {
+    assert.ok(html.includes(`<label for="app-${id}">${name}</label>`))
+    assert.ok(html.includes(`href="${url}"`))
+    assert.ok(html.includes(menus))
+  }
+}
+const claudeUrl = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`
+for (const [path, html, count] of [['/', en, 2], ['/zh', zh, 2], ['/guide', guideEn, 1], ['/zh/guide', guideZh, 1]]) {
+  const links = [...html.matchAll(/<a\b[^>]*\bhref="(https:\/\/claude\.ai[^"]*)"/g)]
+  assert.deepEqual(links.map(([, href]) => href.replaceAll('&amp;', '&')), Array(count).fill(claudeUrl), path)
+}
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
 const sharedScripts = executableScripts(en)
@@ -62,20 +95,67 @@ for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   assert.ok(lastStep.includes(`<p class="guide-more">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
 }
 
+for (const {lang, home, guide, homePath, first, craft, prerequisites, armory, features, plan, restart} of [
+  {
+    lang: 'en', home: en, guide: guideEn, homePath: '/',
+    first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
+    craft: 'What should I craft for gold at today’s prices?',
+    prerequisites: 'opened your profession window and scanned the auction house',
+    armory: 'Which of my gear has no enchant?', features: ['Gear', 'Talents', 'Stats', 'Professions'],
+    plan: /paid plan/g, restart: 'If WoW was open during setup, fully quit and reopen it. Otherwise, log in and type ',
+  },
+  {
+    lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
+    first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+    craft: '按我的专业和图纸，现在做什么最赚金币？',
+    prerequisites: '先打开专业窗口、扫一次拍卖行',
+    armory: '我哪几件装备没附魔？', features: ['装备', '天赋', '属性', '专业技能'],
+    plan: /ChatGPT 网页版需要付费套餐/g, restart: '如果安装时魔兽世界开着，请完全退出再重新启动；否则，登录游戏后输入 ',
+  },
+]) {
+  const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
+  const link = `${homePath}?source=armory#start`
+  assert.ok(intro.includes(`href="${link}"`), lang)
+  assert.match(intro, /Doubao or Claude|豆包或 Claude/)
+  assert.equal((intro.match(plan) ?? []).length, 1, lang)
+  assert.equal((guide.match(plan) ?? []).length, 1, lang)
+  const armoryHome = await page(link)
+  assert.match(armoryHome, /id="src-armory" checked>/)
+  assert.doesNotMatch(armoryHome, /id="src-addon" checked>/)
+  assert.match(home, /id="src-addon" checked>/)
+  const armoryRoute = armoryHome.match(/<div class="route r-armory">([\s\S]*?)<\/ul><\/div>/)[1]
+  assert.ok(armoryRoute.includes(armory), lang)
+  assert.doesNotMatch(armoryRoute, /\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/i)
+  assert.ok(armoryRoute.includes(`<ul class="gets">${features.map(feature => `<li>${feature}</li>`).join('')}`), lang)
+  const addonRoute = home.match(/<div class="route r-addon">([\s\S]*?)<\/ul><\/div>/)[1]
+  assert.ok(addonRoute.includes(first), lang)
+  const ask = guide.split('<section class="guide-step">').find(step => step.includes(`src="/guide/ask-${lang}.webp"`))
+  assert.ok(ask.indexOf(first) >= 0 && ask.indexOf(first) < ask.indexOf(prerequisites), lang)
+  assert.ok(ask.indexOf(prerequisites) < ask.indexOf(craft), lang)
+  for (const pic of ['install', 'mac2', 'trouble']) {
+    const illustration = guide.match(new RegExp(`<img class="guide-art" src="/guide/${pic}-${lang}\\.webp"[^>]*>`))[0]
+    if (pic === 'trouble') assert.ok(illustration.includes(restart + '/reload'), lang)
+    else {
+      const copy = guide.split(illustration)[0].split('<div class="guide-copy">').at(-1)
+      assert.ok(copy.includes(`<p>${restart}<code>/reload</code>${lang === 'en' ? '.' : '。'}</p>`), pic)
+    }
+  }
+}
+
 const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const prompt = {
   en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
   zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
 }
-const homeValues = lang => [
-  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink'],
-  ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt[lang]],
+const homeValues = [
+  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'],
+  ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.en],
 ]
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', homeValues('en')],
-  ['/zh', zh, 'zh', homeValues('zh')],
-  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink']]],
+  ['/', en, 'en', homeValues],
+  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink'], ['json', config]]],
+  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink']]],
   ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink']]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
@@ -94,7 +174,7 @@ for (const [path, html, lang, expected] of [
 }
 
 // Use the same optional Chrome setup as check-cloud.mjs.
-async function checkCopyButtonsInChrome() {
+async function checkMobileSetupInChrome() {
   const require = createRequire(import.meta.url)
   let chromium
   try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
@@ -116,7 +196,7 @@ async function checkCopyButtonsInChrome() {
     await rendered.route('**/*', async route => {
       const url = new URL(route.request().url())
       if (url.origin !== origin) return route.abort()
-      const response = await get(url.pathname)
+      const response = await get(url.pathname + url.search)
       await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
         body: Buffer.from(await response.arrayBuffer())})
     })
@@ -129,8 +209,33 @@ async function checkCopyButtonsInChrome() {
       assert.ok(width >= 40 && height >= 40, path)
       assert.ok(await rendered.locator('.url code').evaluate(code =>
         getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
+      await rendered.locator('label[for="app-claude"]').click()
+      const claudePanel = rendered.locator('.p-claude')
+      const claudeButton = claudePanel.getByRole('link', {name: /Open Claude|打开 Claude/})
+      assert.ok(await claudeButton.isVisible(), path)
+      assert.equal(await claudeButton.getAttribute('href'), claudeUrl, path)
+      assert.match(await claudePanel.textContent(), /Continue.*Connect.*(?:Allow read access|允许读取)/s, path)
+      for (const [id, name, url, menus] of remoteApps) {
+        await rendered.locator(`label[for="app-${id}"]`).click()
+        const panel = rendered.locator(`.p-${id}`)
+        const open = panel.getByRole('link', {name: new RegExp(name)})
+        assert.ok(await open.isVisible(), path)
+        assert.equal(await open.getAttribute('href'), url, path)
+        assert.ok((await panel.textContent()).includes(menus), path)
+        assert.ok(await button.isVisible(), path)
+        assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), path)
+      }
     }
-    console.log('site browser ok: copy controls visible at 375 px on all four pages')
+    for (const [guide, home] of [['/guide', '/'], ['/zh/guide', '/zh']]) {
+      await rendered.goto(origin + guide)
+      await rendered.locator('.guide-intro a').click()
+      assert.equal(rendered.url(), origin + home + '?source=armory#start')
+      assert.ok(await rendered.locator('.r-armory').isVisible(), home)
+      assert.equal(await rendered.locator('.r-addon').isVisible(), false, home)
+      await rendered.locator('label[for="src-addon"]').click()
+      assert.ok(await rendered.locator('.r-addon').isVisible(), home)
+    }
+    console.log('site browser ok: copy controls, assistant tabs, and guide-to-Armory links at 375 px')
   } finally {
     await browser.close()
   }
@@ -146,7 +251,7 @@ const pictureGuides = [
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
-    apps: ['doubao', 'qwen', 'kimi', 'chatgpt'],
+    apps: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude'],
     macHeadings: ['打开「终端」', '粘贴命令并回车'],
     headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
@@ -270,10 +375,9 @@ for (const html of [en, zh]) {
   for (const slug of ['questie', 'auctionator', 'journalator', 'syndicator', 'bagbrother', 'bagnon', 'dungeonsforever', 'nova-instance-tracker', 'atlasloot-continued', 'attune', 'tamed']) {
     assert.ok(html.includes(`href="https://www.curseforge.com/wow/addons/${slug}"`), slug)
   }
-  for (const app of ['https://chatgpt.com', 'https://claude.ai', 'https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download']) {
+  for (const app of ['https://chatgpt.com', 'https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download']) {
     assert.ok(html.includes(`href="${app}"`), app)
   }
-  assert.equal((html.match(/type="radio" name="app"/g) || []).length, 6)
 }
 
 // Never call Forever a private server or mention a realm.
@@ -311,6 +415,10 @@ assert.match(await (await get('/robots.txt')).text(), /User-agent: GPTBot\nAllow
 const llmsTxt = await get('/llms.txt')
 assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
+assert.match(llmsBody, /### Claude[\s\S]*### Gemini[\s\S]*### Grok[\s\S]*### Perplexity[\s\S]*### Le Chat by Mistral[\s\S]*### WorkBuddy/)
+for (const [, , , menus] of remoteApps) assert.ok(llmsBody.includes(menus))
+assert.ok(llmsBody.includes(geminiEligibility))
+assert.match(llmsBody.split('## FAQ')[0].trimEnd(), /Any other assistant that supports remote MCP with OAuth: add the server URL and sign in\.$/)
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
 assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
@@ -550,5 +658,5 @@ eval "$(cat)"
   }
 }
 
-await checkCopyButtonsInChrome()
+await checkMobileSetupInChrome()
 console.log('site ok')
