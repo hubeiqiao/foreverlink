@@ -22,7 +22,7 @@ local TEXT = {
       { id = "install", head = "第 2 步：双击安装",
         body = "只用官网或 GitHub 官方页面的文件。双击后会弹出蓝色提示，因为这个免费工具没买微软签名：点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。装好后浏览器会打开「ForeverLink 配对」页，先回到游戏输入 /reload，教程接着第 3 步。" },
       { id = "approve", head = "第 3 步：在浏览器里批准",
-        body = "在「ForeverLink 配对」页核对角色，点「批准并关联此浏览器」，再点「确认关联」。AI 用另一网页浏览器时，确认前点「AI 在另一个浏览器的网页里？复制链接」，到那边打开。回游戏点「下一步」。关了网页？双击桌面的 ForeverLink Pairing。" },
+        body = "在「ForeverLink 配对」页核对角色，点「批准并关联此浏览器」，再点「确认关联」，回游戏点「下一步」。豆包、千问、Kimi 电脑版用这个浏览器就行；AI 在另一个浏览器的网页里，才在确认前点「AI 在另一个浏览器的网页里？复制链接」。网页关了，双击桌面的 ForeverLink Pairing。" },
       { head = "第 4 步：在 AI 里添加 ForeverLink", tabs = {
         { id = "doubao", name = "豆包", copy = MCP,
           body = "打开豆包电脑版（手机和网页版没有这个菜单）：插件·技能·伙伴 → 添加 → 新建自定义连接器。名称填 ForeverLink，类型下拉选 HTTP，把下面的地址粘贴进去，点「保存」，再在列表里点「去授权」。" },
