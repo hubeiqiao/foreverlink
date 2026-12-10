@@ -218,8 +218,22 @@ if scenario ~= "no-state-apis" then
 end
 C_Item = { GetItemInfo = function(id)
   if type(id) == "string" then id = tonumber(id:match("item:(%d+)")) end
-  if id and id ~= 3030 then return "Item" .. id, nil, 1, 1, 1, "", "", 20, "", 0, 50, nil, nil, 0 end
+  if id and id ~= 3030 then return "Item" .. id, nil, 1, ({ [10249] = 25 })[id], 1, "", "", 20, "", 0, 50, nil, nil, 0 end
 end }
+local ringLevelReads = 0
+if scenario == "basic" then
+  -- The neck reports its effective level, the cloak falls back to GetItemInfo, and the ring
+  -- is not cached on the first read.
+  C_Item.GetDetailedItemLevelInfo = function(link)
+    local id = tonumber(tostring(link):match("item:(%d+)"))
+    if id == 15411 then return 63, false, 60 end
+    if id == 10249 then error("item level is restricted") end
+    if id == 19325 then
+      ringLevelReads = ringLevelReads + 1
+      if ringLevelReads > 1 then return 60, false, 60 end
+    end
+  end
+end
 -- A cave map (mapType 5) inside Winterspring (zone map, mapType 3): coordinates must come from the zone map.
 C_Map = {
   GetBestMapForUnit = function() return 9001 end,
@@ -770,6 +784,20 @@ if scenario == "basic" then
   assert(equipment:find('"suffixID":-15', 1, true), "missing signed suffix ID")
   assert(equipment:find('"displayName":"大师披风 of the Monkey"', 1, true), "missing full link name")
   assert(not equipment:find('"suffixID":0', 1, true), "zero means no suffix")
+  assert(equipment:find('[2,15411,{', 1, true) and equipment:match('%[2,15411,(%b{})'):find('"itemLevel":63', 1, true),
+    "missing effective item level")
+  assert(equipment:match('%[15,10249,(%b{})'):find('"itemLevel":25', 1, true), "missing GetItemInfo item level")
+  assert(not equipment:match('%[11,19325,(%b{})'):find("itemLevel", 1, true), "uncached item level was guessed")
+  local ring = {}
+  for row in output:gmatch(" equip 1/1 %d+ [^\n]*%[11,19325,(%b{})") do ring[#ring + 1] = row end
+  assert(#ring >= 2 and ring[#ring]:find('"itemLevel":60', 1, true), "equipment not read again once the item was cached")
+  assert(ringLevelReads == #ring, "equipment re-read more than once")
+  local hello = {}
+  for line in output:gmatch("[^\n]+") do
+    local chunk = line:match("^FLK1 %S+ %d+ hello %d+/%d+ %d+ (.*)$")
+    if chunk then hello[#hello + 1] = chunk end
+  end
+  assert(table.concat(hello):find('"C_Item.GetDetailedItemLevelInfo":true', 1, true), "item level API missing from capabilities")
   assert(output:find('"quantity":3', 1, true), "missing captured currency quantity")
 end
 assert(output:find('"mats":[[2453,1],[2452,1]]', 1, true), "reagent counts lost")
