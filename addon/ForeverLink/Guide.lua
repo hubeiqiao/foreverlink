@@ -7,14 +7,14 @@ local TEXT = {
   zhCN = {
     title = "ForeverLink 已开始记录",
     body = "只读，不会操作你的角色。\n在电脑上装 ForeverLink 助手，就能接上豆包、千问、Kimi、ChatGPT 等 AI。",
-    copy = "Ctrl+C 复制，到浏览器打开",
+    copy = "Ctrl+C 复制",
     done = "知道了",
     nudge = "还差一步：在电脑上装 ForeverLink 助手 " .. URL .. "（输入 /flk guide 查看说明）",
   },
   enUS = {
     title = "ForeverLink is recording",
     body = "Read-only. It never acts on your character.\nInstall the ForeverLink helper on this PC to connect ChatGPT, Claude or any MCP assistant.",
-    copy = "Press Ctrl+C, then open it in your browser",
+    copy = "Ctrl+C to copy",
     done = "Got it",
     nudge = "One step left: install the ForeverLink helper from " .. URL .. " (type /flk guide for details)",
   },
