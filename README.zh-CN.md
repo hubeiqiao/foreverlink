@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
 2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。
 3. 如果页面还没显示角色，请登录游戏并输入 `/reload`。在配对页核对角色，点 **批准并关联此浏览器**，再点 **确认关联**。如果 AI 用的是另一个网页浏览器，请在确认前点 **AI 在另一个浏览器的网页里？复制链接**，到那个浏览器打开链接并确认。
-4. 在 ChatGPT、Claude、豆包、千问办公、Kimi 工作或 WorkBuddy 中添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，选择 OAuth 并连接。
+4. 在 ChatGPT 或 Claude 的插件页上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 并连接。在豆包、千问办公、Kimi 工作或 WorkBuddy 中，或者没有上传选项时，添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，选择 OAuth。
 5. 在 ForeverLink 授权页点 **允许读取**，然后回到 AI 提问。在 ChatGPT 的新对话里，先选 `@ForeverLink`。
 
 查看[网页图文教程](https://wowforeverlink.com/zh/guide)、[Windows 设置](docs/WINDOWS.md)、[macOS 设置](docs/MACOS.md)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。如果关掉了配对页，双击桌面上的 **ForeverLink Pairing** 快捷方式。
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 ### 其他体验方式
 
 - **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供虚构的 60 级猎人 Demohunter（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
-- **只用英雄榜：** 添加同一个 OAuth 连接器，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
+- **只用英雄榜：** 用同样的方式添加 ForeverLink，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
@@ -135,7 +135,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，在「ForeverLink 配对」页批准并关联浏览器，再重新连接。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)，或把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，在「ForeverLink 配对」页批准并关联浏览器，再重新连接。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 开发者与自托管
 
