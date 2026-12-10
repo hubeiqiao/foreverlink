@@ -1,5 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
+import {guideBody, guideCopy} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -56,8 +57,9 @@ const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
   description: 'Ask ChatGPT, Claude, Kimi, Doubao, Qwen Work or WorkBuddy about your own WoW Forever character: gear, bags, gold, quests and raid prep. Read-only, near-live and free.',
-  nav: [['#connect', 'Connect'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
+  nav: [['/guide', 'Guide'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
   navCta: 'Connect',
+  guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
   stage: {
     line: 'Level 60 Hunter', sync: 'Synced 28 s ago', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness · read-only',
@@ -178,8 +180,9 @@ const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
   description: '让 ChatGPT、Claude、豆包、千问办公、Kimi 直接读懂你的《魔兽世界：无限》角色：装备、背包、金币、任务、团本准备。只读，近实时，免费。',
-  nav: [['#connect', '连接'], ['#how', '原理'], ['#addons', '插件'], ['#faq', '问答']],
+  nav: [['/zh/guide', '教程'], ['#how', '原理'], ['#addons', '插件'], ['#faq', '问答']],
   navCta: '连接',
+  guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
   stage: {
     line: '60 级猎人', sync: '28 秒前同步', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备 · 只读',
@@ -316,6 +319,8 @@ const ld = t => {
 }
 
 export function page(t, body, {path, alternates = true} = {}) {
+  const enPath = t.lang === 'en' ? path : t.other.path
+  const zhPath = t.lang === 'en' ? t.other.path : path
   return `<!doctype html>
 <html lang="${t.lang}">
 <head>
@@ -325,9 +330,9 @@ export function page(t, body, {path, alternates = true} = {}) {
 <meta name="description" content="${t.description}">
 <meta name="theme-color" content="#0c0a08">
 <link rel="canonical" href="${SITE}${path}">
-${alternates ? `<link rel="alternate" hreflang="en" href="${SITE}/">
-<link rel="alternate" hreflang="zh-CN" href="${SITE}/zh">
-<link rel="alternate" hreflang="x-default" href="${SITE}/">
+${alternates ? `<link rel="alternate" hreflang="en" href="${SITE}${enPath}">
+<link rel="alternate" hreflang="zh-CN" href="${SITE}${zhPath}">
+<link rel="alternate" hreflang="x-default" href="${SITE}${enPath}">
 ` : ''}<link rel="icon" href="${CLOUD}/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="${CLOUD}/apple-touch-icon.png">
 <link rel="preload" href="/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin>
@@ -411,6 +416,7 @@ export function home(t) {
 
 <section id="connect"><div class="wrap">
   <h2 class="head reveal">${t.connectTitle}</h2>
+  <p class="note guide-entry reveal"><a href="${t.guideLink[0]}">${t.guideLink[1]}</a></p>
   <div class="source reveal" id="start">
     ${t.paths.map(([id], i) => `<input class="sr" type="radio" name="src" id="src-${id}"${i ? '' : ' checked'}>`).join('')}
     <div class="seg">${t.paths.map(([id, title, hint]) => `<label for="src-${id}"><b>${title}</b><span>${hint}</span></label>`).join('')}</div>
@@ -477,6 +483,16 @@ export function home(t) {
   return page(t, body, {path: t.path})
 }
 
+function guide(t, otherPath) {
+  const lang = t.lang === 'en' ? 'en' : 'zh'
+  const {title, description} = guideCopy[lang]
+  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS})
+  return page({
+    lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
+    other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
+  }, body, {path: t.guideLink[0]})
+}
+
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html.replace(/<[^>]+>/g, '').replaceAll('&amp;', '&')
 export function llms() {
@@ -487,6 +503,7 @@ export function llms() {
 
 - Server URL (MCP, OAuth): ${MCP_URL}
 - Homepage: ${SITE}/ (中文: ${SITE}/zh)
+- Picture setup guide: ${SITE}/guide (中文: ${SITE}/zh/guide)
 - Source code (MIT): ${REPO}
 - Addon: ${ADDON.curseforge}
 - Privacy: ${CLOUD}/privacy
@@ -513,6 +530,8 @@ export const content = {en, zh}
 export const pages = {
   '/': () => home(en),
   '/zh': () => home(zh),
+  '/guide': () => guide(en, zh.guideLink[0]),
+  '/zh/guide': () => guide(zh, en.guideLink[0]),
 }
 
 export {REPO}

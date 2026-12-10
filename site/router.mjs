@@ -31,8 +31,9 @@ export async function media(request, files, path, assets = {}) {
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
   const ranged = range && (range[1] || range[2])
   const url = new URL(path, SITE)
-  const type = path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg'
-  const base = {'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800'}
+  const webp = path.endsWith('.webp')
+  const type = webp ? 'image/webp' : path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg'
+  const base = {'Accept-Ranges': 'bytes', 'Cache-Control': webp ? 'public, max-age=2592000' : 'public, max-age=604800'}
   const {cache, version, waitUntil} = assets
   const cacheKey = new URL(url)
   if (version) cacheKey.searchParams.set('assetVersion', version)
@@ -44,7 +45,7 @@ export async function media(request, files, path, assets = {}) {
   const file = await files.fetch(new Request(url, {method: request.method}))
   if (!file.ok) return respond(request, 'Not found\n', 404, 'text/plain; charset=utf-8')
   const length = Number(file.headers.get('Content-Length'))
-  const contentType = file.headers.get('Content-Type') || type
+  const contentType = webp ? type : file.headers.get('Content-Type') || type
   if (!ranged || !(length > 0)) {
     const headers = length > 0 ? {...base, 'Content-Length': String(length)} : base
     const full = respond(request, file.body, 200, contentType, headers)
@@ -221,7 +222,25 @@ fi
 }
 `
 
-const redirect = (location, status) => new Response(null, {status, headers: {...security, Location: location}})
+const redirect = (location, status, headers = {}) => new Response(null, {status, headers: {...security, ...headers, Location: location}})
+
+function guidePath(acceptLanguage) {
+  let preferred = 'en'
+  let best = 0
+  for (const entry of acceptLanguage.split(',')) {
+    const [tag, weight] = entry.trim().split(';')
+    const lang = tag.toLowerCase().split('-')[0]
+    const quality = weight === undefined ? 1 : Number(weight.trim().match(/^q=([01](?:\.\d{0,3})?)$/i)?.[1])
+    if ((lang === 'en' || lang === 'zh') && quality > best && quality <= 1) {
+      preferred = lang
+      best = quality
+    }
+  }
+  return preferred === 'zh' ? '/zh/guide' : '/guide'
+}
+
+const sitemapAlternates = (en, zh) => [['en', en], ['zh-CN', zh], ['x-default', en]]
+  .map(([lang, path]) => `<xhtml:link rel="alternate" hreflang="${lang}" href="${SITE}${path}"/>`).join('')
 
 export function siteError(request) {
   return respond(request, 'Service unavailable\n', 503, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
@@ -236,7 +255,9 @@ export function handle(request, assets = {}) {
   let path = url.pathname
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
   if (path === '/index.html') path = '/'
-  if (path.startsWith('/media/') && assets.files) return media(request, assets.files, path, assets)
+  if (assets.files && (path.startsWith('/media/') || /^\/guide\/[a-z\d-]+\.webp$/.test(path))) {
+    return media(request, assets.files, path, assets)
+  }
   if (path in html) return respond(request, render(path), 200, 'text/html; charset=utf-8', {'Cache-Control': 'public, max-age=300'})
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
@@ -248,10 +269,9 @@ export function handle(request, assets = {}) {
     return respond(request, assets.font, 200, 'font/woff2', {'Cache-Control': 'public, max-age=31536000, immutable'})
   }
   if (cloudPages.has(path)) return redirect(CLOUD + path, 302)
-  // The in-game guide links here; it lands on the setup section in the player's language.
+  // The in-game guide links here.
   if (path === '/go') {
-    const zh = /^zh\b/i.test(request.headers.get('Accept-Language') || '')
-    return redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
+    return redirect(SITE + guidePath(request.headers.get('Accept-Language') || ''), 302, {Vary: 'Accept-Language'})
   }
   if (['/download/windows', '/download/mac', '/download/latest', '/download/sha256sums'].includes(path)) {
     return download(request, assets.upstream || fetch, path, url.searchParams.get('tag'))
@@ -265,8 +285,10 @@ export function handle(request, assets = {}) {
   }
   if (path === '/llms.txt') return respond(request, llms(), 200, 'text/markdown; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   if (path === '/sitemap.xml') {
-    const alt = `<xhtml:link rel="alternate" hreflang="en" href="${SITE}/"/><xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE}/zh"/><xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/"/>`
-    const urls = [['/', alt], ['/zh', alt], ['/zh/privacy', '']].map(([p, links]) => `<url><loc>${SITE}${p}</loc>${links}</url>`).join('')
+    const homeAlt = sitemapAlternates('/', '/zh')
+    const guideAlt = sitemapAlternates('/guide', '/zh/guide')
+    const urls = [['/', homeAlt], ['/zh', homeAlt], ['/guide', guideAlt], ['/zh/guide', guideAlt], ['/zh/privacy', '']]
+      .map(([p, links]) => `<url><loc>${SITE}${p}</loc>${links}</url>`).join('')
     return respond(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`,
       200, 'application/xml; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   }
