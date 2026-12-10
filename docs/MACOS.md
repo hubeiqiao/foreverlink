@@ -8,9 +8,9 @@ Open **Terminal**, paste the following line, and press Return. The helper suppor
 curl -fsSL https://wowforeverlink.com/mac | bash
 ```
 
-The script fetches `ForeverLinkSetup-macos` and `SHA256SUMS.txt` from the same tagged release. It checks the binary's SHA-256 before running it, then removes the temporary download. For independent verification, follow the release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+The script downloads `ForeverLinkSetup-macos` and `SHA256SUMS.txt` through `wowforeverlink.com` using a single release tag. It retries a failed download directly from GitHub. It checks the binary's SHA-256 before running it, then removes the temporary download. For independent verification, follow the release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
 
-If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup asks you to restart WoW, quit and reopen it, then log in to your character.
+If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup finds multiple installs without an interactive terminal, it prints the first folder found and uses it. If setup asks you to restart WoW, quit and reopen it, then log in to your character.
 
 Setup opens your default browser to link it to ForeverLink Cloud and opens the local pairing guide at `http://127.0.0.1:47615/`. To reopen the guide, use **ForeverLink Pairing** on your desktop. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
 
@@ -54,6 +54,6 @@ The addon, settings, local data, and logs stay on disk. To remove those too, del
 
 ## 简体中文
 
-打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本从同一个 GitHub Release 下载助手和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
+打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本优先通过 wowforeverlink.com 下载同一个 GitHub Release 的助手和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
 
 魔兽插件在沙盒中运行，无法联网。ForeverLink 桌面助手读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_/Interface/AddOns/ForeverLink`，助手和设置放在 `~/Library/Application Support/ForeverLink`。安装会创建桌面配对快捷方式，助手会在登录时启动。移除登录启动项和配对快捷方式，请运行上面 **Uninstall** 中的命令。

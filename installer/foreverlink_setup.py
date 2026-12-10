@@ -117,11 +117,13 @@ TEXT = {
 MAC_TEXT = {
     'en': {
         'home': 'Prepare ~/Library/Application Support/ForeverLink.',
+        'game_auto': 'Found multiple WoW installations. Using {game} because there is no interactive terminal.',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Finder and run setup again.',
         'unsupported': 'Run the bundled ForeverLinkSetup-macos to install. Use --dry-run to preview from source.',
     },
     'zh-CN': {
         'home': '准备 ~/Library/Application Support/ForeverLink 安装目录。',
+        'game_auto': '找到多个魔兽世界安装目录。当前没有交互式终端，将使用 {game}。',
         'task': '设置助手在登录 macOS 时启动。',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
         'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
@@ -232,7 +234,6 @@ def pick_game(candidates, title):
             return ''
 
     if sys.platform == 'darwin':
-        # The setup command is piped into Bash, so use a native folder picker.
         start = candidates[0].parent if candidates else Path.home()
         script = ('on run argv\n'
                   'return POSIX path of (choose folder with prompt (item 1 of argv) '
@@ -505,18 +506,28 @@ def run_setup(game_option, dry_run, uninstall, t):
         step = key
         print((t['preview'] if dry_run else '') + t[key], flush=True)
 
-    def game_candidates():
+    def select_game():
         if game_option is None:
-            return discover_game()
-        selected = game_folder(game_option)
-        return [selected] if selected else []
+            candidates = discover_game()
+        else:
+            selected = game_folder(game_option)
+            candidates = [selected] if selected else []
+        if len(candidates) == 1:
+            return candidates[0]
+        if sys.platform == 'darwin' and (sys.stdin is None or not sys.stdin.isatty()):
+            if candidates:
+                prefix = t['preview'] if dry_run else ''
+                print(prefix + t['game_auto'].format(game=candidates[0]), flush=True)
+                return candidates[0]
+            return None
+        return None if dry_run else pick_game(candidates, t['folder'])
 
     try:
         if dry_run:
             if uninstall:
                 show('uninstall')
                 return 0
-            if len(game_candidates()) != 1:
+            if not select_game():
                 return report_error(t, t['game_error'], dialog=False)
             for key in STEPS:
                 show(key)
@@ -536,8 +547,7 @@ def run_setup(game_option, dry_run, uninstall, t):
             already_stopped = copy_program(home, recovery)
             copy_payload(home)
             show('game')
-            candidates = game_candidates()
-            game = candidates[0] if len(candidates) == 1 else pick_game(candidates, t['folder'])
+            game = select_game()
             if not game:
                 return report_error(t, t['game_error'])
 

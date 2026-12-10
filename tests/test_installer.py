@@ -135,6 +135,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
         game = self.make_game(self.root / 'World of Warcraft')
+        alternate = self.make_game(self.root / 'Alternate/World of Warcraft')
         downloads = self.root / 'ForeverLinkSetup-macos'
         downloads.write_bytes(b'synthetic setup executable')
         (self.root / 'Desktop').mkdir()
@@ -151,8 +152,11 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup.sys, 'platform', 'darwin'), \
                 patch.object(setup.Path, 'home', return_value=self.root), \
                 patch.object(setup.sys, 'executable', str(downloads)), \
+                patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: False)), \
                 patch.object(setup.sys, 'frozen', True, create=True), \
                 patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'discover_game', return_value=[game, alternate]), \
+                patch.object(setup, 'pick_game') as picker, \
                 patch.object(launch_agent.os, 'getuid', return_value=501, create=True), \
                 patch.object(setup, 'wow_running', return_value=True), \
                 patch.object(setup, 'cloud_command', return_value=0) as cloud, \
@@ -163,9 +167,9 @@ class InstallerTest(unittest.TestCase):
                 patch.object(launch_agent, 'launchd_loaded', side_effect=[True, False]) as loaded, \
                 patch.object(launch_agent, 'unload_launchd') as unload, redirect_stdout(output):
             t = {**setup.TEXT['en'], **setup.MAC_TEXT['en']}
-            self.assertEqual(setup.run_setup(str(game), True, False, t), 0)
+            self.assertEqual(setup.run_setup(None, True, False, t), 0)
             self.assertFalse(directory.exists())
-            self.assertEqual(setup.run_setup(str(game), False, False, t), 0)
+            self.assertEqual(setup.run_setup(None, False, False, t), 0)
             self.assertEqual(program.read_bytes(), downloads.read_bytes())
             self.assertTrue(program.stat().st_mode & stat.S_IXUSR)
             self.assertEqual(plistlib.loads(shortcut.read_bytes()), {'URL': setup.pair_page.PAIR_PAGE})
@@ -180,6 +184,9 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(setup.run_setup(None, False, True, t), 0)
 
         addon = game / 'Interface/AddOns/ForeverLink'
+        picker.assert_not_called()
+        self.assertEqual(list((alternate / 'Interface/AddOns').iterdir()), [])
+        self.assertIn(t['game_auto'].format(game=game), output.getvalue().splitlines())
         self.assertEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
         self.assertEqual(json.loads(config.read_text(encoding='utf-8'))['wow_dir'], str(game))
         self.assertFalse(plist.exists())
@@ -191,6 +198,26 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(browser.call_args_list, [call(browser_link), call(setup.pair_page.PAIR_PAGE)])
         self.assertIn(t['done_restart'], output.getvalue())
         self.assertNotIn(browser_link, output.getvalue())
+
+    def test_mac_folder_picker_is_used_on_a_terminal_and_skipped_without_one(self):
+        candidates = [self.make_game(self.root / 'World of Warcraft'),
+                      self.make_game(self.root / 'Alternate/World of Warcraft')]
+        with patch.object(setup.sys, 'platform', 'darwin'), \
+                patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: True)), \
+                patch.object(setup, 'discover_game', return_value=candidates) as discover, \
+                patch.object(setup, 'pick_game', return_value=None) as picker, \
+                patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'permanent_home', return_value=self.root / 'Permanent'), \
+                patch.object(setup, 'report_error', return_value=1), redirect_stdout(StringIO()):
+            t = {**setup.TEXT['en'], **setup.MAC_TEXT['en']}
+            self.assertEqual(setup.run_setup(None, False, False, t), 1)
+            picker.assert_called_once_with(candidates, t['folder'])
+            picker.reset_mock()
+            discover.return_value = []
+            with patch.object(setup.sys, 'stdin', None):
+                self.assertEqual(setup.run_setup(None, False, False, t), 1)
+            picker.assert_not_called()
 
     def test_setup_stages_the_exe_and_payload_then_runs_cloud_setup(self):
         for running, existing, language, done in (
