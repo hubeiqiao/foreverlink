@@ -58,7 +58,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 插件还会把每种记录的最新一条保存在它的 SavedVariables 里（`WTF/Account/<账号>/SavedVariables/ForeverLink.lua`，拍卖、配方和 NPC 任务另存在角色自己的文件里）。游戏只在 `/reload`、登出或退出时写 SavedVariables。伴侣程序每 5 分钟检查一次这些文件以及其他插件的保存数据。游戏关闭时，AI 助手看到的就是这些最后保存的记录。
 
-使用 ForeverLink Cloud 时，伴侣程序按服务设定的间隔（默认 30 秒）上传实时变化，保存的快照有变化时才上传。自托管的 Worker 每 2 秒接收一次实时上传。
+使用 ForeverLink Cloud 时，伴侣程序在你玩游戏时保持一条连接，AI 提问时才发送最新的实时数据。这条连接被网络拦截时，按服务设定的间隔上传，提问后大约每 30 秒一次。保存的快照有变化时才上传。自托管的 Worker 每 2 秒接收一次实时上传。
 
 ## 什么时候刷新
 

@@ -58,7 +58,7 @@ The addon writes each record as a line in `Logs/General.log` through the game's 
 
 The addon also keeps the newest record of each kind in its saved variables (`WTF/Account/<account>/SavedVariables/ForeverLink.lua`, plus a per-character file for auctions, recipes and NPC quest offers). The game writes saved variables only at `/reload`, logout or exit. The companion checks them, and other addons' saved data, every 5 minutes. When the game is closed, assistants see these last saved records.
 
-With ForeverLink Cloud, the companion uploads live changes at the interval the service sets (30 seconds by default) and uploads saved snapshots when they change. A self-hosted Worker accepts live uploads every 2 seconds.
+With ForeverLink Cloud, the companion keeps one connection open while you play and sends the latest live data when your assistant asks. If that connection is blocked, it uploads at the interval the service sets, about every 30 seconds after a question. Saved snapshots upload when they change. A self-hosted Worker accepts live uploads every 2 seconds.
 
 ## When data refreshes
 
