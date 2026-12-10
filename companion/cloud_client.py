@@ -13,12 +13,11 @@ import urllib.request
 
 from forever_config import cloud_interval, cloud_origin
 import processes
-from state_files import NoRedirect, file_lock, read_json, write_json
+from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, upload_status
 
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
-PAIR_PAGE = 'http://127.0.0.1:47615/'
 
 
 def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
@@ -40,22 +39,26 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
         raise ValueError('Unexpected Cloud response.')
 
 
-def write_private_config(path, data):
-    if os.name != 'nt':
-        write_json(path, data)
-        return
-    # Windows chmod cannot restrict inherited read access. Apply the user's ACL before writing.
-    sid = processes.windows_sid()
+def write_private_bytes(path, contents):
+    """Replace a private file only after its temporary file is secured."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
     os.close(fd)
     temp = Path(name)
     try:
-        processes.run(['icacls', str(temp), '/inheritance:r', '/grant:r', f'*{sid}:(F)'], check=True,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        temp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        if os.name == 'nt':
+            sid = processes.windows_sid()
+            processes.run([processes.windows_utility('icacls'), str(temp), '/inheritance:r',
+                           '/grant:r', f'*{sid}:(F)'], check=True,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        temp.write_bytes(contents)
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def write_private_config(path, data):
+    write_private_bytes(path, json.dumps(data, ensure_ascii=False).encode('utf-8'))
 
 
 def rotate_cloud_token(path, data, origin, token):
@@ -159,7 +162,7 @@ def print_pairing(found, origin):
     until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
     print(f'Add {origin}/mcp as a custom connector in your AI app, choose Connect, and enter the code. '
           f'It connects {found["uses_left"]} more app(s) until {until}.')
-    print(f'For a code without the terminal, open ForeverLink Pairing: {PAIR_PAGE}')
+    print('For a code without the terminal, open the ForeverLink Pairing desktop shortcut.')
 
 
 def manage_cloud(path, action):

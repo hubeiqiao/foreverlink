@@ -118,7 +118,7 @@ class CloudQuotaTests(unittest.TestCase):
         (_, first, plain), (_, second, packed) = [r for r in opener.requests if r[0] == '/live']
         self.assertNotIn('Content-encoding', plain)
         self.assertEqual(packed['Content-encoding'], 'gzip')
-        self.assertEqual(json.loads(gzip.decompress(second)), synthetic_live(2))
+        self.assertEqual(json.loads(gzip.decompress(second)), live.project_upload(synthetic_live(2)))
         self.assertLess(len(second), len(first) / 4)
         self.assertTrue((self.root / 'cloud-gzip').exists())
 

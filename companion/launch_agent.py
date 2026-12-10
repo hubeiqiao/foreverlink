@@ -224,9 +224,47 @@ def task_xml(raw):
     return xml, enabled
 
 
+def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
+    return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
+
+
+def wait_windows_task_stopped(task, *, run=processes.run):
+    # Scheduler instance counts are numeric on every Windows display language.
+    script = (
+        "$ErrorActionPreference='Stop'; $scheduler=New-Object -ComObject Schedule.Service; "
+        "$scheduler.Connect(); $task=$scheduler.GetFolder([string][char]92).GetTask($env:FLK_TASK_NAME); "
+        "for ($i=0; $i -lt 20; $i++) { if ($task.GetInstances(0).Count -eq 0) { exit 0 }; "
+        "Start-Sleep -Milliseconds 250 }; exit 1"
+    )
+    try:
+        run([processes.windows_utility(r'WindowsPowerShell\v1.0\powershell'),
+             '-NoProfile', '-NonInteractive', '-Command', script], check=True, timeout=10,
+            capture_output=True, env={**os.environ, 'FLK_TASK_NAME': task})
+    except (OSError, subprocess.SubprocessError) as error:
+        raise InstallError('Could not verify that the companion task stopped.') from error
+
+
+def remove_windows_task(task, *, call=None):
+    def command(*args, **options):
+        return call(*args, **options) if call else windows_task_call(task, *args, **options)
+
+    query = command('/Query', '/HRESULT', allowed=None)
+    status = query.returncode & 0xffffffff
+    if status in (2, 0x80070002):
+        return
+    if status:
+        raise InstallError(f'schtasks /Query failed ({status})')
+    stopped = command('/End', '/HRESULT', allowed=None)
+    status = stopped.returncode & 0xffffffff
+    if status not in (0, 0x8004130B):
+        raise InstallError(f'schtasks /End failed ({status})')
+    wait_windows_task_stopped(task)
+    command('/Delete', '/F')
+
+
 def install_windows_task(task, rendered, *, run=processes.run, already_stopped=False):
     def call(action, *args, allowed=(0,)):
-        return scheduler(run, 'schtasks', action, '/TN', task, *args, allowed=allowed)
+        return windows_task_call(task, action, *args, allowed=allowed, run=run)
 
     query = call('/Query', '/XML', '/HRESULT', allowed=None)
     if query.returncode == 0:
@@ -313,7 +351,7 @@ def main():
     elif sys.platform == 'win32':
         task = WINDOWS_TASK
         if options.uninstall:
-            processes.run(['schtasks', '/Delete', '/TN', task, '/F'], check=True)
+            remove_windows_task(task)
         elif options.install:
             install_windows_task(task, windows_task(args, log, processes.windows_sid()))
         else:

@@ -59,6 +59,10 @@ async function fromRelease(upstream, url, options = releaseCache) {
   }
 }
 
+function wholeFile(file) {
+  return file?.status === 200 && !file.headers.has('Content-Range')
+}
+
 function releaseFile(request, file, name, type) {
   return respond(request, file.body, 200, type, {
     ...releaseHeaders, 'Content-Disposition': `attachment; filename="${name}"`,
@@ -68,7 +72,7 @@ function releaseFile(request, file, name, type) {
 
 async function helper(request, upstream) {
   const file = await fromRelease(upstream, HELPER)
-  if (!file?.ok) return Response.redirect(`${SITE}/go`, 302)
+  if (!wholeFile(file)) return unavailable(request)
   return releaseFile(request, file, 'ForeverLinkSetup.exe', 'application/vnd.microsoft.portable-executable')
 }
 
@@ -91,7 +95,7 @@ async function latestTag(request, upstream) {
 async function taggedAsset(request, upstream, tag, name, type) {
   if (!releaseTag.test(tag || '')) return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
   const file = await fromRelease(upstream, `${RELEASES}/download/${tag}/${name}`)
-  if (!file?.ok) return unavailable(request)
+  if (!wholeFile(file)) return unavailable(request)
   return releaseFile(request, file, name, type)
 }
 

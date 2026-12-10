@@ -1,10 +1,29 @@
 # Set up ForeverLink on Windows
 
+## Verify the download
+
+Download `ForeverLinkSetup.exe` from the official ForeverLink GitHub repository’s release assets. Before opening the helper, download `SHA256SUMS.txt` from the same release as `ForeverLinkSetup.exe`. Open PowerShell in the download folder and run the following. Compare the `Hash` in the first output with the SHA-256 on the matching line in the second output. A match confirms the executable has the same bytes as the published release whose manifest you downloaded. A checksum does not establish who published the file.
+
+```powershell
+Get-FileHash .\ForeverLinkSetup.exe -Algorithm SHA256
+Select-String '  ForeverLinkSetup\.exe$' .\SHA256SUMS.txt
+```
+
+For publisher provenance, authenticate the GitHub CLI and verify the signed GitHub Actions attestation against the official ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
+
+```powershell
+gh attestation verify .\ForeverLinkSetup.exe -R hubeiqiao/foreverlink
+```
+
+Windows SmartScreen may show **Windows protected your PC** because the executable has no Windows publisher signature and may have little download reputation. If verification succeeds and you choose to continue, select **More info**, then **Run anyway** if your Windows policy offers it.
+
 ## Install ForeverLinkSetup.exe
 
-Download **ForeverLinkSetup.exe** from the latest tagged release that lists it under **Assets**, then double-click it. Everything it needs is bundled in the download. The helper installs the addon, links your default browser to ForeverLink Cloud, and starts the companion now and at Windows sign-in. Setup asks for a folder only if it cannot identify a single WoW Forever installation. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+After the checksum and attestation pass, double-click **ForeverLinkSetup.exe**. The bundled helper installs the addon, links your browser, and starts the companion now and at sign-in.
 
-If setup asks you to restart WoW, quit the game completely and reopen it. Log in to your character. The local guide opens at `http://127.0.0.1:47615/`. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
+Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, run `/reload`, and rerun setup. To change the approved account, rerun the installer with `--choose-account`.
+
+If setup asks you to restart WoW, quit the game completely and reopen it. Log in to your character. Setup opens the local pairing guide in your browser. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
 
 ## What the helper installs
 
@@ -16,32 +35,26 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop compan
 | Companion, bundled files, configuration, and local state | `%LOCALAPPDATA%\ForeverLink`. The companion is `ForeverLink.exe` and settings are in `forever.config.json`. |
 | Companion log | `%LOCALAPPDATA%\forever-mcp\companion.log` |
 | Sign-in startup | The **Forever MCP Companion** task in Windows Task Scheduler |
-| Pairing shortcut | **ForeverLink Pairing.url** on your desktop |
-
-## Verify the download
-
-Before opening the helper, download `SHA256SUMS.txt` from the same release as `ForeverLinkSetup.exe`. Open PowerShell in the download folder and run the following. Compare the `Hash` in the first output with the SHA-256 on the matching line in the second output. Only run the helper if the values match.
-
-```powershell
-Get-FileHash .\ForeverLinkSetup.exe -Algorithm SHA256
-Select-String '  ForeverLinkSetup\.exe$' .\SHA256SUMS.txt
-```
-
-With an authenticated GitHub CLI, verify that GitHub Actions built the file in the ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
-
-```powershell
-gh attestation verify .\ForeverLinkSetup.exe -R hubeiqiao/foreverlink
-```
-
-Windows SmartScreen may show **Windows protected your PC** because the executable has no Windows publisher signature and may have little download reputation. If verification succeeds and you choose to continue, select **More info**, then **Run anyway** if your Windows policy offers it.
+| Pairing shortcut | **ForeverLink Pairing.lnk** on your desktop |
 
 ## Uninstall
 
-Run `.\ForeverLinkSetup.exe --uninstall` in PowerShell from the download folder. This stops the companion, removes its sign-in task, and removes the pairing shortcut. The addon, settings, local data, and logs stay on disk. To remove those too, delete the ForeverLink addon folder and any ForeverLink backups you no longer need, then delete `%LOCALAPPDATA%\ForeverLink` and the companion log.
+Delete your hosted account while the installed companion still has its owner credential. Run this in PowerShell and wait for “ForeverLink Cloud account deleted.”
+
+```powershell
+& "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account
+```
+
+Run `.\ForeverLinkSetup.exe --uninstall` from the download folder to stop the companion and remove its sign-in task and pairing shortcut. Exit WoW before removing local files. For complete cleanup, delete the addon folder, any ForeverLink backups you no longer need, and the files named `ForeverLink.lua` and `ForeverLink.lua.bak` in both locations below.
+
+- `_forever_\WTF\Account\<account>\SavedVariables\`
+- `_forever_\WTF\Account\<account>\<group>\<character>\SavedVariables\`
+
+Then delete `%LOCALAPPDATA%\ForeverLink` and the companion log.
 
 ## 简体中文
 
-从同一个 GitHub Release 下载 `ForeverLinkSetup.exe` 和 `SHA256SUMS.txt`。先按上面的 PowerShell 命令核对 SHA-256，也可以用 `gh attestation verify` 验证 GitHub Actions 构建来源。安装程序未签署 Windows 发布者证书，因此可能出现 SmartScreen 提示。请先验证文件，再决定是否运行。
+从同一个 GitHub Release 下载 `ForeverLinkSetup.exe` 和 `SHA256SUMS.txt`。先按上面的 PowerShell 命令核对 SHA-256，再用 `gh attestation verify` 验证 GitHub Actions 构建来源。安装程序未签署 Windows 发布者证书，因此可能出现 SmartScreen 提示。请先验证文件，再决定是否运行。
 
 魔兽插件在沙盒中运行，无法联网。ForeverLink 桌面助手读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_\Interface\AddOns\ForeverLink`，助手和设置放在 `%LOCALAPPDATA%\ForeverLink`。安装会在桌面创建配对快捷方式，并设为登录时启动。运行 `.\ForeverLinkSetup.exe --uninstall` 可停止助手并移除启动任务及配对快捷方式。完整清理步骤见上面的 **Uninstall**。
 
@@ -56,5 +69,7 @@ Run `.\ForeverLinkSetup.exe --uninstall` in PowerShell from the download folder.
    - **ChatGPT** uses your own Cloudflare Worker. Create a free Cloudflare account and enable a `workers.dev` subdomain under **Workers & Pages**. Approve deployment and complete browser sign-in if prompted. Use the MCP URL shown by setup and follow the [ChatGPT connection guide](CHATGPT.md). Approve the separate sign-in startup prompt if you want the companion to upload game data automatically.
    - **Another client** gets an MCP configuration you can copy into that client’s settings.
 5. Restart WoW if it was open, enable **ForeverLink** at character selection and log in. Run `/reload`, then `/flk`. If setup reports a missing live capture, run `/flk sync` and rerun setup to check capture and companion health.
+
+For source installs that upload data, set `account` in `forever.config.json` to your approved folder under `_forever_\WTF\Account` before starting the companion. The companion requires this setting for hosted uploads.
 
 For a preview with default selections, run `npm run setup -- --dry-run --yes` from the ForeverLink folder. Omit `--yes` to preview the interactive choices. With `--yes`, setup prints client settings and skips optional approvals.

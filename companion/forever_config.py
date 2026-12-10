@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import unicodedata
 
+from helper_mark import redirected
+
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,8 +96,14 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
         if origin is not None and origin != cloud_origin(data):
             raise ValueError('Change the Cloud address in setup before registering a new cloud account.')
         origin = cloud_origin(data)
-    return Config(Path(game).expanduser().resolve() if game else find_game(path.parent / Path(wow).expanduser() if wow else None),
-                  (path.parent / state_dir).resolve(), data.get('account'), character.get('name'),
+    account = data.get('account')
+    # A selected folder belongs to the configured installation, even if the process environment changes.
+    if account and wow:
+        game = None  # Keep the game root attached to a persisted account selection.
+    game_env = {} if account and wow else None
+    return Config(Path(game).expanduser().resolve() if game else
+                  find_game(path.parent / Path(wow).expanduser() if wow else None, env=game_env),
+                  (path.parent / state_dir).resolve(), account, character.get('name'),
                   character.get('realm'), data.get('region'), origin, token,
                   path.with_name('goals.json'), data.get('official_news') is not False,
                   (path.parent / Path(news_node).expanduser()).resolve() if news_node else None,
@@ -174,18 +182,33 @@ def client_region(game):
     return match[1].upper() if match else None
 
 
-def discover(config):
-    from snapshot import read
+def account_folders(game, selected=None):
+    root = game / 'WTF' / 'Account'
+    for path in (root.parent, root):
+        if path.exists() and redirected(path.lstat()):
+            raise ValueError('The WoW account path contains a filesystem redirect.')
+    if selected is not None:
+        if not isinstance(selected, str) or selected in ('', '.', '..') or any(c in selected for c in '/\\:'):
+            raise ValueError('Choose a WoW account folder in setup.')
+        candidates = [root / selected]
+    else:
+        candidates = sorted(root.glob('*/'))
+    return [path for path in candidates if path.is_dir() and not redirected(path.lstat())]
 
-    root = config.game / 'WTF/Account'
+
+def discover(config):
+    from snapshot import read_saved
+
+    if (config.origin or config.cloud) and not config.account:
+        raise ValueError('Rerun setup to choose a WoW account before uploading.')
     candidates = []
     region_hint = config.region or client_region(config.game)
-    for account in sorted(root.glob('*/')):
-        if config.account and account.name != config.account:
-            continue
+    for account in account_folders(config.game, config.account):
         saved = account / 'SavedVariables'
-        info, last_seen = identity(saved, read)
-        rows = bag_keys(saved, read)
+        if saved.exists() and redirected(saved.lstat()):
+            continue
+        info, last_seen = identity(saved, read_saved)
+        rows = bag_keys(saved, read_saved)
         region = config.region or REGIONS.get(info.get('region')) or region_hint
         by_identity = {}
         for key, bucket, row in rows:
@@ -194,9 +217,12 @@ def discover(config):
             pair = (name, realm_key(realm))
             at = number(row.get('lastUpdate'))
             if pair not in by_identity or at > by_identity[pair][1]:
-                by_identity[pair] = (Player(saved, name, realm, key, bucket, region, {}), at)
+                by_identity[pair] = (Player(saved, name, realm, key, bucket, region,
+                                           {'level': row.get('level'), 'class': text(row.get('class'))}), at)
 
         for folder in account.glob('*/*/SavedVariables'):
+            if any(redirected(path.lstat()) for path in (folder.parent.parent, folder.parent, folder)):
+                continue
             bucket = folder.parent.parent.name
             name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
             realm = suffix or bucket

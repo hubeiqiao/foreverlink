@@ -8,9 +8,11 @@ Open **Terminal**, paste the following line, and press Return. The helper suppor
 curl -fsSL https://wowforeverlink.com/mac | bash
 ```
 
-The script downloads `ForeverLinkSetup-macos` and `SHA256SUMS.txt` through `wowforeverlink.com` using a single release tag. It retries a failed download directly from GitHub. It checks the binary's SHA-256 before running it, then removes the temporary download. For independent verification, follow the release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+The script downloads `ForeverLinkSetup-macos` and `SHA256SUMS.txt` through `wowforeverlink.com` using a single release tag. It retries a failed download directly from GitHub. It checks the binary's SHA-256 before running it, then removes the temporary download. A matching checksum confirms the bytes match the published release manifest. Publisher identity requires a signed attestation. To verify it before running the helper, use the manual release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
 
 If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup finds multiple installs without an interactive terminal, it prints the first folder found and uses it. If setup asks you to restart WoW, quit and reopen it, then log in to your character.
+
+Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, run `/reload`, and rerun setup. To change the approved account, run the installed helper in Terminal with `--choose-account`.
 
 Setup opens your default browser to link it to ForeverLink Cloud and opens the local pairing guide at `http://127.0.0.1:47615/`. To reopen the guide, use **ForeverLink Pairing** on your desktop. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
 
@@ -24,7 +26,7 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop compan
 | Companion, bundled files, configuration, and local state | `~/Library/Application Support/ForeverLink`. The companion is `ForeverLink` and settings are in `forever.config.json`. |
 | Companion log | `~/Library/Logs/forever-mcp/companion.log` |
 | Sign-in startup | `~/Library/LaunchAgents/local.forever-mcp.companion.plist`. It starts the companion now and when you sign in. |
-| Pairing shortcut | `~/Desktop/ForeverLink Pairing.webloc` |
+| Pairing shortcut | `~/Desktop/ForeverLink Pairing.command` |
 
 ## Verify the download
 
@@ -34,23 +36,41 @@ Download `ForeverLinkSetup-macos` and `SHA256SUMS.txt` from the same release. Op
 grep '  ForeverLinkSetup-macos$' SHA256SUMS.txt | shasum -a 256 -c
 ```
 
-With an authenticated GitHub CLI, verify that GitHub Actions built the file in the ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
+For publisher provenance, authenticate the GitHub CLI and verify the signed GitHub Actions attestation against the official ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
 
 ```bash
 gh attestation verify ./ForeverLinkSetup-macos -R hubeiqiao/foreverlink
+```
+
+After both checks pass, run the manual download in Terminal.
+
+```bash
+chmod +x ./ForeverLinkSetup-macos
+./ForeverLinkSetup-macos
 ```
 
 The helper has no Apple Developer ID signature or notarization. The Terminal install uses `curl`, which normally leaves the quarantine flag unset. This requires no changes to Gatekeeper settings. On Windows, the unsigned `.exe` may trigger SmartScreen. [Windows setup and SmartScreen](WINDOWS.md#verify-the-download)
 
 ## Uninstall
 
-Run the following command in Terminal to stop the companion and remove the LaunchAgent and desktop shortcut.
+Delete your hosted account while the installed companion still has its owner credential. Run this in Terminal and wait for “ForeverLink Cloud account deleted.”
+
+```bash
+"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account
+```
+
+Then stop the companion and remove the LaunchAgent and desktop shortcut.
 
 ```bash
 "$HOME/Library/Application Support/ForeverLink/ForeverLink" --uninstall
 ```
 
-The addon, settings, local data, and logs stay on disk. To remove those too, delete the ForeverLink addon folder and any ForeverLink backups you no longer need, then delete `~/Library/Application Support/ForeverLink` and the companion log.
+Exit WoW before removing local files. For complete cleanup, delete the addon folder, any ForeverLink backups you no longer need, and the files named `ForeverLink.lua` and `ForeverLink.lua.bak` in both locations below.
+
+- `_forever_/WTF/Account/<account>/SavedVariables/`
+- `_forever_/WTF/Account/<account>/<group>/<character>/SavedVariables/`
+
+Then delete `~/Library/Application Support/ForeverLink` and the companion log.
 
 ## 简体中文
 

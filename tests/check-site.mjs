@@ -189,8 +189,16 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(ok.status, 200)
   assert.match(ok.headers.get('Content-Disposition'), /ForeverLinkSetup\.exe/)
   assert.equal(await ok.text(), 'MZ')
-  assert.equal((await exe(async () => new Response('', {status: 404}))).headers.get('Location'), 'https://wowforeverlink.com/go')
-  assert.equal((await exe(async () => { throw new Error('offline') })).headers.get('Location'), 'https://wowforeverlink.com/go')
+  for (const upstream of [
+    async () => new Response('', {status: 404}),
+    async () => new Response('piece', {status: 206}),
+    async () => new Response('piece', {headers: {'Content-Range': 'bytes 0-4/100'}}),
+    async () => { throw new Error('offline') },
+  ]) {
+    const response = await exe(upstream)
+    assert.equal(response.status, 502)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  }
 }
 
 // The macOS proxies resolve latest once and require an explicit tag for each asset.
@@ -232,6 +240,15 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal((await proxy('sha256sums?tag=v1%2F..', upstream)).status, 400)
   assert.equal(calls.length, 4)
   const unavailable = await proxy(`mac?tag=${tag}`, async () => new Response('', {status: 404}))
+  for (const route of ['mac?tag=v1.2.3', 'sha256sums?tag=v1.2.3']) {
+    for (const status of [200, 206]) {
+      const partial = await proxy(route, async () => new Response('piece', {
+        status, headers: {'Content-Range': 'bytes 0-4/100'},
+      }))
+      assert.equal(partial.status, 502)
+      assert.equal(partial.headers.get('Cache-Control'), 'no-store')
+    }
+  }
   assert.equal(unavailable.status, 502)
   assert.equal(unavailable.headers.get('Cache-Control'), 'no-store')
   assert.equal((await proxy('latest', async () => Response.redirect('https://example.com/tag/v1.2.3', 302))).status, 502)

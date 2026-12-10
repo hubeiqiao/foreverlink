@@ -14,17 +14,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Check installer and Windows companion
         run: python -m unittest tests.test_installer tests.test_windows -v
       - name: Build the Windows helper
         run: |
-          python -m pip install pyinstaller
+          python -m pip install --require-hashes -r installer/requirements-build.txt
           python -m PyInstaller --noconfirm installer/ForeverLink.spec
       - name: Smoke test the frozen helper
         shell: pwsh
@@ -52,7 +52,7 @@ jobs:
           try {
             $deadline = (Get-Date).AddSeconds(45)
             do {
-              $ping = curl.exe --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
+              $ping = & "$env:SystemRoot\System32\curl.exe" --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
               if ($ping -eq '204') { break }
               Start-Sleep -Seconds 1
             } while ((Get-Date) -lt $deadline)
@@ -74,7 +74,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
             throw 'The frozen snapshot worker did not capture the synthetic character.'
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLinkSetup
           path: dist/ForeverLinkSetup.exe
@@ -84,7 +84,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Install universal2 Python for the build runner
@@ -102,9 +102,9 @@ jobs:
           python3 -m unittest tests.test_installer tests.test_config -v
           python3 -m venv "$RUNNER_TEMP/build-python"
           python="$RUNNER_TEMP/build-python/bin/python"
-          "$python" -m pip install pyinstaller
+          "$python" -m pip install --require-hashes -r installer/requirements-build.txt
           "$python" -m PyInstaller --noconfirm installer/ForeverLink.spec
-          lipo -verify_arch arm64 x86_64 dist/ForeverLinkSetup-macos
+          lipo dist/ForeverLinkSetup-macos -verify_arch arm64 x86_64
       - name: Smoke test the frozen helper
         run: |
           export PATH=/opt/homebrew/opt/node@22/bin:$PATH
@@ -133,7 +133,7 @@ jobs:
           game, config = sys.argv[1:]
           Path(config).write_text(json.dumps({'wow_dir': game, 'mode': 'cloud',
                                              'cloud_origin': 'https://cloud.example', 'cloud_token': 'x' * 40}))
-          assert setup.pair_page.create_shortcut()
+          assert setup.pair_page.create_shortcut(Path(config), executable=Path(config).with_name('ForeverLink'))
           sys.frozen = True
           setup.install_task(Path(config))
           PY
@@ -146,7 +146,7 @@ jobs:
           "$setup" --uninstall
           trap - EXIT
           test -f "$config"
-          test ! -e "$HOME/Desktop/ForeverLink Pairing.webloc"
+          test ! -e "$HOME/Desktop/ForeverLink Pairing.command"
           test ! -e "$HOME/Library/LaunchAgents/local.forever-mcp.companion.plist"
 
           capture="$fixture/Local Snapshot"
@@ -156,7 +156,7 @@ jobs:
           printf '{"raid_dates":[]}\n' > "$capture/goals.json"
           "$setup" --companion --config "$capture_config" --local --once --autostart-log "$capture/companion.log"
           test -f "$capture/.forever-state/latest.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLinkSetup-macos
           path: dist/ForeverLinkSetup-macos
@@ -172,13 +172,13 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ForeverLinkSetup
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ForeverLinkSetup-macos
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             ForeverLinkSetup.exe
