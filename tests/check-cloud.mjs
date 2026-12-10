@@ -1131,6 +1131,41 @@ await test('owner can revoke connections directly or during token rotation', () 
   }
 }))
 
+await test('an unused companion account can link and answer tools before its first save', () => runtime(async f => {
+  const account = await f.signUp()
+  const client = await (await f.register(callbacks[1])).json()
+  const flow = f.flow(client)
+  const pairing = await f.preview(flow, await f.pair(account))
+  assert.equal(pairing.status, 200)
+  assert.match(await pairing.text(), /Waiting for your first save/)
+
+  const offer = await f.post('/v1/links', undefined, auth(account.upload_token))
+  assert.equal(offer.status, 201)
+  const {link_url: url} = await offer.json()
+  const preview = await f.request(new URL(url).pathname + new URL(url).search)
+  assert.equal(preview.status, 200)
+  assert.match(await preview.text(), /Waiting for your first save/)
+  const confirmed = await confirmBrowser(f, url)
+  assert.equal(confirmed.status, 200)
+  assert.match(await confirmed.text(), /Allow read access/)
+  const cookie = {Cookie: confirmed.headers.get('Set-Cookie').split(';')[0]}
+  const consent = await f.request(flow, {headers: {...cookie, 'Accept-Language': 'zh-CN'}})
+  assert.match(await consent.text(), /等待首次保存/)
+  const approved = await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})
+  const tokens = await (await f.exchange(client, await f.callbackCode(approved))).json()
+  const call = async () => (await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'character', arguments: {view: 'overview'}})).json()).result
+  const waiting = await call()
+  assert.equal(waiting.structuredContent.status, 'waiting_for_first_save')
+  assert.match(waiting.content[0].text, /Log in.*\/reload/)
+  assert.match(waiting.content[0].text, /登录.*\/reload/)
+
+  const snapshot = {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixturehunter'}]}
+  assert.equal((await f.put('/snapshot', account.upload_token, snapshot)).status, 204)
+  assert.equal((await call()).structuredContent.characters[0].id, 'fixture-a')
+  assert.match(await (await f.request(flow, {headers: cookie})).text(), /Fixturehunter/)
+}))
+
 await test('browser link GET previews both characters and only same-origin confirmation changes the link', () => runtime(async f => {
   const [a, b] = [await f.signUp(), await f.signUp()]
   assert.equal((await f.put('/snapshot', a.upload_token, {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixture Alpha'}]})).status, 204)

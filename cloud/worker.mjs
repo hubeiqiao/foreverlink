@@ -132,8 +132,8 @@ async function browserLinkPage(req, env, url) {
 
 function linkPage(lang, {label, ticket, previous, origin, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
-  const character = label ? escapeHtml(label) : t.yourCharacter
-  const [title, body] = ticket ? [t.confirmLinkTitle, t.confirmLinkBody(character)]
+  const character = label ? t.character(escapeHtml(label)) : t.waitingForSave
+  const [title, body] = ticket ? [t.confirmLinkTitle, character]
     : status === 200 ? [t.linkedTitle, t.linkedBody(character)] : [t.expiredTitle, t.expiredBody]
   const confirmation = ticket ? `
   ${previous ? alert(t.replaceLink(previous.label && escapeHtml(previous.label))) : ''}
@@ -248,21 +248,20 @@ const strings = {
     dest: host => `After you allow access, you’ll return to <strong class="pill">${host}</strong>`,
     scope: provider => `Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.`,
     safe: 'It can’t change your character or play the game.',
-    character: 'Character', expires: time => `Code expires at ${time} UTC`,
+    character: label => `Character: <strong>${label}</strong>`, expires: time => `Code expires at ${time} UTC`,
     code: 'Pairing code',
     hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
-    yourCharacter: 'your ForeverLink character', other: 'Use a different character', unlink: 'Unlink this browser',
+    waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
     confirmLinkTitle: 'Link this browser',
-    confirmLinkBody: label => `Character: <strong>${label}</strong>`,
     replaceLink: label => label ? `This browser is linked to <strong>${label}</strong>. Confirming will replace that link.`
       : 'This browser is linked to a different ForeverLink account. Confirming will replace that link.',
     confirmLink: 'Confirm link',
     copyLink: 'Copy link to open in another browser',
     copyLinkHint: 'Select and copy this link before confirming. Open it in the browser you use with your assistant.',
     linkedTitle: 'This browser is linked',
-    linkedBody: label => `Character: <strong>${label}</strong>. When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
+    linkedBody: detail => `${detail} When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
     expiredTitle: 'This link has expired',
     expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
     messages: {},
@@ -273,21 +272,20 @@ const strings = {
     dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
     scope: provider => `允许 ${provider} 读取你的魔兽世界：无限角色的装备、背包、任务、专业、拍卖和游戏动态。`,
     safe: '它不能修改你的角色，也不能代你玩游戏。',
-    character: '角色', expires: time => `配对码将于 UTC ${time} 过期`,
+    character: label => `角色：<strong>${label}</strong>`, expires: time => `配对码将于 UTC ${time} 过期`,
     code: '配对码',
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
-    yourCharacter: '你的 ForeverLink 角色', other: '使用其他角色', unlink: '取消关联此浏览器',
+    waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
     confirmLinkTitle: '关联此浏览器',
-    confirmLinkBody: label => `角色：<strong>${label}</strong>`,
     replaceLink: label => label ? `此浏览器已关联到 <strong>${label}</strong>。确认后将替换当前关联。`
       : '此浏览器已关联到另一个 ForeverLink 账号。确认后将替换当前关联。',
     confirmLink: '确认关联',
     copyLink: '复制链接，在其他浏览器中打开',
     copyLinkHint: '请在确认前选中并复制链接，再到使用 AI 助手的浏览器中打开。',
     linkedTitle: '此浏览器已关联',
-    linkedBody: label => `角色：<strong>${label}</strong>。以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
+    linkedBody: detail => `${detail} 以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
     expiredTitle: '链接已过期',
     expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
     messages: {
@@ -338,13 +336,13 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
   if (linked && !confirmation && !entry) {
-    confirmation = {label: linked.label ?? t.yourCharacter, ticket: null}
+    confirmation = {label: linked.label, ticket: null}
   }
   message = t.messages[message] ?? message
   const provider = t.provider(redirects.get(redirect))
   const detail = confirmation && (confirmation.label
-    ? t.character + ': <strong>' + escapeHtml(confirmation.label) + '</strong>'
-    : t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)))
+    ? t.character(escapeHtml(confirmation.label))
+    : t.waitingForSave + (confirmation.expires ? ' ' + t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)) : ''))
   const host = new URL(redirect).host
   return page(`<!doctype html>
 <html lang="${t.lang}">

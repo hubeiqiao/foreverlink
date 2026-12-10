@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, first_player, load_config
 import live
 import processes
 from state_files import file_lock
@@ -197,12 +197,16 @@ def run(args):
             print('Companion is already running for this state directory.', file=sys.stderr)
             return 0
         register_stack_dump(stack)
+        if config.cloud and not args.once:
+            from pair_page import serve_in_background
+
+            serve_in_background(args.config)
         while True:
             try:
-                player = discover(config)
+                config, player = first_player(config)
                 break
-            except ValueError as error:
-                print(error, file=sys.stderr)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print(str(error) if isinstance(error, ValueError) else type(error).__name__, file=sys.stderr)
                 if args.once:
                     return 1
                 time.sleep(10)
@@ -222,10 +226,6 @@ def run(args):
             if not refresh_snapshot(config, player, attempts=3):
                 return 1
         else:
-            if config.cloud:
-                from pair_page import serve_in_background
-
-                serve_in_background(args.config)
             if config.official_news and not config.origin:
                 node = config.news_node or os.environ.get('FOREVER_NEWS_NODE') or shutil.which('node')
                 if not node and sys.platform == 'win32':

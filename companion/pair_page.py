@@ -22,10 +22,11 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from urllib.parse import parse_qs
 
 import processes
 from cloud_client import link_browser, pairing, write_private_bytes
-from forever_config import cloud_origin
+from forever_config import account_folders, choose_pending_account, cloud_origin, load_config
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, upload_status
 
@@ -71,6 +72,13 @@ TEXT = {
         'offline': 'ForeverLink Cloud can’t be reached. Check your internet connection and try again.',
         'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Run ForeverLink setup and choose ForeverLink Cloud.',
         'failed': 'Something went wrong. Try again in a minute.',
+        'choose_account': 'Choose your WoW account folder',
+        'choose_hint': 'Select the folder for the account you play on. Uploads will use only that account.',
+        'choose_placeholder': 'Select an account folder',
+        'choose_empty': 'No account folders are available yet. Log in to WoW and refresh this page.',
+        'choose_submit': 'Use this account',
+        'choose_failed': 'Could not save that account choice. Refresh this page and try again.',
+        'waiting': 'Waiting for your first save. Log in with ForeverLink enabled and type /reload in game.',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
@@ -85,6 +93,13 @@ TEXT = {
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
         'setup': '这台电脑还没有设置 ForeverLink Cloud。请运行 ForeverLink 安装向导并选择 ForeverLink Cloud。',
         'failed': '出了点问题，请一分钟后再试。',
+        'choose_account': '选择你的魔兽账号文件夹',
+        'choose_hint': '请选择你玩游戏时使用的账号文件夹。仅会上传该账号的数据。',
+        'choose_placeholder': '请选择账号文件夹',
+        'choose_empty': '尚未找到账号文件夹。请登录魔兽世界后刷新此页面。',
+        'choose_submit': '使用此账号',
+        'choose_failed': '无法保存账号选择。请刷新页面后重试。',
+        'waiting': '正在等待首次保存。请启用 ForeverLink 插件，登录游戏并输入 /reload。',
     },
 }
 
@@ -111,6 +126,9 @@ button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; curso
 .alert { color: #ef8f7a; }
 :focus-visible { outline: 2px solid #e7c27c; outline-offset: 2px; }
 form { margin: 0; }
+.account { margin: 0 0 24px; padding-bottom: 24px; border-bottom: 1px solid rgba(232,204,150,.15); }
+.account label { display: block; margin-bottom: 8px; font-weight: 600; }
+.account select { display: block; width: 100%; padding: 8px; border-radius: 8px; font: inherit; }
 """
 
 
@@ -118,7 +136,25 @@ def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
 
 
-def render(t, found, message, nonce, authorized):
+def render_account(t, pending, folders):
+    if pending not in ('first', 'choice', 'save'):
+        return ''
+    if pending == 'save' or pending == 'first' and len(folders) <= 1:
+        return f'<p class="account">{escape(t["waiting"])}</p>'
+    if not folders:
+        return f'<p class="account">{escape(t["choose_empty"])}</p>'
+    options = ''.join(f'<option value="{escape(name)}">{escape(name)}</option>' for name in folders)
+    return f"""<form class="account" action="/account" method="post">
+<label for="account">{escape(t['choose_account'])}</label>
+<p id="account-hint">{escape(t['choose_hint'])}</p>
+<select id="account" name="account" required aria-describedby="account-hint">
+<option value="" selected disabled>{escape(t['choose_placeholder'])}</option>{options}
+</select>
+<button class="quiet" type="submit">{escape(t['choose_submit'])}</button>
+</form>"""
+
+
+def render(t, found, message, nonce, authorized, pending=None, folders=()):
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
     elif found:
@@ -145,8 +181,13 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
 <form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
-    # While a code is shown, refresh now and then so its remaining uses and expiry stay current.
-    refresh = '<meta http-equiv="refresh" content="60">' if found else ''
+    # Recheck a new installation for incoming account folders. Leave a visible account form in place.
+    if authorized and pending == 'first' and len(folders) <= 1:
+        refresh = '<meta http-equiv="refresh" content="10">'
+    elif found and not (pending in ('first', 'choice') and folders):
+        refresh = '<meta http-equiv="refresh" content="60">'
+    else:
+        refresh = ''
     return f"""<!doctype html>
 <html lang="{t['lang']}">
 <meta charset="utf-8">
@@ -157,6 +198,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <main>
 <h1>{escape(t['title'])}</h1>
 {alert}
+{render_account(t, pending, folders) if authorized else ''}
 {body}
 </main>
 </html>"""
@@ -291,13 +333,19 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
         nonce = secrets.token_urlsafe(16)
-        page = render(t, found, message, nonce, bool(session)).encode()
+        pending, folders = None, []
         # Link this browser redirects to Cloud, and form-action also governs where a form's redirect may go.
         try:
             settings = read_json(self.server.config)
             cloud = cloud_origin(settings if isinstance(settings, dict) else {})
+            if session and isinstance(settings, dict) and settings.get('account_pending'):
+                config = load_config(self.server.config)
+                pending = config.account_pending
+                if pending in ('first', 'choice'):
+                    folders = [folder.name for folder in account_folders(config.game)]
         except (OSError, ValueError):
             cloud = ''
+        page = render(t, found, message, nonce, bool(session), pending, folders).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
@@ -312,9 +360,11 @@ class Handler(BaseHTTPRequestHandler):
         session = self.session()
         if not session:
             return self.send(403)
-        if self.path not in ('/code', '/new', '/link'):
+        if self.path not in ('/code', '/new', '/link', '/account'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
+        if self.path == '/account':
+            return self.save_account(t, session)
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -336,6 +386,20 @@ class Handler(BaseHTTPRequestHandler):
         key = secrets.token_urlsafe(9)
         session['flash'] = (key, result)
         self.send(303, headers={'Location': '/?m=' + key})
+
+    def save_account(self, t, session):
+        length = self.headers.get('Content-Length', '')
+        if not re.fullmatch(r'[0-9]{1,4}', length) or not 0 < int(length) <= 4096:
+            return self.send(400)
+        try:
+            fields = parse_qs(self.rfile.read(int(length)).decode('ascii'), max_num_fields=1, errors='strict')
+            account, = fields.get('account', [])
+            choose_pending_account(self.server.config, account)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            key = secrets.token_urlsafe(9)
+            session['flash'] = (key, (t['choose_failed'], None))
+            return self.send(303, headers={'Location': '/?m=' + key})
+        return self.send(303, headers={'Location': '/'})
 
 
 def serve_in_background(config, port=PORT, *, retry=60):
