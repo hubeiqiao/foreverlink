@@ -105,6 +105,7 @@ MAC_TEXT = {
         'home': 'Prepare ~/Library/Application Support/ForeverLink.',
         'game_auto': 'Found multiple WoW installations. Using {game} because there is no interactive terminal.',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Finder and run setup again.',
+        'guide_port_busy': pair_page.TEXT['en']['port_busy'].format(port=pair_page.PORT),
         'unsupported': 'Run the bundled ForeverLinkSetup-macos to install. Use --dry-run to preview from source.',
     },
     'zh-CN': {
@@ -112,6 +113,7 @@ MAC_TEXT = {
         'game_auto': '找到多个魔兽世界安装目录。当前没有交互式终端，将使用 {game}。',
         'task': '设置助手在登录 macOS 时启动。',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
+        'guide_port_busy': pair_page.TEXT['zh']['port_busy'].format(port=pair_page.PORT),
         'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
     },
 }
@@ -127,16 +129,11 @@ def messages():
         except (AttributeError, OSError):
             pass
     language = locale.getlocale()[0] or ''
+    lang = 'zh' if language.lower().replace('-', '_').split('_')[0] in ('zh', 'chinese') else 'en'
     if sys.platform == 'darwin':
-        try:
-            preferred = processes.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
-                                      capture_output=True, text=True, check=True, timeout=5)
-            if first := re.match(r'\s*\(\s*"?([\w-]+)', preferred.stdout):
-                language = first[1]
-        except (OSError, subprocess.SubprocessError):
-            pass
-    lang = 'zh-CN' if language.lower().replace('-', '_').split('_')[0] in ('zh', 'chinese') else 'en'
-    return {**TEXT[lang], **MAC_TEXT[lang]} if sys.platform == 'darwin' else TEXT[lang]
+        lang = 'zh-CN' if pair_page.mac_language(lang) == 'zh' else 'en'
+        return {**TEXT[lang], **MAC_TEXT[lang]}
+    return TEXT['zh-CN' if lang == 'zh' else 'en']
 
 
 def game_folder(candidate, *, platform=None):
@@ -451,7 +448,7 @@ def install_task(config, *, already_stopped=False):
 
 
 def open_guide(config):
-    return pair_page.open_page(config, wait=25, serve=False) == 0
+    return pair_page.open_page(config, wait=25, serve=False, report_errors=False)
 
 
 def run_companion(argv):
@@ -566,8 +563,10 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             install_task(config, already_stopped=already_stopped)
             recovery.pop_all()
             show('start')
-            opened = open_guide(config)
-            warnings = [t[key] for failed, key in ((not shortcut, 'shortcut_error'), (not opened, 'guide_error')) if failed]
+            guide_status = open_guide(config)
+            warnings = [] if shortcut else [t['shortcut_error']]
+            if guide_status:
+                warnings.append(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             if warnings:
                 return report_error(t, '\n'.join(warnings))
             print(t['done_restart' if restart else 'done'], flush=True)
