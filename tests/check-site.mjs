@@ -28,7 +28,8 @@ assert.equal(await page('/index.html'), en)
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
-assert.match(en, /Ask your AI assistant about your own WoW Forever character, read-only and live\./)
+assert.equal(en.match(/<h1>(.*?)<\/h1>\s*<p class="sub">(.*?)<\/p>/s).slice(1).join(' ').replace(/<[^>]+>/g, ''),
+  'Ask your AI assistant about your own WoW Forever character, read-only and live.')
 assert.match(en, /Unofficial fan project by Just Joe Technologies Inc\., not affiliated with or endorsed by Blizzard Entertainment\./)
 assert.match(zh, /与暴雪娱乐无关/)
 assert.match(privacy, /与暴雪娱乐无关/)
@@ -37,11 +38,11 @@ for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
   assert.ok(html.includes(PAIRING), 'pairing page')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
-  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<summary>[^<]*${app}`), app)
+  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<label for="app-[a-z]+">[^<]*${app}`), app)
   for (const site of ['curseforge.com/wow/addons/foreverlink', 'addons.wago.io/addons/foreverlink', 'wowinterface.com/downloads/info27374']) {
     assert.ok(html.includes(site), site)
   }
-  for (const id of ['answers', 'start', 'connect', 'addon', 'data']) assert.ok(html.includes(`id="${id}"`), id)
+  for (const id of ['answers', 'start', 'connect', 'addons', 'data']) assert.ok(html.includes(`id="${id}"`), id)
   assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
@@ -57,6 +58,17 @@ assert.match(zh, /允许读取/)
 assert.match(zh, /尽快点 <strong>允许读取<\/strong>/)
 assert.match(zh, /默认是关闭的/)
 assert.match(zh, /「工作」模式/)
+assert.match(en, /Official ChatGPT app in review/)
+assert.match(zh, /ChatGPT 官方插件审核中/)
+for (const html of [en, zh]) {
+  for (const slug of ['questie', 'auctionator', 'journalator', 'syndicator', 'bagbrother', 'bagnon', 'dungeonsforever', 'nova-instance-tracker', 'atlasloot-continued', 'attune', 'tamed']) {
+    assert.ok(html.includes(`href="https://www.curseforge.com/wow/addons/${slug}"`), slug)
+  }
+  for (const app of ['https://chatgpt.com', 'https://claude.ai', 'https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download']) {
+    assert.ok(html.includes(`href="${app}"`), app)
+  }
+  assert.equal((html.match(/type="radio" name="app"/g) || []).length, 6)
+}
 
 // Never call Forever a private server or mention a realm.
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
