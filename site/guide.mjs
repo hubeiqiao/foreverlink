@@ -21,17 +21,22 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
-export function claudeSteps(lang, mcpUrl) {
+// Claude: upload the plugin first; the prefilled connector link (Open Claude) is the fallback.
+export function claudeSteps(lang) {
   if (lang === 'en') return [
-    `Click <strong>Open Claude</strong> and check that the server URL is <code>${mcpUrl}</code>.`,
-    'Click <strong>Continue</strong>, then <strong>Connect</strong> and <strong>Allow read access</strong>.',
-    'To enter it manually, use <strong>Customize → Connectors → Add custom connector</strong> and paste the server URL.',
+    '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then open <strong>Customize → Plugins → Add → Upload plugin</strong> and choose it.',
+    'Open ForeverLink, click <strong>Connect</strong> under Connectors, then <strong>Allow read access</strong>.',
   ]
   return [
-    `点<strong>「打开 Claude」</strong>后核对服务器地址是 <code>${mcpUrl}</code>。`,
-    '点<strong>「Continue」</strong>，再点<strong>「Connect」</strong>并<strong>「允许读取」</strong>。',
-    '手动添加时，打开 <strong>Customize → Connectors → Add custom connector</strong> 并粘贴服务器地址。',
+    '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Customize → Plugins → Add → Upload plugin</strong> 选择它。',
+    '打开 ForeverLink，在 Connectors 下点<strong>「Connect」</strong>，再点<strong>「允许读取」</strong>。',
   ]
+}
+
+export function claudeFallback(lang, mcpUrl) {
+  return lang === 'en'
+    ? `No upload option? Click <strong>Open Claude</strong>, check that the server URL is <code>${mcpUrl}</code>, then <strong>Continue</strong>, <strong>Connect</strong> and <strong>Allow read access</strong>.`
+    : `没有上传选项？点<strong>「打开 Claude」</strong>，核对服务器地址是 <code>${mcpUrl}</code>，再点<strong>「Continue」</strong>、<strong>「Connect」</strong>和<strong>「允许读取」</strong>。`
 }
 
 const remoteNetworkNote = '需要能访问 Gemini / Grok 的网络。'
@@ -114,7 +119,7 @@ export const guideCopy = {
       '<p>On the <strong>ForeverLink Pairing</strong> page, check that it shows your character. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong> on the page that opens.</p><p>Desktop apps that open this browser can use the same link. If your AI runs in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> on the pairing page before confirming and open the link in that browser.</p><p>If you closed the page, double-click <strong>ForeverLink Pairing</strong> on your desktop.</p>'],
     apps: {
       chatgpt: ['ChatGPT’s custom MCP server form with OAuth selected, followed by Install and Connect',
-        `<p>In ChatGPT on the web, open <strong>Plugins → Add → Add custom MCP server</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, and select <strong>OAuth</strong> for Authentication.</p><p>Click <strong>Create</strong>, then <strong>Install</strong> and <strong>Connect</strong>.</p>`],
+        '<p>In ChatGPT on the web, open <strong>Plugins → Add → Upload plugin archive</strong> and choose <strong>ForeverLink-plugin.zip</strong>. Click <strong>Install</strong>, then <strong>Connect</strong>.</p><a class="btn gold" href="/download/plugin">Download ForeverLink-plugin.zip</a><p>No upload option? Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.</p>'],
     },
     claudeArt: 'Claude’s prefilled ForeverLink form with an external-link notice, followed by Continue and Connect',
     server: 'Server URL',
@@ -155,7 +160,7 @@ export const guideCopy = {
         '<p>在 Kimi 工作中新建任务，输入 <code>/plugin</code>，选<strong>「创建插件」</strong>。发送这段话：</p>',
         '<p>创建后，进入<strong>「插件 → 个人 → ForeverLink → 安装」</strong>。之后跳到地址以 <code>127.0.0.1</code> 开头的网页是正常的。</p>'],
       chatgpt: ['ChatGPT 的自定义 MCP 表单选中 OAuth，并标出创建、安装和连接按钮',
-        `<p>在 ChatGPT 网页版打开 <strong>Plugins → Add → Add custom MCP server</strong>。名称填 ${copyValue('zh', 'name', 'ForeverLink')}，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p><p>依次点 <strong>Create → Install → Connect</strong>。</p>`],
+        '<p>在 ChatGPT 网页版打开 <strong>Plugins → Add → Upload plugin archive</strong>，选择 <strong>ForeverLink-plugin.zip</strong>，再依次点 <strong>Install → Connect</strong>。</p><a class="btn gold" href="/download/plugin">下载 ForeverLink-plugin.zip</a><p>没有上传选项？改用 <strong>Add custom MCP server</strong>，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p>'],
     },
     claudeArt: 'Claude 已填好的 ForeverLink 表单，标出外部链接提示、Continue 和 Connect 按钮',
     server: '服务器地址',
@@ -178,7 +183,7 @@ export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
     ...g.apps,
     claude: [
       g.claudeArt,
-      `<a class="btn ghost" href="${appHref('claude')}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>${claudeSteps(lang, mcpUrl).map(step => `<p>${step}</p>`).join('')}`,
+      `${claudeSteps(lang).map(step => `<p>${step}</p>`).join('')}<a class="btn gold" href="/download/plugin">${lang === 'en' ? 'Download' : '下载'} ForeverLink-plugin.zip</a><p>${claudeFallback(lang, mcpUrl)}</p><a class="btn ghost" href="${appHref('claude')}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>`,
     ],
   }
   const apps = [...Object.keys(appPictures), ...Object.keys(remoteAssistantSteps[lang])]

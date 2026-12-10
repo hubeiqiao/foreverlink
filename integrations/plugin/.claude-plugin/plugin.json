@@ -1,0 +1,15 @@
+{
+  "name": "foreverlink",
+  "displayName": "ForeverLink",
+  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, auction house plans and raid readiness checks.",
+  "author": {
+    "name": "Restar",
+    "url": "https://wowforeverlink.com"
+  },
+  "homepage": "https://wowforeverlink.com",
+  "repository": "https://github.com/hubeiqiao/foreverlink",
+  "license": "MIT",
+  "keywords": ["World of Warcraft Forever", "WoW Forever", "raid readiness", "auction house", "combat log"],
+  "icon": "./assets/foreverlink-logo.png",
+  "privacyPolicyUrl": "https://mcp.wowforeverlink.com/privacy"
+}

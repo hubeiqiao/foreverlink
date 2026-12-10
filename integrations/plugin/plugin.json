@@ -1,0 +1,36 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "foreverlink",
+  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, auction house plans and raid readiness checks.",
+  "author": {
+    "name": "Restar",
+    "url": "https://wowforeverlink.com"
+  },
+  "homepage": "https://wowforeverlink.com",
+  "repository": "https://github.com/hubeiqiao/foreverlink",
+  "license": "MIT",
+  "keywords": ["World of Warcraft Forever", "WoW Forever", "raid readiness", "auction house", "combat log"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ForeverLink",
+        "shortDescription": "Your WoW Forever character",
+        "longDescription": "Ask about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations and completed boss fights. Skills review a boss fight, plan auction house sales by turnover and check raid readiness.\n\nThe ForeverLink helper uploads your character's captures, and the assistant reads them through a read-only connection you approve. ForeverLink cannot change your character, post auctions or play the game. Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment.",
+        "developerName": "Restar",
+        "category": "Entertainment",
+        "capabilities": ["Read"],
+        "logo": "./assets/foreverlink-logo.png",
+        "composerIcon": "./assets/foreverlink-icon.png",
+        "defaultPrompt": [
+          "Review my last boss fight.",
+          "What should I sell on the auction house?",
+          "Am I ready for Onyxia's Lair?"
+        ],
+        "websiteURL": "https://wowforeverlink.com",
+        "supportURL": "https://mcp.wowforeverlink.com/support",
+        "privacyPolicyURL": "https://mcp.wowforeverlink.com/privacy",
+        "termsOfServiceURL": "https://mcp.wowforeverlink.com/terms"
+      }
+    }
+  }
+}
