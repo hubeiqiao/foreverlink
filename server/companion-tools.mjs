@@ -34,7 +34,7 @@ const MANA_NOTES = {
   advanced_log_off: 'No mana data: turn on Advanced Combat Logging in System > Network for mana curves.',
   no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
 }
-const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon newer than 0.4.10 and a game client with UnitDetailedThreatSituation.'
+const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon 0.4.10 or newer and a game client with UnitDetailedThreatSituation.'
 export const companionNames = new Set(companionTools.map(t => t.name))
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
