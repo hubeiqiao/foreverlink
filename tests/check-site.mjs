@@ -192,6 +192,12 @@ assert.match(english, /characters in the selected WoW account/i)
 assert.match(english, /Log in<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
 assert.match(english, /Addon only: [^\n]+<a href="https:\/\/addons\.wago\.io\//)
 
+assert.match(english, /Run the helper<[^\n]+<strong>Approve and link this browser<\/strong>, then <strong>Confirm link/)
+assert.match(english, /My AI uses another browser: copy link/)
+const chinese = await (await get('/zh')).text()
+assert.match(chinese, /运行助手<[^\n]+<strong>批准并关联此浏览器<\/strong>，再点击<strong>确认关联/)
+assert.match(chinese, /我的 AI 使用其他浏览器：复制链接/)
+
 // Assistant logos and the display font.
 for (const path of ['/', '/zh']) {
   const html = await (await get(path)).text()

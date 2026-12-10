@@ -84,7 +84,7 @@ const en = {
   connectTitle: 'Connect your assistant',
   paths: [
     ['addon', 'With the addon', 'Your whole character, near-live', [
-      ['inv_gizmo_02', 'Run the helper', `Windows: <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> in Terminal. Installs the addon too. Confirm your WoW account, then click Confirm link in the browser`],
+      ['inv_gizmo_02', 'Run the helper', `Windows: <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> in Terminal. Installs the addon and opens ForeverLink Pairing. Log in to WoW and type <code>/reload</code> if your character is missing. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI uses another browser, choose <strong>My AI uses another browser: copy link</strong> on the pairing page first.`],
       ['inv_misc_rune_01', 'Log in', `A picture guide in the game walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>`],
       ['spell_holy_mindvision', 'Connect', 'Add the server below, then <strong>Allow read access</strong>'],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
@@ -206,7 +206,7 @@ const zh = {
   connectTitle: '接进你的 AI 助手',
   paths: [
     ['addon', '装插件', '完整角色，近实时', [
-      ['inv_gizmo_02', '运行助手', `Windows：双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 <code>curl -fsSL https://wowforeverlink.com/mac | bash</code>。插件一起装好。确认魔兽账号，再在浏览器里点「确认关联」`],
+      ['inv_gizmo_02', '运行助手', `Windows：双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 <code>curl -fsSL https://wowforeverlink.com/mac | bash</code>。助手会安装插件并打开 ForeverLink 配对页面。如果尚未显示角色，请登录游戏并输入 <code>/reload</code>。点击<strong>批准并关联此浏览器</strong>，再点击<strong>确认关联</strong>。如果 AI 使用其他浏览器，请先在配对页面选择<strong>我的 AI 使用其他浏览器：复制链接</strong>。`],
       ['inv_misc_rune_01', '登录游戏', '游戏里会弹出图文教程，带你做完剩下的步骤'],
       ['spell_holy_mindvision', '连接', '在下面添加服务器，点<strong>允许读取</strong>'],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],

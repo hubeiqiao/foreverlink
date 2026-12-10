@@ -1,6 +1,6 @@
 """Run snapshot refreshes and the live follower together."""
 import argparse
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr
 import faulthandler
 import io
 import multiprocessing
@@ -204,12 +204,6 @@ def run(args):
         while True:
             try:
                 config, player = first_player(config)
-                if config.cloud and not config.write_token:
-                    from cloud_client import manage_cloud
-
-                    with redirect_stdout(io.StringIO()):
-                        manage_cloud(args.config, 'register')
-                    config = load_config(args.config)
                 break
             except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
                 print(str(error) if type(error) is ValueError else type(error).__name__, file=sys.stderr)

@@ -29,7 +29,7 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
     request = urllib.request.Request(origin + path, headers=headers, method=method)
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(request, timeout=20) as response:
-        if method == 'DELETE' and response.status == 204:
+        if response.status == 204 and (method == 'DELETE' or path == '/v1/accounts/me/revoke-connections'):
             return None
         expected = 201 if method == 'POST' and path not in ('/v1/accounts/me/rotate', '/v1/accounts/me/recover') else 200
         if method in ('GET', 'POST') and response.status == expected:
@@ -170,9 +170,13 @@ def link_browser(path):
     token = data.get('cloud_token') if isinstance(data, dict) else None
     if not isinstance(data, dict) or data.get('account_pending') or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
         raise ValueError('Choose ForeverLink Cloud in setup first.')
-    origin = cloud_origin(data)
+    return request_browser_link(cloud_origin(data), token)
+
+
+def request_browser_link(origin, token):
     url = cloud_request(origin, '/v1/links', 'POST', token).get('link_url')
-    if not isinstance(url, str) or not url.startswith(origin + '/link?t=') or len(url) > 400:
+    prefix = origin + '/link?t='
+    if not isinstance(url, str) or not url.startswith(prefix) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,400}', url[len(prefix):]):
         raise ValueError('Cloud did not return a browser link.')
     return url
 
@@ -186,6 +190,46 @@ def print_pairing(found, origin):
     print(f'Add {origin}/mcp as a custom connector in your AI app, choose Connect, and enter the code. '
           f'It connects {found["uses_left"]} more app(s) until {until}.')
     print('For a code without the terminal, open the ForeverLink Pairing desktop shortcut.')
+
+
+def ensure_cloud_account(data, origin):
+    token = data.get('cloud_token')
+    registered = isinstance(token, str) and len(token) >= 32
+    if registered:
+        try:
+            cloud_request(origin, '/v1/pairing', 'GET', token)
+        except urllib.error.HTTPError as error:
+            if error.code not in (401, 404, 405, 410):
+                raise
+            error.close()
+            if error.code == 401:
+                raise ValueError('Cloud rejected the saved credential. Keep it for deletion or run --recover-cloud-account during recovery.') from None
+            registered = error.code != 410
+    if not registered:
+        created = cloud_request(origin, '/v1/accounts', 'POST')
+        token = created.get('upload_token')
+        if not isinstance(token, str) or len(token) < 32:
+            raise ValueError('Cloud did not return an upload credential.')
+        data.update(cloud_token=token, cloud_live_interval=cloud_interval(created.get('live_interval_seconds')))
+        data.pop('cloud_pairing', None)
+    return token, registered
+
+
+def revoke_cloud_connections(origin, token):
+    try:
+        cloud_request(origin, '/v1/accounts/me/revoke-connections', 'POST', token)
+    except urllib.error.HTTPError as error:
+        if error.code != 401:
+            raise
+        error.close()
+        try:
+            cloud_request(origin, '/v1/pairing', 'GET', token)
+        except urllib.error.HTTPError as status:
+            if status.code == 410:
+                status.close()
+                return
+            raise
+        raise ValueError('Cloud could not revoke the previous account’s connections.')
 
 
 def manage_cloud(path, action):
@@ -237,25 +281,7 @@ def manage_cloud(path, action):
             return
         if data.get('account_pending'):
             raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
-        if registered:
-            # Keep the old credential available as an ownership proof after signing-key retirement.
-            try:
-                cloud_request(origin, '/v1/pairing', 'GET', token)
-            except urllib.error.HTTPError as error:
-                if error.code not in (401, 404, 405, 410):
-                    raise
-                error.close()
-                # 404 or 405: an older Cloud without the status route. Minting below still checks the token.
-                if error.code == 401:
-                    raise ValueError('Cloud rejected the saved credential. Keep it for deletion or run --recover-cloud-account during recovery.') from None
-                registered = error.code != 410
-        if not registered:
-            created = cloud_request(origin, '/v1/accounts', 'POST')
-            token = created.get('upload_token')
-            if not isinstance(token, str) or len(token) < 32:
-                raise ValueError('Cloud did not return an upload credential.')
-            data['cloud_live_interval'] = cloud_interval(created.get('live_interval_seconds'))
-            data.pop('cloud_pairing', None)
+        token, registered = ensure_cloud_account(data, origin)
         data.update(mode='cloud', cloud_origin=origin, cloud_token=token)
         found = registered and current_pairing(data, origin, token)
         write_private_config(path, data)

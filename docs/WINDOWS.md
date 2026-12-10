@@ -19,11 +19,15 @@ Windows SmartScreen may show **Windows protected your PC** because the executabl
 
 ## Install ForeverLinkSetup.exe
 
-After the checksum and attestation pass, double-click **ForeverLinkSetup.exe**. The bundled helper installs the addon, links your browser, and starts the companion now and at sign-in.
+After the checksum and attestation pass, double-click **ForeverLinkSetup.exe**. The bundled helper installs the addon and starts the companion now and at sign-in.
 
-Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, and run `/reload`. Open **ForeverLink Pairing** and approve the displayed folder and character. To change the approved account, rerun the installer with `--choose-account`.
+If setup asks you to restart WoW, quit the game completely and reopen it before logging in.
 
-If setup asks you to restart WoW, quit the game completely and reopen it. Log in to your character. Setup opens the local pairing guide in your browser. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
+Setup opens **ForeverLink Pairing** in your browser. If no save is shown, enable ForeverLink, log in to WoW, and type `/reload`. The page refreshes while it waits. Review the displayed WoW account folder and character. If you see multiple folders, select yours. Click **Approve and link this browser**, then click **Confirm link** on the Cloud page.
+
+If your AI app uses another browser, choose **My AI uses another browser: copy link** on the local page. Copy the link, open it in that browser, then click **Confirm link**. Reopen the local page from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
+
+To switch accounts, run the installed helper with `--choose-account` and approve the new folder on the local page. Switching revokes the previous account’s assistant grants and browser links.
 
 ## What the helper installs
 
