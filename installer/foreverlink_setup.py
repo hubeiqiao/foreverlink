@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Install the ForeverLink Cloud helper and run its bundled companion."""
 import argparse
-from contextlib import ExitStack, redirect_stderr, redirect_stdout, suppress
+from contextlib import ExitStack, suppress
 import csv
 import ctypes
 from datetime import datetime, timezone
 import filecmp
-import io
 import json
 import locale
 import multiprocessing
@@ -19,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import webbrowser
 
 FROZEN = getattr(sys, 'frozen', False)
 PAYLOAD = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -34,13 +32,8 @@ import companion
 import launch_agent
 import pair_page
 import processes
-from cloud_client import ENROLLMENT_PAUSED, cloud_command, link_browser
-from forever_config import (
-    Config, NoCharacterSave, account_folders, default_game_dirs, discover, load_config, save_account_settings,
-)
-from helper_mark import mark_helper
+from forever_config import default_game_dirs, save_account_settings
 from state_files import file_lock
-from sync import UPLOAD_ERRORS, refresh
 
 ADDON = 'ForeverLink'
 CONFIG = 'forever.config.json'
@@ -64,28 +57,15 @@ TEXT = {
         'home': r'Prepare %LOCALAPPDATA%\ForeverLink.',
         'game': 'Find World of Warcraft: Forever.',
         'addon': 'Install or update the ForeverLink addon.',
-        'config': 'Select a WoW account for uploads.',
-        'cloud': 'Register the companion with ForeverLink Cloud.',
-        'link': 'Open the default browser to link it.',
+        'config': 'Prepare the local account approval page.',
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
-        'account_missing': 'No account was approved. Run setup again when you are ready to confirm your WoW account.',
-        'account_terminal': 'Run the helper from an interactive Terminal to approve the WoW account.',
-        'account_confirm': 'Use WoW account {account}? Uploads begin after you approve. First character: {name}, level {level}, class {player_class}.',
-        'account_choose': 'Which WoW account folder is yours? Enter its number:',
-        'choose_in_guide': 'Choose your WoW account in the local ForeverLink Pairing guide before uploading.',
-        'first_save': 'With the addon enabled, type /reload in game, then approve the account and character in ForeverLink Pairing.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the local guide.',
-        'enrollment_paused': 'New ForeverLink accounts are paused. Try setup again later.',
-        'confirm_browser': 'In the browser, click Confirm link. If your assistant uses a different browser, choose Copy link to open in another browser first.',
-        'done': 'Setup complete. The ForeverLink addon is installed too. Open WoW and log in: the guide in the game shows the last two steps.',
-        'done_restart': 'Setup complete. The ForeverLink addon is installed too. Quit WoW completely, reopen it and log in: the guide in the game shows the last two steps.',
-        'done_in_game': 'Setup complete. The ForeverLink addon is installed too. The guide in the game shows the last two steps.',
+        'done': 'Setup complete. Log in to WoW and type /reload, then click Approve and link this browser on the ForeverLink page in your browser.',
+        'done_restart': 'ForeverLink was just installed. Quit WoW completely and reopen it before logging in.',
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
-        'cloud_error': 'Cloud registration failed. Check your connection and run setup again.',
-        'link_error': 'Open the ForeverLink Pairing shortcut and select Link this browser.',
         'shortcut_error': 'Desktop shortcut unavailable. Run the companion with --pair-page to pair.',
         'guide_error': 'The guide could not open. Wait a moment, then use the ForeverLink Pairing shortcut.',
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
@@ -101,28 +81,15 @@ TEXT = {
         'home': r'准备 %LOCALAPPDATA%\ForeverLink 安装目录。',
         'game': '查找《魔兽世界：无限》。',
         'addon': '安装或更新 ForeverLink 插件。',
-        'config': '选择要上传的魔兽账号。',
-        'cloud': '将助手注册到 ForeverLink 云服务。',
-        'link': '打开默认浏览器并绑定。',
+        'config': '准备本地账号批准页面。',
         'shortcut': '创建 ForeverLink 配对桌面快捷方式。',
-        'account_missing': '尚未确认任何账号。准备好确认魔兽账号后，请重新运行安装程序。',
-        'account_terminal': '请在交互式终端中运行助手并确认魔兽账号。',
-        'account_confirm': '使用魔兽账号 {account}？确认后开始上传。首个角色：{name}，等级 {level}，职业 {player_class}。',
-        'account_choose': '哪个魔兽账号文件夹是你的？请输入编号：',
-        'choose_in_guide': '首次上传前，请在本地 ForeverLink 配对指南中选择你的魔兽账号。',
-        'first_save': '启用插件后，在游戏中输入 /reload，然后在 ForeverLink 配对页面批准账号和角色。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开本地指南。',
-        'enrollment_paused': '新账号注册暂缓，请稍后再运行安装程序。',
-        'confirm_browser': '请在浏览器中点击「确认关联」。如果 AI 助手使用其他浏览器，请先选择「复制链接，在其他浏览器中打开」。',
-        'done': '完成，游戏插件也一起装好了。打开魔兽世界登录角色，游戏里会弹出教程，带你做完最后两步。',
-        'done_restart': '完成，游戏插件也一起装好了。请完全退出魔兽世界再重新打开，登录角色后游戏里会弹出教程，带你做完最后两步。',
-        'done_in_game': '完成，游戏插件也一起装好了。游戏里的教程会带你做完最后两步。',
+        'done': '安装完成。登录魔兽世界并输入 /reload，然后在浏览器的 ForeverLink 页面上点击「批准并关联此浏览器」。',
+        'done_restart': 'ForeverLink 插件刚刚安装。请完全退出魔兽世界，再重新打开并登录。',
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
-        'cloud_error': '云服务注册失败。请检查网络连接后重新运行安装程序。',
-        'link_error': '请打开本地指南，并选择「关联此浏览器」。',
         'shortcut_error': '无法创建桌面快捷方式。请打开 http://127.0.0.1:47615/ 查看指南。',
         'guide_error': '无法打开指南。请稍等片刻，然后访问 http://127.0.0.1:47615/。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
@@ -148,7 +115,7 @@ MAC_TEXT = {
         'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
     },
 }
-STEPS = ('home', 'game', 'addon', 'config', 'cloud', 'link', 'shortcut', 'task', 'start')
+STEPS = ('home', 'game', 'addon', 'config', 'shortcut', 'task', 'start')
 
 
 def messages():
@@ -376,89 +343,10 @@ def create_config(path, game):
     return True
 
 
-def pick_account(folders, t):
-    options = {str(index): folder.name for index, folder in enumerate(folders, 1)}
-    names = '\n'.join(f'{number}. {name}' for number, name in options.items())
-    prompt = f'{t["account_choose"]}\n\n{names}'
-    if sys.platform == 'win32':
-        if not sys.stdin or not sys.stdin.isatty():
-            return None
-        import tkinter
-        from tkinter import simpledialog
-
-        root = None
-        try:
-            root = tkinter.Tk()
-            root.withdraw()
-            number = simpledialog.askinteger(t['title'], prompt, parent=root, minvalue=1, maxvalue=len(options))
-            return options.get(str(number))
-        except tkinter.TclError:
-            return None
-        finally:
-            if root is not None:
-                root.destroy()
-    try:
-        with open('/dev/tty', 'w', encoding='utf-8') as screen, open('/dev/tty', encoding='utf-8') as keyboard:
-            print(prompt, file=screen, flush=True)
-            return options.get(keyboard.readline().strip())
-    except (OSError, KeyboardInterrupt):
-        return None
-
-
-def select_account(config, game, t, *, choose=False):
+def select_account(config, game, *, choose=False):
     settings = json.loads(config.read_text(encoding='utf-8'))
-    previous = settings.get('account')
-    candidates = account_folders(game)
-    same_game = settings.get('wow_dir') == str(game)
-    retained = previous if same_game and not choose else None
-    if retained:
-        candidates = [folder for folder in candidates if folder.name == previous]
-
-    waiting = []
-    for folder in candidates:
-        preference = (settings.get('character') or {}) if retained == folder.name else {}
-        selection = Config(game, config.parent, account=folder.name, name=preference.get('name'),
-                           realm=preference.get('realm'))
-        try:
-            first = discover(selection, foreverlink_only=True)
-        except NoCharacterSave:
-            waiting.append(folder)
-            continue
-        level = first.info.get('level')
-        player_class = first.info.get('class') or first.info.get('classFile')
-        detail = t['account_confirm'].format(account=folder.name, name=first.name,
-                                             level=level or '?', player_class=player_class or '?')
-        if sys.platform == 'win32':
-            answer = ctypes.windll.user32.MessageBoxW(None, detail, t['title'], 0x23)
-            if answer == 2:
-                raise ValueError(t['account_missing'])
-            accepted = answer == 6
-        else:
-            try:
-                with open('/dev/tty', 'w', encoding='utf-8') as screen, \
-                        open('/dev/tty', encoding='utf-8') as keyboard:
-                    print(detail + ' [y/N] ', end='', file=screen, flush=True)
-                    accepted = keyboard.readline().strip().lower() == 'y'
-            except OSError as error:
-                raise ValueError(t['account_terminal']) from error
-        if accepted:
-            save_account_settings(config, settings, game, folder.name, reset_character=choose)
-            return first
-    if candidates and not waiting:
-        raise ValueError(t['account_missing'])
-    candidates = waiting
     settings['mode'] = 'cloud'
-    if retained:
-        account, pending = retained, 'save'
-    elif len(candidates) > 1 or (same_game and settings.get('account_pending') == 'choice'):
-        account = pick_account(candidates, t) if candidates else None
-        pending = 'save' if account else 'choice'
-    elif candidates:
-        account, pending = candidates[0].name, 'save'
-    else:
-        account, pending = None, 'first'
-    save_account_settings(config, settings, game, account, pending, reset_character=choose)
-    return None
+    save_account_settings(config, settings, game, None, 'choice' if choose else 'first', reset_character=True)
 
 
 def permanent_home():
@@ -666,28 +554,9 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
                 with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
                     if not locked:
                         return report_error(t, t['busy'])
-                    first = select_account(config, game, t, choose=choose)
+                    select_account(config, game, choose=choose)
             except ValueError as error:
                 return report_error(t, str(error))
-            linked = True
-            if first is not None:
-                show('cloud')
-                # The CLI prints a pairing credential. Show it only on the local guide.
-                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                    registration = cloud_command(config, 'register')
-                if registration:
-                    key = 'enrollment_paused' if registration == ENROLLMENT_PAUSED else 'cloud_error'
-                    return report_error(t, t[key])
-                try:
-                    refresh(load_config(config), first, attempts=3, manual=True)
-                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError):
-                    return report_error(t, t['cloud_error'])
-
-                show('link')
-                try:
-                    linked = webbrowser.open(link_browser(config))
-                except (*UPLOAD_ERRORS, OSError, TypeError, ValueError):
-                    linked = False
             show('shortcut')
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=home / launch_agent.helper_program(sys.platform))
@@ -698,19 +567,12 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             recovery.pop_all()
             show('start')
             opened = open_guide(config)
-            warnings = [t[key] for failed, key in ((not linked, 'link_error'), (not shortcut, 'shortcut_error'),
-                                                   (not opened, 'guide_error')) if failed]
+            warnings = [t[key] for failed, key in ((not shortcut, 'shortcut_error'), (not opened, 'guide_error')) if failed]
             if warnings:
                 return report_error(t, '\n'.join(warnings))
-            if first is not None:
-                mark_helper(game)
-            print(t['done_restart' if restart else 'done_in_game' if running else 'done'], flush=True)
-            if first is None:
-                if json.loads(config.read_text(encoding='utf-8')).get('account_pending') == 'choice':
-                    print(t['choose_in_guide'], flush=True)
-                print(t['first_save'], flush=True)
-            else:
-                print(t['confirm_browser'], flush=True)
+            if restart:
+                print(t['done_restart'], flush=True)
+            print(t['done'], flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)
@@ -743,10 +605,9 @@ def main(argv=None):
             with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
                 if not locked:
                     return report_error(t, t['busy'], dialog=False)
-                player = select_account(config, game, t)
+                select_account(config, game, choose=options.choose_account)
         except (OSError, ValueError) as error:
             return report_error(t, str(error), dialog=False)
-        print('approved' if player else 'pending')
         return 0
     try:
         return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account)

@@ -235,6 +235,8 @@ def save_account_settings(path, data, game, account, pending=None, *, reset_char
         identities = data.setdefault('cloud_identities', {})
         if old_scope and credentials.get('cloud_token'):
             identities[old_scope] = credentials
+            if pending:
+                data['cloud_switch_from'] = old_scope
         if new_scope:
             data.update(identities.pop(new_scope, {}))
         if not identities:
@@ -253,68 +255,24 @@ def save_account_settings(path, data, game, account, pending=None, *, reset_char
     write_private_config(path, data)
 
 
-def choose_pending_account(path, account):
-    path = path.resolve()
-    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
-        if not acquired:
-            raise OSError('The companion settings are busy.')
-        config = load_config(path)
-        if config.account_pending not in ('first', 'choice', 'save'):
-            raise ValueError('There is no pending account choice.')
-        if account not in {folder.name for folder in account_folders(config.game)}:
-            raise ValueError('The chosen account folder is no longer available.')
-        data = json.loads(path.read_text(encoding='utf-8'))
-        save_account_settings(path, data, config.game, account, 'save')
-
-
-def pending_player(config):
-    """Preview only the selected folder, or the sole discovered folder on a fresh install."""
-    if config.account_pending == 'save':
-        account = config.account
-    elif config.account_pending == 'first':
-        folders = account_folders(config.game)
-        account = folders[0].name if len(folders) == 1 else None
-    else:
-        account = None
-    if not account:
-        return None
-    try:
-        return discover(replace(config, account=account, account_pending=None), foreverlink_only=True)
-    except NoCharacterSave:
-        return None
-
-
-def approve_pending_account(path, account, expected):
-    path = path.resolve()
-    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
-        if not acquired:
-            raise OSError('The companion settings are busy.')
-        config = load_config(path)
-        player = pending_player(config)
-        if not player or player.saved.parent.name != account or player.id != expected:
-            raise ValueError('The displayed save changed. Review the folder and character again.')
-        data = json.loads(path.read_text(encoding='utf-8'))
-        save_account_settings(path, data, config.game, account, reset_character=True)
+def approval_candidates(config):
+    """Preview a save within each eligible folder without approving any of them."""
+    selected = config.account if config.account_pending in ('save', None) else None
+    for folder in account_folders(config.game, selected):
+        try:
+            player = discover(replace(config, account=folder.name, account_pending=None, name=None, realm=None),
+                              foreverlink_only=True)
+        except NoCharacterSave:
+            player = None
+        yield folder.name, player
 
 
 def first_player(config):
-    """Gate both upload paths on the approval recorded by the local pairing guide."""
-    if config.account_pending:
+    """Wait for the local page to approve, enroll and publish the first snapshot."""
+    if config.account_pending or config.cloud and not config.write_token:
         config = load_config(config.config_path)
-        if config.account_pending:
-            if pending_player(config):
-                raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
-            if config.account_pending == 'first' and len(account_folders(config.game)) > 1:
-                path = config.config_path
-                with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
-                    if acquired:
-                        data = json.loads(path.read_text(encoding='utf-8'))
-                        if data.get('account_pending') == 'first':
-                            save_account_settings(path, data, config.game, None, 'choice')
-                raise ValueError('Choose your WoW account in the ForeverLink Pairing guide.')
-            if config.account_pending == 'choice':
-                raise ValueError('Choose your WoW account in the ForeverLink Pairing guide.')
-            raise NoCharacterSave('Waiting for the first save. Log in with ForeverLink enabled, then run /reload.')
+        if config.account_pending or config.cloud and not config.write_token:
+            raise NoCharacterSave('Open ForeverLink Pairing to approve and link your WoW account.')
     return config, discover(config)
 
 
