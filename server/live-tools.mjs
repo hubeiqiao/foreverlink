@@ -65,7 +65,7 @@ export const liveTools = [
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Plan crafts and reagent purchases using the last observed bags and bank, ranked by default by profit per day (unit profit times an observed sales rate). Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE,
+    'Plan crafts and reagent purchases using the last observed bags, bank and mailbox, ranked by default by profit per day (unit profit times an observed sales rate). Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE,
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
@@ -838,6 +838,37 @@ export function inventoryCapture(snapshot, snapChar, liveChar, kind, now) {
   return {counts, meta}
 }
 
+// Mailbox stock from the last inbox read. daysLeft counts down from that read; COD letters are kept apart
+// because their items are not the player's until paid.
+export const MAIL_UNREAD = 'The mailbox has not been read yet. Open the mailbox once in game.'
+export function mailboxCapture(liveChar, now) {
+  const sec = liveChar?.sections?.mail
+  if (!Array.isArray(sec?.data?.mails)) return null
+  const elapsed = Math.max(0, (now - sec.eventTime) / 86400) || 0
+  const counts = new Map(), items = new Map()
+  let money = 0
+  for (const m of sec.data.mails) {
+    if (!m || typeof m !== 'object') continue
+    const daysLeft = Number.isFinite(m.days) ? Math.max(0, Math.round((m.days - elapsed) * 10) / 10) : null
+    if (Number.isSafeInteger(m.money) && m.money > 0) money += m.money
+    for (const row of Array.isArray(m.items) ? m.items : []) {
+      const [id, count] = Array.isArray(row) ? row : []
+      if (!(Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0)) continue
+      if (!(m.cod > 0)) counts.set(id, (counts.get(id) ?? 0) + count)
+      const it = items.get(id) ?? {count: 0, daysLeft: null, kinds: new Set(), cod: 0}
+      it.count += count
+      it.kinds.add(m.kind)
+      if (m.cod > 0) it.cod += count
+      if (daysLeft !== null && (it.daysLeft === null || daysLeft < it.daysLeft)) it.daysLeft = daysLeft
+      items.set(id, it)
+    }
+  }
+  const {shown, total} = sec.data
+  const notRead = Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown ? total - shown : 0
+  const meta = {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/mail', as_of: iso(sec.eventTime)}
+  return {counts, items, money, notRead, meta}
+}
+
 // Recipes that only work at one spot in the world. Left out of plans and of self-crafted
 // intermediates unless asked for, so a plan never quietly depends on travelling there.
 const LOCATION_BOUND = [
@@ -861,14 +892,17 @@ function craftPlan(live, snapshot, args, now, db, reference) {
   const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
   const bags = inventoryCapture(snapshot, snapChar, c, 'bags', now)
   const bank = inventoryCapture(snapshot, snapChar, c, 'bank', now)
-  const stockKnown = Boolean(bags || bank)
-  const stockSources = [bags?.meta, bank?.meta].filter(Boolean)
+  const mail = mailboxCapture(c, now)
+  const stockKnown = Boolean(bags || bank || mail)
+  const stockSources = [bags?.meta, bank?.meta, mail?.meta].filter(Boolean)
   const stockStamp = {src: stockSources.map(meta => meta.src).join(' + ') || 'owner inventory',
     as_of: stockSources.map(meta => meta.as_of).sort((a, b) => compareInstants(b, a))[0] ?? null}
   const stock = item => {
     const inBags = bags ? bags.counts.get(item) ?? 0 : null
     const inBank = bank ? bank.counts.get(item) ?? 0 : null
-    return {bags: inBags, bank: inBank, total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) : null}
+    const inMail = mail?.counts.get(item) ?? 0
+    return {bags: inBags, bank: inBank, ...(inMail ? {mail: inMail} : {}),
+      total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) + inMail : null}
   }
   const yieldOf = x => x.min > 0 ? ((x.min + (x.max ?? x.min)) / 2) : null
   const sets = recipeSets(c, snapChar)
@@ -1062,6 +1096,7 @@ function craftPlan(live, snapshot, args, now, db, reference) {
       vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
     bags: bags?.meta ?? missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
+    ...(mail ? {mail: mail.meta} : {}), // omitted when never read: craft answers sit near the response budget
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c, db, args)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
@@ -1071,7 +1106,8 @@ function craftPlan(live, snapshot, args, now, db, reference) {
       reagents: 'reagentCostCopper sums each reagent need (quantity per craft times crafts) at its cost. Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
-        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
+        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
+      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.`} : {})},
     plans: shown, ...(reference?.used ? {regionReference: reference.summary()} : {}),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }

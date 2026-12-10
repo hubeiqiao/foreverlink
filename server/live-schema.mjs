@@ -70,6 +70,19 @@ const scan = shape({at: number, market: house,
 })
 const objective = shape({objectiveText: text, type: oneOf('monster', 'item', 'object', 'event', 'log', 'spell', 'player',
   'money', 'progressbar', 'reputation'), done: boolean, have: number, need: number})
+const positive = value => Number.isSafeInteger(value) && value > 0 ? value : undefined
+const whole = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined
+// One inbox letter: stock only. A sender name survives only for the account's own characters.
+const mailLetter = shape({kind: oneOf('auction_expired', 'auction_cancelled', 'auction_sold', 'auction_outbid', 'auction_won',
+  'own_character', 'player', 'system'), days: value => number(value) >= 0 ? value : undefined, money: positive, cod: positive,
+  returned: boolean, from: value => typeof value === 'string' && value.length > 0 && value.length <= 64 ? text(value) : undefined,
+  items: list(tuple(2, positive, positive))})
+const mailRow = value => {
+  const row = mailLetter(value)
+  if (!row?.kind) return undefined
+  if (row.kind !== 'own_character') delete row.from
+  return row
+}
 const actionSlot = shape({slot: number, type: oneOf('spell', 'item', 'macro'), id: number, name: text})
 const sections = {
   player: shape({class: text, race: text, faction: text, region: number, level: number, money: number,
@@ -82,6 +95,7 @@ const sections = {
   skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
   bags: shape({money: number, items: list(stack), ammo: shape({id: number, count: number, usesAmmo: boolean})}),
   bank: shape({items: list(stack)}),
+  mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
   equip: equipment, repair,
@@ -152,7 +166,8 @@ const capabilities = new Set((
   'C_SpellBook.GetNumSpellBookSkillLines C_SpellBook.GetSpellBookItemInfo C_SpellBook.IsSpellBookItemLowRank UnitUsesAmmo ' +
   'UnitGUID GetPVPLifetimeStats GetPVPSessionStats GetPVPYesterdayStats GetPVPThisWeekStats UnitPVPRank GetPVPRankInfo ' +
   'GetPVPRankProgress UnitHonor GetHonorCurrency GetNumCompletedAchievements GetTotalAchievementPoints GetNumCompanions ' +
-  'C_MountJournal.GetMountIDs C_MountJournal.GetMountInfoByID C_PetJournal.GetNumPets C_ToyBox.GetNumLearnedToys'
+  'C_MountJournal.GetMountIDs C_MountJournal.GetMountInfoByID C_PetJournal.GetNumPets C_ToyBox.GetNumLearnedToys ' +
+  'GetInboxNumItems GetInboxHeaderInfo GetInboxItem GetInboxItemLink GetInboxInvoiceInfo'
 ).split(' '))
 const client = captured(shape({version: text, build: number, sinks: list(oneOf(...sinks)),
   caps: dictionary(key => capabilities.has(key), boolean), chatLogging: boolean, combatLogging: boolean}))

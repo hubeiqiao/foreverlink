@@ -27,7 +27,7 @@ from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 from character_context import character_matches, number, split_character_key
 from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config, player_body, saved_body, saved_records
 import processes
-from live_schema import project_market, project_upload
+from live_schema import SECTIONS, project, project_market, project_upload
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -42,6 +42,8 @@ FARM_DAYS = 14
 FARM_BATCH = 1200
 COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
 OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults'} | COMPANION_SECTIONS
+# Storage seen only while its window is open: the last capture survives sessions and restarts.
+OPENED_STORAGE = ('bank', 'mail')
 
 
 def line_time(line, now):
@@ -185,12 +187,13 @@ class State:
                 if farm_owner and cid != farm_owner:
                     continue
                 sections = character.get('sections') if isinstance(character, dict) else None
-                bank = sections.get('bank') if isinstance(sections, dict) else None
-                if (isinstance(bank, dict) and type(bank.get('eventTime')) in (int, float)
-                        and isinstance(bank.get('data'), dict) and isinstance(bank['data'].get('items'), list)):
-                    self.char(cid)['sections']['bank'] = bank
-                    if saved_state.get('currentCharacter') == cid:
-                        self.current = cid
+                for kind, rows in zip(OPENED_STORAGE, ('items', 'mails')):
+                    sec = sections.get(kind) if isinstance(sections, dict) else None
+                    if (isinstance(sec, dict) and type(sec.get('eventTime')) in (int, float)
+                            and isinstance(sec.get('data'), dict) and isinstance(sec['data'].get(rows), list)):
+                        self.char(cid)['sections'][kind] = sec
+                        if saved_state.get('currentCharacter') == cid:
+                            self.current = cid
         if history_path:
             try:
                 with gzip.open(history_path, 'rt') as f:
@@ -503,12 +506,16 @@ class State:
         if self.farm_owner and cid != self.farm_owner:
             return
         c = self.char(cid)
-        if kind == 'bank.unavailable':  # A failed read leaves the last successful bank capture usable.
+        if kind in ('bank.unavailable', 'mail.unavailable'):  # A failed read leaves the last capture usable.
             return
-        if kind == 'bank':
-            if not isinstance(body.get('items'), list):
+        if kind == 'mail':
+            if not isinstance(body.get('mails'), list):
                 return
-            previous = c['sections'].get('bank')
+            body = project(body, SECTIONS['mail'])  # the upload allowlist also governs local state
+        if kind in OPENED_STORAGE:
+            if not isinstance(body.get('items' if kind == 'bank' else 'mails'), list):
+                return
+            previous = c['sections'].get(kind)
             if previous:
                 # Log timestamps can distinguish changes within the same addon second.
                 recorded = previous['eventTime']

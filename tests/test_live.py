@@ -3,6 +3,7 @@
 Run: python3 -m unittest tests/test_live.py  (needs luajit on PATH)
 """
 import json
+import shutil
 import subprocess
 import tempfile
 import time
@@ -292,6 +293,73 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([rows[0][k] for k in ('item', 'quantity', 'gross', 'depositReturned', 'cut', 'net')],
                          [3827, 2, 1000, 10, 50, 960])
         self.assertEqual([rows[0]['house'], rows[1]['item'], rows[1]['quantity']], ['neutral', 2453, 3])
+
+    def test_mailbox_stock_from_addon(self):
+        snap = self.state_from(as_general_log(addon_lines('mail'))).snapshot()
+        mail = snap['characters']['id-Hunterx']['sections']['mail']['data']
+        self.assertEqual([mail['shown'], mail['total'], mail['unresolved']], [50, 60, 1])
+        self.assertEqual(mail['mails'][1], {'kind': 'own_character', 'from': 'Altx', 'days': 29.4, 'items': [[2771, 10]]})
+        self.assertEqual(mail['mails'][2], {'kind': 'auction_expired', 'days': 1.5, 'items': [[21277, 1], [21277, 1]]})
+        self.assertEqual(mail['mails'][0], {'kind': 'player', 'money': 500, 'days': 12.5, 'items': [[2589, 20]]})
+        text = json.dumps(snap)
+        for private in ('PrivatePlayerSender', 'PrivateSubjectLine', 'PrivateAltSubject', 'PrivateSystemSubject', 'Fixture Herald'):
+            self.assertNotIn(private, text)
+
+    def test_mailbox_survives_both_allowlists(self):
+        st = self.state_from(as_general_log(addon_lines('mail')))
+        section = st.data['characters']['id-Hunterx']['sections']['mail']
+        # A tampered capture: unknown fields and a player sender name must not leave the PC or reach the Worker.
+        tamper = {'from': 'PrivatePlayerSender', 'subject': 'PrivateSubjectLine', 'body': 'PrivateBody',
+                  'sender': 'PrivatePlayerSender'}
+        section['data']['mails'][0].update(tamper)
+        section['data'].update({'subject': 'PrivateSubjectLine', 'body': 'PrivateBody'})
+        upload = live.project_upload(st.snapshot(include_market=False))
+        mail = upload['characters']['id-Hunterx']['sections']['mail']['data']
+        self.assertEqual(mail['mails'][0], {'kind': 'player', 'money': 500, 'days': 12.5, 'items': [[2589, 20]]})
+        self.assertEqual(mail['mails'][1]['from'], 'Altx')
+        self.assertEqual([mail['shown'], mail['total'], mail['unresolved'], len(mail['mails'])], [50, 60, 1, 6])
+        self.assertNotIn('Private', json.dumps(upload))
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        # The Worker projects again on its own: send it the tampered section directly.
+        both = {**upload, 'characters': {'id-Hunterx': {'sections': {'mail': section}}}}
+        script = ("import {projectLive} from './server/live-schema.mjs';import fs from 'node:fs';"
+                  "process.stdout.write(JSON.stringify(projectLive(JSON.parse(fs.readFileSync(0, 'utf8')))))")
+        out = subprocess.run([node, '--input-type=module', '-e', script], input=json.dumps(both), cwd=ROOT,
+                             check=True, capture_output=True, text=True).stdout
+        self.assertEqual(json.loads(out)['characters']['id-Hunterx']['sections']['mail']['data'], mail)
+        self.assertNotIn('Private', out)
+
+    def test_mailbox_ingest_keeps_stock_only_and_survives_restart(self):
+        now = 1796400010
+        state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')
+
+        def emit(state, session, seq, kind, offset, data):
+            state.feed_general(f'FLK1 {session} {seq} {kind} 1/1 {now + offset} {json.dumps(data)}')
+
+        def mail(state):
+            return state.snapshot(include_market=False)['characters']['id-Fixture']['sections']['mail']
+
+        emit(state, 'A', 1, 'player', -10, {'name': 'Fixture'})
+        emit(state, 'A', 2, 'mail', -8, {'shown': 2, 'total': 2, 'mails': [
+            {'kind': 'player', 'from': 'PrivatePlayerSender', 'subject': 'PrivateSubjectLine', 'body': 'PrivateBody',
+             'days': 2.5, 'items': [[2589, 4], ['bad', 1]]},
+            {'kind': 'own_character', 'from': 'Altx', 'cod': 0, 'money': 75, 'days': 9},
+            {'kind': 'unknown-kind', 'items': [[1, 1]]},
+        ]})
+        original = mail(state)
+        self.assertEqual(original['data'], {'shown': 2, 'total': 2, 'mails': [
+            {'kind': 'player', 'days': 2.5, 'items': [[2589, 4]]},
+            {'kind': 'own_character', 'money': 75, 'days': 9, 'from': 'Altx'}]})
+        emit(state, 'A', 3, 'mail', -9, {'mails': []})  # older read
+        emit(state, 'B', 1, 'player', -4, {'name': 'Fixture'})
+        emit(state, 'B', 2, 'mail.unavailable', -3, {'reason': 'fixture'})
+        self.assertEqual(mail(state), original)
+        path = self.dir / 'live-state.json'
+        live.write_json(path, state.snapshot(include_market=False))
+        restarted = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture', saved_state=live.read_json(path))
+        self.assertEqual(mail(restarted), original)
 
     def test_mail_dedup_and_privacy(self):
         lines = addon_lines('sales')

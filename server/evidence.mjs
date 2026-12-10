@@ -37,9 +37,9 @@ export function evidenceFor(name, out, inputs, id, args) {
   const char = snapshot?.characters?.find(x => x.id === id)
   const rows = new Map()
   const put = (src, as_of) => rows.set(src, {src, as_of: iso(as_of)})
-  const inventoryOnly = name === 'character' && ['bank', 'bags'].includes(args?.section)
+  const inventoryOnly = name === 'character' && ['bank', 'bags', 'mail'].includes(args?.section)
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
-  for (const kind of ['bank', 'bags']) {
+  for (const kind of ['bank', 'bags', 'mail']) {
     const capture = inventory?.[kind]
     if (capture?.src) put(capture.src, capture.as_of)
   }

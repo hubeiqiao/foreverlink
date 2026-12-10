@@ -438,10 +438,51 @@ if scenario == "sales" then
     if i == 4 then return "buyer", "Other item", "PrivateSeller", 200, 200 end
   end
   function C_Item.GetItemInfoInstant(name) if name == "Potion" then return 3827 end end
-  function GetInboxItem(i)
+  function GetInboxItem(i, slot)
+    if slot ~= 1 then return end
     if i == 2 or i == 3 then return "Bruiseweed", 2453, nil, 3 end
     if i == 5 then return "Potion", 3827, nil, 2 end
   end
+end
+local mailReads = 0
+if scenario == "mail" then
+  -- Synthetic inbox: 60 letters, 50 visible. An alt of this account logged in earlier with ForeverLink.
+  ForeverLinkDB = { last = { player = { t = now - 3600, owner = "Altx-Dawnbringer", body = "{}" } } }
+  AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  AUCTION_SOLD_MAIL_SUBJECT = "Auction successful: %s"
+  ATTACHMENTS_MAX_RECEIVE = 12
+  local inbox = {
+    { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", money = 500, days = 12.5, canReply = true,
+      items = { { "Linen Cloth", 2589, 20 } } },
+    { sender = "Altx", subject = "PrivateAltSubject", days = 29.4, canReply = true, items = { { "Fixture Ore", 2771, 10 } } },
+    { sender = "Fixture Auction House", subject = "Auction expired: Mechanical Yeti", days = 1.5,
+      items = { { "Mechanical Yeti", 21277, 1 }, [3] = { "Mechanical Yeti", 21277, 1 } } },
+    { sender = "Fixture Auction House", subject = "Auction successful: Fixture Potion", money = 960, days = 29 },
+    { sender = "Fixture Herald", subject = "PrivateSystemSubject", days = 2.25, legacy = true,
+      items = { { "Fixture Gift", 9001, 2 } } },
+    { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 3, canReply = true, cod = 5000,
+      returned = true, items = { { "Fixture Unknown", nil, 1 } } },
+  }
+  for i = #inbox + 1, 50 do inbox[i] = { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 20, canReply = true } end
+  function GetInboxNumItems() return 50, 60 end
+  function GetInboxHeaderInfo(i)
+    mailReads = mailReads + 1
+    local m = inbox[i]
+    return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, m.days, m.items and true or nil, false,
+      m.returned or false, false, m.canReply or false, false
+  end
+  function GetInboxInvoiceInfo(i) if i == 4 then return "seller", "Fixture Potion", "PrivateBuyer", 1000, 1000, 10, 50 end end
+  function GetInboxItem(i, slot)
+    local row = inbox[i].items and inbox[i].items[slot]
+    if not row then return end
+    if inbox[i].legacy then return row[1], 133784, row[3], 1, true end -- older order: no item ID
+    return row[1], row[2], 133784, row[3], 1, true
+  end
+  function GetInboxItemLink(i, slot)
+    local row = inbox[i].items and inbox[i].items[slot]
+    if row and row[2] then return "|cffffffff|Hitem:" .. row[2] .. "::::::::60:::::|h[" .. row[1] .. "]|h|r" end
+  end
+  function GetInboxText() error("mail body read") end
 end
 Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
@@ -553,6 +594,39 @@ if scenario == "sales" or legacy then
     fire("MAIL_INBOX_UPDATE"); drain()
     fire("MAIL_CLOSED")
   end
+end
+if scenario == "mail" then
+  local function mailRecords()
+    local out = {}
+    for _, line in ipairs(lines) do
+      local body = line:match("^FLK1 %S+ %d+ mail 1/1 %d+ (.*)$")
+      if body then out[#out + 1] = body end
+    end
+    return out
+  end
+  fire("MAIL_INBOX_UPDATE"); drain()
+  assert(mailReads == 0, "inbox read while the mailbox was closed")
+  fire("MAIL_SHOW")
+  for _ = 1, 5 do fire("MAIL_INBOX_UPDATE") end
+  drain()
+  assert(#mailRecords() == 1, "one mailbox record per burst of inbox updates")
+  local mail = mailRecords()[1]
+  assert(mail:find('"shown":50', 1, true) and mail:find('"total":60', 1, true), "inbox cap not recorded")
+  assert(mail:find('{"days":12.5000,"items":[[2589,20]],"kind":"player","money":500}', 1, true), "player mail stock missing")
+  assert(mail:find('{"days":29.4000,"from":"Altx","items":[[2771,10]],"kind":"own_character"}', 1, true), "own-alt mail missing")
+  assert(mail:find('{"days":1.5000,"items":[[21277,1],[21277,1]],"kind":"auction_expired"}', 1, true), "expired auction items missing")
+  assert(mail:find('{"days":29,"kind":"auction_sold","money":960}', 1, true), "auction sale money missing")
+  assert(mail:find('{"days":2.2500,"items":[[9001,2]],"kind":"system"}', 1, true), "older GetInboxItem order not read")
+  assert(mail:find('{"cod":5000,"days":3,"kind":"player","returned":true}', 1, true), "COD letter missing")
+  assert(mail:find('"unresolved":1', 1, true), "unresolved attachment not counted")
+  for _, private in ipairs({ "PrivatePlayerSender", "PrivateSubjectLine", "PrivateAltSubject", "PrivateSystemSubject",
+    "Fixture Herald", "Fixture Auction House", "PrivateBuyer", "Mechanical Yeti" }) do
+    assert(not mail:find(private, 1, true), "mail record leaked " .. private)
+  end
+  -- Closing before the deferred read records nothing.
+  fire("MAIL_INBOX_UPDATE"); fire("MAIL_CLOSED"); drain()
+  assert(#mailRecords() == 1, "inbox read after the mailbox closed")
+  assert(not table.concat(lines, "\n"):find(" mail.unavailable ", 1, true), "closed mailbox reported as unavailable")
 end
 if scenario == "sales-query" then
   fire("AUCTION_HOUSE_SHOW")

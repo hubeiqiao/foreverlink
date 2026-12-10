@@ -29,6 +29,7 @@ Everything is about your own character. Records update when the game reports a c
 | Stats, resistances and buffs | Gear or buffs change, and again when combat ends |
 | Bags and gold | Your bags or money change |
 | Bank | You open the bank |
+| Mailbox items, money and COD | You open the mailbox |
 | Quests | Your quest log changes; NPC dialogs also record which quests an NPC offers |
 | Professions and recipes | Skills change or you open a profession window |
 | Reputation, talents and legacy tree | They change |
@@ -43,7 +44,7 @@ Everything is about your own character. Records update when the game reports a c
 
 When you enter the world, the addon also sends a full copy of every area above, a status record, and a heartbeat every two minutes so the companion can tell "nothing changed" from "the addon stopped".
 
-It does not record chat text, macro text, other players' names or mail senders. Auction mail is read only for your own sales, expiries and cancellations.
+It does not record chat text, macro text, mail text or subjects, other players' names or mail senders. The mailbox read keeps each letter's items, money, COD, days left and kind (auction, your own character, another player or the game), plus the sender's name only when it is one of your own characters.
 
 ### What the addon changes in your client
 
@@ -65,6 +66,7 @@ With ForeverLink Cloud, the companion uploads live changes at the interval the s
 | --- | --- |
 | Gear, bags, gold, quests, position, buffs | Nothing: 1–3 seconds |
 | Bank contents | Open the bank |
+| Mailbox contents | Open the mailbox |
 | Recipes | Open the profession window |
 | Auction prices | Run a scan with Auctionator or DungeonsForeverProf, then close the auction house |
 | Repair cost | Open a merchant |

@@ -83,6 +83,31 @@ def equipment_row(value):
     return project(value, schema)
 
 
+MAIL_KINDS = ('auction_expired', 'auction_cancelled', 'auction_sold', 'auction_outbid', 'auction_won', 'own_character',
+              'player', 'system')
+
+
+def whole(value):
+    return value if type(value) is int and value >= 0 else DROP
+
+
+def positive(value):
+    return value if type(value) is int and value > 0 else DROP
+
+
+def mail_row(value):
+    """One inbox letter: stock only. A sender name survives only for the account's own characters."""
+    row = project(value, {'kind': choice(*MAIL_KINDS), 'money': positive, 'cod': positive, 'returned': bool,
+                          'items': [(positive, positive)],
+                          'days': lambda v: v if type(v) in (int, float) and math.isfinite(v) and v >= 0 else DROP,
+                          'from': lambda v: v if isinstance(v, str) and 0 < len(v) <= 64 else DROP})
+    if row is DROP or 'kind' not in row:
+        return DROP
+    if row['kind'] != 'own_character':
+        row.pop('from', None)
+    return row
+
+
 def action_slot(value):
     schema = fields(numbers='slot id', strings='type')
     if isinstance(value, dict) and value.get('type') in ('spell', 'item'):
@@ -101,6 +126,7 @@ SECTIONS = {
     'skills': fields(skills=[fields(numbers='rank max bonus skillLine', strings='name kind')]),
     'bags': fields(numbers='money', items=[PAIR], ammo=fields(numbers='id count', flags='usesAmmo')),
     'bank': fields(items=[PAIR]),
+    'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),
     'prices': PRICES, 'pricesSaved': PRICES, 'pricesNeutral': PRICES,
     'equip': fields(items=[equipment_row]),

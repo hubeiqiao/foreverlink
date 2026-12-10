@@ -1203,6 +1203,86 @@ local function readAuctionMail()
   emitAuctionResults(owner)
 end
 
+-- Account characters seen by this addon, keyed "Name-Realm". Mail from one of them keeps its sender name.
+local function rememberCharacters()
+  db.characters = type(db.characters) == "table" and db.characters or {}
+  db.characters[characterKey()] = true
+  for _, entry in ipairs(db.auctionResults or {}) do
+    if type(entry.owner) == "string" then db.characters[entry.owner] = true end
+  end
+  for _, entry in pairs(db.last or {}) do
+    if type(entry) == "table" and type(entry.owner) == "string" then db.characters[entry.owner] = true end
+  end
+end
+
+local function ownCharacter(sender)
+  if type(sender) ~= "string" or sender == "" then return end
+  local name, realm = sender:match("^([^%-]+)%-?(.*)$")
+  if not name then return end
+  local _, myRealm = UnitFullName("player")
+  if realm == "" then realm = (myRealm and myRealm ~= "") and myRealm or GetRealmName() end
+  if db.characters and db.characters[name .. "-" .. realm] then return name end
+end
+
+-- GetInboxItem returns name, itemID, texture, count, quality, canUse on current clients and
+-- name, texture, count, quality, canUse on older ones.
+local function inboxAttachment(mail, slot)
+  local name, a, b, c, d = api(GetInboxItem, mail, slot)
+  if not name then return end
+  local id, count
+  if type(d) == "boolean" then count = b else id, count = type(a) == "number" and a or nil, c end
+  id = id or itemIDFromLink(api(GetInboxItemLink, mail, slot)) or invoiceItemID(name)
+  return id, type(count) == "number" and count > 0 and count or 1
+end
+
+-- Kind of an inbox letter. Auction kinds need a letter nobody can reply to, so a player cannot fake one by subject.
+local function mailKind(sender, subject, canReply, isGM, invoice)
+  if isGM then return "system" end
+  if not canReply then
+    if invoice == "seller" or invoice == "seller_temp_invoice" then return "auction_sold" end
+    if invoice == "buyer" then return "auction_won" end
+    for _, row in ipairs({ { AUCTION_EXPIRED_MAIL_SUBJECT, "auction_expired" }, { AUCTION_REMOVED_MAIL_SUBJECT, "auction_cancelled" },
+      { AUCTION_OUTBID_MAIL_SUBJECT, "auction_outbid" }, { AUCTION_WON_MAIL_SUBJECT, "auction_won" },
+      { AUCTION_SOLD_MAIL_SUBJECT, "auction_sold" } }) do
+      if auctionSubject(row[1], subject) then return row[2] end
+    end
+  end
+  local own = ownCharacter(sender)
+  if own then return "own_character", own end
+  return canReply and "player" or "system"
+end
+
+-- Read-only snapshot of the visible inbox: attachments, money, COD and expiry per letter.
+-- Never stores letter text; other players' names and all subjects are dropped here.
+local function collectMail()
+  if not (GetInboxNumItems and GetInboxHeaderInfo) then return nil, "no inbox API" end
+  local shown, total = GetInboxNumItems()
+  shown = tonumber(shown) or 0
+  local slots = tonumber(ATTACHMENTS_MAX_RECEIVE) or 12
+  local mails, unresolved = {}, 0
+  for i = 1, shown do
+    local _, _, sender, subject, money, cod, days, hasItem, _, returned, _, canReply, isGM = GetInboxHeaderInfo(i)
+    local invoice = GetInboxInvoiceInfo and api(GetInboxInvoiceInfo, i)
+    local kind, from = mailKind(sender, subject, canReply, isGM, invoice)
+    local items = {}
+    if hasItem then
+      for slot = 1, slots do
+        local id, count = inboxAttachment(i, slot)
+        if id then items[#items + 1] = { id, count }
+        elseif count then unresolved = unresolved + 1 end
+      end
+    end
+    money = type(money) == "number" and money > 0 and money or nil
+    cod = type(cod) == "number" and cod > 0 and cod or nil
+    if #items > 0 or money or cod then
+      mails[#mails + 1] = { kind = kind, from = from, money = money, cod = cod, returned = returned and true or nil,
+        days = type(days) == "number" and math.floor(days * 100) / 100 or nil, items = #items > 0 and items or nil }
+    end
+  end
+  return { shown = shown, total = math.max(tonumber(total) or shown, shown),
+    unresolved = unresolved > 0 and unresolved or nil, mails = mails }
+end
+
 local function emitAuctionScan(openedAt)
   if not (db.sinks.clog and C_Log and C_Log.LogMessage) then return end
   local prof = type(DungeonsForeverProfDB) == "table" and DungeonsForeverProfDB.prof
@@ -1675,7 +1755,7 @@ end
 
 local collectors = {
   player = collectPlayer, quests = collectQuests, skills = collectSkills,
-  recipes = collectRecipes, bags = collectBags, bank = collectBank,
+  recipes = collectRecipes, bags = collectBags, bank = collectBank, mail = collectMail,
   lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
   stats = collectStats, pet = collectPet, auras = collectAuras, meta = collectMeta, repair = collectRepair,
   actionbars = collectActionbars, macros = collectMacros, spellbook = collectSpellbook, pvp = collectPvp,
@@ -1684,6 +1764,7 @@ local collectors = {
 
 local schedule
 local function run(kind)
+  if kind == "mail" and not mailboxOpen then return end -- read only while the mailbox is open
   if (kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "actionbars" or kind == "macros")
     and api(InCombatLockdown) then
     pending[kind] = true
@@ -1790,7 +1871,8 @@ local function capabilities()
     "GetPVPLifetimeStats", "GetPVPSessionStats", "GetPVPYesterdayStats", "GetPVPThisWeekStats", "UnitPVPRank", "GetPVPRankInfo",
     "GetPVPRankProgress", "UnitHonor", "GetHonorCurrency", "GetNumCompletedAchievements", "GetTotalAchievementPoints",
     "GetNumCompanions", "C_MountJournal.GetMountIDs", "C_MountJournal.GetMountInfoByID", "C_PetJournal.GetNumPets",
-    "C_ToyBox.GetNumLearnedToys" }) do
+    "C_ToyBox.GetNumLearnedToys", "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxItem", "GetInboxItemLink",
+    "GetInboxInvoiceInfo" }) do
     caps[p] = has(p)
   end
   return caps
@@ -1863,6 +1945,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     setCombatLogging()
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
+    pcall(rememberCharacters)
     emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
       chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
     C_Timer.After(2, probe)
@@ -1942,6 +2025,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     mailboxOpen = event == "MAIL_SHOW"
   elseif event == "MAIL_INBOX_UPDATE" then
     pcall(readAuctionMail)
+    schedule("mail", 1) -- one inbox read per burst of updates
   elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
     pcall(recordOffers, event)
   elseif event == "BANKFRAME_CLOSED" then
