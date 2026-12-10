@@ -27,7 +27,7 @@ from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 from character_context import character_matches, number, split_character_key
 from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config, player_body, saved_body, saved_records
 import processes
-from live_schema import SECTIONS, project, project_market, project_upload
+from live_schema import DROP, SECTIONS, THREAT, project, project_market, project_upload
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -503,6 +503,14 @@ class State:
         if kind == 'combatIdentity':
             if cid == self.farm_owner and rec['source'] != 'savedvariables':
                 self.combat.mark(rec['eventTime'], body.get('player'), body.get('pet'), body.get('instance'))
+            return
+        if kind == 'threat':
+            # The addon's own threat summary for one encounter; it joins that encounter's combat-log record.
+            if cid == self.farm_owner and rec['source'] != 'savedvariables':
+                summary = project(body, THREAT)
+                if summary is not DROP and all(k in summary for k in THREAT):
+                    self.combat.add_threat(summary)
+                    self.changed = True
             return
         if self.farm_owner and cid != self.farm_owner:
             return

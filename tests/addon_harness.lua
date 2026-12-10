@@ -3,7 +3,7 @@
 -- Usage: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua [scenario]
 local path, scenario = arg[1], arg[2] or "basic"
 local lines = {}
-local handlers, timers = {}, {}
+local handlers, timers, createdFrames = {}, {}, {}
 local now = 1796400000
 
 local function chatFrame(name, shown)
@@ -62,6 +62,7 @@ function CreateFrame(kind, name)
     return f
   end
   local f = { events = {} }
+  createdFrames[#createdFrames + 1] = f
   function f:RegisterEvent(e) self.events[e] = true end
   function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
   function f:SetSize() end
@@ -506,6 +507,21 @@ C_TradeSkillUI = {
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
+-- Threat: the stub fails loudly if the addon asks about any unit pair except the player against target/boss1-4.
+local threatClock, threatUnits, threatValues, threatReads = 1000, {}, {}, {}
+if scenario == "threat" then
+  function GetTime() return threatClock end
+  local exists = UnitExists
+  function UnitExists(unit) return threatUnits[unit] or exists(unit) end
+  function UnitDetailedThreatSituation(unit, mob)
+    assert(unit == "player", "read another unit's threat: " .. tostring(unit))
+    assert(mob == "target" or tostring(mob):match("^boss[1-4]$"), "unexpected threat unit " .. tostring(mob))
+    threatReads[#threatReads + 1] = mob
+    local row = threatValues[mob]
+    if row == "secret" then error("attempt to compare a secret value") end
+    if row then return row[1], row[2], row[3], row[3], 1000 end
+  end
+end
 local chunk = assert(loadfile(path))
 chunk("ForeverLink")
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
@@ -678,6 +694,44 @@ if containers then
   -- Closing the bank before the deferred read must not record an empty bank.
   fire("BANKFRAME_OPENED"); fire("BANKFRAME_CLOSED"); drain()
   assert(#records("bank") == 2, "bank read after it closed")
+end
+if scenario == "threat" then
+  local main
+  for _, f in ipairs(createdFrames) do if f.events.ENCOUNTER_START then main = f end end
+  assert(main and main.events.UNIT_THREAT_LIST_UPDATE and main.events.UNIT_THREAT_SITUATION_UPDATE, "threat events not registered")
+  threatUnits.target, threatUnits.boss1 = true, true
+  threatValues.target, threatValues.boss1 = { false, 1, 60 }, { false, 1, 70 }
+  fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  assert(#threatReads == 0, "threat read outside an encounter")
+  fire("ENCOUNTER_START", 1084, "Onyxia", 9, 40)
+  assert(#threatReads == 2, "encounter start should read target and boss1 once")
+  threatClock = 1000.1
+  threatValues.boss1 = { true, 3, 100 }
+  local queued = #timers
+  for _ = 1, 3 do fire("UNIT_THREAT_SITUATION_UPDATE", "player") end
+  assert(#threatReads == 2 and #timers == queued + 1, "threat reads are not throttled to one trailing read")
+  threatClock = 1000.6; drain()
+  threatClock = 1001.2; threatValues.boss1 = { false, 2, 95 }; fire("UNIT_THREAT_LIST_UPDATE", "boss1"); drain()
+  threatClock = 1001.8; threatValues.boss1 = { true, 3, 100 }; fire("UNIT_THREAT_LIST_UPDATE", "boss1"); drain()
+  threatClock = 1002.4; threatValues.target = "secret"; fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  local reads = #threatReads
+  assert(reads == 10, "expected five passes over two units, got " .. reads)
+  fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1); drain()
+  threatClock = 1010; fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  assert(#threatReads == reads, "threat read after the encounter ended")
+  local record = assert(table.concat(lines, "\n"):match(" threat 1/1 %d+ ([^\n]+)"), "missing threat record")
+  for _, part in ipairs({ '"id":1084', '"maxPct":100', '"aggroCount":2', '"samples":5' }) do
+    assert(record:find(part, 1, true), "threat record lacks " .. part .. ": " .. record)
+  end
+  local hello = {}
+  for _, line in ipairs(lines) do
+    local chunk = line:match("^FLK1 %S+ %d+ hello %d+/%d+ %d+ (.*)$")
+    if chunk then hello[#hello + 1] = chunk end
+  end
+  assert(table.concat(hello):find('"UnitDetailedThreatSituation":true', 1, true), "threat API missing from capabilities")
+end
+if scenario ~= "threat" then
+  assert(not table.concat(lines, "\n"):find(" threat 1/", 1, true), "threat record without the threat API")
 end
 if scenario ~= "no-state-apis" then
   -- Same clock as the records above: tests/make_live_fixture.py observes them all at one fixed time.

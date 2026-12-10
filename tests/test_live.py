@@ -727,6 +727,13 @@ class LiveTest(unittest.TestCase):
         for secret in ('Player-1-', 'Pet-1-', 'OtherName', 'Target', 'OtherPetLabel', 'combatIdentity'):
             self.assertNotIn(secret, json.dumps(snap))
 
+    def test_addon_threat_summary_waits_for_its_encounter(self):
+        st = self.state_from(as_general_log(addon_lines('threat')), farm_owner='id-Hunterx')
+        summary, = st.combat.threat
+        self.assertEqual({k: summary[k] for k in ('id', 'maxPct', 'aggroCount', 'samples')},
+                         {'id': 1084, 'maxPct': 100, 'aggroCount': 2, 'samples': 5})
+        self.assertNotIn('threat', st.snapshot()['characters']['id-Hunterx']['sections'])
+
     def test_combat_attributes_owned_pet_when_advanced_block_describes_target(self):
         at = 1796400000
         st = live.State(fake_alias, now=lambda: at + 120, farm_owner='id-Hunterx')

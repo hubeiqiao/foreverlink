@@ -212,6 +212,7 @@ const combat = shape({key: eventKey, id: number, encounter: text, difficulty: nu
     killedBy: list(shape({id: number, name: text, at: number}))}),
   split: shape({owner: shape({boss: number, adds: number}), pet: shape({boss: number, adds: number})}),
   rank: nullable(shape({rank: number, players: number, sharePct: number})),
+  threat: nullable(shape({maxPct: number, aggroCount: number, samples: number})),
 })
 
 // The Durable Object stores each encounter as one row of at most COMBAT_RECORD_BYTES UTF-8 bytes.
@@ -230,6 +231,7 @@ export const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 &
     killedBy: (e.taken.killedBy ?? []).slice(0, 3).map(a => pick(a, ['id', 'name', 'at']))}} : {}),
   ...(e.split ? {split: pick(e.split, ['owner', 'pet'])} : {}),
   ...(e.rank ? {rank: pick(e.rank, ['rank', 'players', 'sharePct'])} : {}),
+  ...(e.threat ? {threat: pick(e.threat, ['maxPct', 'aggroCount', 'samples'])} : {}),
 } : null
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})

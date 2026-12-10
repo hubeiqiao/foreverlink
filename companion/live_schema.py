@@ -191,7 +191,10 @@ COMBAT = fields(numbers='id difficulty start damage petDamage deaths petDeaths o
                 taken=fields(numbers='total', abilities=[fields(numbers='id damage hits', strings='name')],
                              killedBy=[fields(numbers='id at', strings='name')]),
                 split=fields(owner=fields(numbers='boss adds'), pet=fields(numbers='boss adds')),
-                rank=fields(numbers='rank players sharePct'))
+                rank=fields(numbers='rank players sharePct'),
+                threat=fields(numbers='maxPct aggroCount samples'))
+# The addon's per-encounter threat summary before it joins the combat-log record.
+THREAT = fields(numbers='id at maxPct aggroCount samples')
 SOURCE = choice('savedvariables', 'general.log', 'general.log:clog', 'general.log:console', 'combatlog')
 META = fields(numbers='eventTime observedAt', lineTime=NULL_NUM, source=SOURCE)
 SOURCE_STATS = fields(numbers='lastLineAt gaps')

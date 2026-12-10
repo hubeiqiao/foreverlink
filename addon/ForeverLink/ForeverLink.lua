@@ -204,7 +204,7 @@ local function emit(kind, payload, force)
   lastHash[kind] = body
   seq = seq + 1
   db.last = db.last or {}
-  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" then
+  if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" and kind ~= "threat" then
     db.last[kind] = { t = time(), body = body, owner = characterKey(), session = session }
   end
   local now = time()
@@ -1872,7 +1872,7 @@ local function capabilities()
     "GetPVPRankProgress", "UnitHonor", "GetHonorCurrency", "GetNumCompletedAchievements", "GetTotalAchievementPoints",
     "GetNumCompanions", "C_MountJournal.GetMountIDs", "C_MountJournal.GetMountInfoByID", "C_PetJournal.GetNumPets",
     "C_ToyBox.GetNumLearnedToys", "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxItem", "GetInboxItemLink",
-    "GetInboxInvoiceInfo" }) do
+    "GetInboxInvoiceInfo", "UnitDetailedThreatSituation" }) do
     caps[p] = has(p)
   end
   return caps
@@ -1925,6 +1925,43 @@ local function ownLootMoney(msg)
   if copper > 0 then return copper end
 end
 
+-- Boss threat: only the player's own threat against the target and boss1-4, read at most twice a second while an
+-- encounter is active. One summary per encounter; nothing about any other unit's threat is read.
+local THREAT_UNITS = { "target", "boss1", "boss2", "boss3", "boss4" }
+local THREAT_INTERVAL = 0.5
+local threat
+
+local function readThreat()
+  if not threat or type(UnitDetailedThreatSituation) ~= "function" then return end
+  local now = (GetTime and GetTime()) or 0
+  if now - threat.readAt < THREAT_INTERVAL then
+    if not threat.queued and C_Timer and C_Timer.After then
+      threat.queued = true
+      C_Timer.After(THREAT_INTERVAL - (now - threat.readAt), function()
+        if threat then threat.queued = false; readThreat() end
+      end)
+    end
+    return
+  end
+  threat.readAt = now
+  local read, aggro = false, false
+  for _, unit in ipairs(THREAT_UNITS) do
+    -- Restricted (secret) values on newer clients fail the comparisons inside pcall and are skipped.
+    pcall(function()
+      if not UnitExists(unit) then return end
+      local isTanking, status, scaledPct = UnitDetailedThreatSituation("player", unit)
+      if status == nil and scaledPct == nil then return end
+      read = true
+      if type(scaledPct) == "number" and scaledPct > threat.maxPct then threat.maxPct = math.min(scaledPct, 100) end
+      if isTanking == true or status == 3 then aggro = true end
+    end)
+  end
+  if not read then return end
+  threat.samples = threat.samples + 1
+  if aggro and not threat.tanking then threat.aggroCount = threat.aggroCount + 1 end
+  threat.tanking = aggro
+end
+
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
     ForeverLinkDB = ForeverLinkDB or {}
@@ -1940,6 +1977,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
       pcall(frame.RegisterEvent, frame, e)
+    end
+    if type(UnitDetailedThreatSituation) == "function" then
+      pcall(frame.RegisterEvent, frame, "UNIT_THREAT_LIST_UPDATE")
+      pcall(frame.RegisterEvent, frame, "UNIT_THREAT_SITUATION_UPDATE")
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
     setCombatLogging()
@@ -2012,6 +2053,20 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     emit("encounter", { phase = event == "ENCOUNTER_START" and "start" or "end", id = arg1, name = name,
       difficulty = difficulty, size = size, success = success == 1, at = time(), instance = select(1, GetInstanceInfo()) }, true)
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
+    if event == "ENCOUNTER_START" then
+      threat = type(UnitDetailedThreatSituation) == "function" and type(arg1) == "number"
+        and { id = arg1, maxPct = 0, aggroCount = 0, samples = 0, tanking = false, readAt = -math.huge } or nil
+      readThreat()
+    elseif threat then
+      local done = threat
+      threat = nil
+      if done.id == arg1 and done.samples > 0 then
+        emit("threat", { id = done.id, maxPct = math.floor(done.maxPct * 10 + 0.5) / 10, aggroCount = done.aggroCount,
+          samples = done.samples, at = time() }, true)
+      end
+    end
+  elseif event == "UNIT_THREAT_LIST_UPDATE" or event == "UNIT_THREAT_SITUATION_UPDATE" then
+    if threat then readThreat() end
   elseif event == "BOSS_KILL" then
     emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
   elseif event == "AUCTION_HOUSE_SHOW" then

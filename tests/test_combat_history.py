@@ -217,6 +217,7 @@ class CombatMetricsTest(unittest.TestCase):
         rows.append((4 * 3600 - 1, ['ENCOUNTER_END', '1084', '雪' * 130, '9', '40', '1']))
         record = self.report(rows)
         record['instance'] = '雪' * 120
+        record['threat'] = {'maxPct': 99.9, 'aggroCount': 999, 'samples': 28800}
         clean = live_schema.project(record, live_schema.COMBAT)
         size = len(json.dumps(clean, ensure_ascii=False, separators=(',', ':')).encode())
         self.assertEqual(len(clean['casts']['abilities']), 12)
@@ -240,6 +241,41 @@ class CombatMetricsTest(unittest.TestCase):
         self.assertEqual((record['casts']['total'], record['taken']['killedBy'][0]['id']), (4, 18435))
         self.assertEqual(record['rank']['players'], 4)
         self.assertIsNotNone(record['mana'])
+
+    def test_addon_threat_joins_its_encounter_in_either_order(self):
+        summary = {'id': 1084, 'at': START + 21, 'maxPct': 100, 'aggroCount': 2, 'samples': 40}
+        early = history()
+        self.assertFalse(early.add_threat(dict(summary)))
+        saved = json.loads(json.dumps(early.checkpoint()))
+        resumed = CombatHistory()
+        resumed.restore(saved, {})
+        resumed.mark(START - 5, OWNER, PET, 'Onyxia’s Lair')
+        self.assertEqual(self.report(combat=resumed)['threat'], {'maxPct': 100, 'aggroCount': 2, 'samples': 40})
+        late = history()
+        record = self.report(combat=late)
+        self.assertIsNone(record['threat'])
+        self.assertTrue(late.add_threat(dict(summary)))
+        self.assertEqual(record['threat']['aggroCount'], 2)
+        other = history()
+        other.add_threat({**summary, 'id': 1085})
+        self.assertIsNone(self.report(combat=other)['threat'])
+        clean = live_schema.project(record, live_schema.COMBAT)
+        self.assertEqual(clean['threat'], {'maxPct': 100, 'aggroCount': 2, 'samples': 40})
+
+    def test_companion_takes_threat_from_the_addon_log(self):
+        at = 1796400000
+        st = live.State(lambda name, realm: 'id-' + name, now=lambda: at + 120, farm_owner='id-Fixture')
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"%s","pet":"%s","instance":"Lair"}' % (at, OWNER, PET))
+        st.feed_general('FLK1 fake 3 threat 1/1 %s {"aggroCount":2,"at":%s,"id":1084,"maxPct":97.5,"samples":40}'
+                        % (at + 21, at + 21))
+        self.assertNotIn('threat', st.snapshot()['characters']['id-Fixture']['sections'])
+        for offset, row in fight_rows():
+            stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + 1 + int(offset)))
+            text = ','.join(f'"{v}"' if ' ' in v or not v or v in ('Onyxia', 'Own') else v for v in row)
+            st.feed_combat(f'{stamp}  {text}')
+        record, = st.snapshot()['combat']['encounters']
+        self.assertEqual(record['threat'], {'maxPct': 97.5, 'aggroCount': 2, 'samples': 40})
 
 
 if __name__ == '__main__':

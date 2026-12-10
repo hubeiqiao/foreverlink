@@ -205,6 +205,7 @@ def summarize(encounter, end, duration):
 
 RECORD_FIELDS = ('id', 'encounter', 'difficulty', 'instance', 'start', 'damage', 'petDamage', 'petDamageObserved',
                  'deaths', 'petDeaths', 'ownerEvents')
+MAX_THREAT = 16
 
 
 class CombatHistory:
@@ -214,9 +215,10 @@ class CombatHistory:
         self.identity = []
         self.active = {}
         self.pending = {}
+        self.threat = []  # addon threat summaries waiting for their combat-log encounter
 
     def checkpoint(self):
-        return {'times': self.times, 'identity': self.identity, 'pending': self.pending,
+        return {'times': self.times, 'identity': self.identity, 'pending': self.pending, 'threat': self.threat,
                 'active': {stream.name: {**encounter, 'abilities': list(encounter['abilities'].values())}
                            for stream, encounter in self.active.items()}}
 
@@ -224,6 +226,7 @@ class CombatHistory:
         self.times = checkpoint['times']
         self.identity = [tuple(mark) for mark in checkpoint['identity']]
         self.pending = checkpoint['pending']
+        self.threat = checkpoint.get('threat', [])
         self.active = {
             # Checkpoints from before the derived metrics start those metrics empty.
             streams[name]: {**fresh_metrics(encounter['start']), **encounter,
@@ -247,6 +250,24 @@ class CombatHistory:
         self.times.clear()
         self.identity.clear()
         self.active.clear()
+
+    def add_threat(self, summary):
+        """Attach an addon threat summary to its encounter (same id, ended within a minute), now or later."""
+        for record in self.pending.values():
+            if record['id'] == summary['id'] and abs(record['eventTime'] - summary['at']) <= 60:
+                record['threat'] = {k: summary[k] for k in ('maxPct', 'aggroCount', 'samples')}
+                return True
+        self.threat = [t for t in self.threat if t['id'] != summary['id'] or abs(t['at'] - summary['at']) > 60]
+        self.threat.append(summary)
+        del self.threat[:-MAX_THREAT]
+        return False
+
+    def take_threat(self, encounter_id, at):
+        for i, summary in enumerate(self.threat):
+            if summary['id'] == encounter_id and abs(summary['at'] - at) <= 60:
+                del self.threat[i]
+                return {k: summary[k] for k in ('maxPct', 'aggroCount', 'samples')}
+        return None
 
     def consume(self, row, at, stream):
         i = bisect_right(self.times, at) - 1
@@ -281,7 +302,8 @@ class CombatHistory:
             key = f"{encounter['id']}:{encounter['difficulty']}:{round(encounter['start'] * 1000)}"
             self.pending[key] = {**{k: encounter[k] for k in RECORD_FIELDS}, 'key': key, 'eventTime': at,
                                  'duration': duration, 'success': row[5] == '1', 'abilities': abilities,
-                                 **summarize(encounter, at, duration)}
+                                 **summarize(encounter, at, duration),
+                                 'threat': self.take_threat(encounter['id'], at)}
             if not self.reliable and len(self.pending) > MAX_PENDING:
                 del self.pending[next(iter(self.pending))]
             return True

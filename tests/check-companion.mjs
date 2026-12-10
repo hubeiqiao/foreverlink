@@ -160,6 +160,7 @@ function bossMetricsRoundTrip() {
     taken: {total: 9000, abilities: [{id: 0, name: 'Melee', damage: 6000, hits: 12}], killedBy: [{id: 18435, name: 'Flame Breath', at: 190}]},
     split: {owner: {boss: 30000, adds: 4000}, pet: {boss: 5000, adds: 1000}},
     rank: {rank: 3, players: 38, sharePct: 4.1, others: [{name: 'Someone', damage: 1}]},
+    threat: {maxPct: 87.5, aggroCount: 1, samples: 240, unit: 'boss1'},
   }
   const live = projectLive({combat: {id, encounters: [{key: '1:9:1', id: 1084, encounter: 'Onyxia', difficulty: 9, instance: 'Lair',
     start: now - 200, eventTime: now - 1, duration: 199, success: true, damage: 34000, petDamage: 6000, deaths: 1, petDeaths: 0,
@@ -173,8 +174,11 @@ function bossMetricsRoundTrip() {
   assert.equal(fight.casts.abilities[0].name, '奥术射击')
   assert.deepEqual(fight.mana.pct, [100, null, 41])
   assert.equal(fight.taken.killedBy[0].name, 'Flame Breath')
-  assert.equal(fight.threat, null)
-  assert.match(fight.threatNote, /UnitDetailedThreatSituation/)
+  assert.deepEqual(fight.threat, {maxPct: 87.5, aggroCount: 1, samples: 240})
+  assert.equal(fight.threatNote, undefined)
+  const [noThreat] = call('my_combat', {}, {encounters: [{...packed, threat: undefined}]}).encounters
+  assert.equal(noThreat.threat, null)
+  assert.match(noThreat.threatNote, /UnitDetailedThreatSituation/)
   const [noMana] = call('my_combat', {}, {encounters: [{...packed, mana: undefined, manaReason: 'advanced_log_off'}]}).encounters
   assert.equal(noMana.mana, null)
   assert.match(noMana.manaNote, /Advanced Combat Logging/)

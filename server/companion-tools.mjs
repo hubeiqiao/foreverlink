@@ -27,7 +27,9 @@ const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. casts: total and pe
   'gains counts mana energize events to the player such as potions. taken is damage the player took by source ability (id 0 Melee, -1 environment); ' +
   'killedBy is the last hit before each death. split divides player and pet damage between the boss (the creature the whole group damaged ' +
   'most, or one named like the encounter) and adds. rank is the player’s place by player+pet damage among all players seen in the log, ' +
-  'with sharePct of the group total; no other player is identified. threat is the addon’s own threat reading, when reported.'
+  'with sharePct of the group total; no other player is identified. threat is the addon’s reading of the player’s own threat ' +
+  'against the target and boss units: maxPct is the highest scaled threat percent (100 means the player pulled aggro), ' +
+  'aggroCount how many times the player became the one being attacked, samples the number of reads (at most two a second).'
 const MANA_NOTES = {
   advanced_log_off: 'No mana data: turn on Advanced Combat Logging in System > Network for mana curves.',
   no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
