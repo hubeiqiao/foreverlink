@@ -31,7 +31,7 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
     with opener.open(request, timeout=20) as response:
         if method == 'DELETE' and response.status == 204:
             return None
-        expected = 201 if method == 'POST' and path != '/v1/accounts/me/rotate' else 200
+        expected = 201 if method == 'POST' and path not in ('/v1/accounts/me/rotate', '/v1/accounts/me/recover') else 200
         if method in ('GET', 'POST') and response.status == expected:
             data = json.loads(response.read(4096))
             if isinstance(data, dict):
@@ -59,6 +59,29 @@ def write_private_bytes(path, contents):
 
 def write_private_config(path, data):
     write_private_bytes(path, json.dumps(data, ensure_ascii=False).encode('utf-8'))
+
+
+def cloud_token_reader(path, fallback):
+    if path:
+        try:
+            saved = (read_json(path) or {}).get('cloud_token')
+            if isinstance(saved, str) and (saved == fallback or (
+                    saved.startswith('u.') and fallback.startswith('u.') and saved.split('.')[1] == fallback.split('.')[1])):
+                return saved
+        except (OSError, ValueError):
+            pass
+    return fallback
+
+
+def store_renewed_token(path, expected, replacement):
+    if not replacement or not re.fullmatch(r'u\.[\w-]{22}\.-\.[\w-]{43}\.[\w-]{1,24}\.[\w-]{43}', replacement, re.ASCII):
+        return
+    if expected.split('.')[1:2] != replacement.split('.')[1:2]:
+        return
+    with file_lock(path.with_name(path.name + '.lock')):
+        data = read_json(path)
+        if data and data.get('cloud_token') == expected:
+            write_private_config(path, {**data, 'cloud_token': replacement})
 
 
 def rotate_cloud_token(path, data, origin, token):
@@ -180,6 +203,19 @@ def manage_cloud(path, action):
         origin = cloud_origin(data)
         token = data.get('cloud_token')
         registered = isinstance(token, str) and len(token) >= 32
+        if action == 'recover':
+            if not registered:
+                raise ValueError('There is no Cloud account in these settings.')
+            body = cloud_request(origin, '/v1/accounts/me/recover', 'POST', token)
+            replacement = body.get('upload_token')
+            if not isinstance(replacement, str) or replacement.split('.')[1:2] != token.split('.')[1:2]:
+                raise ValueError('Cloud recovery did not return a credential for this account.')
+            data.pop('cloud_rotation_id', None)
+            data.pop('cloud_pairing', None)
+            write_private_config(path, {**data, 'cloud_token': replacement})
+            print('Cloud account recovered. Restart the companion and reconnect your assistants. '
+                  '云账号已恢复。请重启伴侣程序并重新连接助手。')
+            return
         if action == 'rotate':
             if not registered:
                 raise ValueError('There is no Cloud account in these settings.')
@@ -200,15 +236,17 @@ def manage_cloud(path, action):
             print('ForeverLink Cloud account deleted.')
             return
         if registered:
-            # A saved token that Cloud no longer knows means the account expired: register again.
+            # Keep the old credential available as an ownership proof after signing-key retirement.
             try:
                 cloud_request(origin, '/v1/pairing', 'GET', token)
             except urllib.error.HTTPError as error:
-                if error.code not in (401, 404, 405):
+                if error.code not in (401, 404, 405, 410):
                     raise
                 error.close()
                 # 404 or 405: an older Cloud without the status route. Minting below still checks the token.
-                registered = error.code != 401
+                if error.code == 401:
+                    raise ValueError('Cloud rejected the saved credential. Keep it for deletion or run --recover-cloud-account during recovery.') from None
+                registered = error.code != 410
         if not registered:
             created = cloud_request(origin, '/v1/accounts', 'POST')
             token = created.get('upload_token')

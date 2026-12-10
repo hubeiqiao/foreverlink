@@ -23,7 +23,7 @@ In the ForeverLink directory:
 
 ```sh
 npm ci
-npm run deploy
+npm run deploy -- --self-host
 ```
 
 Sign in to Cloudflare in the browser window that opens. If Cloudflare asks, enable a `workers.dev` subdomain under **Workers & Pages** first. The command deploys a Worker named `foreverlink` and prints its MCP URL:
@@ -36,7 +36,7 @@ It also writes `write_token` and `owner_token` to your private `forever.config.j
 
 Log into your character and run `/reload`. When ready to send data to your Worker, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install`. Use the URL printed by deployment to add the connector below.
 
-If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy` again.
+If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy -- --self-host` again.
 
 ## Add ForeverLink to ChatGPT
 

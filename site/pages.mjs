@@ -279,7 +279,7 @@ const zh = {
   forever: '只记录你自己的角色，从不在游戏里做任何操作。',
   commands: [['/flk', '状态'], ['/flk sync', '重新发送'], ['/flk probe', '测试日志']],
   guide: [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件使用指南'],
-  footerNav: [['/zh/privacy', '隐私政策'], [`${CLOUD}/terms`, '服务条款'], [`${CLOUD}/support`, '帮助'], [REPO, 'GitHub']],
+  footerNav: [['/zh/privacy', '隐私政策'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [REPO, 'GitHub']],
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
@@ -514,3 +514,5 @@ export const pages = {
   '/': () => home(en),
   '/zh': () => home(zh),
 }
+
+export {REPO}

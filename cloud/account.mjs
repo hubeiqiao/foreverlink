@@ -1,12 +1,13 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import snapshotWorker, {handleMcp} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, browserTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
-  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, reviewOnly, scope, uploads} from './protocol.mjs'
+import {accessTTL, armoryTTL, browserTTL, byteLimit, day, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
 const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
+export const uploadPaused = () => fail(503, 'uploads_paused', 'ForeverLink Cloud uploads are paused.', {'Retry-After': '300'})
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
 // Companion accounts need an upload and a pairing. Armory-only accounts are established by their first token
 // exchange, then stay while uploads or successful tool calls continue.
@@ -15,9 +16,15 @@ const deadline = account => account.armory
     : Math.max(account.pairedAt, account.lastUpload ?? 0, account.lastCall ?? 0) + idleTTL
   : account.createdAt != null && (account.lastUpload == null || account.pairedAt == null)
     ? account.createdAt + onboardingTTL : account.lastUpload + idleTTL
-const isToolCall = body => {
-  try { return JSON.parse(new TextDecoder().decode(body))?.method === 'tools/call' } catch { return false }
+const method = body => {
+  try { return JSON.parse(new TextDecoder().decode(body))?.method } catch { return undefined }
 }
+const liveFresh = 5_000
+const recentQuestion = 15 * 60_000
+const batchSize = {read: 8, upload: 4}
+const uploadFreshnessInterval = 60 * 60_000
+const fallbackInterval = (env, usage) => Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
+  ? liveInterval(env) : idleLiveInterval
 
 function characterLabel(doc) {
   const value = doc.characters[0]?.name
@@ -48,10 +55,11 @@ function clean(doc) {
   return doc
 }
 
-async function mcpResponse(response, origin) {
+async function mcpResponse(response, origin, call, noteResult) {
   if (response.status !== 200) return response
   const message = await response.json()
   const result = message.result
+  if (call) noteResult(result)
   if (result?.tools) {
     const securitySchemes = [{type: 'oauth2', scopes: [scope]}]
     result.tools = result.tools.map(tool => ({
@@ -65,17 +73,22 @@ async function mcpResponse(response, origin) {
     if (item.type === 'text') item.text = JSON.stringify(JSON.parse(item.text), discardIdentifiers)
   }
   return new Response(JSON.stringify(message, discardIdentifiers), {
-    headers: {...noStore, 'Content-Type': 'application/json; charset=utf-8'},
+    headers: {...noStore, 'Content-Type': 'application/json; charset=utf-8',
+      ...(message.error || result?.isError ? {'X-Cloud-Tool-Error': '1'} : {})},
   })
 }
 
 export class CloudAccount extends DurableObject {
   #state
+  #leases = {}
+  #pull
+
+  ready() { return this.#kv.get('account') === undefined }
 
   get #kv() { return this.ctx.storage.kv }
 
   // Only the shared region reference prices reach the account's state; it has no other bindings.
-  #live() { return this.#state ??= new LiveState(this.ctx, {referencePrices: region => registry(this.env).referencePrices(region)}) }
+  #live() { return this.#state ??= new LiveState(this.ctx, {hosted: true, referencePrices: region => registry(this.env).referencePrices(region)}) }
 
   #account() {
     const data = this.#kv.get('account')
@@ -110,24 +123,48 @@ export class CloudAccount extends DurableObject {
     })
   }
 
-  armorySignup(upload, id, code, flow) {
+  armorySignup(receipt, id, code, flow) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const pending = this.#kv.get('armory-pending')
       const now = Date.now()
       if (this.#kv.get('account') || !(pending?.expires > now)) return 'invalid'
       if (this.#activeGrants(now) >= 16) return 'limit'
-      await this.#create({upload, armory: true})
+      await this.#create({receipt, armory: true})
       this.#kv.delete('armory-pending')
       this.#kv.put('grant:' + id, {...flow, code})
       return 'ok'
     })
   }
 
+  removeArmory(receipt) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#kv.get('account')
+      if (!account?.armory || account.receipt !== receipt) return false
+      await this.#erase()
+      return true
+    })
+  }
+
+  #owns(account, hash) {
+    return Boolean(hash && (account?.upload === hash || account?.renewedFrom === hash))
+  }
+
+  #renew(req, account, hash) {
+    const next = req.headers.get('X-Cloud-Renew-Hash')
+    if (!next || (account.upload !== hash && account.upload !== next)) return {}
+    if (next !== account.upload) {
+      account.upload = next
+      account.renewedFrom = hash
+      this.#kv.put('account', account)
+    }
+    return {'X-ForeverLink-Upload-Token': req.headers.get('X-Cloud-Renew-Value')}
+  }
+
   async remove(upload) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#kv.get('account')
       if (!account) return 'missing'
-      if (account.upload !== upload) return 'denied'
+      if (!this.#owns(account, upload)) return 'denied'
       await this.#erase()
       return 'ok'
     })
@@ -142,6 +179,9 @@ export class CloudAccount extends DurableObject {
           Boolean(account.rotation.revokeConnections) === revokeConnections && account.upload === next)
       }
       if (this.#kv.get('pair')) await registry(this.env).clearPair(this.ctx.id.name)
+      this.#disconnect()
+      delete account.renewedFrom
+      delete account.recoveryFrom
       account.upload = next
       if (key) account.rotation = {from: upload, key, revokeConnections}
       else delete account.rotation
@@ -154,10 +194,29 @@ export class CloudAccount extends DurableObject {
     })
   }
 
+  recover(hash, next) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      if (account?.upload === next && account.recoveryFrom === hash) return true
+      if (!this.#owns(account, hash)) return false
+      this.#disconnect()
+      this.ctx.storage.transactionSync(() => {
+        this.#kv.delete('pair')
+        this.#clearConnections()
+        delete account.renewedFrom
+        delete account.rotation
+        this.#kv.put('account', {...account, upload: next, recoveryFrom: hash})
+      })
+      // A stale registry pointer grants nothing once the account's pair record is cleared.
+      await registry(this.env).clearPair(this.ctx.id.name).catch(() => {})
+      return true
+    })
+  }
+
   revokeConnections(upload) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
-      if (!account || account.upload !== upload) return false
+      if (!this.#owns(account, upload)) return false
       if (this.#kv.get('pair')) await registry(this.env).clearPair(this.ctx.id.name)
       this.ctx.storage.transactionSync(() => {
         this.#kv.delete('pair')
@@ -174,8 +233,9 @@ export class CloudAccount extends DurableObject {
   }
 
   async #erase() {
-    await registry(this.env).clearPair(this.ctx.id.name)
+    this.#disconnect()
     await this.ctx.storage.deleteAll()
+    await registry(this.env).clearPair(this.ctx.id.name).catch(() => {})
     this.#state = undefined
   }
 
@@ -198,7 +258,7 @@ export class CloudAccount extends DurableObject {
   async pair(upload, hashes) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
-      if (account?.upload !== upload) return {denied: true}
+      if (!this.#owns(account, upload)) return {denied: true}
       const now = Date.now()
       const attempts = (this.#kv.get('pair-attempts') ?? []).filter(at => at > now - pairWindow)
       if (attempts.length >= pairLimit) return {retry: Math.ceil((attempts[0] + pairWindow - now) / 1000)}
@@ -217,7 +277,8 @@ export class CloudAccount extends DurableObject {
   // The current code's state, so the companion can keep showing a code that still works instead of minting another.
   pairStatus(upload) {
     const account = this.#account()
-    if (account?.upload !== upload) return {denied: true}
+    if (!account) return {expired: true}
+    if (!this.#owns(account, upload)) return {denied: true}
     const now = Date.now()
     const pending = this.#kv.get('pair')
     const live = pending && pending.expires > now
@@ -245,7 +306,7 @@ export class CloudAccount extends DurableObject {
   linkOffer(upload, nonce, expires) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
-      if (account?.upload !== upload) return 'denied'
+      if (!this.#owns(account, upload)) return 'denied'
       const now = Date.now()
       let open = 0
       for (const [key, offer] of this.#kv.list({prefix: 'offer:'})) {
@@ -374,8 +435,12 @@ export class CloudAccount extends DurableObject {
     } else {
       if (!(grant.refreshUntil > now)) return null
       if (grant.refresh !== proof.hash) {
-        if (grant.previousRefresh === proof.hash && grant.previousUntil > now &&
-            grant.access === next.access && grant.refresh === next.refresh) return grant.accessUntil
+        if (grant.previousRefresh === proof.hash && grant.previousUntil > now) {
+          const variant = [next, ...(next.previous ?? [])].find(candidate =>
+            grant.access === candidate.access && grant.refresh === candidate.refresh)
+          if (variant) return {expires: grant.accessUntil, version: variant.version}
+          return null
+        }
         this.#kv.delete(key)
         return null
       }
@@ -386,7 +451,7 @@ export class CloudAccount extends DurableObject {
       usedCode: grant.usedCode ?? grant.code, access: next.access, refresh: next.refresh,
       ...(proof.kind === 'r' ? {previousRefresh: grant.refresh, previousUntil: Math.min(now + refreshRetryTTL, grant.refreshUntil)} : {}),
       accessUntil, refreshUntil: now + refreshTTL})
-    return accessUntil
+    return {expires: accessUntil, version: next.version}
   }
 
   revoke(id, proof) {
@@ -395,86 +460,213 @@ export class CloudAccount extends DurableObject {
     if (grant?.client === proof.client && issuedBy(grant, proof.origin) && grant[proof.kind === 'a' ? 'access' : 'refresh'] === proof.hash) this.#kv.delete(key)
   }
 
+  #disconnect() {
+    this.#pull?.finish(false)
+    for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'Session ended')
+  }
+
+  #connect(req, hash) {
+    const account = this.#account()
+    if (!this.#owns(account, hash) || account.armory) return uploadDenied()
+    if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+    this.#disconnect()
+    const {0: client, 1: server} = new WebSocketPair()
+    const renewal = this.#renew(req, account, hash)
+    server.serializeAttachment({hash: account.upload, keyId: renewal['X-ForeverLink-Upload-Token'] ? signingKeys(this.env)[0].id : req.headers.get('X-Cloud-Key-ID')})
+    this.ctx.acceptWebSocket(server)
+    return new Response(null, {status: 101, webSocket: client, headers: renewal})
+  }
+
+  async #freshLive() {
+    const live = this.#live()
+    const socket = this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
+    if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1') {
+      if (live.captureAge() > liveFresh) live.flushLive()
+      return
+    }
+    if (live.captureAge() <= liveFresh) return
+    if (!this.#pull) {
+      const id = random(12)
+      let finish
+      const done = new Promise(resolve => { finish = resolve })
+      const timer = setTimeout(() => finish(false), 2500)
+      this.#pull = {id, socket, done, finish}
+      try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish(false) }
+      try {
+        if (!await done) live.flushLive()
+      } finally {
+        clearTimeout(timer)
+        this.#pull = undefined
+      }
+    } else await this.#pull.done
+  }
+
+  async webSocketMessage(socket, message) {
+    if (socket.readyState !== WebSocket.OPEN || typeof message !== 'string' || message.length > uploads.get('/live')) return
+    const size = new TextEncoder().encode(message).byteLength
+    if (size > uploads.get('/live')) return
+    let data
+    try { data = JSON.parse(message) } catch { return }
+    const pending = this.#pull
+    const final = data?.type === 'close' && data.doc?.heartbeat?.gameRunning === false
+    if (!final && !(data?.type === 'live' && pending?.socket === socket && pending.id === data.id)) return
+    if (!/^[\w-]{16}$/.test(data?.id ?? '')) return
+    const {hash, keyId} = socket.deserializeAttachment() ?? {}
+    if (!signingKeys(this.env).some(key => key.id === keyId)) { socket.close(1008, 'Credential expired'); return }
+    const result = await this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      if (account?.upload !== hash || socket.readyState !== WebSocket.OPEN) return uploadDenied()
+      if (this.env.CLOUD_ENABLED !== '1' || this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+      const limited = await this.#admit('upload', size)
+      if (limited) return limited
+      return this.#upload('https://internal.invalid/live', JSON.stringify(data.doc), account, final, true)
+    })
+    const ok = result.status === 204
+    const retry = Number(result.headers.get('Retry-After')) || undefined
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'ack', id: data.id, ok, status: result.status, retry}))
+    if (pending?.id === data.id) pending.finish(ok)
+    if (final || retry) socket.close(1000, 'Session ended')
+  }
+
+  webSocketClose(socket) {
+    if (this.#pull?.socket === socket) this.#pull.finish(false)
+  }
+
+  webSocketError(socket) { this.webSocketClose(socket) }
+
   #usage() {
     const today = Math.floor(Date.now() / day)
     const saved = this.#kv.get('usage')
-    return saved?.day === today ? saved : {day: today, requests: 0, bytes: 0, nextLive: saved?.nextLive ?? 0}
+    return saved?.day === today ? saved : {day: today, read: 0, upload: 0, bytes: 0,
+      lastQuestion: saved?.lastQuestion, lastLive: saved?.lastLive}
+  }
+
+  async #admit(lane, bytes, usage = this.#usage(), question = false) {
+    const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
+    if ((usage[lane] ?? 0) >= (lane === 'read' ? questionLimit(this.env) : uploadLimit(this.env))) {
+      return rateLimited('daily_request_quota', 'Daily request quota reached. It resets at midnight UTC.', reset)
+    }
+    if (lane === 'upload' && usage.bytes + bytes > byteLimit(this.env)) {
+      return rateLimited('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.', reset)
+    }
+    let lease = this.#leases[lane]
+    if (lease?.day !== usage.day) lease = {day: usage.day, requests: 0, bytes: 0}
+    if (lease.requests < 1 || lease.bytes < bytes) {
+      const wanted = lease.requests ? 0 : batchSize[lane]
+      const needed = Math.max(0, bytes - lease.bytes)
+      const target = needed ? Math.max(needed, 512 << 10) : 0
+      const budget = await registry(this.env).reserveData(lane, wanted, needed, target)
+      if (budget.error) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
+        {'Retry-After': String(budget.retry)})
+      if (usage.day !== budget.day) return this.#admit(lane, bytes, this.#usage(), question)
+      lease.requests += budget.requests
+      lease.bytes += budget.bytes
+      this.#leases[lane] = lease
+    }
+    lease.requests--
+    lease.bytes -= bytes
+    usage[lane] = (usage[lane] ?? 0) + 1
+    usage.bytes += bytes
+    if (question) usage.lastQuestion = Date.now()
+    this.#kv.put('usage', usage)
+  }
+
+  #adapter(final = false, onSnapshot, beforeTool) {
+    const state = () => this.#live()
+    return {LIVE: {idFromName: () => '', get: () => ({
+      putDocument(kind, doc) {
+        if (kind === 'snapshot') onSnapshot(characterLabel(doc))
+        return state().putDocument(kind, clean(doc))
+      },
+      put(doc, market) {
+        if (final && doc.heartbeat?.gameRunning !== false) return false
+        return state().put(clean(doc), market)
+      },
+      async callTool(name, args) {
+        if (beforeTool) await beforeTool(name)
+        return state().callTool(name, args)
+      },
+    })}}
+  }
+
+  async #upload(url, body, account, final = false, socket = false) {
+    const path = new URL(url).pathname
+    let label
+    const adapter = this.#adapter(final, value => { label = value })
+    const request = new Request(url, {method: 'PUT', body, headers: {Authorization: 'Bearer ' + privateAdapterKey}})
+    const response = await snapshotWorker.fetch(request, {...adapter, WRITE_TOKEN: privateAdapterKey})
+    if (response.status === 204) {
+      if (final || !account.lastUpload || Date.now() - account.lastUpload >= uploadFreshnessInterval ||
+          (label !== undefined && account.label !== label)) {
+        account.lastUpload = Date.now()
+        if (label !== undefined) account.label = label
+        this.#kv.put('account', account)
+      }
+      if (socket || path !== '/live') return empty(204, acceptGzip)
+      const interval = fallbackInterval(this.env, this.#usage())
+      return empty(204, {...acceptGzip, 'X-ForeverLink-Live-Interval': String(interval), 'X-ForeverLink-Pull': '1'})
+    }
+    if (response.status === 409) return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
+    return fail(response.status, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
+  }
+
+  #mcpAccount(req, url) {
+    const hash = req.headers.get('X-Cloud-Hash')
+    const account = this.#account()
+    const key = 'grant:' + req.headers.get('X-Cloud-Grant')
+    const grant = this.#kv.get(key)
+    if (grant && reviewOnly(grant.redirect) && !grant.review) {
+      this.#kv.delete(key)
+      return null
+    }
+    if (!account || !hash || grant?.access !== hash || grant.accessUntil <= Date.now() || !issuedBy(grant, url.origin)) return null
+    return account
   }
 
   async fetch(req) {
     const url = new URL(req.url)
+    const hash = req.headers.get('X-Cloud-Hash')
+    if (url.pathname === '/live/socket') return this.#connect(req, hash)
     const body = await req.arrayBuffer()
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const account = this.#account()
-      const hash = req.headers.get('X-Cloud-Hash')
-      const upload = uploads.has(url.pathname)
-      if (upload) {
-        if (!hash || account?.upload !== hash) return uploadDenied()
-      } else {
-        if (url.pathname !== '/mcp') return empty(404)
-        const key = 'grant:' + req.headers.get('X-Cloud-Grant')
-        const grant = this.#kv.get(key)
-        // A Glama grant that did not come from the reviewer code would expose a real player; drop it.
-        if (grant && reviewOnly(grant.redirect) && !grant.review) {
-          this.#kv.delete(key)
-          return mcpDenied(url.origin)
-        }
-        if (!account || !hash || grant?.access !== hash || grant.accessUntil <= Date.now() ||
-          !issuedBy(grant, url.origin)) return mcpDenied(url.origin)
-      }
-
-      const usage = this.#usage()
-      const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
-      const wire = Number(req.headers.get('X-Cloud-Wire-Bytes'))
-      const sent = Number.isSafeInteger(wire) && wire >= 0 && wire <= body.byteLength ? wire : body.byteLength
-      const bytes = upload ? sent : 0
-      if (usage.requests >= requestLimit(this.env)) {
-        return rateLimited('daily_request_quota', 'Daily companion and MCP request quota reached. It resets at midnight UTC.', reset)
-      }
-      if (usage.bytes + bytes > byteLimit(this.env)) {
-        return rateLimited('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.', reset)
-      }
-      const live = url.pathname === '/live'
-      const interval = liveInterval(this.env)
-      const wait = Math.ceil(((usage.nextLive ?? 0) - Date.now()) / 1000)
-      if (live && wait > 0) return rateLimited('live_interval', 'Live uploads are too frequent.', wait)
-      const budget = await registry(this.env).acceptData(upload ? sent : body.byteLength)
-      if (budget) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
-        {'Retry-After': String(budget.retry)})
-      usage.requests++
-      usage.bytes += bytes
-      if (live) usage.nextLive = Date.now() + interval * 1000
-      this.#kv.put('usage', usage)
-      const state = () => this.#live()
-      let label
-      const adapter = {LIVE: {idFromName: () => '', get: () => ({
-        putDocument(kind, doc) {
-          if (kind === 'snapshot') label = characterLabel(doc)
-          return state().putDocument(kind, clean(doc))
-        },
-        put: (doc, market) => state().put(clean(doc), market),
-        callTool: (name, args) => state().callTool(name, args),
-      })}}
-      if (!upload) {
-        const message = await handleMcp(new Request(url, {method: req.method, body: req.method === 'POST' ? body : null}), adapter)
-        const response = await mcpResponse(message, url.origin)
-        if (account.armory && response.status === 200 && isToolCall(body)) {
-          const {result} = await response.clone().json()
-          if (result && !result.isError) this.#kv.put('account', {...account, lastCall: Date.now()})
-        }
+    if (uploads.has(url.pathname)) {
+      return this.ctx.blockConcurrencyWhile(async () => {
+        const account = this.#account()
+        if (!this.#owns(account, hash)) return uploadDenied()
+        if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+        const usage = this.#usage()
+        const live = url.pathname === '/live'
+        const final = live && req.headers.get('X-Cloud-Game-Closed') === '1'
+        const wait = Math.ceil(((usage.lastLive ?? 0) - Date.now()) / 1000 + fallbackInterval(this.env, usage))
+        if (live && !final && wait > 0) return rateLimited('live_interval', 'Live uploads are too frequent.', wait)
+        if (live && !final) usage.lastLive = Date.now()
+        const wire = Number(req.headers.get('X-Cloud-Wire-Bytes'))
+        const sent = Number.isSafeInteger(wire) && wire >= 0 && wire <= body.byteLength ? wire : body.byteLength
+        const limited = await this.#admit('upload', sent, usage)
+        if (limited) return limited
+        const response = await this.#upload(url, body, account, final)
+        if (response.status !== 204) return response
+        for (const [key, value] of Object.entries(this.#renew(req, account, hash))) response.headers.set(key, value)
         return response
+      })
+    }
+    if (url.pathname !== '/mcp') return empty(404)
+    const account = this.#mcpAccount(req, url)
+    if (!account) return mcpDenied(url.origin)
+    const call = method(body) === 'tools/call'
+    const limited = await this.ctx.blockConcurrencyWhile(() => this.#admit('read', 0, this.#usage(), call))
+    if (limited) return limited
+    const adapter = this.#adapter(false, undefined, async name => {
+      if (!account.armory && name !== 'armory' && name !== 'official_news') await this.#freshLive()
+      if (!this.#mcpAccount(req, url)) throw Error('Connection ended')
+    })
+    const message = await handleMcp(new Request(url, {method: req.method, body: req.method === 'POST' ? body : null}), adapter)
+    return mcpResponse(message, url.origin, call, result => {
+      if (account.armory && result && !result.isError) {
+        const current = this.#account()
+        if (current) {
+          this.#kv.put('account', {...current, lastCall: Date.now()})
+        }
       }
-
-      const request = new Request(url, {method: 'PUT', body, headers: {Authorization: 'Bearer ' + privateAdapterKey}})
-      const response = await snapshotWorker.fetch(request, {...adapter, WRITE_TOKEN: privateAdapterKey})
-      if (response.status === 204) {
-        account.lastUpload = Date.now()
-        if (label !== undefined) account.label = label
-        this.#kv.put('account', account)
-        return empty(204, {...acceptGzip, ...(live ? {'X-ForeverLink-Live-Interval': String(interval)} : {})})
-      }
-      if (response.status === 409) return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
-      return fail(response.status, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
     })
   }
 }

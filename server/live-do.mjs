@@ -11,6 +11,8 @@ import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refr
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
+const checkpointInterval = 600_000
+const secondsPerDay = 86_400
 const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair'])
 const utf8 = new TextEncoder()
@@ -57,6 +59,12 @@ export class LiveState extends DurableObject {
     this.documents = new Map()
     this.liveCache = new Map()
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
+    // Additive migration. Older Worker versions can still read the live and history tables.
+    ctx.storage.transactionSync(() => {
+      const {sql} = ctx.storage
+      sql.exec('CREATE TABLE IF NOT EXISTS live_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID')
+
+    })
     const armory = JSON.parse(this.read('a*') ?? 'null')
     const migrated = migrateArmoryRecord(armory)
     if (migrated !== armory) ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(migrated)))
@@ -67,7 +75,31 @@ export class LiveState extends DurableObject {
       const index = table === 'farm_event' ? 'farm_time' : 'combat_time'
       ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${index} ON ${table} (at)`)
     }
+    this.#migrateHistory()
   }
+  #migrateHistory() {
+    const {sql} = this.ctx.storage
+    if (sql.exec("SELECT v FROM live_meta WHERE k = 'schema'").toArray()[0]?.v === '2') return
+    this.ctx.storage.transactionSync(() => {
+      for (const {table} of histories) {
+        const summary = table + '_daily'
+        sql.exec(`CREATE TABLE IF NOT EXISTS ${summary} (
+          owner TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL, newest REAL NOT NULL, PRIMARY KEY(owner, day))`)
+        sql.exec(`INSERT OR IGNORE INTO ${summary}
+          SELECT owner, CAST(at / 86400 AS INTEGER), count(*), max(at) FROM ${table} GROUP BY owner, CAST(at / 86400 AS INTEGER)`)
+        sql.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_added AFTER INSERT ON ${table} BEGIN
+          INSERT INTO ${summary} VALUES (new.owner, CAST(new.at / 86400 AS INTEGER), 1, new.at)
+          ON CONFLICT(owner, day) DO UPDATE SET count = count + 1, newest = max(newest, new.at);
+        END`)
+        sql.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_removed AFTER DELETE ON ${table} BEGIN
+          DELETE FROM ${summary} WHERE owner = old.owner AND day = CAST(old.at / 86400 AS INTEGER) AND count = 1;
+          UPDATE ${summary} SET count = count - 1 WHERE owner = old.owner AND day = CAST(old.at / 86400 AS INTEGER);
+        END`)
+      }
+      sql.exec("INSERT OR REPLACE INTO live_meta VALUES ('schema', '2')")
+    })
+  }
+
   async document(kind) {
     if (this.documents.has(kind)) return this.documents.get(kind)
     const json = this.read(kind === 'snapshot' ? 'p*' : 'q*')
@@ -182,6 +214,25 @@ export class LiveState extends DurableObject {
     return callTool(name, args, input)
   }
 
+  captureAge() {
+    const live = this.get(false)
+    return live ? Date.now() - latestAt(live) * 1000 : Infinity
+  }
+
+  flushLive() {
+    const pending = this.pendingLive
+    if (!pending) return
+    this.ctx.storage.transactionSync(() => {
+      const {sql} = this.ctx.storage
+      this.replace('s', pending.content)
+      const value = JSON.stringify({...pending.freshness, persistedAt: pending.at})
+      sql.exec(`INSERT INTO live_meta VALUES ('capture', ?)
+        ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE live_meta.v <> excluded.v`, value)
+      this.lastCheckpoint = pending.at
+    })
+    this.pendingLive = null
+  }
+
   async put(doc, market = false) {
     const snapshot = await this.document('snapshot')
     const owner = snapshot?.characters?.[0]?.id ?? this.get(false)?.currentCharacter
@@ -201,7 +252,7 @@ export class LiveState extends DurableObject {
         const history = doc[spec.field]
         delete doc[spec.field]
         if (typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
-            && Array.isArray(history[spec.rows])) this.#appendHistory(spec, history.id, history[spec.rows])
+            && Array.isArray(history[spec.rows]) && history[spec.rows].length) this.#appendHistory(spec, history.id, history[spec.rows])
       }
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
         // Move pre-split rows before the first small state replaces them.
@@ -211,9 +262,17 @@ export class LiveState extends DurableObject {
         }
         sql.exec("DELETE FROM live WHERE k GLOB '[0-9]*'")
       }
-      this.replace('s', JSON.stringify(doc))
       this.liveCache.clear()
       this.liveCache.set(false, doc)
+      if (!this.env.hosted) {
+        this.replace('s', JSON.stringify(doc))
+        return
+      }
+      const {heartbeat, updatedAt, generation, ...content} = doc
+      const freshness = {heartbeat, updatedAt, generation}
+      const packed = JSON.stringify(content)
+      this.pendingLive = {content: packed, freshness, at: Date.now()}
+      if (heartbeat?.gameRunning === false || Date.now() - this.lastCheckpoint >= checkpointInterval) this.flushLive()
     })
   }
 
@@ -248,12 +307,18 @@ export class LiveState extends DurableObject {
   getCombat(id = null) { return this.#getHistory(histories[1], id) }
 
   historyStatus(id = null) {
-    const cutoff = Date.now() / 1000 - FARM_DAYS * 86400
+    const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
+    const firstDay = Math.floor(cutoff / secondsPerDay)
     const {sql} = this.ctx.storage
     return Object.fromEntries(histories.map(({field, table}) => {
-      const row = sql.exec(`SELECT count(*) AS count, max(at) AS newest FROM ${table} WHERE at >= ? AND (? IS NULL OR owner = ?)`,
-        cutoff, id, id).one()
-      return [field, {count: row.count, as_of: row.newest ? new Date(row.newest * 1000).toISOString() : null}]
+      const filter = id ? ' AND owner = ?' : ''
+      const args = id ? [id] : []
+      const aggregate = sql.exec(`SELECT sum(count) AS count, max(newest) AS newest FROM ${table}_daily WHERE day > ?${filter}`,
+        firstDay, ...args).one()
+      const boundary = sql.exec(`SELECT count(*) AS count, max(at) AS newest FROM ${table} WHERE at >= ? AND at < ?${filter}`,
+        cutoff, (firstDay + 1) * secondsPerDay, ...args).one()
+      const newest = Math.max(aggregate.newest ?? 0, boundary.newest ?? 0)
+      return [field, {count: (aggregate.count ?? 0) + boundary.count, as_of: newest ? new Date(newest * 1000).toISOString() : null}]
     }))
   }
 
@@ -281,16 +346,28 @@ export class LiveState extends DurableObject {
   }
 
   replace(prefix, json) {
-    const { sql } = this.ctx.storage
-    sql.exec('DELETE FROM live WHERE k GLOB ?', prefix + '*')
+    const {sql} = this.ctx.storage
+    const old = new Map(sql.exec('SELECT k, v FROM live WHERE k GLOB ?', prefix + '*').toArray().map(({k, v}) => [k, v]))
+    let changed = false
     // 32K UTF-16 code units fit under 128 KiB even in UTF-8. Keep surrogate pairs together.
     for (let start = 0, part = 0; start < json.length; part++) {
       let end = Math.min(start + 32768, json.length)
       const code = json.charCodeAt(end - 1)
       if (end < json.length && code >= 0xd800 && code <= 0xdbff) end--
-      sql.exec('INSERT INTO live (k, v) VALUES (?, ?)', prefix + String(part).padStart(6, '0'), json.slice(start, end))
+      const k = prefix + String(part).padStart(6, '0')
+      const value = json.slice(start, end)
+      if (old.get(k) !== value) {
+        sql.exec('INSERT INTO live VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, value)
+        changed = true
+      }
+      old.delete(k)
       start = end
     }
+    for (const k of old.keys()) {
+      sql.exec('DELETE FROM live WHERE k = ?', k)
+      changed = true
+    }
+    return changed
   }
 
   read(pattern) {
@@ -300,13 +377,19 @@ export class LiveState extends DurableObject {
 
   get(includeMarket = true) {
     if (this.liveCache.has(includeMarket)) return this.liveCache.get(includeMarket)
-    const state = this.read('s*')
-    const json = state ?? this.read('[0-9]*')
-    if (!json) return null
-    const doc = cleanLive(JSON.parse(json))
+    const warm = this.liveCache.get(false)
+    const state = warm ? null : this.read('s*')
+    const json = warm ? null : state ?? this.read('[0-9]*')
+    if (!warm && this.env.hosted && this.lastCheckpoint === undefined) {
+      this.capture = JSON.parse(this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k = 'capture'").toArray()[0]?.v ?? 'null')
+      this.lastCheckpoint = this.capture?.persistedAt ?? 0
+    }
+    if (!warm && !json) return null
+    const doc = warm ? structuredClone(warm) : cleanLive({...JSON.parse(json), ...(state && this.capture)})
+    delete doc.persistedAt
     const market = includeMarket ? this.read('m*') : null
     if (market) {
-      if (!state) takeMarket(doc)
+      if (!state && !warm) takeMarket(doc)
       mergeMarket(doc, JSON.parse(market))
     }
     this.liveCache.set(includeMarket, doc)

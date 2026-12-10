@@ -300,7 +300,8 @@ class InstallerTest(unittest.TestCase):
         task.assert_called_once_with(config, already_stopped=False)
         self.assertEqual(browser.call_args_list, [call(browser_link), call('http://127.0.0.1:47615/?ticket=synthetic')])
         self.assertNotIn(browser_link, output.getvalue())
-        self.assertEqual(output.getvalue().splitlines()[-1], done)
+        self.assertEqual(output.getvalue().splitlines()[-2], done)
+        self.assertIn('确认关联' if language.startswith('zh') else 'Confirm link', output.getvalue().splitlines()[-1])
 
     def test_tasklist_filters_for_the_three_wow_images(self):
         images = ('Wow.exe', 'WowClassic.exe', 'WowForever.exe')

@@ -750,6 +750,11 @@ class Uploader:
             self.put('/live', body)
             self.last_sent, self.last_body = time.time(), body
         if market_changed:
+            self.send_market(market_body, market_digest)
+        return True
+
+    def send_market(self, market_body, market_digest):
+        if market_digest != self.last_market_digest:
             clean_market = project_market(json.loads(market_body))
             self.put('/live/market', json.dumps(clean_market, separators=(',', ':')).encode())
             self.last_market_digest = market_digest
@@ -759,9 +764,8 @@ class Uploader:
                 tmp.replace(self.market_ack)
             except OSError:
                 print('could not save local market upload receipt', file=sys.stderr, flush=True)
-        return True
 
-    def put(self, path, body, *, on_success=None, headers=None):
+    def put(self, path, body, *, on_success=None, headers=None, pause=None):
         from sync import send_upload
 
         if not self.token:
@@ -770,16 +774,14 @@ class Uploader:
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverLink-live/1.0', **(headers or {})}, method='PUT')
         try:
-            send_upload(self.open, req, timeout=15, attempts=self.attempts, on_success=on_success)
+            send_upload(self.open, req, timeout=15, attempts=self.attempts, on_success=on_success, pause=pause)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 self.token = None  # rotated token: read the Keychain again next time
             raise
 
 
-# Cloud counts every uploaded byte against a per-account daily quota (16 MiB and 3,600 requests by default),
-# and each live upload replaces the whole live document.
-HEARTBEAT_UPLOAD = 90  # s: Cloud reports the companion offline 150 s after the last heartbeat it received
+HEARTBEAT_UPLOAD = 90  # Compatibility with older Workers before they advertise the fallback policy.
 LIVE_SOFT_BYTES = 6 << 20  # after this much in a UTC day, upload at most every SLOW_INTERVAL
 LIVE_HARD_BYTES = 12 << 20  # then stop until midnight UTC, leaving room for snapshot uploads
 SLOW_INTERVAL = 120
@@ -792,10 +794,14 @@ def without_clock(state):
 
 
 class CloudUploader(Uploader):
-    def __init__(self, origin, get_token, market_ack, interval, *, usage=None, gzip_marker=None, pause=None):
+    def __init__(self, origin, get_token, market_ack, interval, *, usage=None, gzip_marker=None, pause=None, socket=None, renew=None):
         super().__init__(origin, get_token, market_ack, min_interval=0)
         self.interval = interval
+        self.socket, self.renew = socket, renew
+        self.adaptive = False
+        self.closing = False
         self.next_attempt = 0
+        self.retry_at = 0
         self.was_active = False
         self.disabled = False
         self.usage_path, self.gzip_marker, self.pause = usage, gzip_marker, pause
@@ -816,13 +822,15 @@ class CloudUploader(Uploader):
         return self.usage['bytes']
 
     def send(self, state, market_body, market_digest):
-        from sync import note_pause, paused_for
+        from sync import paused_for, retry_after
 
         active = state.get('heartbeat', {}).get('gameRunning') is True
         if self.disabled or not (active or self.was_active):
             return None
+        self.closing = not active and self.was_active
+        self.was_active = self.was_active or active
         now = time.monotonic()
-        if now < self.next_attempt:
+        if now < self.retry_at or (now < self.next_attempt and not (self.closing and self.adaptive)):
             return False
         wait = paused_for(self.pause)
         if wait:
@@ -837,24 +845,32 @@ class CloudUploader(Uploader):
             return None
         content = without_clock(state)
         market_changed = market_digest != self.last_market_digest
-        if content == self.last_content and not market_changed and time.time() - self.last_upload < HEARTBEAT_UPLOAD:
-            return None  # only the heartbeat clock moved: the next heartbeat carries it
-        self.was_active = self.was_active or active
+        if content == self.last_content and not market_changed and (
+                self.adaptive or time.time() - self.last_upload < HEARTBEAT_UPLOAD):
+            return None
         slow = used >= LIVE_SOFT_BYTES
         self.next_attempt = now + (max(self.interval, SLOW_INTERVAL) if slow else self.interval)
         try:
-            sent = super().send(state, market_body, market_digest)
+            if active and self.socket and self.socket.connected:
+                self.send_market(market_body, market_digest)
+                return None
+            if self.closing or not self.adaptive or content != self.last_content:
+                sent = super().send(state, market_body, market_digest)
+            else:
+                self.send_market(market_body, market_digest)
+                return None
         except urllib.error.HTTPError as error:
             self.disabled = error.code == 401
             if error.code in (400, 415) and self.gzip:
                 self.gzip = False  # a Cloud without gzip support: send plain JSON from now on
                 if self.gzip_marker:
                     self.gzip_marker.unlink(missing_ok=True)
-            note_pause(self.pause, error)
-            retry = error.headers.get('Retry-After', '') if error.headers is not None else ''
-            if error.code == 429 and retry.isdigit():
-                # The Worker times its interval from arrival, so a request can land a moment early: retry when it says.
-                self.next_attempt = time.monotonic() + min(86400, int(retry))
+            wait = paused_for(self.pause)
+            if not wait and error.code in (429, 503):
+                wait = retry_after(error)
+            if wait is not None and (wait > 0 or error.code in (429, 503)):
+                self.retry_at = time.monotonic() + wait
+                self.next_attempt = self.retry_at
             raise
         self.next_attempt = now + (max(self.interval, SLOW_INTERVAL) if slow else self.interval)
         if sent:
@@ -863,12 +879,15 @@ class CloudUploader(Uploader):
         return sent
 
     def put(self, path, body):
-        from forever_config import cloud_interval
-
         def from_server(headers):
             value = headers.get('X-ForeverLink-Live-Interval', '')
-            if path == '/live' and value.isdigit():
-                self.interval = cloud_interval(int(value))
+            if path == '/live':
+                if value.isascii() and value.isdigit() and len(value) <= 3 and 30 <= int(value) <= 600:
+                    self.interval = int(value)
+                self.adaptive = headers.get('X-ForeverLink-Pull') == '1'
+            if self.renew:
+                self.renew(self.token, headers.get('X-ForeverLink-Upload-Token'))
+                self.token = self.get_token()
             if headers.get('X-ForeverLink-Accept-Encoding') == 'gzip' and not self.gzip:
                 self.gzip = True
                 if self.gzip_marker:
@@ -877,10 +896,15 @@ class CloudUploader(Uploader):
                     except OSError:
                         pass
 
-        data, headers = body, None
+        data, headers = body, {}
+        if self.renew:
+            headers['X-ForeverLink-Key-Renewal'] = '1'
+        if path == '/live' and self.closing:
+            headers['X-ForeverLink-Game-Closed'] = '1'
         if self.gzip:
-            data, headers = gzip.compress(body, 6), {'Content-Encoding': 'gzip'}
-        super().put(path, data, on_success=from_server, headers=headers)
+            data = gzip.compress(body, 6)
+            headers['Content-Encoding'] = 'gzip'
+        super().put(path, data, on_success=from_server, headers=headers, pause=self.pause)
         if path == '/live':
             self.last_upload = time.time()
         self.used_today()
@@ -977,7 +1001,7 @@ def restore_checkpoint(path, scope, logs, alias, options):
         return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
 
 
-def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None, select_player=None):
+def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None, select_player=None, config_path=None):
     from forever_config import Config
     from sync import UPLOAD_ERRORS, http_detail, upload_token
 
@@ -1005,13 +1029,23 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
                         attempts=3 if once else 1) if origin and cloud_interval is None else None
+    live_socket = None
     if origin and cloud_interval is not None:
-        target = hashlib.sha256((origin + '\0' + token).encode()).hexdigest()[:12]
-        from sync import cloud_files
+        from cloud_client import cloud_token_reader, store_renewed_token
+        from live_socket import LiveSocket
+        from sync import cloud_files, cloud_target
 
-        uploader = CloudUploader(origin, lambda: token, market_file.with_suffix(f'.{target}-market.sent'), cloud_interval,
+        target = cloud_target(origin, token)
+        files = cloud_files(state_file.parent, target)
+        def get_token():
+            return cloud_token_reader(config_path, token)
+
+        renew = (lambda old, new: store_renewed_token(config_path, old, new)) if config_path else None
+        if not once:
+            live_socket = LiveSocket(origin, get_token, files['pause'], renew)
+        uploader = CloudUploader(origin, get_token, market_file.with_suffix(f'.{target}-market.sent'), cloud_interval,
                                  usage=state_file.with_name(f'cloud-usage.{target}.json'),
-                                 **cloud_files(state_file.parent, target))
+                                 socket=live_socket, renew=renew, **files)
     last_market = None
     local_picture = saved_state if not uploader and isinstance(saved_state, dict) else None
     try:
@@ -1029,6 +1063,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 if modified != selected_mtime:
                     selected = select_player()
                     if selected.id != player.id:
+                        if live_socket:
+                            live_socket.stop()
                         return selected
                     selected_mtime = modified
             except (OSError, ValueError):
@@ -1074,6 +1110,18 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             if tail.resets != resets:
                 state.combat.active.pop(p, None)
             feed(lambda line: state.feed_combat(line, p), lines)
+        if live_socket:
+            live_socket.set_running(state.data.get('heartbeat', {}).get('gameRunning') is True)
+            while not live_socket.acks.empty():
+                farm, combat_keys = live_socket.acks.get_nowait()
+                for key in farm:
+                    state.farm_events.pop(key, None)
+                for key in combat_keys:
+                    state.combat.pending.pop(key, None)
+            capture_id = live_socket.requested()
+            if capture_id is not None:
+                live_socket.responses.put((capture_id, project_upload(state.snapshot(include_market=False)),
+                                           (tuple(state.farm_events), tuple(state.combat.pending))))
         if state.changed:
             snap = state.snapshot(include_market=False)
             market = state.market_snapshot()
@@ -1131,7 +1179,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         state.trim()
                     if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
                         e.close()
-                    if not (cloud_interval is not None and code == 429):
+                    if cloud_interval is None or code not in (429, 503):
                         backoff = time.time() + 15  # CloudUploader already waits for the Worker's Retry-After
             elif not uploader:
                 state.changed = False
@@ -1156,7 +1204,7 @@ def main():
     from sync import UPLOAD_ERRORS, upload_status
 
     try:
-        cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
+        cloud = {'cloud_interval': config.cloud_live_interval, 'config_path': config.config_path} if config.cloud else {}
         run(config.game, config.origin, path, once=args.once, player=discover(config), token=config.write_token, region=config.region, **cloud)
     except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)

@@ -72,6 +72,7 @@ TEXT = {
         'account_confirm': 'Use WoW account {account}? Uploads begin after you approve. First character: {name}, level {level}, class {player_class}.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the local guide.',
+        'confirm_browser': 'In the browser, click Confirm link to finish linking this browser.',
         'done': 'Setup complete. The ForeverLink addon is installed too. Open WoW and log in: the guide in the game shows the last two steps.',
         'done_restart': 'Setup complete. The ForeverLink addon is installed too. Quit WoW completely, reopen it and log in: the guide in the game shows the last two steps.',
         'enter': 'Press Enter to close.',
@@ -103,6 +104,7 @@ TEXT = {
         'account_confirm': '使用魔兽账号 {account}？确认后开始上传。首个角色：{name}，等级 {level}，职业 {player_class}。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开本地指南。',
+        'confirm_browser': '请在浏览器中点击「确认关联」，完成浏览器关联。',
         'done': '完成，游戏插件也一起装好了。打开魔兽世界登录角色，游戏里会弹出教程，带你做完最后两步。',
         'done_restart': '完成，游戏插件也一起装好了。请完全退出魔兽世界再重新打开，登录角色后游戏里会弹出教程，带你做完最后两步。',
         'enter': '按回车键关闭。',
@@ -659,6 +661,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             if warnings:
                 return report_error(t, '\n'.join(warnings))
             print(t['done_restart' if restart else 'done'], flush=True)
+            print(t['confirm_browser'], flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)
