@@ -203,11 +203,10 @@ async function register(req, env, url) {
   const retry = await rate(req, env, 'register')
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
-  // Some hosts (Glama) also list a fallback callback. Every listed callback must be supported, and the client is
-  // bound to the first one only.
-  if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length < 1 || data.redirect_uris.length > 2 ||
-    !data.redirect_uris.every(value => redirects.has(value))) {
-    return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Glama, WorkBuddy or a loopback address.')
+  const redirectUris = data.redirect_uris
+  const provider = Array.isArray(redirectUris) && redirects.get(redirectUris[0])
+  if (!provider || redirectUris.length > 6 || !redirectUris.every(redirect => redirects.get(redirect) === provider)) {
+    return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Gemini, Grok, Glama, WorkBuddy or a loopback address. All callbacks must belong to the same provider.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
   if (!clientMethods.includes(method) || (data.grant_types !== undefined &&
@@ -219,16 +218,20 @@ async function register(req, env, url) {
   }
   const clientId = random(16)
   const secret = method === 'none' ? null : random()
-  await registry(env).register(clientId, {redirect: data.redirect_uris[0], method, secret: secret && await digest(secret),
+  await registry(env).register(clientId, {redirectUris, method, secret: secret && await digest(secret),
     origin: url.origin})
   return json(201, {client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000),
     ...(secret ? {client_secret: secret, client_secret_expires_at: 0} : {}),
-    redirect_uris: [data.redirect_uris[0]], token_endpoint_auth_method: method,
+    redirect_uris: redirectUris, token_endpoint_auth_method: method,
     grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope})
 }
 
 // Clients and grants belong to the origin that issued them. Records from before multi-origin support have none.
 const sameIssuer = (record, url) => record.origin === undefined || record.origin === url.origin
+
+// Older client records contain a single redirect string.
+const registeredRedirect = (client, redirect) => typeof redirect === 'string' &&
+  (client?.redirectUris?.includes(redirect) ?? client?.redirect === redirect)
 
 const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
@@ -421,7 +424,7 @@ async function authorize(req, env, url) {
   if (new Set(query.keys()).size !== query.size || !validId(id) || !redirects.has(redirect) ||
       (state !== null && state.length > 1024)) return empty(400)
   const client = await registry(env).client(id)
-  if (client?.redirect !== redirect || !sameIssuer(client, url)) return empty(400)
+  if (!registeredRedirect(client, redirect) || !sameIssuer(client, url)) return empty(400)
   const challenge = query.get('code_challenge')
   if (query.get('response_type') !== 'code' || query.get('code_challenge_method') !== 'S256' ||
     !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
@@ -632,9 +635,10 @@ async function token(req, env, url) {
   if (fields.resource !== undefined && fields.resource !== url.origin + '/mcp') {
     return fail(400, 'invalid_target', 'The only OAuth resource is this server’s /mcp endpoint.')
   }
+  if ((kind === 'c' || fields.redirect_uri !== undefined) && !registeredRedirect(client, fields.redirect_uri)) return invalidCode()
   let challenge
   if (kind === 'c') {
-    if (fields.redirect_uri !== client.redirect || !/^[A-Za-z0-9._~-]{43,128}$/.test(fields.code_verifier ?? '')) return invalidCode()
+    if (!/^[A-Za-z0-9._~-]{43,128}$/.test(fields.code_verifier ?? '')) return invalidCode()
     challenge = await digest(fields.code_verifier)
   }
   const parent = kind === 'r' ? proof.hash : undefined
