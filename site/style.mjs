@@ -253,12 +253,13 @@ ${tabRules}
 .addr { justify-self: stretch; padding: 5px 10px; border-radius: 999px; background: #e9e3d9; color: #6e6455; font: .6875rem/1.4 var(--mono); text-align: center; }
 .addr::before { content: "🔒 "; }
 .logo { justify-self: center; width: 36px; height: 36px; margin-top: 4px; }
+.pane strong, .pane b { color: #1d1408; }
 .ptitle { text-align: center; font-size: .9375rem; }
 .scope, .safe { margin: 0; color: #5b5246; font-size: .75rem; line-height: 1.5; text-align: center; }
 .safe { color: #8a8073; }
 .char { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #e2dbd0; }
-.char span { display: grid; font-size: .8125rem; color: #3d352a; }
-.char small { color: #8a8073; font-size: .6875rem; }
+.char span { display: block; font-size: .8125rem; color: #3d352a; }
+.char small { display: block; color: #8a8073; font-size: .6875rem; }
 .char b { color: #1d1408; }
 .acts { display: flex; justify-content: center; gap: 8px; }
 .acts .fake-btn.ghost { background: #ece6dc; color: #3d352a; }
