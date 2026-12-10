@@ -397,7 +397,8 @@ curl() {
   fi
 }
 : > "$TEST_TMP/requests"
-source /dev/stdin
+# Linux hands Node child stdin over a socket, which /dev/stdin cannot open.
+eval "$(cat)"
 `
     const run = (input, sum, language, failure = '') => spawnSync('bash', ['-c', harness, 'bash', '--dry-run'], {
       input, detached: true, encoding: 'utf8',
