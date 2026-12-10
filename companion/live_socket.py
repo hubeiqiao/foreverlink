@@ -11,6 +11,10 @@ try:
 except ImportError:
     websocket = None
 
+SOCKET_LIMIT = (1 << 20) - 1
+PING_INTERVAL = 15
+PONG_TIMEOUT = 8
+
 from sync import jitter_deadline, note_pause, paused_for, store_pause
 
 
@@ -91,29 +95,38 @@ class LiveSocket:
     def session(self, sock):
         sock.settimeout(0.25)
         pending = {}
-        ping_at = time.monotonic() + 45
-        alive_until = ping_at + 15
+        ping_at = time.monotonic() + PING_INTERVAL
+        alive_until = ping_at + PONG_TIMEOUT
         while self.running.is_set() and not paused_for(self.pause):
             while not self.responses.empty():
                 capture_id, doc, receipt = self.responses.get_nowait()
                 if capture_id in pending:
                     pending[capture_id] = receipt
-                    sock.send(json.dumps({'type': 'live', 'id': capture_id, 'doc': doc},
-                                         ensure_ascii=False, separators=(',', ':')))
+                    payload = json.dumps({'type': 'live', 'id': capture_id, 'doc': doc},
+                                         ensure_ascii=False, separators=(',', ':'))
+                    if len(payload.encode('utf-8')) > SOCKET_LIMIT:
+                        # HTTP fallback can carry an unusually large capture. Leave the outbox intact.
+                        self.connected = False
+                        sock.close(timeout=0.2)
+                        self.wake.wait(PING_INTERVAL)
+                        return
+                    sock.send(payload)
             now = time.monotonic()
             if now >= alive_until:
                 return
             if now >= ping_at:
-                sock.ping()
-                ping_at = now + 45
+                sock.send('ping')
+                ping_at = now + PING_INTERVAL
             try:
                 opcode, payload = sock.recv_data(control_frame=True)
             except websocket.WebSocketTimeoutException:
                 continue
             if opcode == websocket.ABNF.OPCODE_CLOSE:
                 return
-            alive_until = time.monotonic() + 60
+            alive_until = time.monotonic() + PING_INTERVAL + PONG_TIMEOUT
             if opcode != websocket.ABNF.OPCODE_TEXT or len(payload) > 512:
+                continue
+            if payload == b'pong' or payload == 'pong':
                 continue
             msg = json.loads(payload)
             if not isinstance(msg, dict) or not isinstance(msg.get('id'), str):
@@ -125,7 +138,8 @@ class LiveSocket:
             elif msg.get('type') == 'ack' and capture_id in pending:
                 receipt = pending.pop(capture_id)
                 if msg.get('ok') is True and receipt is not None:
-                    self.acks.put(receipt)
+                    self.acks.put((receipt, msg.get('checkpoint') is True,
+                                   msg['excluded'] if type(msg.get('excluded')) is int else 0))
                 if msg.get('status') in (429, 503) and type(msg.get('retry')) is int:
                     store_pause(self.pause, jitter_deadline(msg['retry']))
                     return

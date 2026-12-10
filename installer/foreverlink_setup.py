@@ -35,7 +35,7 @@ import companion
 import launch_agent
 import pair_page
 import processes
-from cloud_client import cloud_command, link_browser, write_private_config
+from cloud_client import ENROLLMENT_PAUSED, cloud_command, link_browser, write_private_config
 from forever_config import Config, account_folders, default_game_dirs, discover, load_config
 from helper_mark import mark_helper
 from state_files import file_lock
@@ -72,7 +72,8 @@ TEXT = {
         'account_confirm': 'Use WoW account {account}? Uploads begin after you approve. First character: {name}, level {level}, class {player_class}.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the local guide.',
-        'confirm_browser': 'In the browser, click Confirm link to finish linking this browser.',
+        'enrollment_paused': 'New ForeverLink accounts are paused. Try setup again later.',
+        'confirm_browser': 'In the browser, click Confirm link. If your assistant uses a different browser, choose Copy link to open in another browser first.',
         'done': 'Setup complete. The ForeverLink addon is installed too. Open WoW and log in: the guide in the game shows the last two steps.',
         'done_restart': 'Setup complete. The ForeverLink addon is installed too. Quit WoW completely, reopen it and log in: the guide in the game shows the last two steps.',
         'enter': 'Press Enter to close.',
@@ -104,7 +105,8 @@ TEXT = {
         'account_confirm': '使用魔兽账号 {account}？确认后开始上传。首个角色：{name}，等级 {level}，职业 {player_class}。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开本地指南。',
-        'confirm_browser': '请在浏览器中点击「确认关联」，完成浏览器关联。',
+        'enrollment_paused': '新账号注册暂缓，请稍后再运行安装程序。',
+        'confirm_browser': '请在浏览器中点击「确认关联」。如果 AI 助手使用其他浏览器，请先选择「复制链接，在其他浏览器中打开」。',
         'done': '完成，游戏插件也一起装好了。打开魔兽世界登录角色，游戏里会弹出教程，带你做完最后两步。',
         'done_restart': '完成，游戏插件也一起装好了。请完全退出魔兽世界再重新打开，登录角色后游戏里会弹出教程，带你做完最后两步。',
         'enter': '按回车键关闭。',
@@ -633,9 +635,10 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             show('cloud')
             # The CLI prints a pairing credential. The helper shows it only on the local guide.
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                registered = cloud_command(config, 'register') == 0
-            if not registered:
-                return report_error(t, t['cloud_error'])
+                registration = cloud_command(config, 'register')
+            if registration:
+                key = 'enrollment_paused' if registration == ENROLLMENT_PAUSED else 'cloud_error'
+                return report_error(t, t[key])
             try:
                 refresh(load_config(config), first, attempts=3, manual=True)
             except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError):

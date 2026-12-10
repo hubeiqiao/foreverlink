@@ -40,7 +40,8 @@ def own_pet_flags(source, flags):
 
 
 class CombatHistory:
-    def __init__(self):
+    def __init__(self, reliable=False):
+        self.reliable = reliable
         self.times = []
         self.identity = []
         self.active = {}
@@ -111,7 +112,7 @@ class CombatHistory:
             key = f"{encounter['id']}:{encounter['difficulty']}:{round(encounter['start'] * 1000)}"
             self.pending[key] = {**encounter, 'key': key, 'eventTime': at, 'duration': duration,
                                  'success': row[5] == '1', 'abilities': abilities}
-            if len(self.pending) > MAX_PENDING:
+            if not self.reliable and len(self.pending) > MAX_PENDING:
                 del self.pending[next(iter(self.pending))]
             return True
 

@@ -91,13 +91,14 @@ export const fail = (status, error, error_description, headers) => json(status, 
 export const rateLimited = (error, message, seconds) => fail(429, error, message, {'Retry-After': String(seconds)})
 export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 600, 30)
 export const idleLiveInterval = 600
+export const socketLiveLimit = (1 << 20) - 1
 export const questionLimit = env => integer(env.CLOUD_DAILY_QUESTIONS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 240)
 export const uploadLimit = env => integer(env.CLOUD_DAILY_UPLOADS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 360)
 export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 2 ** 30, 16 << 20)
 export const globalRequestLimit = (env, lane) => integer(
   lane === 'upload' ? env.CLOUD_GLOBAL_DAILY_UPLOADS ?? env.CLOUD_GLOBAL_DAILY_REQUESTS : env.CLOUD_GLOBAL_DAILY_QUESTIONS,
-  1, 100_000_000, lane === 'upload' ? 240_000 : 480_000)
-export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 48 * 2 ** 30)
+  1, 100_000_000, lane === 'upload' ? 12_000 : 36_000)
+export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 2 * 2 ** 30)
 
 export function integer(value, min, max, fallback) {
   const n = Number(value)
@@ -279,3 +280,15 @@ export async function bodyFields(request, format) {
 
 export const form = req => bodyFields(req, 'application/x-www-form-urlencoded')
 export const bearer = req => /^Bearer ([^\s]+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1]
+// Companions gzip uploads once Cloud advertises it. The decoded body keeps the same size limit.
+export async function decodeUpload(encoding, wire, limit) {
+  if (encoding === '' || encoding === 'identity') return wire
+  if (encoding !== 'gzip') throw new InputError(415)
+  // A runtime that already decoded the body leaves plain JSON behind.
+  if (wire[0] !== 0x1f || wire[1] !== 0x8b) return wire
+  try {
+    return await boundedBody(new Response(new Blob([wire]).stream().pipeThrough(new DecompressionStream('gzip'))), limit)
+  } catch (error) {
+    throw error instanceof InputError ? error : new InputError(400)
+  }
+}

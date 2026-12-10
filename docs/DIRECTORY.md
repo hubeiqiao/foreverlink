@@ -56,7 +56,7 @@ Suggested cases for the walkthrough and portal:
 
 ## Owner deployment and operation
 
-Use Node 22 and a Cloudflare account you control. Dry runs use a separate generated configuration under `.wrangler/cloud`.
+Use Node 22 and a Cloudflare Workers Free account you control. The hosted service is free for players. Dry runs use a separate generated configuration under `.wrangler/cloud`.
 
 ```sh
 export PATH=/opt/homebrew/opt/node@22/bin:$PATH
@@ -68,38 +68,46 @@ The default deploy adds `mcp.wowforeverlink.com` as a Workers custom domain, whi
 
 Provision an independent `CLOUD_SIGNING_KEY` secret and a protected backup before deploying. See the [operations runbook](RUNBOOK.md) for the exact-HEAD CI gate, staging, upload-only pause, monitoring, rollback and restore. See [Security](../SECURITY.md) for key rotation and owner recovery.
 
-The companion keeps one authenticated outbound WebSocket while the game runs. The account Durable Object uses the Hibernation API, and waits up to 2.5 seconds for a fresh capture on a valid tool request when the last capture is more than five seconds old. Stored data and capture age remain available if the socket misses the deadline. The Worker holds live content in memory, writes changed 32,768-code-unit UTF-16 chunks at checkpoints, and stores capture and heartbeat metadata separately. A checkpoint is due after ten minutes, at game close, or when the account needs to answer with a stale capture. A game-close update is sent over HTTPS so it works after a disconnected socket. Snapshots, catalogs and market documents stay changed-only.
+The companion keeps one authenticated outbound WebSocket while the game runs. It sends an application ping every 15 seconds. The Durable Object replies using its Hibernation API without executing the message handler. A fresh authenticated socket replaces the previous connection. Payloads stay under 1 MiB, use the same typed field projection as HTTP, and send the current live fields and unacknowledged event deltas. Snapshots and catalogs use HTTPS PUT. Concurrent questions share one pull. If a capture is more than five seconds old, the request waits at most 2.5 seconds for the companion and then uses the freshest capture it has.
 
-When WebSockets are unavailable, the Worker advertises a 30-second upload interval during the 15 minutes after a question and ten minutes otherwise. The current companion suppresses clock-only changes and honors the elapsed interval or a game-close update. Older companions honor the server interval but can still send heartbeat-only updates. For rate and availability errors the current companion shares a retry deadline across upload paths and the socket. Status notices report the local resume time in English and Chinese.
+Without a socket, the assistant reads the stored capture immediately and gets its age. The active companion sends a small authenticated status check every 28 seconds. A stale question marks the account hot. The companion uploads on the next check or as soon as the server's 30-second minimum upload interval allows. This protects fallback freshness without holding the Durable Object awake. The status check runs only during play when the WebSocket is unavailable. Older companions still honor the server's advertised interval, with a 30-second hot cadence and ten-minute idle cadence.
 
-Per-account defaults per UTC day are **240 assistant requests**, **360 uploads** and **16 MiB upload bytes**. The global defaults are **480,000 assistant requests**, **240,000 uploads** and **48 GiB upload bytes** per UTC day. Assistant and upload lanes have independent limits. Accounts reserve up to eight assistant requests or four uploads and a small byte allocation at a time. Unused reserved capacity can expire on a cold restart or at midnight. `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES`, `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS` and `CLOUD_GLOBAL_DAILY_BYTES` configure the budgets. The request parser accepts global request overrides through 100 million per lane. Account limits return 429 and shared limits return 503 with a UTC reset time. Deletion and revocation remain available independently of the data budgets.
+The companion remains the source of truth. It periodically saves a live checkpoint while connected, about every ten minutes when content has changed, and sends a final checkpoint when it detects game closure. The Durable Object persists on those uploads, during a saved snapshot upload if it already has pending data, and on an active pull when its last checkpoint is overdue. SQLite updates touch only changed chunks, and capture time and heartbeat are separate. There is no background flush timer in the Durable Object. If the computer sleeps or crashes, healthy connectivity during play limits cloud staleness to roughly ten minutes. During a network outage, the next successful capture catches up, and the assistant reports the actual age of the stored data.
 
-Companion signup allows five accounts per IPv4 address or IPv6 /64 per day and 1,500 service-wide. Pending Armory lookups have a separate 2,000-per-day ceiling, plus minute limits. Browser verification can raise the per-prefix Armory allowance or be required during enrollment pressure. OAuth machine registrations stay compatible with supported clients and have a 4,000-per-day service limit as well as network limits. Pairing limits reject invalid attempts across the service after 300 failures per minute without continuing to write network counters for those attempts. Valid code previews from eligible prefixes can still proceed.
+The companion commits owner event deltas to a local SQLite queue before advancing its saved log cursors. A bounded batch carries a local watermark. Only an acknowledged batch is removed, and the same event keys can be retried after a restart or lost reply. The rolling 300-event view is separate from the history queue. The Cloud reports excluded records for schema and retention limits. Activity and combat history remain bounded to the existing 14-day and row ceilings.
 
-New companion accounts have seven days to upload and complete OAuth authorization. Established companion accounts expire after 90 days without a successful upload. Armory-only accounts have seven days to complete first authorization, then expire after 90 days without a successful assistant call. Activity timestamp writes are coalesced. Delete a companion account using the companion owner command. Armory-only users receive a private deletion receipt linked to the browser deletion form at enrollment. See [Support](https://mcp.wowforeverlink.com/support) for platform commands.
+### Free-plan admissions
 
-### Measured session and capacity
+| UTC daily default | Setting |
+| --- | --- |
+| Per account, 240 assistant requests, 360 uploads, and 16 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
+| Service-wide, 36,000 assistant requests, 12,000 uploads, and 2 GiB upload bytes | `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS`, `CLOUD_GLOBAL_DAILY_BYTES` |
+| New companion accounts, 100 per service and five per IPv4 or IPv6 /64 | `CLOUD_SIGNUP_DAILY` |
+| Pending Armory lookups, 200 per service and 50 per network | `CLOUD_ARMORY_DAILY` |
+| OAuth dynamic registrations, 800 per service and 120 per network | `CLOUD_REGISTER_DAILY` |
 
-Run `node tools/measure-session.mjs` after installing the locked dependencies with Node 22. The script builds local Miniflare Workers from the selected baseline and the current checkout. Both replays use two play hours, 20 questions distributed across the session, two changed ~300 KiB snapshots, one ~1 MiB market update, 20 farm events, and a live capture with 300 recent events that projects to about 104 KiB (four storage chunks). It uses seven OAuth refreshes because access tokens last 15 minutes. The baseline sends 241 live uploads. The new path answers 20 socket pulls and sends one game-close upload.
+The enrollment guard pauses new companion and Armory accounts at 75% of the configured read or upload request reservation budget. The owner can pause earlier with `CLOUD_ENROLLMENT_PAUSED=1` or tune `CLOUD_ENROLLMENT_CUTOFF_PERCENT`. All permitted hostnames share these account and registry counters. The pause leaves established grants and their supported machine OAuth registration paths available. When the upload limit is reached, questions still use the separate read budget and return saved captures. Owner deletion and revocation are independent of both budgets. Reserve up to eight reads or four uploads at a time per account. A cold wake can discard unused reservations. The same limits are configurable for future hosting changes.
 
-| Per player-day | Local main baseline `02b6bac` | On-demand sync |
-| --- | ---: | ---: |
-| Inbound Worker requests | 271 | 32 |
-| DO HTTP, RPC and incoming socket events | 549 | 73 |
-| Estimated billable DO request units | 549 | 54 |
-| SQLite rows read, including DO key-value | 3,679 | 1,622 |
-| SQLite rows written, including DO key-value | 3,868 | 292 |
-| Upload MiB | 9.69 | 2.66 |
+### Measured Free capacity
 
-The meter reads SQLite cursor `rowsRead` and `rowsWritten` and counts calls to the SQLite-backed key-value API. It uses a controlled clock, retained in-process objects, synthetic data and no public Armory requests. It includes first capture initialization and excludes onboarding, alarms, registry cron, site/demo, asset requests, reconnects, and unrelated traffic. The billable equation counts each Worker WebSocket handshake as one Worker request and every 20 incoming DO messages as one DO request unit. The deployment pilot must measure wall-clock duration, cold object wakes, other applications on the account and quotas actually consumed. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+Run `node tools/measure-session.mjs` with Node 22 and Python 3 on macOS or Linux. The fixture replays two hours, 20 questions, seven OAuth refreshes, two changed snapshots, and a roughly 1 MiB market document. The full live document has 300 recent events and occupies four storage chunks. The reconnect replay drops the socket every 60 seconds during play. The fallback replay disables sockets and runs the 28-second status check.
 
-| Capacity dimension | Workers Free, at measured usage | Workers Paid included monthly |
-| --- | --- | --- |
-| Worker requests, 32 per player-day | 100,000/day, about 3,125 players | 10M, then $0.30/million |
-| DO requests, about 54 units per player-day | 100,000/day, about 1,850 players | 1M, then $0.15/million |
-| SQLite rows read, 1,622 per player-day | 5M/day, about 3,082 players | 25B, then $0.001/million |
-| SQLite rows written, 292 per player-day | 100,000/day, about **342 players** | 50M, then $1/million |
-| Stored data, assumed 2.5 MiB per active account | 5 GB, about 1,900 stored accounts | 5 GB-month, then $0.20/GB-month |
-| Worker CPU and DO duration | 10 ms Worker CPU per invocation, 13,000 DO GB-s/day | 30M Worker CPU ms and 400,000 DO GB-s, then $0.02/M ms and $12.50/M GB-s |
+| Per player-day | Local main baseline `02b6bac` | Stable WebSocket | Disconnect every minute | HTTP fallback |
+| --- | ---: | ---: | ---: | ---: |
+| Inbound Worker requests | 271 | 44 | 163 | 319 |
+| DO HTTP, RPC, and delivered socket events | 549 | 87 | 325 | 342 |
+| Conservative billable DO request units, including keepalives | 549 | 91 | 210 | 342 |
+| SQLite rows read | 3,679 | 948 | 1,067 | 1,461 |
+| SQLite rows written | 3,868 | 292 | 292 | 310 |
 
-At **1,000 daily active players** the measured workload projects to 32,000 Worker requests, 54,000 billed DO request units and 292,000 SQLite writes each day. Defaults leave room for question and upload reservations at that load. For 30 active days, and assuming 2 ms Worker CPU per invocation, 0.1 active DO seconds per event at 128 MiB and about 2.5 MiB stored per player, budget about **$5.15/month** on Paid, including the subscription and a rounded DO request overage. On Free, writes are the first modeled daily cap, and single-request CPU can bind earlier. At 10,000 daily active players, plan for quota tuning and new pilot measurements before increasing enrollment. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+DO request-unit estimates round up and apply 20:1 to incoming application and close frames, including auto-replies for conservative sizing. The meter observes actual SQLite cursor row counts and counts operations against the SQLite-backed key-value API. The replay excludes onboarding from the daily totals, uses synthetic data and a controlled clock, and keeps objects in one local runtime. It does not reproduce Cloudflare's production cold-eviction distribution.
+
+#### CPU and platform ceilings
+
+Cloudflare lists **100,000 Worker requests/day, 10 ms Worker CPU/invocation, 100,000 DO request units/day, 13,000 DO GB-s/day, 5 million SQLite reads/day, 100,000 SQLite writes/day, and 5 GB total stored** on Free. Incoming WebSocket messages are counted at 20:1 for DO requests. Cloudflare documents a separate default **30-second CPU limit per Durable Object invocation**, including WebSocket messages. The Free deploy config leaves the platform CPU limit in place. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) · [Durable Objects CPU](https://developers.cloudflare.com/durable-objects/platform/limits/)
+
+The meter samples operating-system CPU counters around one serialized local invocation at a time. Separate edge fixtures keep the real Worker request and response handling, drain representative uploads, and replace the DO execution with a fixture response. Local edge maxima were under 3 ms across live, market, snapshot, catalog, OAuth, MCP and socket upgrade. The full replay includes the Worker, DO and local runtime work. An approximately 1 MiB market ingest reached about 51 ms in that combined measurement and the first `character/sources` pull about 17 ms. The market processing runs in the Durable Object. Uploads cross the edge as streams and are decompressed once in the account object. Socket captures omit the recent event ring and submit typed deltas. Market data is parsed once per object wake and its newest price date is cached. The warm tool sweep reports each advertised view separately with a synthetic fixture. Use a staging probe and deployed Worker CPU metrics to validate production headroom.
+
+Under this workload the platform ceiling is **342 stable socket players/day**, with **SQLite writes first**. The minute-by-minute reconnect workload still fits about **342 players/day** at the write ceiling. At **313 fallback players/day**, **Worker requests** hit their daily ceiling first. The 12,000-upload application guard and reserved capacity in other account workloads lower the practical ceiling. Use **250 active players** as the first launch envelope, then evaluate cold wakes, real activity mixes, and account-wide traffic before expansion. As a duration check, even at 0.1 active seconds per delivered DO event plus twenty 2.5-second pull timeouts per player, the reconnect workload at 342 players uses about 3,530 GB-s/day. Stored data at 2.5 MiB per retained account consumes 5 GB at about 1,907 accounts, including inactive accounts within retention.
+
+**Next change for more Free capacity:** pack large saved market and snapshot documents into fewer SQLite rows. Initial document writes are the biggest remaining fixed storage cost in the primary socket path. Measure compression CPU in the Durable Object and its effect on cold reads before changing the stored format.

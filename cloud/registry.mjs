@@ -26,14 +26,20 @@ export class CloudRegistry extends DurableObject {
     const thisMinute = bucket(now, minute)
     const midnight = (today + 1) * day
     const rules = kind === 'signup'
-      ? [[`limit:signup:${today}:${address}`, midnight, human ? 50 : 5], [`limit:signup:${today}`, midnight, integer(this.env.CLOUD_SIGNUP_DAILY, 1, 100_000, 1500)]]
+      ? [[`limit:signup:${today}:${address}`, midnight, human ? 50 : 5], [`limit:signup:${today}`, midnight, integer(this.env.CLOUD_SIGNUP_DAILY, 1, 100_000, 100)]]
       // Every Armory lookup can reach the Blizzard Armory, so it has its own network and global ceilings.
       : kind === 'armory'
         ? [[`limit:armory:${thisMinute}:${address}`, (thisMinute + 1) * minute, 10],
-          [`limit:armory-day:${today}:${address}`, midnight, human ? 150 : 50], [`limit:armory-day:${today}`, midnight, integer(this.env.CLOUD_ARMORY_DAILY, 1, 100_000, 2000)], [`limit:armory:${thisMinute}`, (thisMinute + 1) * minute, 120]]
+          [`limit:armory-day:${today}:${address}`, midnight, human ? 150 : 50], [`limit:armory-day:${today}`, midnight, integer(this.env.CLOUD_ARMORY_DAILY, 1, 100_000, 200)], [`limit:armory:${thisMinute}`, (thisMinute + 1) * minute, 120]]
         : [[`limit:register:${thisMinute}:${address}`, (thisMinute + 1) * minute, 20],
-          [`limit:register-day:${today}:${address}`, midnight, 120], [`limit:register-day:${today}`, midnight, integer(this.env.CLOUD_REGISTER_DAILY, 1, 100_000, 4000)]]
+          [`limit:register-day:${today}:${address}`, midnight, 120], [`limit:register-day:${today}`, midnight, integer(this.env.CLOUD_REGISTER_DAILY, 1, 100_000, 800)]]
     const {sql} = this.ctx.storage
+    if (kind !== 'register' && (this.env.CLOUD_ENROLLMENT_PAUSED === '1' ||
+        ['read', 'upload'].some(lane => {
+          const row = sql.exec('SELECT value FROM records WHERE key = ?', `budget:${lane}:${today}`).toArray()[0]
+          return row && JSON.parse(row.value).requests >= globalRequestLimit(this.env, lane) *
+            integer(this.env.CLOUD_ENROLLMENT_CUTOFF_PERCENT, 1, 100, 75) / 100
+        }))) return seconds(now, midnight)
     const restricted = rules.filter(([key, , limit]) => counter(sql, key) >= limit)
     if (restricted.length) return seconds(now, Math.max(...restricted.map(([, until]) => until)))
     this.ctx.storage.transactionSync(() => {

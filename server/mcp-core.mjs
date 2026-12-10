@@ -64,7 +64,7 @@ export function assembleState(snapshot, state, db = null, history = {}) {
   return {snapshot, db, gear: db?.gear, live, owner, ...history}
 }
 
-export function callTool(name, args, input, now = Date.now() / 1000) {
+export function callTool(name, args, input, now = Date.now() / 1000, replacer) {
   if (args.id && args.id !== input.owner) throw Error('Unknown character')
   const out = executeTool(name, args, input, now)
   if (input.demo) {
@@ -85,5 +85,5 @@ export function callTool(name, args, input, now = Date.now() / 1000) {
   }
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const card = characterCard(name, out, input, args.lang ?? 'en')
-  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset, card)
+  return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset, card, replacer)
 }

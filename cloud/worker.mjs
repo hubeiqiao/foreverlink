@@ -7,7 +7,7 @@ import {iconPath, iconResponse} from '../server/icons.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
-import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
+import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
@@ -42,7 +42,7 @@ async function signup(req, env) {
   if (env.CLOUD_SYNTHETIC_ONLY === '1' && !(env.CLOUD_STAGING_KEY?.length >= 32 &&
       sameSecret(req.headers.get('X-ForeverLink-Staging-Key'), env.CLOUD_STAGING_KEY))) return empty(403)
   const retry = await rate(req, env, 'signup')
-  if (retry) return rateLimited('signup_limit', 'Too many new accounts. Try again later.', retry)
+  if (retry) return rateLimited('signup_limit', 'New accounts are paused. Try again after the indicated time. 新账号注册暂缓，请在提示的时间后重试。', retry)
   const account = random(16)
   const {value, hash} = await credential(env, 'u', account)
   if (!await accountStub(env, account).create(hash)) return fail(503, 'temporarily_unavailable', 'Try creating the account again.')
@@ -122,7 +122,7 @@ async function browserLinkPage(req, env, url) {
   if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
     const result = await stub.linkOfferDetails(nonce)
     if (!result) return linkPage(lang, {status: 403})
-    return linkPage(lang, {label: result.label, ticket, previous})
+    return linkPage(lang, {label: result.label, ticket, previous, origin: url.origin})
   }
   const id = random(16)
   const result = await stub.redeemLink(nonce, id)
@@ -130,7 +130,7 @@ async function browserLinkPage(req, env, url) {
   return linkPage(lang, {label: result.label, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, {label, ticket, previous, status = 200, headers}) {
+function linkPage(lang, {label, ticket, previous, origin, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
   const character = label ? escapeHtml(label) : t.yourCharacter
   const [title, body] = ticket ? [t.confirmLinkTitle, t.confirmLinkBody(character)]
@@ -141,7 +141,12 @@ function linkPage(lang, {label, ticket, previous, status = 200, headers}) {
     <input type="hidden" name="t" value="${ticket}">
     ${previous ? `<input type="hidden" name="previous" value="${previous.id}">` : ''}
     <div class="actions"><button class="primary" type="submit">${t.confirmLink}</button></div>
-  </form>` : ''
+  </form>
+  <details>
+    <summary>${t.copyLink}</summary>
+    <label for="copy-browser-link">${t.copyLinkHint}</label>
+    <input id="copy-browser-link" readonly value="${escapeHtml(origin + '/link?t=' + encodeURIComponent(ticket))}">
+  </details>` : ''
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -254,6 +259,8 @@ const strings = {
     replaceLink: label => label ? `This browser is linked to <strong>${label}</strong>. Confirming will replace that link.`
       : 'This browser is linked to a different ForeverLink account. Confirming will replace that link.',
     confirmLink: 'Confirm link',
+    copyLink: 'Copy link to open in another browser',
+    copyLinkHint: 'Select and copy this link before confirming. Open it in the browser you use with your assistant.',
     linkedTitle: 'This browser is linked',
     linkedBody: label => `Character: <strong>${label}</strong>. When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
     expiredTitle: 'This link has expired',
@@ -277,6 +284,8 @@ const strings = {
     replaceLink: label => label ? `此浏览器已关联到 <strong>${label}</strong>。确认后将替换当前关联。`
       : '此浏览器已关联到另一个 ForeverLink 账号。确认后将替换当前关联。',
     confirmLink: '确认关联',
+    copyLink: '复制链接，在其他浏览器中打开',
+    copyLinkHint: '请在确认前选中并复制链接，再到使用 AI 助手的浏览器中打开。',
     linkedTitle: '此浏览器已关联',
     linkedBody: label => `角色：<strong>${label}</strong>。以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
     expiredTitle: '链接已过期',
@@ -288,6 +297,7 @@ const strings = {
       'Too many attempts. Try again in a minute.': '尝试次数过多，请一分钟后再试。',
       'This account has too many connections. Disconnect an existing connection first.': '这个账号的连接太多了，请先断开一个已有连接。',
       'Complete the browser verification, then try again.': '请完成浏览器验证后重试。',
+      'New Armory enrollment is temporarily limited. Try again after the indicated time.': '英雄榜新账号注册暂缓，请在提示的时间后重试。',
       'Too many lookups. Try again in a minute.': '查询次数过多，请一分钟后再试。',
       'Enter the character’s name and surname, like Name Surname.': '请输入角色的名字和姓氏，例如 Name Surname。',
       [NOT_FOUND + ' Check the spelling and region.']: '英雄榜只显示 10 级以上并已下线的角色。请检查拼写和地区。',
@@ -510,7 +520,7 @@ async function armoryLookup(req, env, url, redirect, input) {
     return show('Complete the browser verification, then try again.', 403)
   }
   const retry = await rate(req, env, 'armory', human)
-  if (retry) return show('Too many lookups. Try again in a minute.', 429, {'Retry-After': String(retry)})
+  if (retry) return show('New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': String(retry)})
   const region = input.region ?? 'us'
   const link = (region === 'us' || region === 'eu') && parseArmoryName(input.armory, region)
   if (!link) return consent(lang, redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
@@ -532,6 +542,8 @@ async function armoryConfirm(req, env, url, redirect, state, ticket, flow) {
   const invalid = () => consent(lang, redirect, 'That confirmation has expired. Enter the character again.', 403)
   const [, account, signature] = armoryTicket.exec(ticket)
   if (!await verifySignature(env, armoryTicketMessage(url, account), signature)) return invalid()
+  if (env.CLOUD_ENROLLMENT_PAUSED === '1') return consent(lang, redirect,
+    'New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': '300'})
   const receipt = account + '.' + random()
   const proof = await digest(receipt)
   const grant = random(16)
@@ -667,14 +679,17 @@ function metadata(path, origin) {
 async function data(req, env, url) {
   const isMcp = url.pathname === '/mcp'
   const socket = url.pathname === '/live/socket'
+  const status = url.pathname === '/live/status'
   const origin = req.headers.get('Origin')
   if (origin !== null && origin !== url.origin) return empty(403)
+  if (socket && url.search) return empty(400)
   if (socket && (req.method !== 'GET' || req.headers.get('Upgrade')?.toLowerCase() !== 'websocket')) return empty(426)
-  if (!isMcp && !socket && req.method !== 'PUT') return empty(405, {Allow: 'PUT'})
+  if (status && req.method !== 'GET') return empty(405, {Allow: 'GET'})
+  if (!isMcp && !socket && !status && req.method !== 'PUT') return empty(405, {Allow: 'PUT'})
   const proof = await identify(env, isMcp ? 'a' : 'u', bearer(req))
   if (!proof) return isMcp ? mcpDenied(url.origin) : uploadDenied()
   if (!isMcp && env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
-  const progress = socket ? 'socket' : isMcp ? 'read' : 'upload'
+  const progress = socket ? 'socket' : status ? 'status' : isMcp ? 'read' : 'upload'
   const edge = socket ? env.SOCKET_RATE : isMcp ? env.MCP_RATE : env.UPLOAD_RATE
   if (edge && !(await edge.limit({key: progress + ':' + proof.account})).success) {
     return rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
@@ -686,29 +701,19 @@ async function data(req, env, url) {
   if (socket) return stub.fetch(new Request(url.origin + url.pathname, {
     headers: {Upgrade: 'websocket', 'X-Cloud-Hash': proof.hash, 'X-Cloud-Key-ID': proof.keyId, ...owner},
   }))
+  if (status) return stub.fetch(new Request(url.origin + url.pathname, {headers: {'X-Cloud-Hash': proof.hash}}))
   const limit = isMcp ? 32768 : uploads.get(url.pathname)
-  const wire = await boundedBody(req, limit)
-  const bytes = isMcp ? wire : await decoded(req, wire, limit)
+  const amount = Number(req.headers.get('Content-Length'))
+  if (amount > limit) return empty(413)
+  const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
+  if (!isMcp && !['', 'identity', 'gzip'].includes(encoding)) return fail(415, 'invalid_request', 'Check the request format and size.')
   return stub.fetch(new Request(url.origin + url.pathname, {method: req.method,
-    body: req.method === 'GET' || req.method === 'HEAD' ? null : bytes,
-    // Quotas count the bytes the companion sent, so a compressed upload costs what it transferred.
-    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, ...owner, 'X-Cloud-Wire-Bytes': String(wire.byteLength),
+    body: req.method === 'GET' || req.method === 'HEAD' ? null : req.body,
+    // Keep payload streaming at the edge. The account bounds, decodes and validates it once.
+    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, ...owner, 'X-Cloud-Encoding': encoding,
+      'X-Cloud-Checkpoint': req.headers.get('X-ForeverLink-Live-Checkpoint') === '1' ? '1' : '0',
       'X-Cloud-Game-Closed': req.headers.get('X-ForeverLink-Game-Closed') === '1' ? '1' : '0'},
   }))
-}
-
-// Companions gzip uploads once Cloud advertises it. The decoded body keeps the same size limit.
-async function decoded(req, wire, limit) {
-  const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
-  if (encoding === '' || encoding === 'identity') return wire
-  if (encoding !== 'gzip') throw new InputError(415)
-  // A runtime that already decoded the body leaves plain JSON behind.
-  if (wire[0] !== 0x1f || wire[1] !== 0x8b) return wire
-  try {
-    return await boundedBody(new Response(new Blob([wire]).stream().pipeThrough(new DecompressionStream('gzip'))), limit)
-  } catch (error) {
-    throw error instanceof InputError ? error : new InputError(400)
-  }
 }
 
 const secure = {
@@ -815,7 +820,7 @@ async function route(req, env) {
       const document = metadata(path, url.origin)
       if (document) return document
     }
-    if (path === '/mcp' || path === '/live/socket' || uploads.has(path)) return await data(req, env, url)
+    if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url)
     if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
     if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
     if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)

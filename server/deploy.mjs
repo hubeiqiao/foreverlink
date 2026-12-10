@@ -101,7 +101,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
     ...(accountId ? {account_id: accountId} : {}),
     observability: {enabled: true, logs: {enabled: true, invocation_logs: false}, traces: {enabled: false}},
     version_metadata: {binding: 'DEPLOYMENT_VERSION'},
-    limits: {cpu_ms: integer(env.CLOUD_CPU_MS, 10, 300_000, 1000)},
+    ...(env.CLOUD_CPU_MS ? {limits: {cpu_ms: integer(env.CLOUD_CPU_MS, 10, 300_000, 10)}} : {}),
     ratelimits: [
       {name: 'ENROLLMENT_RATE', namespace_id: staging ? '41003' : '41001', simple: {limit: 90, period: 60}},
       {name: 'REGISTRATION_RATE', namespace_id: staging ? '41004' : '41002', simple: {limit: 30, period: 60}},
@@ -125,7 +125,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),
       ...Object.fromEntries(['CLOUD_UPLOADS_PAUSED', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
         'CLOUD_PREVIOUS_SIGNING_KEY_ID', 'CLOUD_PREVIOUS_SIGNING_KEY_UNTIL', 'CLOUD_SIGNUP_DAILY', 'CLOUD_ARMORY_DAILY',
-        'CLOUD_REGISTER_DAILY', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
+        'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
         .filter(key => env[key] !== undefined).map(key => [key, env[key]])),
     },
     durable_objects: {bindings: [

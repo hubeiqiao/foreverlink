@@ -255,6 +255,8 @@ class CloudRetryAfterTest(unittest.TestCase):
             requests = []
 
             def put(req, **_options):
+                if req.selector == '/live/status':
+                    return nullcontext(Mock(status=200, read=lambda _limit: b'{"due":false}'))
                 requests.append(req.selector)
                 if len(requests) == 1:
                     raise HTTPError(req.full_url, 429, 'synthetic', {'Retry-After': '1'}, None)

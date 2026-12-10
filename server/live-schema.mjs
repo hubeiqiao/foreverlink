@@ -167,6 +167,7 @@ const eventTypes = {
   skillup: shape({skillId: number, from: number, to: number}),
 }
 const farmTypes = {
+  timeline: shape({}),
   location: shape({zone: text, mapID: number, instance: text, instanceID: number}),
   loot: shape(lootFields),
   moneyLoot: shape({copper: number}),
@@ -175,12 +176,14 @@ const farmTypes = {
   equip: shape({items: list(tuple(5, number, number, nullable(number), number, number))}),
   repair,
 }
-const events = types => {
+const events = (types, recent) => {
   const projections = Object.fromEntries(Object.entries(types).map(([kind, data]) => [kind,
-    shape({...capture, kind: oneOf(kind), key: eventKey, alsoSeenIn: list(source), data})]))
+    shape({...capture, kind: oneOf(kind), key: eventKey, alsoSeenIn: list(source), data, ...(recent ? {recent} : {})})]))
   return list(value => typeof value?.kind === 'string' && Object.hasOwn(projections, value.kind) &&
     record(value.data) ? projections[value.kind](value) : undefined)
 }
+const liveEvents = events(eventTypes)
+const farmEvents = events(farmTypes, row => liveEvents([row])[0])
 const combat = shape({key: eventKey, id: number, encounter: text, difficulty: number, instance: text, start: number,
   eventTime: number, duration: number, success: boolean, damage: number, petDamage: number, petDamageObserved: boolean,
   deaths: number, petDeaths: number, ownerEvents: number,
@@ -191,7 +194,7 @@ const character = shape({
   sections: sectionRecords(sections),
   recipes: dictionary(key => key.length <= 120 && text(key) !== undefined, (value, key) =>
     key === value?.data?.profession ? recipes(value) : undefined),
-  events: events(eventTypes), errors: list(captured(shape({err: oneOf('collector_failed')}))), client,
+  events: liveEvents, errors: list(captured(shape({err: oneOf('collector_failed')}))), client,
   unavailable: dictionary(key => Object.hasOwn(sections, key) || ['recipes', 'combatIdentity'].includes(key), unavailableSection),
 })
 const marketHistory = dictionary(characterId, dictionary(house,
@@ -207,7 +210,7 @@ export const projectLive = shape({
   heartbeat: shape({at: number, gameRunning: boolean}),
   sources: dictionary(oneOf('general.log', 'combatlog'), shape({lastLineAt: number})), probe,
   characters: dictionary(characterId, character),
-  farm: shape({id: characterId, events: events(farmTypes)}),
+  farm: shape({id: characterId, events: farmEvents}),
   combat: shape({id: characterId, encounters: list(combat)}),
   priceHistory: marketHistory, historyCoverage,
 })

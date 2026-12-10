@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {mkdtemp, readdir, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
+import {createInterface} from 'node:readline'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {gzipSync} from 'node:zlib'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import {projectLive} from '../server/live-schema.mjs'
+import {tools} from '../server/tool-query.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const host = 'https://session.fixture.example'
-const start = Date.UTC(2026, 11, 1, 12)
+const start = Date.UTC(new Date().getUTCFullYear() + 1, 0, 1, 12)
 const secret = 'fixture-only-signing-key-for-session-measurement'
 const character = 'synthetic-session'
 const digest = value => createHash('sha256').update(value).digest('base64url')
@@ -21,7 +23,7 @@ const stats = `
   import worker, {CloudAccount as Account, CloudRegistry as Registry} from './worker.js'
   let clock = ${start}
   Date.now = () => clock
-  const counts = {worker: 0, do: 0, socketMessages: 0, sqlRead: 0, sqlWritten: 0, kvRead: 0, kvWritten: 0}
+  const counts = {worker: 0, do: 0, socketMessages: 0, socketCloses: 0, sqlRead: 0, sqlWritten: 0, kvRead: 0, kvWritten: 0}
   const observed = new WeakSet()
   console.log = () => {}
   function measure(ctx) {
@@ -54,6 +56,7 @@ const stats = `
     constructor(ctx, env) { measure(ctx); super(ctx, env) }
     async fetch(req) { counts.do++; return super.fetch(req) }
     async webSocketMessage(...args) { counts.socketMessages++; return super.webSocketMessage(...args) }
+    webSocketClose(...args) { counts.socketCloses++; return super.webSocketClose(...args) }
     exchange(...args) { counts.do++; return super.exchange(...args) }
     fixtureClock(time) { clock = time }
     attachFixtureGrant(id, client, refresh) {
@@ -71,10 +74,26 @@ const stats = `
     touchClient(...args) { counts.do++; return super.touchClient(...args) }
     fixtureClock(time) { clock = time }
   }
+  const syntheticResponse = JSON.stringify({result: 'x'.repeat(47 * 1024)})
+  const edgeAccounts = {
+    idFromName: id => id,
+    get: () => ({async fetch(req) {
+      if (req.body) await req.arrayBuffer()
+      const path = new URL(req.url).pathname
+      if (path === '/mcp') return new Response(syntheticResponse)
+      if (path === '/live/socket') return new Response('Fixture upgrade', {status: 426})
+      return new Response(null, {status: 204})
+    }, exchange(_id, _proof, tokens) { return {expires: Date.now() + 900000, version: tokens.version} }}),
+  }
   export default {fetch(req, env, ctx) {
     const url = new URL(req.url)
     if (url.pathname === '/__counts') return Response.json(counts)
     if (url.pathname === '/__clock') { clock = Number(url.searchParams.get('at')); return new Response(null, {status: 204}) }
+    if (req.headers.get('X-Measure-Edge') === '1') {
+      return worker.fetch(req, {...env, ACCOUNTS: edgeAccounts, REGISTRY: {
+        idFromName: id => id, get: () => ({client: () => ({method: 'none', expires: Date.now() + 365 * 86400000})})},
+      }, ctx)
+    }
     counts.worker++
     return worker.fetch(req, env, ctx)
   }}
@@ -97,7 +116,8 @@ function live(second, closed = false, batch = false) {
   }))
   return {version: 1, updatedAt: at, currentCharacter: character, heartbeat: {at, gameRunning: !closed},
     characters: {[character]: {sections: {player: {eventTime: at, data: {level: 60, money: 100_000 + second}}}, events}},
-    ...(batch ? {farm: {id: character, events: [{...events[0], key: 'play:' + second, eventTime: at}]}} : {}),
+    ...(batch ? {farm: {id: character, events: [{...events[0], key: 'play:' + second, eventTime: at,
+      recent: {...events[0], key: 'play:' + second, eventTime: at}}]}} : {}),
   }
 }
 
@@ -107,7 +127,38 @@ const snapshot = second => ({generation: start + second * 1000, savedUTC: {}, ma
 const market = {version: 1, scans: {}, priceHistory: {[character]: {faction: Object.fromEntries(
   Array.from({length: 4000}, (_, i) => [1000 + i, Array.from({length: 14}, (_, j) => [20400 + j, 40_000 + i, 1, 1])]))}}}
 
-async function replay(directory, pull) {
+async function openCpuSampler(mf) {
+  await mf.ready
+  const children = execFileSync('ps', ['-axo', 'pid=,ppid=,comm='], {encoding: 'utf8'}).split('\n')
+  const matches = children.map(line => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line))
+    .filter(match => match && Number(match[2]) === process.pid && /(?:^|\/)workerd$/.test(match[3]))
+  assert.equal(matches.length, 1, 'Expected one isolated workerd process')
+  const pid = matches[0][1]
+  const processSampler = spawn('python3', [join(root, 'tools/workerd-cpu.py')], {stdio: ['pipe', 'pipe', 'inherit']})
+  const lines = createInterface({input: processSampler.stdout})[Symbol.asyncIterator]()
+  return {
+    async sample() {
+      processSampler.stdin.write(pid + '\n')
+      const next = await lines.next()
+      const value = Number(next.value)
+      assert.ok(!next.done && Number.isFinite(value) && value > 0, 'Cannot read local workerd CPU')
+      return value / 1e6
+    },
+    close() { processSampler.stdin.end() },
+  }
+}
+
+function summarize(samples) {
+  return Object.fromEntries([...samples].sort(([a], [b]) => a.localeCompare(b)).map(([key, values]) => {
+    values.sort((a, b) => a - b)
+    return [key, {n: values.length, median: +values[Math.floor((values.length - 1) / 2)].toFixed(2),
+      p95: +values[Math.ceil(values.length * 0.95) - 1].toFixed(2), max: +values.at(-1).toFixed(2)}]
+  }))
+}
+
+async function replay(directory, mode) {
+  const beforeMode = mode === 'before'
+  const pull = mode === 'socket' || mode === 'reconnect'
   const folder = build(directory)
   const {credential} = await import(new URL('file://' + join(directory, 'cloud/protocol.mjs')))
   const mf = new Miniflare(convertV4MiniflareOptions({
@@ -122,9 +173,19 @@ async function replay(directory, pull) {
     outboundService: () => new Response(null, {status: 503}),
   }))
   const fetch = (path, options) => mf.dispatchFetch(host + path, options)
-  const send = async (at, path, method, headers, body, expected) => {
+  const sampler = await openCpuSampler(mf)
+  const samples = new Map()
+  const record = (label, ms) => {
+    const group = samples.get(label) ?? []
+    group.push(ms)
+    samples.set(label, group)
+  }
+  const send = async (at, path, method, headers, body, expected, label = path) => {
+    const began = await sampler.sample()
     const response = await fetch(path, {method, headers, body})
     assert.equal(response.status, expected, `at ${at}s ${method} ${path}: ${response.status !== expected && await response.text()}`)
+    if (response.status !== 101) await response.clone().arrayBuffer()
+    record(label, (await sampler.sample()) - began)
     return response
   }
   try {
@@ -162,46 +223,144 @@ async function replay(directory, pull) {
     let second = 0
     let socket
     let captures = 0
-    if (pull) {
-      const response = await send(0, '/live/socket', 'GET', {...auth(owner), Upgrade: 'websocket'}, null, 101)
+    let keepalives = 0
+    let checkpointAt = -600
+    let pendingEvent = false
+    let fallbackUploadAt
+    let socketCaptureStart
+    async function connect() {
+      const response = await send(second, '/live/socket', 'GET', {...auth(owner), Upgrade: 'websocket'}, null, 101)
       socket = response.webSocket
       socket.accept()
-      socket.addEventListener('message', event => {
+      const connected = socket
+      connected.addEventListener('message', async event => {
+        if (event.data === 'pong') return
         const message = JSON.parse(event.data)
+        if (message.type === 'ack') {
+          if (message.checkpoint) checkpointAt = second
+          pendingEvent = false
+          if (socketCaptureStart !== undefined) {
+            const began = socketCaptureStart
+            pendingSocketSamples.push(sampler.sample().then(end => record('socket capture (overlaps MCP)', end - began)))
+          }
+          return
+        }
         if (message.type !== 'pull') return
         captures++
-        const payload = JSON.stringify({type: 'live', id: message.id, doc: live(second, false, true)})
+        const capture = live(second, false, pendingEvent)
+        delete capture.characters[character].events
+        const payload = JSON.stringify({type: 'live', id: message.id, doc: capture})
         uploadBytes += Buffer.byteLength(payload)
-        socket.send(payload)
+        socketCaptureStart = await sampler.sample()
+        connected.send(payload)
       })
     }
+    const pendingSocketSamples = []
+    if (pull) await connect()
     const question = new Set(Array.from({length: 20}, (_, index) => 60 + index * 360))
-    for (second = 0; second <= 7200; second += 30) {
-      const now = start + second * 1000
-      await fetch('/__clock?at=' + now)
-      await account.fixtureClock(now)
-      await registry.fixtureClock(now)
-      if (!pull || second === 7200) await put(second, '/live', live(second, second === 7200, question.has(second)),
-        second === 7200 ? {'X-ForeverLink-Game-Closed': '1'} : undefined)
+    const tick = beforeMode ? 30 : mode === 'fallback' ? 1 : 15
+    for (second = 0; second <= 7200; second += tick) {
+      const polling = mode === 'fallback' && second % 28 === 0
+      if (mode === 'fallback' && !polling && !question.has(second) && second - checkpointAt < 600 && second !== fallbackUploadAt && second !== 7200) continue
+      const clock = start + second * 1000
+      await fetch('/__clock?at=' + clock)
+      await account.fixtureClock(clock)
+      await registry.fixtureClock(clock)
+      if (mode === 'reconnect' && second > 0 && second < 7200 && second % 60 === 0) {
+        const ended = new Promise(resolve => socket.addEventListener('close', resolve, {once: true}))
+        socket.close(1001, 'Synthetic reconnect')
+        await ended
+        await connect()
+      }
+      if (pull && second > 0 && second < 7200 && second % 15 === 0 &&
+          !(mode === 'reconnect' && second % 60 === 0)) {
+        const pong = new Promise(resolve => socket.addEventListener('message', resolve, {once: true}))
+        socket.send('ping')
+        assert.equal((await pong).data, 'pong')
+        keepalives++
+      }
+      pendingEvent ||= question.has(second)
+      const final = second === 7200
+      let upload = beforeMode || final
+      let checkpoint = !beforeMode && (second - checkpointAt >= 600)
+      if (polling && !final && !checkpoint) {
+        const poll = await send(second, '/live/status', 'GET', auth(owner), null, 200)
+        const status = await poll.json()
+        if (status.retry) fallbackUploadAt = second + status.retry + 1
+        upload ||= status.due
+      }
+      if (second === fallbackUploadAt) { upload = true; fallbackUploadAt = undefined }
+      if (upload || checkpoint) {
+        await put(second, '/live', live(second, final, pendingEvent), {
+          ...(final ? {'X-ForeverLink-Game-Closed': '1'} : {}),
+          ...(checkpoint ? {'X-ForeverLink-Live-Checkpoint': '1'} : {}),
+        })
+        pendingEvent = false
+        if (checkpoint) checkpointAt = second
+      }
       if (question.has(second)) {
         if (second >= refreshAt) await refreshAccess(second)
         const response = await send(second, '/mcp', 'POST', {...auth(access), 'Content-Type': 'application/json'},
           JSON.stringify({jsonrpc: '2.0', id: second, method: 'tools/call',
-            params: {name: 'character', arguments: {view: 'sources'}}}), 200)
+            params: {name: 'character', arguments: {view: 'sources'}}}), 200, 'character/sources')
         const answer = await response.json()
         assert.ok(answer.result && !answer.result.isError, `synthetic MCP question failed at ${second}s`)
       }
     }
-    socket?.close()
+    if (socket) {
+      const ended = new Promise(resolve => socket.addEventListener('close', resolve, {once: true}))
+      socket.close()
+      await ended
+    }
     if (pull) assert.equal(captures, 20)
+    await Promise.all(pendingSocketSamples)
     await put(7200, '/snapshot', snapshot(7200))
     const after = await counts()
     const result = Object.fromEntries(Object.keys(before).map(key => [key, after[key] - before[key]]))
-    return {refreshes, uploadBytes, workerRequests: result.worker, doRequests: result.do + result.socketMessages,
-      doRequestUnits: result.do + result.socketMessages / 20,
+    const sessionCpu = summarize(samples)
+    const sessionRefreshes = refreshes
+    const allToolsCpu = {}
+    const edgeCpu = {}
+    if (mode === 'socket') {
+      samples.clear()
+      await refreshAccess(7200)
+      for (const tool of tools) {
+        const views = tool.inputSchema.properties.view?.enum ?? [undefined]
+        for (const view of views) {
+          const label = [tool.name, view].filter(Boolean).join('/')
+          const resp = await send(7200, '/mcp', 'POST', {...auth(access), 'Content-Type': 'application/json'},
+            JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call',
+              params: {name: tool.name, arguments: {...(view ? {view} : {}), item: 1010}}}), 200, label)
+          const answer = await resp.json()
+          assert.ok(answer.result || answer.error, `Missing response from ${label}`)
+        }
+      }
+      Object.assign(allToolsCpu, summarize(samples))
+      samples.clear()
+      const edge = {'X-Measure-Edge': '1'}
+      const uploadSamples = {'/snapshot': snapshot(7200), '/live': live(7200), '/live/market': market,
+        '/questdb': {quests: {}, npcs: {}, fixture: 'a'.repeat(360 << 10)}}
+      for (let index = 0; index < 12; index++) {
+        for (const [path, doc] of Object.entries(uploadSamples)) {
+          await send(7200, path, 'PUT', {...auth(owner), ...edge, 'Content-Encoding': 'gzip'},
+            gzipSync(JSON.stringify(doc)), 204)
+        }
+        await send(7200, '/mcp', 'POST', {...edge, ...auth(access), 'Content-Type': 'application/json'},
+          JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'character'}}), 200)
+        await send(7200, '/token', 'POST', {...edge, 'Content-Type': 'application/x-www-form-urlencoded'},
+          new URLSearchParams({client_id: client, grant_type: 'refresh_token', refresh_token: refresh}).toString(), 200)
+        await send(7200, '/live/socket', 'GET', {...edge, ...auth(owner), Upgrade: 'websocket'}, null, 426)
+      }
+      Object.assign(edgeCpu, summarize(samples))
+    }
+    return {refreshes: sessionRefreshes, uploadBytes,
+      cpuMs: sessionCpu, ...(mode === 'socket' ? {allToolsCpuMs: allToolsCpu, isolatedEdgeCpuMs: edgeCpu} : {}), workerRequests: result.worker, doRequests: result.do + result.socketMessages + result.socketCloses,
+      doRequestUnits: result.do + (result.socketMessages + result.socketCloses + keepalives) / 20,
+      keepalives,
       socketMessages: result.socketMessages, rowsRead: result.sqlRead + result.kvRead,
       rowsWritten: result.sqlWritten + result.kvWritten, ...result}
   } finally {
+    sampler.close()
     await mf.dispose()
   }
 }
@@ -214,12 +373,18 @@ try {
   execFileSync('git', ['archive', '-o', archive, sha], {cwd: root})
   execFileSync('tar', ['-xf', archive, '-C', fixture])
   await symlink(join(root, 'node_modules'), join(fixture, 'node_modules'))
-  const before = await replay(fixture, false)
-  const after = await replay(root, true)
+  const before = await replay(fixture, 'before')
+  const after = await replay(root, 'socket')
+  const reconnects = await replay(root, 'reconnect')
+  const fallback = await replay(root, 'fallback')
   const liveBytes = Buffer.byteLength(JSON.stringify(projectLive(live(60))))
   const marketBytes = Buffer.byteLength(JSON.stringify(market))
-  console.log(JSON.stringify({baseline: sha, fixture: {liveBytes, marketBytes}, before, after}, null, 2))
-  assert.ok(after.workerRequests < 100 && after.rowsWritten < 300, 'session exceeds the operational target')
+  console.log(JSON.stringify({baseline: sha, fixture: {liveBytes, marketBytes}, before, after, reconnects, fallback}, null, 2))
+  assert.ok(after.workerRequests < 100 && after.rowsWritten < 300, 'stable session exceeds the operational target')
+  assert.ok(Object.values(after.isolatedEdgeCpuMs).every(route => route.p95 < 10), 'a Worker edge path exceeds 10 ms at p95')
+  assert.equal(after.socketMessages, 20, 'auto-pongs must never reach the Durable Object message handler')
+  assert.equal(reconnects.socketMessages, 20, 'reconnects must not miss any question')
+  assert.equal(reconnects.socketCloses, 120, 'stress fixture must close a socket every minute and at game close')
 } finally {
   await rm(fixture, {recursive: true, force: true})
 }

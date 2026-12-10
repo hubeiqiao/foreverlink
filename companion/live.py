@@ -152,7 +152,7 @@ class Tail:
 
 class State:
     def __init__(self, alias_fn, now=time.time, history_path=None, farm_owner=None, saved_state=None,
-                 checkpoint=None, combat_streams=None):
+                 checkpoint=None, combat_streams=None, reliable_history=False):
         self.now = now
         self.alias_fn = alias_fn          # (name, realm) -> character id
         self.data = {'version': 1, 'region': None, 'characters': {}, 'probe': {}, 'sources': {}}
@@ -166,7 +166,8 @@ class State:
         self.farm_owner = farm_owner
         self.region_override = None
         self.farm_events = {}
-        self.combat = CombatHistory()
+        self.reliable_history = reliable_history
+        self.combat = CombatHistory(reliable_history)
         self.farm_location = None
         self.players = []                # recent live identity/instance changes, for combat-log attribution
         self.changed = False
@@ -593,6 +594,10 @@ class State:
         del events[:-MAX_EVENTS]
         if farm:
             self.add_farm_event(cid, ev['kind'], ev['data'], ev['eventTime'], ev['key'])
+        if self.reliable_history and cid == self.farm_owner:
+            row = self.farm_events.setdefault(ev['key'], {'kind': 'timeline', 'key': ev['key'],
+                                                           'eventTime': ev['eventTime'], 'data': {}})
+            row['recent'] = ev
         self.changed = True
 
     def add_farm_event(self, cid, kind, body, at, key):
@@ -641,7 +646,7 @@ class State:
         else:
             return
         self.farm_events[key] = {'key': key, 'kind': kind, 'eventTime': at, 'data': body}
-        if len(self.farm_events) > FARM_BATCH:
+        if not self.reliable_history and len(self.farm_events) > FARM_BATCH:
             del self.farm_events[next(iter(self.farm_events))]
 
     def trim(self):
@@ -794,12 +799,20 @@ def without_clock(state):
 
 
 class CloudUploader(Uploader):
-    def __init__(self, origin, get_token, market_ack, interval, *, usage=None, gzip_marker=None, pause=None, socket=None, renew=None):
+    def __init__(self, origin, get_token, market_ack, interval, *, usage=None, gzip_marker=None, pause=None, socket=None, renew=None, force_checkpoint=False):
         super().__init__(origin, get_token, market_ack, min_interval=0)
         self.interval = interval
         self.socket, self.renew = socket, renew
         self.adaptive = False
         self.closing = False
+        self.force_checkpoint = force_checkpoint
+        self.checkpoint_due = False
+        self.checkpoint_by = 0
+        self.status_poll_at = 0
+        self.status_supported = True
+        self.fallback_upload_at = None
+        self.live_receipt = 0
+        self.history_excluded = 0
         self.next_attempt = 0
         self.retry_at = 0
         self.was_active = False
@@ -821,6 +834,32 @@ class CloudUploader(Uploader):
             self.usage = {'day': day, 'bytes': 0}
         return self.usage['bytes']
 
+    def poll_due(self, now):
+        from sync import note_pause
+
+        if self.fallback_upload_at is not None and now >= self.fallback_upload_at:
+            self.fallback_upload_at = None
+            return True
+        if not self.socket or not self.status_supported or now < self.status_poll_at:
+            return False
+        self.status_poll_at = now + 28
+        token = self.get_token()
+        request = urllib.request.Request(self.origin + '/live/status', headers={'Authorization': 'Bearer ' + token})
+        try:
+            with self.open(request, timeout=4) as response:
+                status = json.loads(response.read(512))
+            if not isinstance(status, dict):
+                return False
+            retry = status.get('retry')
+            self.fallback_upload_at = now + retry + 0.25 if type(retry) is int and 0 < retry <= 30 else None
+            return status.get('due') is True
+        except urllib.error.HTTPError as error:
+            if error.code in (404, 405):
+                self.status_supported = False
+                return False
+            note_pause(self.pause, error)
+            raise
+
     def send(self, state, market_body, market_digest):
         from sync import paused_for, retry_after
 
@@ -830,11 +869,15 @@ class CloudUploader(Uploader):
         self.closing = not active and self.was_active
         self.was_active = self.was_active or active
         now = time.monotonic()
-        if now < self.retry_at or (now < self.next_attempt and not (self.closing and self.adaptive)):
+        if now < self.retry_at or paused_for(self.pause):
             return False
-        wait = paused_for(self.pause)
-        if wait:
-            self.next_attempt = now + wait
+        connected = bool(active and self.socket and self.socket.connected)
+        if connected:
+            self.fallback_upload_at = None
+        self.checkpoint_due = self.force_checkpoint or (self.socket is not None and now >= self.checkpoint_by)
+        requested = active and not connected and not self.checkpoint_due and self.poll_due(now)
+        urgent = requested or self.checkpoint_due or (self.closing and (self.adaptive or self.socket))
+        if now < self.next_attempt and not urgent:
             return False
         used = self.used_today()
         if used >= LIVE_HARD_BYTES:
@@ -843,18 +886,22 @@ class CloudUploader(Uploader):
                 print(f'Live uploads paused until 00:00 UTC: {used >> 20} MiB sent to ForeverLink Cloud today.',
                       file=sys.stderr, flush=True)
             return None
-        content = without_clock(state)
         market_changed = market_digest != self.last_market_digest
-        if content == self.last_content and not market_changed and (
-                self.adaptive or time.time() - self.last_upload < HEARTBEAT_UPLOAD):
-            return None
         slow = used >= LIVE_SOFT_BYTES
-        self.next_attempt = now + (max(self.interval, SLOW_INTERVAL) if slow else self.interval)
         try:
-            if active and self.socket and self.socket.connected:
-                self.send_market(market_body, market_digest)
+            if connected and not self.checkpoint_due:
+                self.next_attempt = now + self.interval
+                if market_changed:
+                    self.send_market(market_body, market_digest)
                 return None
-            if self.closing or not self.adaptive or content != self.last_content:
+            content = without_clock(state)
+            if not (requested or self.closing) and content == self.last_content and not market_changed and (
+                    self.adaptive or time.time() - self.last_upload < HEARTBEAT_UPLOAD):
+                if self.checkpoint_due:
+                    self.checkpoint_by = now + 60
+                return None
+            self.next_attempt = now + (max(self.interval, SLOW_INTERVAL) if slow else self.interval)
+            if urgent or not self.adaptive or content != self.last_content:
                 sent = super().send(state, market_body, market_digest)
             else:
                 self.send_market(market_body, market_digest)
@@ -862,7 +909,7 @@ class CloudUploader(Uploader):
         except urllib.error.HTTPError as error:
             self.disabled = error.code == 401
             if error.code in (400, 415) and self.gzip:
-                self.gzip = False  # a Cloud without gzip support: send plain JSON from now on
+                self.gzip = False
                 if self.gzip_marker:
                     self.gzip_marker.unlink(missing_ok=True)
             wait = paused_for(self.pause)
@@ -885,6 +932,12 @@ class CloudUploader(Uploader):
                 if value.isascii() and value.isdigit() and len(value) <= 3 and 30 <= int(value) <= 600:
                     self.interval = int(value)
                 self.adaptive = headers.get('X-ForeverLink-Pull') == '1'
+                if headers.get('X-ForeverLink-Live-Checkpoint') == '1' or self.checkpoint_due:
+                    self.checkpoint_by = time.monotonic() + 595
+                self.force_checkpoint = False
+                self.live_receipt += 1
+                excluded = headers.get('X-ForeverLink-History-Excluded') or '0'
+                self.history_excluded = int(excluded) if excluded.isascii() and excluded.isdigit() and len(excluded) < 6 else 0
             if self.renew:
                 self.renew(self.token, headers.get('X-ForeverLink-Upload-Token'))
                 self.token = self.get_token()
@@ -901,6 +954,8 @@ class CloudUploader(Uploader):
             headers['X-ForeverLink-Key-Renewal'] = '1'
         if path == '/live' and self.closing:
             headers['X-ForeverLink-Game-Closed'] = '1'
+        if path == '/live' and self.checkpoint_due:
+            headers['X-ForeverLink-Live-Checkpoint'] = '1'
         if self.gzip:
             data = gzip.compress(body, 6)
             headers['Content-Encoding'] = 'gzip'
@@ -1016,7 +1071,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     scope = [str(logs.resolve()), str(saved.resolve()), player.id, origin, region, player.region]
     checkpoint_path = state_file.with_name(state_file.name + '.checkpoint.gz')
     options = {'history_path': state_file.with_name('ah-history.json.gz'), 'farm_owner': player.id,
-               'saved_state': saved_state}
+               'saved_state': saved_state, 'reliable_history': cloud_interval is not None}
     restored = restore_checkpoint(checkpoint_path, scope, logs, alias, options) if isinstance(saved_state, dict) else None
     if restored:
         state, tails, last_cursors, saved_mtime = restored
@@ -1030,13 +1085,16 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
                         attempts=3 if once else 1) if origin and cloud_interval is None else None
     live_socket = None
+    outbox = None
     if origin and cloud_interval is not None:
         from cloud_client import cloud_token_reader, store_renewed_token
         from live_socket import LiveSocket
+        from history_outbox import HistoryOutbox
         from sync import cloud_files, cloud_target
 
         target = cloud_target(origin, token)
         files = cloud_files(state_file.parent, target)
+        outbox = HistoryOutbox(state_file.with_name(f'cloud-history.{target}.{player.id}.sqlite3'), player.id)
         def get_token():
             return cloud_token_reader(config_path, token)
 
@@ -1045,7 +1103,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             live_socket = LiveSocket(origin, get_token, files['pause'], renew)
         uploader = CloudUploader(origin, get_token, market_file.with_suffix(f'.{target}-market.sent'), cloud_interval,
                                  usage=state_file.with_name(f'cloud-usage.{target}.json'),
-                                 socket=live_socket, renew=renew, **files)
+                                 socket=live_socket, renew=renew, force_checkpoint=once, **files)
     last_market = None
     local_picture = saved_state if not uploader and isinstance(saved_state, dict) else None
     try:
@@ -1056,136 +1114,153 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     next_beat = 0.0
     saved_file = saved / 'ForeverLink.lua'
     selected_mtime = None
-    while True:
-        if select_player:
+    try:
+        while True:
+            if select_player:
+                try:
+                    modified = saved_file.stat().st_mtime_ns
+                    if modified != selected_mtime:
+                        selected = select_player()
+                        if selected.id != player.id:
+                            return selected
+                        selected_mtime = modified
+                except (OSError, ValueError):
+                    pass  # A save can briefly disappear while the game replaces it.
+            resets = general.resets
+            lines = general.read()
+            if general.resets != resets:
+                state.reset_sessions()
+            if general.gaps:
+                state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
+            feed(state.feed_general, lines)
+            # Heartbeat: lets the server tell "game closed" from "companion offline". Check again as soon as
+            # addon records arrive while the game is not known to be running: Cloud uploads wait for it.
+            heartbeat = time.time() >= next_beat or bool(lines) and state.data.get('heartbeat', {}).get('gameRunning') is not True
+            if heartbeat:
+                last_line = state.data['sources'].get('general.log', {}).get('lastLineAt')
+                state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line)}
+                state.changed = True
+                next_beat = time.time() + 60
+            previous_mtime = saved_mtime
             try:
-                modified = saved_file.stat().st_mtime_ns
-                if modified != selected_mtime:
-                    selected = select_player()
-                    if selected.id != player.id:
-                        if live_socket:
-                            live_socket.stop()
-                        return selected
-                    selected_mtime = modified
-            except (OSError, ValueError):
-                pass  # A save can briefly disappear while the game replaces it.
-        resets = general.resets
-        lines = general.read()
-        if general.resets != resets:
-            state.reset_sessions()
-        if general.gaps:
-            state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
-        feed(state.feed_general, lines)
-        # Heartbeat: lets the server tell "game closed" from "companion offline". Check again as soon as
-        # addon records arrive while the game is not known to be running: Cloud uploads wait for it.
-        heartbeat = time.time() >= next_beat or bool(lines) and state.data.get('heartbeat', {}).get('gameRunning') is not True
-        if heartbeat:
-            last_line = state.data['sources'].get('general.log', {}).get('lastLineAt')
-            state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line)}
-            state.changed = True
-            next_beat = time.time() + 60
-        previous_mtime = saved_mtime
-        try:
-            m = saved_file.stat().st_mtime
-            if m != saved_mtime:
-                saved_mtime = m
-                apply_saved(state, saved_file)
-        except FileNotFoundError:
-            pass
-        except Exception as e:
-            print(f'could not read ForeverLink SavedVariables ({type(e).__name__})', file=sys.stderr, flush=True)
-        initial = not combat
-        fresh = []
-        for p in logs.glob('WoWCombatLog*.txt'):
-            if p not in combat:
-                try:
-                    fresh.append((p.stat().st_mtime, p))
-                except OSError:
-                    continue
-        for i, (modified, p) in enumerate(sorted(fresh, reverse=True)):
-            combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
-        for p, tail in list(combat.items()):
-            resets = tail.resets
-            lines = tail.read()
-            if tail.resets != resets:
-                state.combat.active.pop(p, None)
-            feed(lambda line: state.feed_combat(line, p), lines)
-        if live_socket:
-            live_socket.set_running(state.data.get('heartbeat', {}).get('gameRunning') is True)
-            while not live_socket.acks.empty():
-                farm, combat_keys = live_socket.acks.get_nowait()
-                for key in farm:
-                    state.farm_events.pop(key, None)
-                for key in combat_keys:
-                    state.combat.pending.pop(key, None)
-            capture_id = live_socket.requested()
-            if capture_id is not None:
-                live_socket.responses.put((capture_id, project_upload(state.snapshot(include_market=False)),
-                                           (tuple(state.farm_events), tuple(state.combat.pending))))
-        if state.changed:
-            snap = state.snapshot(include_market=False)
-            market = state.market_snapshot()
-            if market is not last_market:
-                body = json.dumps(market, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode()
-                if last_market is None and market_body:
+                m = saved_file.stat().st_mtime
+                if m != saved_mtime:
+                    saved_mtime = m
+                    apply_saved(state, saved_file)
+            except FileNotFoundError:
+                pass
+            except Exception as e:
+                print(f'could not read ForeverLink SavedVariables ({type(e).__name__})', file=sys.stderr, flush=True)
+            initial = not combat
+            fresh = []
+            for p in logs.glob('WoWCombatLog*.txt'):
+                if p not in combat:
                     try:
-                        prior = json.loads(market_body)
-                        current = json.loads(body)
-                        if isinstance(prior, dict) and 'generation' in prior and {
-                            k: v for k, v in prior.items() if k != 'generation'
-                        } == {k: v for k, v in current.items() if k != 'generation'}:
-                            market['generation'] = prior['generation']
-                            body = market_body
-                    except (ValueError, UnicodeError):
-                        pass
-                if body != market_body:
-                    tmp = market_file.with_suffix('.tmp')
-                    tmp.write_bytes(body)
-                    tmp.replace(market_file)
-                    market_body = body
-                market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
-                last_market = market
-            if not uploader:
-                snap = local_history(dict(snap), local_picture, player.id, state.now())
-                local_picture = snap
-                state.farm_events.clear()
-                state.combat.pending.clear()
-            write_json(state_file, snap)
-        cursors = {tail.path.name: tail.checkpoint() for tail in (general, *combat.values())
-                   if tail.ident is not None}
-        if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
-            # Store parser state with its cursors before uploading. A retry can resend unacknowledged
-            # farm/combat rows because the Worker deduplicates them by owner and event key.
-            write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'scope': scope, 'tails': cursors,
-                                         'state': state.checkpoint(), 'savedMtime': saved_mtime}, compressed=True)
-            last_cursors = cursors
-        if state.changed:
-            if uploader and time.time() >= backoff:
-                try:
-                    sent = uploader.send(snap, market_body, market_digest)
-                    if sent:
-                        state.farm_events.clear()
-                        state.combat.pending.clear()
-                    if sent or (cloud_interval is not None and sent is None):
-                        state.changed = False
-                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
-                    if once:
-                        raise
-                    code = getattr(e, 'code', None)
-                    detail = http_detail(e)
-                    print(f'Live upload failed ({detail})' + ('' if ', retry in ' in detail else '. Retrying.'),
-                          file=sys.stderr, flush=True)
-                    if code == 413 and e.url == origin + '/live':
-                        state.trim()
-                    if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
-                        e.close()
-                    if cloud_interval is None or code not in (429, 503):
-                        backoff = time.time() + 15  # CloudUploader already waits for the Worker's Retry-After
-            elif not uploader:
-                state.changed = False
-        if once:
-            return state
-        time.sleep(interval)
+                        fresh.append((p.stat().st_mtime, p))
+                    except OSError:
+                        continue
+            for i, (modified, p) in enumerate(sorted(fresh, reverse=True)):
+                combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
+            for p, tail in list(combat.items()):
+                resets = tail.resets
+                lines = tail.read()
+                if tail.resets != resets:
+                    state.combat.active.pop(p, None)
+                feed(lambda line: state.feed_combat(line, p), lines)
+            if outbox:
+                outbox.capture(state.farm_events, state.combat.pending)
+            if live_socket:
+                live_socket.set_running(state.data.get('heartbeat', {}).get('gameRunning') is True)
+                while not live_socket.acks.empty():
+                    watermark, checkpoint, excluded = live_socket.acks.get_nowait()
+                    outbox.acknowledge(watermark, excluded)
+                    if checkpoint:
+                        uploader.checkpoint_by = time.monotonic() + 595
+                capture_id = live_socket.requested()
+                if capture_id is not None:
+                    capture, watermark = outbox.attach(state.snapshot(include_market=False))
+                    # The event outbox carries history deltas. Only the checkpoint needs the full recent ring.
+                    capture['characters'] = {cid: {k: v for k, v in rows.items() if k != 'events'}
+                                             for cid, rows in capture['characters'].items()}
+                    live_socket.responses.put((capture_id, project_upload(capture), watermark))
+            if state.changed:
+                snap = state.snapshot(include_market=False)
+                market = state.market_snapshot()
+                if market is not last_market:
+                    body = json.dumps(market, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode()
+                    if last_market is None and market_body:
+                        try:
+                            prior = json.loads(market_body)
+                            current = json.loads(body)
+                            if isinstance(prior, dict) and 'generation' in prior and {
+                                k: v for k, v in prior.items() if k != 'generation'
+                            } == {k: v for k, v in current.items() if k != 'generation'}:
+                                market['generation'] = prior['generation']
+                                body = market_body
+                        except (ValueError, UnicodeError):
+                            pass
+                    if body != market_body:
+                        tmp = market_file.with_suffix('.tmp')
+                        tmp.write_bytes(body)
+                        tmp.replace(market_file)
+                        market_body = body
+                    market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
+                    last_market = market
+                if not uploader:
+                    snap = local_history(dict(snap), local_picture, player.id, state.now())
+                    local_picture = snap
+                    state.farm_events.clear()
+                    state.combat.pending.clear()
+                write_json(state_file, snap)
+            cursors = {tail.path.name: tail.checkpoint() for tail in (general, *combat.values())
+                       if tail.ident is not None}
+            if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
+                # Store parser state with its cursors before uploading. A retry can resend unacknowledged
+                # farm/combat rows because the Worker deduplicates them by owner and event key.
+                write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'scope': scope, 'tails': cursors,
+                                             'state': state.checkpoint(), 'savedMtime': saved_mtime}, compressed=True)
+                last_cursors = cursors
+            if state.changed or (outbox and not once):
+                if uploader and time.time() >= backoff:
+                    try:
+                        if outbox:
+                            capture, watermark = outbox.attach(state.snapshot(include_market=False))
+                            receipt = uploader.live_receipt
+                            try:
+                                sent = uploader.send(capture, market_body, market_digest)
+                            finally:
+                                if uploader.live_receipt != receipt:
+                                    outbox.acknowledge(watermark, uploader.history_excluded)
+                        else:
+                            sent = uploader.send(snap, market_body, market_digest)
+                        if sent:
+                            state.farm_events.clear()
+                            state.combat.pending.clear()
+                        if sent or (cloud_interval is not None and sent is None):
+                            state.changed = False
+                    except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
+                        if once:
+                            raise
+                        code = getattr(e, 'code', None)
+                        detail = http_detail(e)
+                        print(f'Live upload failed ({detail})' + ('' if ', retry in ' in detail else '. Retrying.'),
+                              file=sys.stderr, flush=True)
+                        if code == 413 and e.url == origin + '/live':
+                            state.trim()
+                        if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
+                            e.close()
+                        if cloud_interval is None or code not in (429, 503):
+                            backoff = time.time() + 15  # CloudUploader already waits for the Worker's Retry-After
+                elif not uploader:
+                    state.changed = False
+            if once:
+                return state
+            time.sleep(interval)
+    finally:
+        if live_socket:
+            live_socket.stop()
+        if outbox:
+            outbox.close()
 
 
 def main():

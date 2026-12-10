@@ -53,7 +53,7 @@ class OperationsTests(unittest.TestCase):
         def receive(**_options):
             if not session.requests.empty():
                 self.assertEqual(session.requested(), 'capture')
-                session.responses.put(('capture', {'version': 1}, (('farm',), ())))
+                session.responses.put(('capture', {'version': 1}, 42))
                 raise Timeout
             return next(messages)
 
@@ -66,4 +66,28 @@ class OperationsTests(unittest.TestCase):
             session.session(socket)
         self.assertEqual(json.loads(socket.send.call_args.args[0]),
                          {'type': 'live', 'id': 'capture', 'doc': {'version': 1}})
-        self.assertEqual(session.acks.get_nowait(), (('farm',), ()))
+        self.assertEqual(session.acks.get_nowait(), (42, False, 0))
+
+    def test_history_outbox_keeps_more_than_a_live_window_and_retries_after_restart(self):
+        from history_outbox import HistoryOutbox
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.sqlite3'
+            state = {'currentCharacter': 'fixture'}
+            farm = {str(i): {'key': str(i), 'eventTime': i} for i in range(700)}
+            queue = HistoryOutbox(path, 'fixture')
+            queue.capture(farm, {})
+            batch, cursor = queue.attach(state)
+            queue.close()
+            queue = HistoryOutbox(path, 'fixture')
+            self.addCleanup(queue.close)
+            self.assertEqual(queue.attach(state), (batch, cursor))
+            self.assertEqual(batch['farm']['events'][0]['key'], '0')
+            seen = []
+            while True:
+                packet, cursor = queue.attach(state)
+                if not cursor:
+                    break
+                seen.extend(row['key'] for row in packet['farm']['events'])
+                queue.acknowledge(cursor)
+            self.assertEqual(seen, [str(i) for i in range(700)])

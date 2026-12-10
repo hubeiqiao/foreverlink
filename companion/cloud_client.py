@@ -14,7 +14,7 @@ import urllib.request
 from forever_config import cloud_interval, cloud_origin
 import processes
 from state_files import NoRedirect, file_lock, read_json
-from sync import UPLOAD_ERRORS, upload_status
+from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
 
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
@@ -263,14 +263,26 @@ def manage_cloud(path, action):
         print_pairing(found, origin)
 
 
+ENROLLMENT_PAUSED = 3
+
+
 def cloud_command(path, action):
     try:
         manage_cloud(path, action)
     except (*UPLOAD_ERRORS, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         reason = str(error) if type(error) is ValueError else upload_status(error)
         if isinstance(error, urllib.error.HTTPError):
-            wait = error.headers.get('Retry-After', '') if error.headers is not None else ''
-            if error.code == 429 and wait.isdigit():
+            if action == 'register' and error.code == 429:
+                http_detail(error)
+                if error.cloud_code == 'signup_limit':
+                    wait = retry_after(error)
+                    error.close()
+                    print('New ForeverLink accounts are paused. 新账号注册暂缓。' + (
+                        f' Try again in {wait} seconds. 请在 {wait} 秒后重试。' if wait is not None else ''),
+                          file=sys.stderr)
+                    return ENROLLMENT_PAUSED
+            wait = retry_after(error)
+            if error.code == 429 and wait is not None:
                 reason += f', retry in {wait} seconds'
             error.close()
         print(f'ForeverLink Cloud request failed ({reason}).', file=sys.stderr)

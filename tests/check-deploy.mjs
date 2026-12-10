@@ -52,6 +52,8 @@ assert.equal(cloud.vars.CLOUD_ENABLED, '1')
 assert.equal(cloud.observability.logs.invocation_logs, false)
 assert.equal(cloud.observability.logs.enabled, true)
 assert.equal(cloud.vars.CLOUD_DAILY_UPLOADS, '360')
+assert.equal(cloud.limits, undefined)
+assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_UPLOADS, '12000')
 const budget = JSON.parse(renderCloudConfig(undefined, {
   CLOUD_ENABLED: '0',
   CLOUD_GLOBAL_DAILY_REQUESTS: '20000',

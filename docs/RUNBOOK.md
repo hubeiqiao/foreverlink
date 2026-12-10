@@ -11,7 +11,7 @@ Assign a primary operator and a backup. Keep paging and the public status page o
 
 ## Contain
 
-Record UTC, host, route, version ID, quota reason, SQL usage and the last successful synthetic probe. Review the legacy hostname separately. Set `CLOUD_UPLOADS_PAUSED=1` on the existing Cloud Worker when uploads are the problem. This pauses HTTP uploads and new sockets, and tool calls skip socket refresh while continuing to read saved captures. Set `CLOUD_ENABLED=0` to pause data access, enrollment and new authorization. With the signing key in place, owner deletion and revocation remain available. Armory deletion receipts and scheduled retention remain available regardless of signing-key configuration. Clearing a registry pairing pointer can be retried after local erasure.
+Record UTC, host, route, version ID, quota reason, SQL usage and the last successful synthetic probe. Review the legacy hostname separately. Under enrollment pressure, set `CLOUD_ENROLLMENT_PAUSED=1` first. Existing assistant grants and companion sessions continue. Set `CLOUD_UPLOADS_PAUSED=1` on the existing Cloud Worker when uploads are the problem. This pauses HTTP uploads and new sockets, and tool calls skip socket refresh while continuing to read saved captures. Set `CLOUD_ENABLED=0` to pause data access, enrollment and new authorization. With the signing key in place, owner deletion and revocation remain available. Armory deletion receipts and scheduled retention remain available regardless of signing-key configuration. Clearing a registry pairing pointer can be retried after local erasure.
 
 Use route-specific Cloudflare edge controls for rejected traffic and regular TLS enforcement for all hostnames. Keep the existing origin list, binding IDs, secrets and settings when applying a toggle. Test a saved read, an upload and deletion with dedicated synthetic accounts before announcing containment.
 
@@ -50,7 +50,7 @@ Cloudflare API reference for backup and recovery: [SQLite-backed Durable Object 
 
 ## Owner checklist
 
-- Confirm Workers Paid, the production quota overrides, and app-specific spending and CPU headroom. Set usage alerts at 50%, 75% and 90% for both operators. Inspect actual billed rows and duration with a two-hour synthetic pilot, including idle time, a blocked socket and a reconnect.
+- Confirm the account stays on Workers Free and review quota overrides against the account-wide caps. Set usage notifications at 50%, 75% and 90% where supported, or page from external monitoring. Inspect actual rows, invocation CPU and duration in a two-hour synthetic pilot with idle time, a blocked socket and a reconnect.
 - Protect Cloudflare, GitHub, registrar and distribution access with phishing-resistant 2FA. Scope deploy and publishing credentials separately. Verify certificates, DNSSEC/registrar DS, usable CAAs, HTTP redirects and HSTS on apex, www, MCP, demo and legacy hostname.
 - Configure Turnstile on every active authorization hostname. Set its site key and secret, and rehearse `CLOUD_ENROLLMENT_CHALLENGE=1` on synthetic enrollment. Challenge interactive traffic during pressure while allowing supported OAuth machine registration. Use WAF rate rules for enrollment, OAuth, MCP, uploads/socket handshakes, public demo and site routes on the appropriate hosts. Check equivalent protection for any reachable `workers.dev` hostname.
 - Confirm private responses always bypass cache rules. Rehearse the settings with ChatGPT's exact callback and a supported desktop callback. Validate Chrome confirmation, helper download availability and both packaged assistants on their target OS.
@@ -58,4 +58,4 @@ Cloudflare API reference for backup and recovery: [SQLite-backed Durable Object 
 
 ## 中文摘要
 
-每分钟从中国大陆和另一个地区检查网站、OAuth、`/healthz` 和 `/readyz`。每五分钟用独立的合成测试账号运行端到端探针，核对工具读回的数值和时间。出现上传故障时设置 `CLOUD_UPLOADS_PAUSED=1`，保留已保存数据的读取。全面停用设为 `CLOUD_ENABLED=0`，保留删除和撤销入口。先在独立的 staging Worker 验证，再用对应 Git SHA 的绿色 CI 发布。发生故障时，核对可兼容的版本和存储恢复点，逐个对象恢复，并在重开前重放恢复点之后的删除和撤销记录。英雄榜用户用注册时的凭证删除账号；伴侣程序用户用原配置中的凭证删除或验证所有权。
+每分钟从中国大陆和另一个地区检查网站、OAuth、`/healthz` 和 `/readyz`。每五分钟用独立的合成测试账号运行端到端探针，核对工具读回的数值和时间。免费额度紧张时先设置 `CLOUD_ENROLLMENT_PAUSED=1` 暂缓注册，保留已连接用户的服务。出现上传故障时设置 `CLOUD_UPLOADS_PAUSED=1`，保留已保存数据的读取。全面停用设为 `CLOUD_ENABLED=0`，保留删除和撤销入口。先在独立的 staging Worker 验证，再用对应 Git SHA 的绿色 CI 发布。发生故障时，核对可兼容的版本和存储恢复点，逐个对象恢复，并在重开前重放恢复点之后的删除和撤销记录。英雄榜用户用注册时的凭证删除账号；伴侣程序用户用原配置中的凭证删除或验证所有权。

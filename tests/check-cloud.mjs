@@ -656,8 +656,8 @@ await test('signup combines a /64 limit with a higher global ceiling', () => run
   const address = i => ({'CF-Connecting-IP': '2001:db8:321:1::' + i})
   for (let i = 1; i <= 5; i++) assert.equal((await f.post('/v1/accounts', undefined, address(i))).status, 201)
   assert.equal((await f.post('/v1/accounts', undefined, address(6))).status, 429)
-  assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'})).status, 201)
-}))
+  assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'}, {CLOUD_SIGNUP_DAILY: '1500'})).status, 201)
+}, {CLOUD_SIGNUP_DAILY: '1500'}))
 
 await test('global pairing failure backoff preserves valid attempts from another prefix', () => runtime(async f => {
   const account = await f.signUp()
@@ -1780,7 +1780,10 @@ await test('link confirmation follows Chinese browser preference without relaxin
   const {pathname, search, searchParams} = new URL(offer.link_url)
   const response = await f.request(pathname + search, {headers: {'Accept-Language': 'en;q=0.5, zh-CN;q=1'}})
   assert.equal(response.headers.get('Content-Language'), 'zh-CN')
-  assert.match(await response.text(), /<button[^>]+>确认关联<\/button>/)
+  const html = await response.text()
+  assert.match(html, /<button[^>]+>确认关联<\/button>/)
+  assert.match(html, /复制链接，在其他浏览器中打开/)
+  assert.match(html, /id="copy-browser-link" readonly/)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: 'https://foreign.fixture.example'})).status, 403)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: host})).status, 200)
 }))
@@ -1833,3 +1836,74 @@ await test('one newest socket handles a pull and a late reply does not extend th
   assert.equal((await response.json()).result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
   second.close()
 }))
+
+await test('Free fallback polling observes a question without waiting for the idle upload interval', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000 - 31
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  assert.equal((await f.put('/live', owner.upload_token, live)).status, 204)
+  await (await f.account(owner.account_id)).expire('usage', {lastLive: Date.now() - 31_000})
+  const status = async () => (await f.request('/live/status', {headers: auth(owner.upload_token)})).json()
+  assert.equal((await status()).due, false)
+  const snapshot = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+  assert.equal(snapshot.result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+  assert.equal((await status()).due, true)
+  const now = Date.now() / 1000
+  assert.equal((await f.put('/live', owner.upload_token, {...live, updatedAt: now})).status, 204)
+  assert.equal((await status()).due, false)
+}))
+
+await test('application ping replies without consuming upload admission', () => runtime(async f => {
+  const owner = await f.signUp()
+  assert.equal((await f.request('/live/socket?credential=synthetic', {
+    headers: {...auth(owner.upload_token), Upgrade: 'websocket'},
+  })).status, 400)
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const pong = new Promise(resolve => socket.addEventListener('message', event => resolve(event.data), {once: true}))
+  socket.send('ping')
+  assert.equal(await pong, 'pong')
+  assert.equal((await (await f.account(owner.account_id)).inspect()).data.usage, undefined)
+  socket.close()
+}))
+
+await test('acknowledged timeline deltas remain queryable beyond the current live event window', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Math.floor(Date.now() / 1000)
+  const event = (key, eventTime) => ({key, kind: 'skillup', source: 'addon', eventTime,
+    observedAt: eventTime, data: {skillId: 42, from: 1, to: 2}})
+  const capture = events => ({version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}, events}}})
+  const archived = event('archived', at - 120)
+  const delta = {...archived, kind: 'timeline', data: {}, recent: archived}
+  const initial = {...capture([]), farm: {id: 'fixture-a', events: [delta]}}
+  const saved = await f.put('/live', owner.upload_token, initial)
+  assert.equal(saved.status, 204)
+  assert.equal(saved.headers.get('X-ForeverLink-History-Excluded'), '0')
+  const outside = Array.from({length: 298}, (_, index) => event(`outside-${index}`, at - 16_000 + index))
+  const latest = {...capture([...outside, event('older', at - 180), event('newer', at - 30)]),
+    heartbeat: {at, gameRunning: false}}
+  assert.equal((await f.put('/live', owner.upload_token, latest, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
+  const response = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'activity', arguments: {view: 'dungeon'}})).json()
+  const events = response.result.structuredContent.events
+  assert.deepEqual(events.map(item => item.at), [at - 30, at - 120, at - 180].map(seconds => new Date(seconds * 1000).toISOString()))
+}))
+
+await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const paused = await f.at('https://legacy.fixture.example', '/v1/accounts', {method: 'POST'})
+  assert.equal(paused.status, 429)
+  assert.match((await paused.json()).error_description, /新账号注册暂缓/)
+  const reply = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})
+  assert.equal(reply.status, 200)
+  assert.ok((await reply.json()).result)
+}, {CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example', CLOUD_GLOBAL_DAILY_UPLOADS: '4'}))
