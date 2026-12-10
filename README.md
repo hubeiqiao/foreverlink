@@ -20,7 +20,7 @@
 
 **ChatGPT, hosted by me (easiest)**
 
-ForeverLink Cloud is a server I, the ForeverLink author, run on Cloudflare. Your character data is stored there, not in your own account. It's deleted after 90 days without an upload, or whenever you run `--delete-cloud-account`. [Privacy](https://mcp.wowforeverlink.com/privacy)
+ForeverLink Cloud is a server I, the ForeverLink author, run on Cloudflare. ForeverLink Cloud stores your hosted character data. Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. You can also run `--delete-cloud-account` to delete your hosted data. [Privacy](https://mcp.wowforeverlink.com/privacy)
 
 ```text
 Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT using ForeverLink Cloud without a Cloudflare account. Clone the repo, find the game, install the addon and companion, register with ForeverLink Cloud, then get my approval for the first upload and set up autostart. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector in ChatGPT, entering my pairing code and testing a tool call.
@@ -69,7 +69,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
-**Can it get me banned?** It works like a combat log uploader. The addon uses the normal addon API, and the companion only reads the log and SavedVariables files the game writes to disk. It never reads memory, injects code, sends keystrokes or plays for you. Blizzard has neither approved nor banned tools like this, so read [Blizzard policies](#blizzard-policies) before you install.
+**Can it get me banned?** It works like a combat log uploader. The addon uses the normal addon API, and the companion reads WoW logs, SavedVariables and data catalogs from installed addons. It writes the addon's `Helper.lua` marker so the addon can recognize an installed helper. It never reads memory, injects code, sends keystrokes or plays for you. Blizzard has neither approved nor banned tools like this, so read [Blizzard policies](#blizzard-policies) before you install.
 
 ## What you can ask
 
@@ -115,10 +115,10 @@ English is the default for localized lookup names. Where a view supports it, pas
 ## What it sees
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. Game memory, chat text and other players’ names are never collected." width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. The companion leaves WoW chat logging alone. It reads game records from disk, and probe details and raw logs stay out of hosted payloads." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. The optional DungeonsForeverGear importer is disabled. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ### Addons
 
@@ -258,7 +258,7 @@ The local news refresh runs while the companion is active and Node is available.
 
 - The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
-- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established accounts are deleted after 90 days without an upload. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
+- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - Once a day a Worker (self-hosted or ForeverLink Cloud) downloads TradeSkillMaster's public US and EU region price files. The download sends no player data.
 - When you link an Armory character, the server requests that one character's public Armory page from worldofwarcraft.blizzard.com and keeps the link and a compact summary with your other data. It never lists or searches other characters.
@@ -270,8 +270,8 @@ The local news refresh runs while the companion is active and Node is available.
 World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
 - The ForeverLink addon uses the game’s addon API. It is free, its source is readable, and it has no ads or donation requests, as the [UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534) requires. It writes records to the client’s local log with `C_Log`. The `whisper` sink, which would send chat traffic to the server, stays off unless you enable it.
-- The companion does not read game memory, inject code, modify game files or send keystrokes. It never moves your character, trades or posts auctions. It only reads files the game itself writes to disk, such as logs and addon SavedVariables. Combat log uploaders and auction desktop apps work the same way.
-- Market prices come only from scans you run in game. When you open the auction house, the ForeverLink addon requests your own listings once. It never searches the market.
+- The companion reads WoW logs, addon SavedVariables and installed addon data catalogs. It updates the addon's `Helper.lua` installation marker. It never reads game memory, injects code, sends keystrokes, moves your character, trades or posts auctions.
+- Price answers can include your in-game scan results and TradeSkillMaster regional reference prices. When you open the auction house, the ForeverLink addon requests your own listings once. It never searches the market.
 
 Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
@@ -287,7 +287,7 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 
-**Can I add raid dates or a gold target?** Copy `examples/goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes your goals and any free-form notes.
+**Can I add raid dates or a gold target?** Copy `examples/goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes the supported raid dates and gold target.
 
 <details>
 <summary><b>Troubleshooting</b></summary>

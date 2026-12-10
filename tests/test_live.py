@@ -119,17 +119,16 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(resumed.history)
         self.assertEqual(actual['characters']['id-Hunterx']['sections']['bank']['data']['items'], [[2589, 40]])
 
-    def test_resume_reads_chat_appended_while_companion_was_offline(self):
+    def test_chat_file_is_ignored_and_probes_stay_out_of_live_state(self):
         now = 1796400300
         (self.dir / 'Logs').mkdir()
-        chat = self.dir / 'Logs/WoWChatLog.txt'
-        chat.write_text(f'FLK1 PROBE old sink=chat t={now}\n')
-        self.assertEqual(self.capture(self.dir, now)[1]['probe'], {})
-        with chat.open('a') as f:
-            f.write(f'FLK1 PROBE fixture sink=chat t={now}\n')
-        probes = self.capture(self.dir, now)[1]['probe']
-        self.assertEqual(probes['token'], 'fixture')
-        self.assertIn('chat@chatlog', probes['seen'])
+        (self.dir / 'Logs/WoWChatLog.txt').write_text(f'FLK1 PROBE synthetic sink=chat t={now}\n')
+        (self.dir / 'Logs/General.log').write_text(f'FLK1 PROBE synthetic sink=clog-nopad t={now}\n')
+        state, captured, _ = self.capture(self.dir, now)
+        self.assertIn('clog-nopad@general.log', state.data['probe']['seen'])
+        self.assertNotIn('chat@chatlog', state.data['probe']['seen'])
+        self.assertNotIn('probe', captured)
+        self.assertNotIn('probe', state.checkpoint()['data'])
 
     def test_resume_replays_rotated_truncated_and_rewritten_logs(self):
         now = 1796400300
@@ -344,7 +343,9 @@ class LiveTest(unittest.TestCase):
     def test_windows_game_detection_reads_each_tasklist_row(self):
         background = '"Background.exe","80","Console","1","10 K"\n"Other.exe","81","Console","1","10 K"\n'
         game = '"WowClassic.exe","82","Console","1","10 K"\n'
-        with patch.object(live.sys, 'platform', 'win32'), patch.object(live.subprocess, 'run') as command:
+        with patch.object(live.sys, 'platform', 'win32'), \
+                patch('processes.windows_utility', return_value=r'C:\Windows\System32\tasklist.exe'), \
+                patch.object(live.subprocess, 'run') as command:
             command.return_value = subprocess.CompletedProcess([], 0, stdout=background)
             self.assertIs(live.game_running(self.dir), False)
             command.return_value.stdout += game
@@ -508,7 +509,7 @@ class LiveTest(unittest.TestCase):
         first, latest = requests[1][1], requests[4][1]
         self.assertEqual(set(first['scans']['id-Hunterx']), {'ahScan', 'ahScanNeutral'})
         self.assertEqual(latest['priceHistory']['id-Hunterx']['faction']['18334'][-1][2], 12000)
-        self.assertEqual(json.loads(market_file.read_text()), latest)
+        self.assertEqual(live.project_market(json.loads(market_file.read_text())), latest)
 
     def test_snapshot_caches_history_until_its_inputs_change(self):
         now = 1796400300

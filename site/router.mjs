@@ -44,23 +44,113 @@ export async function media(request, files, path) {
     {...base, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': String(end - start + 1)})
 }
 
-// Serves the Windows helper from this domain, so players in China are not sent to GitHub downloads.
-export const HELPER = 'https://github.com/hubeiqiao/foreverlink/releases/latest/download/ForeverLinkSetup.exe'
-async function helper(request, upstream) {
-  let file
+// Serve release downloads from this domain so players can reach them without direct GitHub access.
+const RELEASES = 'https://github.com/hubeiqiao/foreverlink/releases'
+export const HELPER = `${RELEASES}/latest/download/ForeverLinkSetup.exe`
+const releaseCache = {cf: {cacheTtl: 3600, cacheEverything: true}}
+const releaseHeaders = {'Cache-Control': 'public, max-age=3600'}
+const releaseTag = /^v[A-Za-z0-9._-]+$/
+
+async function fromRelease(upstream, url, options = releaseCache) {
   try {
-    file = await upstream(HELPER, {cf: {cacheTtl: 3600, cacheEverything: true}})
+    return await upstream(url, options)
   } catch {
-    file = null
+    return null
   }
-  if (!file || !file.ok) return Response.redirect(`${SITE}/go`, 302)
-  return new Response(request.method === 'HEAD' ? null : file.body, {status: 200, headers: {
-    'Content-Type': 'application/vnd.microsoft.portable-executable',
-    'Content-Disposition': 'attachment; filename="ForeverLinkSetup.exe"',
-    'Cache-Control': 'public, max-age=3600', ...security,
-    ...(file.headers.get('Content-Length') ? {'Content-Length': file.headers.get('Content-Length')} : {}),
-  }})
 }
+
+function wholeFile(file) {
+  return file?.status === 200 && !file.headers.has('Content-Range')
+}
+
+function releaseFile(request, file, name, type) {
+  return respond(request, file.body, 200, type, {
+    ...releaseHeaders, 'Content-Disposition': `attachment; filename="${name}"`,
+    ...(file.headers.get('Content-Length') ? {'Content-Length': file.headers.get('Content-Length')} : {}),
+  })
+}
+
+async function helper(request, upstream) {
+  const file = await fromRelease(upstream, HELPER)
+  if (!wholeFile(file)) return unavailable(request)
+  return releaseFile(request, file, 'ForeverLinkSetup.exe', 'application/vnd.microsoft.portable-executable')
+}
+
+function unavailable(request) {
+  return respond(request, 'Release download unavailable\n', 502, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
+}
+
+async function latestTag(request, upstream) {
+  const release = await fromRelease(upstream, `${RELEASES}/latest`, {...releaseCache, redirect: 'manual'})
+  if (!release || release.status < 300 || release.status >= 400) return unavailable(request)
+  const origin = new URL(RELEASES).origin
+  const location = release.headers.get('Location') || ''
+  const target = location.startsWith('/') ? origin + location : location
+  const prefix = `${RELEASES}/tag/`
+  const tag = target.startsWith(prefix) ? target.slice(prefix.length) : ''
+  if (!releaseTag.test(tag)) return unavailable(request)
+  return respond(request, `${tag}\n`, 200, 'text/plain; charset=utf-8', releaseHeaders)
+}
+
+async function taggedAsset(request, upstream, tag, name, type) {
+  if (!releaseTag.test(tag || '')) return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
+  const file = await fromRelease(upstream, `${RELEASES}/download/${tag}/${name}`)
+  if (!wholeFile(file)) return unavailable(request)
+  return releaseFile(request, file, name, type)
+}
+
+// Bash parses the whole block before executing it, including when curl's output is cut short.
+const macSetup = `#!/bin/bash
+{
+set -euo pipefail
+
+preferred=$(defaults read -g AppleLanguages 2>/dev/null || true)
+preferred=$(printf '%s\\n' "$preferred" | awk 'NR == 2 { gsub(/^[[:space:]"]+|[",[:space:]]+$/, ""); print }')
+case "\${preferred:-\${LC_ALL:-\${LC_MESSAGES:-\${LANG:-}}}}" in
+  [zZ][hH]*)
+    downloading='正在下载并校验 ForeverLink 安装程序…'
+    download_error='无法下载 ForeverLink。请检查网络连接，稍后再试。'
+    checksum_error='SHA-256 校验失败。安装程序未运行。'
+    ;;
+  *)
+    downloading='Downloading and verifying ForeverLink Setup…'
+    download_error='Could not download ForeverLink. Check your connection and try again later.'
+    checksum_error='SHA-256 verification failed. Setup did not run.'
+    ;;
+esac
+fail() { printf '%s\\n' "$1" >&2; exit 1; }
+download() { curl -q --proto '=https' --proto-redir '=https' -fsSL "$@"; }
+
+printf '%s\\n' "$downloading"
+site='${SITE}'
+releases='${RELEASES}'
+valid_tag() { [[ "$1" =~ ^v[A-Za-z0-9._-]+$ ]]; }
+if ! tag=$(download "$site/download/latest") || ! valid_tag "$tag"; then
+  release=$(download -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "$download_error"
+  tag=\${release#"$releases/tag/"}
+  valid_tag "$tag" || fail "$download_error"
+fi
+assets="$releases/download/$tag"
+tmp=$(mktemp -d) || fail "$download_error"
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+binary="$tmp/ForeverLinkSetup-macos"
+download -o "$tmp/SHA256SUMS.txt" "$site/download/sha256sums?tag=$tag" ||
+  download -o "$tmp/SHA256SUMS.txt" "$assets/SHA256SUMS.txt" || fail "$download_error"
+download -o "$binary" "$site/download/mac?tag=$tag" ||
+  download -o "$binary" "$assets/ForeverLinkSetup-macos" || fail "$download_error"
+expected=$(awk '$2 == "ForeverLinkSetup-macos" { sum=$1; count++ } END { if (count != 1) exit 1; print sum }' "$tmp/SHA256SUMS.txt") || fail "$checksum_error"
+actual=$(shasum -a 256 "$binary") || fail "$checksum_error"
+[[ "$expected" =~ ^[0-9a-f]{64}$ && "$expected" == "\${actual%% *}" ]] || fail "$checksum_error"
+chmod +x "$binary"
+if [[ -r /dev/tty ]] && { exec 3</dev/tty; } 2>/dev/null; then
+  "$binary" "$@" <&3 3<&-
+else
+  "$binary" "$@" </dev/null
+fi
+}
+`
 
 export function handle(request, assets = {}) {
   const url = new URL(request.url)
@@ -89,6 +179,14 @@ export function handle(request, assets = {}) {
     return Response.redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
   }
   if (path === '/download/windows') return helper(request, assets.upstream || fetch)
+  if (path === '/download/latest') return latestTag(request, assets.upstream || fetch)
+  if (path === '/download/mac') {
+    return taggedAsset(request, assets.upstream || fetch, url.searchParams.get('tag'), 'ForeverLinkSetup-macos', 'application/octet-stream')
+  }
+  if (path === '/download/sha256sums') {
+    return taggedAsset(request, assets.upstream || fetch, url.searchParams.get('tag'), 'SHA256SUMS.txt', 'text/plain; charset=utf-8')
+  }
+  if (path === '/mac') return respond(request, macSetup, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
   if (path === '/robots.txt') {
     // Search and AI answer engines are welcome: the site is public documentation.
     const bots = ['*', 'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended', 'Bytespider']

@@ -3,7 +3,6 @@
 Sources, all written by the game client itself:
   Logs/General.log      ForeverLink records (C_Log.LogMessage) and native skill-up lines
   Logs/WoWCombatLog*.txt ENCOUNTER_START / ENCOUNTER_END (only when combat logging is on)
-  Logs/WoWChatLog.txt   probe markers only (chat logging is buffered by the client)
   SavedVariables/ForeverLink.lua  last record of each kind, written at /reload or logout
 
 Nothing here reads process memory or sends input to the game.
@@ -28,6 +27,7 @@ from combat_history import COMBAT_EVENTS, ENCOUNTERS, CombatHistory
 from character_context import character_matches, number, split_character_key
 from forever_config import DEFAULT_CONFIG, REGIONS, bag_keys, discover, load_config, player_body, saved_body, saved_records
 import processes
+from live_schema import project_market, project_upload
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -37,7 +37,7 @@ EVENT_KINDS = {'loot', 'encounter', 'bosskill', 'moneyLoot', 'death'}
 SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
 MAX_LINE = 1 << 20
-CHECKPOINT_VERSION = 1  # Bump when a change makes old parser state unsafe to resume.
+CHECKPOINT_VERSION = 2  # Bump when a change makes old parser state unsafe to resume.
 FARM_DAYS = 14
 FARM_BATCH = 1200
 COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
@@ -228,7 +228,7 @@ class State:
 
     def checkpoint(self):
         return {
-            'data': self.data, 'current': self.current, 'activeSession': self.active_session,
+            'data': {key: value for key, value in self.data.items() if key != 'probe'}, 'current': self.current, 'activeSession': self.active_session,
             'activeAt': None if self.active_at == float('-inf') else self.active_at,
             'parts': [[*key, started, header, list(parts.items())]
                       for key, (started, header, parts) in self.parts.items()],
@@ -238,7 +238,7 @@ class State:
         }
 
     def restore(self, checkpoint, combat_streams):
-        self.data = checkpoint['data']
+        self.data = {**checkpoint['data'], 'probe': {}}
         self.current, self.active_session = checkpoint['current'], checkpoint['activeSession']
         at = checkpoint['activeAt']
         self.active_at = float('-inf') if at is None else at
@@ -374,12 +374,6 @@ class State:
             self.add_event(self.current, {'kind': 'skillup', 'data': {'skillId': skill, 'from': before, 'to': after},
                                           'eventTime': lt, 'observedAt': now, 'source': 'general.log:console',
                                           'key': f'skill:{skill}:{after}:{lt}'})
-
-    def feed_chat(self, line):
-        now = self.now()
-        m = PROBE.search(line)
-        if m:
-            self.probe_seen('chatlog', m, line_time(line, now), now)
 
     def feed_combat(self, line, stream=None):
         now = self.now()
@@ -662,7 +656,7 @@ class State:
     def snapshot(self, include_market=True):
         self.data['updatedAt'] = round(self.now(), 3)
         self.data['currentCharacter'] = self.current
-        snap = self.data
+        snap = {key: value for key, value in self.data.items() if key != 'probe'}
         if self.farm_events:
             snap = {**snap, 'farm': {'id': self.farm_owner, 'events': list(self.farm_events.values())}}
         if self.combat.pending:
@@ -681,8 +675,8 @@ class State:
 def apply_saved(state, path):
     """Fallback when the live channel is not reaching disk: ForeverLink keeps the newest record
     of each kind in SavedVariables, which the client writes at /reload, logout or exit."""
-    from snapshot import read
-    last = saved_records(read(path))
+    from snapshot import read_saved
+    last = saved_records(read_saved(path))
     session = 'sv-%d' % int(path.stat().st_mtime)
     player = player_body(last.get('player'))
     if not player:
@@ -710,13 +704,13 @@ def csv_reader(text):
 
 def make_alias(game, player=None):
     """Use the same key as snapshot.py across live logs and addon save formats."""
-    from snapshot import read
+    from snapshot import read_saved
     from character_context import character_id, realm_key
     from forever_config import Config
 
     player = player or discover(Config(game, game))
     saved = player.saved
-    keys = bag_keys(saved, read)
+    keys = bag_keys(saved, read_saved)
 
     def alias(name, realm):
         if player.matches(name, realm):
@@ -746,7 +740,7 @@ class Uploader:
             self.last_market_digest = None
 
     def send(self, state, market_body, market_digest):
-        body = json.dumps(state, sort_keys=True, separators=(',', ':')).encode()
+        body = json.dumps(project_upload(state), sort_keys=True, separators=(',', ':')).encode()
         market_changed = market_digest != self.last_market_digest
         if body == self.last_body and not market_changed:
             return True
@@ -756,7 +750,8 @@ class Uploader:
             self.put('/live', body)
             self.last_sent, self.last_body = time.time(), body
         if market_changed:
-            self.put('/live/market', market_body)
+            clean_market = project_market(json.loads(market_body))
+            self.put('/live/market', json.dumps(clean_market, separators=(',', ':')).encode())
             self.last_market_digest = market_digest
             tmp = self.market_ack.with_suffix('.sent.tmp')
             try:
@@ -918,7 +913,7 @@ def game_running(game, observed_at=None):
     try:
         if sys.platform == 'win32':
             # tasklist writes in the OEM code page; image names of interest are ASCII.
-            response = processes.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True,
+            response = processes.run([processes.windows_utility('tasklist'), '/NH', '/FO', 'CSV'], capture_output=True, text=True,
                                      errors='replace', timeout=5)
             if response.returncode == 0:
                 clients = windows_clients(game)
@@ -969,7 +964,7 @@ def restore_checkpoint(path, scope, logs, alias, options):
         tails, combat = {}, {}
         for name, cursor in checkpoint['tails'].items():
             is_combat = name.startswith('WoWCombatLog') and name.endswith('.txt')
-            if name != Path(name).name or not (is_combat or name in ('General.log', 'WoWChatLog.txt')):
+            if name != Path(name).name or not (is_combat or name == 'General.log'):
                 return None
             tails[name] = Tail.resume(logs / name, cursor)
             if is_combat:
@@ -982,11 +977,11 @@ def restore_checkpoint(path, scope, logs, alias, options):
         return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
 
 
-def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None):
+def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None, select_player=None):
     from forever_config import Config
     from sync import UPLOAD_ERRORS, http_detail, upload_token
 
-    player = player or discover(Config(game, state_file.parent))
+    player = player or discover(Config(game, state_file.parent, origin=origin))
     alias, saved = make_alias(game, player)
     try:
         saved_state = read_json(state_file)
@@ -1006,7 +1001,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
         state.data['region'] = region or player.region
     state.region_override = region
     general = tails.pop('General.log', None) or Tail(logs / 'General.log')
-    chat = tails.pop('WoWChatLog.txt', None) or Tail(logs / 'WoWChatLog.txt', from_end=True)
     combat = {tail.path: tail for tail in tails.values()}
     market_file = state_file.with_name(state_file.stem.removesuffix('-state') + '-market.json')
     uploader = Uploader(origin, lambda: upload_token(origin, token), market_file.with_suffix('.sent'),
@@ -1027,7 +1021,18 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     backoff = 0.0
     next_beat = 0.0
     saved_file = saved / 'ForeverLink.lua'
+    selected_mtime = None
     while True:
+        if select_player:
+            try:
+                modified = saved_file.stat().st_mtime_ns
+                if modified != selected_mtime:
+                    selected = select_player()
+                    if selected.id != player.id:
+                        return selected
+                    selected_mtime = modified
+            except (OSError, ValueError):
+                pass  # A save can briefly disappear while the game replaces it.
         resets = general.resets
         lines = general.read()
         if general.resets != resets:
@@ -1043,7 +1048,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line)}
             state.changed = True
             next_beat = time.time() + 60
-        feed(state.feed_chat, chat.read())
         previous_mtime = saved_mtime
         try:
             m = saved_file.stat().st_mtime
@@ -1099,7 +1103,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 state.farm_events.clear()
                 state.combat.pending.clear()
             write_json(state_file, snap)
-        cursors = {tail.path.name: tail.checkpoint() for tail in (general, chat, *combat.values())
+        cursors = {tail.path.name: tail.checkpoint() for tail in (general, *combat.values())
                    if tail.ident is not None}
         if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
             # Store parser state with its cursors before uploading. A retry can resend unacknowledged
@@ -1153,7 +1157,7 @@ def main():
 
     try:
         cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
-        run(config.game, config.origin, path, once=args.once, token=config.write_token, region=config.region, **cloud)
+        run(config.game, config.origin, path, once=args.once, player=discover(config), token=config.write_token, region=config.region, **cloud)
     except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
         return 1

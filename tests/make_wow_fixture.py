@@ -16,12 +16,13 @@ saved.mkdir(parents=True, exist_ok=False)
 logs = game / 'Logs'
 logs.mkdir()
 now = int(time.time())
-player = {'name': 'FixtureHunter', 'realm': 'Fixture Realm', 'class': 'HUNTER',
+name = sys.argv[2] if len(sys.argv) > 2 else 'FixtureHunter'
+player = {'name': name, 'realm': 'Fixture Realm', 'class': 'HUNTER',
           'faction': 'Alliance', 'level': 24, 'money': 900, 'region': 3}
 quests = {'count': 1, 'quests': [{'id': 31337, 'title': 'Synthetic quest', 'objectives': []}]}
 (saved / 'ForeverLink.lua').write_text(
     f'ForeverLinkDB = {{ last = {{ player = {{ t = {now}, body = {lua_json(player)} }}, '
-    f'quests = {{ t = {now}, owner = "FixtureHunter-Fixture Realm", body = {lua_json(quests)} }} }} }}',
+    f'quests = {{ t = {now}, owner = "{name}-Fixture Realm", body = {lua_json(quests)} }} }} }}',
     encoding='utf-8',
 )
 alt = {**player, 'name': 'FixtureAlt'}

@@ -1849,7 +1849,6 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     ForeverLinkCharDB = ForeverLinkCharDB or {}
     db, chardb = ForeverLinkDB, ForeverLinkCharDB
     db.sinks = db.sinks or { clog = true }
-    if db.chatlog == nil then db.chatlog = true end
     if db.combatlog == nil then db.combatlog = true end
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "PLAYER_DEAD",
@@ -1861,7 +1860,6 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.RegisterEvent, frame, e)
     end
   elseif event == "PLAYER_ENTERING_WORLD" then
-    if db.chatlog and LoggingChat and not LoggingChat() then LoggingChat(true) end
     setCombatLogging()
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end

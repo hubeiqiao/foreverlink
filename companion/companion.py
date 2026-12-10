@@ -89,8 +89,8 @@ def main():
                 return pair_page.open_page(args.config, wait=20, serve=False)
             return pair_page.open_page(args.config, wait=3)
         try:
-            made = pair_page.create_shortcut()
-        except OSError as error:
+            made = pair_page.create_shortcut(args.config, executable=sys.executable if getattr(sys, "frozen", False) else None)
+        except (OSError, subprocess.SubprocessError) as error:
             print(f'Could not create the ForeverLink Pairing shortcut ({type(error).__name__})', file=sys.stderr)
             return 1
         print(f'ForeverLink Pairing shortcut: {made}' if made else 'No desktop folder for the ForeverLink Pairing shortcut.')
@@ -205,22 +205,21 @@ def run(args):
                     return 1
                 time.sleep(10)
 
-        def snapshot_loop():
+        def snapshot_loop(current, stop):
             from helper_mark import mark_helper
 
-            while True:
+            while not stop.is_set():
                 try:
                     mark_helper(config.game)
                 except OSError as error:
-                    print(f'Could not mark the addon guide as done ({error})', file=sys.stderr)
-                refresh_snapshot(config, player)
-                time.sleep(300)
+                    print(f'Could not update the addon marker ({type(error).__name__})', file=sys.stderr)
+                refresh_snapshot(config, current)
+                stop.wait(300)
 
         if args.once:
             if not refresh_snapshot(config, player, attempts=3):
                 return 1
         else:
-            threading.Thread(target=snapshot_loop, daemon=True).start()
             if config.cloud:
                 from pair_page import serve_in_background
 
@@ -235,8 +234,26 @@ def run(args):
                                      daemon=True).start()
         try:
             cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
-            live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
-                     player=player, token=config.write_token, region=config.region, **cloud)
+            while True:
+                stop = threading.Event()
+                worker = None
+                if not args.once:
+                    worker = threading.Thread(target=snapshot_loop, args=(player, stop), daemon=True)
+                    worker.start()
+                try:
+                    if args.once:
+                        live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=True,
+                                 player=player, token=config.write_token, region=config.region, **cloud)
+                        break
+                    player = live.run(config.game, config.origin, config.state_dir / 'live-state.json',
+                                      player=player, token=config.write_token, region=config.region,
+                                      select_player=lambda: discover(config), **cloud)
+                    if player is None:
+                        break
+                finally:
+                    stop.set()
+                    if worker:
+                        worker.join()
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1

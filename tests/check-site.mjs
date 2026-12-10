@@ -1,7 +1,12 @@
 // Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
 // guides, the required disclaimer, and wording the site must never use.
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL, PAIRING} from '../site/pages.mjs'
 
@@ -184,6 +189,160 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(ok.status, 200)
   assert.match(ok.headers.get('Content-Disposition'), /ForeverLinkSetup\.exe/)
   assert.equal(await ok.text(), 'MZ')
-  assert.equal((await exe(async () => new Response('', {status: 404}))).headers.get('Location'), 'https://wowforeverlink.com/go')
-  assert.equal((await exe(async () => { throw new Error('offline') })).headers.get('Location'), 'https://wowforeverlink.com/go')
+  for (const upstream of [
+    async () => new Response('', {status: 404}),
+    async () => new Response('piece', {status: 206}),
+    async () => new Response('piece', {headers: {'Content-Range': 'bytes 0-4/100'}}),
+    async () => { throw new Error('offline') },
+  ]) {
+    const response = await exe(upstream)
+    assert.equal(response.status, 502)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  }
+}
+
+// The macOS proxies resolve latest once and require an explicit tag for each asset.
+{
+  const releases = 'https://github.com/hubeiqiao/foreverlink/releases'
+  const proxy = (path, upstream, init) => handle(new Request(`https://wowforeverlink.com/download/${path}`, init), {upstream})
+  const calls = []
+  const upstream = async (url, options) => {
+    calls.push(url)
+    assert.deepEqual(options.cf, {cacheTtl: 3600, cacheEverything: true})
+    if (url === `${releases}/latest`) {
+      assert.equal(options.redirect, 'manual')
+      return Response.redirect(`${releases}/tag/v1.2.3`, 302)
+    }
+    if (url === `${releases}/download/v1.2.3/ForeverLinkSetup-macos`) return new Response('Mach-O', {headers: {'Content-Length': '6'}})
+    if (url === `${releases}/download/v1.2.3/SHA256SUMS.txt`) return new Response('checksum')
+    throw new Error('Unexpected upstream URL')
+  }
+  const latest = await proxy('latest', upstream)
+  assert.equal(latest.status, 200)
+  assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=3600')
+  const tag = (await latest.text()).trim()
+  assert.equal(tag, 'v1.2.3')
+  const binary = await proxy(`mac?tag=${tag}`, upstream)
+  assert.equal(binary.status, 200)
+  assert.equal(binary.headers.get('Content-Type'), 'application/octet-stream')
+  assert.equal(binary.headers.get('Content-Disposition'), 'attachment; filename="ForeverLinkSetup-macos"')
+  assert.equal(binary.headers.get('Content-Length'), '6')
+  assert.equal(binary.headers.get('Cache-Control'), 'public, max-age=3600')
+  assert.equal(await binary.text(), 'Mach-O')
+  const sums = await proxy(`sha256sums?tag=${tag}`, upstream)
+  assert.equal(sums.status, 200)
+  assert.equal(sums.headers.get('Content-Type'), 'text/plain; charset=utf-8')
+  assert.equal(sums.headers.get('Cache-Control'), 'public, max-age=3600')
+  assert.equal(await sums.text(), 'checksum')
+  assert.deepEqual(calls, [`${releases}/latest`, `${releases}/download/${tag}/ForeverLinkSetup-macos`, `${releases}/download/${tag}/SHA256SUMS.txt`])
+  assert.equal(await (await proxy(`mac?tag=${tag}`, upstream, {method: 'HEAD'})).text(), '')
+  assert.equal((await proxy('mac', upstream)).status, 400)
+  assert.equal((await proxy('sha256sums?tag=v1%2F..', upstream)).status, 400)
+  assert.equal(calls.length, 4)
+  const unavailable = await proxy(`mac?tag=${tag}`, async () => new Response('', {status: 404}))
+  for (const route of ['mac?tag=v1.2.3', 'sha256sums?tag=v1.2.3']) {
+    for (const status of [200, 206]) {
+      const partial = await proxy(route, async () => new Response('piece', {
+        status, headers: {'Content-Range': 'bytes 0-4/100'},
+      }))
+      assert.equal(partial.status, 502)
+      assert.equal(partial.headers.get('Cache-Control'), 'no-store')
+    }
+  }
+  assert.equal(unavailable.status, 502)
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store')
+  assert.equal((await proxy('latest', async () => Response.redirect('https://example.com/tag/v1.2.3', 302))).status, 502)
+  assert.equal(await (await proxy('latest', async () => new Response(null, {
+    status: 302, headers: {Location: '/hubeiqiao/foreverlink/releases/tag/v1.2.3'},
+  }))).text(), 'v1.2.3\n')
+}
+
+// The Terminal installer verifies the binary before making it executable.
+{
+  const response = await get('/mac')
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Content-Type'), /^text\/(plain|x-shellscript)/)
+  const script = await response.text()
+  assert.ok(script.startsWith('#!/bin/bash\n'))
+  assert.match(script, /set -euo pipefail/)
+  assert.match(script, /SHA256SUMS\.txt/)
+  assert.match(script, /shasum -a 256/)
+  assert.match(script, /exec 3<\/dev\/tty/)
+  assert.equal(await (await get('/mac', {method: 'HEAD'})).text(), '')
+
+  if (process.platform !== 'win32') {
+    const fixture = mkdtempSync(join(tmpdir(), 'flk-mac-route-'))
+    const payload = '#!/bin/bash\nprintf "Synthetic helper ran with %s\\n" "$1"\n[[ ! -t 0 ]] && ! read -r input\n'
+    const checksum = createHash('sha256').update(payload).digest('hex')
+    const harness = `
+defaults() { printf '(\\n    "%s",\\n    "en-US"\\n)\\n' "$TEST_LANGUAGE"; }
+mktemp() { command mkdir "$TEST_TMP/download" && printf '%s\\n' "$TEST_TMP/download"; }
+curl() {
+  local url="\${!#}" output="\${@: -2:1}" asset
+  printf '%s\\n' "$url" >> "$TEST_TMP/requests"
+  case "$url" in
+    https://wowforeverlink.com/download/latest)
+      [[ "$TEST_FAILURE" != latest ]] || return 22
+      printf 'v1.2.3\\n'
+      return ;;
+    https://github.com/*/releases/latest)
+      printf '%s\\n' "\${url%/latest}/tag/v1.2.3"
+      return ;;
+    https://wowforeverlink.com/download/sha256sums?tag=v1.2.3|https://github.com/*/releases/download/v1.2.3/SHA256SUMS.txt) asset=sha256sums ;;
+    https://wowforeverlink.com/download/mac?tag=v1.2.3|https://github.com/*/releases/download/v1.2.3/ForeverLinkSetup-macos) asset=mac ;;
+    *) exit 90 ;;
+  esac
+  if [[ "$url" == https://wowforeverlink.com/* && "$asset" == "$TEST_FAILURE" ]]; then return 22; fi
+  if [[ "$asset" == mac ]]; then
+    printf '%s' "$TEST_PAYLOAD" > "$output"
+  else
+    printf '%s  ForeverLinkSetup-macos\\n' "$TEST_SUM" > "$output"
+  fi
+}
+: > "$TEST_TMP/requests"
+source /dev/stdin
+`
+    const run = (input, sum, language, failure = '') => spawnSync('bash', ['-c', harness, 'bash', '--dry-run'], {
+      input, detached: true, encoding: 'utf8',
+      env: {...process.env, TEST_TMP: fixture, TEST_PAYLOAD: payload, TEST_SUM: sum, TEST_LANGUAGE: language, TEST_FAILURE: failure},
+    })
+    const requests = async () => (await readFile(join(fixture, 'requests'), 'utf8')).trim().split('\n')
+    const site = 'https://wowforeverlink.com/download'
+    const releases = 'https://github.com/hubeiqiao/foreverlink/releases'
+    const siteRequests = [`${site}/latest`, `${site}/sha256sums?tag=v1.2.3`, `${site}/mac?tag=v1.2.3`]
+    try {
+      const good = run(script, checksum, 'en-US')
+      assert.equal(good.status, 0, good.stderr)
+      assert.match(good.stdout, /Synthetic helper ran with --dry-run/)
+      assert.deepEqual(await requests(), siteRequests)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      for (const [failure, after, fallback] of [
+        ['latest', 0, `${releases}/latest`],
+        ['sha256sums', 1, `${releases}/download/v1.2.3/SHA256SUMS.txt`],
+        ['mac', 2, `${releases}/download/v1.2.3/ForeverLinkSetup-macos`],
+      ]) {
+        const retry = run(script, checksum, 'en-US', failure)
+        assert.equal(retry.status, 0, retry.stderr)
+        const expected = [...siteRequests]
+        expected.splice(after + 1, 0, fallback)
+        assert.deepEqual(await requests(), expected)
+      }
+
+      const mismatch = run(script, '0'.repeat(64), 'zh-Hans-CN')
+      assert.equal(mismatch.status, 1, mismatch.stderr)
+      assert.match(mismatch.stderr, /SHA-256 校验失败/)
+      assert.doesNotMatch(mismatch.stdout, /Synthetic helper ran/)
+      assert.deepEqual(await requests(), siteRequests)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      const truncated = run(script.slice(0, script.lastIndexOf('}')), checksum, 'en-US')
+      assert.notEqual(truncated.status, 0)
+      assert.match(truncated.stderr, /unexpected end of file/)
+      assert.equal(truncated.stdout, '')
+      assert.ok(!existsSync(join(fixture, 'download')))
+    } finally {
+      rmSync(fixture, {recursive: true, force: true})
+    }
+  }
 }

@@ -2,6 +2,9 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import plistlib
+import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -49,6 +52,16 @@ class InstallerTest(unittest.TestCase):
                                      [game])
             self.assertEqual(setup.discover_game(platform='win32', env={'FOREVER_WOW_DIR': str(self.root)}), [])
         roots.assert_not_called()
+
+    def test_darwin_discovery_reuses_companion_paths(self):
+        game = self.make_game(self.root / 'Applications/World of Warcraft')
+        system = self.root / 'System Applications/World of Warcraft/_forever_'
+        (system / 'World of Warcraft Forever.app').mkdir(parents=True)
+        with patch.object(setup, 'default_game_dirs', return_value=[system, game]) as dirs:
+            self.assertEqual(setup.discover_game(platform='darwin', env={}, home=self.root), [system, game])
+            dirs.assert_called_once_with('darwin', self.root, {})
+        self.assertEqual(setup.default_game_dirs('darwin', self.root, {}),
+                         [Path('/Applications/World of Warcraft/_forever_'), game])
 
     def test_addon_upgrades_with_backup_outside_addons_and_preserves_neighbors(self):
         game = self.make_game(self.root / 'World of Warcraft')
@@ -98,10 +111,34 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(setup.create_config(config, game))
         self.assertEqual(config.read_bytes(), private)
 
+    def test_account_chooser_confirms_the_first_character_and_persists_the_folder(self):
+        game = self.make_game(self.root / 'World of Warcraft')
+        config = self.root / 'forever.config.json'
+        setup.create_config(config, game)
+        for key, name in (('Approved', 'First'), ('Other', 'Second')):
+            saved = game / 'WTF/Account' / key / 'SavedVariables'
+            saved.mkdir(parents=True)
+            (saved / 'BagBrother.lua').write_text(
+                f'BrotherBags = {{ ["SyntheticGroup"] = {{ ["{name}"] = {{ level = 42, class = "MAGE" }} }} }}'
+            )
+        with patch.object(setup.sys, 'platform', 'win32'), \
+                patch.object(setup.ctypes, 'windll', create=True) as win:
+            win.user32.MessageBoxW.return_value = 6
+            first = setup.select_account(config, game, setup.TEXT['en'])
+            self.assertEqual(first.name, 'First')
+            self.assertIn('First, level 42, class MAGE', win.user32.MessageBoxW.call_args.args[1])
+            self.assertEqual(json.loads(config.read_text())['account'], 'Approved')
+
+            win.user32.MessageBoxW.side_effect = [7, 6]
+            second = setup.select_account(config, game, setup.TEXT['en'], choose=True)
+            self.assertEqual(second.name, 'Second')
+            self.assertEqual(json.loads(config.read_text())['account'], 'Other')
+
     def test_frozen_task_runs_permanent_exe_with_companion_mode_and_config(self):
         home = self.root / 'Local App Data/ForeverLink'
         config, log = home / 'forever.config.json', home / 'companion.log'
-        with patch.object(launch_agent.sys, 'frozen', True, create=True):
+        with patch.object(launch_agent.sys, 'frozen', True, create=True), \
+                patch.object(launch_agent.sys, 'platform', 'win32'):
             args = launch_agent.companion_command(config)
         task = ET.fromstring(launch_agent.windows_task(args, log))
         self.assertEqual(task.findtext('.//{*}Command'), str(home / 'ForeverLink.exe'))
@@ -118,6 +155,94 @@ class InstallerTest(unittest.TestCase):
                                                         for step in setup.STEPS])
         self.assertFalse(home.exists())
         self.assertEqual(list((game / 'Interface/AddOns').iterdir()), [])
+
+    def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
+        game = self.make_game(self.root / 'World of Warcraft')
+        alternate = self.make_game(self.root / 'Alternate/World of Warcraft')
+        downloads = self.root / 'ForeverLinkSetup-macos'
+        downloads.write_bytes(b'synthetic setup executable')
+        (self.root / 'Desktop').mkdir()
+        directory = self.root / 'Library/Application Support/ForeverLink'
+        program = directory / 'ForeverLink'
+        config = directory / 'forever.config.json'
+        plist = self.root / 'Library/LaunchAgents' / (launch_agent.LABEL + '.plist')
+        log = self.root / 'Library/Logs/forever-mcp/companion.log'
+        shortcut = self.root / 'Desktop/ForeverLink Pairing.command'
+        domain = 'gui/501'
+        browser_link = 'https://cloud.example/link?t=synthetic'
+        output = StringIO()
+
+        with patch.object(setup.sys, 'platform', 'darwin'), \
+                patch.object(setup.Path, 'home', return_value=self.root), \
+                patch.object(setup.sys, 'executable', str(downloads)), \
+                patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: False)), \
+                patch.object(setup.sys, 'frozen', True, create=True), \
+                patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'discover_game', return_value=[game, alternate]), \
+                patch.object(setup, 'pick_game') as picker, \
+                patch.object(launch_agent.os, 'getuid', return_value=501, create=True), \
+                patch.object(setup, 'wow_running', return_value=True), \
+                patch.object(setup, 'select_account', return_value=SimpleNamespace()), \
+                patch.object(setup, 'refresh'), \
+                patch.object(setup, 'cloud_command', side_effect=lambda path, action: 0) as cloud, \
+                patch.object(setup, 'link_browser', return_value=browser_link), \
+                patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/?ticket=synthetic'), \
+                patch.object(setup.webbrowser, 'open', return_value=True) as browser, \
+                patch.object(launch_agent, 'install_launchd') as install, \
+                patch.object(launch_agent, 'launchd_loaded', side_effect=[True, False]) as loaded, \
+                patch.object(launch_agent, 'unload_launchd') as unload, redirect_stdout(output):
+            t = {**setup.TEXT['en'], **setup.MAC_TEXT['en']}
+            self.assertEqual(setup.run_setup(None, True, False, t), 0)
+            self.assertFalse(directory.exists())
+            self.assertEqual(setup.run_setup(None, False, False, t), 0)
+            self.assertEqual(program.read_bytes(), downloads.read_bytes())
+            self.assertTrue(program.stat().st_mode & stat.S_IXUSR)
+            self.assertIn('--pair-page', shortcut.read_text())
+            self.assertEqual(install.call_args.args[::2], (plist, domain))
+            rendered = install.call_args.args[1]
+            job = plistlib.loads(rendered)
+            self.assertEqual(job['ProgramArguments'], [str(program), '--companion', '--config', str(config)])
+            self.assertEqual(job['StandardErrorPath'], str(log))
+            self.assertTrue(job['RunAtLoad'])
+            launch_agent.replace_job_file(plist, rendered)
+            self.assertEqual(setup.run_setup(None, False, True, t), 0)
+            self.assertEqual(setup.run_setup(None, False, True, t), 0)
+
+        addon = game / 'Interface/AddOns/ForeverLink'
+        picker.assert_not_called()
+        self.assertEqual(list((alternate / 'Interface/AddOns').iterdir()), [])
+        self.assertIn(t['game_auto'].format(game=game), output.getvalue().splitlines())
+        self.assertEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
+        self.assertEqual(json.loads(config.read_text(encoding='utf-8'))['wow_dir'], str(game))
+        self.assertFalse(plist.exists())
+        self.assertFalse(shortcut.exists())
+        self.assertEqual(loaded.call_count, 2)
+        unload.assert_called_once_with(launch_agent.processes.run, f'{domain}/{launch_agent.LABEL}',
+                                       launch_agent.time.sleep)
+        cloud.assert_called_once_with(config, 'register')
+        self.assertEqual(browser.call_args_list, [call(browser_link), call('http://127.0.0.1:47615/?ticket=synthetic')])
+        self.assertIn(t['done_restart'], output.getvalue())
+        self.assertNotIn(browser_link, output.getvalue())
+
+    def test_mac_folder_picker_is_used_on_a_terminal_and_skipped_without_one(self):
+        candidates = [self.make_game(self.root / 'World of Warcraft'),
+                      self.make_game(self.root / 'Alternate/World of Warcraft')]
+        with patch.object(setup.sys, 'platform', 'darwin'), \
+                patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: True)), \
+                patch.object(setup, 'discover_game', return_value=candidates) as discover, \
+                patch.object(setup, 'pick_game', return_value=None) as picker, \
+                patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'permanent_home', return_value=self.root / 'Permanent'), \
+                patch.object(setup, 'report_error', return_value=1), redirect_stdout(StringIO()):
+            t = {**setup.TEXT['en'], **setup.MAC_TEXT['en']}
+            self.assertEqual(setup.run_setup(None, False, False, t), 1)
+            picker.assert_called_once_with(candidates, t['folder'])
+            picker.reset_mock()
+            discover.return_value = []
+            with patch.object(setup.sys, 'stdin', None):
+                self.assertEqual(setup.run_setup(None, False, False, t), 1)
+            picker.assert_not_called()
 
     def test_setup_stages_the_exe_and_payload_then_runs_cloud_setup(self):
         for running, existing, language, done in (
@@ -152,17 +277,19 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup.sys, 'platform', 'win32'), \
                 patch.object(setup.sys, 'executable', str(download)), \
                 patch.object(setup, 'wow_running', side_effect=check_running), \
-                patch.object(setup, 'cloud_command', return_value=0) as cloud, \
+                patch.object(setup, 'select_account', return_value=SimpleNamespace()), \
+                patch.object(setup, 'refresh'), \
+                patch.object(setup, 'cloud_command', side_effect=lambda path, action: 0) as cloud, \
                 patch.object(setup, 'link_browser', return_value=browser_link), \
                 patch.object(setup.pair_page, 'create_shortcut', return_value=self.root / 'Pairing.url'), \
-                patch.object(setup.pair_page, 'page_running', return_value=True), \
+                patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/?ticket=synthetic'), \
                 patch.object(setup.webbrowser, 'open', return_value=True) as browser, \
                 patch.object(setup, 'install_task') as task, redirect_stdout(output):
             self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT[language]), 0)
 
         config = home / 'forever.config.json'
         self.assertEqual((home / 'ForeverLink.exe').read_bytes(), download.read_bytes())
-        self.assertTrue((home / 'companion/gear_export.lua').is_file())
+        self.assertFalse((home / 'companion/gear_export.lua').exists())
         self.assertTrue((home / 'companion/helper_mark.py').is_file())
         self.assertTrue((home / 'data/forever_content.json').is_file())
         self.assertEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
@@ -171,7 +298,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(json.loads(config.read_text(encoding='utf-8'))['wow_dir'], str(game))
         cloud.assert_called_once_with(config, 'register')
         task.assert_called_once_with(config, already_stopped=False)
-        self.assertEqual(browser.call_args_list, [call(browser_link), call(setup.pair_page.PAIR_PAGE)])
+        self.assertEqual(browser.call_args_list, [call(browser_link), call('http://127.0.0.1:47615/?ticket=synthetic')])
         self.assertNotIn(browser_link, output.getvalue())
         self.assertEqual(output.getvalue().splitlines()[-1], done)
 
@@ -188,10 +315,22 @@ class InstallerTest(unittest.TestCase):
                         rows = f'"{running.upper()}","123","Console","1","1,234 K"\n'
                     return SimpleNamespace(stdout=rows, returncode=0)
 
-                self.assertEqual(setup.wow_running(run=tasklist), running is not None)
+                with patch.object(setup.processes, 'windows_utility', return_value=r'C:\Windows\System32\tasklist.exe'):
+                    self.assertEqual(setup.wow_running(platform='win32', run=tasklist), running is not None)
                 expected = images[:images.index(running) + 1] if running else images
-                self.assertEqual(commands, [['tasklist', '/FI', f'IMAGENAME eq {image}', '/FO', 'CSV', '/NH']
+                self.assertEqual(commands, [[r'C:\Windows\System32\tasklist.exe', '/FI', f'IMAGENAME eq {image}', '/FO', 'CSV', '/NH']
                                             for image in expected])
+
+    def test_darwin_process_list_distinguishes_wow_from_the_launcher(self):
+        background = '/Applications/Battle.net.app/Contents/MacOS/Battle.net\nWorld of Warcraft Helper\n'
+        for name in (*setup.MAC_WOW, None):
+            with self.subTest(name=name), patch.object(setup.processes, 'run') as ps:
+                game_process = f'/Applications/{name}.app/Contents/MacOS/{name}\n' if name else ''
+                ps.return_value = SimpleNamespace(stdout=background + game_process, returncode=0)
+                self.assertEqual(setup.wow_running(platform='darwin', run=ps), name is not None)
+                self.assertEqual(ps.call_args.args[0], ['/bin/ps', '-axww', '-o', 'comm='])
+        with patch.object(setup.processes, 'run', side_effect=PermissionError) as ps:
+            self.assertFalse(setup.wow_running(platform='darwin', run=ps))
 
     def test_console_waits_for_success_and_failure_only_for_interactive_windows_setup(self):
         for status, windows, frozen, tty, dry_run in (
@@ -216,6 +355,21 @@ class InstallerTest(unittest.TestCase):
                         patch.object(setup.ctypes, 'windll', api, create=True), \
                         patch.object(setup.locale, 'getlocale', return_value=('zh_CN', 'UTF-8')):
                     self.assertIs(setup.messages(), setup.TEXT[expected])
+
+    def test_mac_preferred_language_and_locale_fallback(self):
+        with patch.object(setup.sys, 'platform', 'darwin'), \
+                patch.object(setup.locale, 'getlocale', return_value=('zh_CN', 'UTF-8')), \
+                patch.object(setup.processes, 'run') as defaults:
+            defaults.return_value = SimpleNamespace(stdout='(\n    "en-CA",\n    "zh-Hans-CN"\n)')
+            self.assertEqual(setup.messages()['title'], 'ForeverLink Setup')
+            defaults.return_value = SimpleNamespace(stdout='(\n    "zh-Hant-TW",\n    "en-CA"\n)')
+            chinese = setup.messages()
+            self.assertEqual(chinese['title'], 'ForeverLink 安装')
+            self.assertIn('登录 macOS', chinese['task'])
+            self.assertIn('在访达中显示', chinese['game_error'])
+            self.assertIn('~/Library/Application Support/ForeverLink', chinese['home'])
+            defaults.side_effect = subprocess.CalledProcessError(1, 'defaults')
+            self.assertEqual(setup.messages(), chinese)
 
     def test_companion_starts_guide_before_the_first_character_and_reuses_it(self):
         config = self.root / 'forever.config.json'
@@ -242,24 +396,35 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(setup.run_companion(['--help']), 0)
                 self.assertEqual(setup.os.environ.get('FOREVER_WOW_DIR'), expected)
 
+    def test_uninstall_preserves_task_when_stop_fails(self):
+        with patch.object(setup.sys, 'platform', 'win32'), \
+                patch.object(setup, 'task_call', side_effect=[SimpleNamespace(returncode=0),
+                                                             SimpleNamespace(returncode=5)]) as task:
+            with self.assertRaises(launch_agent.InstallError):
+                setup.unlink_startup()
+        self.assertFalse(any(entry.args[0] == '/Delete' for entry in task.call_args_list))
+
     def test_uninstall_removes_its_shortcut_and_leaves_game_and_settings(self):
         game = self.make_game(self.root / 'World of Warcraft')
         config = self.root / 'forever.config.json'
         setup.create_config(config, game)
-        name, contents = setup.pair_page.shortcut('win32')
         desktop = self.root / 'Desktop'
         desktop.mkdir()
-        target = desktop / name
-        target.write_bytes(contents)
+        target = desktop / 'ForeverLink Pairing.url'
+        target.write_bytes(b'[InternetShortcut]\r\nURL=http://127.0.0.1:47615/\r\n')
         neighbor = desktop / 'Other link.url'
         neighbor.touch()
-        with patch.object(setup, 'task_exists', side_effect=[True, False]), \
-                patch.object(setup, 'task_call') as task, \
-                patch.object(setup.pair_page, 'desktop_folder', return_value=desktop), \
-                patch.object(setup.pair_page, 'shortcut', return_value=(name, contents)):
+        statuses = [SimpleNamespace(returncode=status) for status in (0, 0, 0, 2)]
+        with patch.object(setup.sys, 'platform', 'win32'), \
+                patch.object(setup, 'task_call', side_effect=statuses) as task, \
+                patch.object(launch_agent, 'wait_windows_task_stopped') as waited, \
+                patch.object(setup.pair_page, 'desktop_folder', return_value=desktop):
             setup.unlink_startup()
             setup.unlink_startup()
-        self.assertEqual(task.call_args_list, [call('/End', allowed=None), call('/Delete', '/F')])
+        self.assertEqual(task.call_args_list, [call('/Query', '/HRESULT', allowed=None),
+                                                call('/End', '/HRESULT', allowed=None),
+                                                call('/Delete', '/F'), call('/Query', '/HRESULT', allowed=None)])
+        waited.assert_called_once_with(launch_agent.WINDOWS_TASK)
         self.assertFalse(target.exists())
         self.assertTrue(neighbor.is_file())
         self.assertTrue(config.is_file())

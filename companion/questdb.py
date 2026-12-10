@@ -7,14 +7,12 @@ import base64
 from datetime import datetime, timezone
 import hashlib
 import json
-import shutil
 import re
 import zlib
 from pathlib import Path
 
 from optional_cbor import cbor2
 from name_catalog import read_names, zone_translations
-import processes
 
 ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
 
@@ -132,25 +130,12 @@ def item_catalog_names(item_ids, kv=None, *, addons=None):
     return english, chinese
 
 
-def gear(data):
-    """DungeonsForeverGear item data (item level, slot, source, BiS rank), exported by its own Lua."""
-    luajit = shutil.which('luajit')
-    if not (data / 'Data_Gear.lua').exists() or not luajit:
-        return None
-    out = processes.run([luajit, str(Path(__file__).with_name('gear_export.lua')), str(data)],
-                        check=True, capture_output=True, timeout=60).stdout
-    result = json.loads(out)
-    result['as_of'] = datetime.fromtimestamp(max(p.stat().st_mtime for p in data.glob('*.lua')), timezone.utc).isoformat()
-    return result
-
-
 def build(kv=None, *, addons=None):
     toc = addons / 'QuestieDB/QuestieDB_Forever.toc' if addons else None
-    gear_data = gear(addons / 'DungeonsForeverGear/Core/Data') if addons else None
     names = read_names(addons) if addons else {}
     names = names if names.get('sources') else None
     if not cbor2 or (kv is None and (not toc or not toc.is_file())):
-        return {'quests': {}, 'npcs': {}, 'gear': gear_data, **({'names': names} if names else {})} if gear_data or names else None
+        return {'quests': {}, 'npcs': {}, **({'names': names} if names else {})} if names else None
     st = Store(load_toc(toc) if kv is None else kv)
     zones = zone_names(addons / 'Questie/Localization/lookups/lookupZones.lua' if addons else None)
     quests, npcs, objects, items = {}, {}, {}, {}
@@ -248,7 +233,7 @@ def build(kv=None, *, addons=None):
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'as_of': as_of, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
             'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
-            'gear': gear_data, **({'names': names} if names else {})}
+            **({'names': names} if names else {})}
 
 
 if __name__ == '__main__':

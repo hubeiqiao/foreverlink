@@ -4,13 +4,13 @@ import http.client
 import io
 import json
 from pathlib import Path
-import plistlib
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 from cloud_client import cloud_command, pairing
 import pair_page
@@ -108,12 +108,24 @@ class PairingPageTests(Settings):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
+    def authorize(self):
+        url = urlsplit(pair_page.launch_url(self.settings, self.port))
+        target = '/?' + url.query
+        response, _ = self.call('GET', target)
+        self.assertEqual(response.status, 303)
+        cookie = response.getheader('Set-Cookie')
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        self.assertEqual(self.call('GET', target)[0].status, 403)
+        self.cookie = cookie.split(';', 1)[0]
+
     def call(self, method, path, headers=None, host=None):
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         self.addCleanup(connection.close)
         connection.putrequest(method, path, skip_host=True)
         connection.putheader('Host', host or f'127.0.0.1:{self.port}')
-        for key, value in (headers or {}).items():
+        session = {'Cookie': self.cookie} if getattr(self, 'cookie', None) else {}
+        for key, value in {**session, **(headers or {})}.items():
             connection.putheader(key, value)
         connection.putheader('Content-Length', '0')
         connection.endheaders()
@@ -125,6 +137,7 @@ class PairingPageTests(Settings):
         return self.call('POST', path, {**own, **(headers or {})})
 
     def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
+        self.authorize()
         with patch('cloud_client.cloud_request', return_value=MINTED):
             empty, page = self.call('GET', '/')
             self.assertEqual(empty.status, 200)
@@ -147,7 +160,26 @@ class PairingPageTests(Settings):
         self.assertIn('还可以连接 4 个应用', again)
         self.assertIn('已连接的应用：2', again)
 
+    def test_public_page_and_ping_need_no_ticket_but_pairing_needs_a_session(self):
+        with patch('pair_page.pairing') as pairing, patch('pair_page.link_browser') as link:
+            self.assertEqual(self.call('GET', '/')[0].status, 200)
+            self.assertEqual(self.call('GET', '/ping')[0].status, 204)
+            own = {'Origin': f'http://127.0.0.1:{self.port}'}
+            for action in ('code', 'new', 'link'):
+                self.assertEqual(self.call('POST', '/' + action, own)[0].status, 403)
+        pairing.assert_not_called()
+        link.assert_not_called()
+
+    def test_expired_local_session_cannot_show_or_mint_codes(self):
+        self.authorize()
+        self.server.sessions[self.cookie.split('=', 1)[1]]['until'] = 0
+        with patch('pair_page.pairing') as pairing:
+            self.assertNotIn('Use a pairing code instead', self.call('GET', '/')[1])
+            self.assertEqual(self.press('/new')[0].status, 403)
+        pairing.assert_not_called()
+
     def test_other_sites_and_rebound_hosts_are_refused(self):
+        self.authorize()
         with patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')):
             for headers in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Origin': ''},
                             {'Sec-Fetch-Site': 'cross-site'}):
@@ -163,6 +195,7 @@ class PairingPageTests(Settings):
         self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
 
     def test_failures_are_explained_in_plain_words(self):
+        self.authorize()
         limited = HTTPError('https://cloud.invalid', 429, 'synthetic', {'Retry-After': '90'}, None)
         with patch('cloud_client.cloud_request', side_effect=limited), patch('sys.stderr', io.StringIO()):
             moved, _ = self.press()
@@ -177,6 +210,7 @@ class PairingPageTests(Settings):
         self.assertIn('Run ForeverLink setup and choose ForeverLink Cloud', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
+        self.authorize()
         url = 'https://mcp.wowforeverlink.com/link?t=synthetic-one-time-link'
         with patch('cloud_client.cloud_request', return_value={'link_url': url}) as remote:
             moved, _ = self.press('/link')
@@ -213,16 +247,24 @@ class LinkCommandTests(Settings):
         self.assertIn('Allow read access', output.getvalue())
 
 
-class ShortcutTests(unittest.TestCase):
-    def test_shortcuts_are_plain_links_for_each_platform(self):
-        with tempfile.TemporaryDirectory() as folder:
-            mac = pair_page.create_shortcut('darwin', folder)
-            self.assertEqual(mac.name, 'ForeverLink Pairing.webloc')
-            self.assertEqual(plistlib.loads(mac.read_bytes()), {'URL': 'http://127.0.0.1:47615/'})
-            windows = pair_page.create_shortcut('win32', folder)
-            self.assertEqual(windows.read_bytes(), b'[InternetShortcut]\r\nURL=http://127.0.0.1:47615/\r\n')
-            self.assertIn(b'Type=Link', pair_page.create_shortcut('linux', folder).read_bytes())
-            self.assertIsNone(pair_page.create_shortcut('darwin', Path(folder) / 'missing'))
+class ShortcutTests(Settings):
+    def test_shortcuts_launch_the_local_helper_without_embedding_the_key(self):
+        with patch('pair_page.windows_shortcut', side_effect=lambda target, args: target.write_text(str(args))) as win:
+            mac = pair_page.create_shortcut(self.settings, 'darwin', self.root)
+            self.assertEqual(mac.name, 'ForeverLink Pairing.command')
+            self.assertTrue(mac.read_bytes().startswith(b'#!/bin/sh'))
+            self.assertIn('--pair-page', mac.read_text())
+            windows = pair_page.create_shortcut(self.settings, 'win32', self.root)
+            self.assertEqual(windows.name, 'ForeverLink Pairing.lnk')
+            self.assertIn('--pair-page', win.call_args.args[1])
+            linux = pair_page.create_shortcut(self.settings, 'linux', self.root)
+            key = self.root / 'pair-launch.key'
+            for shortcut in (mac, windows, linux):
+                self.assertNotIn(key.read_bytes(), shortcut.read_bytes())
+            self.assertIn(b'Type=Application', linux.read_bytes())
+            if pair_page.os.name != 'nt':
+                self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+            self.assertIsNone(pair_page.create_shortcut(self.settings, 'darwin', self.root / 'missing'))
 
 
 if __name__ == '__main__':

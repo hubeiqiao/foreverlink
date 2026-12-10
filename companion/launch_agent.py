@@ -166,6 +166,17 @@ def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sl
         restore_job(failure, restore, message)
 
 
+def launchd_location():
+    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist'), f'gui/{os.getuid()}'
+
+
+def remove_launchd(plist, domain):
+    target = f'{domain}/{LABEL}'
+    if launchd_loaded(processes.run, target):
+        unload_launchd(processes.run, target, time.sleep)
+    plist.unlink(missing_ok=True)
+
+
 def install_systemd(file, unit, rendered, *, run=processes.run):
     previous = file.read_bytes() if file.exists() else None
 
@@ -213,9 +224,47 @@ def task_xml(raw):
     return xml, enabled
 
 
+def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
+    return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
+
+
+def wait_windows_task_stopped(task, *, run=processes.run):
+    # Scheduler instance counts are numeric on every Windows display language.
+    script = (
+        "$ErrorActionPreference='Stop'; $scheduler=New-Object -ComObject Schedule.Service; "
+        "$scheduler.Connect(); $task=$scheduler.GetFolder([string][char]92).GetTask($env:FLK_TASK_NAME); "
+        "for ($i=0; $i -lt 20; $i++) { if ($task.GetInstances(0).Count -eq 0) { exit 0 }; "
+        "Start-Sleep -Milliseconds 250 }; exit 1"
+    )
+    try:
+        run([processes.windows_utility(r'WindowsPowerShell\v1.0\powershell'),
+             '-NoProfile', '-NonInteractive', '-Command', script], check=True, timeout=10,
+            capture_output=True, env={**os.environ, 'FLK_TASK_NAME': task})
+    except (OSError, subprocess.SubprocessError) as error:
+        raise InstallError('Could not verify that the companion task stopped.') from error
+
+
+def remove_windows_task(task, *, call=None):
+    def command(*args, **options):
+        return call(*args, **options) if call else windows_task_call(task, *args, **options)
+
+    query = command('/Query', '/HRESULT', allowed=None)
+    status = query.returncode & 0xffffffff
+    if status in (2, 0x80070002):
+        return
+    if status:
+        raise InstallError(f'schtasks /Query failed ({status})')
+    stopped = command('/End', '/HRESULT', allowed=None)
+    status = stopped.returncode & 0xffffffff
+    if status not in (0, 0x8004130B):
+        raise InstallError(f'schtasks /End failed ({status})')
+    wait_windows_task_stopped(task)
+    command('/Delete', '/F')
+
+
 def install_windows_task(task, rendered, *, run=processes.run, already_stopped=False):
     def call(action, *args, allowed=(0,)):
-        return scheduler(run, 'schtasks', action, '/TN', task, *args, allowed=allowed)
+        return windows_task_call(task, action, *args, allowed=allowed, run=run)
 
     query = call('/Query', '/XML', '/HRESULT', allowed=None)
     if query.returncode == 0:
@@ -258,10 +307,14 @@ def install_windows_task(task, rendered, *, run=processes.run, already_stopped=F
             restore_job(failure, restore, message)
 
 
+def helper_program(platform):
+    return 'ForeverLink' if platform == 'darwin' else 'ForeverLink.exe'
+
+
 def companion_command(config, *, local=False):
     config = config.expanduser().resolve()
     if getattr(sys, 'frozen', False):
-        args = [str(config.with_name('ForeverLink.exe')), '--companion']
+        args = [str(config.with_name(helper_program(sys.platform))), '--companion']
     else:
         python = Path(sys.executable)
         if sys.platform == 'win32' and python.with_name('pythonw.exe').is_file():
@@ -287,22 +340,18 @@ def main():
     if options.install:
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.platform == 'darwin':
-        plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
-        domain = f'gui/{os.getuid()}'
+        plist, domain = launchd_location()
         rendered = launchd_plist(args, log)
         if options.install:
             install_launchd(plist, rendered, domain)
         elif options.uninstall:
-            target = f'{domain}/{LABEL}'
-            if launchd_loaded(processes.run, target):
-                unload_launchd(processes.run, target, time.sleep)
-            plist.unlink(missing_ok=True)
+            remove_launchd(plist, domain)
         else:
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
         task = WINDOWS_TASK
         if options.uninstall:
-            processes.run(['schtasks', '/Delete', '/TN', task, '/F'], check=True)
+            remove_windows_task(task)
         elif options.install:
             install_windows_task(task, windows_task(args, log, processes.windows_sid()))
         else:

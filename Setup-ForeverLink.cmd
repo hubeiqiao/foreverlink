@@ -32,7 +32,7 @@ if not defined FLK_DRY_RUN (
     "%FLK_NODE%" --input-type=module -e "import {hasDependencies} from './server/setup.mjs'; process.exit(hasDependencies() ? 0 : 1)"
     if errorlevel 1 (
         echo Installing ForeverLink dependencies...
-        call npm.cmd ci --omit=dev >nul 2>&1
+        for %%N in ("%FLK_NODE%") do call "%%~dpNnpm.cmd" ci --omit=dev >nul 2>&1
         if errorlevel 1 (
             echo Could not install dependencies. Check that Node includes npm and you are online.
             goto failed
@@ -51,7 +51,7 @@ if "%~1"=="" pause
 exit /b 1
 
 :find_node
-for /f "delims=" %%N in ('where.exe node.exe 2^>nul') do (
+for /f "delims=" %%N in ('"%SystemRoot%\System32\where.exe" node.exe 2^>nul') do (
     set "FLK_NODE_CANDIDATE=%%N"
     call :try_node
 )
@@ -76,10 +76,9 @@ exit /b %errorlevel%
 
 :offer_install
 echo %~1 is required.
-where.exe winget.exe >nul 2>&1
-if errorlevel 1 exit /b 1
-choice /C YN /N /M "Install %~1 with Windows Package Manager? [Y/N] "
+if not exist "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" exit /b 1
+"%SystemRoot%\System32\choice.exe" /C YN /N /M "Install %~1 with Windows Package Manager? [Y/N] "
 if errorlevel 2 exit /b 1
 if not errorlevel 1 exit /b 1
-winget.exe install --id %~2 --exact --source winget
+"%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" install --id %~2 --exact --source winget
 exit /b %errorlevel%

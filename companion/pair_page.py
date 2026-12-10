@@ -4,10 +4,16 @@ The companion serves it on 127.0.0.1 while it runs. The page only answers reques
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
 from html import escape
+import hashlib
+import plistlib
+import hmac
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
-import plistlib
+import re
+import shlex
+import subprocess
 import secrets
 import socket
 import sys
@@ -17,19 +23,45 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-from cloud_client import PAIR_PAGE, link_browser, pairing
+import processes
+from cloud_client import link_browser, pairing, write_private_bytes
 from forever_config import cloud_origin
-from state_files import read_json
+from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, upload_status
 
 HOST = '127.0.0.1'
 PORT = 47615
 SHORTCUT = 'ForeverLink Pairing'
+COOKIE = 'ForeverLinkLocal'
+SESSION_TTL = 600
+LAUNCH_TTL = 30
+NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
+
+
+def launch_secret(config):
+    path = Path(config).expanduser().resolve().with_name('pair-launch.key')
+    with file_lock(path.with_suffix('.lock'), timeout=5) as acquired:
+        if not acquired:
+            raise OSError('Pairing settings are busy.')
+        try:
+            secret = bytes.fromhex(path.read_text(encoding='ascii'))
+            if len(secret) != 32 or (os.name != 'nt' and path.stat().st_mode & 0o077):
+                raise ValueError('Invalid pairing key.')
+        except (FileNotFoundError, ValueError):
+            secret = secrets.token_bytes(32)
+            write_private_bytes(path, secret.hex().encode('ascii'))
+    return secret
+
+
+def proof(secret, purpose, instance, challenge):
+    return hmac.digest(secret, f'{purpose}:{instance}:{challenge}'.encode('ascii'), 'sha256').hex()
+
 
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
         'intro': 'Link this browser once. After that, choose Allow on the ForeverLink page your AI app opens. No code needed.',
+        'public': 'Open the ForeverLink Pairing desktop shortcut to connect an assistant.',
         'link': 'Link this browser', 'alt': 'Use a pairing code instead',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
@@ -42,6 +74,7 @@ TEXT = {
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
+        'public': '请打开桌面上的 ForeverLink 配对快捷方式来连接 AI 助手。',
         'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
         'link': '关联此浏览器', 'alt': '改用配对码',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
@@ -85,8 +118,10 @@ def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
 
 
-def render(t, found, message, nonce):
-    if found:
+def render(t, found, message, nonce, authorized):
+    if not authorized:
+        body = f'<p>{escape(t["public"])}</p>'
+    elif found:
         until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
         count = found.get('active_connections')
         body = f"""<div class="code" id="code">{escape(found['code'])}</div>
@@ -146,11 +181,40 @@ class PairingServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != 'nt'
 
     def __init__(self, config, port=PORT):
-        self.config, self.port = Path(config), port
-        self.origins = {f'http://{HOST}:{port}', f'http://localhost:{port}'}
-        self.hosts = {f'{HOST}:{port}', f'localhost:{port}'}
-        self.flash = {}
+        self.config = Path(config)
+        self.secret = launch_secret(config)
+        self.instance = secrets.token_urlsafe(24)
+        self.private_lock = threading.Lock()
+        self.sessions = {}
+        self.launches = {}
         super().__init__((HOST, port), Handler)
+        self.port = self.server_address[1]
+        self.hosts = {f'{HOST}:{self.port}', f'localhost:{self.port}'}
+        self.origins = {'http://' + host for host in self.hosts}
+
+    def challenge(self, challenge):
+        with self.private_lock:
+            now = time.monotonic()
+            self.launches = {k: v for k, v in self.launches.items() if v > now}
+            if len(self.launches) >= 128:
+                return None
+            self.launches.setdefault(challenge, now + LAUNCH_TTL)
+        return proof(self.secret, 'listener', self.instance, challenge)
+
+    def redeem(self, ticket):
+        challenge, _, digest = ticket.partition('.')
+        if not NONCE.fullmatch(challenge) or len(digest) != 64 or not digest.isascii():
+            return None
+        if not hmac.compare_digest(digest, proof(self.secret, 'browser', self.instance, challenge)):
+            return None
+        with self.private_lock:
+            now = time.monotonic()
+            if self.launches.pop(challenge, 0) <= now:
+                return None
+            self.sessions = {k: v for k, v in self.sessions.items() if v['until'] > now}
+            session = secrets.token_urlsafe(32)
+            self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None}
+            return session
 
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
@@ -179,17 +243,47 @@ class Handler(BaseHTTPRequestHandler):
     def trusted_host(self):
         return self.headers.get('Host') in self.server.hosts
 
+    def session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+        except CookieError:
+            return None
+        if COOKIE not in cookie:
+            return None
+        session = self.server.sessions.get(cookie[COOKIE].value)
+        return session if session and session['until'] > time.monotonic() else None
+
     def do_GET(self):
         if not self.trusted_host():
             return self.send(403)
         if self.path == '/ping':
-            return self.send(204)
+            challenge = self.headers.get('X-ForeverLink-Challenge', '')
+            request_proof = self.headers.get('X-ForeverLink-Client', '')
+            headers = {}
+            authorized = (NONCE.fullmatch(challenge) and request_proof.isascii() and
+                          hmac.compare_digest(request_proof, proof(self.server.secret, 'client', '', challenge)))
+            if authorized and (answer := self.server.challenge(challenge)):
+                headers = {'X-ForeverLink-Instance': self.server.instance, 'X-ForeverLink-Proof': answer}
+            return self.send(204, headers=headers)
+        if self.path.startswith('/?ticket=') and self.command == 'GET':
+            session = self.server.redeem(self.path.removeprefix('/?ticket='))
+            if not session:
+                return self.send(403)
+            return self.send(303, headers={
+                'Location': '/', 'Referrer-Policy': 'no-referrer',
+                'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}',
+            })
         if self.path.split('?', 1)[0] != '/':
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
-        flash = self.server.flash.pop(self.path.partition('?m=')[2], None)
-        message, found = flash if flash else (None, None)
-        if found is None and message is None:
+        session = self.session()
+        flash = session.get('flash') if session else None
+        if flash and flash[0] == self.path.partition('?m=')[2]:
+            session['flash'] = None
+            message, found = flash[1]
+        else:
+            message, found = None, None
+        if session and found is None and message is None:
             try:
                 found = pairing(self.server.config, mint=False)
             except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
@@ -197,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
         nonce = secrets.token_urlsafe(16)
-        page = render(t, found, message, nonce).encode()
+        page = render(t, found, message, nonce, bool(session)).encode()
         # Link this browser redirects to Cloud, and form-action also governs where a form's redirect may go.
         try:
             settings = read_json(self.server.config)
@@ -215,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.trusted_host() or self.headers.get('Origin') not in self.server.origins or \
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
+        session = self.session()
+        if not session:
+            return self.send(403)
         if self.path not in ('/code', '/new', '/link'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
@@ -226,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
                 key = secrets.token_urlsafe(9)
-                self.server.flash = {key: result}
+                session['flash'] = (key, result)
                 return self.send(303, headers={'Location': '/?m=' + key})
         try:
             result = (None, pairing(self.server.config, fresh=self.path == '/new'))
@@ -237,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             print(f'Pairing code request failed ({upload_status(error) if not isinstance(error, ValueError) else error})',
                   file=sys.stderr)
         key = secrets.token_urlsafe(9)
-        self.server.flash = {key: result}
+        session['flash'] = (key, result)
         self.send(303, headers={'Location': '/?m=' + key})
 
 
@@ -272,13 +369,10 @@ def page_running(port=PORT):
 
 def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
     """Open ForeverLink Pairing in the browser. Without a running companion, serve it here for half an hour."""
-    url = f'http://{HOST}:{port}/'
     deadline = time.monotonic() + wait
     while True:
-        if page_running(port):
-            webbrowser.open(url)
-            print(f'ForeverLink Pairing is open in your browser: {url}')
-            return 0
+        if url := launch_url(config, port):
+            return 0 if webbrowser.open(url) else 1
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -290,12 +384,41 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
     except OSError:
         print(f'Port {port} is in use by another program, so ForeverLink Pairing cannot open.', file=sys.stderr)
         return 1
-    print(f'ForeverLink Pairing is open in your browser: {url} (this window can close after {linger // 60} minutes)')
-    threading.Timer(linger, server.shutdown).start()
-    webbrowser.open(url)
-    with server:
-        server.serve_forever()
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        url = launch_url(config, server.port)
+        if not url or not webbrowser.open(url):
+            return 1
+        print('ForeverLink Pairing is open. Leave this window open while pairing.')
+        worker.join(linger)
+    finally:
+        server.shutdown()
+        worker.join()
+        server.server_close()
     return 0
+
+
+def launch_url(config, port):
+    """Prove the listener owns this user's key before opening an instance-bound URL."""
+    challenge = secrets.token_urlsafe(24)
+    base = f'http://{HOST}:{port}'
+    secret = launch_secret(config)
+    request = urllib.request.Request(base + '/ping', headers={
+        'X-ForeverLink-Challenge': challenge, 'X-ForeverLink-Client': proof(secret, 'client', '', challenge),
+    })
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    try:
+        with opener.open(request, timeout=3) as response:
+            instance = response.headers.get('X-ForeverLink-Instance', '')
+            answer = response.headers.get('X-ForeverLink-Proof', '')
+            if response.status != 204 or not NONCE.fullmatch(instance) or not answer.isascii():
+                return None
+            if hmac.compare_digest(answer, proof(secret, 'listener', instance, challenge)):
+                return base + '/?ticket=' + challenge + '.' + proof(secret, 'browser', instance, challenge)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def desktop_folder(platform=sys.platform, home=None):
@@ -313,23 +436,79 @@ def desktop_folder(platform=sys.platform, home=None):
 
 
 def shortcut(platform=sys.platform):
-    """The desktop shortcut's file name and contents: a plain link to the page, nothing that runs code."""
-    if platform == 'darwin':
-        return SHORTCUT + '.webloc', plistlib.dumps({'URL': PAIR_PAGE})
-    if platform == 'win32':
-        return SHORTCUT + '.url', f'[InternetShortcut]\r\nURL={PAIR_PAGE}\r\n'.encode()
-    return 'foreverlink-pairing.desktop', (f'[Desktop Entry]\nType=Link\nName={SHORTCUT}\nURL={PAIR_PAGE}\n'
-                                           'Icon=web-browser\n').encode()
+    return {
+        'darwin': SHORTCUT + '.command',
+        'win32': SHORTCUT + '.lnk',
+    }.get(platform, 'foreverlink-pairing.desktop')
 
 
-def create_shortcut(platform=sys.platform, folder=None):
+def launcher_args(config, executable=None):
+    if executable:
+        return [str(executable), '--companion', '--config', str(config), '--pair-page']
+    return [sys.executable, str(Path(__file__).with_name('companion.py')),
+            '--config', str(config), '--pair-page']
+
+
+def windows_shortcut(path, args):
+    import tempfile
+
+    # Use environment entries for literals. PowerShell only executes this fixed command.
+    command = ("$ErrorActionPreference='Stop'; $shell=New-Object -ComObject WScript.Shell; "
+               "$link=$shell.CreateShortcut($env:FLK_SHORTCUT_PATH); $link.TargetPath=$env:FLK_SHORTCUT_EXE; "
+               "$link.Arguments=$env:FLK_SHORTCUT_ARGS; $link.Save()")
+    powershell = processes.windows_utility(r'WindowsPowerShell\v1.0\powershell')
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        temp = Path(staging) / path.name
+        processes.run([powershell, '-NoProfile', '-NonInteractive', '-Command', command], check=True, timeout=15,
+                      env={**os.environ, 'FLK_SHORTCUT_PATH': str(temp), 'FLK_SHORTCUT_EXE': args[0],
+                           'FLK_SHORTCUT_ARGS': subprocess.list2cmdline(args[1:])})
+        temp.replace(path)
+
+
+def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None):
     folder = Path(folder) if folder else desktop_folder(platform)
     if not folder.is_dir():
         return None
-    name, contents = shortcut(platform)
-    target = folder / name
-    target.write_bytes(contents)
+    config = Path(config).expanduser().resolve()
+    launch_secret(config)
+    target = folder / shortcut(platform)
+    args = launcher_args(config, executable)
+    if platform == 'win32':
+        windows_shortcut(target, args)
+    elif platform == 'darwin':
+        write_private_bytes(target, ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode())
+        target.chmod(0o700)
+    else:
+        # Desktop Entry Exec uses double quotes and its own escaping, independent of a shell.
+        quoted = ' '.join('"' + re.sub(r'([\"`$\\])', r'\\\1', arg.replace('%', '%%')) + '"' for arg in args)
+        write_private_bytes(target, (f'[Desktop Entry]\nType=Application\nName={SHORTCUT}\nExec={quoted}\n'
+                                     'Icon=web-browser\n').encode())
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    write_private_bytes(config.with_name('pair-shortcut.sha256'), digest.encode('ascii'))
+    remove_legacy_shortcut(folder, platform)
     return target
 
 
-__all__ = ['PAIR_PAGE', 'PairingServer', 'create_shortcut', 'open_page', 'serve_in_background', 'shortcut']
+def remove_legacy_shortcut(folder, platform):
+    address = 'http://127.0.0.1:47615/'
+    if platform == 'darwin':
+        path = folder / (SHORTCUT + '.webloc')
+        expected = plistlib.dumps({'URL': address})
+    elif platform == 'win32':
+        path = folder / (SHORTCUT + '.url')
+        expected = f'[InternetShortcut]\r\nURL={address}\r\n'.encode()
+    else:
+        return
+    if path.is_file() and not path.is_symlink() and path.read_bytes() == expected:
+        path.unlink()
+
+
+def remove_shortcut(config, platform):
+    folder = desktop_folder(platform)
+    target = folder / shortcut(platform)
+    receipt = Path(config).with_name('pair-shortcut.sha256')
+    if target.is_file() and not target.is_symlink() and receipt.is_file() and \
+            hashlib.sha256(target.read_bytes()).hexdigest() == receipt.read_text(encoding='ascii'):
+        target.unlink()
+        receipt.unlink()
+    remove_legacy_shortcut(folder, platform)
