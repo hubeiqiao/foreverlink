@@ -138,7 +138,7 @@ const en = {
     who: 'Demohunter', whoLine: 'Level 60 Hunter', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness', answer: 'Almost. Your fire resistance is the gap.',
     stats: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_jewelry_talisman_11', 'Attunement', 'Done', ''], ['inv_hammer_20', 'Durability', '96%', '']],
   },
-  note: 'Using another browser? Double-click <strong>ForeverLink Pairing</strong> on your desktop and choose <strong>Link this browser</strong>.',
+  note: 'Using another browser? Double-click <strong>ForeverLink Pairing</strong> on your desktop, click <strong>AI in a different web browser? Copy link</strong>, open it in that browser and click <strong>Confirm link</strong>.',
   howTitle: 'Near-live, read-only, yours',
   flow: [
     ['inv_misc_rune_01', 'WoW Forever', 'The addon records your own character as you play.'],
@@ -261,7 +261,7 @@ const zh = {
     who: 'Demohunter', whoLine: '60 级猎人', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备', answer: '差一点，火焰抗性是短板。',
     stats: [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_jewelry_talisman_11', '进本资格', '已完成', ''], ['inv_hammer_20', '耐久度', '96%', '']],
   },
-  note: '换了浏览器？双击桌面上的 <strong>ForeverLink Pairing</strong>，点 <strong>关联此浏览器</strong>。',
+  note: '换了浏览器？双击桌面上的 <strong>ForeverLink Pairing</strong>，点<strong>「AI 在另一个浏览器的网页里？复制链接」</strong>，在那个浏览器打开后点<strong>确认关联</strong>。',
   howTitle: '近实时、只读，数据归你',
   flow: [
     ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候，记下你自己角色的变化。'],

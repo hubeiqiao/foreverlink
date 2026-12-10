@@ -51,7 +51,7 @@ local TEXT = {
       { id = "download", head = "Step 1: download the helper on this PC",
         body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Paste it into your browser’s address bar, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
-        body = "Only use the file from wowforeverlink.com or the official GitHub page. Windows warns because this free tool isn’t paid-signed: click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. Your browser then opens the ForeverLink Pairing page. Go back to WoW and type /reload; this guide continues at step 3." },
+        body = "Only use the file from wowforeverlink.com or GitHub. Windows warns because this free tool isn’t paid-signed: click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, type /reload in WoW to continue at step 3." },
       { id = "approve", head = "Step 3: approve in your browser",
         body = "On ForeverLink Pairing, check your character. Click “Approve and link this browser”, then “Confirm link”. To confirm elsewhere, first click “AI in a different web browser? Copy link” and open it there. Back in WoW, click Next. Page closed? Double-click ForeverLink Pairing." },
       { head = "Step 4: add ForeverLink to your AI", tabs = {
@@ -83,7 +83,7 @@ local MAC = {
     { id = "mac1", head = "Step 1: open Terminal",
       body = "On your Mac press ⌘ Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
     { id = "mac2", head = "Step 2: paste one line, press Return",
-      body = "Press ⌘ Command+C to copy the line below, paste it into Terminal and press Return. It downloads the free, open-source helper, checks the file wasn’t changed, and installs it with the addon. Your browser opens the ForeverLink Pairing page. Then type /reload in WoW and this guide continues at step 3.", copy = MAC_CMD },
+      body = "Press ⌘ Command+C, paste the line below into Terminal and press Return. It checks and installs the free, open-source helper and the addon, then opens ForeverLink Pairing. Type /reload in WoW to continue at step 3.", copy = MAC_CMD },
   },
 }
 for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end

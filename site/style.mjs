@@ -304,7 +304,7 @@ ${tabRules('os', ['windows', 'mac'])}
 .field { display: grid; gap: 4px; }
 .field small { color: #7b7266; font-size: .6875rem; }
 .field span { padding: 8px 10px; border-radius: 9px; background: #fff; box-shadow: inset 0 0 0 1px #e2dbd0; font-size: .75rem; white-space: nowrap; overflow: hidden; }
-.field .type { color: #1d1408; font-family: var(--mono); animation: typing 5s steps(32) infinite; }
+.field .type { color: #1d1408; font-family: var(--mono); font-size: .6875rem; animation: typing 5s steps(34) infinite; }
 .fake-btn { justify-self: end; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; border-radius: 999px; font-weight: 600; font-size: .75rem; background: #1d1a15; color: #fff; }
 .addr { justify-self: stretch; padding: 5px 10px; border-radius: 999px; background: #e9e3d9; color: #6e6455; font: .6875rem/1.4 var(--mono); text-align: center; }
 .addr::before { content: "🔒 "; }
