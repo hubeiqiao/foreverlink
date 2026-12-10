@@ -3,8 +3,8 @@
   "name": "io.github.hubeiqiao/foreverlink",
   "title": "ForeverLink",
   "description": "Read-only access to your own WoW Forever character: gear, quests, gold and raid readiness.",
-  "version": "1.0.0",
-  "websiteUrl": "https://github.com/hubeiqiao/foreverlink",
+  "version": "1.0.1",
+  "websiteUrl": "https://wowforeverlink.com",
   "repository": {
     "url": "https://github.com/hubeiqiao/foreverlink",
     "source": "github"
