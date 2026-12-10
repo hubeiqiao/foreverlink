@@ -221,8 +221,8 @@ class PairingPageTests(Settings):
             self.assertNotIn(url, location)
             _, approved = self.call('GET', location, {'Accept-Language': 'zh'})
             self.assertIn(url, approved)
-            self.assertIn('豆包、千问、Kimi 电脑版不用这一步。', approved)
-            self.assertIn('确认关联后，回到游戏，点教程的「下一步」。', approved)
+            self.assertIn('豆包、千问办公、Kimi 工作电脑版不用这一步。', approved)
+            self.assertIn('确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。', approved)
             self.assertEqual(upload.call_args.args[1].name, 'Fixture Mage')
             self.assertEqual(remote.call_count, 2)
 
@@ -347,7 +347,7 @@ class PairingPageTests(Settings):
         self.assertIn('无法连接 ForeverLink Cloud', page)
         self.settings.write_text(json.dumps({'mode': 'local'}))
         _, page = self.call('GET', '/')
-        self.assertIn('Run ForeverLink setup and choose ForeverLink Cloud', page)
+        self.assertIn('Download and run ForeverLink Setup from wowforeverlink.com', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
         self.authorize()

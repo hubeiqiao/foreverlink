@@ -106,7 +106,9 @@ class ReleaseBoundaries(unittest.TestCase):
 
     def test_documentation_orders_verification_and_hosted_deletion(self):
         windows = (ROOT / 'docs/WINDOWS.md').read_text()
-        self.assertLess(windows.index('gh attestation verify'), windows.lower().index('double-click'))
+        install, verify = windows.split('## Verify the download (optional)', 1)
+        self.assertIn('https://wowforeverlink.com/download/windows', install)
+        self.assertLess(verify.index('gh attestation verify'), verify.lower().index('double-click'))
         for name in ('WINDOWS', 'MACOS'):
             doc = (ROOT / f'docs/{name}.md').read_text().split('## Uninstall', 1)[1]
             self.assertLess(doc.index('--companion --delete-cloud-account'), doc.index('--uninstall'))

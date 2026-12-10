@@ -18,24 +18,6 @@
 
 <h3 align="center">ChatGPT and Claude see your whole WoW Forever character (gear, bags, quests, professions, auctions) and answer from it.</h3>
 
-**ChatGPT, hosted by me (easiest)**
-
-ForeverLink Cloud is a server I, the ForeverLink author, run on Cloudflare. ForeverLink Cloud stores your hosted character data. Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. You can also run `--delete-cloud-account` to delete your hosted data. [Privacy](https://mcp.wowforeverlink.com/privacy)
-
-```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT using ForeverLink Cloud without a Cloudflare account. Clone the repo, find the game, install the addon and companion, register with ForeverLink Cloud, then get my approval for the first upload and set up autostart. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector in ChatGPT, entering my pairing code and testing a tool call.
-```
-
-**ChatGPT, on your own Cloudflare account**
-
-Your data stays in a Worker in your own free Cloudflare account. Nothing goes through my server.
-
-```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
-```
-
-Paste either prompt into Claude Code, Codex or Gemini CLI from any folder. The [same guide](docs/SETUP_PROMPT.md) covers local setup for Claude and Codex.
-
 https://github.com/user-attachments/assets/981a1b95-e7f5-467a-94c9-c7a5646f44d6
 
 A generic chatbot knows WoW, not your character. ForeverLink gives ChatGPT or Claude your gear, bags, bank, quests, professions and your own auction scans, so the answer fits what you actually have.
@@ -59,13 +41,20 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 
-- **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
-- **Your character in ChatGPT:** connect without a Cloudflare account. [ForeverLink Cloud](https://mcp.wowforeverlink.com) · [Hosted setup](#foreverlink-cloud-setup)
-- **Your character in ChatGPT, no addon:** add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector, choose **No addon? Use your Armory character** on the sign-in page and enter your character's name and surname. [Armory](#without-the-addon-the-armory)
-- **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures ForeverLink Cloud, Claude Desktop or self-hosted ChatGPT. [Windows setup](docs/WINDOWS.md)
-- **macOS, Linux or by hand:** install the [addon from CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor), then follow the [Quick start](#quick-start).
-- **Your own Cloudflare account:** ForeverLink is open source, so you can deploy the whole thing yourself. [Self-hosted setup](#self-hosted-cloudflare-setup)
-- **Claude Code, Codex, Cursor and other agents:** run `npx skills add hubeiqiao/foreverlink`. The skill tells your agent how to use the tools and walks it through setup when they are missing.
+### ForeverLink Cloud setup
+
+1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens **ForeverLink Pairing**.
+3. If the page is waiting for your character, log in to WoW and type `/reload`. Check your character, click **Approve and link this browser**, then **Confirm link**. If your AI runs in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm.
+4. Add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server in ChatGPT, Claude, Kimi, Doubao, Qwen Work, or WorkBuddy. Select OAuth and connect.
+5. Click **Allow read access** on the ForeverLink page, then ask in your AI app. In a new ChatGPT chat, select `@ForeverLink` first.
+
+See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide. If you closed the pairing page, double-click **ForeverLink Pairing** on your desktop.
+
+### Other ways to try it
+
+- **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves Demohunter, a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
+- **Armory only:** Add the same custom OAuth connector and choose **No addon? Use your Armory character** on the consent page. [Armory setup](#without-the-addon-the-armory)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
@@ -96,7 +85,7 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT and Claude | To ForeverLink’s hosted Worker in a separate account store for each player. Setup uses a short-lived pairing code from a page on your computer, or just your Armory character with no addon. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |
@@ -118,7 +107,7 @@ English is the default for localized lookup names. Where a view supports it, pas
   <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 8 read-only tools. The companion leaves WoW chat logging alone. It reads game records from disk, and probe details and raw logs stay out of hosted payloads." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. The optional DungeonsForeverGear importer is disabled. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. DungeonsForeverGear can supply gear-source labels. Its gear and BiS importer is disabled. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ### Addons
 
@@ -146,9 +135,29 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, set up the companion and connect again with its pairing code. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, approve your account in ForeverLink Pairing, and connect again. The companion brings its own account, so link the Armory character there too.
 
-## Quick start
+## Developers and self-hosting
+
+Paste the [setup prompt](docs/SETUP_PROMPT.md) into Claude Code, Codex, or Gemini CLI to set up from source. On Windows, you can also double-click `Setup-ForeverLink.cmd`. For Claude Code, Codex, Cursor and other agents, `npx skills add hubeiqiao/foreverlink` installs the ForeverLink skill.
+
+**ForeverLink Cloud from source**
+
+```text
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through approving my account in ForeverLink Pairing, confirming the browser link, and adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector. Ask me to select Allow read access, then test the connection.
+```
+
+**Your own Cloudflare account**
+
+```text
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
+```
+
+### Advanced option: manual pairing codes
+
+On the computer where you play, double-click the **ForeverLink Pairing** desktop shortcut and choose **Use a pairing code instead** to get a code. For a source install, you can also run `python3 companion/companion.py --pair` (use `python` on Windows if needed). Paste the code on the ForeverLink page your AI opens, choose **Continue**, then **Allow read access**. A code can connect up to six apps in 30 minutes.
+
+### Quick start
 
 Clone the repository or download and extract its source archive. Open a terminal in the ForeverLink directory. For guided setup, paste [SETUP_PROMPT.md](docs/SETUP_PROMPT.md) into Claude Code, Codex or Gemini CLI opened in that directory.
 
@@ -216,15 +225,6 @@ Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute
 
 In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
 
-### ForeverLink Cloud setup
-
-1. Keep ForeverLink in a permanent folder. From that folder, run `npm run setup` or double-click `Setup-ForeverLink.cmd` on Windows, then choose **ForeverLink Cloud (easiest)**. The wizard registers your account, configures the companion to start at sign-in and links your default browser to your account, so AI apps connect there without a code. It also adds a **ForeverLink Pairing** shortcut to your desktop: a page on your own computer that links another browser or shows a pairing code for other devices.
-2. Log into your character and run `/reload` so the companion can upload. In ChatGPT on the web, open **Plugins** or **Apps**, add a custom MCP server at `https://mcp.wowforeverlink.com/mcp` and select **OAuth** with dynamic client registration.
-3. Create the connector, review its tools and select **Install** if offered. Choose **Connect**. The ForeverLink page shows your character: select **Allow read access** and you're done. Do the same for Claude, WorkBuddy and other apps that open this browser. On another browser or device, open the desktop shortcut (or `http://127.0.0.1:47615/`) and either select **Link this browser** or use a pairing code: paste it on the ForeverLink page, select **Continue**, then **Allow read access**. One code connects up to six apps within 30 minutes and links the browser it was entered in. **Unlink this browser** on the ForeverLink page removes a link. The page works while the companion runs, which it does from sign-in. In a terminal, `python3 companion/companion.py --pair` shows the same code (use `python` on Windows if needed).
-4. In a new chat, select `@ForeverLink`, ask it to call `character` with `view: "sources"` and confirm a recent live timestamp. [Detailed ChatGPT setup](docs/CHATGPT.md)
-
-Connections and companions set up with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working unchanged.
-
 ### Other MCP apps
 
 Desktop apps that support remote MCP with browser sign-in, such as WorkBuddy, Doubao, Qwen Work and Kimi, can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
@@ -243,7 +243,7 @@ The default Worker name is `foreverlink`. To choose another name for a new Worke
 
 Installed addons can contain Classic Era raid chains, loot tables, and quest definitions. Results with `origin: "classic-addon-data"` and `forever_verified: false` are references to those inputs. A saved Attune percentage for an unverified raid is shown as `addon_percent` and does not establish your Forever progress. Dungeon keys can be corroborated by the installed Forever quest or item catalog.
 
-The [Forever content registry](data/forever_content.json) tracks sources, verification dates, and known access requirements. Raid readiness uses the published December 9 lineup of Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Barrow Deeps and Hyjal Summit need no entrance attunement. The Barrow Deeps section shows your observed standing with The Watchers once the raid opens; before that it says the reputation cannot be earned yet. Onyxia’s Lair requires the Drakefire Amulet in your bags, and readiness reports whether you own it. [Blizzard launch guide](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [Launch attunement interview](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
+The [Forever content registry](data/forever_content.json) tracks sources, verification dates, and known access requirements. Raid readiness uses the published December 9 lineup of Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Barrow Deeps and Hyjal Summit need no entrance attunement. The Barrow Deeps section shows your observed standing with The Watchers. Onyxia’s Lair requires the Drakefire Amulet in your bags, and readiness reports whether you own it. [Blizzard launch guide](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [Launch attunement interview](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
 <details>
 <summary><b>Official news feed</b></summary>
@@ -258,11 +258,11 @@ The local news refresh runs while the companion is active and Node is available.
 
 - The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
-- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. You can delete your account and its hosted data by running `python3 companion/companion.py --delete-cloud-account`. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
+- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. See [Support](https://mcp.wowforeverlink.com/support) for the account deletion steps. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - Once a day a Worker (self-hosted or ForeverLink Cloud) downloads TradeSkillMaster's public US and EU region price files. The download sends no player data.
 - When you link an Armory character, the server requests that one character's public Armory page from worldofwarcraft.blizzard.com and keeps the link and a compact summary with your other data. It never lists or searches other characters.
-- SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. Through ForeverLink Cloud they upload at most every 30 seconds. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
+- SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. ForeverLink Cloud requests fresh live data when your assistant asks. If the live connection is unavailable, it uses the last upload while the helper sends changed data at the interval set by the service. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
 - Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
 
 ## Blizzard policies
@@ -283,7 +283,7 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 
 **Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 
-**Why is my latest action missing?** Run `/flk` in game to check addon status, then `/flk sync` to resend the current state. `/flk probe` tests the log channel. For saved sources, run `/reload` and wait for the next snapshot refresh. Check the timestamps in `character` → `sources`.
+**Why is my latest action missing?** Type `/flk guide` to reopen the setup guide. Run `/flk` in game to check addon status, then `/flk sync` to resend the current state. `/flk probe` tests the log channel. For saved sources, run `/reload` and wait for the next snapshot refresh. Check the timestamps in `character` → `sources`.
 
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 

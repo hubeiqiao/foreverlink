@@ -1,12 +1,12 @@
 # ForeverLink capability reference
 
-The original channel observations date to 2026-12-05. The coverage below for versions 0.3.0 and 0.4.0 of the ForeverLink addon comes from local tests with stubbed APIs and a read-only smoke test using existing logs and SavedVariables. The local builds still need an in-game verification pass.
+This reference covers ForeverLink addon 0.4.10. The original channel notes date to 2026-12-05. The [worked examples](EXAMPLES.md) show recorded gameplay answers, and local tests exercise client API variants and data fallbacks.
 
 ## Channels
 
 | Channel | Writes during play? | Evidence | Compliance basis |
 |---|---|---|---|
-| `Logs/General.log` via `C_Log.LogMessage` (ForeverLink) | Expected yes, flushed by ~100 KB padding per batch | Source: `C_Log` documented on the Forever branch of Blizzard's UI source (Gethe/wow-ui-source, commit e52e9b10); Witchcraft (MIT, Forever-only) ships this lane and reports it works in combat and in the background. Not yet observed here: first in-game probe pending | Blizzard-provided addon API writing to the client's own log; no clause in the UI Add-On Policy or EULA addresses it. Technically feasible, not explicitly authorized |
+| `Logs/General.log` via `C_Log.LogMessage` (ForeverLink) | Yes, with padding to help flush each batch | Source: `C_Log` documented on the Forever branch of Blizzard's UI source (Gethe/wow-ui-source, commit e52e9b10); Witchcraft (MIT, Forever-only) ships this lane and reports it works in combat and in the background. | Blizzard-provided addon API writing to the client's own log; no clause in the UI Add-On Policy or EULA addresses it. Technically feasible, not explicitly authorized |
 | `Logs/General.log` native `[Console]` lines | Verified: `Skill 226 increased from 216 to 217` written within the same minute | Observed 2026-12-04 16:13 | Client's own log |
 | `Logs/WoWCombatLog*.txt` | Source: flush lag varies (near real time to minutes) | Warcraft Recorder has a `ForeverLogHandler`; ForeverLink turns logging on inside dungeons and raids | Blizzard feature used by Warcraft Logs and Warcraft Recorder; community practice, not explicit authorization |
 | `Logs/WoWChatLog.txt` | Source: buffered until close on Classic-family clients unless toggled | Community reports (dustinlyons/nixos-config, BabelChat). Only used for the probe | Blizzard feature |
@@ -21,8 +21,8 @@ The original channel observations date to 2026-12-05. The coverage below for ver
 |---|---|---|---|---|
 | Current quest log: titles, objective have/need, complete, failed | ForeverLink `quests` on QUEST_LOG_UPDATE etc. (C_QuestLog.GetInfo / GetQuestObjectives; legacy GetQuestLogTitle path kept) | none live; Questie history from snapshot | ~1–3 s from game to live feed | Empty log reports `count: 0` (known), never-received reports `status: unknown` |
 | Questie completed history | snapshot (Questie SavedVariables) | — | saved-file age | Unchanged, `questieCompletedCount` added to `quests` |
-| Quest chains and attunements (`quest_chain`) | live quest log for in-log steps | QuestieDB (Forever) data decoded locally from its TOC and stored alongside gear, plus Questie completed history | completed list: saved-file age | Filtered by race and class. Quest givers and turn-in NPCs carry map coordinates when available. Traversal caps at 40 steps. Tested with synthetic chains |
-| Gear upgrades (`equipment / upgrades`) | ForeverLink `equip` (inventory slots 1–19, on PLAYER_EQUIPMENT_CHANGED) | Quest catalog with DungeonsForeverGear item data, installed addon names and DungeonsForeverProf enchant slots, plus BagBrother saved equipment | live equipment: event time; saved: file age | Compares item level and BiS rank and lists applied enchants and eligible equipped slots confirmed to be unenchanted. Class proficiency and quest eligibility filter the upgrade candidates. |
+| Quest chains and attunements (`quest_chain`) | live quest log for in-log steps | QuestieDB (Forever) data decoded locally from its TOC, plus Questie completed history | completed list: saved-file age | Filtered by race and class. Quest givers and turn-in NPCs carry map coordinates when available. Traversal caps at 40 steps. Tested with synthetic chains |
+| Gear upgrades (`equipment / upgrades`) | ForeverLink `equip` (inventory slots 1–19, on PLAYER_EQUIPMENT_CHANGED) | Quest catalog, installed addon names and DungeonsForeverProf enchant slots, plus BagBrother saved equipment | live equipment: event time; saved: file age | Lists applied enchants and eligible equipped slots confirmed to be unenchanted. Item-level and BiS comparisons need a gear catalog. The DungeonsForeverGear gear and BiS importer is disabled. |
 | Combat stats (`character.live.stats`) | On world entry, player equipment/inventory changes, player aura changes, and combat end | Last owner capture in ForeverLink SavedVariables | Event time, coalesced; auras and stats defer during combat | Ranged and melee AP components, crit %, hit modifier, ranged weapon damage and speed, main/off-hand speed, effective attributes, armor and resistances, health/mana max and supported rating bonuses. Each read is optional. The hit modifier has no assumed cap. |
 | Equipment and repair (`character / detail`, `equipment / value`, `readiness / raid`, `readiness / loadout`) | Inventory link and slot-based durability on world entry and equipment updates. Version 0.4.2 of the ForeverLink addon adds the client item name and applied enchant tooltip text when available. Repair quote on MERCHANT_SHOW | ForeverLink SavedVariables provide observed durability. BagBrother provides saved equipment. | Capture time or BagBrother file time | Equipped items include catalog names with client fallback. An applied enchant includes its ID and catalog name or observed tooltip text. `enchant: null` means a confirmed empty enchant field. An omitted enchant field means the source could not tell. Repair reports the merchant’s quote and observed missing durability points. |
 | Hunter pet (`character.live.pet`) | On world entry, player pet changes, supported pet update events and combat end | Last owner capture in ForeverLink SavedVariables | Event time | Own pet presence, name, family, level, health max, happiness, loyalty and available training or talent points where supported. |
@@ -63,7 +63,7 @@ The original channel observations date to 2026-12-05. The coverage below for ver
 - `live`: companion heartbeat < 150 s, game process running, last addon record < 330 s.
 - `game_closed`: companion running, game not running; data is from the last session.
 - `addon_silent`: game running, no addon record for > 330 s (character select, addon disabled, or the log channel not reaching disk).
-- `companion_offline`: no companion heartbeat for > 150 s (Mac asleep, offline, or companion/live.py stopped).
+- `companion_offline`: no companion heartbeat for > 150 s (Mac asleep, offline, or companion stopped).
 - `no_live_data`: no live capture yet.
 
 ## Character context
@@ -90,9 +90,9 @@ The snapshot reads the selected character’s local addon data. Live inputs use 
 - **Costs.** Recorded repair receipts during a session take precedence. Otherwise, a nearby merchant quote (within 24 hours) divided by observed missing durability points estimates the cost of wear on matching equipped slots. That estimate can include some cost attributable to items in bags. Journalator purchases of identifiable potions and ammo during the session count as expenses. Purchased units can outlast the session. Stock used from bags, most consumables and repairs outside measured windows can be missing.
 - **Rates and goal.** Per-zone rates and the seven-day average divide total value by summed measured time. The seven-day average uses measured sessions that started in that window. The best rate is the highest observed zone or instance rate for each outlet. Both estimates use the latest known cash balance toward the configured target, or 900g by default. Under 30 minutes of measured time overall raises a low-confidence warning. Auction payouts, taxes beyond the assumed cut and time needed to sell can change actual hours to the goal.
 
-### 0.3.0 in-game verification
+### Client API coverage
 
-The `live_status.client.caps` flags show function presence. Verify the returned fields in `character` after a reload, gear change, buff change and combat, opening a repair merchant, and `/played`. Still unconfirmed on the Forever build are the stat and rating API return shapes, inventory durability and repair availability, hunter happiness/loyalty/training/talent functions (legacy or C_PetInfo), the aura API shape, bind and currency APIs, riding visibility, localized loot-money formatting, and the relevant event delivery. Tests exercise supported, missing and some throwing API variants.
+The `live_status.client.caps` flags show which functions the client exposes. Check recorded values in `character` after the corresponding game event. Tests exercise supported, missing and some throwing API variants.
 
 ## Character companion
 
@@ -125,14 +125,10 @@ The inspection covered installed code/data files, TOC declarations and SavedVari
 | AtlasLootClassic_Factions | Faction rewards and vendor lists | Skipped. The existing reputation tool uses Forever-specific faction data. |
 | AtlasLootClassic_PvP | Battleground, rank and vendor reward tables | Skipped. The PvP tool uses the Forever rank table. |
 | AtlasLootClassic_Crafting | Profession and crafting catalogs | Skipped. The existing recipe and crafting tools supply this data. |
-| AtlasBIStooltips | Per-spec BiS registrations and tooltip settings | Skipped. The equipment upgrade query uses the DungeonsForeverGear Hunter BiS index and filters excluded sources. |
+| AtlasBIStooltips | Per-spec BiS registrations and tooltip settings | Skipped. The DungeonsForeverGear gear and BiS importer is also disabled. |
 | HunterSuite | Hunter HUD, ammo and pet tracking, account/character settings | Read-only ammo slot/count behavior used as a reference. Settings stay local. |
 | Tamed | Tameable NPCs and families, pet abilities/ranks and UI state | Family ability catalog for pet readiness. Tame locations and UI state are outside the tools. |
 | GatherLite | Static nodes and account-wide recorded nodes, plus character preferences | Skipped. The recorded node table has no per-node owner attribution. |
 | RXPGuides | Guides, Forever quest/spell data, character tracking and communications | Skipped. QuestieDB and the Forever spell tables cover the relevant questions. |
 | NovaInstanceTracker | Instance tracking and character/party observations | Reuses existing owner-attributed instance windows. No additional records exported. |
 | BooksForever | Book locations, reading progress and settings | Skipped. Current companion tools have no book lookup. |
-
-### 0.4.x in-game verification
-
-Version 0.4.1 of the ForeverLink addon adds race, faction, and region to the player capture and falls back to the game’s realm name when the full-name API returns an empty realm. Confirm action slot and macro indices, spellbook rank/subtext behavior, quiver stock and ammo-free weapons, rank and honor return values, achievement/collection counts, action/spell/PvP event delivery, and combat identity refresh on summoning/dismissing a pet. The installed HunterSuite, SpellRank and PvP UI code supplies evidence for the expected API shapes. The read-only log smoke can verify damage row layout. A gameplay capture is needed to verify personal attribution and the client API probes end to end.
