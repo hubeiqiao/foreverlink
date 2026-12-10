@@ -28,8 +28,80 @@ const page = async path => {
 const en = await page('/')
 const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
+const guideEn = await page('/guide')
+const guideZh = await page('/zh/guide')
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
+
+const pictureGuides = [
+  {
+    html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
+    apps: ['chatgpt', 'claude'],
+    headings: ['Download the helper', 'Install the helper', 'Approve in your browser', 'Add ForeverLink to your AI', 'Click “Allow read access”'],
+    disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
+  },
+  {
+    html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
+    apps: ['doubao', 'qwen', 'kimi', 'chatgpt'],
+    headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
+    disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
+  },
+]
+for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of pictureGuides) {
+  assert.ok(html.includes(`<html lang="${tag}">`), path)
+  assert.ok(html.includes(`<link rel="canonical" href="https://wowforeverlink.com${path}">`), path)
+  assert.ok(html.includes(`<a href="${other}" hreflang=`), 'switch to the other picture guide')
+  assert.ok(html.includes(`href="${home}#connect"`), 'use the localized home setup for other assistants')
+  const homeHtml = home === '/' ? en : zh
+  assert.ok(homeHtml.includes(`class="note guide-entry reveal"><a href="${path}"`), 'home setup links to the picture guide')
+  assert.ok(homeHtml.includes(`<a class="hide" href="${path}"`), 'home desktop nav links to the picture guide')
+  const images = html.match(/<img class="guide-art"[^>]*>/g) ?? []
+  const imageIds = ['download', 'install', 'mac1', 'mac2', 'approve', ...apps, 'consent', 'ask', 'trouble']
+  assert.equal(images.length, imageIds.length, path)
+  for (const id of imageIds) {
+    const src = `/guide/${id}-${lang}.webp`
+    const img = images.find(image => image.includes(`src="${src}"`))
+    assert.ok(img, src)
+    assert.match(img, /width="1024" height="512".*alt="[^"]+"/, src)
+    assert.equal(img.includes('loading="lazy"'), id !== 'download', src)
+    assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
+  }
+  assert.deepEqual([...html.matchAll(/<h2 class="guide-heading"><span>(\d+)\.<\/span> ([^<]+)<\/h2>/g)]
+    .map(([, number, heading]) => [Number(number), heading]), headings.map((heading, i) => [i + 1, heading]))
+  assert.ok(html.includes(`<code>${MCP_URL}</code>`), 'selectable MCP URL')
+  assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
+  assert.ok(html.includes('href="/download/windows"'), 'Windows download')
+  assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
+  assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
+  assert.doesNotMatch(html, /<script\b/i, path)
+}
+assert.match(guideZh, /<strong>「添加」<\/strong>，弹出网页立刻点<strong>「允许读取」<\/strong>，再到<strong>「已安装 → 自定义」<\/strong>打开开关/)
+
+{
+  const path = '/guide/approve-zh.webp'
+  const url = `https://wowforeverlink.com${path}`
+  const bytes = await readFile(new URL(`../site/public${path}`, import.meta.url))
+  const files = {fetch: async request => {
+    assert.equal(request.url, url)
+    return new Response(request.method === 'HEAD' ? null : bytes, {headers: {'Content-Length': String(bytes.length)}})
+  }}
+  const response = await handle(new Request(url), {files})
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Content-Type'), 'image/webp')
+  assert.equal(response.headers.get('Cache-Control'), 'public, max-age=2592000')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
+}
+
+for (const [language, path] of [
+  [null, '/guide'], ['en-US,en;q=0.9,zh-CN;q=0.8', '/guide'],
+  ['zh-CN,zh;q=0.9,en;q=0.8', '/zh/guide'], ['en;q=0.5,zh-TW;q=0.9', '/zh/guide'],
+  ['fr,zh;q=0', '/guide'],
+]) {
+  const response = await get('/go', language ? {headers: {'Accept-Language': language}} : {})
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('Location'), `https://wowforeverlink.com${path}`)
+  assert.equal(response.headers.get('Vary'), 'Accept-Language')
+}
 
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
@@ -100,7 +172,7 @@ for (const html of [en, zh]) {
 // Never call Forever a private server or mention a realm.
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 assert.equal(pkg.scripts.site, 'node server/deploy.mjs --site')
-for (const [name, html] of Object.entries({en, zh, privacy})) {
+for (const [name, html] of Object.entries({en, zh, privacy, guideEn, guideZh})) {
   assert.doesNotMatch(html, /private server|私服|\brealms?\b/i, name)
 }
 
@@ -134,8 +206,18 @@ assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
-assert.match(await (await get('/sitemap.xml')).text(), /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
-assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
+const sitemap = await (await get('/sitemap.xml')).text()
+assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
+assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
+for (const {path} of pictureGuides) {
+  const url = `https://wowforeverlink.com${path}`
+  assert.ok(llmsBody.includes(url), url)
+  const item = sitemap.split('<url>').find(entry => entry.startsWith(`<loc>${url}</loc>`))
+  assert.ok(item, url)
+  for (const [lang, alternate] of [['en', '/guide'], ['zh-CN', '/zh/guide'], ['x-default', '/guide']]) {
+    assert.ok(item.includes(`hreflang="${lang}" href="https://wowforeverlink.com${alternate}"`), `${path} ${lang}`)
+  }
+}
 
 // The English policy links the translation, and both describe self-hosted and local setups.
 const policy = await readFile(new URL('../cloud/privacy.html', import.meta.url), 'utf8')
