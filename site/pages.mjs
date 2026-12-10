@@ -27,12 +27,8 @@ const LOGOS = {
 }
 const tile = (name, size = '') =>
   `<i class="tile${size ? ' ' + size : ''}"><span><img src="${ICON_CDN}/images/wow/icons/large/${name}.jpg" alt="" width="56" height="56" loading="lazy"></span></i>`
-// Hero icons drifting at the edges, and the two rows of the icon strip under the hero.
+// Hero icons drifting at the far edges on wide screens.
 const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
-const MARQUEE = [
-  ['inv_misc_head_dragon_01', 'inv_chest_plate04', 'inv_misc_bag_08', 'inv_misc_coin_01', 'inv_scroll_03', 'trade_engraving', 'inv_misc_coin_02', 'inv_misc_bone_humanskull_01', 'inv_jewelry_talisman_11', 'spell_fire_firearmor', 'inv_hammer_20', 'inv_ammo_arrow_02'],
-  ['ability_hunter_beasttaming', 'classicon_hunter', 'inv_misc_book_09', 'inv_misc_note_01', 'inv_misc_bag_10', 'inv_misc_bag_07_green', 'inv_misc_bag_09', 'inv_misc_head_dragon_black', 'inv_misc_pocketwatch_01', 'inv_box_02', 'inv_misc_key_03', 'inv_misc_rune_01'],
-]
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const kimiMessage = {
   en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
@@ -58,58 +54,42 @@ const addons = [
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
-  description: 'Ask your AI assistant about your own WoW Forever character, read-only and live. ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi.',
-  nav: [['#how', 'How it works'], ['#connect', 'Connect'], ['#faq', 'FAQ']],
-  h1: ['Your <span class="wf">WoW Forever</span> character', 'in your AI assistant'],
-  sub: 'Ask your AI assistant about your own <span class="nw">WoW Forever</span> character, <b>read-only</b> and <b>live</b>.',
+  description: 'Ask ChatGPT, Claude, Kimi, Doubao, Qwen Work or WorkBuddy about your own WoW Forever character: gear, bags, gold, quests and raid prep. Read-only, near-live and free.',
+  nav: [['#connect', 'Connect'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
+  navCta: 'Connect',
+  h1: ['<span class="wf">WoW Forever</span>', 'Your character, inside your AI assistant'],
+  sub: 'Ask ChatGPT, Claude, Kimi and more about your gear, bags, gold, quests and raid prep. <b>Read-only</b> and <b>near-live</b>: what you do in game shows up within about 30 seconds.',
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
-  check: 'Free, open source, no email or password',
+  check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: 'Doubao 豆包', qwen: 'Qwen Work 千问办公', kimi: 'Kimi'},
-  answersTitle: 'Ask anything about <em>your character</em>',
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear and enchants', 'Which slots still need an enchant?'],
-    ['inv_misc_bag_08', 'Bags and bank', 'How many Arcane Crystals do I have?'],
-    ['inv_misc_coin_01', 'Gold', 'Where did I earn the most per hour?'],
-    ['inv_scroll_03', 'Quests and attunements', 'Which quests can I turn in?'],
-    ['inv_misc_head_dragon_01', 'Raid readiness', 'Am I ready for Onyxia’s Lair?'],
-    ['trade_engraving', 'Professions', 'What can I craft for profit?'],
-    ['inv_misc_coin_02', 'Auctions', 'Should I relist anything?'],
-    ['inv_misc_bone_humanskull_01', 'Encounters', 'What did my pet add on the last boss?'],
+    ['inv_misc_bag_08', 'Bags and bank', 'How many Arcane Crystals do I have across bags and bank?'],
+    ['inv_misc_coin_01', 'Gold', 'Where did I earn the most gold per hour?'],
+    ['inv_scroll_03', 'Quests and attunements', 'Which quests can I turn in right now?'],
+    ['inv_misc_head_dragon_01', 'Raid readiness', 'Am I ready for Onyxia’s Lair tonight?'],
+    ['trade_engraving', 'Professions', 'What can I craft for profit with what I have?'],
+    ['inv_misc_coin_02', 'Auctions', 'Which of my auctions got undercut?'],
+    ['inv_misc_bone_humanskull_01', 'Encounters', 'How much did my pet add on the last boss?'],
   ],
-  startTitle: 'Two ways <em>to start</em>',
+  connectTitle: 'Connect your assistant',
   paths: [
-    ['With the addon', [
+    ['addon', 'With the addon', 'Your whole character, near-live', [
       ['inv_misc_rune_01', 'Install the addon', `<a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a> or <a href="${ADDON.wowi}">WoWInterface</a>`],
-      ['inv_gizmo_02', 'Run setup', `<code>npm run setup</code> from <a href="${REPO}">GitHub</a>, then pick ForeverLink Cloud`],
-      ['spell_holy_mindvision', 'Connect', '<code>/reload</code> in game, then connect your assistant'],
-    ], ['Bags and bank', 'Quests', 'Gold', 'Live updates']],
-    ['No addon: the Armory', [
-      ['spell_holy_mindvision', 'Connect', 'Add the server URL to your assistant'],
+      ['inv_gizmo_02', 'Run the companion', `<code>npm run setup</code> from <a href="${REPO}">GitHub</a>, then pick ForeverLink Cloud`],
+      ['spell_holy_mindvision', 'Connect', '<code>/reload</code> in game, then add the server below'],
+    ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
+    ['armory', 'Armory, no install', 'Public profile, after you log out', [
+      ['spell_holy_mindvision', 'Add the server', 'Paste the server URL into your assistant below'],
       ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
       ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>'],
     ], ['Gear', 'Talents', 'Stats', 'Professions']],
   ],
-  howTitle: 'How it <em>works</em>',
-  flow: [
-    ['inv_misc_rune_01', 'WoW Forever', 'The addon records your own character as you play.'],
-    ['inv_gizmo_02', 'Your computer', 'The companion reads the game logs and saved data, then uploads them.'],
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', 'Keeps your latest snapshot on Cloudflare.'],
-    ['spell_holy_mindvision', 'Your assistant', 'Reads it through 8 read-only tools.'],
-  ],
-  never: ['Never reads game memory', 'Never presses keys', 'Never trades or posts auctions', 'Other players filtered out'],
-  authTitle: 'One click to <em>allow</em>',
-  auth: {
-    add: ['Add the server', 'Plugins → Add custom MCP server'], consent: ['Allow on the ForeverLink page', 'Your character, one button'], ask: ['Ask', 'Read-only, live'],
-    page: 'Connect ForeverLink to ChatGPT', scope: 'Allow ChatGPT to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.',
-    safe: 'It can’t change your character or play the game.', character: 'Character', allow: 'Allow read access', cancel: 'Cancel',
-    who: 'Demohunter', whoLine: 'Level 60 Hunter', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · character', answer: 'Almost. Fix fire resistance tonight.',
-  },
-  note: `Your linked browser shows your character and one button. Another browser? Open <code>${PAIRING}</code> on the computer where you play and choose <strong>Link this browser</strong>.`,
-  connectTitle: 'Connect <em>your assistant</em>',
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
-  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, add ForeverLink by hand.'},
+  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, add ForeverLink as a custom MCP server.'},
   apps: {
     chatgpt: [
       '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Your plan must allow custom MCP servers.',
@@ -142,25 +122,42 @@ const en = {
       '「插件」 → 「个人」 → ForeverLink → 「安装」, then <strong>Allow read access</strong>. A <code>127.0.0.1</code> page afterwards is normal.',
     ],
   },
-  addonsTitle: 'Pick your <em>addons</em>',
-  addonsLead: 'ForeverLink is the one you need. The others add history, prices and catalogs.',
-  required: 'Required', rec: 'Recommended', opt: 'Optional',
+  authTitle: 'One click to allow',
+  auth: {
+    add: 'Add the server', consent: 'Confirm your character', ask: 'Ask',
+    page: 'Connect ForeverLink to ChatGPT', scope: 'Allow ChatGPT to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.',
+    safe: 'It can’t change your character or play the game.', character: 'Character', allow: 'Allow read access', cancel: 'Cancel',
+    who: 'Demohunter', whoLine: 'Level 60 Hunter', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness', answer: 'Almost. Your fire resistance is the gap.',
+    stats: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_jewelry_talisman_11', 'Attunement', 'Done', ''], ['inv_hammer_20', 'Durability', '96%', '']],
+  },
+  note: `Using another browser? Open <code>${PAIRING}</code> on the computer where you play and choose <strong>Link this browser</strong>.`,
+  howTitle: 'Near-live, read-only, yours',
+  flow: [
+    ['inv_misc_rune_01', 'WoW Forever', 'The addon records your own character as you play.'],
+    ['inv_gizmo_02', 'Your computer', 'The companion reads what the game writes, within seconds. Saved data follows /reload or logout.'],
+    ['inv_misc_lockbox_1', 'ForeverLink Cloud', 'Keeps only your latest snapshot, on Cloudflare.'],
+    ['spell_holy_mindvision', 'Your assistant', 'Asks it through 8 read-only tools.'],
+  ],
+  never: ['Never reads game memory', 'Never presses keys', 'Never trades or posts auctions', 'Other players filtered out'],
+  data: [
+    ['ForeverLink Cloud', `No email or password. Deleted 90 days after your last upload.`, `${CLOUD}/privacy`, 'Privacy'],
+    ['Your own Cloudflare', 'Stays in your account. We never see it.', `${REPO}#self-hosted-cloudflare-setup`, 'Self-host'],
+    ['Local only', 'Claude Desktop, Codex and others on your computer. Nothing uploaded.', `${REPO}#local-client-setup`, 'Local setup'],
+  ],
+  addonsTitle: 'Addons that sharpen the answers',
+  addonsLead: 'ForeverLink is the only one you need. The others add quest chains, prices and your gold ledger.',
+  required: 'Required', more: 'More addons',
   forever: 'Records your own character as you play and never acts in game.',
   commands: [['/flk', 'status'], ['/flk sync', 'send again'], ['/flk probe', 'test logs']],
   guide: [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'],
-  dataTitle: 'Your data, <em>your choice</em>',
-  data: [
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', `Stored on our Cloudflare account. No email or password. Deleted 90 days after your last upload. <a href="${CLOUD}/privacy">Privacy</a>`],
-    ['inv_box_01', 'Your own Cloudflare', `Stays in your account. We never see it. <a href="${REPO}#self-hosted-cloudflare-setup">Self-host</a>`],
-    ['inv_gizmo_02', 'Local only', `Runs on your computer for Claude Desktop, Codex and others. Nothing uploaded. <a href="${REPO}#local-client-setup">Local setup</a>`],
-  ],
   footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [REPO, 'GitHub']],
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
     ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets AI assistants such as ChatGPT, Claude, Doubao, Qwen Work and Kimi read your own WoW Forever character: gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
     ['Which AI assistants work with it?', `ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi connect through the server URL ${MCP_URL}. Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other MCP clients can also run it locally.`],
-    ['Do I need an addon?', 'For bags, quests, gold and live data, yes: install the ForeverLink addon and the companion. Without the addon, the Armory path gives gear, talents, stats and professions.'],
+    ['How fresh is the data?', 'Near-live. With the addon, most changes such as gear, bags, gold and quest progress reach your computer in 1 to 3 seconds, and ForeverLink Cloud uploads at most every 30 seconds. Saved data such as completed quests and the gold ledger follows within 5 minutes of /reload or logout. The Armory updates after you log out.'],
+    ['Do I need an addon?', 'For bags, quests, gold and near-live data, yes: install the ForeverLink addon and the companion. Without the addon, the Armory gives gear, talents, stats and professions.'],
     ['Can it do anything in game?', 'No. All 8 tools are read-only. ForeverLink never reads game memory, automates input, trades or posts auctions, and other players are filtered out.'],
     ['Where is my data stored?', 'On ForeverLink Cloud, on Cloudflare, deleted 90 days after your last upload. You can also self-host on your own Cloudflare account or run everything on your computer.'],
     ['Does it cost anything?', 'No. ForeverLink Cloud is free and the code is MIT licensed.'],
@@ -171,58 +168,42 @@ const en = {
 const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
-  description: '让 AI 助手读懂你自己的《魔兽世界：无限》角色，只读，实时。支持 ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi。',
-  nav: [['#how', '原理'], ['#connect', '连接'], ['#faq', '问答']],
-  h1: ['你的<span class="wf">魔兽世界：无限</span>角色', 'AI 助手一问就知道'],
-  sub: '让 AI 助手读懂你自己的 <span class="nw">《魔兽世界：无限》</span>角色，<b>只读</b>，<b>实时</b>。',
+  description: '让 ChatGPT、Claude、豆包、千问办公、Kimi 直接读懂你的《魔兽世界：无限》角色：装备、背包、金币、任务、团本准备。只读，近实时，免费。',
+  nav: [['#connect', '连接'], ['#how', '原理'], ['#addons', '插件'], ['#faq', '问答']],
+  navCta: '连接',
+  h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 真正读懂你的角色'],
+  sub: '装备、背包、金币、任务、团本准备，直接问 ChatGPT、Claude、豆包、Kimi。<b>只读</b>，<b>近实时</b>：游戏里的变化，大约 30 秒内就能问到。',
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
-  check: '免费、开源，不需要邮箱和密码',
+  check: ['免费', '开源', '不用邮箱和密码'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi'},
-  answersTitle: '关于<em>你的角色</em>，随便问',
+  answersTitle: '关于你的角色，直接问',
   answers: [
-    ['inv_chest_plate04', '装备和附魔', '哪些部位还没附魔？'],
-    ['inv_misc_bag_08', '背包和银行', '我还有多少奥术水晶？'],
-    ['inv_misc_coin_01', '金币', '在哪里每小时赚得最多？'],
-    ['inv_scroll_03', '任务和进本资格', '哪些任务可以交了？'],
-    ['inv_misc_head_dragon_01', '团本准备', '我能去奥妮克希亚的巢穴了吗？'],
-    ['trade_engraving', '专业技能', '做什么能赚钱？'],
-    ['inv_misc_coin_02', '拍卖行', '有哪些要重新上架？'],
-    ['inv_misc_bone_humanskull_01', '首领战', '上个首领宠物打了多少？'],
+    ['inv_chest_plate04', '装备和附魔', '哪些部位还空着附魔？'],
+    ['inv_misc_bag_08', '背包和银行', '背包加银行还有几颗奥术水晶？'],
+    ['inv_misc_coin_01', '金币', '我在哪张图每小时赚得最多？'],
+    ['inv_scroll_03', '任务和开门', '哪些任务现在就能交？'],
+    ['inv_misc_head_dragon_01', '团本准备', '今晚打奥妮克希亚，我还差什么？'],
+    ['trade_engraving', '专业技能', '用手里的材料做什么最赚？'],
+    ['inv_misc_coin_02', '拍卖行', '我挂的货有哪些被压价了？'],
+    ['inv_misc_bone_humanskull_01', '首领战', '上个首领我的宠物打了多少？'],
   ],
-  startTitle: '两种<em>开始方式</em>',
+  connectTitle: '接进你的 AI 助手',
   paths: [
-    ['装插件', [
+    ['addon', '装插件', '完整角色，近实时', [
       ['inv_misc_rune_01', '安装插件', `<a href="${ADDON.curseforge}">CurseForge</a>、<a href="${ADDON.wago}">Wago</a> 或 <a href="${ADDON.wowi}">WoWInterface</a>`],
-      ['inv_gizmo_02', '运行安装程序', `从 <a href="${REPO}">GitHub</a> 下载后运行 <code>npm run setup</code>，选 ForeverLink Cloud`],
-      ['spell_holy_mindvision', '连接', '游戏里 <code>/reload</code>，再连接 AI 助手'],
-    ], ['背包和银行', '任务', '金币', '实时更新']],
-    ['不装插件：英雄榜', [
-      ['spell_holy_mindvision', '连接', '把服务器地址加到 AI 助手'],
+      ['inv_gizmo_02', '运行配套程序', `从 <a href="${REPO}">GitHub</a> 下载后运行 <code>npm run setup</code>，选 ForeverLink Cloud`],
+      ['spell_holy_mindvision', '连接', '游戏里 <code>/reload</code>，再在下面添加服务器'],
+    ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
+    ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
+      ['spell_holy_mindvision', '添加服务器', '把下面的服务器地址贴进 AI 助手'],
       ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
       ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>'],
     ], ['装备', '天赋', '属性', '专业技能']],
   ],
-  howTitle: '数据<em>怎么来</em>',
-  flow: [
-    ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候记录你自己的角色。'],
-    ['inv_gizmo_02', '你的电脑', '配套程序读取游戏日志和保存的数据，然后上传。'],
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上保存你最新的数据。'],
-    ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具读取。'],
-  ],
-  never: ['不读游戏内存', '不模拟按键', '不交易、不上架拍卖', '过滤掉其他玩家'],
-  authTitle: '点一下<em>就授权</em>',
-  auth: {
-    add: ['添加服务器', 'Plugins → Add custom MCP server'], consent: ['在 ForeverLink 页面允许', '显示你的角色，只有一个按钮'], ask: ['直接问', '只读，实时'],
-    page: '将 ForeverLink 连接到 ChatGPT', scope: '允许 ChatGPT 读取你的魔兽世界：无限角色的装备、背包、任务、专业、拍卖和游戏动态。',
-    safe: '它不能修改你的角色，也不能代你玩游戏。', character: '角色', allow: '允许读取', cancel: '取消',
-    who: 'Demohunter', whoLine: '60 级猎人', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 角色', answer: '差一点，今晚补上火焰抗性。',
-  },
-  note: `已关联的浏览器会直接显示你的角色和一个按钮。换了浏览器？在玩游戏的电脑上打开 <code>${PAIRING}</code>，点 <strong>关联此浏览器</strong>。`,
-  connectTitle: '连接<em>你的 AI 助手</em>',
   urlLabel: '服务器地址',
-  open: name => `打开${name}`,
-  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先按这些步骤手动添加。'},
+  open: name => `打开 ${name}`,
+  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先按下面的步骤手动添加。'},
   apps: {
     chatgpt: [
       '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。套餐需允许自定义 MCP 服务器。',
@@ -255,25 +236,42 @@ const zh = {
       '「插件」→「个人」→ ForeverLink →「安装」，再点 <strong>允许读取</strong>。之后跳到 <code>127.0.0.1</code> 是正常的。',
     ],
   },
-  addonsTitle: '选择<em>插件</em>',
-  addonsLead: '必装的只有 ForeverLink，其他插件补充历史、价格和资料库。',
-  required: '必装', rec: '推荐', opt: '可选',
-  forever: '记录你自己的角色，从不在游戏里做任何操作。',
+  authTitle: '点一下就授权',
+  auth: {
+    add: '添加服务器', consent: '确认是你的角色', ask: '直接开问',
+    page: '将 ForeverLink 连接到 ChatGPT', scope: '允许 ChatGPT 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。',
+    safe: '它不能修改你的角色，也不能代你玩游戏。', character: '角色', allow: '允许读取', cancel: '取消',
+    who: 'Demohunter', whoLine: '60 级猎人', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备', answer: '差一点，火焰抗性是短板。',
+    stats: [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_jewelry_talisman_11', '进本资格', '已完成', ''], ['inv_hammer_20', '耐久度', '96%', '']],
+  },
+  note: `换了浏览器？在玩游戏的电脑上打开 <code>${PAIRING}</code>，点 <strong>关联此浏览器</strong>。`,
+  howTitle: '近实时、只读，数据归你',
+  flow: [
+    ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候，记下你自己角色的变化。'],
+    ['inv_gizmo_02', '你的电脑', '配套程序几秒内读到游戏写出的记录；存档类数据在 /reload 或下线后跟上。'],
+    ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上只保留你最新的一份数据。'],
+    ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具，按你的问题去查。'],
+  ],
+  never: ['不读游戏内存', '不模拟按键', '不交易、不上架拍卖', '不收集其他玩家'],
+  data: [
+    ['ForeverLink Cloud', '不需要邮箱和密码。最后一次上传 90 天后删除。', '/zh/privacy', '隐私政策'],
+    ['你自己的 Cloudflare', '只存在你的账号里，我们看不到。', `${REPO}/blob/main/README.zh-CN.md#自托管-cloudflare-设置`, '自托管'],
+    ['只在本机', '在你的电脑上给 Claude Desktop、Codex 等用，什么都不上传。', `${REPO}/blob/main/README.zh-CN.md#本地客户端设置`, '本地设置'],
+  ],
+  addonsTitle: '搭配插件，问得更细',
+  addonsLead: '必装的只有 ForeverLink。其他插件按需装，补上任务链、拍卖行价格和金币账本。',
+  required: '必装', more: '更多插件',
+  forever: '只记录你自己的角色，从不在游戏里做任何操作。',
   commands: [['/flk', '状态'], ['/flk sync', '重新发送'], ['/flk probe', '测试日志']],
   guide: [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件使用指南'],
-  dataTitle: '数据存哪，<em>你来选</em>',
-  data: [
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', '存在我们的 Cloudflare 账号上。不需要邮箱和密码。最后一次上传 90 天后删除。<a href="/zh/privacy">隐私政策</a>'],
-    ['inv_box_01', '你自己的 Cloudflare', `只存在你的账号里，我们看不到。<a href="${REPO}/blob/main/README.zh-CN.md#自托管-cloudflare-设置">自托管</a>`],
-    ['inv_gizmo_02', '只在本机', `在你的电脑上为 Claude Desktop、Codex 等运行，什么都不上传。<a href="${REPO}/blob/main/README.zh-CN.md#本地客户端设置">本地设置</a>`],
-  ],
   footerNav: [['/zh/privacy', '隐私政策'], [`${CLOUD}/terms`, '服务条款'], [`${CLOUD}/support`, '帮助'], [REPO, 'GitHub']],
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
     ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、豆包、千问办公、Kimi 等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
     ['支持哪些 AI 助手？', `ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi 通过服务器地址 ${MCP_URL} 连接。Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 MCP 客户端也可以在本机运行。`],
-    ['一定要装插件吗？', '想看背包、任务、金币和实时数据，需要装 ForeverLink 插件和配套程序。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
+    ['数据多久更新一次？', '近实时。装了插件后，装备、背包、金币、任务进度等大多数变化 1 到 3 秒就到你的电脑，ForeverLink Cloud 最多每 30 秒上传一次。完成的任务、金币账本这类存档数据，在 /reload 或下线后 5 分钟内更新。英雄榜要等你下线后才更新。'],
+    ['一定要装插件吗？', '想看背包、任务、金币和近实时数据，需要装 ForeverLink 插件和配套程序。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
     ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，也会过滤掉其他玩家。'],
     ['数据存在哪里？', '用 ForeverLink Cloud 时存在 Cloudflare 上，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。'],
     ['要花钱吗？', '不用。ForeverLink Cloud 免费，代码采用 MIT 许可证开源。'],
@@ -339,7 +337,7 @@ ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="${t.path}"><img src="${ICON}" alt="" width="26" height="26">ForeverLink</a>
-  <nav>${t.nav.map(([href, label]) => `<a class="hide" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a></nav>
+  <nav>${t.nav.map(([href, label]) => `<a class="hide" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>${t.navCta ? `<a class="pill" href="${t.path}#connect">${t.navCta}</a>` : ''}</nav>
 </div></header>
 ${body}
 <footer><div class="wrap">
@@ -354,91 +352,87 @@ ${body}
 
 const steps = list => `<ol>${list.map(item => `<li>${item}</li>`).join('')}</ol>`
 const ids = Object.keys(APPS)
+const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
+  `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
 export function home(t) {
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
-  <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${i ? line : `<span class="shimmer">${line}</span>`}</span>`).join(' ')}</h1>
+  <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
   <p class="sub">${t.sub}</p>
   <div class="cta">${t.cta.map(([href, label], i) => `<a class="btn ${i ? 'ghost' : 'gold'}" href="${href}">${label}${i ? '' : ' <span class="arrow">→</span>'}</a>`).join('')}</div>
-  <p class="check">${t.check}</p>
+  <ul class="check">${t.check.map(c => `<li>${c}</li>`).join('')}</ul>
   <figure class="film"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
+  <div class="with">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
 </div><div class="embers" aria-hidden="true">${'<i></i>'.repeat(14)}</div></section>
 
-<div class="marquee" aria-hidden="true">${[0, 1].map(row => `<div class="track${row ? ' rev' : ''}">${[...MARQUEE[row], ...MARQUEE[row]].map(icon => tile(icon, 'lg')).join('')}</div>`).join('')}</div>
-
-<div class="wrap with reveal">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
-
 <section id="answers"><div class="wrap">
-  <div class="head reveal"><h2>${t.answersTitle}</h2></div>
-  <div class="grid answers">${t.answers.map(([icon, label, ask]) => `
-    <div class="card reveal">${tile(icon, 'lg')}<div><h3>${label}</h3><p>${ask}</p></div></div>`).join('')}
+  <h2 class="head reveal">${t.answersTitle}</h2>
+  <div class="ledger reveal">${t.answers.map(([icon, label, ask]) => `
+    <div class="cell">${tile(icon)}<div><h3>${label}</h3><p>${ask}</p></div></div>`).join('')}
   </div>
 </div></section>
 
-<section id="start"><div class="wrap">
-  <div class="head reveal"><h2>${t.startTitle}</h2></div>
-  <div class="grid two">${t.paths.map(([title, nodes, gets]) => `
-    <div class="card path reveal"><h3>${title}</h3>
-      <ol class="nodes">${nodes.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<b>${name}</b><p>${detail}</p></li>`).join('')}</ol>
+<section id="connect"><div class="wrap">
+  <h2 class="head reveal">${t.connectTitle}</h2>
+  <div class="source reveal" id="start">
+    ${t.paths.map(([id], i) => `<input class="sr" type="radio" name="src" id="src-${id}"${i ? '' : ' checked'}>`).join('')}
+    <div class="seg">${t.paths.map(([id, title, hint]) => `<label for="src-${id}"><b>${title}</b><span>${hint}</span></label>`).join('')}</div>
+    ${t.paths.map(([id, , , nodes, gets]) => `<div class="route r-${id}">
+      <ol class="nodes">${nodes.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
       <ul class="gets">${gets.map(g => `<li>${g}</li>`).join('')}</ul></div>`).join('')}
   </div>
-</div></section>
 
-<section id="how"><div class="wrap">
-  <div class="head reveal"><h2>${t.howTitle}</h2></div>
-  <ol class="pipe reveal">${t.flow.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<b>${name}</b><p>${detail}</p></li>`).join('')}</ol>
-  <ul class="never reveal">${t.never.map(n => `<li>${n}</li>`).join('')}</ul>
+  <div class="setup reveal">
+    <div class="url"><small>${t.urlLabel}</small><code>${MCP_URL}</code></div>
+    <div class="tabs">
+      ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
+      <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
+      <div class="panels">${ids.map(id => `
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+      </div>
+    </div>
+  </div>
 
-  <div class="head reveal sub-head"><h2>${t.authTitle}</h2></div>
+  <h3 class="minihead reveal">${t.authTitle}</h3>
   <div class="auth reveal">
-    <figure class="win w1"><figcaption><b>${t.auth.add[0]}</b><span>${t.auth.add[1]}</span></figcaption>
-      <div class="pane"><div class="field"><small>Name</small><span>ForeverLink</span></div><div class="field"><small>MCP Server URL</small><span class="type">${MCP_URL}</span></div><div class="field"><small>Authentication</small><span>OAuth</span></div><span class="fake-btn">Create</span></div></figure>
-    <figure class="win w2"><figcaption><b>${t.auth.consent[0]}</b><span>${t.auth.consent[1]}</span></figcaption>
+    <figure class="win w1"><figcaption>${t.auth.add}</figcaption>
+      <div class="pane"><span class="crumb">Plugins › Add custom MCP server</span><div class="field"><small>Name</small><span>ForeverLink</span></div><div class="field"><small>MCP Server URL</small><span class="type">${MCP_URL}</span></div><div class="field"><small>Authentication</small><span>OAuth</span></div><span class="fake-btn">Create</span></div></figure>
+    <figure class="win w2"><figcaption>${t.auth.consent}</figcaption>
       <div class="pane"><div class="addr">mcp.wowforeverlink.com</div><img class="logo" src="${ICON}" alt="" width="36" height="36"><strong class="ptitle">${t.auth.page}</strong><p class="scope">${t.auth.scope}</p>
         <div class="char">${tile('classicon_hunter', 'sm')}<span><small>${t.auth.character}</small><b>${t.auth.who}</b> · ${t.auth.whoLine}</span></div>
         <div class="acts"><span class="fake-btn ghost">${t.auth.cancel}</span><span class="fake-btn gold">${t.auth.allow}<i class="cursor"></i></span></div><p class="safe">${t.auth.safe}</p></div></figure>
-    <figure class="win w3"><figcaption><b>${t.auth.ask[0]}</b><span>${t.auth.ask[1]}</span></figcaption>
+    <figure class="win w3"><figcaption>${t.auth.ask}</figcaption>
       <div class="pane"><div class="bubble">${t.auth.question}</div><div class="chip"><i>✓</i>${t.auth.tool}</div><p class="ans">${t.auth.answer}</p>
-        <div class="mini">${[['spell_fire_firearmor', '0', 'fix'], ['inv_jewelry_talisman_11', '✓', ''], ['inv_hammer_20', '96%', '']].map(([icon, v, k]) => `<span>${tile(icon, 'sm')}<small class="${k}">${v}</small></span>`).join('')}</div></div></figure>
+        <ul class="mini">${t.auth.stats.map(([icon, label, v, k]) => `<li>${tile(icon, 'sm')}<span>${label}</span><b class="${k}">${v}</b></li>`).join('')}</ul></div></figure>
   </div>
   <p class="note reveal">${t.note}</p>
 </div></section>
 
-<section id="connect"><div class="wrap">
-  <div class="head reveal"><h2>${t.connectTitle}</h2></div>
-  <div class="url"><small>${t.urlLabel}</small><code>${MCP_URL}</code></div>
-  <div class="tabs">
-    ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
-    <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
-    <div class="panels">${ids.map(id => `
-      <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
-    </div>
+<section id="how"><div class="wrap">
+  <h2 class="head reveal">${t.howTitle}</h2>
+  <div class="system reveal">
+    <ol class="pipe">${t.flow.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
+    <ul class="never">${t.never.map(n => `<li>${n}</li>`).join('')}</ul>
+    <div class="stores" id="data">${t.data.map(([title, text, href, link]) => `<div><h3>${title}</h3><p>${text}</p><a href="${href}">${link} →</a></div>`).join('')}</div>
   </div>
 </div></section>
 
 <section id="addons"><div class="wrap">
   <div class="head reveal"><h2>${t.addonsTitle}</h2><p>${t.addonsLead}</p></div>
-  <div class="card featured">
+  <div class="featured reveal">
     ${tile('inv_misc_rune_01', 'lg')}
-    <div><h3>ForeverLink<span class="tag gold">${t.required}</span></h3><p>${t.forever}</p>
+    <div><h3>ForeverLink<span class="tag">${t.required}</span></h3><p>${t.forever}</p>
       <div class="cmds">${t.commands.map(([cmd, what]) => `<span><code>${cmd}</code>${what}</span>`).join('')}</div></div>
     <div class="links"><a href="${ADDON.curseforge}">CurseForge</a><a href="${ADDON.wago}">Wago</a><a href="${ADDON.wowi}">WoWInterface</a><a href="${t.guide[0]}">${t.guide[1]}</a></div>
   </div>
-  <div class="grid addons">${addons.map(([icon, name, link, unlockEn, unlockZh, tier]) => `
-    <a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><span class="tag${tier === 'rec' ? ' gold' : ''}">${t[tier]}</span><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`).join('')}
-  </div>
-</div></section>
-
-<section id="data"><div class="wrap">
-  <div class="head reveal"><h2>${t.dataTitle}</h2></div>
-  <div class="grid three">${t.data.map(([icon, title, text]) => `
-    <div class="card reveal"><div class="cardhead">${tile(icon)}<h3>${title}</h3></div><p>${text}</p></div>`).join('')}
-  </div>
+  <div class="addons reveal">${addons.filter(a => a[5] === 'rec').map(addonRow(t)).join('')}</div>
+  <details class="more"><summary>${t.more}<span>${addons.filter(a => a[5] === 'opt').map(a => a[1]).join(' · ')}</span></summary>
+    <div class="addons">${addons.filter(a => a[5] === 'opt').map(addonRow(t)).join('')}</div></details>
 </div></section>
 
 <section id="faq"><div class="wrap narrow">
-  <div class="head reveal"><h2>${t.faqTitle}</h2></div>
+  <h2 class="head reveal">${t.faqTitle}</h2>
   <div class="faq">${t.faq.map(([q, a], i) => `
     <details class="reveal"${i ? '' : ' open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}
   </div>
