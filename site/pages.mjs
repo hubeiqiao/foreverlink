@@ -170,14 +170,14 @@ const en = {
 
 const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
-  title: 'ForeverLink：让 AI 助手读懂你的 WoW Forever 角色',
-  description: '让 AI 助手读懂你自己的 WoW Forever 角色，只读，实时。支持 ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi。',
+  title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
+  description: '让 AI 助手读懂你自己的《魔兽世界：无限》角色，只读，实时。支持 ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi。',
   nav: [['#how', '原理'], ['#connect', '连接'], ['#faq', '问答']],
-  h1: ['你的 <span class="wf">WoW Forever</span> 角色', 'AI 助手一问就知道'],
-  sub: '让 AI 助手读懂你自己的 <span class="nw">WoW Forever</span> 角色，<b>只读</b>，<b>实时</b>。',
+  h1: ['你的<span class="wf">魔兽世界：无限</span>角色', 'AI 助手一问就知道'],
+  sub: '让 AI 助手读懂你自己的 <span class="nw">《魔兽世界：无限》</span>角色，<b>只读</b>，<b>实时</b>。',
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
   check: '免费、开源，不需要邮箱和密码',
-  film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取 WoW Forever 角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的 WoW Forever 角色',
+  film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi'},
   answersTitle: '关于<em>你的角色</em>，随便问',
   answers: [
@@ -205,7 +205,7 @@ const zh = {
   ],
   howTitle: '数据<em>怎么来</em>',
   flow: [
-    ['inv_misc_rune_01', 'WoW Forever', '插件在你玩的时候记录你自己的角色。'],
+    ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候记录你自己的角色。'],
     ['inv_gizmo_02', '你的电脑', '配套程序读取游戏日志和保存的数据，然后上传。'],
     ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上保存你最新的数据。'],
     ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具读取。'],
@@ -271,7 +271,7 @@ const zh = {
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
-    ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、豆包、千问办公、Kimi 等 AI 助手读取你自己的 WoW Forever 角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
+    ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、豆包、千问办公、Kimi 等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
     ['支持哪些 AI 助手？', `ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi 通过服务器地址 ${MCP_URL} 连接。Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 MCP 客户端也可以在本机运行。`],
     ['一定要装插件吗？', '想看背包、任务、金币和实时数据，需要装 ForeverLink 插件和配套程序。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
     ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，也会过滤掉其他玩家。'],
