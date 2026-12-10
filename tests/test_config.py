@@ -124,6 +124,31 @@ class SetupTests(unittest.TestCase):
                 6: [],
             })
 
+    def test_bagbrother_bank_tabs_snapshot(self):
+        from snapshot import snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            (saved / 'BagBrother.lua').write_text('''BrotherBags = {
+                Realm = {
+                    Oak = {level=60, class="HUNTER",
+                        [0] = {items={"2589;3"}},
+                        [5] = {items={"2589;4"}},
+                        [6] = {items={"2589;20"}, bankType=0},
+                        [14] = {items={"999;99"}, bankType=0},
+                        [-2] = {items={"999;1"}},
+                    },
+                },
+            }''')
+            config = Config(game, game / 'state', name='Oak', realm='Realm')
+            character, = snapshot(config)['characters']
+            self.assertEqual(character['bags'], {0: [{'slot': 1, 'id': 2589, 'count': 3}],
+                                                 5: [{'slot': 1, 'id': 2589, 'count': 4}]})
+            self.assertEqual(character['bank'], {6: [{'slot': 1, 'id': 2589, 'count': 20}],
+                                                 14: [{'slot': 1, 'id': 999, 'count': 99}]})
+
     def test_foreverlink_saved_player_uses_its_owner_envelope(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
