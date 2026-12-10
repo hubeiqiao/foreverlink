@@ -14,6 +14,7 @@ from forever_config import DEFAULT_CONFIG
 import processes
 
 LABEL = 'local.forever-mcp.companion'
+WINDOWS_TASK = 'Forever MCP Companion'
 
 
 def autostart_path(executable, platform):
@@ -212,7 +213,7 @@ def task_xml(raw):
     return xml, enabled
 
 
-def install_windows_task(task, rendered, *, run=processes.run):
+def install_windows_task(task, rendered, *, run=processes.run, already_stopped=False):
     def call(action, *args, allowed=(0,)):
         return scheduler(run, 'schtasks', action, '/TN', task, *args, allowed=allowed)
 
@@ -222,10 +223,11 @@ def install_windows_task(task, rendered, *, run=processes.run):
             previous, enabled = task_xml(query.stdout)
         except (UnicodeError, ET.ParseError) as error:
             raise InstallError('Could not read the existing scheduled task XML') from error
-        stopped = call('/End', allowed=None)
-        if ((stopped.returncode & 0xffffffff) not in (0, 0x8004130B)
-                and b'not currently running' not in stopped.stderr.lower()):
-            raise InstallError(f'schtasks /End failed with exit status {stopped.returncode}')
+        if not already_stopped:
+            stopped = call('/End', allowed=None)
+            if ((stopped.returncode & 0xffffffff) not in (0, 0x8004130B)
+                    and b'not currently running' not in stopped.stderr.lower()):
+                raise InstallError(f'schtasks /End failed with exit status {stopped.returncode}')
     elif (query.returncode & 0xffffffff) in (2, 0x80070002) or b'cannot find the file specified' in query.stderr.lower():
         previous, enabled = None, False
     else:
@@ -255,6 +257,22 @@ def install_windows_task(task, rendered, *, run=processes.run):
             message = 'Previous scheduled task restored' if previous is not None else 'New task was not kept'
             restore_job(failure, restore, message)
 
+
+def companion_command(config, *, local=False):
+    config = config.expanduser().resolve()
+    if getattr(sys, 'frozen', False):
+        args = [str(config.with_name('ForeverLink.exe')), '--companion']
+    else:
+        python = Path(sys.executable)
+        if sys.platform == 'win32' and python.with_name('pythonw.exe').is_file():
+            python = python.with_name('pythonw.exe')
+        args = [str(python), str(Path(__file__).resolve().with_name('companion.py'))]
+    args.extend(('--config', str(config)))
+    if local:
+        args.append('--local')
+    return args
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
@@ -264,13 +282,7 @@ def main():
     action.add_argument('--uninstall', action='store_true')
     options = parser.parse_args()
     os.umask(0o077)
-    python = Path(sys.executable)
-    if sys.platform == 'win32' and python.with_name('pythonw.exe').is_file():
-        python = python.with_name('pythonw.exe')
-    args = [str(python), str(Path(__file__).resolve().with_name('companion.py')),
-            '--config', str(options.config.expanduser().resolve())]
-    if options.local:
-        args.append('--local')
+    args = companion_command(options.config, local=options.local)
     log = log_file(sys.platform, Path.home())
     if options.install:
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -288,7 +300,7 @@ def main():
         else:
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
-        task = 'Forever MCP Companion'
+        task = WINDOWS_TASK
         if options.uninstall:
             processes.run(['schtasks', '/Delete', '/TN', task, '/F'], check=True)
         elif options.install:

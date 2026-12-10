@@ -84,9 +84,9 @@ const en = {
   connectTitle: 'Connect your assistant',
   paths: [
     ['addon', 'With the addon', 'Your whole character, near-live', [
-      ['inv_misc_rune_01', 'Install the addon', `<a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a> or <a href="${ADDON.wowi}">WoWInterface</a>`],
-      ['inv_gizmo_02', 'Run the companion', `<code>npm run setup</code> from <a href="${REPO}">GitHub</a>, then pick ForeverLink Cloud`],
-      ['spell_holy_mindvision', 'Connect', '<code>/reload</code> in game, then add the server below'],
+      ['inv_gizmo_02', 'Run the helper', `<a href="/download/windows">ForeverLinkSetup.exe</a> installs the addon too. Reads log files only, never game memory`],
+      ['inv_misc_rune_01', 'Log in', 'If WoW was open, restart it once. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>'],
+      ['spell_holy_mindvision', 'Connect', 'Add the server below, then <strong>Allow read access</strong>'],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
     ['armory', 'Armory, no install', 'Public profile, after you log out', [
       ['spell_holy_mindvision', 'Add the server', 'Paste the server URL into your assistant below'],
@@ -204,9 +204,9 @@ const zh = {
   connectTitle: '接进你的 AI 助手',
   paths: [
     ['addon', '装插件', '完整角色，近实时', [
-      ['inv_misc_rune_01', '安装插件', `<a href="${ADDON.curseforge}">CurseForge</a>、<a href="${ADDON.wago}">Wago</a> 或 <a href="${ADDON.wowi}">WoWInterface</a>`],
-      ['inv_gizmo_02', '运行配套程序', `从 <a href="${REPO}">GitHub</a> 下载后运行 <code>npm run setup</code>，选 ForeverLink Cloud`],
-      ['spell_holy_mindvision', '连接', '游戏里 <code>/reload</code>，再在下面添加服务器'],
+      ['inv_gizmo_02', '运行助手', `双击 <a href="/download/windows">ForeverLinkSetup.exe</a>，插件一起装好。只读日志文件，不读游戏内存`],
+      ['inv_misc_rune_01', '登录游戏', '游戏开着的话，完全退出再打开一次'],
+      ['spell_holy_mindvision', '连接', '在下面添加服务器，点<strong>允许读取</strong>'],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
     ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
       ['spell_holy_mindvision', '添加服务器', '把下面的服务器地址贴进 AI 助手'],

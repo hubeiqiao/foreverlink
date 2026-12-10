@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ForeverLink
 ## Notes: Writes your own character's quest, profession, bag, dungeon and scanned-price state to the client logs for a local companion app.
-## Version: 0.4.8
+## Version: 0.4.9
 ## SavedVariables: ForeverLinkDB
 ## SavedVariablesPerCharacter: ForeverLinkCharDB
 ## OptionalDeps: Auctionator
@@ -9,4 +9,6 @@
 ## X-Wago-ID: QNl4v8Ne
 ## X-WoWI-ID: 27374
 
+Helper.lua
 ForeverLink.lua
+Guide.lua

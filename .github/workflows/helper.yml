@@ -1,0 +1,109 @@
+name: Windows helper
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check installer and Windows companion
+        run: python -m unittest tests.test_installer tests.test_windows -v
+      - name: Build the Windows helper
+        run: |
+          python -m pip install pyinstaller
+          python -m PyInstaller --noconfirm installer/ForeverLink.spec
+      - name: Smoke test the frozen helper
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'ForeverLink Helper Fixture'
+          $game = Join-Path $fixture 'World of Warcraft\_forever_'
+          $addons = New-Item -ItemType Directory -Path (Join-Path $game 'Interface\AddOns') -Force
+          $setup = (Resolve-Path .\dist\ForeverLinkSetup.exe).Path
+          & $setup --dry-run --game $game
+          if ($LASTEXITCODE -ne 0 -or (Test-Path (Join-Path $addons.FullName 'ForeverLink'))) {
+            throw 'Frozen dry run failed or changed the fake game.'
+          }
+
+          # With no character save, the frozen companion can serve the guide without contacting Cloud.
+          $env:LOCALAPPDATA = Join-Path $fixture 'Local App Data'
+          $homePath = Join-Path $env:LOCALAPPDATA 'ForeverLink'
+          New-Item -ItemType Directory -Path $homePath -Force | Out-Null
+          $companion = Join-Path $homePath 'ForeverLink.exe'
+          Copy-Item $setup $companion
+          $config = Join-Path $homePath 'forever.config.json'
+          @{ wow_dir = $game; mode = 'cloud'; cloud_origin = 'https://cloud.example'; cloud_token = ('x' * 40) } |
+            ConvertTo-Json | Set-Content -Encoding utf8NoBOM $config
+          $log = Join-Path $homePath 'companion.log'
+          $worker = Start-Process -FilePath $companion -PassThru -NoNewWindow -ArgumentList "--companion --config ""$config"" --autostart-log ""$log"""
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              $ping = curl.exe --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
+              if ($ping -eq '204') { break }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if ($ping -ne '204') { throw 'Frozen companion never served the local guide.' }
+          } finally {
+            if (!$worker.HasExited) { taskkill.exe /PID $worker.Id /T /F }
+            '' | & $setup --uninstall
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $config)) { throw 'Frozen uninstall failed.' }
+          }
+
+          $capture = Join-Path $fixture 'Local Snapshot'
+          python tests/make_wow_fixture.py $capture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture creation failed.' }
+          $captureConfig = Join-Path $capture 'forever.config.json'
+          @{ wow_dir = (Join-Path $capture 'World of Warcraft\_forever_') } |
+            ConvertTo-Json | Set-Content -Encoding utf8NoBOM $captureConfig
+          '{"raid_dates":[]}' | Set-Content -Encoding utf8NoBOM (Join-Path $capture 'goals.json')
+          & $setup --companion --config $captureConfig --local --once --autostart-log (Join-Path $capture 'companion.log')
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
+            throw 'The frozen snapshot worker did not capture the synthetic character.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForeverLinkSetup
+          path: dist/ForeverLinkSetup.exe
+          if-no-files-found: error
+
+  attach-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ForeverLinkSetup
+      - name: Attach the helper to the addon release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The addon release workflow also runs on tag pushes and creates the release.
+          for attempt in {1..30}; do
+            if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+              if ! grep -Fxq ForeverLinkSetup.exe <<< "$assets"; then
+                gh release upload "$TAG" ForeverLinkSetup.exe --repo "$GITHUB_REPOSITORY" || exit 1
+              fi
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "No GitHub release found for $TAG."
+          exit 1

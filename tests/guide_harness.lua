@@ -1,0 +1,39 @@
+-- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
+-- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload
+local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
+local printed, shown, timers = {}, {}, {}
+local function frame(name)
+  local f = { scripts = {}, events = {}, text = "" }
+  setmetatable(f, { __index = function(_, k) return function() end end })
+  function f:RegisterEvent(e) self.events[e] = true end
+  function f:UnregisterEvent(e) self.events[e] = nil end
+  function f:SetScript(k, fn) self.scripts[k] = fn end
+  function f:SetText(t) self.text = t end
+  function f:GetText() return self.text end
+  function f:Show() shown[#shown + 1] = name or "?" end
+  function f:CreateFontString() local s = frame(); return s end
+  if name then _G[name] = f end
+  return f
+end
+function CreateFrame(_, name) return frame(name) end
+UIParent, UISpecialFrames = {}, {}
+function GetLocale() return locale end
+function print(s) printed[#printed + 1] = s end
+C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+if state == "seen" then ForeverLinkDB = { guideSeen = true } end
+if state == "helper" then ForeverLinkHelper = { installed = 1796400000 } end
+local watcher
+local real = CreateFrame
+function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
+dofile(path)
+assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
+watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload")
+for _, fn in ipairs(timers) do fn() end
+io.write("shown=", #shown, " printed=", #printed, "\n")
+for _, line in ipairs(printed) do io.write(line, "\n") end
+local guide = _G.ForeverLinkGuide
+if guide then io.write("title=", tostring(guide.text), "\n") end
+if #shown > 0 then
+  -- the copy box keeps the URL even if the player types into it
+  assert(type(ForeverLinkGuideShow) == "function")
+end

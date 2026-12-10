@@ -206,7 +206,13 @@ def run(args):
                 time.sleep(10)
 
         def snapshot_loop():
+            from helper_mark import mark_helper
+
             while True:
+                try:
+                    mark_helper(config.game)
+                except OSError as error:
+                    print(f'Could not mark the addon guide as done ({error})', file=sys.stderr)
                 refresh_snapshot(config, player)
                 time.sleep(300)
 

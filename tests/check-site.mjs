@@ -173,3 +173,17 @@ for (const path of ['/', '/zh']) {
   assert.equal((html.match(/<label for="app-[a-z]+">(<svg class="logo-svg"|<img class="logo-img")/g) || []).length, 6)
 }
 assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-decorative.woff2'), {display: new Uint8Array([1])})).headers.get('Content-Type'), 'font/woff2')
+
+// /go follows the player's language; /download/windows serves the helper from this domain or falls back to /go.
+{
+  const go = lang => handle(new Request('https://wowforeverlink.com/go', {headers: {'Accept-Language': lang}}))
+  assert.equal((await go('zh-CN,zh;q=0.9')).headers.get('Location'), 'https://wowforeverlink.com/zh#start')
+  assert.equal((await go('en-US')).headers.get('Location'), 'https://wowforeverlink.com/#start')
+  const exe = upstream => handle(new Request('https://wowforeverlink.com/download/windows'), {upstream})
+  const ok = await exe(async url => { assert.match(url, /releases\/latest\/download\/ForeverLinkSetup\.exe$/); return new Response('MZ', {headers: {'Content-Length': '2'}}) })
+  assert.equal(ok.status, 200)
+  assert.match(ok.headers.get('Content-Disposition'), /ForeverLinkSetup\.exe/)
+  assert.equal(await ok.text(), 'MZ')
+  assert.equal((await exe(async () => new Response('', {status: 404}))).headers.get('Location'), 'https://wowforeverlink.com/go')
+  assert.equal((await exe(async () => { throw new Error('offline') })).headers.get('Location'), 'https://wowforeverlink.com/go')
+}
