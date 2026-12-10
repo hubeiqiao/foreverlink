@@ -30,11 +30,19 @@ export const scope = 'mcp:read'
 const exactRedirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
+  ['https://claude.com/api/mcp/auth_callback', 'Claude'],
   // Glama runs health checks and tool indexing as a dedicated test profile.
   ['https://glama.ai/api/mcp/oauth/callback', 'Glama'],
   ['https://glama.ai/api/app/mcp/oauth/callback', 'Glama'],
   ['https://grok.com/connectors-oauth-exchange-code/', 'Grok'],
   ['https://grok.com/connectors/oauth/callback', 'Grok'],
+  ['https://console.x.ai/connectors-oauth-exchange-code/', 'Grok'],
+  ['https://www.perplexity.ai/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://www.perplexity.com/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback', 'Le Chat'],
+  ['https://www.cursor.com/agents/mcp/oauth/callback', 'Cursor'],
+  ['https://www.cursor.com/bot/mcp/oauth/callback', 'Cursor'],
+  ['https://vscode.dev/redirect', 'VS Code'],
 ])
 const geminiHosts = new Set([
   'oauth-redirect.googleusercontent.com',
@@ -44,8 +52,7 @@ const geminiHosts = new Set([
 const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
 
 // Returns the name shown on the consent page, or undefined when the callback is not allowed.
-// Besides the fixed ChatGPT and Claude callbacks, desktop MCP hosts may use their own callback scheme
-// (WorkBuddy names it after the configured server) or a loopback port chosen at run time (RFC 8252).
+// Desktop MCP hosts may use a named callback scheme or a loopback port chosen at run time (RFC 8252).
 // Clients are bound to the exact callbacks they registered.
 export function redirectProvider(value) {
   if (typeof value !== 'string' || value.length > 300) return undefined
@@ -58,9 +65,12 @@ export function redirectProvider(value) {
   if (url.protocol === 'https:' && url.host === 'chatgpt.com' &&
     /^\/connector\/oauth\/[A-Za-z0-9_-]{1,64}$/.test(url.pathname)) return 'ChatGPT'
   if (url.protocol === 'https:' && geminiHosts.has(url.host) && value === url.origin + url.pathname &&
-    /^\/(r|a)\/user_bound_custom-mcp-[0-9a-f]{8,128}$/.test(url.pathname)) return 'Gemini'
-  if (url.protocol === 'workbuddy-ai:' && url.host === 'workbuddy' &&
-    /^\/mcp\/[A-Za-z0-9%._~-]{1,100}\/oauth\/callback$/.test(url.pathname)) return 'WorkBuddy'
+    /^\/(r|a)\/[A-Za-z0-9._-]{1,200}$/.test(url.pathname)) return 'Gemini'
+  if (/^\/mcp\/[A-Za-z0-9%._~-]{1,100}\/oauth\/callback$/.test(url.pathname) &&
+    value === url.protocol + '//' + url.host + url.pathname) {
+    if (url.host === 'workbuddy' && (url.protocol === 'workbuddy-ai:' || url.protocol === 'workbuddy:')) return 'WorkBuddy'
+    if (url.host === 'codebuddy-ide' && url.protocol === 'codebuddycn:') return 'CodeBuddy'
+  }
   if (url.protocol === 'http:' && loopbackHosts.has(url.hostname) && url.port !== '' &&
     /^\/[A-Za-z0-9._~\/-]{0,100}$/.test(url.pathname)) return 'a desktop app'
   return undefined

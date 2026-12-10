@@ -206,7 +206,8 @@ async function register(req, env, url) {
   const redirectUris = data.redirect_uris
   const provider = Array.isArray(redirectUris) && redirects.get(redirectUris[0])
   if (!provider || redirectUris.length > 6 || !redirectUris.every(redirect => redirects.get(redirect) === provider)) {
-    return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Gemini, Grok, Glama, WorkBuddy or a loopback address. All callbacks must belong to the same provider.')
+    return fail(400, 'invalid_redirect_uri',
+      'Register a supported callback: ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy or a loopback address. All callbacks must belong to the same provider.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
   if (!clientMethods.includes(method) || (data.grant_types !== undefined &&

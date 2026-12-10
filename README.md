@@ -227,8 +227,10 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 
 ### Other MCP apps
 
-- **Gemini web** — Open **Customize → Connectors → + Custom** and paste `https://mcp.wowforeverlink.com/mcp`.
+- **Gemini web** — Go to **gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app** and paste `https://mcp.wowforeverlink.com/mcp`. Custom apps require a personal Google Account and are available in the US for ages 18 and up.
 - **Grok (paid plans)** — Go to `grok.com/connectors`, choose **New Connector → Custom**, and paste `https://mcp.wowforeverlink.com/mcp`.
+- **Perplexity (Pro)** — Go to **Settings → Connectors → + Custom connector → Remote** and paste `https://mcp.wowforeverlink.com/mcp`.
+- **Le Chat** — Go to **Connectors → + Add Connector → Custom MCP Connector** and paste `https://mcp.wowforeverlink.com/mcp`.
 
 Desktop apps that support remote MCP with browser sign-in, such as WorkBuddy, Doubao, Qwen Work and Kimi, can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
 

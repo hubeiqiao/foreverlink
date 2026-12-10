@@ -631,9 +631,14 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
   ]) assert.equal(redirectProvider(redirect), undefined, redirect)
 }))
 
-const grokCallbacks = ['https://grok.com/connectors-oauth-exchange-code/', 'https://grok.com/connectors/oauth/callback']
+const grokCallbacks = [
+  'https://grok.com/connectors-oauth-exchange-code/',
+  'https://grok.com/connectors/oauth/callback',
+  'https://console.x.ai/connectors-oauth-exchange-code/',
+]
+const geminiId = 'user_bound_custom-mcp-1a2b3c4d-mcp.wowforeverlink.com'
 const geminiCallbacks = ['', '-sandbox', '-test'].flatMap(suffix =>
-  ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/user_bound_custom-mcp-0123abcd'))
+  ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/' + geminiId))
 
 await test('registration rejects mixing a Glama callback with another provider in either order', () => runtime(async f => {
   const glama = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
@@ -653,26 +658,94 @@ await test('Gemini and Grok callbacks match only their allowed HTTPS URLs', () =
   for (const redirect of grokCallbacks) assert.equal(redirectProvider(redirect), 'Grok')
   for (const redirect of geminiCallbacks) assert.equal(redirectProvider(redirect), 'Gemini')
   const gemini = geminiCallbacks[0]
-  assert.equal(redirectProvider(gemini.replace('0123abcd', 'f'.repeat(128))), 'Gemini')
+  for (const id of ['X', 'Mixed_case-2.dotted', 'a'.repeat(200)]) {
+    assert.equal(redirectProvider(gemini.replace(geminiId, id)), 'Gemini')
+  }
   for (const redirect of [
     grokCallbacks[0].slice(0, -1), grokCallbacks[1] + '/',
     grokCallbacks[0].replace('grok.com', 'grok.com.evil.example'),
     grokCallbacks[1].replace('https:', 'http:'), grokCallbacks[0] + '?code=x', grokCallbacks[1] + '#x',
+    grokCallbacks[2].slice(0, -1), grokCallbacks[2].replace('console.x.ai', 'console.x.ai.evil.example'),
+    grokCallbacks[2].replace('console.x.ai', 'x.ai'),
     gemini.replace('https:', 'http:'),
     gemini.replace('oauth-redirect.', 'other.'), gemini.replace('oauth-redirect.', 'oauth-redirect-dev.'),
     gemini.replace('googleusercontent.com', 'googleusercontent.com.evil.example'),
     gemini.replace('https://', 'https://user:pass@'),
     gemini.replace('.com/', '.com:443/'), gemini.replace('.com/', '.com:8443/'),
-    gemini.replace('0123abcd', '0123ABCD'), gemini.replace('0123abcd', 'abcdef0'),
-    gemini.replace('0123abcd', 'a'.repeat(129)), gemini.replace('/r/', '/s/'),
+    gemini.replace(geminiId, ''), gemini.replace(geminiId, 'a'.repeat(201)), gemini.replace('/r/', '/s/'),
+    gemini.replace(geminiId, 'abc%2Fdef'), gemini.replace(geminiId, 'abc~def'),
     gemini + '/', gemini + '/extra', gemini + '?x=1', gemini + '#x', gemini + '?', gemini + '#',
   ]) assert.equal(redirectProvider(redirect), undefined, redirect)
 })
 
+await test('named web callbacks register and display their provider while lookalikes are rejected', () => runtime(async f => {
+  for (const [provider, redirects] of [
+    ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
+    ['Perplexity', ['https://www.perplexity.ai/rest/connections/oauth_callback', 'https://www.perplexity.com/rest/connections/oauth_callback']],
+    ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
+    ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
+    ['VS Code', ['https://vscode.dev/redirect']],
+  ]) {
+    const response = await f.register(redirects)
+    assert.equal(response.status, 201, provider)
+    const client = await response.json()
+    assert.deepEqual(client.redirect_uris, redirects)
+    for (const redirect of redirects) {
+      const page = await f.request(f.flow(client, redirect))
+      assert.equal(page.status, 200, redirect)
+      assert.ok((await page.text()).includes('Connect ForeverLink to ' + provider), redirect)
+      const {host} = new URL(redirect)
+      for (const other of [redirect + '/', redirect + '?', redirect + '#', redirect.replace('https:', 'http:'),
+        redirect.replace(host, host + '.evil.example')]) {
+        assert.equal(redirectProvider(other), undefined, other)
+      }
+    }
+  }
+  for (const host of ['perplexity.ai', 'perplexity.com', 'staging.perplexity.ai', 'testing.perplexity.com',
+    'enterprise.perplexity.ai']) {
+    const redirect = 'https://' + host + '/rest/connections/oauth_callback'
+    assert.equal((await f.register(redirect)).status, 400, redirect)
+  }
+  for (const redirect of ['https://cursor.com/agents/mcp/oauth/callback', 'https://agents.cursor.com/mcp/oauth/callback',
+    'https://mistral.ai/v1/integrations_auth/oauth2_callback', 'https://insiders.vscode.dev/redirect']) {
+    assert.equal(redirectProvider(redirect), undefined, redirect)
+  }
+}))
+
+await test('desktop callback schemes and known loopback ports register and retain exact paths', () => runtime(async f => {
+  const workbuddy = 'workbuddy://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback'
+  const codebuddy = 'codebuddycn://codebuddy-ide/mcp/custom-mcp%3Aforeverlink/oauth/callback'
+  for (const [provider, redirects] of [
+    ['WorkBuddy', [workbuddy, workbuddy.replace('workbuddy:', 'workbuddy-ai:')]],
+    ['CodeBuddy', [codebuddy]],
+    ['a desktop app', ['http://localhost:8787/callback', 'http://127.0.0.1:8787/callback',
+      'http://127.0.0.1:33418/', 'http://127.0.0.1:33389/callback',
+      'http://localhost:12346/oauth/callback', 'http://[::1]:7777/callback']],
+  ]) {
+    const response = await f.register(redirects)
+    assert.equal(response.status, 201, provider)
+    const client = await response.json()
+    assert.deepEqual(client.redirect_uris, redirects)
+    for (const redirect of redirects) {
+      const page = await f.request(f.flow(client, redirect))
+      assert.equal(page.status, 200, redirect)
+      assert.ok((await page.text()).includes('Connect ForeverLink to ' + provider), redirect)
+      assert.equal((await f.request(f.flow(client, redirect + 'extra'))).status, 400, redirect)
+    }
+  }
+  for (const redirect of [
+    codebuddy.replace('codebuddycn:', 'codebuddy:'), codebuddy.replace('codebuddy-ide', 'codebuddy-ide.evil.example'),
+    codebuddy.replace('codebuddy-ide', 'workbuddy'), codebuddy.replace('codebuddy-ide', 'codebuddy-ide:123'),
+    codebuddy.replace('custom-mcp%3Aforeverlink', 'nested/name'), codebuddy.replace('custom-mcp%3Aforeverlink', 'x'.repeat(101)),
+    workbuddy.replace('workbuddy/mcp', 'codebuddy-ide/mcp'), workbuddy.replace('workbuddy/mcp', 'workbuddy.evil.example/mcp'),
+    codebuddy + '/', codebuddy + '?x=1', codebuddy + '#', workbuddy + '/',
+  ]) assert.equal(redirectProvider(redirect), undefined, redirect)
+}))
+
 await test('cloud OAuth binds Gemini and Grok to their registered callbacks with all supported client auth methods', () => runtime(async f => {
   const account = await f.signUp()
   const pairing = await f.pair(account)
-  const unregistered = geminiCallbacks[0].replace('0123abcd', 'fedcba98')
+  const unregistered = geminiCallbacks[0].replace('1a2b3c4d', 'fedcba98')
   for (const redirects of [
     [geminiCallbacks[0], grokCallbacks[0]],
     [...geminiCallbacks.slice(0, 2), callbacks[0]],
