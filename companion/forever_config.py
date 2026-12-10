@@ -132,6 +132,7 @@ class Player:
     bucket: str
     region: str | None
     info: dict = field(repr=False)
+    latest_save: float = field(default=0, repr=False, compare=False)
 
     @property
     def id(self):
@@ -290,6 +291,7 @@ def discover(config, *, foreverlink_only=False):
         if saved.exists() and redirected(saved.lstat()):
             continue
         info, last_seen = identity(saved, read_saved)
+        latest_save = last_seen
         rows = bag_keys(saved, read_saved)
         region = config.region or REGIONS.get(info.get('region')) or region_hint
         by_identity = {}
@@ -333,6 +335,7 @@ def discover(config, *, foreverlink_only=False):
             by_identity[pair] = (player, max(at, modified))
             if has_save:
                 character_saves.add(pair)
+                latest_save = max(latest_save, modified)
 
         if info:
             name, realm = unicodedata.normalize('NFC', info['name']), info['realm']
@@ -353,8 +356,10 @@ def discover(config, *, foreverlink_only=False):
                 continue
             if config.realm and realm_key(config.realm) not in {realm_key(player.realm), realm_key(player.bucket)}:
                 continue
-            if foreverlink_only and pair != saved_player and pair not in character_saves:
-                continue
+            if foreverlink_only:
+                if pair != saved_player and pair not in character_saves:
+                    continue
+                player = replace(player, latest_save=latest_save)
             candidates.append((at, fallback, player))
     if not candidates:
         raise NoCharacterSave('No matching character save. Log in with ForeverLink enabled, then run /reload.')

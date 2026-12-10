@@ -69,13 +69,13 @@ TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
         'approve': 'Approve and link this browser',
-        'copy_other': 'My AI uses another browser: copy link',
+        'copy_other': 'AI in a different web browser? Copy link',
         'character': '{name} · Level {level} · {job}',
-        'account_label': 'WoW account folder',
         'unknown': 'Unknown',
         'saved_waiting': 'Waiting for a save',
         'approved': 'WoW account approved',
-        'copy_hint': 'Copy this link, open it in the browser your AI assistant uses, then click Confirm link.',
+        'copy_hint': 'Open this link in that browser.',
+        'copy_next': 'After confirming the link, go back to WoW and click Next in the guide.',
         'link_label': 'One-time link',
         'choose_failed': 'Could not approve and link this account. Review your selection and try again.',
         'intro': 'Link this browser once. After that, choose Allow on the ForeverLink page your AI app opens. No code needed.',
@@ -90,22 +90,23 @@ TEXT = {
         'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Run ForeverLink setup and choose ForeverLink Cloud.',
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
-        'choose_hint': 'Select the folder for the account you play on. Uploads will use only that account.',
-        'waiting': 'Waiting for your first save. Log in with ForeverLink enabled and type /reload in game.',
+        'choose_hint': 'Only the selected account’s data will be uploaded.',
+        'waiting': 'Type /reload in WoW. This page updates by itself.',
+        'checking': 'Checking for a save…',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
         'approve': '批准并关联此浏览器',
-        'copy_other': '我的 AI 使用其他浏览器：复制链接',
+        'copy_other': 'AI 在另一个浏览器的网页里？复制链接',
         'character': '{name} · {level} 级 · {job}',
-        'account_label': '魔兽账号文件夹',
         'unknown': '未知',
         'saved_waiting': '等待角色存档',
         'approved': '魔兽账号已批准',
-        'copy_hint': '复制此链接，在 AI 助手使用的浏览器中打开，然后点击「确认关联」。',
+        'copy_hint': '在那个浏览器里打开这个链接。豆包、千问、Kimi 电脑版不用这一步。',
+        'copy_next': '确认关联后，回到游戏，点教程的「下一步」。',
         'link_label': '一次性链接',
         'choose_failed': '无法批准并关联此账号。请核对所选账号后重试。',
-        'public': '请打开桌面上的 ForeverLink 配对快捷方式来连接 AI 助手。',
+        'public': '请打开桌面快捷方式 ForeverLink Pairing 来连接 AI 助手。',
         'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
         'link': '关联此浏览器', 'alt': '改用配对码',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
@@ -117,8 +118,9 @@ TEXT = {
         'setup': '这台电脑还没有设置 ForeverLink Cloud。请运行 ForeverLink 安装向导并选择 ForeverLink Cloud。',
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
-        'choose_hint': '请选择你玩游戏时使用的账号文件夹。仅会上传该账号的数据。',
-        'waiting': '正在等待首次保存。请启用 ForeverLink 插件，登录游戏并输入 /reload。',
+        'choose_hint': '仅上传所选账号的数据。',
+        'waiting': '回到游戏输入 /reload，这里会自动更新。',
+        'checking': '正在检查存档…',
     },
 }
 
@@ -142,6 +144,7 @@ button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; curso
   background: linear-gradient(180deg, #f0cf8f, #c99a4a); }
 .primary:hover { filter: brightness(1.06); }
 .quiet { margin-top: 18px; padding: 8px 16px; color: #e7c27c; background: rgba(231,194,124,.13); }
+button:disabled { opacity: .48; cursor: not-allowed; filter: none; }
 .alert { color: #ef8f7a; }
 :focus-visible { outline: 2px solid #e7c27c; outline-offset: 2px; }
 form { margin: 0; }
@@ -153,13 +156,14 @@ form { margin: 0; }
 .account-option:has(:checked) { border-color: #e7c27c; }
 .account-option:has(:disabled) { cursor: default; }
 .account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
-.account-details { color: #c5b9a3; font-size: .91rem; }
-.account-label { color: #c5b9a3; font-size: .86rem; }
+.account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
 fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
 .link-value { display: block; width: 100%; padding: 8px; border: 1px solid rgba(231,194,124,.3);
   border-radius: 8px; font: inherit; margin: 6px 0 14px; background: #100e0b; color: #f3ecdf; }
 .approved { font-weight: 650; color: #f3ecdf; }
+.checking { font-size: .86rem; }
+.copy-next { margin-top: 14px; }
 """
 
 
@@ -187,36 +191,48 @@ def character_summary(t, player):
 
 def render_account(t, candidates, ticket, nonce):
     if not ticket:
-        return f'<p>{escape(t["waiting"])}</p>'
-    if len(candidates) == 1:
+        return f'<p>{escape(t["waiting"])}</p><p class="checking">{escape(t["checking"])}</p>'
+    choosing = len(candidates) > 1
+    if not choosing:
         account, player = candidates[0]
         options = f"""<div class="account-summary">
-<div class="account-label">{escape(t['account_label'])}</div>
-<div class="account-name">{escape(account)}</div>
-<div class="account-details">{character_summary(t, player)}</div></div>
+<div class="account-name">{character_summary(t, player)}</div>
+<div class="account-details">{escape(account)}</div></div>
 <input type="hidden" name="account" value="{escape(account)}">"""
     else:
+        candidates = sorted(candidates, key=lambda row: row[1].latest_save if row[1] else -1, reverse=True)
         rows = ''.join(f"""<label class="account-option">
 <input type="radio" name="account" value="{escape(account)}" {'required' if player else 'disabled'}>
-<span><span class="account-name">{escape(account)}</span>
-<span class="account-details">{character_summary(t, player)}</span></span></label>"""
+<span><span class="account-name">{character_summary(t, player)}</span>
+<span class="account-details">{escape(account)}</span></span></label>"""
                        for account, player in candidates)
         options = f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>{rows}</fieldset>'
-    refresh = ''
-    if any(player is None for _, player in candidates):
-        refresh = f"""<script nonce="{nonce}">
+    script = ''
+    if choosing:
+        refresh = """
+const refreshWaiting = setInterval(() => {
+  if (!selected() && !approval.contains(document.activeElement)) location.reload();
+}, 10000);
+approval.addEventListener('submit', () => clearInterval(refreshWaiting), {once: true});
+""" if any(player is None for _, player in candidates) else ''
+        script = f"""<script nonce="{nonce}">
 const approval = document.querySelector('form[action="/approve"]');
-const refreshWaiting = setInterval(() => {{
-  if (!approval.querySelector('input[name="account"]:checked') && !approval.contains(document.activeElement)) location.reload();
-}}, 10000);
-approval.addEventListener('submit', () => clearInterval(refreshWaiting), {{once: true}});
+const selected = () => approval.querySelector('input[name="account"]:checked:enabled');
+const updateButtons = () => {{
+  for (const button of approval.querySelectorAll('button[type="submit"]')) button.disabled = !selected();
+}};
+approval.addEventListener('change', updateButtons);
+window.addEventListener('pageshow', updateButtons);
+updateButtons();
+{refresh}
 </script>"""
+    disabled = ' disabled' if choosing else ''
     return f"""<form action="/approve" method="post">
 {options}
 <input type="hidden" name="preview" value="{ticket}">
-<button class="primary" type="submit" name="action" value="open">{escape(t['approve'])}</button>
-<button class="quiet" type="submit" name="action" value="copy">{escape(t['copy_other'])}</button>
-</form>{refresh}"""
+<button class="primary" type="submit" name="action" value="open"{disabled}>{escape(t['approve'])}</button>
+<button class="quiet" type="submit" name="action" value="copy"{disabled}>{escape(t['copy_other'])}</button>
+</form>{script}"""
 
 
 def render_copy_link(t, nonce, link):
@@ -225,6 +241,7 @@ def render_copy_link(t, nonce, link):
 <label for="approval-link">{escape(t['link_label'])}</label>
 <input class="link-value" id="approval-link" value="{escape(link)}" readonly>
 <button class="primary" type="button" id="copy-link" data-done="{escape(t['copied'])}">{escape(t['copy'])}</button>
+<p class="copy-next">{escape(t['copy_next'])}</p>
 <script nonce="{nonce}">
 document.getElementById('copy-link').addEventListener('click', async event => {{
   const button = event.currentTarget;

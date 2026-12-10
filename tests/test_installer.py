@@ -210,8 +210,10 @@ class InstallerTest(unittest.TestCase):
         unload.assert_called_once_with(launch_agent.processes.run, f'{domain}/{launch_agent.LABEL}',
                                        launch_agent.time.sleep)
         browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
-        self.assertIn(t['done_restart'], output.getvalue())
-        self.assertIn(t['done'], output.getvalue().splitlines())
+        lines = output.getvalue().splitlines()
+        self.assertEqual(lines.count(t['done_restart']), 1)
+        self.assertNotIn(t['done'], lines)
+        self.assertNotIn('/reload', output.getvalue())
 
     def test_mac_folder_picker_is_used_on_a_terminal_and_skipped_without_one(self):
         candidates = [self.make_game(self.root / 'World of Warcraft'),
@@ -289,8 +291,14 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn('cloud_token', settings)
         task.assert_called_once_with(config, already_stopped=False)
         browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
-        self.assertTrue(output.getvalue().endswith(setup.TEXT[language]['done'] + '\n'))
-        self.assertEqual(setup.TEXT[language]['done_restart'] in output.getvalue(), running and not existing)
+        t = setup.TEXT[language]
+        restart = running and not existing
+        lines = output.getvalue().splitlines()
+        self.assertEqual(lines[-1], t['done_restart' if restart else 'done'])
+        self.assertNotIn(t['done' if restart else 'done_restart'], lines)
+        self.assertEqual('/reload' in output.getvalue(), not restart)
+        self.assertIn(t['start'], lines)
+        self.assertIn('ForeverLink Pairing', t['shortcut'])
 
     def test_tasklist_filters_for_the_three_wow_images(self):
         images = ('Wow.exe', 'WowClassic.exe', 'WowForever.exe')
