@@ -257,6 +257,7 @@ ${alternates ? `<link rel="alternate" hreflang="en" href="${SITE}/">
 ${body}
 <footer><div class="wrap">
   <nav>${t.footerNav.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</nav>
+  <a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama" height="20" loading="lazy"></a>
   <p>${t.footer}</p>
 </div></footer>
 </body>

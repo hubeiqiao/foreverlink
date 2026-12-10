@@ -95,7 +95,7 @@ assert.deepEqual(Buffer.from(await response.arrayBuffer()), hero)
 response = await get('/fonts/cinzel.woff2')
 assert.equal(response.headers.get('Content-Type'), 'font/woff2')
 assert.match(response.headers.get('Cache-Control'), /immutable/)
-assert.match((await get('/')).headers.get('Content-Security-Policy'), /img-src 'self' https:\/\/mcp\.wowforeverlink\.com https:\/\/wow\.zamimg\.com; font-src 'self'/)
+assert.match((await get('/')).headers.get('Content-Security-Policy'), /img-src 'self' https:\/\/mcp\.wowforeverlink\.com https:\/\/wow\.zamimg\.com https:\/\/glama\.ai; font-src 'self'/)
 response = await get('/', {method: 'POST', body: 'x'})
 assert.equal(response.status, 405)
 response = await get('/', {method: 'HEAD'})
@@ -111,3 +111,7 @@ assert.match(policy, /Self-hosted and local setups/)
 assert.match(privacy, /自托管与本地模式/)
 
 console.log('site ok')
+
+for (const html of [await (await get('/')).text(), await (await get('/zh')).text()]) {
+  assert.ok(html.includes('<a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama"'))
+}

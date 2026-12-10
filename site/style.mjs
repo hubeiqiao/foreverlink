@@ -168,6 +168,8 @@ footer .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 footer nav { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -10px; }
 footer nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 10px; color: var(--soft); }
 footer nav a:hover { color: var(--ink); }
+footer .glama { display: inline-flex; align-items: center; min-height: 40px; }
+footer .glama img { display: block; height: 20px; width: auto; }
 footer p { color: var(--mute); font-size: .8125rem; }
 
 /* Long-form page */
