@@ -11,6 +11,7 @@ import locale
 import multiprocessing
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import stat
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 FROZEN = getattr(sys, 'frozen', False)
 PAYLOAD = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -32,7 +34,9 @@ import companion
 import launch_agent
 import pair_page
 import processes
-from forever_config import default_game_dirs, save_account_settings
+from cloud_client import write_private_config
+from forever_config import CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, default_game_dirs, find_game, save_account_settings
+from helper_mark import redirected
 from state_files import file_lock
 
 ADDON = 'ForeverLink'
@@ -62,6 +66,8 @@ TEXT = {
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the ForeverLink Pairing page.',
         'done': 'Setup complete. {restart}Log in to WoW and type /reload to save your character, then click Approve and link this browser on the ForeverLink Pairing page, then Confirm link.',
+        'kept': 'Existing ForeverLink Cloud connection kept.',
+        'done_linked': 'Setup complete. {restart}Keep using ForeverLink in your connected AI apps.',
         'restart_wow': pair_page.TEXT['en']['restart_wow'],
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
@@ -86,6 +92,8 @@ TEXT = {
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开「ForeverLink 配对」页。',
         'done': '安装完成。{restart}登录角色后输入 /reload 保存角色信息，然后在「ForeverLink 配对」页点「批准并关联此浏览器」，再点「确认关联」。',
+        'kept': '已保留现有的 ForeverLink Cloud 连接。',
+        'done_linked': '安装完成。{restart}可以继续在已连接的 AI 应用中使用 ForeverLink。',
         'restart_wow': pair_page.TEXT['zh']['restart_wow'],
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
@@ -321,29 +329,202 @@ def wow_running(*, platform=None, run=processes.run):
     return False
 
 
-def create_config(path, game):
-    if os.path.lexists(path):
-        return False
+def config_defaults(game):
     settings = json.loads((PAYLOAD / EXAMPLE).read_text(encoding='utf-8'))
     settings.update(wow_dir=str(game), account=None)
-    contents = json.dumps(settings, ensure_ascii=False, indent=2) + '\n'
-    try:
-        output = path.open('x', encoding='utf-8')
-    except FileExistsError:
-        return False
-    try:
-        with output:
-            output.write(contents)
-    except OSError:
-        path.unlink(missing_ok=True)
-        raise
-    return True
+    return settings
 
 
 def select_account(config, game, *, choose=False):
     settings = json.loads(config.read_text(encoding='utf-8'))
     settings['mode'] = 'cloud'
     save_account_settings(config, settings, game, None, 'choice' if choose else 'first', reset_character=True)
+
+
+def windows_config_owned_by_user(fd):
+    import msvcrt
+    from ctypes import wintypes
+
+    security = ctypes.WinDLL('advapi32')
+    free = ctypes.WinDLL('kernel32').LocalFree
+    free.argtypes = [wintypes.HLOCAL]
+    free.restype = wintypes.HLOCAL
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    owner, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    # SE_FILE_OBJECT and OWNER_SECURITY_INFORMATION, on the same handle we read from.
+    if security.GetSecurityInfo(handle, 1, 1, ctypes.byref(owner), None, None, None, ctypes.byref(descriptor)):
+        return False
+    try:
+        sid = ctypes.c_wchar_p()
+        if not security.ConvertSidToStringSidW(owner, ctypes.byref(sid)):
+            return False
+        try:
+            return sid.value == processes.windows_sid()
+        finally:
+            free(ctypes.cast(sid, ctypes.c_void_p))
+    finally:
+        free(descriptor)
+
+
+def open_config_file(name, flags):
+    if os.name != 'nt':
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    # GENERIC_READ, share read/write/delete, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(name, 0x80000000, 7, None, 3, 0x00200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return msvcrt.open_osfhandle(handle, flags | os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(handle)
+        raise
+
+
+def read_owned_config(path):
+    def require_regular(info):
+        if not stat.S_ISREG(info.st_mode) or redirected(info):
+            raise PermissionError('ForeverLink settings must be a regular file.')
+
+    require_regular(path.lstat())
+    with open(path, encoding='utf-8', opener=open_config_file) as stream:
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        require_regular(info)
+        owned = windows_config_owned_by_user(fd) if os.name == 'nt' else info.st_uid == os.getuid()
+        if not owned:
+            raise PermissionError('ForeverLink settings must be owned by the current user.')
+        data = json.load(stream)
+    if not isinstance(data, dict):
+        raise ValueError('Invalid ForeverLink settings.')
+    return data
+
+
+def previous_job_config():
+    if sys.platform == 'darwin':
+        plist, _ = launch_agent.launchd_location()
+        with plist.open('rb') as stream:
+            job = plistlib.load(stream)
+        args = job.get('ProgramArguments') if isinstance(job, dict) else None
+    else:
+        query = task_call('/Query', '/XML', '/HRESULT', allowed=None)
+        if query.returncode != 0:
+            return None
+        xml, _ = launch_agent.task_xml(query.stdout)
+        arguments = ET.fromstring(xml).findtext('./{*}Actions/{*}Exec/{*}Arguments', default='')
+        # The task writer uses Windows quoting. Config file paths cannot contain literal quotes.
+        argument = r'(?:[^ \t\r\n"]|"[^"]*")+'
+        if r'\"' in arguments or not re.fullmatch(rf'[ \t\r\n]*(?:{argument}[ \t\r\n]+)*{argument}[ \t\r\n]*', arguments):
+            return None
+        args = [arg.replace('"', '') for arg in re.findall(argument, arguments)]
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        return None
+    path = None
+    for index, arg in enumerate(args):
+        if arg == '--config' and index + 1 < len(args):
+            path = args[index + 1]
+        elif arg.startswith('--config='):
+            path = arg.removeprefix('--config=')
+    if path:
+        config = Path(path).expanduser()
+        if config.is_absolute():
+            return config
+    return None
+
+
+def matching_cloud_connection(data, path, game, origin):
+    if data.get('mode') != 'cloud' or cloud_origin(data) != origin:
+        return None
+    wow, account, token = (data.get(key) for key in ('wow_dir', 'account', 'cloud_token'))
+    if not isinstance(wow, str) or not wow:
+        return None
+    try:
+        if find_game(path.parent / Path(wow).expanduser(), env={}) != game:
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if (not isinstance(account, str) or account in ('', '.', '..') or any(c in account for c in '/\\:\0')
+            or not isinstance(token, str) or len(token) < 32):
+        return None
+    scope = account_scope(data, game, account)
+    if data.get('cloud_scope') not in (None, scope):
+        return None
+    connection = {'account': account, 'cloud_scope': scope, 'cloud_token': token}
+    identities = data.get('cloud_identities')
+    if isinstance(identities, dict):
+        # Keep only identities for this game and Cloud origin, using the same scope format as setup.
+        prefix = json.loads(scope)[:2]
+        matching = {}
+        for key, identity in identities.items():
+            try:
+                owner = json.loads(key)
+            except ValueError:
+                continue
+            if (isinstance(owner, list) and len(owner) == 3 and owner[:2] == prefix and key != scope
+                    and isinstance(identity, dict) and isinstance(identity.get('cloud_token'), str)
+                    and len(identity['cloud_token']) >= 32):
+                matching[key] = {key: identity[key] for key in CLOUD_ACCOUNT_FIELDS if key in identity}
+        if matching:
+            connection['cloud_identities'] = matching
+    return connection
+
+
+def previous_cloud_connection(config, game, origin):
+    candidates = []
+    with suppress(OSError, ValueError, plistlib.InvalidFileException, ET.ParseError,
+                  subprocess.SubprocessError, launch_agent.InstallError):
+        if (job_config := previous_job_config()) is not None:
+            candidates.append(job_config)
+    if sys.platform == 'darwin':
+        candidates.append(config.parent.with_name('ForeverMCP') / CONFIG)
+    for candidate in candidates:
+        if candidate != config:
+            with suppress(OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                previous = read_owned_config(candidate)
+                if connection := matching_cloud_connection(previous, candidate, game, origin):
+                    return connection
+    return None
+
+
+def prepare_config(config, game, choose, recovery, already_stopped):
+    try:
+        current = read_owned_config(config)
+    except FileNotFoundError:
+        current = config_defaults(game)
+    origin = cloud_origin(current)
+    installed = matching_cloud_connection(current, config, game, origin)
+    if installed and not choose and not current.get('account_pending') and \
+            (config.parent / Path(current['wow_dir']).expanduser()).resolve() == game:
+        return True, already_stopped
+
+    connection = installed or previous_cloud_connection(config, game, origin)
+    if current.get('cloud_token'):
+        already_stopped = pause_existing_companion(recovery, already_stopped)
+    if connection and not installed:
+        for key in (*CLOUD_ACCOUNT_FIELDS, 'cloud_identities', 'cloud_switch_from'):
+            current.pop(key, None)
+        current.update(connection)
+    if connection:
+        # Establish the recovered account before applying an explicit account switch.
+        current.update(mode='cloud', wow_dir=str(game))
+        current.pop('character', None)
+        current.pop('account_pending', None)
+        if not choose:
+            write_private_config(config, current)
+            return True, already_stopped
+
+    current['mode'] = 'cloud'
+    save_account_settings(config, current, game, None, 'choice' if choose else 'first', reset_character=True)
+    return False, already_stopped
 
 
 def permanent_home():
@@ -540,18 +721,12 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             install_addon(PAYLOAD / 'addon' / ADDON, game)
             show('config')
             config = home / CONFIG
-            created = create_config(config, game)
-            if not created:
-                current = json.loads(config.read_text(encoding='utf-8'))
-                if current.get('cloud_token'):
-                    already_stopped = pause_existing_companion(recovery, already_stopped)
-            try:
-                with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
-                    if not locked:
-                        return report_error(t, t['busy'])
-                    select_account(config, game, choose=choose)
-            except ValueError as error:
-                return report_error(t, str(error))
+            with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
+                if not locked:
+                    return report_error(t, t['busy'])
+                kept, already_stopped = prepare_config(config, game, choose, recovery, already_stopped)
+            if kept:
+                print(t['kept'], flush=True)
             show('shortcut')
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=home / launch_agent.helper_program(sys.platform))
@@ -567,7 +742,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
                 warnings.append(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             if warnings:
                 return report_error(t, '\n'.join(warnings))
-            print(t['done'].format(restart=restart), flush=True)
+            print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)

@@ -17,7 +17,7 @@ local TEXT = {
     nudge = "继续设置：安装助手（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
       { id = "intro", head = "让 AI 读懂你的角色",
-        body = "游戏插件已经装好。再在电脑上装一个小助手，把角色交给豆包、ChatGPT 这些 AI，就能直接问「按我的专业和图纸，做什么最赚金币」。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
+        body = "游戏插件已经装好。再在电脑上装一个小助手，把角色交给豆包、ChatGPT 这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
       { id = "download", head = "第 1 步：在电脑上下载助手",
         body = "插件不能联网，要靠免费开源的小助手。按 Ctrl+C 复制下面的地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
@@ -37,7 +37,7 @@ local TEXT = {
       { id = "consent", head = "第 5 步：点「允许读取」",
         body = "授权时浏览器会打开 ForeverLink 网页。游戏是全屏的话按 Alt+Tab 切出去看。确认上面是你的角色，点「允许读取」，然后回到 AI。同一个魔兽账号下的小号也一起授权了：AI 看的是你最近登录的角色，想问哪个就先登录哪个。" },
       { id = "ask", head = "好了，直接问",
-        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ForeverLink，千问办公开启 foreverlink，Kimi 工作直接问。出现「ForeverLink · 只读」就是连上了。" },
+        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ForeverLink，千问办公开启 foreverlink。试着问「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」" },
       { id = "trouble", head = "卡住了？",
         body = "在游戏聊天框输入 /flk guide 重看教程。\n有问题欢迎反馈：GitHub 或 X @hubeiqiao", copy = ISSUES },
     },
@@ -48,7 +48,7 @@ local TEXT = {
     nudge = "Finish setup: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
       { id = "intro", head = "Let your AI read your character",
-        body = "Install a helper on your computer to connect ChatGPT or Claude, then ask “What should I craft for gold at today’s prices?”. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
+        body = "Install a helper on your computer to connect ChatGPT or Claude, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the helper on this PC",
         body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
@@ -59,12 +59,16 @@ local TEXT = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
         { id = "claude", name = "Claude", copy = MCP,
-          body = "Claude: Customize → Connectors → Add custom connector. Name it ForeverLink, paste the address below, Add, then Connect. Other AI apps: paste this address where they add a custom connector." },
+          body = "The website’s Open Claude button fills in the form. Check the URL below, then click Continue, Connect and Allow read access. To add it manually, copy the URL below." },
+        { id = "gemini", name = "Gemini", copy = MCP,
+          body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below, sign in, and click Allow read access." },
+        { id = "grok", name = "Grok", copy = MCP,
+          body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below, sign in, and click Allow read access." },
       } },
       { id = "consent", head = "Step 5: click “Allow read access”",
         body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },
       { id = "ask", head = "Done. Just ask",
-        body = "Start a new chat and ask like you’d ask a friend. In ChatGPT, type @ForeverLink first; in Claude, make sure ForeverLink is on. “ForeverLink · read-only” above the answer means it worked." },
+        body = "In a new chat, type @ForeverLink in ChatGPT or turn on ForeverLink in Claude. Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
       { id = "trouble", head = "Stuck?",
         body = "Type /flk guide in WoW chat to reopen this guide.\nQuestions or bugs? GitHub or X @hubeiqiao", copy = ISSUES },
     },
@@ -150,7 +154,7 @@ local function build()
   f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
   f.status:SetPoint("TOPRIGHT", -24, -42)
 
-  -- App tabs (step 3 only).
+  -- Four 96 px tabs and three 4 px gaps fit within the 512 px content width.
   f.tabs = {}
   for i = 1, 4 do
     local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")

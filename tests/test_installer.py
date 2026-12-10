@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import ntpath
@@ -14,9 +14,13 @@ from unittest.mock import Mock, call, patch
 import xml.etree.ElementTree as ET
 
 from installer import foreverlink_setup as setup
+from forever_config import account_scope, load_config
 from helper_mark import MARK
 import launch_agent
 import processes
+
+TOKEN = 'synthetic-reinstall-upload-credential-0123456789'
+OTHER_TOKEN = 'synthetic-unrelated-upload-credential-0123456789'
 
 
 def system_utility(name):
@@ -103,26 +107,20 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(setup.install_addon(source, game))
         self.assertFalse((game / 'Interface/ForeverLink Backups').exists())
 
-    def test_config_defaults_to_automatic_discovery_and_leaves_existing_bytes(self):
+    def test_config_defaults_to_automatic_discovery(self):
         game = self.make_game(self.root / 'World of Warcraft')
-        config = self.root / 'forever.config.json'
-        self.assertTrue(setup.create_config(config, game))
-        data = json.loads(config.read_text(encoding='utf-8'))
+        data = setup.config_defaults(game)
         self.assertEqual(data['wow_dir'], str(game))
         self.assertIsNone(data['account'])
         self.assertEqual(data['character'], {'name': None, 'realm': None})
         self.assertEqual(data['state_dir'], '.forever-state')
         self.assertIsNone(data['python'])
         self.assertIsNone(data['news_node'])
-        private = b'{"mode":"cloud","character":{"name":"Demohunter"}}\n'
-        config.write_bytes(private)
-        self.assertFalse(setup.create_config(config, game))
-        self.assertEqual(config.read_bytes(), private)
 
     def test_existing_save_and_advanced_choice_never_prompt_in_setup(self):
         game = self.make_game(self.root / 'Game')
         config = self.root / 'forever.config.json'
-        setup.create_config(config, game)
+        config.write_text(json.dumps(setup.config_defaults(game)), encoding='utf-8')
         saved = game / 'WTF/Account/FixtureA/SavedVariables'
         saved.mkdir(parents=True)
         body = json.dumps({'name': 'Fixture Hunter', 'realm': 'FixtureGroup', 'level': 42, 'class': 'HUNTER'})
@@ -235,6 +233,7 @@ class InstallerTest(unittest.TestCase):
                     patch.object(setup, 'permanent_home', return_value=self.root / lang), \
                     patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
                     patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
+                    patch.object(launch_agent, 'launchd_location', return_value=(self.root / 'absent.plist', 'gui/501')), \
                     patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
                     patch.object(setup, 'install_task'), \
                     patch.object(setup.pair_page, 'open_page', return_value=setup.pair_page.PORT_BUSY) as open_page, \
@@ -246,6 +245,141 @@ class InstallerTest(unittest.TestCase):
                 self.assertNotIn(t['guide_error'], output.getvalue())
                 open_page.assert_called_once_with(self.root / lang / setup.CONFIG,
                                                   wait=25, serve=False, report_errors=False)
+
+    def check_reinstall(self, platform, source='job', rejection=None, *, choose=False, stale_pending=False):
+        game = self.make_game(self.root / 'Game')
+        previous_game = self.make_game(self.root / 'Other game') if rejection == 'game' else game
+        home = self.root / 'Application Support/ForeverLink'
+        config = home / setup.CONFIG
+        previous = {'installed': config, 'legacy': home.with_name('ForeverMCP') / setup.CONFIG,
+                    'job': self.root / 'Source checkout/cloud.forever.config.json'}[source]
+        previous.parent.mkdir(parents=True)
+        account = 'Fixture账号'
+        wow_dir = previous_game if source == 'installed' else previous_game.parent
+        previous_data = {'mode': 'cloud', 'wow_dir': os.path.relpath(wow_dir, previous.parent),
+                         'account': account, 'cloud_token': TOKEN, 'state_dir': 'old state',
+                         'cloud_pairing': {'code': 'SYNTHETIC'}, 'character': {'name': 'Previous Hunter'}}
+        if rejection == 'origin':
+            previous_data['cloud_origin'] = 'https://other.fixture.example'
+        scope = account_scope(previous_data, previous_game, account)
+        alternate_scope = account_scope({}, game, 'FixtureB')
+        wrong_scope = account_scope({'cloud_origin': 'https://other.fixture.example'}, game, 'FixtureC')
+        wrong_game_scope = account_scope({}, self.root / 'Old Game', 'FixtureC')
+        if platform == 'win32' or source == 'installed':
+            previous_data['cloud_scope'] = scope
+        if stale_pending:
+            previous_data['account_pending'] = 'save'
+        previous_data['cloud_identities'] = {alternate_scope: {'cloud_token': TOKEN},
+                                              wrong_scope: {'cloud_token': OTHER_TOKEN},
+                                              wrong_game_scope: {'cloud_token': OTHER_TOKEN}}
+        fixture = previous
+        if rejection == 'symlink':
+            fixture = previous.with_name('target.json')
+        fixture.write_text(json.dumps(previous_data, ensure_ascii=False), encoding='utf-8')
+        if os.name == 'nt':
+            # Elevated runners may default the file owner to the Administrators group.
+            processes.run([processes.windows_utility('icacls'), str(fixture), '/setowner',
+                           f'*{processes.windows_sid()}'], check=True, capture_output=True)
+        if rejection == 'symlink':
+            try:
+                previous.symlink_to(fixture)
+            except OSError as error:
+                if os.name == 'nt' and error.winerror == 1314:
+                    self.skipTest('Windows symlink creation requires Developer Mode or privilege')
+                raise
+        original = fixture.read_bytes()
+        args = [str(self.root / 'companion'), '--config', str(previous)]
+        log = self.root / 'companion.log'
+        plist = self.root / 'companion.plist'
+        if source == 'job' and platform == 'darwin':
+            plist.write_bytes(launch_agent.launchd_plist(args, log))
+        task_xml = launch_agent.windows_task(args, log).encode('utf-16')
+        query = SimpleNamespace(returncode=0, stdout=task_xml)
+        output, errors = StringIO(), StringIO()
+        t = setup.TEXT['en']
+        ownership = nullcontext()
+        if rejection == 'owner':
+            ownership = (patch.object(setup, 'windows_config_owned_by_user', return_value=False) if os.name == 'nt'
+                         else patch.object(setup.os, 'getuid', return_value=fixture.stat().st_uid + 1))
+        with patch.object(setup.sys, 'platform', platform), patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'permanent_home', return_value=home), \
+                patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
+                patch.object(launch_agent, 'launchd_location', return_value=(plist, 'gui/501')) as location, \
+                patch.object(setup, 'task_call', return_value=query) as task, \
+                patch.object(setup, 'pause_existing_companion', return_value=False), \
+                patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
+                patch.object(setup, 'install_task') as install, patch.object(setup, 'open_guide', return_value=0), \
+                patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')) as remote, \
+                ownership, redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(setup.run_setup(str(game), False, False, t, choose=choose), 0)
+
+        install.assert_called_once_with(config, already_stopped=False)
+        remote.assert_not_called()
+        if source == 'installed':
+            location.assert_not_called()
+            task.assert_not_called()
+        elif platform == 'win32':
+            task.assert_called_once_with('/Query', '/XML', '/HRESULT', allowed=None)
+        else:
+            location.assert_called_once_with()
+        if source != 'installed' or not (choose or stale_pending):
+            self.assertEqual(fixture.read_bytes(), original)
+        settings = json.loads(config.read_text(encoding='utf-8'))
+        self.assertNotIn(TOKEN, output.getvalue() + errors.getvalue())
+        self.assertNotIn(OTHER_TOKEN, output.getvalue() + errors.getvalue())
+        if rejection or choose:
+            self.assertNotIn('cloud_token', settings)
+            self.assertEqual(settings['account_pending'], 'choice' if choose else 'first')
+            self.assertNotIn(t['kept'], output.getvalue())
+            if choose:
+                self.assertEqual(settings['cloud_identities'][scope]['cloud_token'], TOKEN)
+            else:
+                self.assertNotIn('cloud_identities', settings)
+        else:
+            config_data = load_config(config)
+            self.assertEqual((config_data.game, config_data.account, config_data.write_token), (game, account, TOKEN))
+            self.assertNotIn('account_pending', settings)
+            self.assertEqual(output.getvalue().splitlines().count(t['kept']), 1)
+            self.assertEqual(output.getvalue().splitlines()[-1], t['done_linked'].format(restart=''))
+            if source != 'installed':
+                self.assertEqual(settings['cloud_scope'], scope)
+                self.assertEqual(settings['cloud_identities'], {alternate_scope: {'cloud_token': TOKEN}})
+                self.assertEqual(settings['state_dir'], '.forever-state')
+                self.assertNotIn('cloud_pairing', settings)
+                self.assertNotIn('character', settings)
+                if os.name != 'nt':
+                    self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+
+    def test_reinstall_reuses_the_installed_config_without_querying_jobs(self):
+        self.check_reinstall('win32', 'installed')
+
+    def test_reinstall_clears_a_stale_approval_flag_on_the_linked_install(self):
+        self.check_reinstall('win32', 'installed', stale_pending=True)
+
+    def test_reinstall_reuses_the_launch_agent_config(self):
+        self.check_reinstall('darwin')
+
+    def test_reinstall_reuses_the_windows_scheduled_task_config(self):
+        self.check_reinstall('win32')
+
+    def test_reinstall_falls_back_to_the_legacy_mac_config(self):
+        self.check_reinstall('darwin', 'legacy')
+
+    def test_reinstall_ignores_a_config_for_a_different_game(self):
+        self.check_reinstall('darwin', rejection='game')
+
+    def test_reinstall_ignores_a_config_for_a_different_cloud_origin(self):
+        self.check_reinstall('win32', rejection='origin')
+
+    def test_reinstall_ignores_a_symlinked_config(self):
+        self.check_reinstall('darwin', rejection='symlink')
+
+    def test_reinstall_ignores_a_config_owned_by_another_user(self):
+        self.check_reinstall('win32', rejection='owner')
+
+    def test_reinstall_keeps_the_previous_scope_for_an_explicit_account_switch(self):
+        self.check_reinstall('win32', choose=True)
 
     def test_mac_folder_picker_is_used_on_a_terminal_and_skipped_without_one(self):
         candidates = [self.make_game(self.root / 'World of Warcraft'),
@@ -307,6 +441,7 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup.pair_page, 'create_shortcut', return_value=self.root / 'Pairing.url'), \
                 patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/?ticket=synthetic'), \
                 patch.object(setup.pair_page.webbrowser, 'open', return_value=True) as browser, \
+                patch.object(setup, 'task_call', return_value=SimpleNamespace(returncode=2)), \
                 patch.object(setup, 'install_task') as task, redirect_stdout(output):
             self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT[language]), 0)
 
@@ -449,7 +584,7 @@ class InstallerTest(unittest.TestCase):
     def test_uninstall_removes_its_shortcut_and_leaves_game_and_settings(self):
         game = self.make_game(self.root / 'World of Warcraft')
         config = self.root / 'forever.config.json'
-        setup.create_config(config, game)
+        config.write_text(json.dumps(setup.config_defaults(game)), encoding='utf-8')
         desktop = self.root / 'Desktop'
         desktop.mkdir()
         target = desktop / 'ForeverLink Pairing.url'

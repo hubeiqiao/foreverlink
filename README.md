@@ -46,7 +46,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
 2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens **ForeverLink Pairing**.
 3. If the page is waiting for your character, log in to WoW and type `/reload`. Check your character, click **Approve and link this browser**, then **Confirm link**. If your AI runs in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm.
-4. Add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server in ChatGPT, Claude, Kimi, Doubao, Qwen Work, or WorkBuddy. Select OAuth and connect.
+4. Add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server in ChatGPT, Claude, Gemini, Grok, Kimi, Doubao, Qwen Work, or WorkBuddy. Select OAuth and connect.
 5. Click **Allow read access** on the ForeverLink page, then ask in your AI app. In a new ChatGPT chat, select `@ForeverLink` first.
 
 See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide. If you closed the pairing page, double-click **ForeverLink Pairing** on your desktop.
@@ -85,8 +85,10 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
+
+Gemini custom apps are US only, for ages 18+ with a personal Google account. On [Gemini web](https://gemini.google.com/), go to **Settings → Connected Apps → Custom apps → Add a custom app**. Paste `https://mcp.wowforeverlink.com/mcp`, sign in, and choose **Allow read access** once server sign-in is enabled. See [Google’s Gemini help](https://support.google.com/gemini/answer/17209137).
 
 | Tool | Views |
 | --- | --- |
@@ -226,6 +228,11 @@ Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute
 In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
 
 ### Other MCP apps
+
+- **Gemini web** — Go to **gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app** and paste `https://mcp.wowforeverlink.com/mcp`. Custom apps require a personal Google Account and are available in the US for ages 18 and up.
+- **Grok (paid plans)** — Go to `grok.com/connectors`, choose **New Connector → Custom**, and paste `https://mcp.wowforeverlink.com/mcp`.
+- **Perplexity (Pro)** — Go to **Settings → Connectors → + Custom connector → Remote** and paste `https://mcp.wowforeverlink.com/mcp`.
+- **Le Chat** — Go to **Connectors → + Add Connector → Custom MCP Connector** and paste `https://mcp.wowforeverlink.com/mcp`.
 
 Desktop apps that support remote MCP with browser sign-in, such as WorkBuddy, Doubao, Qwen Work and Kimi, can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
 
