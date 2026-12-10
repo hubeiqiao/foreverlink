@@ -3,9 +3,14 @@ name: Upload to WoWInterface
 # The BigWigs packager has no WoWInterface game type for Forever, so this
 # uploads the GitHub release zip through the WoWInterface API instead.
 on:
-  workflow_run:
-    workflows: [Release addon]
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      WOWI_API_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -17,10 +22,9 @@ permissions:
 
 jobs:
   upload:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Download release zip
         env:

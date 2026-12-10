@@ -842,14 +842,14 @@ class CloudUploader(Uploader):
         return self.usage['bytes']
 
     def poll_due(self, now):
-        from sync import note_pause
+        from sync import retry_after
 
         if self.fallback_upload_at is not None and now >= self.fallback_upload_at:
             self.fallback_upload_at = None
             return True
         if not self.socket or not self.status_supported or now < self.status_poll_at:
             return False
-        self.status_poll_at = now + 28
+        self.status_poll_at = now + 120
         token = self.get_token()
         request = urllib.request.Request(self.origin + '/live/status', headers={'Authorization': 'Bearer ' + token})
         try:
@@ -864,16 +864,23 @@ class CloudUploader(Uploader):
             if error.code in (404, 405):
                 self.status_supported = False
                 return False
-            note_pause(self.pause, error)
-            raise
+            wait = retry_after(error)
+            if wait:
+                self.status_poll_at = max(self.status_poll_at, now + wait)
+            error.close()
+        except (OSError, ValueError):
+            pass
+        return False
 
     def send(self, state, market_body, market_digest):
         from sync import paused_for, retry_after
 
         active = state.get('heartbeat', {}).get('gameRunning') is True
-        if self.disabled or not (active or self.was_active):
+        history_pending = any(state.get(key, {}).get(rows) for key, rows in (
+            ('farm', 'events'), ('combat', 'encounters')))
+        if self.disabled or not (active or self.was_active or history_pending):
             return None
-        self.closing = not active and self.was_active
+        self.closing = not active and (self.was_active or history_pending)
         self.was_active = self.was_active or active
         now = time.monotonic()
         if now < self.retry_at or paused_for(self.pause):
@@ -881,9 +888,10 @@ class CloudUploader(Uploader):
         connected = bool(active and self.socket and self.socket.connected)
         if connected:
             self.fallback_upload_at = None
-        self.checkpoint_due = self.force_checkpoint or (self.socket is not None and now >= self.checkpoint_by)
+        self.checkpoint_due = self.force_checkpoint or (self.socket is not None and (
+            self.checkpoint_by == 0 or not connected and now >= self.checkpoint_by))
         requested = active and not connected and not self.checkpoint_due and self.poll_due(now)
-        urgent = requested or self.checkpoint_due or (self.closing and (self.adaptive or self.socket))
+        urgent = requested or self.checkpoint_due or (self.closing and (history_pending or self.adaptive or self.socket))
         if now < self.next_attempt and not urgent:
             return False
         used = self.used_today()
@@ -1107,7 +1115,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
 
         renew = (lambda old, new: store_renewed_token(config_path, old, new)) if config_path else None
         if not once:
-            live_socket = LiveSocket(origin, get_token, files['pause'], renew)
+            live_socket = LiveSocket(origin, get_token, state_file.with_name(f'cloud-socket-pause.{target}'), renew)
         uploader = CloudUploader(origin, get_token, market_file.with_suffix(f'.{target}-market.sent'), cloud_interval,
                                  usage=state_file.with_name(f'cloud-usage.{target}.json'),
                                  socket=live_socket, renew=renew, force_checkpoint=once, **files)

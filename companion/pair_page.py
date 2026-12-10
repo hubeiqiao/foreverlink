@@ -26,7 +26,9 @@ from urllib.parse import parse_qs
 
 import processes
 from cloud_client import link_browser, pairing, write_private_bytes
-from forever_config import account_folders, choose_pending_account, cloud_origin, load_config
+from forever_config import (
+    account_folders, approve_pending_account, choose_pending_account, cloud_origin, load_config, pending_player,
+)
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, upload_status
 
@@ -61,6 +63,9 @@ def proof(secret, purpose, instance, challenge):
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
+        'approve': 'Approve this account',
+        'preview': 'WoW account folder: {account}. Character: {name}.',
+        'preparing': 'Preparing your Cloud connection…',
         'intro': 'Link this browser once. After that, choose Allow on the ForeverLink page your AI app opens. No code needed.',
         'public': 'Open the ForeverLink Pairing desktop shortcut to connect an assistant.',
         'link': 'Link this browser', 'alt': 'Use a pairing code instead',
@@ -82,6 +87,9 @@ TEXT = {
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
+        'approve': '批准此账号',
+        'preview': '魔兽账号文件夹：{account}。角色：{name}。',
+        'preparing': '正在准备云连接…',
         'public': '请打开桌面上的 ForeverLink 配对快捷方式来连接 AI 助手。',
         'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
         'link': '关联此浏览器', 'alt': '改用配对码',
@@ -136,7 +144,16 @@ def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
 
 
-def render_account(t, pending, folders):
+def render_account(t, pending, folders, preview):
+    if preview:
+        account, name, ticket = preview
+        return f"""<form class="account" action="/approve" method="post">
+<p>{escape(t['preview'].format(account=account, name=name))}</p>
+<input type="hidden" name="preview" value="{ticket}">
+<button class="primary" type="submit">{escape(t['approve'])}</button>
+</form>"""
+    if pending == 'register':
+        return f'<p>{escape(t["preparing"])}</p>'
     if pending not in ('first', 'choice', 'save'):
         return ''
     if pending == 'save' or pending == 'first' and len(folders) <= 1:
@@ -154,9 +171,11 @@ def render_account(t, pending, folders):
 </form>"""
 
 
-def render(t, found, message, nonce, authorized, pending=None, folders=()):
+def render(t, found, message, nonce, authorized, pending=None, folders=(), preview=None):
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
+    elif pending:
+        body = ''
     elif found:
         until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
         count = found.get('active_connections')
@@ -182,7 +201,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
     # Recheck a new installation for incoming account folders. Leave a visible account form in place.
-    if authorized and pending == 'first' and len(folders) <= 1:
+    if authorized and not preview and (pending in ('save', 'register') or pending == 'first' and len(folders) <= 1):
         refresh = '<meta http-equiv="refresh" content="10">'
     elif found and not (pending in ('first', 'choice') and folders):
         refresh = '<meta http-equiv="refresh" content="60">'
@@ -198,7 +217,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <main>
 <h1>{escape(t['title'])}</h1>
 {alert}
-{render_account(t, pending, folders) if authorized else ''}
+{render_account(t, pending, folders, preview) if authorized else ''}
 {body}
 </main>
 </html>"""
@@ -325,27 +344,37 @@ class Handler(BaseHTTPRequestHandler):
             message, found = flash[1]
         else:
             message, found = None, None
-        if session and found is None and message is None:
+        nonce = secrets.token_urlsafe(16)
+        pending, folders, preview = None, [], None
+        cloud = ''
+        try:
+            settings = read_json(self.server.config) or {}
+            cloud = cloud_origin(settings)
+            if session:
+                session.pop('preview', None)
+                if settings.get('account_pending'):
+                    pending = settings['account_pending']
+                    config = load_config(self.server.config)
+                    folders = [folder.name for folder in account_folders(config.game)]
+                    player = pending_player(config)
+                    if player:
+                        account = player.saved.parent.name
+                        ticket = secrets.token_urlsafe(16)
+                        preview = (account, player.name, ticket)
+                        session['preview'] = (ticket, account, player.id)
+                elif settings.get('mode') == 'cloud' and settings.get('account') and not settings.get('cloud_token'):
+                    pending = 'register'
+        except (OSError, ValueError):
+            if session and pending:
+                message = t['choose_failed']
+        if session and not pending and found is None and message is None:
             try:
                 found = pairing(self.server.config, mint=False)
             except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
                 message = failure_message(t, error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-        nonce = secrets.token_urlsafe(16)
-        pending, folders = None, []
-        # Link this browser redirects to Cloud, and form-action also governs where a form's redirect may go.
-        try:
-            settings = read_json(self.server.config)
-            cloud = cloud_origin(settings if isinstance(settings, dict) else {})
-            if session and isinstance(settings, dict) and settings.get('account_pending'):
-                config = load_config(self.server.config)
-                pending = config.account_pending
-                if pending in ('first', 'choice'):
-                    folders = [folder.name for folder in account_folders(config.game)]
-        except (OSError, ValueError):
-            cloud = ''
-        page = render(t, found, message, nonce, bool(session), pending, folders).encode()
+        page = render(t, found, message, nonce, bool(session), pending, folders, preview).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
@@ -360,11 +389,22 @@ class Handler(BaseHTTPRequestHandler):
         session = self.session()
         if not session:
             return self.send(403)
-        if self.path not in ('/code', '/new', '/link', '/account'):
+        if self.path not in ('/code', '/new', '/link', '/account', '/approve'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
         if self.path == '/account':
             return self.save_account(t, session)
+        if self.path == '/approve':
+            try:
+                preview = session.pop('preview', None)
+                if not preview or self.account_field('preview') != preview[0]:
+                    raise ValueError('The approval preview has changed.')
+                approve_pending_account(self.server.config, *preview[1:])
+            except (OSError, ValueError, subprocess.SubprocessError):
+                key = secrets.token_urlsafe(9)
+                session['flash'] = (key, (t['choose_failed'], None))
+                return self.send(303, headers={'Location': '/?m=' + key})
+            return self.send(303, headers={'Location': '/'})
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -387,14 +427,17 @@ class Handler(BaseHTTPRequestHandler):
         session['flash'] = (key, result)
         self.send(303, headers={'Location': '/?m=' + key})
 
-    def save_account(self, t, session):
+    def account_field(self, field):
         length = self.headers.get('Content-Length', '')
         if not re.fullmatch(r'[0-9]{1,4}', length) or not 0 < int(length) <= 4096:
-            return self.send(400)
+            raise ValueError('Invalid account form.')
+        fields = parse_qs(self.rfile.read(int(length)).decode('ascii'), max_num_fields=1, errors='strict')
+        value, = fields.get(field, [])
+        return value
+
+    def save_account(self, t, session):
         try:
-            fields = parse_qs(self.rfile.read(int(length)).decode('ascii'), max_num_fields=1, errors='strict')
-            account, = fields.get('account', [])
-            choose_pending_account(self.server.config, account)
+            choose_pending_account(self.server.config, self.account_field('account'))
         except (OSError, ValueError, subprocess.SubprocessError):
             key = secrets.token_urlsafe(9)
             session['flash'] = (key, (t['choose_failed'], None))

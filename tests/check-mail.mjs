@@ -1,4 +1,12 @@
 import assert from 'node:assert/strict'
+import {mailboxCapture} from '../server/live-tools.mjs'
+
+const expired = mailboxCapture({sections: {mail: {eventTime: 1, data: {
+  mails: [{kind: 'own_character', days: 1, money: 200, items: [[101, 20]]}],
+}}}}, 3 * 86400)
+assert.equal(expired.counts.get(101), undefined)
+assert.equal(expired.money, 0)
+assert.equal(expired.meta.as_of, new Date(1000).toISOString())
 import {test} from 'node:test'
 import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {resolveTool} from '../server/tool-query.mjs'

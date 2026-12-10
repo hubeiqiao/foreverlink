@@ -8,6 +8,15 @@ from sync import note_pause, paused_for
 
 
 class OperationsTests(unittest.TestCase):
+    def test_wowinterface_upload_requires_the_published_complete_release(self):
+        project = Path(__file__).resolve().parents[1]
+        helper = (project / '.github/workflows/helper.yml').read_text()
+        wowi = (project / '.github/workflows/wowi.yml').read_text()
+        self.assertRegex(helper, r'upload-wowi:\s+needs: attach-release')
+        self.assertIn('uses: ./.github/workflows/wowi.yml', helper)
+        self.assertIn('workflow_call:', wowi)
+        self.assertNotIn('workflow_run:', wowi)
+
     def test_global_retry_after_survives_a_new_uploader(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'pause'

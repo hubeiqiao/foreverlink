@@ -21,7 +21,7 @@ Windows SmartScreen may show **Windows protected your PC** because the executabl
 
 After the checksum and attestation pass, double-click **ForeverLinkSetup.exe**. The bundled helper installs the addon, links your browser, and starts the companion now and at sign-in.
 
-Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, run `/reload`, and rerun setup. To change the approved account, rerun the installer with `--choose-account`.
+Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, and run `/reload`. Open **ForeverLink Pairing** and approve the displayed folder and character. To change the approved account, rerun the installer with `--choose-account`.
 
 If setup asks you to restart WoW, quit the game completely and reopen it. Log in to your character. Setup opens the local pairing guide in your browser. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
 
@@ -70,6 +70,6 @@ Then delete `%LOCALAPPDATA%\ForeverLink` and the companion log.
    - **Another client** gets an MCP configuration you can copy into that client’s settings.
 5. Restart WoW if it was open, enable **ForeverLink** at character selection and log in. Run `/reload`, then `/flk`. If setup reports a missing live capture, run `/flk sync` and rerun setup to check capture and companion health.
 
-For source installs that upload data, set `account` in `forever.config.json` to your approved folder under `_forever_\WTF\Account` before starting the companion. The companion requires this setting for hosted uploads.
+For ForeverLink Cloud, the source wizard uses the same account approval as the helper. For a self-hosted Worker, set `account` in `forever.config.json` to your approved folder under `_forever_\WTF\Account` before starting the companion.
 
 For a preview with default selections, run `npm run setup -- --dry-run --yes` from the ForeverLink folder. Omit `--yes` to preview the interactive choices. With `--yes`, setup prints client settings and skips optional approvals.

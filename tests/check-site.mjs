@@ -1,6 +1,7 @@
 // Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
 // guides, the required disclaimer, and wording the site must never use.
 import assert from 'node:assert/strict'
+import {verifySiteDownloads} from '../server/deploy.mjs'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
@@ -186,6 +187,11 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   assert.equal(await head.text(), '')
 }
 
+const english = await (await get('/')).text()
+assert.match(english, /characters in the selected WoW account/i)
+assert.match(english, /Log in<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
+assert.match(english, /Addon only: [^\n]+<a href="https:\/\/addons\.wago\.io\//)
+
 // Assistant logos and the display font.
 for (const path of ['/', '/zh']) {
   const html = await (await get(path)).text()
@@ -231,8 +237,10 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(await (await proxy('sha256sums?tag=v1.2.3', upstream)).text(), 'checksum')
   assert.equal(await (await proxy('mac?tag=v1.2.3', upstream, {method: 'HEAD'})).text(), '')
   assert.equal(calls.length, 6)
+  assert.equal(await verifySiteDownloads(upstream), 'v1.2.3')
   assert.equal((await proxy('mac?tag=v1%2F..', upstream)).status, 400)
   binaryFailure = true
+  await assert.rejects(verifySiteDownloads(upstream), /complete immutable helper release/)
   for (const path of ['mac', 'windows']) {
     const response = await proxy(path, upstream)
     assert.equal(response.status, 503)

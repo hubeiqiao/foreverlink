@@ -12,7 +12,7 @@ The script downloads `ForeverLinkSetup-macos` and `SHA256SUMS.txt` through `wowf
 
 If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup finds multiple installs without an interactive terminal, it prints the first folder found and uses it. If setup asks you to restart WoW, quit and reopen it, then log in to your character.
 
-Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, run `/reload`, and rerun setup. To change the approved account, run the installed helper in Terminal with `--choose-account`.
+Choose your WoW account when setup shows the first character it will upload. Uploads begin after approval. If setup finds no character save, enable ForeverLink in game, log in, and run `/reload`. Open **ForeverLink Pairing** and approve the displayed folder and character. To change the approved account, run the installed helper in Terminal with `--choose-account`.
 
 Setup opens your default browser to link it to ForeverLink Cloud and opens the local pairing guide at `http://127.0.0.1:47615/`. To reopen the guide, use **ForeverLink Pairing** on your desktop. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
 

@@ -228,6 +228,8 @@ def upload_token(origin, configured=None):
 
 
 def refresh(config, player, *, attempts=1, manual=False):
+    if config.cloud and not config.write_token:
+        raise ValueError('Finish ForeverLink Cloud registration in the pairing guide.')
     target = config.state_dir
     def waiting():
         print("Waiting for the companion's snapshot refresh…", file=sys.stderr, flush=True)

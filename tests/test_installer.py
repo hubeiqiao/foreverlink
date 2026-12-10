@@ -131,10 +131,34 @@ class InstallerTest(unittest.TestCase):
             self.assertIn('First, level 42, class MAGE', win.user32.MessageBoxW.call_args.args[1])
             self.assertEqual(json.loads(config.read_text())['account'], 'Approved')
 
+            data = json.loads(config.read_text())
+            data.update(mode='cloud', cloud_token='a' * 64, cloud_pairing={'code': 'fixture'})
+            config.write_text(json.dumps(data))
             win.user32.MessageBoxW.side_effect = [7, 6]
             second = setup.select_account(config, game, setup.TEXT['en'], choose=True)
             self.assertEqual(second.name, 'Second')
             self.assertEqual(json.loads(config.read_text())['account'], 'Other')
+            self.assertNotIn('cloud_token', json.loads(config.read_text()))
+            self.assertNotIn('cloud_pairing', json.loads(config.read_text()))
+            win.user32.MessageBoxW.side_effect = [6]
+            setup.select_account(config, game, setup.TEXT['en'], choose=True)
+            self.assertEqual(json.loads(config.read_text())['cloud_token'], 'a' * 64)
+
+    def test_declining_a_saved_account_can_wait_for_a_different_folder(self):
+        game = self.make_game(self.root / 'Game')
+        config = self.root / 'forever.config.json'
+        setup.create_config(config, game)
+        saved = game / 'WTF/Account/FixtureA/SavedVariables'
+        saved.mkdir(parents=True)
+        (saved / 'ForeverLink.lua').write_text(
+            'ForeverLinkDB = { last = { player = { t = 100, body = '
+            + json.dumps(json.dumps({'name': 'FixtureA', 'realm': 'SyntheticGroup'})) + ' } } }')
+        (game / 'WTF/Account/FixtureB').mkdir()
+        with patch.object(setup.sys, 'platform', 'win32'), patch.object(setup.ctypes, 'windll', create=True) as win:
+            win.user32.MessageBoxW.return_value = 7
+            self.assertIsNone(setup.select_account(config, game, setup.TEXT['en'], choose=True))
+        data = json.loads(config.read_text())
+        self.assertEqual((data['account'], data['account_pending']), ('FixtureB', 'save'))
 
     def test_empty_accounts_can_be_chosen_in_a_mac_terminal_or_deferred(self):
         game = self.make_game(self.root / 'World of Warcraft')
@@ -346,7 +370,7 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((home / 'companion/gear_export.lua').exists())
         self.assertTrue((home / 'companion/helper_mark.py').is_file())
         self.assertTrue((home / 'data/forever_content.json').is_file())
-        self.assertEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
+        self.assertNotEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
         if existing:
             self.assertEqual((addon / 'ForeverLink.lua').read_text(encoding='utf-8'), 'existing')
         settings = json.loads(config.read_text(encoding='utf-8'))
@@ -354,13 +378,12 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(settings['account'], 'FixtureA' if existing else None)
         self.assertEqual(settings['account_pending'], 'save' if existing else 'first')
         refresh.assert_not_called()
-        cloud.assert_called_once_with(config, 'register')
+        cloud.assert_not_called()
         task.assert_called_once_with(config, already_stopped=False)
-        self.assertEqual(browser.call_args_list, [call(browser_link), call('http://127.0.0.1:47615/?ticket=synthetic')])
+        browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
         self.assertNotIn(browser_link, output.getvalue())
-        self.assertEqual(output.getvalue().splitlines()[-3], done)
-        self.assertIn('/reload', output.getvalue().splitlines()[-2])
-        self.assertIn('确认关联' if language.startswith('zh') else 'Confirm link', output.getvalue().splitlines()[-1])
+        self.assertEqual(output.getvalue().splitlines()[-2], done)
+        self.assertIn('/reload', output.getvalue().splitlines()[-1])
 
     def test_tasklist_filters_for_the_three_wow_images(self):
         images = ('Wow.exe', 'WowClassic.exe', 'WowForever.exe')
@@ -434,31 +457,42 @@ class InstallerTest(unittest.TestCase):
     def test_companion_opens_guide_then_binds_and_starts_with_the_first_save(self):
         game = self.make_game(self.root / 'World of Warcraft')
         config = self.root / 'forever.config.json'
-        config.write_text(json.dumps({'wow_dir': str(game), 'mode': 'cloud', 'cloud_token': 'x' * 64,
-                                      'account_pending': 'first'}))
+        origin = 'https://fixture.example'
+        config.write_text(json.dumps({'wow_dir': str(game), 'mode': 'cloud', 'cloud_origin': origin,
+                                      'cloud_token': 'x' * 64, 'account_pending': 'first'}))
         calls = []
         uploads = []
         uploaded = threading.Event()
 
         def first_save(_seconds):
             self.assertEqual(calls, ['guide'])
+            self.assertFalse((game / 'Interface/AddOns/ForeverLink/Helper.lua').exists())
             self.assertIsNone(json.loads(config.read_text()).get('account'))
             saved = game / 'WTF/Account/FixtureA/SavedVariables'
             saved.mkdir(parents=True)
             body = json.dumps({'name': 'Fixturehunter', 'realm': 'SyntheticGroup'})
             (saved / 'ForeverLink.lua').write_text(
                 'ForeverLinkDB = { last = { player = { t = 100, body = %s } } }' % json.dumps(body))
+            with self.assertRaisesRegex(ValueError, 'Approve'):
+                first_player(load_config(config))
+            from forever_config import approve_pending_account, pending_player
+            preview = pending_player(load_config(config))
+            approve_pending_account(config, 'FixtureA', preview.id)
 
         def upload(settings, player):
             calls.append('upload')
             uploads.append((settings.account, player.name))
             uploaded.set()
+            return True
 
         def follow(*_args, **_kwargs):
             self.assertTrue(uploaded.wait(5))
             self.assertEqual(calls, ['guide', 'upload'])
 
         with patch.object(setup.pair_page, 'serve_in_background', side_effect=lambda _: calls.append('guide')) as serve, \
+                patch('cloud_client.cloud_request', side_effect=[
+                    {'upload_token': 'y' * 64}, {'pairing_code': 'ABCD2345'},
+                ]) as cloud, \
                 patch.object(setup.companion.time, 'sleep', side_effect=first_save), \
                 patch.object(setup.companion, 'register_stack_dump'), \
                 patch.object(setup.companion, 'refresh_snapshot', side_effect=upload) as refresh, \
@@ -466,6 +500,9 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup.sys, 'argv', ['ForeverLink.exe']), redirect_stderr(StringIO()):
             self.assertEqual(setup.run_companion(['--config', str(config)]), 0)
         serve.assert_called_once_with(config)
+        self.assertEqual(cloud.call_args_list, [
+            call(origin, '/v1/accounts', 'POST'), call(origin, '/v1/pairing', 'POST', 'y' * 64),
+        ])
         refresh.assert_called_once()
         self.assertEqual(uploads, [('FixtureA', 'Fixturehunter')])
         self.assertEqual(json.loads(config.read_text())['account'], 'FixtureA')

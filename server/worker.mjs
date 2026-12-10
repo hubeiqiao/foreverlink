@@ -3,7 +3,7 @@ import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
-import {projectLive, projectMarket} from './live-schema.mjs'
+import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -59,10 +59,10 @@ export default {async fetch(req, env) {
   return new Response(null, {status: 204})
 }}
 
-export function normalizeUpload(path, doc) {
+export function normalizeUpload(path, doc, {hosted = false} = {}) {
   if (!record(doc) || !validGeneration(doc)) return null
-  if (path === '/snapshot') return validSnapshot(doc) ? {kind: 'snapshot', doc} : null
-  if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc} : null
+  if (path === '/snapshot') return validSnapshot(doc) ? {kind: 'snapshot', doc: hosted ? projectSnapshot(doc) : doc} : null
+  if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc: hosted ? projectCatalog(doc) : doc} : null
   const market = path === '/live/market'
   if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
   return {doc: market ? projectMarket(doc) : projectLive(doc), market}

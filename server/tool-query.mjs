@@ -145,6 +145,7 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
   return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}),
     ...(mail && capture.money ? {money: capture.money} : {}),
     ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
+    ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
     src, as_of}
 }
 

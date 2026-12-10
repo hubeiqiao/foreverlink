@@ -234,6 +234,24 @@ jobs:
                 exit 1
               fi
             done
-            if ! jq -e .isDraft release.json >/dev/null; then exit 0; fi
           fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx true; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > published.json
+          jq -e --slurpfile manifest helper-manifest.json '
+            . as $release
+            | .immutable and (.draft | not) and (.prerelease | not)
+              and any(.assets[]; .name == "helper-manifest.json" and .state == "uploaded")
+              and all($manifest[0].assets | to_entries[];
+                . as $entry | any($release.assets[]; .name == $entry.key and .state == "uploaded"
+                  and .size == $entry.value.size and .digest == ("sha256:" + $entry.value.sha256)))
+          ' published.json
+
+  upload-wowi:
+    needs: attach-release
+    uses: ./.github/workflows/wowi.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}

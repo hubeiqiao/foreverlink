@@ -51,6 +51,7 @@ function fixture(t) {
             snapshot: true, companionHeartbeat: true, capture: 'saved-variables', unrelated: 'fixture-diagnostic',
           }), stderr: 'fixture-diagnostic'}
           if (args.includes('deploy')) return {status: 0, stdout: 'MCP URL: https://fixture.workers.dev/mcp\nfixture-diagnostic'}
+          if (args.includes('--prepare-cloud-config')) return {status: 0, stdout: 'approved\n'}
           if (args.includes('--register-cloud')) return {status: 0, stdout: cloud.stdout}
           return {status: 0, stdout: 'fixture-diagnostic'}
         },
@@ -241,6 +242,10 @@ test('Cloud choice registers, installs uploading autostart, and prints pairing i
   assert.ok(output.includes('http://127.0.0.1:47615/'))
   assert.doesNotMatch(output, /fixture-diagnostic|MCP URL:|--pair\b/)
   const indices = f.calls.map(({args}) => args.at(-1))
+  const selected = f.calls.findIndex(({args}) => args.includes('--prepare-cloud-config'))
+  const registered = f.calls.findIndex(({args}) => args.includes('--register-cloud'))
+  assert.ok(selected >= 0 && selected < registered)
+  assert.ok(f.calls.some(({args}) => args.includes('--once') && !args.includes('--local')))
   assert.ok(indices.includes('--register-cloud'))
   assert.ok(indices.indexOf('--install') > indices.indexOf('--register-cloud'))
   assert.ok(indices.indexOf('--link-browser') > indices.indexOf('--register-cloud'))
@@ -252,6 +257,7 @@ test('Cloud setup falls back to the pairing code when the browser cannot be link
   const f = fixture(t)
   const output = await f.invoke('4\n', {run(command, args) {
     if (args.includes('-c')) return {status: 0, stdout: JSON.stringify(join(f.dir, 'Python/python'))}
+    if (args.includes('--prepare-cloud-config')) return {status: 0, stdout: 'approved\n'}
     if (args.includes('--register-cloud')) return {status: 0, stdout: f.cloud.stdout}
     if (args.includes('--link-browser') || args.includes('--pairing-shortcut')) return {status: 1, stdout: ''}
     return {status: 0, stdout: ''}
@@ -270,6 +276,19 @@ test('Cloud setup names the MCP URL the companion reports for an existing saved 
   assert.ok(!output.includes('mcp.wowforeverlink.com'))
   f.cloud.stdout = 'Pairing code: ABCD2345\nAdd https://evil.example/mcp" onload as a custom connector\n'
   assert.ok((await f.invoke('4\n')).includes('Add https://mcp.wowforeverlink.com/mcp as a custom connector'))
+})
+
+test('Cloud setup starts the pending guide without enrolling or uploading', async t => {
+  const f = fixture(t)
+  const output = await f.invoke('4\n', {run(command, args) {
+    f.calls.push({command, args})
+    if (args.includes('-c')) return {status: 0, stdout: JSON.stringify(join(f.dir, 'Python/python'))}
+    if (args.includes('--prepare-cloud-config')) return {status: 0, stdout: 'pending\n'}
+    return {status: 0, stdout: ''}
+  }})
+  assert.match(output, /approve the displayed folder and character/)
+  assert.ok(f.calls.some(({args}) => args.includes('--pair-page') && args.includes('--open-only')))
+  assert.ok(f.calls.every(({args}) => !args.includes('--register-cloud') && !args.includes('--once') && !args.includes('--link-browser')))
 })
 
 test('Cloud preview does not register or install uploading autostart', async t => {

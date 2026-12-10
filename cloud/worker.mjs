@@ -11,6 +11,7 @@ import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, credential, dig
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
+export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
 
 const clientMethods = ['none', 'client_secret_basic', 'client_secret_post']
@@ -90,7 +91,7 @@ async function browserLink(req, env, url) {
   const match = /^([\w-]{22})\.([\w-]{22})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(raw?.slice(linkCookie.length + 1) ?? '')
   if (!match || !await verifySignature(env, browserMessage(url.origin, match[1], match[2]), match[3])) return null
   const details = await accountStub(env, match[1]).linkDetails(match[2])
-  return details && {account: match[1], id: match[2], label: details.label}
+  return details && {account: match[1], id: match[2], ...details}
 }
 
 async function linkOffer(req, env, url) {
@@ -122,17 +123,17 @@ async function browserLinkPage(req, env, url) {
   if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
     const result = await stub.linkOfferDetails(nonce)
     if (!result) return linkPage(lang, {status: 403})
-    return linkPage(lang, {label: result.label, ticket, previous, origin: url.origin})
+    return linkPage(lang, {...result, ticket, previous, origin: url.origin})
   }
   const id = random(16)
   const result = await stub.redeemLink(nonce, id)
   if (!result) return linkPage(lang, {status: 403})
-  return linkPage(lang, {label: result.label, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
+  return linkPage(lang, {...result, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, {label, ticket, previous, origin, status = 200, headers}) {
+function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
-  const character = label ? t.character(escapeHtml(label)) : t.waitingForSave
+  const character = label ? t.character(escapeHtml(label)) : saved ? t.saveReceived : t.waitingForSave
   const [title, body] = ticket ? [t.confirmLinkTitle, character]
     : status === 200 ? [t.linkedTitle, t.linkedBody(character)] : [t.expiredTitle, t.expiredBody]
   const confirmation = ticket ? `
@@ -253,7 +254,7 @@ const strings = {
     hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
-    waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
+    saveReceived: 'Your first save has been received.', waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
     confirmLinkTitle: 'Link this browser',
     replaceLink: label => label ? `This browser is linked to <strong>${label}</strong>. Confirming will replace that link.`
       : 'This browser is linked to a different ForeverLink account. Confirming will replace that link.',
@@ -277,6 +278,7 @@ const strings = {
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
+    saveReceived: '已收到你的首次存档。',
     waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
     confirmLinkTitle: '关联此浏览器',
     replaceLink: label => label ? `此浏览器已关联到 <strong>${label}</strong>。确认后将替换当前关联。`
@@ -336,13 +338,13 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
   if (linked && !confirmation && !entry) {
-    confirmation = {label: linked.label, ticket: null}
+    confirmation = {...linked, ticket: null}
   }
   message = t.messages[message] ?? message
   const provider = t.provider(redirects.get(redirect))
   const detail = confirmation && (confirmation.label
     ? t.character(escapeHtml(confirmation.label))
-    : t.waitingForSave + (confirmation.expires ? ' ' + t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)) : ''))
+    : confirmation.saved ? t.saveReceived : t.waitingForSave + (confirmation.expires ? ' ' + t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)) : ''))
   const host = new URL(redirect).host
   return page(`<!doctype html>
 <html lang="${t.lang}">
@@ -583,7 +585,7 @@ ${post ? alert(zh ? '凭证无效，或账号已删除。' : 'The receipt is inv
 <form method="post" action="/manage"><label>${zh ? '删除凭证' : 'Deletion receipt'}
 <input name="receipt" required maxlength="66" autocomplete="off" spellcheck="false"></label>
 <div class="actions"><button type="submit">${zh ? '永久删除账号' : 'Permanently delete account'}</button></div></form>`}
-</main></html>`, 'self', post && !deleted ? 403 : 200)
+</main></html>`, 'self', post && !deleted ? 403 : 200, {'Referrer-Policy': 'same-origin'})
 }
 
 function basicCredentials(request) {
