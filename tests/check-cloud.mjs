@@ -1796,8 +1796,9 @@ await test('whoami uses migrated daily summaries and empty batches leave history
     updatedAt: at, farm: {id: 'fixture-a', events: []}}
   assert.equal((await f.put('/live', owner.upload_token, state)).status, 204)
   const mcp = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})).json()
-  assert.deepEqual(mcp.result.structuredContent.sources.combatAndFarmHistory.farm,
-    {count: 1, as_of: new Date((at - 60) * 1000).toISOString()})
+  const history = mcp.result.structuredContent.sources.combatAndFarmHistory.farm
+  assert.equal(history.count, 1)
+  assert.equal(history.as_of, new Date((at - 60) * 1000).toISOString())
   assert.deepEqual(await account.fixtureFarmSummary(), [{count: 1, newest: at - 15 * 86400}, {count: 1, newest: at - 60}])
   const expiry = await (await f.registry()).clientExpiry(client.client_id)
   await f.refresh(client, tokens.refresh_token)

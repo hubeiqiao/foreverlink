@@ -63,14 +63,21 @@ for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', '
   }
   for (const id of ['answers', 'start', 'connect', 'addons', 'data']) assert.ok(html.includes(`id="${id}"`), id)
   assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
+  const policyPrefix = html === zh ? '/zh' : 'https://mcp.wowforeverlink.com'
+  assert.ok(html.includes(`href="${policyPrefix}/terms"`), 'terms')
+  assert.ok(html.includes(`href="${policyPrefix}/support"`), 'support')
   assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
 }
 assert.ok(en.includes('https://mcp.wowforeverlink.com/privacy'), 'English privacy')
+for (const path of ['/zh/terms', '/zh/support']) {
+  const localized = await get(path)
+  assert.equal(localized.status, 302)
+  assert.equal(localized.headers.get('Location'), 'https://mcp.wowforeverlink.com' + path)
+}
+
 assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
 assert.match(en, /Allow read access/)
 assert.match(zh, /允许读取/)
