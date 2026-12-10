@@ -29,11 +29,15 @@ assert.equal(new URL(defaults.vars.OAUTH_ORIGIN).hostname, 'foreverlink.invalid'
 assert.equal(defaults.account_id, undefined)
 assert.equal(defaults.vars.DEMO_MODE, undefined)
 
-assert.deepEqual(JSON.parse(renderDemoConfig()), {
+assert.deepEqual(JSON.parse(renderDemoConfig(undefined, {})), {
   name: 'foreverlink-demo', main: '../../demo/worker.mjs', compatibility_date: '2025-06-01',
   workers_dev: true, preview_urls: false, vars: {DEMO_MODE: '1'},
 })
 assert.equal(JSON.parse(renderDemoConfig(accountId)).account_id, accountId)
+assert.deepEqual(JSON.parse(renderDemoConfig(undefined, {FOREVERLINK_DEMO_DOMAIN: 'demo.example.org'})).routes,
+  [{pattern: 'demo.example.org', custom_domain: true}])
+assert.equal(JSON.parse(renderDemoConfig(undefined, {})).routes, undefined)
+assert.throws(() => renderDemoConfig(undefined, {FOREVERLINK_DEMO_DOMAIN: 'https://demo.example.org/'}), /FOREVERLINK_DEMO_DOMAIN/)
 
 const cloud = JSON.parse(renderCloudConfig(accountId, {FOREVERLINK_CLOUD_ORIGIN: 'https://cloud.example.org', CLOUD_ENABLED: '1'}))
 assert.equal(cloud.name, 'foreverlink-cloud')

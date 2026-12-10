@@ -59,7 +59,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 
-- **No install:** add `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
+- **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
 - **Your character in ChatGPT:** connect without a Cloudflare account. [ForeverLink Cloud](https://mcp.wowforeverlink.com) · [Hosted setup](#foreverlink-cloud-setup)
 - **Your character in ChatGPT, no addon:** add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector, choose **No addon? Use your Armory character** on the sign-in page and enter your character's name and surname. [Armory](#without-the-addon-the-armory)
 - **Your character on Windows:** extract the source archive and double-click `Setup-ForeverLink.cmd`. The setup wizard finds the game, copies the addon and configures ForeverLink Cloud, Claude Desktop or self-hosted ChatGPT. [Windows setup](docs/WINDOWS.md)
