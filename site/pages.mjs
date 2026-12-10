@@ -9,6 +9,12 @@ export const MCP_URL = CLOUD + '/mcp'
 export const ICON_CDN = 'https://wow.zamimg.com'
 const ICON = CLOUD + '/icon.png'
 const REPO = 'https://github.com/hubeiqiao/foreverlink'
+const issueLink = `<a href="${REPO}/issues">GitHub</a>`
+const xProfile = 'https://x.com/hubeiqiao'
+const feedback = {
+  en: `Questions or bugs? Open an issue on ${issueLink} or message <a href="${xProfile}">@hubeiqiao on X</a>.`,
+  zh: `有问题欢迎反馈：在 ${issueLink} 提 issue，或在 <a href="${xProfile}">X 上找 @hubeiqiao</a>。`,
+}
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/addons/foreverlink', wowi: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html'}
 export const APPS = {
@@ -35,7 +41,7 @@ const kimiMessage = {
   en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
   zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
 }
-const copyScript = `
+export const copyScript = `
 function copySelection(value) {
   const selection = window.getSelection()
   const previous = Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
@@ -512,6 +518,7 @@ export function home(t) {
   <div class="faq">${t.faq.map(([q, a], i) => `
     <details class="reveal"${i ? '' : ' open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}
   </div>
+  <p class="note">${feedback[t.lang === 'en' ? 'en' : 'zh']}</p>
 </div></section>
 </main>`
   return page(t, body, {path: t.path, copy: true})
@@ -520,7 +527,7 @@ export function home(t) {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS})
+  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -571,6 +578,8 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 ## Notes
 
+- ${plain(feedback.en)}
+- ${plain(feedback.zh)}
 - ${t.footer}
 `
 }

@@ -1,7 +1,7 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, llms, SITE, CLOUD, ICON_CDN, REPO} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, copyScript} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -24,6 +24,20 @@ const security = {
 
 function respond(request, body, status, type, extra = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {status, headers: {'Content-Type': type, ...security, ...extra}})
+}
+
+let copyPageCsp
+async function pageResponse(request, path) {
+  const headers = {'Cache-Control': 'public, max-age=300'}
+  if (Object.hasOwn(pages, path)) {
+    if (!copyPageCsp) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(copyScript))
+      const hash = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      copyPageCsp = `${security['Content-Security-Policy']}; script-src 'sha256-${hash}'`
+    }
+    headers['Content-Security-Policy'] = copyPageCsp
+  }
+  return respond(request, render(path), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -258,7 +272,7 @@ export function handle(request, assets = {}) {
   if (assets.files && (path.startsWith('/media/') || /^\/guide\/[a-z\d-]+\.webp$/.test(path))) {
     return media(request, assets.files, path, assets)
   }
-  if (path in html) return respond(request, render(path), 200, 'text/html; charset=utf-8', {'Cache-Control': 'public, max-age=300'})
+  if (path in html) return pageResponse(request, path)
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
   }

@@ -97,7 +97,7 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {mcpUrl, kimiPrompt, logos}) {
+export function guideBody(t, {mcpUrl, kimiPrompt, logos, feedback}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
   const os = {windows: 'Windows', mac: 'Mac'}
@@ -167,6 +167,7 @@ export function guideBody(t, {mcpUrl, kimiPrompt, logos}) {
   <section class="guide-step">
     <h2 class="guide-heading">${g.troubleHeading}</h2>
     ${picture('trouble', g.trouble)}
+    <p class="guide-more">${feedback}</p>
   </section>
 </main>`
 }
