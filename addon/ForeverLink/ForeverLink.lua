@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.10"
+local VERSION = "0.4.11"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -2108,7 +2108,15 @@ frame:RegisterEvent("ADDON_LOADED")
 SLASH_FOREVERLINK1 = "/flk"
 SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
-  if cmd == "guide" and ForeverLinkGuideShow then ForeverLinkGuideShow()
+  local locale = GetLocale and GetLocale()
+  local chinese = locale == "zhCN" or locale == "zhTW"
+  if cmd == "guide" then
+    if type(ForeverLinkGuideShow) == "function" then
+      ForeverLinkGuideShow()
+    else
+      print(chinese and "如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。"
+        or "If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).")
+    end
   elseif cmd == "probe" then probe()
   elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
   elseif cmd == "sink" and sinks[arg] then
@@ -2122,5 +2130,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   else
     print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
+    print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
+      or "Questions or bugs? GitHub or X @hubeiqiao")
   end
 end

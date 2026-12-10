@@ -1,6 +1,6 @@
 // Look for wowforeverlink.com: warm near-black, one gold, modern sans headings, Cinzel only for the wordmark,
 // game icons in gold-rimmed tiles (as in the README diagrams), layered shadows instead of borders.
-// No scripts: tabs are radio inputs. Cinzel is self-hosted (OFL, site/assets/Cinzel-OFL.txt).
+// Tabs are radio inputs. Cinzel is self-hosted (OFL, site/assets/Cinzel-OFL.txt).
 export const appIds = ['chatgpt', 'claude', 'workbuddy', 'doubao', 'qwen', 'kimi']
 const tabRules = (group, ids) => ids.map(id => `
 #${group}-${id}:checked ~ .tablist label[for="${group}-${id}"] { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 4px 14px rgba(0,0,0,.35); }
@@ -249,9 +249,22 @@ ol li::before { content: ""; position: absolute; left: 3px; top: .6em; width: 7p
 ${srcRules}
 
 /* Connect */
-.url { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 14px 14px 20px; border-radius: 16px; background: var(--well); box-shadow: 0 0 0 1px var(--hair); margin-bottom: 16px; }
+.copy-value { display: flex; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; padding: 4px 6px 4px 12px; background: var(--well); border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); }
+.copy-value > :first-child { flex: 1; align-self: center; min-width: 0; margin: 0; padding: 0; background: none; box-shadow: none; overflow-wrap: anywhere; }
+.copy-name, .copy-mac { display: inline-flex; align-items: center; vertical-align: middle; padding-block: 0; }
+.copy-guide-code { display: flex; width: 100%; }
+.copy-name { white-space: nowrap; }
+.copy-json, .copy-kimi { margin-top: 10px; }
+.guide-copy .copy-kimi { margin-top: 0; }
+.copy-button { flex: none; display: grid; place-items: center; min-width: 60px; min-height: 40px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--gold-hi); font: 600 .75rem/1.2 var(--sans); cursor: pointer; }
+.copy-button[hidden] { display: none; }
+.copy-button span { display: grid; place-items: center; min-width: 100%; padding: 5px 6px; border-radius: inherit; background: var(--gold-dim); transition: color .15s, background-color .15s, transform .15s; }
+.copy-button:hover span { background: var(--edge); }
+.copy-button:active span { transform: scale(.96); }
+.url { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 14px 8px 20px; border-radius: 16px; background: var(--well); box-shadow: 0 0 0 1px var(--hair); margin-bottom: 16px; }
 .url small { color: var(--mute); font-size: .8125rem; }
-.url code { background: none; box-shadow: none; padding: 0; font-size: 1.0625rem; color: var(--gold-hi); user-select: all; -webkit-user-select: all; }
+.copy-url { align-items: center; padding: 0; box-shadow: none; }
+.url code { font-size: 1.0625rem; color: var(--gold-hi); white-space: nowrap; overflow-x: auto; user-select: all; -webkit-user-select: all; }
 .tabs { position: relative; }
 .tablist { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 auto; padding: 6px; border-radius: 16px; background: var(--raise); box-shadow: 0 0 0 1px var(--hair); width: fit-content; max-width: 100%; }
 .tablist label { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 11px; cursor: pointer; color: var(--soft); font-weight: 600; font-size: .9375rem;
@@ -415,7 +428,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .guide-copy ul { margin: 0; padding-inline-start: 1.25em; color: var(--soft); }
 .guide-copy li + li { margin-top: 8px; }
 .guide-art { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--lift); }
-.guide-code, .guide-prompt { padding: 10px 12px; background: var(--well); border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); user-select: all; -webkit-user-select: all; }
+.guide-code, .guide-prompt { user-select: all; -webkit-user-select: all; }
 .guide-more { margin-top: 16px; }
 .guide + footer { margin-top: 64px; }
 
@@ -489,8 +502,8 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .nodes { grid-template-columns: 1fr; gap: 18px; }
   .nodes li { grid-template-columns: auto 1fr; justify-items: start; align-items: center; text-align: left; gap: 14px; }
   .nodes li:not(:last-child)::after { top: 60px; left: 27px; width: 2px; height: 14px; background: var(--gold); opacity: .4; animation: none; }
-  .url { padding: 12px 14px; }
-  .url code { font-size: .875rem; }
+  .url { flex-direction: column; align-items: stretch; padding: 8px 12px; }
+  .url code { font-size: clamp(.6875rem, 3vw, .875rem); }
   .tablist { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
   .tablist label { padding: 0 4px; font-size: .8125rem; gap: 6px; white-space: nowrap; }
   .tablist .logo-svg, .tablist .logo-img { width: 16px; height: 16px; }

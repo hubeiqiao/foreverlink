@@ -1,10 +1,12 @@
 """ForeverLink Pairing: code reuse, the local page's host and origin checks, and the desktop shortcut."""
-from contextlib import redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 import http.client
 import io
 import json
 from pathlib import Path
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -170,21 +172,28 @@ class PairingPageTests(Settings):
             return {'upload_token': TOKEN} if path == '/v1/accounts' else {'link_url': url}
 
         def upload(config, player, **kwargs):
-            self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN, 'Fixture Hunter'))
+            self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN, 'Demohunter'))
             self.assertIn('account_pending', json.loads(self.settings.read_text()))
             calls.append(('upload', player.name))
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
             _, page = self.call('GET', '/')
-            self.assertIn('Type /reload in WoW. This page updates by itself.', page)
+            self.assertIn('quit it completely and reopen it (/reload isn’t enough the first time)', page)
+            self.assertIn('After logging in, type /reload to save your character.', page)
             self.assertIn('Checking for a save…', page)
+            _, chinese = self.call('GET', '/', {'Accept-Language': 'zh'})
+            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', chinese)
+            self.assertIn('登录角色后输入 /reload 保存角色信息', chinese)
             self.assertIn('http-equiv="refresh" content="10"', page)
-            self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
+            self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
+            (game / 'WTF/Account/SavedVariables').mkdir()
             _, page = self.call('GET', '/')
             self.assertIn('Approve and link this browser', page)
             self.assertIn('AI in a different web browser? Copy link', page)
             self.assertRegex(page, r'<button class="primary"[^>]*value="open">')
-            for value in ('FixtureA', 'Fixture Hunter', '42', 'Hunter'):
+            self.assertNotIn('Waiting for a save', page)
+            self.assertNotIn('setInterval', page)
+            for value in ('FixtureA', 'Demohunter', '42', 'Hunter'):
                 self.assertIn(value, page)
             body = self.approval_body(page, 'FixtureA')
             self.assertEqual(self.call('POST', '/approve', {'Origin': 'https://other.example'}, body=body)[0].status, 403)
@@ -192,14 +201,15 @@ class PairingPageTests(Settings):
             response, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
             self.assertEqual(response.status, 303)
             self.assertEqual(response.getheader('Location'), url)
-            self.assertEqual(calls, [('/v1/accounts', 'POST', None), ('upload', 'Fixture Hunter'), ('/v1/links', 'POST', TOKEN)])
-            self.assertEqual(first_player(load_config(self.settings))[1].name, 'Fixture Hunter')
+            self.assertEqual(calls, [('/v1/accounts', 'POST', None), ('upload', 'Demohunter'), ('/v1/links', 'POST', TOKEN)])
+            self.assertEqual(first_player(load_config(self.settings))[1].name, 'Demohunter')
             self.assertNotEqual(self.call('POST', '/approve', {'Origin': origin}, body=body)[0].getheader('Location'), url)
 
     def test_two_accounts_choose_and_copy_without_visiting_cloud(self):
         game = self.prepare_approval()
         self.save_player(game, 'Fixture & A', 'Fixture Hunter', 42, 'HUNTER')
         self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE', at=200)
+        (game / 'WTF/Account/FixtureWaiting').mkdir()
         origin = f'http://127.0.0.1:{self.port}'
         url = 'https://cloud.fixture.example/link?t=fixture-one-time'
         with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
@@ -207,6 +217,8 @@ class PairingPageTests(Settings):
             _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
             for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '批准并关联此浏览器'):
                 self.assertIn(text, page)
+            self.assertIn('等待角色存档', page)
+            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', page)
             self.assertEqual(re.findall(r'type="radio" name="account" value="([^"]+)" required>', page),
                              ['FixtureB', 'Fixture &amp; A'])
             self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
@@ -270,11 +282,68 @@ class PairingPageTests(Settings):
             self.assertNotIn('cloud_token', still_pending)
             _, retry = self.call('GET', failed.getheader('Location'))
             self.assertIn('Approve and link this browser', retry)
+            self.assertNotIn(pair_page.TEXT['en']['choose_failed'], retry)
             response, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(retry, 'FixtureA'))
             self.assertEqual(response.getheader('Location'), url)
         self.assertEqual([call.args[1:3] for call in remote.call_args_list], [
             ('/v1/accounts', 'POST'), ('/v1/pairing', 'GET'), ('/v1/links', 'POST'),
         ])
+
+    def test_duplicate_approval_recovers_after_the_first_browser_disconnects(self):
+        game = self.prepare_approval()
+        self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
+        origin = f'http://127.0.0.1:{self.port}'
+        url = 'https://cloud.fixture.example/link?t=fixture-one-time'
+        retry_url = 'https://cloud.fixture.example/link?t=fixture-reissued'
+        started, release = threading.Event(), threading.Event()
+        end_headers = pair_page.Handler.end_headers
+
+        def upload(*_args, **_kwargs):
+            started.set()
+            self.assertTrue(release.wait(5))
+
+        def disconnect(handler):
+            if handler.path == '/approve' and f'Location: {url}\r\n'.encode() in handler._headers_buffer:
+                raise BrokenPipeError()
+            return end_headers(handler)
+
+        with patch('cloud_client.cloud_request', side_effect=[
+            {'upload_token': TOKEN}, {'link_url': url}, {'link_url': retry_url},
+        ]) as remote, patch('pair_page.refresh', side_effect=upload) as refresh, \
+                patch.object(pair_page.Handler, 'end_headers', disconnect), ThreadPoolExecutor(1) as worker:
+            _, page = self.call('GET', '/')
+            self.assertIn('data-approving="Approving…"', page)
+            body = self.approval_body(page, 'FixtureA')
+            first = worker.submit(self.call, 'POST', '/approve', {'Origin': origin}, body=body)
+            try:
+                self.assertTrue(started.wait(5))
+                duplicate, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
+                self.assertEqual(duplicate.status, 303)
+                status_url = duplicate.getheader('Location')
+                self.assertEqual(status_url, pair_page.APPROVAL_STATUS)
+                _, waiting = self.call('GET', status_url, {'Accept-Language': 'zh'})
+                self.assertIn('<p role="status">正在批准…</p>', waiting)
+                self.assertIn('http-equiv="refresh" content="2"', waiting)
+                self.assertNotIn(pair_page.TEXT['zh']['choose_failed'], waiting)
+            finally:
+                release.set()
+            with self.assertRaises(http.client.RemoteDisconnected):
+                first.result(timeout=5)
+
+            late, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
+            self.assertEqual((late.status, late.getheader('Location')), (303, status_url))
+            _, approved = self.call('GET', status_url)
+            self.assertIn('WoW account approved', approved)
+            self.assertIn('Link this browser', approved)
+            self.assertNotIn(pair_page.TEXT['en']['choose_failed'], approved)
+            self.assertNotIn('http-equiv="refresh"', approved)
+            linked, _ = self.press('/link')
+            self.assertEqual((linked.status, linked.getheader('Location')), (303, retry_url))
+
+        refresh.assert_called_once()
+        self.assertEqual(first_player(load_config(self.settings))[1].name, 'Demohunter')
+        self.assertEqual([call.args[1:3] for call in remote.call_args_list],
+                         [('/v1/accounts', 'POST'), ('/v1/links', 'POST'), ('/v1/links', 'POST')])
 
     def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
         self.authorize()
@@ -388,6 +457,31 @@ class LinkCommandTests(Settings):
 
 
 class ShortcutTests(Settings):
+    @unittest.skipIf(pair_page.os.name == 'nt', 'requires POSIX socket bind semantics')
+    def test_mac_reports_an_occupied_port_in_both_languages(self):
+        with socket.socket() as other:
+            other.bind((pair_page.HOST, 0))
+            other.listen()
+            port = other.getsockname()[1]
+            for serve in (False, True):
+                for lang, expected in (('en', 'restart your Mac'), ('zh', '重启 Mac')):
+                    with self.subTest(serve=serve, lang=lang), \
+                            patch.object(pair_page.sys, 'platform', 'darwin'), \
+                            patch.object(pair_page, 'launch_url', return_value=None), \
+                            patch.object(pair_page, 'mac_language', return_value=lang), \
+                            patch.object(pair_page.webbrowser, 'open') as browser, redirect_stderr(io.StringIO()) as output:
+                        self.assertEqual(pair_page.open_page(self.settings, port, serve=serve), pair_page.PORT_BUSY)
+                        self.assertIn(expected, output.getvalue())
+                        self.assertIn(str(port), output.getvalue())
+                        self.assertNotIn('not running yet', output.getvalue())
+                        browser.assert_not_called()
+
+    def test_mac_reports_when_the_pairing_port_is_free(self):
+        with patch.object(pair_page.sys, 'platform', 'darwin'), \
+                patch.object(pair_page, 'launch_url', return_value=None), redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(pair_page.open_page(self.settings, port=0, serve=False), 1)
+        self.assertIn('not running yet', output.getvalue())
+
     def test_shortcuts_launch_the_local_helper_without_embedding_the_key(self):
         with patch('pair_page.windows_shortcut', side_effect=lambda target, args: target.write_text(str(args))) as win:
             mac = pair_page.create_shortcut(self.settings, 'darwin', self.root)

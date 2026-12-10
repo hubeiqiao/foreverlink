@@ -207,7 +207,8 @@ def account_folders(game, selected=None):
         candidates = [root / selected]
     else:
         candidates = sorted(root.glob('*/'))
-    return [path for path in candidates if path.is_dir() and not redirected(path.lstat())]
+    return [path for path in candidates if path.name.casefold() != 'savedvariables' and
+            path.is_dir() and not redirected(path.lstat())]
 
 
 class NoCharacterSave(ValueError):

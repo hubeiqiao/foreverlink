@@ -84,7 +84,7 @@ class WindowsSidTest(unittest.TestCase):
     def test_acl_failure_never_writes_a_credential(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'forever.config.json'
-            path.write_text('existing')
+            path.write_text('existing', encoding='utf-8')
             def failed(command, **options):
                 self.assertTrue(options['check'])
                 self.assertEqual(Path(command[1]).read_bytes(), b'')
@@ -95,7 +95,7 @@ class WindowsSidTest(unittest.TestCase):
                     patch.object(processes, 'run', side_effect=failed):
                 with self.assertRaises(subprocess.CalledProcessError):
                     cloud_client.write_private_config(path, {'cloud_token': TOKEN})
-            self.assertEqual(path.read_text(), 'existing')
+            self.assertEqual(path.read_text(encoding='utf-8'), 'existing')
             self.assertEqual(list(path.parent.iterdir()), [path])
 
 

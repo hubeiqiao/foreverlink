@@ -1,0 +1,19 @@
+# Addon testing
+
+## Offline checks
+
+Run from the repository root with LuaJIT on `PATH`.
+
+```sh
+luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua
+python3 -m unittest tests.test_guide
+```
+
+The Lua harnesses stub WoW APIs. The guide tests check supported glyphs, all page and tab bodies, copy boxes, and the `/flk guide` fallback. The fit check assumes a 512 px body at 14 px with 1.55 line spacing. Bodies get three lines with a copy box and four without one.
+
+## In-game release checks
+
+- For any `.toc` change, quit WoW completely and reopen it. `/reload` uses the file list already loaded by the client.
+- Test a fresh `WTF` with a new test player and no SavedVariables. Also install over an older addon with WoW open, quit and reopen the game, then check that the guide loads and existing settings are available.
+- Run both scenarios in `zhCN` and `enUS` on Mac and Windows. Enable Lua errors with `/console scriptErrors 1` or use BugSack.
+- Before release, screenshot every guide page and tab in game. Check the text and glyphs, spacing above the copy box, and the displayed keyboard shortcuts.

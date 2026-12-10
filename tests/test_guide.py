@@ -1,17 +1,88 @@
 """First-login guide in the addon. Run: python3 -m unittest tests/test_guide.py (needs luajit)."""
+import re
 import shutil
 import subprocess
+import unicodedata
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-GUIDE = ROOT / 'addon/ForeverLink/Guide.lua'
+ADDON = ROOT / 'addon/ForeverLink'
+GUIDE = ADDON / 'Guide.lua'
+ISSUES = 'https://github.com/hubeiqiao/foreverlink/issues'
+PUNCTUATION = '「」『』，。、：；！？（）《》—…·→“”‘’　'
+LUA_TEXT = re.compile(r'''
+    --\[(?P<comment>=*)\[.*?\](?P=comment)\] | --[^\n]* |
+    "(?:\\.|[^"\\])*" | '(?:\\.|[^'\\])*' |
+    \[(?P<long_string>=*)\[.*?\](?P=long_string)\]
+''', re.DOTALL | re.VERBOSE)
+BODY_WIDTH = 512
+FONT_SIZE = 14
+LINE_HEIGHT = FONT_SIZE * 1.55
+RESTART = {
+    'enUS': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
+    'zhCN': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
+}
+FEEDBACK = {
+    'enUS': 'Questions or bugs? GitHub or X @hubeiqiao',
+    'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
+}
 
 
 def run(locale, state):
     out = subprocess.run(['luajit', str(ROOT / 'tests/guide_harness.lua'), str(GUIDE), locale, state],
-                         capture_output=True, text=True, check=True)
+                         capture_output=True, encoding='utf-8', check=True)
     return out.stdout
+
+
+def rendered_bodies(output):
+    for line in output.splitlines():
+        if line.startswith('body\t'):
+            _, page, copy, body = line.split('\t', 3)
+            yield page, copy, body.replace(r'\n', '\n')
+
+
+def allowed_glyph(char):
+    return (' ' <= char <= '~' or char in PUNCTUATION or
+            unicodedata.name(char, '').startswith('CJK UNIFIED IDEOGRAPH-'))
+
+
+def body_lines(body):
+    count = 0
+    for paragraph in body.split('\n'):
+        count += 1
+        width = 0
+        # Wrap ASCII words as units and allow wrapping between CJK glyphs.
+        for token in re.findall(r'[!-~]+| +|[^ -~]', paragraph):
+            pixels = sum(0.55 if ' ' <= char <= '~' else 1 for char in token) * FONT_SIZE
+            if pixels > BODY_WIDTH:
+                raise AssertionError(f'Guide body word exceeds {BODY_WIDTH} px: {token!r}')
+            if width + pixels > BODY_WIDTH:
+                count += 1
+                width = 0
+            if width or not token.isspace():
+                width += pixels
+    return count
+
+
+class GlyphTest(unittest.TestCase):
+    def test_addon_string_literals_use_supported_glyphs(self):
+        errors = []
+        for path in sorted(ADDON.glob('*.lua')):
+            source = path.read_text(encoding='utf-8')
+            for match in LUA_TEXT.finditer(source):
+                literal = match[0]
+                if literal.startswith('--'):
+                    continue
+                if path.name == 'ForeverLink.lua' and literal == '"[xX×]%s*(%d+)%D*$"':
+                    continue  # Reads WoW's incoming loot multiplier. It is never displayed by the addon.
+                line = source.count('\n', 0, match.start()) + 1
+                for char in literal:
+                    if char == '\n':
+                        line += 1
+                    elif not allowed_glyph(char):
+                        errors.append(f'{path.name}:{line}: {char!r} (U+{ord(char):04X})')
+        self.assertFalse(errors, '\n'.join(errors))
 
 
 @unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
@@ -44,13 +115,46 @@ class GuideTest(unittest.TestCase):
         self.assertIn('head2=第 1 步：打开「终端」', mac)
         self.assertIn('done=true', mac)
         self.assertIn('copy2=nil', mac)
-        self.assertIn('⌘+Tab', mac)
+        self.assertIn('Command+Tab', mac)
         self.assertNotIn('Alt+Tab', mac)
         self.assertNotIn('Ctrl+C', mac)
         self.assertIn('Alt+Tab', run('zhCN', 'new'))
         pc = run('zhCN', 'new')
         self.assertIn('copy2=wowforeverlink.com/go', pc)
-        self.assertIn('curl -fsSL https://wowforeverlink.com/mac | bash', GUIDE.read_text())
+        self.assertIn('curl -fsSL https://wowforeverlink.com/mac | bash', mac)
+
+    def test_every_rendered_page_and_tab_fits_and_has_supported_glyphs(self):
+        for locale, lang, apps in (
+            ('enUS', 'en', {'chatgpt', 'claude'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
+        ):
+            for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
+                with self.subTest(locale=locale, state=state):
+                    pages = list(rendered_bodies(run(locale, state)))
+                    expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
+                    self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
+                    for page, copy, body in pages:
+                        with self.subTest(page=page):
+                            for char in body.replace('\n', '') + copy:
+                                self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
+                            limit = 3 if copy else 4
+                            lines = body_lines(body)
+                            self.assertLessEqual(lines, limit, f'{page}: {lines} lines ({lines * LINE_HEIGHT:.1f} px), '
+                                                 f'limit {limit} ({limit * LINE_HEIGHT:.1f} px)')
+                    self.assertEqual(pages[-1][1], ISSUES)
+                    self.assertIn('/flk guide', pages[-1][2])
+                    self.assertEqual(pages[-1][2].splitlines()[-1], FEEDBACK[locale])
+                    install = 'install' if state == 'new' else 'mac2'
+                    body = next(body for page, _, body in pages if page == f'{install}-{lang}')
+                    self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
+
+    def test_guide_command_without_guide_and_feedback_help(self):
+        for locale in ('enUS', 'zhCN', 'zhTW'):
+            with self.subTest(locale=locale):
+                result = subprocess.run(
+                    ['luajit', str(ROOT / 'tests/addon_harness.lua'), str(ADDON / 'ForeverLink.lua'),
+                     'guide-command', locale], capture_output=True, encoding='utf-8', check=True)
+                lang = 'zhCN' if locale == 'zhTW' else locale
+                self.assertEqual(result.stdout.splitlines(), [f'restart={RESTART[lang]}', f'feedback={FEEDBACK[lang]}'])
 
     def test_reload_stays_quiet(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'reload'))
@@ -61,8 +165,7 @@ class GuideTest(unittest.TestCase):
         self.assertIn('page=4', out)
 
     def test_every_picture_the_guide_names_is_shipped(self):
-        import re
-        source = GUIDE.read_text()
+        source = GUIDE.read_text(encoding='utf-8')
         zh_tabs = source[source.index('zh = {'):source.index('en = {')]
         en_tabs = source[source.index('en = {'):]
         for lang, block in (('zh', zh_tabs), ('en', en_tabs)):

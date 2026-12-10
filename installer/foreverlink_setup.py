@@ -61,8 +61,8 @@ TEXT = {
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the ForeverLink Pairing page.',
-        'done': 'Setup complete. Log in to WoW and type /reload, then click Approve and link this browser on the ForeverLink Pairing page, then Confirm link.',
-        'done_restart': 'Setup complete. Quit WoW completely, reopen it and log in, then click Approve and link this browser on the ForeverLink Pairing page, then Confirm link.',
+        'done': 'Setup complete. {restart}Log in to WoW and type /reload to save your character, then click Approve and link this browser on the ForeverLink Pairing page, then Confirm link.',
+        'restart_wow': pair_page.TEXT['en']['restart_wow'],
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
@@ -85,8 +85,8 @@ TEXT = {
         'shortcut': '创建桌面快捷方式 ForeverLink Pairing。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开「ForeverLink 配对」页。',
-        'done': '安装完成。登录魔兽世界并输入 /reload，然后在「ForeverLink 配对」页点「批准并关联此浏览器」，再点「确认关联」。',
-        'done_restart': '安装完成。请完全退出魔兽世界，再重新打开并登录，然后在「ForeverLink 配对」页点「批准并关联此浏览器」，再点「确认关联」。',
+        'done': '安装完成。{restart}登录角色后输入 /reload 保存角色信息，然后在「ForeverLink 配对」页点「批准并关联此浏览器」，再点「确认关联」。',
+        'restart_wow': pair_page.TEXT['zh']['restart_wow'],
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
@@ -105,6 +105,7 @@ MAC_TEXT = {
         'home': 'Prepare ~/Library/Application Support/ForeverLink.',
         'game_auto': 'Found multiple WoW installations. Using {game} because there is no interactive terminal.',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Finder and run setup again.',
+        'guide_port_busy': pair_page.TEXT['en']['port_busy'].format(port=pair_page.PORT),
         'unsupported': 'Run the bundled ForeverLinkSetup-macos to install. Use --dry-run to preview from source.',
     },
     'zh-CN': {
@@ -112,6 +113,7 @@ MAC_TEXT = {
         'game_auto': '找到多个魔兽世界安装目录。当前没有交互式终端，将使用 {game}。',
         'task': '设置助手在登录 macOS 时启动。',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
+        'guide_port_busy': pair_page.TEXT['zh']['port_busy'].format(port=pair_page.PORT),
         'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
     },
 }
@@ -127,16 +129,11 @@ def messages():
         except (AttributeError, OSError):
             pass
     language = locale.getlocale()[0] or ''
+    lang = 'zh' if language.lower().replace('-', '_').split('_')[0] in ('zh', 'chinese') else 'en'
     if sys.platform == 'darwin':
-        try:
-            preferred = processes.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
-                                      capture_output=True, text=True, check=True, timeout=5)
-            if first := re.match(r'\s*\(\s*"?([\w-]+)', preferred.stdout):
-                language = first[1]
-        except (OSError, subprocess.SubprocessError):
-            pass
-    lang = 'zh-CN' if language.lower().replace('-', '_').split('_')[0] in ('zh', 'chinese') else 'en'
-    return {**TEXT[lang], **MAC_TEXT[lang]} if sys.platform == 'darwin' else TEXT[lang]
+        lang = 'zh-CN' if pair_page.mac_language(lang) == 'zh' else 'en'
+        return {**TEXT[lang], **MAC_TEXT[lang]}
+    return TEXT['zh-CN' if lang == 'zh' else 'en']
 
 
 def game_folder(candidate, *, platform=None):
@@ -451,7 +448,7 @@ def install_task(config, *, already_stopped=False):
 
 
 def open_guide(config):
-    return pair_page.open_page(config, wait=25, serve=False) == 0
+    return pair_page.open_page(config, wait=25, serve=False, report_errors=False)
 
 
 def run_companion(argv):
@@ -539,9 +536,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
                 return report_error(t, t['game_error'])
 
             show('addon')
-            target = game / 'Interface/AddOns' / ADDON
-            running = wow_running()
-            restart = running and not target.is_dir()
+            restart = f"{t['restart_wow']} " if wow_running() else ''
             install_addon(PAYLOAD / 'addon' / ADDON, game)
             show('config')
             config = home / CONFIG
@@ -566,11 +561,13 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             install_task(config, already_stopped=already_stopped)
             recovery.pop_all()
             show('start')
-            opened = open_guide(config)
-            warnings = [t[key] for failed, key in ((not shortcut, 'shortcut_error'), (not opened, 'guide_error')) if failed]
+            guide_status = open_guide(config)
+            warnings = [] if shortcut else [t['shortcut_error']]
+            if guide_status:
+                warnings.append(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             if warnings:
                 return report_error(t, '\n'.join(warnings))
-            print(t['done_restart' if restart else 'done'], flush=True)
+            print(t['done'].format(restart=restart), flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)

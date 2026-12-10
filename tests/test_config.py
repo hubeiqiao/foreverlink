@@ -5,11 +5,25 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from forever_config import Config, default_game_dirs, discover, find_game
+from forever_config import Config, account_folders, default_game_dirs, discover, find_game
 from launch_agent import launchd_plist, systemd_unit, windows_task
 
 
 class SetupTests(unittest.TestCase):
+    def test_root_saved_variables_is_never_an_account_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            account_root = game / 'WTF/Account'
+            fixture = account_root / 'FixtureA'
+            (fixture / 'SavedVariables').mkdir(parents=True)
+            for name in ('SavedVariables', 'sAvEdVaRiAbLeS'):
+                with self.subTest(name=name):
+                    global_save = account_root / name
+                    global_save.mkdir()
+                    self.assertEqual(account_folders(game), [fixture])
+                    self.assertEqual(account_folders(game, name), [])
+                    global_save.rmdir()
+
     def test_platform_game_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

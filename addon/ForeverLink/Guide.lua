@@ -5,6 +5,7 @@
 
 local SITE = "wowforeverlink.com/go"
 local MCP = "https://mcp.wowforeverlink.com/mcp"
+local ISSUES = "https://github.com/hubeiqiao/foreverlink/issues"
 local MEDIA = "Interface\\AddOns\\ForeverLink\\Media\\"
 local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t "
 local KIMI = "把远程 MCP 服务器 " .. MCP .. " 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。"
@@ -18,9 +19,9 @@ local TEXT = {
       { id = "intro", head = "让 AI 读懂你的角色",
         body = "游戏插件已经装好。再在电脑上装一个小助手，把角色交给豆包、ChatGPT 这些 AI，就能直接问「按我的专业和图纸，做什么最赚金币」。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
       { id = "download", head = "第 1 步：在电脑上下载助手",
-        body = "游戏插件自己不能联网，要靠这个免费开源的小助手。按 Ctrl+C 复制下面的地址，游戏全屏的话按 Alt+Tab 切出去，粘贴到浏览器顶部的地址栏打开，点「下载 ForeverLinkSetup.exe」。下载好先点「下一步」看怎么装。", copy = SITE },
+        body = "插件不能联网，要靠免费开源的小助手。按 Ctrl+C 复制下面的地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
-        body = "只用官网或 GitHub 官方页面的文件。双击后会弹出蓝色提示，因为这个免费工具没买微软签名：点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。装好后浏览器会打开「ForeverLink 配对」页，先回到游戏输入 /reload，教程接着第 3 步。" },
+        body = "只用官网或 GitHub 的文件。双击后若出现 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。「ForeverLink 配对」页打开后，完全退出并重开魔兽世界，从第 3 步继续。" },
       { id = "approve", head = "第 3 步：在浏览器里批准",
         body = "在「ForeverLink 配对」页核对角色，点「批准并关联此浏览器」，再点「确认关联」，回游戏点「下一步」。豆包、千问、Kimi 电脑版用这个浏览器就行；AI 在另一个浏览器的网页里，才在确认前点「AI 在另一个浏览器的网页里？复制链接」。网页关了，双击桌面的 ForeverLink Pairing。" },
       { head = "第 4 步：在 AI 里添加 ForeverLink", tabs = {
@@ -38,7 +39,7 @@ local TEXT = {
       { id = "ask", head = "好了，直接问",
         body = "新开对话。豆包选「工作」，ChatGPT 输入 @ForeverLink，千问办公开启 foreverlink，Kimi 工作直接问。出现「ForeverLink · 只读」就是连上了。" },
       { id = "trouble", head = "卡住了？",
-        body = "以后随时在游戏聊天框输入 /flk guide 重看这个教程。" },
+        body = "在游戏聊天框输入 /flk guide 重看教程。\n有问题欢迎反馈：GitHub 或 X @hubeiqiao", copy = ISSUES },
     },
   },
   en = {
@@ -49,11 +50,11 @@ local TEXT = {
       { id = "intro", head = "Let your AI read your character",
         body = "Install a helper on your computer to connect ChatGPT or Claude, then ask “What should I craft for gold at today’s prices?”. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the helper on this PC",
-        body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Paste it into your browser’s address bar, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
+        body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
-        body = "Only use the file from wowforeverlink.com or GitHub. Windows warns because this free tool isn’t paid-signed: click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, type /reload in WoW to continue at step 3." },
+        body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, fully quit and reopen WoW to continue at step 3." },
       { id = "approve", head = "Step 3: approve in your browser",
-        body = "On ForeverLink Pairing, check your character. Click “Approve and link this browser”, then “Confirm link”. To confirm elsewhere, first click “AI in a different web browser? Copy link” and open it there. Back in WoW, click Next. Page closed? Double-click ForeverLink Pairing." },
+        body = "Check your character. Click “Approve and link this browser”, then “Confirm link”. For another browser, first use “AI in a different web browser? Copy link” and open it there. Click Next in WoW. Page closed? Double-click ForeverLink Pairing." },
       { head = "Step 4: add ForeverLink to your AI", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
@@ -61,11 +62,11 @@ local TEXT = {
           body = "Claude: Customize → Connectors → Add custom connector. Name it ForeverLink, paste the address below, Add, then Connect. Other AI apps: paste this address where they add a custom connector." },
       } },
       { id = "consent", head = "Step 5: click “Allow read access”",
-        body = "When you connect, your browser opens a ForeverLink page. If WoW is fullscreen, press Alt+Tab. Check that it shows your character, click “Allow read access”, then go back to your AI. Other characters on the same WoW account are covered too: your AI reads the one you played last." },
+        body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a new chat and ask like you’d ask a friend. In ChatGPT, type @ForeverLink first; in Claude, make sure ForeverLink is on. “ForeverLink · read-only” above the answer means it worked." },
       { id = "trouble", head = "Stuck?",
-        body = "Type /flk guide in WoW chat any time to see this guide again." },
+        body = "Type /flk guide in WoW chat to reopen this guide.\nQuestions or bugs? GitHub or X @hubeiqiao", copy = ISSUES },
     },
   },
 }
@@ -75,19 +76,19 @@ local MAC_CMD = "curl -fsSL https://wowforeverlink.com/mac | bash"
 local MAC = {
   zh = {
     { id = "mac1", head = "第 1 步：打开「终端」",
-      body = "在 Mac 上同时按 ⌘ Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
+      body = "在 Mac 上同时按 Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
     { id = "mac2", head = "第 2 步：粘贴命令，回车",
-      body = "按 ⌘ Command+C 复制下面这行，粘贴到终端里，按回车。它会下载免费开源的小助手，先校验文件没被改过再安装，插件也一起装好。浏览器会打开「ForeverLink 配对」页，先回到游戏输入 /reload，教程会接着第 3 步。", copy = MAC_CMD },
+      body = "按 Command+C 复制下方命令，粘贴到终端按回车，安装助手和插件。「ForeverLink 配对」页打开后，完全退出并重开魔兽世界，从第 3 步继续。", copy = MAC_CMD },
   },
   en = {
     { id = "mac1", head = "Step 1: open Terminal",
-      body = "On your Mac press ⌘ Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
+      body = "On your Mac press Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
     { id = "mac2", head = "Step 2: paste one line, press Return",
-      body = "Press ⌘ Command+C, paste the line below into Terminal and press Return. It checks and installs the free, open-source helper and the addon, then opens ForeverLink Pairing. Type /reload in WoW to continue at step 3.", copy = MAC_CMD },
+      body = "Press Command+C, paste the line below into Terminal, then press Return to install the helper and addon. When ForeverLink Pairing opens, fully quit and reopen WoW to continue at step 3.", copy = MAC_CMD },
   },
 }
 for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end
-TEXT.zh.macCopy, TEXT.en.macCopy = "⌘C 复制", "⌘C to copy"
+TEXT.zh.macCopy, TEXT.en.macCopy = "Command+C 复制", "Command+C to copy"
 
 local resolved
 local function text()
@@ -99,7 +100,7 @@ local function text()
     for i, page in ipairs(t.pages) do pages[i] = page end
     pages[2], pages[3] = t.macPages[1], t.macPages[2]
     -- Mac keys: Ctrl+C and Alt+Tab do nothing there.
-    local function mac(s) return s and (s:gsub("Ctrl%+C", "⌘C"):gsub("Alt%+Tab", "⌘+Tab")) end
+    local function mac(s) return s and (s:gsub("Ctrl%+C", "Command+C"):gsub("Alt%+Tab", "Command+Tab")) end
     for i, page in ipairs(pages) do
       local p = setmetatable({ body = mac(page.body) }, { __index = page })
       if page.tabs then
