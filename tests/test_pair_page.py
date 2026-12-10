@@ -10,9 +10,10 @@ import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from cloud_client import cloud_command, pairing
+from forever_config import first_player, load_config
 import pair_page
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
@@ -119,7 +120,7 @@ class PairingPageTests(Settings):
         self.assertEqual(self.call('GET', target)[0].status, 403)
         self.cookie = cookie.split(';', 1)[0]
 
-    def call(self, method, path, headers=None, host=None):
+    def call(self, method, path, headers=None, host=None, body=b''):
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         self.addCleanup(connection.close)
         connection.putrequest(method, path, skip_host=True)
@@ -127,14 +128,52 @@ class PairingPageTests(Settings):
         session = {'Cookie': self.cookie} if getattr(self, 'cookie', None) else {}
         for key, value in {**session, **(headers or {})}.items():
             connection.putheader(key, value)
-        connection.putheader('Content-Length', '0')
-        connection.endheaders()
+        connection.putheader('Content-Length', str(len(body)))
+        connection.endheaders(body)
         response = connection.getresponse()
         return response, response.read().decode()
 
     def press(self, path='/code', headers=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
         return self.call('POST', path, {**own, **(headers or {})})
+
+    def test_pending_choice_needs_a_local_session_and_only_binds_the_selected_folder(self):
+        game = self.root / '_forever_'
+        home = game / 'WTF/Account'
+        for folder in ('Fixture & A', 'FixtureB'):
+            (home / folder / 'SavedVariables').mkdir(parents=True)
+        settings = json.loads(self.settings.read_text())
+        self.settings.write_text(json.dumps({**settings, 'wow_dir': str(game), 'account_pending': 'choice'}))
+        origin = f'http://127.0.0.1:{self.port}'
+        body = urlencode({'account': 'Fixture & A'}).encode()
+        self.assertNotIn('Fixture', self.call('GET', '/')[1])
+        self.assertEqual(self.call('POST', '/account', {'Origin': origin}, body=body)[0].status, 403)
+        self.authorize()
+        with patch('pair_page.pairing', return_value=None):
+            _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
+            self.assertIn('选择你的魔兽账号文件夹', page)
+            self.assertIn('<option value="Fixture &amp; A">Fixture &amp; A</option>', page)
+            self.assertIn('<option value="" selected disabled>', page)
+            self.assertEqual(self.call('POST', '/account', {'Origin': 'https://other.example'}, body=body)[0].status, 403)
+            bad = self.call('POST', '/account', {'Origin': origin}, body=b'account=..%2FInjected')[0]
+            self.assertIn('Could not save', self.call('GET', bad.getheader('Location'))[1])
+            self.assertEqual(self.call('POST', '/account', {'Origin': origin}, body=body)[0].getheader('Location'), '/')
+            self.assertIn('Waiting for your first save', self.call('GET', '/')[1])
+        settings = json.loads(self.settings.read_text())
+        self.assertEqual(settings['account'], 'Fixture & A')
+        self.assertEqual(settings['cloud_token'], TOKEN)
+
+        def save(account, name):
+            player = json.dumps({'name': name, 'realm': 'SyntheticGroup'})
+            (home / account / 'SavedVariables/ForeverLink.lua').write_text(
+                'ForeverLinkDB = { last = { player = { t = 100, body = %s } } }' % json.dumps(player))
+
+        save('FixtureB', 'FixtureOther')
+        with self.assertRaisesRegex(ValueError, 'No matching character save'):
+            first_player(load_config(self.settings))
+        save('Fixture & A', 'FixtureChosen')
+        config, player = first_player(load_config(self.settings))
+        self.assertEqual((config.account, player.name), ('Fixture & A', 'FixtureChosen'))
 
     def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
         self.authorize()

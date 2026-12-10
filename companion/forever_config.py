@@ -8,6 +8,7 @@ import sys
 import unicodedata
 
 from helper_mark import redirected
+from state_files import file_lock
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
@@ -72,6 +73,8 @@ class Config:
     cloud: bool = False
     cloud_live_interval: int = 30
     config_path: Path | None = None
+    # first: no account existed, choice: explicit approval required, save: bound and awaiting addon data.
+    account_pending: str | None = None
 
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
@@ -99,16 +102,17 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
         origin = cloud_origin(data)
     account = data.get('account')
     # A selected folder belongs to the configured installation, even if the process environment changes.
-    if account and wow:
+    pending = data.get('account_pending') if cloud else None
+    if (account or pending) and wow:
         game = None  # Keep the game root attached to a persisted account selection.
-    game_env = {} if account and wow else None
+    game_env = {} if (account or pending) and wow else None
     return Config(Path(game).expanduser().resolve() if game else
                   find_game(path.parent / Path(wow).expanduser() if wow else None, env=game_env),
                   (path.parent / state_dir).resolve(), account, character.get('name'),
                   character.get('realm'), data.get('region'), origin, token,
                   path.with_name('goals.json'), data.get('official_news') is not False,
                   (path.parent / Path(news_node).expanduser()).resolve() if news_node else None,
-                  cloud, cloud_interval(data.get('cloud_live_interval')), path)
+                  cloud, cloud_interval(data.get('cloud_live_interval')), path, pending)
 
 
 @dataclass(frozen=True)
@@ -197,12 +201,78 @@ def account_folders(game, selected=None):
     return [path for path in candidates if path.is_dir() and not redirected(path.lstat())]
 
 
-def discover(config):
+class NoCharacterSave(ValueError):
+    pass
+
+
+def save_account_settings(path, data, game, account, pending=None, *, reset_character=False):
+    from cloud_client import write_private_config
+
+    if reset_character or data.get('account') != account or data.get('wow_dir') != str(game):
+        data.pop('character', None)
+    data.update(wow_dir=str(game), account=account)
+    if pending:
+        data['account_pending'] = pending
+    else:
+        data.pop('account_pending', None)
+    write_private_config(path, data)
+
+
+def choose_pending_account(path, account):
+    path = path.resolve()
+    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
+        if not acquired:
+            raise OSError('The companion settings are busy.')
+        config = load_config(path)
+        if config.account_pending not in ('first', 'choice') or config.account:
+            raise ValueError('There is no pending account choice.')
+        if account not in {folder.name for folder in account_folders(config.game)}:
+            raise ValueError('The chosen account folder is no longer available.')
+        data = json.loads(path.read_text(encoding='utf-8'))
+        save_account_settings(path, data, config.game, account, 'save')
+
+
+def first_player(config):
+    """Resolve a helper's deferred account before the companion starts either uploader."""
+    if not config.account_pending:
+        return config, discover(config)
+    path = config.config_path
+    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
+        if not acquired:
+            raise ValueError('The companion settings are busy.')
+        config = load_config(path)
+        if not config.account_pending:
+            return config, discover(config)
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if config.account_pending == 'first':
+            folders = account_folders(config.game)
+            if len(folders) == 1:
+                selected = replace(config, account=folders[0].name, account_pending='save')
+                player = discover(selected)
+                # An additional account may have appeared while the save was being read.
+                folders_now = account_folders(config.game)
+                if folders_now == folders:
+                    save_account_settings(path, data, config.game, selected.account)
+                    return replace(selected, account_pending=None), player
+                folders = folders_now
+            if len(folders) > 1:
+                save_account_settings(path, data, config.game, None, 'choice')
+            else:
+                raise NoCharacterSave('Waiting for the first save. Log in with ForeverLink enabled, then run /reload.')
+        if config.account_pending in ('first', 'choice'):
+            raise ValueError('Choose your WoW account in the ForeverLink Pairing guide.')
+        player = discover(config)
+        save_account_settings(path, data, config.game, config.account)
+        return replace(config, account_pending=None), player
+
+
+def discover(config, *, foreverlink_only=False):
     from snapshot import read_saved
 
     if (config.origin or config.cloud) and not config.account:
         raise ValueError('Rerun setup to choose a WoW account before uploading.')
     candidates = []
+    foreverlink_only = foreverlink_only or config.account_pending == 'save'
     region_hint = config.region or client_region(config.game)
     for account in account_folders(config.game, config.account):
         saved = account / 'SavedVariables'
@@ -212,6 +282,8 @@ def discover(config):
         rows = bag_keys(saved, read_saved)
         region = config.region or REGIONS.get(info.get('region')) or region_hint
         by_identity = {}
+        character_saves = set()
+        saved_player = None
         for key, bucket, row in rows:
             name, realm = split_character_key(unicodedata.normalize('NFC', key))
             realm = realm or bucket
@@ -228,7 +300,8 @@ def discover(config):
             name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
             realm = suffix or bucket
             file = folder / 'ForeverLink.lua'
-            has_save = file.is_file()
+            has_save = (isinstance(read_saved(file).get('ForeverLinkCharDB'), dict)
+                        if foreverlink_only else file.is_file())
             pair = (name, realm_key(realm))
             if pair not in by_identity:
                 matches = [key for key, (player, _) in by_identity.items()
@@ -247,10 +320,13 @@ def discover(config):
             player, at = by_identity.get(pair, (Player(saved, name, realm, name, bucket, region, {}), 0))
             modified = (file if has_save else folder).stat().st_mtime
             by_identity[pair] = (player, max(at, modified))
+            if has_save:
+                character_saves.add(pair)
 
         if info:
             name, realm = unicodedata.normalize('NFC', info['name']), info['realm']
             pair = (name, realm_key(realm))
+            saved_player = pair
             if pair not in by_identity:
                 matches = [key for key, (player, _) in by_identity.items()
                            if key[0] == name and player.realm == player.bucket and player.bucket.isdecimal()]
@@ -266,9 +342,11 @@ def discover(config):
                 continue
             if config.realm and realm_key(config.realm) not in {realm_key(player.realm), realm_key(player.bucket)}:
                 continue
+            if foreverlink_only and pair != saved_player and pair not in character_saves:
+                continue
             candidates.append((at, fallback, player))
     if not candidates:
-        raise ValueError('No matching character save. Log in with ForeverLink enabled, then run /reload.')
+        raise NoCharacterSave('No matching character save. Log in with ForeverLink enabled, then run /reload.')
     candidates.sort(key=lambda row: row[:2], reverse=True)
     if len(candidates) > 1 and candidates[0][:2] == candidates[1][:2]:
         raise ValueError('Character recency is ambiguous. Set account, character.name and character.realm in forever.config.json.')

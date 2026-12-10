@@ -183,11 +183,16 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args) {
+  async callTool(name, args, {waitForFirstSave = false} = {}) {
     const [snapshot, db] = await Promise.all([this.document('snapshot'),
       loadCatalog(name) ? this.document('catalog') : null])
     let state = this.get(needsMarket.has(name))
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+    if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
+      const message = 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
+        '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。'
+      return {content: [{type: 'text', text: message}], structuredContent: {status: 'waiting_for_first_save', message}}
+    }
     if (name === 'dungeon_log' && state?.characters?.[owner]) {
       const live = state.characters[owner]
       const since = Date.now() / 1000 - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)

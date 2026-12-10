@@ -582,11 +582,11 @@ export class CloudAccount extends DurableObject {
     if (write) this.#kv.put('usage', usage)
   }
 
-  #adapter(beforeTool) {
+  #adapter(beforeTool, companionAccount) {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args) => {
         await beforeTool(name)
-        return this.#live().callTool(name, args)
+        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount})
       },
     })}}
   }
@@ -682,7 +682,7 @@ export class CloudAccount extends DurableObject {
     const adapter = this.#adapter(async name => {
       if (!account.armory && name !== 'armory' && name !== 'official_news') await this.#freshLive()
       if (!this.#mcpAccount(req, url)) throw Error('Connection ended')
-    })
+    }, !account.armory)
     return dispatchMcp(message, url.origin, adapter, undefined, reply => mcpResponse(reply, url.origin, call, result => {
       if (account.armory && result && !result.isError) {
         const current = this.#account()
