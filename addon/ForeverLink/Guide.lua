@@ -20,7 +20,7 @@ local TEXT = {
       { id = "download", head = "第 1 步：在电脑上下载助手",
         body = "游戏插件自己不能联网，要靠这个免费开源的小助手。按 Ctrl+C 复制下面的地址，切到电脑浏览器粘贴打开，点「下载 ForeverLinkSetup.exe」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
-        body = "只用从 wowforeverlink.com 或 GitHub 官方页面下载的文件。双击它，会弹出蓝色提示，因为这个免费工具没买微软签名：先点「更多信息」，确认应用名是 ForeverLinkSetup.exe，再点「仍要运行」。装完回到游戏输入 /reload，教程接着第 3 步。" },
+        body = "只用从 wowforeverlink.com 或 GitHub 官方页面下载的文件。双击它，会弹出蓝色提示，因为这个免费工具没买微软签名：先点「更多信息」，确认应用名是 ForeverLinkSetup.exe，再点「仍要运行」。弹窗问是不是你的魔兽账号，点「是」。浏览器打开「关联此浏览器」，点「确认关联」；AI 用的是别的浏览器就点「复制链接」到那个浏览器打开。装完回到游戏输入 /reload，教程接着第 3 步。" },
       { head = "第 3 步：在 AI 里添加 ForeverLink", tabs = {
         { id = "doubao", name = "豆包", copy = MCP,
           body = "打开豆包电脑版（手机和网页版没有这个菜单）：插件·技能·伙伴 → 添加 → 新建自定义连接器。名称填 ForeverLink，类型下拉选 HTTP，把下面的地址粘贴进去，点「保存」，再在列表里点「去授权」。" },
@@ -49,7 +49,7 @@ local TEXT = {
       { id = "download", head = "Step 1: download the helper on this PC",
         body = "The addon can’t go online by itself, so a free, open-source helper does it (Windows PC). Press Ctrl+C to copy the address below, paste it in your browser and click “Download ForeverLinkSetup.exe”.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
-        body = "Only use the file from wowforeverlink.com or the official GitHub page. Double-click it. Windows warns because this free tool isn’t paid-signed: click “More info”, check the app is ForeverLinkSetup.exe, then “Run anyway”. Then type /reload in WoW." },
+        body = "Only use the file from wowforeverlink.com or the official GitHub page. Double-click it. Windows warns because this free tool isn’t paid-signed: click “More info”, check the app is ForeverLinkSetup.exe, then “Run anyway”. If it asks whether this is your WoW account, click Yes. In the browser page, click “Confirm link”, or “Copy link” if your AI runs in another browser. Then type /reload in WoW." },
       { head = "Step 3: add ForeverLink to your AI", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
@@ -73,13 +73,13 @@ local MAC = {
     { id = "mac1", head = "第 1 步：打开「终端」",
       body = "在 Mac 上同时按 ⌘ Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
     { id = "mac2", head = "第 2 步：粘贴命令，回车",
-      body = "按 ⌘ Command+C 复制下面这行，粘贴到终端里，按回车。它会下载免费开源的小助手，先校验文件没被改过再安装，插件也一起装好。装完回到游戏输入 /reload，教程会接着第 3 步。", copy = MAC_CMD },
+      body = "按 ⌘ Command+C 复制下面这行，粘贴到终端里，按回车。它会下载免费开源的小助手，先校验文件没被改过再安装，插件也一起装好。终端问是不是你的魔兽账号，输入 y 回车；浏览器打开后点「确认关联」。装完回到游戏输入 /reload，教程会接着第 3 步。", copy = MAC_CMD },
   },
   en = {
     { id = "mac1", head = "Step 1: open Terminal",
       body = "On your Mac press ⌘ Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
     { id = "mac2", head = "Step 2: paste one line, press Return",
-      body = "Press ⌘ Command+C to copy the line below, paste it into Terminal and press Return. It downloads the free, open-source helper, checks the file wasn’t changed, and installs it with the addon. Then type /reload in WoW and this guide continues at step 3.", copy = MAC_CMD },
+      body = "Press ⌘ Command+C to copy the line below, paste it into Terminal and press Return. It downloads the free, open-source helper, checks the file wasn’t changed, and installs it with the addon. If it asks about your WoW account, type y and Return; in the browser, click “Confirm link”. Then type /reload in WoW and this guide continues at step 3.", copy = MAC_CMD },
   },
 }
 for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end
