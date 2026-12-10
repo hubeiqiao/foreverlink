@@ -57,7 +57,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You kill a boss.** ForeverLink logs the pull and the kill at `ENCOUNTER_START` and `ENCOUNTER_END`. The combat log carries the damage lines, which the companion matches to your character and pet and de-duplicates with the addon's records. When the log flushes, `combat` → `encounters` shows DPS from pull to kill, without overkill, with your pet's damage shown separately.
 
-**You open the bank.** `BANKFRAME_OPENED` sends a `bank` record. The capture survives `/reload`, relogs and companion restarts, so `character` → `detail` lists bank items and crafting counts bank reagents until the next time you open the bank.
+**You open the bank.** `BANKFRAME_OPENED` sends a `bank` record with every character bank tab, and moving items while the bank is open sends a new one. The capture survives `/reload`, relogs and companion restarts, so `character` → `detail` lists bank items and crafting counts bank reagents until the next time you open the bank.
 
 ## What is never collected or uploaded
 

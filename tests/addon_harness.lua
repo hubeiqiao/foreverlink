@@ -374,6 +374,34 @@ C_Container = {
     return items[slot]
   end,
 }
+-- Container layouts. Forever: reagent bag after the four bags, then numbered character bank tabs and no
+-- legacy bank container. Classic Era: bank container -1 plus six bank bags after the four bags.
+local containers
+if scenario == "bags-forever" then
+  Enum = Enum or {}
+  Enum.BagIndex = { Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5, Keyring = -2 }
+  for i = 1, 9 do Enum.BagIndex["CharacterBankTab_" .. i] = 5 + i end
+  NUM_BAG_SLOTS, NUM_BANKBAGSLOTS = 4, nil
+  containers = { [0] = { { itemID = 2453, stackCount = 7 } }, [5] = { { itemID = 8831, stackCount = 12 } },
+    [6] = { { itemID = 4306, stackCount = 20 } }, [14] = { { itemID = 13463, stackCount = 3 } },
+    [-1] = { { itemID = 9999, stackCount = 1 } }, [-2] = { { itemID = 9998, stackCount = 1 } } }
+elseif scenario == "bags-era" then
+  NUM_BAG_SLOTS, NUM_BANKBAGSLOTS = 4, 6
+  containers = { [0] = { { itemID = 2453, stackCount = 7 } }, [4] = { { itemID = 3030, stackCount = 70 } },
+    [-1] = { { itemID = 4306, stackCount = 20 } }, [5] = { { itemID = 8831, stackCount = 12 } },
+    [10] = { { itemID = 13463, stackCount = 3 } }, [11] = { { itemID = 9999, stackCount = 1 } } }
+end
+local bankOpen = false
+if containers then
+  C_Container = {
+    GetContainerNumSlots = function(bag)
+      local firstBankBag = scenario == "bags-era" and 5 or 6
+      if (bag == -1 or bag >= firstBankBag) and not bankOpen then return 0 end -- the bank reads only while open
+      return containers[bag] and #containers[bag] or 0
+    end,
+    GetContainerItemInfo = function(bag, slot) return containers[bag] and containers[bag][slot] end,
+  }
+end
 function GetNumSavedInstances() return 0 end
 local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
 local owned, queries = true, 0
@@ -533,6 +561,49 @@ if scenario == "sales-query" then
   assert(queries == 1, "One fallback query when the UI supplies no owned update")
   fire("OWNED_AUCTIONS_UPDATED"); drain()
   fire("AUCTION_HOUSE_CLOSED")
+end
+if containers then
+  local function records(kind)
+    local out = {}
+    for _, line in ipairs(lines) do
+      local body = line:match("^FLK1 %S+ %d+ " .. kind .. " 1/1 %d+ (.*)$")
+      if body then out[#out + 1] = body end
+    end
+    return out
+  end
+  local bags = assert(records("bags")[1], "missing bags")
+  assert(#records("bank") == 0, "bank read before the bank was opened")
+  bankOpen = true
+  fire("BANKFRAME_OPENED"); drain()
+  local bank = assert(records("bank")[1], "missing bank")
+  if scenario == "bags-forever" then
+    assert(bags:find("[8831,12]", 1, true), "reagent bag item missing from bags")
+    assert(not bank:find("8831", 1, true), "reagent bag counted as bank")
+    assert(bank:find("[4306,20]", 1, true) and bank:find("[13463,3]", 1, true), "bank tab items missing")
+    assert(not bank:find("9999", 1, true) and not bags:find("9999", 1, true), "legacy bank container scanned")
+    assert(not bags:find("9998", 1, true), "keyring scanned")
+  else
+    assert(bags:find("[3030,70]", 1, true) and not bags:find("8831", 1, true), "Era bags are 0..4")
+    assert(bank:find("[4306,20]", 1, true) and bank:find("[8831,12]", 1, true) and bank:find("[13463,3]", 1, true),
+      "Era bank is -1 plus six bank bags")
+    assert(not bank:find("9999", 1, true), "Era bank scanned past its last bank bag")
+  end
+  -- A move inside an open bank tab or bank bag only fires the generic bag events.
+  local tab = scenario == "bags-forever" and 14 or 10
+  now = now + 5
+  containers[tab][1].stackCount = 4
+  fire("BAG_UPDATE_DELAYED"); drain()
+  assert(#records("bank") == 2 and records("bank")[2]:find("[13463,4]", 1, true), "bank change while open not refreshed")
+  now = now + 5
+  fire("BANKFRAME_CLOSED")
+  bankOpen = false
+  containers[0][1].stackCount = 8
+  fire("BAG_UPDATE_DELAYED"); drain()
+  assert(#records("bank") == 2, "closed bank was read")
+  assert(not table.concat(lines, "\n"):find(" bank.unavailable ", 1, true), "closed bank reported as unavailable")
+  -- Closing the bank before the deferred read must not record an empty bank.
+  fire("BANKFRAME_OPENED"); fire("BANKFRAME_CLOSED"); drain()
+  assert(#records("bank") == 2, "bank read after it closed")
 end
 if scenario ~= "no-state-apis" then
   -- Same clock as the records above: tests/make_live_fixture.py observes them all at one fixed time.

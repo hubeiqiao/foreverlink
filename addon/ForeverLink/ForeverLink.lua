@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.7"
+local VERSION = "0.4.8"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -494,8 +494,31 @@ local function countBags(list)
   return out
 end
 
+-- Container IDs differ by client. Forever puts a reagent bag after the four bags and keeps the bank in
+-- numbered character bank tabs; Classic Era has the bank container plus NUM_BANKBAGSLOTS bank bags.
+local function containerLists()
+  local index = Enum and Enum.BagIndex or {}
+  local bags, seen = {}, {}
+  local function add(list, id)
+    if type(id) == "number" and not seen[id] then seen[id] = true; list[#list + 1] = id end
+  end
+  add(bags, index.Backpack or BACKPACK_CONTAINER or 0)
+  for i = 1, 4 do add(bags, index["Bag_" .. i] or i) end
+  add(bags, index.ReagentBag)
+  local bank = {}
+  if index.CharacterBankTab_1 then
+    local i = 1
+    while index["CharacterBankTab_" .. i] do add(bank, index["CharacterBankTab_" .. i]); i = i + 1 end
+  else
+    add(bank, index.Bank or BANK_CONTAINER or -1)
+    local first = (NUM_BAG_SLOTS or 4) + 1
+    for b = first, first + (NUM_BANKBAGSLOTS or 7) - 1 do add(bank, b) end
+  end
+  return bags, bank
+end
+
 local function collectBags()
-  local items = countBags({ 0, 1, 2, 3, 4 }) -- equipment bags include quivers and ammo pouches
+  local items = countBags((containerLists())) -- equipment bags include quivers and ammo pouches
   local slot = INVSLOT_AMMO or 0
   local uses = api(UnitUsesAmmo, "player")
   local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(api(GetInventoryItemLink, "player", slot))
@@ -510,9 +533,10 @@ local function collectBags()
   return { money = GetMoney(), items = items, ammo = ammo }
 end
 
+local bankOpen -- nil until a bank frame event says otherwise
 local function collectBank()
-  local list = { -1 }
-  for b = 5, 11 do list[#list + 1] = b end
+  if bankOpen == false then return nil, "bank closed" end
+  local _, list = containerLists()
   return { items = countBags(list) }
 end
 
@@ -1707,7 +1731,7 @@ local events = {
   TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
   NEW_RECIPE_LEARNED = "recipes",
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
-  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank",
+  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
@@ -1830,7 +1854,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
-      "MERCHANT_SHOW", "TIME_PLAYED_MSG",
+      "MERCHANT_SHOW", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
@@ -1922,12 +1946,17 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     pcall(readAuctionMail)
   elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
     pcall(recordOffers, event)
+  elseif event == "BANKFRAME_CLOSED" then
+    bankOpen = false
   elseif event == "PLAYER_LOGOUT" then
     -- nothing extra: db.last already holds the newest record of each kind
   else
     local kind = events[event]
     if kind then
       if kind == "player" then setCombatLogging() end
+      if event == "BANKFRAME_OPENED" then bankOpen = true end
+      -- Bank bags and bank tabs report item moves through the generic bag events.
+      if event == "BAG_UPDATE_DELAYED" and bankOpen then schedule("bank", 0.5) end
       schedule(kind, kind == "recipes" and 1 or 0.5)
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if kind == "skills" then schedule("meta", 1) end

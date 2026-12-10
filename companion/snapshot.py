@@ -279,10 +279,14 @@ def snapshot(config=None, player=None):
                  if (text(key) == player.key or character_matches(key, player.name, player.realm, scoped=scoped_questie))
                  and isinstance(row, dict) and row.get('complete') is not None), None)
     recipes = saved_recipes(dfp, names, (player.name, job), facts, zh) if dfp and job else None
+    # Classic Era saves the bank container -1 with bank bags 5..11. Forever has no -1: container 5 is the
+    # reagent bag and the bank is saved as character bank tabs from 6 up.
+    tabbed = -1 not in c
+    last_bag = 5 if tabbed else 4
     bags = {slot: items(row.get('items', {})) for slot, row in c.items()
-            if isinstance(slot, int) and 0 <= slot <= 4 and isinstance(row, dict)}
+            if isinstance(slot, int) and 0 <= slot <= last_bag and isinstance(row, dict)}
     bank = {slot: items(row['items']) for slot, row in c.items()
-            if type(slot) is int and (slot == -1 or 5 <= slot <= 11)
+            if type(slot) is int and (slot >= 6 if tabbed else slot == -1 or 5 <= slot <= 11)
             and isinstance(row, dict) and isinstance(row.get('items'), dict)}
     wanted = {int(item) for item in (recipes or {}).get('vendor', {})}
     wanted.update(row['id'] for bag in bags.values() for row in bag)

@@ -582,6 +582,16 @@ class LiveTest(unittest.TestCase):
         events = [e for e in st.snapshot()['farm']['events'] if e['kind'] == 'encounter']
         self.assertEqual([(e['eventTime'], e['data']) for e in events], [(at + 30, {'instance': 'Cavern'})])
 
+    def test_container_layouts_split_bags_and_bank(self):
+        expected = {'bags-forever': ([[2453, 8], [8831, 12]], [[4306, 20], [13463, 4]]),
+                    'bags-era': ([[2453, 8], [3030, 70]], [[4306, 20], [8831, 12], [13463, 4]])}
+        for scenario, (bags, bank) in expected.items():
+            with self.subTest(layout=scenario):
+                st = self.state_from(as_general_log(addon_lines(scenario)))
+                sections = st.snapshot()['characters']['id-Hunterx']['sections']
+                self.assertEqual(sections['bags']['data']['items'], bags)
+                self.assertEqual(sections['bank']['data']['items'], bank)
+
     def test_loadout_collectors_and_capabilities(self):
         for scenario in ('basic', 'modern-loadout'):
             st = self.state_from(as_general_log(addon_lines(scenario)))
