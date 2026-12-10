@@ -32,6 +32,45 @@ const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
+const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
+  .map(([, attributes, script]) => [attributes, script])
+const sharedScripts = executableScripts(en)
+assert.equal(sharedScripts.length, 1)
+assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
+assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
+for (const html of [zh, guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts)
+assert.deepEqual(executableScripts(privacy), [])
+
+const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
+const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
+const prompt = {
+  en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
+  zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
+}
+const homeValues = lang => [
+  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink'],
+  ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt[lang]],
+]
+for (const [path, html, lang, expected] of [
+  ['/', en, 'en', homeValues('en')],
+  ['/zh', zh, 'zh', homeValues('zh')],
+  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink']]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink']]],
+]) {
+  const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
+  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value]), expected, path)
+  assert.equal((html.match(/class="copy-button"/g) ?? []).length, controls.length, path)
+  const [copy, copied] = lang === 'en' ? ['Copy', 'Copied'] : ['复制', '已复制']
+  for (const [, , , , label, confirmation, button] of controls) {
+    assert.match(label, new RegExp(`^${copy} .+`), path)
+    assert.equal(button, copy, path)
+    assert.equal(confirmation, copied, path)
+  }
+  for (const command of ['/flk guide', '/reload', '@ForeverLink', '/plugin']) {
+    assert.doesNotMatch(html, new RegExp(`<code[^>]*>${command}</code>\\s*<button`), path)
+  }
+  assert.doesNotMatch(html.match(/<div class="faq">[\s\S]*?<\/section>/)?.[0] ?? '', /class="copy-button"/, path)
+}
 
 const pictureGuides = [
   {
@@ -73,12 +112,11 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
       [1, headings[0]], [2, headings[1]], [1, macHeadings[0]], [2, macHeadings[1]],
       ...headings.slice(2).map((heading, i) => [i + 3, heading]),
     ])
-  assert.ok(html.includes(`<code>${MCP_URL}</code>`), 'selectable MCP URL')
+  assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
   assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
   assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
-  assert.doesNotMatch(html, /<script\b/i, path)
 }
 assert.match(guideZh, /<strong>「添加」<\/strong>，弹出网页立刻点<strong>「允许读取」<\/strong>，再到<strong>「已安装 → 自定义」<\/strong>打开开关/)
 
@@ -145,7 +183,6 @@ for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', '
   const policyPrefix = html === zh ? '/zh' : 'https://mcp.wowforeverlink.com'
   assert.ok(html.includes(`href="${policyPrefix}/terms"`), 'terms')
   assert.ok(html.includes(`href="${policyPrefix}/support"`), 'support')
-  assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
@@ -215,6 +252,7 @@ assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.t
 assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
 assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
 assert.ok(llmsBody.includes('「保存」:\n\n{') && llmsBody.includes('Send:\n\nTurn the remote'))
+assert.doesNotMatch(llmsBody, /ForeverLinkCopy|foreverlinkCopy|Copied/)
 const sitemap = await (await get('/sitemap.xml')).text()
 assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
