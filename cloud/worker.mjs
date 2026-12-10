@@ -135,7 +135,7 @@ function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, h
   const t = strings[lang] ?? strings.en
   const character = label ? t.character(escapeHtml(label)) : saved ? t.saveReceived : t.waitingForSave
   const [title, body] = ticket ? [t.confirmLinkTitle, character]
-    : status === 200 ? [t.linkedTitle, t.linkedBody(character)] : [t.expiredTitle, t.expiredBody]
+    : status === 200 ? [t.linkedTitle, t.linkedBody] : [t.expiredTitle, t.expiredBody]
   const confirmation = ticket ? `
   ${previous ? alert(t.replaceLink(previous.label && escapeHtml(previous.label))) : ''}
   <form method="post" action="/link">
@@ -157,6 +157,7 @@ function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, h
 <main class="consent">
   <h1>${title}</h1>
   <p>${body}</p>
+  ${!ticket && status === 200 && label ? `<p>${character}</p>` : ''}
   ${confirmation}
 </main></html>`, ticket ? 'self' : undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language',
     ...(ticket ? {'Referrer-Policy': 'strict-origin'} : {})})
@@ -256,13 +257,12 @@ const strings = {
     armory: 'No addon? Use your Armory character', region: 'Region',
     saveReceived: 'Your first save has been received.', waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
     confirmLinkTitle: 'Link this browser',
-    replaceLink: label => label ? `This browser is linked to <strong>${label}</strong>. Confirming will replace that link.`
-      : 'This browser is linked to a different ForeverLink account. Confirming will replace that link.',
+    replaceLink: label => `Confirm to switch this browser from ${label ? `<strong>${label}</strong>` : 'the previous account'}. Their uploads and existing assistant access stay in place.`,
     confirmLink: 'Confirm link',
-    copyLink: 'Copy link to open in another browser',
-    copyLinkHint: 'Select and copy this link before confirming. Open it in the browser you use with your assistant.',
+    copyLink: 'AI in a different web browser? Copy link',
+    copyLinkHint: 'Copy this link before confirming and open it in that browser.',
     linkedTitle: 'This browser is linked',
-    linkedBody: detail => `${detail} When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
+    linkedBody: 'Back in WoW, click Next in the guide.',
     expiredTitle: 'This link has expired',
     expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
     messages: {},
@@ -281,13 +281,12 @@ const strings = {
     saveReceived: '已收到你的首次存档。',
     waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
     confirmLinkTitle: '关联此浏览器',
-    replaceLink: label => label ? `此浏览器已关联到 <strong>${label}</strong>。确认后将替换当前关联。`
-      : '此浏览器已关联到另一个 ForeverLink 账号。确认后将替换当前关联。',
+    replaceLink: label => `确认后，此浏览器将切换到新角色，${label ? `<strong>${label}</strong>` : '原账号'}的存档和现有 AI 授权会保留。`,
     confirmLink: '确认关联',
-    copyLink: '复制链接，在其他浏览器中打开',
-    copyLinkHint: '请在确认前选中并复制链接，再到使用 AI 助手的浏览器中打开。',
+    copyLink: 'AI 在另一个浏览器的网页里？复制链接',
+    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问、Kimi 电脑版不用这一步。',
     linkedTitle: '此浏览器已关联',
-    linkedBody: detail => `${detail} 以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
+    linkedBody: '回到游戏，点教程的「下一步」。',
     expiredTitle: '链接已过期',
     expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
     messages: {

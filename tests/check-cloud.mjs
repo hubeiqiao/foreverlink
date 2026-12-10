@@ -678,7 +678,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       assert.deepEqual(posts, [[host, 200], [host, 302]])
       await page.goto(linkUrl)
       assert.equal(await page.locator('main p').first().textContent(), 'Character: Fixture Beta')
-      assert.match(await page.getByRole('alert').textContent(), /linked to Fixture Alpha/)
+      assert.match(await page.getByRole('alert').textContent(), /switch this browser from Fixture Alpha/)
       const screenshot = process.env.FOREVERLINK_BROWSER_SCREENSHOT
       if (screenshot) {
         await page.screenshot({path: screenshot})
@@ -692,7 +692,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       await page.getByRole('button', {name: 'Confirm link'}).click()
       assert.deepEqual(posts.at(-1), [host, 200])
       assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
-      assert.match(await page.locator('main p').textContent(), /Fixture Beta/)
+      assert.match(await page.locator('main').textContent(), /Back in WoW, click Next in the guide.*Character: Fixture Beta/s)
     } finally { await browser.close() }
   })
 })
@@ -1205,10 +1205,12 @@ await test('an unused companion account can link and answer tools before its fir
   assert.match(await preview.text(), /Waiting for your first save/)
   const confirmed = await confirmBrowser(f, url)
   assert.equal(confirmed.status, 200)
-  assert.match(await confirmed.text(), /Allow read access/)
+  assert.match(await confirmed.text(), /Back in WoW, click Next in the guide/)
   const cookie = {Cookie: confirmed.headers.get('Set-Cookie').split(';')[0]}
   const consent = await f.request(flow, {headers: {...cookie, 'Accept-Language': 'zh-CN'}})
-  assert.match(await consent.text(), /等待首次保存/)
+  const consentPage = await consent.text()
+  assert.match(consentPage, /等待首次保存/)
+  assert.match(consentPage, /允许读取/)
   const approved = await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})
   const tokens = await (await f.exchange(client, await f.callbackCode(approved))).json()
   const call = async () => (await (await f.mcp(tokens.access_token, 'tools/call',
@@ -1231,6 +1233,9 @@ await test('browser link GET previews both characters and only same-origin confi
   const client = await (await f.register(callbacks[0])).json()
   const paired = await f.approve(f.flow(client), await f.pair(a))
   const cookie = {Cookie: paired.headers.get('Set-Cookie').split(';')[0]}
+  const tokens = await (await f.exchange(client, await f.callbackCode(paired))).json()
+  const linkedAccount = await f.account(a.account_id)
+  const {data: before} = await linkedAccount.inspect()
   const {link_url: offer} = await (await f.post('/v1/links', undefined, auth(b.upload_token))).json()
   const url = new URL(offer)
   const preview = () => f.request(url.pathname + url.search, {headers: cookie})
@@ -1240,6 +1245,7 @@ await test('browser link GET previews both characters and only same-origin confi
   const html = await first.text()
   assert.match(html, /Fixture &lt;Beta&gt;/)
   assert.match(html, /Fixture Alpha/)
+  assert.match(html, /Their uploads and existing assistant access stay in place/)
   assert.match(html, /<button[^>]*>Confirm link<\/button>/)
   const ticket = html.match(/name="t" value="([^"]+)"/)?.[1]
   const previous = html.match(/name="previous" value="([^"]+)"/)?.[1]
@@ -1258,6 +1264,10 @@ await test('browser link GET previews both characters and only same-origin confi
   const confirmed = await confirm(host)
   assert.equal(confirmed.status, 200)
   assert.match(confirmed.headers.get('Set-Cookie'), new RegExp('^__Host-flk_link=' + b.account_id + '\\.'))
+  assert.deepEqual((await linkedAccount.inspect()).data, before)
+  const stillConnected = await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'character', arguments: {view: 'overview'}})).json()
+  assert.equal(stillConnected.result.structuredContent.characters[0].copper, fixtures.a.characters[0].copper)
   assert.equal((await confirm(host)).status, 403)
 }))
 
@@ -1327,6 +1337,7 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{1,24}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
   const linkedPage = await linked.text()
   assert.match(linkedPage, /此浏览器已关联/)
+  assert.match(linkedPage, /回到游戏，点教程的「下一步」。/)
   assert.match(linkedPage, /Fixture&lt;A&gt;/)
   assert.equal((await f.request(linkUrl.slice(host.length))).status, 403, 'a link URL works once')
   const cookie = {Cookie: 'other=1; ' + setCookie.split(';')[0]}
@@ -1964,7 +1975,8 @@ await test('link confirmation follows Chinese browser preference without relaxin
   assert.equal(response.headers.get('Content-Language'), 'zh-CN')
   const html = await response.text()
   assert.match(html, /<button[^>]+>确认关联<\/button>/)
-  assert.match(html, /复制链接，在其他浏览器中打开/)
+  assert.match(html, /AI 在另一个浏览器的网页里？复制链接/)
+  assert.match(html, /豆包、千问、Kimi 电脑版不用这一步。/)
   assert.match(html, /id="copy-browser-link" readonly/)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: 'https://foreign.fixture.example'})).status, 403)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: host})).status, 200)

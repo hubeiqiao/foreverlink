@@ -57,17 +57,17 @@ TEXT = {
         'home': r'Prepare %LOCALAPPDATA%\ForeverLink.',
         'game': 'Find World of Warcraft: Forever.',
         'addon': 'Install or update the ForeverLink addon.',
-        'config': 'Prepare the local account approval page.',
+        'config': 'Prepare ForeverLink Pairing.',
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
         'task': 'Schedule the companion to start at sign-in.',
-        'start': 'Start the companion and open the local guide.',
-        'done': 'Setup complete. Log in to WoW and type /reload, then click Approve and link this browser on the ForeverLink page in your browser.',
-        'done_restart': 'ForeverLink was just installed. Quit WoW completely and reopen it before logging in.',
+        'start': 'Start the companion and open the ForeverLink Pairing page.',
+        'done': 'Setup complete. Log in to WoW and type /reload, then click Approve and link this browser on the ForeverLink Pairing page.',
+        'done_restart': 'Setup complete. Quit WoW completely, reopen it and log in, then click Approve and link this browser on the ForeverLink Pairing page.',
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
         'shortcut_error': 'Desktop shortcut unavailable. Run the companion with --pair-page to pair.',
-        'guide_error': 'The guide could not open. Wait a moment, then use the ForeverLink Pairing shortcut.',
+        'guide_error': 'ForeverLink Pairing could not open. Wait a moment, then use the ForeverLink Pairing shortcut.',
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
         'failed': 'Setup could not finish this step: {step} ({reason})',
@@ -81,23 +81,23 @@ TEXT = {
         'home': r'准备 %LOCALAPPDATA%\ForeverLink 安装目录。',
         'game': '查找《魔兽世界：无限》。',
         'addon': '安装或更新 ForeverLink 插件。',
-        'config': '准备本地账号批准页面。',
-        'shortcut': '创建 ForeverLink 配对桌面快捷方式。',
+        'config': '准备「ForeverLink 配对」页。',
+        'shortcut': '创建桌面快捷方式 ForeverLink Pairing。',
         'task': '设置助手在登录 Windows 时启动。',
-        'start': '启动助手并打开本地指南。',
-        'done': '安装完成。登录魔兽世界并输入 /reload，然后在浏览器的 ForeverLink 页面上点击「批准并关联此浏览器」。',
-        'done_restart': 'ForeverLink 插件刚刚安装。请完全退出魔兽世界，再重新打开并登录。',
+        'start': '启动助手并打开「ForeverLink 配对」页。',
+        'done': '安装完成。登录魔兽世界并输入 /reload，然后在「ForeverLink 配对」页点「批准并关联此浏览器」。',
+        'done_restart': '安装完成。请完全退出魔兽世界，再重新打开并登录，然后在「ForeverLink 配对」页点「批准并关联此浏览器」。',
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
-        'shortcut_error': '无法创建桌面快捷方式。请打开 http://127.0.0.1:47615/ 查看指南。',
-        'guide_error': '无法打开指南。请稍等片刻，然后访问 http://127.0.0.1:47615/。',
+        'shortcut_error': '无法创建桌面快捷方式。请使用 --pair-page 运行助手，打开「ForeverLink 配对」页。',
+        'guide_error': '无法打开「ForeverLink 配对」页。请稍等片刻，再打开 ForeverLink Pairing 快捷方式。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
-        'uninstall': '移除助手的开机登录启动项和 ForeverLink 配对快捷方式。',
-        'removed': '已移除助手的登录启动项和配对快捷方式。',
+        'uninstall': '移除助手的登录启动项和 ForeverLink Pairing 快捷方式。',
+        'removed': '已移除助手的登录启动项和 ForeverLink Pairing 快捷方式。',
     },
 }
 MAC_TEXT = {
@@ -570,9 +570,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             warnings = [t[key] for failed, key in ((not shortcut, 'shortcut_error'), (not opened, 'guide_error')) if failed]
             if warnings:
                 return report_error(t, '\n'.join(warnings))
-            if restart:
-                print(t['done_restart'], flush=True)
-            print(t['done'], flush=True)
+            print(t['done_restart' if restart else 'done'], flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)

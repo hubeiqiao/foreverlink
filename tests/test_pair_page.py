@@ -146,12 +146,12 @@ class PairingPageTests(Settings):
         self.authorize()
         return game
 
-    def save_player(self, game, folder, name, level, job):
+    def save_player(self, game, folder, name, level, job, at=100):
         saved = game / 'WTF/Account' / folder / 'SavedVariables'
         saved.mkdir(parents=True, exist_ok=True)
         player = json.dumps({'name': name, 'realm': 'FixtureGroup', 'level': level, 'class': job})
         (saved / 'ForeverLink.lua').write_text(
-            'ForeverLinkDB = { last = { player = { t = 100, body = %s } } }' % json.dumps(player))
+            'ForeverLinkDB = { last = { player = { t = %s, body = %s } } }' % (at, json.dumps(player)))
 
     def approval_body(self, page, account, action='open'):
         ticket = re.search(r'name="preview" value="([^"]+)"', page)[1]
@@ -176,12 +176,14 @@ class PairingPageTests(Settings):
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
             _, page = self.call('GET', '/')
-            self.assertIn('Waiting for your first save', page)
-            self.assertIn('http-equiv="refresh"', page)
+            self.assertIn('Type /reload in WoW. This page updates by itself.', page)
+            self.assertIn('Checking for a save…', page)
+            self.assertIn('http-equiv="refresh" content="10"', page)
             self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
             _, page = self.call('GET', '/')
             self.assertIn('Approve and link this browser', page)
-            self.assertIn('My AI uses another browser: copy link', page)
+            self.assertIn('AI in a different web browser? Copy link', page)
+            self.assertRegex(page, r'<button class="primary"[^>]*value="open">')
             for value in ('FixtureA', 'Fixture Hunter', '42', 'Hunter'):
                 self.assertIn(value, page)
             body = self.approval_body(page, 'FixtureA')
@@ -197,7 +199,7 @@ class PairingPageTests(Settings):
     def test_two_accounts_choose_and_copy_without_visiting_cloud(self):
         game = self.prepare_approval()
         self.save_player(game, 'Fixture & A', 'Fixture Hunter', 42, 'HUNTER')
-        self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE')
+        self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE', at=200)
         origin = f'http://127.0.0.1:{self.port}'
         url = 'https://cloud.fixture.example/link?t=fixture-one-time'
         with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
@@ -205,7 +207,12 @@ class PairingPageTests(Settings):
             _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
             for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '批准并关联此浏览器'):
                 self.assertIn(text, page)
-            self.assertEqual(page.count('class="primary" type="submit"'), 1)
+            self.assertEqual(re.findall(r'type="radio" name="account" value="([^"]+)" required>', page),
+                             ['FixtureB', 'Fixture &amp; A'])
+            self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
+            self.assertIn('<span class="account-details">FixtureB</span>', page)
+            self.assertRegex(page, r'<button class="primary"[^>]*value="open" disabled>')
+            self.assertRegex(page, r'<button class="quiet"[^>]*value="copy" disabled>')
             response, _ = self.call('POST', '/approve', {'Origin': origin},
                                     body=self.approval_body(page, 'FixtureB', 'copy'))
             self.assertEqual(response.status, 303)
@@ -214,7 +221,8 @@ class PairingPageTests(Settings):
             self.assertNotIn(url, location)
             _, approved = self.call('GET', location, {'Accept-Language': 'zh'})
             self.assertIn(url, approved)
-            self.assertIn('确认关联', approved)
+            self.assertIn('豆包、千问、Kimi 电脑版不用这一步。', approved)
+            self.assertIn('确认关联后，回到游戏，点教程的「下一步」。', approved)
             self.assertEqual(upload.call_args.args[1].name, 'Fixture Mage')
             self.assertEqual(remote.call_count, 2)
 
