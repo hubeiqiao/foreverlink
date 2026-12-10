@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {copyUrl, copyValue, guideBody, guideCopy, macCommand} from './guide.mjs'
+import {claudeFallback, claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -18,9 +18,16 @@ const feedback = {
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/addons/foreverlink', wowi: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html'}
 export const APPS = {
-  chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', workbuddy: 'https://www.workbuddy.cn/',
+  chatgpt: 'https://chatgpt.com',
+  claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
+  gemini: 'https://gemini.google.com/',
+  grok: 'https://grok.com/connectors',
+  perplexity: 'https://www.perplexity.ai/',
+  lechat: 'https://chat.mistral.ai/',
+  workbuddy: 'https://www.workbuddy.cn/',
   doubao: 'https://www.doubao.com/download/desktop', qwen: 'https://qwenwork.cn/', kimi: 'https://www.kimi.com/products/download',
 }
+const appHref = id => APPS[id].replaceAll('&', '&amp;')
 // Assistant logos, as on joespeaking.com/mcp: ChatGPT and Claude inline (they follow the text color), the rest from site/public/logos.
 const svgLogo = (d, color) => `<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"${color ? ` style="color:${color}"` : ''}><path fill="currentColor" d="${d}"/></svg>`
 const LOGOS = {
@@ -111,7 +118,7 @@ const en = {
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
   answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
@@ -128,12 +135,12 @@ const en = {
     ['addon', 'With the addon', 'Your whole character, near-live', [
       ['inv_gizmo_02', 'Install the helper', `Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste ${copyValue('en', 'mac', macCommand)} in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.`],
       ['inv_misc_rune_01', 'Approve in your browser', `If your character is missing, log in to WoW and type <code>/reload</code>. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI is in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> before confirming and open it there. The in-game guide walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>.`],
-      ['spell_holy_mindvision', 'Connect', 'Add ForeverLink to your assistant below, then <strong>Allow read access</strong>'],
+      ['spell_holy_mindvision', 'Connect', `Add ForeverLink to your assistant below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
     ['armory', 'Armory, no install', 'Public profile, after you log out', [
       ['spell_holy_mindvision', 'Add ForeverLink', 'Add it to your assistant below'],
       ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
-      ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>'],
+      ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”'],
     ], ['Gear', 'Talents', 'Stats', 'Professions']],
   ],
   urlLabel: 'Server URL',
@@ -141,7 +148,7 @@ const en = {
   status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, upload the ForeverLink plugin.'},
   fallback: {
     chatgpt: 'No upload option? Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.',
-    claude: 'No upload option? Use <strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong> with the server URL.',
+    claude: claudeFallback('en', MCP_URL),
   },
   apps: {
     chatgpt: [
@@ -149,11 +156,8 @@ const en = {
       '<strong>Install</strong>, <strong>Connect</strong>, then <strong>Allow read access</strong>.',
       'Type <code>@ForeverLink</code> in a new chat.',
     ],
-    claude: [
-      '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then <strong>Customize</strong> → <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin</strong>.',
-      'Open ForeverLink, <strong>Connect</strong> it under Connectors, then <strong>Allow read access</strong>.',
-      'Ask in a new chat.',
-    ],
+    claude: claudeSteps('en'),
+    ...remoteAssistantSteps.en,
     workbuddy: [
       '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
       '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
@@ -238,7 +242,7 @@ const zh = {
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
   check: ['免费', '开源', '不用邮箱和密码'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
   answers: [
     ['inv_chest_plate04', '装备', '现在最值得换的装备是什么，去哪拿？'],
@@ -255,12 +259,12 @@ const zh = {
     ['addon', '装插件', '完整角色，近实时', [
       ['inv_gizmo_02', '安装助手', `Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 ${copyValue('zh', 'mac', macCommand)} 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。`],
       ['inv_misc_rune_01', '在浏览器里批准', '如果页面还没显示角色，请登录游戏并输入 <code>/reload</code>。点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。游戏内的图文教程会带你完成后续步骤。'],
-      ['spell_holy_mindvision', '连接', '在下面把 ForeverLink 加进 AI，点<strong>允许读取</strong>'],
+      ['spell_holy_mindvision', '连接', `在下面把 ForeverLink 加进 AI，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
     ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
       ['spell_holy_mindvision', '添加 ForeverLink', '在下面把它加进 AI 助手'],
       ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
-      ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>'],
+      ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>。试着问「我哪几件装备没附魔？」'],
     ], ['装备', '天赋', '属性', '专业技能']],
   ],
   urlLabel: '服务器地址',
@@ -268,7 +272,7 @@ const zh = {
   status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先上传 ForeverLink 插件包。'},
   fallback: {
     chatgpt: '没有上传选项？改用 <strong>Add custom MCP server</strong>，填服务器地址，认证选 <strong>OAuth</strong>。',
-    claude: '没有上传选项？改用 <strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong>，填服务器地址。',
+    claude: claudeFallback('zh', MCP_URL),
   },
   apps: {
     chatgpt: [
@@ -276,11 +280,8 @@ const zh = {
       '点 <strong>Install</strong>、<strong>Connect</strong>，再点 <strong>允许读取</strong>。',
       '新开对话输入 <code>@ForeverLink</code>。',
     ],
-    claude: [
-      '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Customize</strong> → <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin</strong>。',
-      '打开 ForeverLink，在 Connectors 下点 <strong>Connect</strong>，再点 <strong>允许读取</strong>。',
-      '新开对话直接问。',
-    ],
+    claude: claudeSteps('zh'),
+    ...remoteAssistantSteps.zh,
     workbuddy: [
       '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
       '点「信任」，再点 <strong>允许读取</strong>。亮绿点就连好了。',
@@ -425,7 +426,9 @@ const ids = Object.keys(APPS)
 const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
-export function home(t) {
+export function home(t, source = 'addon') {
+  const lang = t.lang === 'en' ? 'en' : 'zh'
+  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
@@ -452,7 +455,7 @@ export function home(t) {
 <section id="film"><div class="wrap">
   <h2 class="head reveal">${t.filmTitle}</h2>
   <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+  <div class="with">${Object.keys(LOGOS).map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
 </div></section>
 
 <section id="answers"><div class="wrap">
@@ -466,7 +469,7 @@ export function home(t) {
   <h2 class="head reveal">${t.connectTitle}</h2>
   <p class="note guide-entry reveal"><a href="${t.guideLink[0]}">${t.guideLink[1]}</a></p>
   <div class="source reveal" id="start">
-    ${t.paths.map(([id], i) => `<input class="sr" type="radio" name="src" id="src-${id}"${i ? '' : ' checked'}>`).join('')}
+    ${t.paths.map(([id]) => `<input class="sr" type="radio" name="src" id="src-${id}"${id === source ? ' checked' : ''}>`).join('')}
     <div class="seg">${t.paths.map(([id, title, hint]) => `<label for="src-${id}"><b>${title}</b><span>${hint}</span></label>`).join('')}</div>
     ${t.paths.map(([id, , , nodes, gets]) => `<div class="route r-${id}">
       <ol class="nodes">${nodes.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
@@ -474,14 +477,15 @@ export function home(t) {
   </div>
 
   <div class="setup reveal">
-    ${copyUrl(t.lang === 'en' ? 'en' : 'zh', t.urlLabel, MCP_URL)}
+    ${copyUrl(lang, t.urlLabel, MCP_URL)}
     <div class="tabs">
-      ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
-      <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
-      <div class="panels">${ids.map(id => `
-        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}<div>${steps(t.apps[id])}${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}</div><aside><a class="btn ghost" href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+      ${setupApps.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
+      <div class="tablist">${setupApps.map(id => `<label for="app-${id}">${LOGOS[id] ?? ''}${t.appNames[id]}</label>`).join('')}</div>
+      <div class="panels">${setupApps.map(id => `
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}<div>${steps(t.apps[id])}${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}</div><aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
       </div>
     </div>
+    <p class="note">${otherAssistants[lang]}</p>
   </div>
 
   <h3 class="minihead reveal">${t.authTitle}</h3>
@@ -535,7 +539,7 @@ export function home(t) {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -580,6 +584,8 @@ Type /flk guide in WoW chat to reopen the in-game guide. If you closed the pairi
 
 ${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
 
+${otherAssistants.en}
+
 ## FAQ
 
 ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
@@ -594,8 +600,8 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 export const content = {en, zh}
 export const pages = {
-  '/': () => home(en),
-  '/zh': () => home(zh),
+  '/': source => home(en, source),
+  '/zh': source => home(zh, source),
   '/guide': () => guide(en, zh.guideLink[0]),
   '/zh/guide': () => guide(zh, en.guideLink[0]),
 }

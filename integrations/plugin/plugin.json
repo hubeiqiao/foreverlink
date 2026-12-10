@@ -1,7 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foreverlink",
-  "version": "0.4.11",
   "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, auction house plans and raid readiness checks.",
   "author": {
     "name": "Restar",

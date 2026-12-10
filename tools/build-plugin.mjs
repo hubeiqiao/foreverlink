@@ -13,6 +13,18 @@ export const output = resolve(project, 'dist/ForeverLink-plugin.zip')
 // Icons named by the ChatGPT interface block, copied from the site's public icons.
 export const icons = {'assets/foreverlink-logo.png': 'public/icon.png', 'assets/foreverlink-icon.png': 'public/apple-touch-icon.png'}
 const text = /\.(?:md|json)$/
+// The plugin version is the addon's, read from the toc at build time so the two never drift.
+const manifests = new Set(['plugin.json', '.claude-plugin/plugin.json'])
+export async function addonVersion() {
+  const toc = await readFile(resolve(project, 'addon/ForeverLink/ForeverLink.toc'), 'utf8')
+  const version = toc.match(/^## Version:[ \t]*(\d+\.\d+\.\d+)[ \t]*\r?$/m)?.[1]
+  if (!version) throw new Error('addon/ForeverLink/ForeverLink.toc has no semantic ## Version line.')
+  return version
+}
+const stamp = (text, version) => {
+  const {name, version: _, ...rest} = JSON.parse(text)
+  return JSON.stringify({name, version, ...rest}, null, 2) + '\n'
+}
 
 async function walk(dir) {
   const out = []
@@ -25,11 +37,12 @@ async function walk(dir) {
 }
 
 export async function pluginFiles() {
-  const files = new Map()
+  const files = new Map(), version = await addonVersion()
   for (const path of await walk(source)) {
     const name = relative(source, path).split(sep).join('/')
     const bytes = await readFile(path)
-    files.set(name, text.test(name) ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n')) : bytes)
+    const content = text.test(name) ? bytes.toString('utf8').replace(/\r\n/g, '\n') : bytes
+    files.set(name, manifests.has(name) ? Buffer.from(stamp(content, version)) : Buffer.from(content))
   }
   for (const [name, from] of Object.entries(icons)) files.set(name, await readFile(resolve(project, from)))
   files.set('LICENSE', Buffer.from((await readFile(resolve(project, 'LICENSE'), 'utf8')).replace(/\r\n/g, '\n')))

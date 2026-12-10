@@ -27,6 +27,10 @@ FEEDBACK = {
     'enUS': 'Questions or bugs? GitHub or X @hubeiqiao',
     'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
 }
+FIRST_QUESTION = {
+    'en': 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
+    'zh': '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+}
 
 
 def run(locale, state):
@@ -125,13 +129,28 @@ class GuideTest(unittest.TestCase):
 
     def test_every_rendered_page_and_tab_fits_and_has_supported_glyphs(self):
         for locale, lang, apps in (
-            ('enUS', 'en', {'chatgpt', 'claude'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
+            ('enUS', 'en', {'chatgpt', 'claude', 'gemini', 'grok'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
         ):
             for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
                 with self.subTest(locale=locale, state=state):
                     pages = list(rendered_bodies(run(locale, state)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
+                    bodies = {page: body for page, _, body in pages}
+                    intro = bodies[f'intro-{lang}']
+                    ask = bodies[f'ask-{lang}']
+                    self.assertIn(FIRST_QUESTION[lang], ask)
+                    self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
+                    if lang == 'en':
+                        url, body = next((copy, body) for page, copy, body in pages if page == 'claude-en')
+                        self.assertEqual(url, 'https://mcp.wowforeverlink.com/mcp')
+                        self.assertIn('Open Claude button fills in the form', body)
+                        self.assertEqual(
+                            [(page, copy) for page, copy, _ in pages if page in {'gemini-en', 'grok-en'}],
+                            [('gemini-en', url), ('grok-en', url)],
+                        )
+                        self.assertIn('Settings → Connected Apps → Custom apps → Add a custom app', bodies['gemini-en'])
+                        self.assertIn('US only, 18+, personal Google account', bodies['gemini-en'])
                     for page, copy, body in pages:
                         with self.subTest(page=page):
                             for char in body.replace('\n', '') + copy:
@@ -144,8 +163,9 @@ class GuideTest(unittest.TestCase):
                     self.assertIn('/flk guide', pages[-1][2])
                     self.assertEqual(pages[-1][2].splitlines()[-1], FEEDBACK[locale])
                     install = 'install' if state == 'new' else 'mac2'
-                    body = next(body for page, _, body in pages if page == f'{install}-{lang}')
+                    body = bodies[f'{install}-{lang}']
                     self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
+                    self.assertNotIn('/reload', body)
 
     def test_guide_command_without_guide_and_feedback_help(self):
         for locale in ('enUS', 'zhCN', 'zhTW'):

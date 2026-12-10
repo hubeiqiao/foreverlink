@@ -6,12 +6,16 @@ import {mkdtempSync, readFileSync, readdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {crc32, inflateRawSync} from 'node:zlib'
-import {build, pluginFiles, project, zip} from '../tools/build-plugin.mjs'
+import {addonVersion, build, pluginFiles, project, zip} from '../tools/build-plugin.mjs'
 import {tools} from '../server/tool-query.mjs'
 
 const MCP_URL = 'https://mcp.wowforeverlink.com/mcp'
 const read = path => readFileSync(resolve(project, path), 'utf8')
 const toc = read('addon/ForeverLink/ForeverLink.toc').match(/^## Version:\s*(\S+)\s*$/m)[1]
+assert.equal(await addonVersion(), toc)
+for (const path of ['plugin.json', '.claude-plugin/plugin.json']) {
+  assert.ok(!('version' in JSON.parse(read('integrations/plugin/' + path))), `${path}: the build stamps the version from the toc`)
+}
 const files = await pluginFiles()
 const json = name => JSON.parse(files.get(name).toString('utf8'))
 
