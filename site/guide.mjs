@@ -34,6 +34,35 @@ export function claudeSteps(lang, mcpUrl) {
   ]
 }
 
+const remoteNetworkNote = '需要能访问 Gemini / Grok 的网络。'
+export const remoteAssistantSteps = {
+  en: {
+    gemini: [
+      'At gemini.google.com, open <strong>Customize → Connectors → + Custom</strong>.',
+      'Copy and paste the server URL, name the connector <strong>ForeverLink</strong>, sign in, and click <strong>Allow read access</strong>.',
+    ],
+    grok: [
+      'On a paid Grok plan, go to grok.com/connectors and choose <strong>New Connector → Custom</strong>.',
+      'Copy and paste the server URL, sign in, and click <strong>Allow read access</strong>.',
+    ],
+  },
+  zh: {
+    gemini: [
+      '在 gemini.google.com 打开 <strong>Customize → Connectors → + Custom</strong>，粘贴服务器地址，名称填 <strong>ForeverLink</strong>，登录后点<strong>「允许读取」</strong>。',
+      remoteNetworkNote,
+    ],
+    grok: [
+      '使用 Grok 付费套餐，在 grok.com/connectors 打开 <strong>New Connector → Custom</strong>，粘贴服务器地址，登录后点<strong>「允许读取」</strong>。',
+      remoteNetworkNote,
+    ],
+  },
+}
+
+export const otherAssistants = {
+  en: 'Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.',
+  zh: '其他支持远程 MCP（OAuth 登录）的助手：添加服务器地址并登录即可。',
+}
+
 export const firstQuestion = {
   en: '“Which character can you see, when was it last updated, and which of my gear has no enchant?”',
   zh: '「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」',
@@ -71,7 +100,6 @@ export const guideCopy = {
     },
     claudeArt: 'Claude’s prefilled ForeverLink form with an external-link notice, followed by Continue and Connect',
     server: 'Server URL',
-    otherApps: 'Using WorkBuddy or another assistant?',
     consent: ['The ForeverLink consent page shows Demohunter and highlights Allow read access',
       '<p>When you connect, your browser opens a ForeverLink page. Check your character, click <strong>Allow read access</strong>, and return to your AI.</p><p>This also covers your other characters on the same WoW account. To ask about a different one, log in to that character first.</p>'],
     askHeading: 'Just ask',
@@ -113,7 +141,6 @@ export const guideCopy = {
     },
     claudeArt: 'Claude 已填好的 ForeverLink 表单，标出外部链接提示、Continue 和 Connect 按钮',
     server: '服务器地址',
-    otherApps: '使用 WorkBuddy 或其他助手？',
     consent: ['ForeverLink 授权页显示示例角色 Demohunter，并高亮「允许读取」',
       '<p>连接时，浏览器会打开 ForeverLink 授权页。确认是你的角色后，点<strong>「允许读取」</strong>，再回到 AI。</p><p>授权也覆盖同一个魔兽账号下的其他角色。想问哪个角色，就先登录哪个。</p>'],
     askHeading: '好了，直接问',
@@ -125,7 +152,7 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {mcpUrl, claudeHref, kimiPrompt, logos, feedback}) {
+export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
   const os = {windows: 'Windows', mac: 'Mac'}
@@ -133,10 +160,10 @@ export function guideBody(t, {mcpUrl, claudeHref, kimiPrompt, logos, feedback}) 
     ...g.apps,
     claude: [
       g.claudeArt,
-      `<a class="btn ghost" href="${claudeHref}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>${claudeSteps(lang, mcpUrl).map(step => `<p>${step}</p>`).join('')}`,
+      `<a class="btn ghost" href="${appHref('claude')}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>${claudeSteps(lang, mcpUrl).map(step => `<p>${step}</p>`).join('')}`,
     ],
   }
-  const apps = Object.keys(appPictures)
+  const apps = [...Object.keys(appPictures), ...Object.keys(remoteAssistantSteps[lang])]
   const inputs = (group, ids) => ids.map((id, i) => `<input class="sr" type="radio" name="${group}" id="${group}-${id}"${i ? '' : ' checked'}>`).join('')
   const labels = (group, ids, label) => `<div class="tablist">${ids.map(id => `<label for="${group}-${id}">${label(id)}</label>`).join('')}</div>`
   const picture = (id, [alt, copy, after], panel = '', extra = '') => {
@@ -183,13 +210,16 @@ export function guideBody(t, {mcpUrl, claudeHref, kimiPrompt, logos, feedback}) 
     ${heading(3)}
     <div class="tabs" role="group" aria-label="${g.assistant}">
       ${inputs('app', apps)}
-      ${labels('app', apps, id => logos[id] + t.appNames[id])}
+      ${labels('app', apps, id => (logos[id] ?? '') + t.appNames[id])}
       <div class="panels">
         ${copyUrl(lang, g.server, mcpUrl)}
-        ${apps.map(id => picture(id, appPictures[id], id, id === 'kimi' ? copyValue(lang, 'kimi', kimiPrompt, 'guide-prompt') : '')).join('\n')}
+        ${Object.entries(appPictures).map(([id, content]) => picture(id, content, id, id === 'kimi' ? copyValue(lang, 'kimi', kimiPrompt, 'guide-prompt') : '')).join('\n')}
+        ${Object.entries(remoteAssistantSteps[lang]).map(([id, instructions]) => `<div class="guide-choice p-${id}">
+          <div class="guide-copy">${instructions.map(step => `<p>${step}</p>`).join('')}<a class="btn ghost" href="${appHref(id)}" rel="noopener">${t.open(t.appNames[id])} ↗</a></div>
+        </div>`).join('\n')}
       </div>
     </div>
-    <p class="guide-more"><a href="${t.path}#connect">${g.otherApps}</a></p>
+    <p class="guide-more"><a href="${t.path}#connect">${otherAssistants[lang]}</a></p>
   </section>
   <section class="guide-step">
     ${heading(4)}

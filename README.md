@@ -85,7 +85,7 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Kimi, Doubao, Qwen Work and WorkBuddy. The [setup guide](https://wowforeverlink.com/guide) also covers Gemini (web) and Grok (paid plans) for when their server sign-in is enabled. | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 | Tool | Views |

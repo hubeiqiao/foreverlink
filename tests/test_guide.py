@@ -129,7 +129,7 @@ class GuideTest(unittest.TestCase):
 
     def test_every_rendered_page_and_tab_fits_and_has_supported_glyphs(self):
         for locale, lang, apps in (
-            ('enUS', 'en', {'chatgpt', 'claude'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
+            ('enUS', 'en', {'chatgpt', 'claude', 'gemini', 'grok'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
         ):
             for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
                 with self.subTest(locale=locale, state=state):
@@ -145,6 +145,10 @@ class GuideTest(unittest.TestCase):
                         url, body = next((copy, body) for page, copy, body in pages if page == 'claude-en')
                         self.assertEqual(url, 'https://mcp.wowforeverlink.com/mcp')
                         self.assertIn('Open Claude button fills in the form', body)
+                        self.assertEqual(
+                            [(page, copy) for page, copy, _ in pages if page in {'gemini-en', 'grok-en'}],
+                            [('gemini-en', url), ('grok-en', url)],
+                        )
                     for page, copy, body in pages:
                         with self.subTest(page=page):
                             for char in body.replace('\n', '') + copy:

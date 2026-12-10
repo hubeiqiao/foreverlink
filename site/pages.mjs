@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand} from './guide.mjs'
+import {claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -20,6 +20,8 @@ const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/add
 export const APPS = {
   chatgpt: 'https://chatgpt.com',
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
+  gemini: 'https://gemini.google.com/',
+  grok: 'https://grok.com/connectors',
   workbuddy: 'https://www.workbuddy.cn/',
   doubao: 'https://www.doubao.com/download/desktop', qwen: 'https://qwenwork.cn/', kimi: 'https://www.kimi.com/products/download',
 }
@@ -114,7 +116,7 @@ const en = {
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
   answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
@@ -149,6 +151,7 @@ const en = {
       '<strong>Allow read access</strong>, then type <code>@ForeverLink</code> in a new chat.',
     ],
     claude: claudeSteps('en', MCP_URL),
+    ...remoteAssistantSteps.en,
     workbuddy: [
       '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
       '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
@@ -233,7 +236,7 @@ const zh = {
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
   check: ['免费', '开源', '不用邮箱和密码'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
+  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
   answers: [
     ['inv_chest_plate04', '装备', '现在最值得换的装备是什么，去哪拿？'],
@@ -268,6 +271,7 @@ const zh = {
       '点 <strong>允许读取</strong>，新开对话输入 <code>@ForeverLink</code>。',
     ],
     claude: claudeSteps('zh', MCP_URL),
+    ...remoteAssistantSteps.zh,
     workbuddy: [
       '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
       '点「信任」，再点 <strong>允许读取</strong>。亮绿点就连好了。',
@@ -413,6 +417,8 @@ const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
 export function home(t, source = 'addon') {
+  const lang = t.lang === 'en' ? 'en' : 'zh'
+  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'workbuddy']
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
@@ -439,7 +445,7 @@ export function home(t, source = 'addon') {
 <section id="film"><div class="wrap">
   <h2 class="head reveal">${t.filmTitle}</h2>
   <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${ids.map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+  <div class="with">${Object.keys(LOGOS).map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
 </div></section>
 
 <section id="answers"><div class="wrap">
@@ -461,14 +467,15 @@ export function home(t, source = 'addon') {
   </div>
 
   <div class="setup reveal">
-    ${copyUrl(t.lang === 'en' ? 'en' : 'zh', t.urlLabel, MCP_URL)}
+    ${copyUrl(lang, t.urlLabel, MCP_URL)}
     <div class="tabs">
-      ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
-      <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
-      <div class="panels">${ids.map(id => `
-        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+      ${setupApps.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
+      <div class="tablist">${setupApps.map(id => `<label for="app-${id}">${LOGOS[id] ?? ''}${t.appNames[id]}</label>`).join('')}</div>
+      <div class="panels">${setupApps.map(id => `
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
       </div>
     </div>
+    <p class="note">${otherAssistants[lang]}</p>
   </div>
 
   <h3 class="minihead reveal">${t.authTitle}</h3>
@@ -522,7 +529,7 @@ export function home(t, source = 'addon') {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, claudeHref: appHref('claude'), kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -566,6 +573,8 @@ Type /flk guide in WoW chat to reopen the in-game guide. If you closed the pairi
 ## Connect an assistant
 
 ${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}`).join('\n\n')}
+
+${otherAssistants.en}
 
 ## FAQ
 

@@ -60,6 +60,10 @@ local TEXT = {
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
         { id = "claude", name = "Claude", copy = MCP,
           body = "The website’s Open Claude button fills in the form. Check the URL below, then click Continue, Connect and Allow read access. To add it manually, copy the URL below." },
+        { id = "gemini", name = "Gemini", copy = MCP,
+          body = "In Gemini on the web, open Customize → Connectors → + Custom. Paste the URL below, name it ForeverLink, sign in, and click Allow read access." },
+        { id = "grok", name = "Grok", copy = MCP,
+          body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below, sign in, and click Allow read access." },
       } },
       { id = "consent", head = "Step 5: click “Allow read access”",
         body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },
@@ -150,7 +154,7 @@ local function build()
   f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
   f.status:SetPoint("TOPRIGHT", -24, -42)
 
-  -- App tabs (step 3 only).
+  -- Four 96 px tabs and three 4 px gaps fit within the 512 px content width.
   f.tabs = {}
   for i = 1, 4 do
     local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
