@@ -62,7 +62,7 @@ const groups = {
   readiness: {question: 'Reads raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
-  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters.', title: 'Combat log', views: {encounters: 'my_combat'}},
+  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it.', title: 'Combat log', views: {encounters: 'my_combat'}},
   professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified, and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
