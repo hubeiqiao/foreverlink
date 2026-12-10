@@ -44,7 +44,7 @@ class GuideTest(unittest.TestCase):
         self.assertIn('head2=第 1 步：打开「终端」', mac)
         self.assertIn('done=true', mac)
         self.assertIn('copy2=nil', mac)
-        self.assertIn('⌘+Tab', mac)
+        self.assertIn('Command+Tab', mac)
         self.assertNotIn('Alt+Tab', mac)
         self.assertNotIn('Ctrl+C', mac)
         self.assertIn('Alt+Tab', run('zhCN', 'new'))

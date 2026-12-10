@@ -18,7 +18,7 @@ local TEXT = {
       { id = "intro", head = "让 AI 读懂你的角色",
         body = "游戏插件已经装好。再在电脑上装一个小助手，把角色交给豆包、ChatGPT 这些 AI，就能直接问「按我的专业和图纸，做什么最赚金币」。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
       { id = "download", head = "第 1 步：在电脑上下载助手",
-        body = "游戏插件自己不能联网，要靠这个免费开源的小助手。按 Ctrl+C 复制下面的地址，游戏全屏的话按 Alt+Tab 切出去，粘贴到浏览器顶部的地址栏打开，点「下载 ForeverLinkSetup.exe」。下载好先点「下一步」看怎么装。", copy = SITE },
+        body = "插件不能联网，要靠免费开源的小助手。按 Ctrl+C 复制下面的地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
         body = "只用官网或 GitHub 官方页面的文件。双击后会弹出蓝色提示，因为这个免费工具没买微软签名：点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。装好后浏览器会打开「ForeverLink 配对」页，先回到游戏输入 /reload，教程接着第 3 步。" },
       { id = "approve", head = "第 3 步：在浏览器里批准",
@@ -49,7 +49,7 @@ local TEXT = {
       { id = "intro", head = "Let your AI read your character",
         body = "Install a helper on your computer to connect ChatGPT or Claude, then ask “What should I craft for gold at today’s prices?”. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the helper on this PC",
-        body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Paste it into your browser’s address bar, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
+        body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
         body = "Only use the file from wowforeverlink.com or GitHub. Windows warns because this free tool isn’t paid-signed: click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, type /reload in WoW to continue at step 3." },
       { id = "approve", head = "Step 3: approve in your browser",
@@ -75,19 +75,19 @@ local MAC_CMD = "curl -fsSL https://wowforeverlink.com/mac | bash"
 local MAC = {
   zh = {
     { id = "mac1", head = "第 1 步：打开「终端」",
-      body = "在 Mac 上同时按 ⌘ Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
+      body = "在 Mac 上同时按 Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
     { id = "mac2", head = "第 2 步：粘贴命令，回车",
-      body = "按 ⌘ Command+C 复制下面这行，粘贴到终端里，按回车。它会下载免费开源的小助手，先校验文件没被改过再安装，插件也一起装好。浏览器会打开「ForeverLink 配对」页，先回到游戏输入 /reload，教程会接着第 3 步。", copy = MAC_CMD },
+      body = "按 Command+C 复制下面这行，粘贴到终端按回车，小助手和插件会一起装好。「ForeverLink 配对」页打开后，回游戏输入 /reload，从第 3 步继续。", copy = MAC_CMD },
   },
   en = {
     { id = "mac1", head = "Step 1: open Terminal",
-      body = "On your Mac press ⌘ Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
+      body = "On your Mac press Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
     { id = "mac2", head = "Step 2: paste one line, press Return",
-      body = "Press ⌘ Command+C, paste the line below into Terminal and press Return. It checks and installs the free, open-source helper and the addon, then opens ForeverLink Pairing. Type /reload in WoW to continue at step 3.", copy = MAC_CMD },
+      body = "Press Command+C, paste the line below into Terminal and press Return. It installs the helper and the addon. When ForeverLink Pairing opens, type /reload in WoW to continue at step 3.", copy = MAC_CMD },
   },
 }
 for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end
-TEXT.zh.macCopy, TEXT.en.macCopy = "⌘C 复制", "⌘C to copy"
+TEXT.zh.macCopy, TEXT.en.macCopy = "Command+C 复制", "Command+C to copy"
 
 local resolved
 local function text()
@@ -99,7 +99,7 @@ local function text()
     for i, page in ipairs(t.pages) do pages[i] = page end
     pages[2], pages[3] = t.macPages[1], t.macPages[2]
     -- Mac keys: Ctrl+C and Alt+Tab do nothing there.
-    local function mac(s) return s and (s:gsub("Ctrl%+C", "⌘C"):gsub("Alt%+Tab", "⌘+Tab")) end
+    local function mac(s) return s and (s:gsub("Ctrl%+C", "Command+C"):gsub("Alt%+Tab", "Command+Tab")) end
     for i, page in ipairs(pages) do
       local p = setmetatable({ body = mac(page.body) }, { __index = page })
       if page.tabs then
