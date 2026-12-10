@@ -1,45 +1,90 @@
--- First-login guide: shows the player, as a picture, the steps left before an
--- AI assistant can read this character, until the helper marks itself
--- installed in Helper.lua (the copy shipped here leaves it unset).
+-- In-game setup guide: one page per step, each with a picture, so a player who
+-- has never used an AI assistant can follow it. Shown at login until finished.
+-- Helper.lua is rewritten by the ForeverLink helper; the copy shipped here leaves
+-- it unset. With the helper installed, the guide starts at "connect your AI".
 
-local URL = "wowforeverlink.com/go"
-local STEPS = {
-  { icon = "Interface\\Icons\\INV_Misc_Rune_01", done = true },
-  { icon = "Interface\\Icons\\INV_Gizmo_02", next = true },
-  { icon = "Interface\\Icons\\Spell_Holy_MindVision" },
-  { icon = "Interface\\Icons\\INV_Letter_15" },
-}
+local SITE = "wowforeverlink.com/go"
+local MCP = "https://mcp.wowforeverlink.com/mcp"
+local MEDIA = "Interface\\AddOns\\ForeverLink\\Media\\"
+local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t "
+local KIMI = "把远程 MCP 服务器 " .. MCP .. " 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。"
+
 local TEXT = {
-  zhCN = {
-    title = "ForeverLink · 还差两步",
-    steps = { { "插件", "已在记录" }, { "装助手", "电脑上下载，双击" }, { "连 AI", "豆包、千问、Kimi、ChatGPT" }, { "直接问", "“我还差什么装备？”" } },
-    copy = "Ctrl+C 复制",
-    done = "知道了",
-    nudge = "还差两步：电脑上装助手（" .. URL .. "），再在 AI 里连接。输入 /flk guide 看图示",
+  zh = {
+    lang = "zh", title = "ForeverLink 新手教程", prev = "上一步", next = "下一步", finish = "完成", copy = "Ctrl+C 复制",
+    addon = "插件已装好，正在记录", helper = "助手已装好",
+    nudge = "还差两步：电脑上装助手（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
+    pages = {
+      { id = "intro", head = "让 AI 读懂你的角色",
+        body = "游戏插件已经装好。再在电脑上装一个小助手，把角色交给豆包、ChatGPT 这些 AI，就能直接问「我还差什么」。只读，不碰账号密码，改不了游戏里任何东西。一共 4 步，大约 5 分钟。" },
+      { id = "download", head = "第 1 步：在电脑上下载助手",
+        body = "游戏插件自己不能联网，要靠这个免费开源的小助手。按 Ctrl+C 复制下面的地址，切到电脑浏览器粘贴打开，点「下载 ForeverLinkSetup.exe」。", copy = SITE },
+      { id = "install", head = "第 2 步：双击安装",
+        body = "双击下载好的文件。弹出蓝色提示是因为这个免费工具没买微软签名，不是病毒：先点「更多信息」，再点出现的「仍要运行」。装完回到游戏，输入 /reload，这个教程会接着第 3 步。" },
+      { head = "第 3 步：在 AI 里添加 ForeverLink", tabs = {
+        { id = "doubao", name = "豆包", copy = MCP,
+          body = "打开豆包电脑版（手机和网页版没有这个菜单）：插件·技能·伙伴 → 添加 → 新建自定义连接器。名称填 ForeverLink，类型下拉选 HTTP，把下面的地址粘贴进去，点「保存」，再在列表里点「去授权」。" },
+        { id = "qwen", name = "千问办公", copy = MCP,
+          body = "打开千问办公电脑版：扩展 → 连接器 → 添加 → 手动填写配置。类型下拉选 Streamable HTTP，名称填 foreverlink，在 URL 里粘贴下面的地址，点「添加」。再到「已安装 → 自定义」打开开关，弹出网页后马上点「允许读取」。" },
+        { id = "kimi", name = "Kimi", copy = KIMI,
+          body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。" },
+        { id = "chatgpt", name = "ChatGPT", copy = MCP,
+          body = "要用 ChatGPT 网页版付费账号，没有的话用豆包。Plugins → Add → Add custom MCP server，名称填 ForeverLink，粘贴下面的地址，Authentication 选 OAuth，点 Create，再依次点 Install 和 Connect。" },
+      } },
+      { id = "consent", head = "第 4 步：点「允许读取」",
+        body = "点完「去授权」或 Connect，浏览器会打开 ForeverLink 网页。游戏是全屏的话按 Alt+Tab 切出去看。确认上面是你的角色，点「允许读取」，然后回到 AI。" },
+      { id = "ask", head = "好了，直接问",
+        body = "在 AI 里新开一个对话，像问朋友一样问。豆包先选「工作」模式，ChatGPT 先输入 @ForeverLink。回答上方出现「ForeverLink · 只读」就是连上了。" },
+      { id = "trouble", head = "卡住了？",
+        body = "以后随时输入 /flk guide 重看这个教程。" },
+    },
   },
-  enUS = {
-    title = "ForeverLink · two steps left",
-    steps = { { "Addon", "Recording" }, { "Helper", "Download and run" }, { "Your AI", "ChatGPT, Claude, any MCP app" }, { "Ask", "“What gear am I missing?”" } },
-    copy = "Ctrl+C to copy",
-    done = "Got it",
-    nudge = "Two steps left: install the helper (" .. URL .. "), then connect your AI. Type /flk guide to see how",
+  en = {
+    lang = "en", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
+    addon = "Addon installed and recording", helper = "Helper installed",
+    nudge = "Two steps left: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
+    pages = {
+      { id = "intro", head = "Let your AI read your character",
+        body = "The addon is installed. Add a small helper on your PC to hand your character to ChatGPT or Claude, then ask “What gear am I missing?”. Read-only: no password, and it can’t change anything in the game. 4 steps, about 5 minutes." },
+      { id = "download", head = "Step 1: download the helper on this PC",
+        body = "The addon can’t go online by itself, so a free, open-source helper does it (Windows PC). Press Ctrl+C to copy the address below, paste it in your browser and click “Download ForeverLinkSetup.exe”.", copy = SITE },
+      { id = "install", head = "Step 2: double-click it",
+        body = "Double-click the downloaded file. The blue window appears because this free tool has no paid Microsoft signature: click “More info”, then “Run anyway”. When it’s done, type /reload in WoW and this guide continues at step 3." },
+      { head = "Step 3: add ForeverLink to your AI", tabs = {
+        { id = "chatgpt", name = "ChatGPT", copy = MCP,
+          body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
+        { id = "claude", name = "Claude", copy = MCP,
+          body = "Claude: Customize → Connectors → Add custom connector. Name it ForeverLink, paste the address below, Add, then Connect. Other AI apps: paste this address where they add a custom connector." },
+      } },
+      { id = "consent", head = "Step 4: click “Allow read access”",
+        body = "After Connect, your browser opens a ForeverLink page. If WoW is fullscreen, press Alt+Tab. Check that it shows your character, click “Allow read access”, then go back to your AI." },
+      { id = "ask", head = "Done. Just ask",
+        body = "Start a new chat and ask like you’d ask a friend. In ChatGPT, type @ForeverLink first. “ForeverLink · read-only” above the answer means it worked." },
+      { id = "trouble", head = "Stuck?",
+        body = "Type /flk guide any time to see this guide again." },
+    },
   },
 }
-TEXT.zhTW = TEXT.zhCN
 
 local function text()
-  return TEXT[GetLocale and GetLocale()] or TEXT.enUS
+  local locale = GetLocale and GetLocale()
+  return (locale == "zhCN" or locale == "zhTW") and TEXT.zh or TEXT.en
 end
 
-local WIDTH, TILE, GAP = 540, 112, 22
+local function helperInstalled()
+  return ForeverLinkHelper and ForeverLinkHelper.installed
+end
+
+local W, H, ART_W, ART_H = 560, 500, 512, 256
+local CONNECT = 4
 
 local panel
 local function build()
   local t = text()
   local ok, f = pcall(CreateFrame, "Frame", "ForeverLinkGuide", UIParent, "BasicFrameTemplateWithInset")
   if not ok then f = CreateFrame("Frame", "ForeverLinkGuide", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil) end
-  f:SetSize(WIDTH, 206)
-  f:SetPoint("CENTER", 0, 120)
+  f:SetSize(W, H)
+  f:SetPoint("CENTER", 0, 40)
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
   f:EnableMouse(true)
@@ -55,89 +100,127 @@ local function build()
   title:SetPoint("TOP", 0, -6)
   title:SetText(t.title)
 
-  -- Four tiles joined by arrows: done, next (highlighted), then the rest.
-  local left = (WIDTH - (TILE * 4 + GAP * 3)) / 2
-  for i, step in ipairs(STEPS) do
-    local x = left + (i - 1) * (TILE + GAP)
-    local icon = f:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(44, 44)
-    icon:SetPoint("TOP", f, "TOPLEFT", x + TILE / 2, -40)
-    icon:SetTexture(step.icon)
-    if step.done then
-      icon:SetDesaturated(true)
-      icon:SetAlpha(0.6)
-      local check = f:CreateTexture(nil, "OVERLAY")
-      check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-      check:SetSize(22, 22)
-      check:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 6, -6)
-    end
-    if step.next then
-      local glow = f:CreateTexture(nil, "OVERLAY")
-      glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-      glow:SetBlendMode("ADD")
-      glow:SetSize(84, 84)
-      glow:SetPoint("CENTER", icon, "CENTER")
-    end
-    local name = f:CreateFontString(nil, "OVERLAY", step.next and "GameFontHighlight" or "GameFontNormal")
-    name:SetPoint("TOP", icon, "BOTTOM", 0, -8)
-    name:SetText(t.steps[i][1])
-    local detail = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    detail:SetPoint("TOP", name, "BOTTOM", 0, -4)
-    detail:SetWidth(TILE)
-    detail:SetText(t.steps[i][2])
-    if i < #STEPS then
-      local arrow = f:CreateTexture(nil, "ARTWORK")
-      arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
-      arrow:SetSize(16, 16)
-      arrow:SetPoint("CENTER", f, "TOPLEFT", x + TILE + GAP / 2, -62)
-    end
+  f.head = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  f.head:SetPoint("TOPLEFT", 24, -38)
+
+  f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
+  f.status:SetPoint("TOPRIGHT", -24, -42)
+
+  -- App tabs (step 3 only).
+  f.tabs = {}
+  for i = 1, 4 do
+    local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    tab:SetSize(96, 22)
+    tab:SetPoint("TOPLEFT", 24 + (i - 1) * 100, -64)
+    tab:SetScript("OnClick", function() f.tab = i; f:Render() end)
+    f.tabs[i] = tab
   end
 
+  f.art = f:CreateTexture(nil, "ARTWORK")
+  f.art:SetSize(ART_W, ART_H)
+  f.art:SetPoint("TOP", 0, -92)
+
+  f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  f.body:SetPoint("TOPLEFT", f.art, "BOTTOMLEFT", 0, -12)
+  f.body:SetWidth(ART_W)
+  f.body:SetJustifyH("LEFT")
+  f.body:SetSpacing(3)
+
   local box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
-  box:SetSize(210, 24)
-  box:SetPoint("BOTTOMLEFT", 32, 22)
+  box:SetSize(380, 24)
+  box:SetPoint("BOTTOMLEFT", 34, 52)
   box:SetAutoFocus(false)
-  box:SetText(URL)
-  box:SetScript("OnTextChanged", function(self) if self:GetText() ~= URL then self:SetText(URL); self:HighlightText() end end)
+  box:SetScript("OnTextChanged", function(self) if self.value and self:GetText() ~= self.value then self:SetText(self.value); self:HighlightText() end end)
   box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
   box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Hide() end)
   f.box = box
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
+  f.hint:SetText(t.copy)
 
-  local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
-  hint:SetText(t.copy)
+  f.prev = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.prev:SetSize(100, 24)
+  f.prev:SetPoint("BOTTOMLEFT", 24, 16)
+  f.prev:SetText(t.prev)
+  f.prev:SetScript("OnClick", function() f.page = math.max(1, f.page - 1); f:Render() end)
 
-  local button = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  button:SetSize(110, 24)
-  button:SetPoint("BOTTOMRIGHT", -24, 22)
-  button:SetText(t.done)
-  button:SetScript("OnClick", function()
-    ForeverLinkDB = ForeverLinkDB or {}
-    ForeverLinkDB.guideSeen = true
-    f:Hide()
+  f.next = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.next:SetSize(120, 24)
+  f.next:SetPoint("BOTTOMRIGHT", -24, 16)
+  f.next:SetScript("OnClick", function()
+    if f.page < #t.pages then
+      f.page = f.page + 1
+      f:Render()
+    else
+      ForeverLinkDB = ForeverLinkDB or {}
+      ForeverLinkDB.guideDone = true
+      f:Hide()
+    end
   end)
 
-  -- Escape closes it for this session only; the button is what counts as read.
+  f.dots = {}
+  for i = 1, #t.pages do
+    local dot = f:CreateTexture(nil, "OVERLAY")
+    dot:SetSize(10, 10)
+    dot:SetPoint("BOTTOM", f, "BOTTOM", (i - (#t.pages + 1) / 2) * 16, 22)
+    f.dots[i] = dot
+  end
+
+  function f:Render()
+    local page = t.pages[self.page]
+    local item = page
+    for i, tab in ipairs(self.tabs) do
+      local app = page.tabs and page.tabs[i]
+      tab:SetShown(app ~= nil)
+      if app then
+        tab:SetText(app.name)
+        if i == self.tab then tab:LockHighlight() else tab:UnlockHighlight() end
+      end
+    end
+    if page.tabs then item = page.tabs[self.tab] or page.tabs[1] end
+    self.head:SetText(page.head)
+    self.status:SetText(self.page == 1 and (CHECK .. t.addon) or (self.page == CONNECT and helperInstalled() and (CHECK .. t.helper)) or "")
+    self.art:SetTexture(MEDIA .. item.id .. "-" .. t.lang)
+    self.art:SetTexCoord(0, 1, 0, 1)
+    self.body:SetText(item.body)
+    self.box.value = item.copy
+    self.box:SetShown(item.copy ~= nil)
+    self.hint:SetShown(item.copy ~= nil)
+    if item.copy then self.box:SetText(item.copy); self.box:SetCursorPosition(0) end
+    self.prev:SetShown(self.page > 1)
+    self.next:SetText(self.page < #t.pages and t.next or t.finish)
+    for i, dot in ipairs(self.dots) do
+      dot:SetTexture(i == self.page and "Interface\\COMMON\\Indicator-Yellow" or "Interface\\COMMON\\Indicator-Gray")
+    end
+  end
+
+  -- Escape and the close button hide it for this session; finishing the last page counts as done.
   table.insert(UISpecialFrames, "ForeverLinkGuide")
   return f
 end
 
-local function show()
+local function show(page)
   panel = panel or build()
+  panel.page = page or 1
+  panel.tab = panel.tab or 1
+  panel:Render()
   panel:Show()
-  panel.box:SetFocus()
 end
-ForeverLinkGuideShow = show
+ForeverLinkGuideShow = function() show(helperInstalled() and CONNECT or 1) end
+
+-- guideDone, not the 0.4.9 guideSeen flag: players who dismissed the old one-line panel see this guide once.
+local function done()
+  return ForeverLinkDB and ForeverLinkDB.guideDone
+end
 
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:SetScript("OnEvent", function(_, _, isLogin)
   if isLogin == false then return end
   watcher:UnregisterEvent("PLAYER_ENTERING_WORLD")
-  if ForeverLinkHelper and ForeverLinkHelper.installed then return end
-  if ForeverLinkDB and ForeverLinkDB.guideSeen then
-    print("|cff88ccffForeverLink|r " .. text().nudge)
+  if done() then
+    if not helperInstalled() then print("|cff88ccffForeverLink|r " .. text().nudge) end
   else
-    C_Timer.After(4, show)
+    C_Timer.After(4, ForeverLinkGuideShow)
   end
 end)
