@@ -14,7 +14,7 @@
   <a href="https://www.producthunt.com/posts/foreverlink?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-foreverlink"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1350926&theme=light" alt="ForeverLink on Product Hunt" width="250" height="54"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> | 简体中文</p>
+<p align="center"><a href="README.md">English</a> | 简体中文 · <a href="https://wowforeverlink.com/zh">wowforeverlink.com</a></p>
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界：无限 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
@@ -138,7 +138,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | EnglishLinks | 可选 | 物品、任务和法术的英文名称 |
 | Leatrix Maps | 可选 | 中文客户端的英文地名 |
 
-每个插件具体提供哪些数据，见[支持的插件](docs/ADDONS.md)。
+每个插件具体提供哪些数据，见[支持的插件](docs/ADDONS.md)。安装 ForeverLink 插件、`/flk` 命令、数据什么时候刷新和常见问题，见[插件使用指南](docs/ADDON-GUIDE.zh-CN.md)。
 
 ### 没装插件也能用：英雄榜
 
