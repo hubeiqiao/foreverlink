@@ -67,7 +67,8 @@ else {
   // turnover ranking (craft_plan sort turnover, posting prices and sales-rate wording in the economy description) and the
   // turnover, check-before-asking and no-realms guidance in the instructions (only initialize and tools/list change).
   // The one-call Armory privacy wording changes tools/list in both fixtures. Mailbox stock in the character and craft_plan
-  // descriptions and the check-before-asking list changes only initialize and tools/list.
-  assert.equal(hash, 'c4f80f2751c19254d3c4664d0dfbe1d6d3143ed00feee45426d5400e6a25b3b8')
+  // descriptions and the check-before-asking list changes only initialize and tools/list. The boss-fight metrics in the
+  // combat description and the matching instructions sentence change only initialize and tools/list.
+  assert.equal(hash, 'a459029d3d790442fc3efd9cb15c99ea35735a374cf5e1be096ddaf003022425')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

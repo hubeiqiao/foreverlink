@@ -173,6 +173,15 @@ const combat = {id, encounters: [{
   id: 1084, encounter: 'Onyxia', instance: 'Onyxia’s Lair', eventTime: at - 86400,
   duration: 290, success: false, damage: 102950, petDamage: 23200, deaths: 1,
   abilities: [{id: 75, name: 'Auto Shot', damage: 65000}, {id: 25294, name: 'Multi-Shot', damage: 21000}],
+  casts: {total: 118, perMinute: 24.4, petTotal: 21, activePct: 86.2, idleSeconds: 40, longestGapSeconds: 11.4, longestGapAt: 132.5,
+    abilities: [{id: 25294, name: 'Multi-Shot', casts: 24, firstAt: 2.1}, {id: 14287, name: 'Arcane Shot', casts: 41, firstAt: 1.4},
+      {id: 25295, name: 'Serpent Sting', casts: 9, firstAt: 0.6}]},
+  mana: {bucketSeconds: 10, pct: [100, 94, 88, 81, 77, 70, 64, 58, 52, 47, 41, 36, 30, 26, 21, 16, 12, 9, 7, 12, 10, 8, 6, 5, 4, 4, 3, 3, 2],
+    minPct: 2, below10At: 171.3, gains: {count: 1, total: 1800}},
+  taken: {total: 9850, abilities: [{id: 18435, name: 'Flame Breath', damage: 6100, hits: 1}, {id: 0, name: 'Melee', damage: 2150, hits: 2},
+    {id: 18392, name: 'Fireball', damage: 1600, hits: 1}], killedBy: [{id: 18435, name: 'Flame Breath', at: 287.6}]},
+  split: {owner: {boss: 91200, adds: 11750}, pet: {boss: 20100, adds: 3100}},
+  rank: {rank: 9, players: 38, sharePct: 3.4},
 }]}
 const snapshot = {
   version: 1, generation: now, savedUTC: {'demo-BagBrother': asOf},

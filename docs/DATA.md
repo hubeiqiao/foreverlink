@@ -43,7 +43,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 | Bags, bank & money | Bags and money, personal bank, mailbox stock, saved inventory, bank, mail and cash | `BAG_UPDATE_DELAYED`, `PLAYER_MONEY`; bank open; mailbox open; `/reload` | 1–3 s | BagBrother, Syndicator |
 | Auction house & prices | Faction or neutral house, own listings, full-scan depth, lowest scanned prices, sales, expiries and deposits, Auctionator history | AH open and close; mailbox; `/reload` | 1–3 s after you close the AH | Auctionator; DungeonsForeverProf for full-scan depth |
 | Farming, loot & income | Own item loot, coin loot, zone visits, deaths, gold ledger, instance runs | `CHAT_MSG_LOOT`, `CHAT_MSG_MONEY`, a position check every 10 s; `/reload` | 1–3 s; ledger after `/reload` | Journalator; DungeonsForever or Nova Instance Tracker |
-| Combat & encounters | Boss pulls and kills, raid lockouts, personal and pet damage | `ENCOUNTER_START` / `ENCOUNTER_END`; combat log | 1–3 s; damage when the combat log flushes | ForeverLink |
+| Combat & encounters | Boss pulls and kills, raid lockouts, personal and pet damage, casts and idle time, mana, damage taken, boss versus adds, anonymous group rank, threat | `ENCOUNTER_START` / `ENCOUNTER_END`; combat log | 1–3 s; damage when the combat log flushes | ForeverLink |
 
 ## Worked examples
 
@@ -55,7 +55,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You `/reload` after turning in quests.** Questie writes your completed quests to its SavedVariables. Within 5 minutes the companion's snapshot picks them up, and `journal` → `chain` marks those steps done.
 
-**You kill a boss.** ForeverLink logs the pull and the kill at `ENCOUNTER_START` and `ENCOUNTER_END`. The combat log carries the damage lines, which the companion matches to your character and pet and de-duplicates with the addon's records. When the log flushes, `combat` → `encounters` shows DPS from pull to kill, without overkill, with your pet's damage shown separately.
+**You kill a boss.** ForeverLink logs the pull and the kill at `ENCOUNTER_START` and `ENCOUNTER_END`. The combat log carries the damage lines, which the companion matches to your character and pet and de-duplicates with the addon's records. When the log flushes, `combat` → `encounters` shows DPS from pull to kill, without overkill, with your pet's damage shown separately. It also shows your casts per minute and idle gaps, your mana curve when Advanced Combat Logging is on, what hit you and what killed you, how much of your and your pet's damage went to the boss rather than adds, your anonymous rank and share among the players in the log, and the addon's threat reading (highest threat percent and times you pulled aggro) when the client supports it.
 
 **You open the bank.** `BANKFRAME_OPENED` sends a `bank` record with every character bank tab, and moving items while the bank is open sends a new one. The capture survives `/reload`, relogs and companion restarts, so `character` → `detail` lists bank items and crafting counts bank reagents until the next time you open the bank.
 
@@ -67,7 +67,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 - **Chat text.** The chat log is checked only for ForeverLink's own probe markers. The addon's `whisper` sink, which would send server traffic, is off unless you enable it.
 - **Other players' names.** Loot is matched only against your own-loot templates. Uploads strip player identity fields, objective text that names other players, auction buyers and sellers, mail senders and trade partners.
 - **Mail text.** Letter bodies are never read. Subjects are used only to recognise auction mail and are not stored. A letter from another player keeps only its items, money, COD, days left and kind, never the sender's name.
-- **GUIDs.** The companion holds your own and your pet's GUIDs in memory to match combat log lines. Uploads carry encounter summaries without GUIDs, player names or target names.
+- **GUIDs.** The companion holds your own and your pet's GUIDs in memory to match combat log lines. Uploads carry encounter summaries without GUIDs, player names or target names. Rank and share are computed from all players in memory; no other player's name, GUID or numbers leave the machine.
 - **Raw files and macro text.** Raw logs, raw SavedVariables and macro bodies stay on your PC. Macros upload only slot, icon and resolved spell IDs.
 - **Coordinates in history.** Farm history records zones, not positions.
 

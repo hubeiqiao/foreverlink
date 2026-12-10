@@ -202,7 +202,37 @@ const farmEvents = events(farmTypes, row => liveEvents([row])[0])
 const combat = shape({key: eventKey, id: number, encounter: text, difficulty: number, instance: text, start: number,
   eventTime: number, duration: number, success: boolean, damage: number, petDamage: number, petDamageObserved: boolean,
   deaths: number, petDeaths: number, ownerEvents: number,
-  abilities: list(shape({id: number, name: text, pet: boolean, damage: number}))})
+  abilities: list(shape({id: number, name: text, pet: boolean, damage: number})),
+  casts: shape({total: number, perMinute: number, petTotal: number, activePct: nullable(number), idleSeconds: number,
+    longestGapSeconds: number, longestGapAt: number, abilities: list(shape({id: number, name: text, casts: number, firstAt: number}))}),
+  mana: nullable(shape({bucketSeconds: number, pct: list(nullable(number)), minPct: number, below10At: nullable(number),
+    gains: shape({count: number, total: number})})),
+  manaReason: oneOf('advanced_log_off', 'no_mana_samples'),
+  taken: shape({total: number, abilities: list(shape({id: number, name: text, damage: number, hits: number})),
+    killedBy: list(shape({id: number, name: text, at: number}))}),
+  split: shape({owner: shape({boss: number, adds: number}), pet: shape({boss: number, adds: number})}),
+  rank: nullable(shape({rank: number, players: number, sharePct: number})),
+  threat: nullable(shape({maxPct: number, aggroCount: number, samples: number})),
+})
+
+// The Durable Object stores each encounter as one row of at most COMBAT_RECORD_BYTES UTF-8 bytes.
+export const COMBAT_RECORD_BYTES = 6144
+const pick = (value, keys) => value && typeof value === 'object' ? Object.fromEntries(keys.filter(k => Object.hasOwn(value, k)).map(k => [k, value[k]])) : null
+export const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 && Array.isArray(e.abilities) ? {
+  ...Object.fromEntries(['id', 'encounter', 'difficulty', 'instance', 'start', 'eventTime', 'duration', 'success',
+    'damage', 'petDamage', 'deaths', 'petDeaths', 'ownerEvents'].map(k => [k, e[k]])),
+  ...(typeof e.petDamageObserved === 'boolean' ? {petDamageObserved: e.petDamageObserved} : {}),
+  abilities: e.abilities.slice(0, 8).map(a => ({id: a.id, name: a.name, pet: a.pet, damage: a.damage})),
+  ...(e.casts ? {casts: {...pick(e.casts, ['total', 'perMinute', 'petTotal', 'activePct', 'idleSeconds', 'longestGapSeconds',
+    'longestGapAt']), abilities: (e.casts.abilities ?? []).slice(0, 12).map(a => pick(a, ['id', 'name', 'casts', 'firstAt']))}} : {}),
+  ...(e.mana ? {mana: {...pick(e.mana, ['bucketSeconds', 'minPct', 'below10At', 'gains']), pct: (e.mana.pct ?? []).slice(0, 60)}} : {}),
+  ...(e.manaReason ? {manaReason: e.manaReason} : {}),
+  ...(e.taken ? {taken: {total: e.taken.total, abilities: (e.taken.abilities ?? []).slice(0, 8).map(a => pick(a, ['id', 'name', 'damage', 'hits'])),
+    killedBy: (e.taken.killedBy ?? []).slice(0, 3).map(a => pick(a, ['id', 'name', 'at']))}} : {}),
+  ...(e.split ? {split: pick(e.split, ['owner', 'pet'])} : {}),
+  ...(e.rank ? {rank: pick(e.rank, ['rank', 'players', 'sharePct'])} : {}),
+  ...(e.threat ? {threat: pick(e.threat, ['maxPct', 'aggroCount', 'samples'])} : {}),
+} : null
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const character = shape({

@@ -3,6 +3,7 @@ import { companionQuery } from '../server/companion-tools.mjs'
 import { callTool } from '../server/mcp-core.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 import { characterState, liveQuery } from '../server/live-tools.mjs'
+import { COMBAT_RECORD_BYTES, combatRecord, projectLive } from '../server/live-schema.mjs'
 
 const now = 1796410000
 const id = 'synthetic-owner'
@@ -148,4 +149,40 @@ assert.equal(call('pvp_status').rankProgress, 0.4)
 const combat = call('my_combat', {}, {encounters: [{id: 1, eventTime: now - 1, duration: 10, damage: 1000, petDamage: 300, deaths: 1, abilities: []}]})
 assert.equal(combat.encounters[0].dps, 100)
 assert.equal(combat.encounters[0].petDps, 30)
+assert.equal(combat.encounters[0].threat, null)
+assert.match(combat.encounters[0].metricsNote, /older companion/)
+
+function bossMetricsRoundTrip() {
+  const metrics = {
+    casts: {total: 40, perMinute: 12, petTotal: 3, activePct: 81.5, idleSeconds: 37, longestGapSeconds: 9.2, longestGapAt: 120.4,
+      abilities: [{id: 3044, name: 'Arcane Shot', casts: 12, firstAt: 1.2, extra: 'drop'}]},
+    mana: {bucketSeconds: 10, pct: [100, null, 41], minPct: 8, below10At: 150.1, gains: {count: 1, total: 1800}},
+    taken: {total: 9000, abilities: [{id: 0, name: 'Melee', damage: 6000, hits: 12}], killedBy: [{id: 18435, name: 'Flame Breath', at: 190}]},
+    split: {owner: {boss: 30000, adds: 4000}, pet: {boss: 5000, adds: 1000}},
+    rank: {rank: 3, players: 38, sharePct: 4.1, others: [{name: 'Someone', damage: 1}]},
+    threat: {maxPct: 87.5, aggroCount: 1, samples: 240, unit: 'boss1'},
+  }
+  const live = projectLive({combat: {id, encounters: [{key: '1:9:1', id: 1084, encounter: 'Onyxia', difficulty: 9, instance: 'Lair',
+    start: now - 200, eventTime: now - 1, duration: 199, success: true, damage: 34000, petDamage: 6000, deaths: 1, petDeaths: 0,
+    ownerEvents: 50, abilities: [], ...metrics, sourceGUID: 'Player-1-00000001'}]}})
+  const packed = combatRecord(live.combat.encounters[0])
+  assert.ok(new TextEncoder().encode(JSON.stringify(packed)).length < COMBAT_RECORD_BYTES)
+  assert.deepEqual(packed.rank, {rank: 3, players: 38, sharePct: 4.1})
+  assert.equal(packed.casts.abilities[0].extra, undefined)
+  assert.ok(!JSON.stringify(packed).includes('Player-1'))
+  const [fight] = call('my_combat', {lang: 'zh'}, {encounters: [packed]}).encounters
+  assert.equal(fight.casts.abilities[0].name, '奥术射击')
+  assert.deepEqual(fight.mana.pct, [100, null, 41])
+  assert.equal(fight.taken.killedBy[0].name, 'Flame Breath')
+  assert.deepEqual(fight.threat, {maxPct: 87.5, aggroCount: 1, samples: 240})
+  assert.equal(fight.threatNote, undefined)
+  const [noThreat] = call('my_combat', {}, {encounters: [{...packed, threat: undefined}]}).encounters
+  assert.equal(noThreat.threat, null)
+  assert.match(noThreat.threatNote, /UnitDetailedThreatSituation/)
+  const [noMana] = call('my_combat', {}, {encounters: [{...packed, mana: undefined, manaReason: 'advanced_log_off'}]}).encounters
+  assert.equal(noMana.mana, null)
+  assert.match(noMana.manaNote, /Advanced Combat Logging/)
+  assert.equal(noMana.manaReason, undefined)
+}
+bossMetricsRoundTrip()
 console.log('companion tools: onboarding, loadout, raid, PvP and combat passed')
