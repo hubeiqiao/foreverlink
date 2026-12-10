@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand} from './guide.mjs'
+import {claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -18,9 +18,12 @@ const feedback = {
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/addons/foreverlink', wowi: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html'}
 export const APPS = {
-  chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', workbuddy: 'https://www.workbuddy.cn/',
+  chatgpt: 'https://chatgpt.com',
+  claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
+  workbuddy: 'https://www.workbuddy.cn/',
   doubao: 'https://www.doubao.com/download/desktop', qwen: 'https://qwenwork.cn/', kimi: 'https://www.kimi.com/products/download',
 }
+const appHref = id => APPS[id].replaceAll('&', '&amp;')
 // Assistant logos, as on joespeaking.com/mcp: ChatGPT and Claude inline (they follow the text color), the rest from site/public/logos.
 const svgLogo = (d, color) => `<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"${color ? ` style="color:${color}"` : ''}><path fill="currentColor" d="${d}"/></svg>`
 const LOGOS = {
@@ -145,11 +148,7 @@ const en = {
       `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, choose <strong>OAuth</strong>. Create it, then <strong>Install</strong> and <strong>Connect</strong>.`,
       '<strong>Allow read access</strong>, then type <code>@ForeverLink</code> in a new chat.',
     ],
-    claude: [
-      '<strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong>.',
-      `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, <strong>Add</strong>, then <strong>Connect</strong>.`,
-      '<strong>Allow read access</strong>, then ask in a new chat.',
-    ],
+    claude: claudeSteps('en', MCP_URL),
     workbuddy: [
       '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
       '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
@@ -268,11 +267,7 @@ const zh = {
       `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，认证选 <strong>OAuth</strong>。创建后点 <strong>Install</strong> 和 <strong>Connect</strong>。`,
       '点 <strong>允许读取</strong>，新开对话输入 <code>@ForeverLink</code>。',
     ],
-    claude: [
-      '<strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong>。',
-      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，<strong>Add</strong>，再 <strong>Connect</strong>。`,
-      '点 <strong>允许读取</strong>，新开对话直接问。',
-    ],
+    claude: claudeSteps('zh', MCP_URL),
     workbuddy: [
       '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
       '点「信任」，再点 <strong>允许读取</strong>。亮绿点就连好了。',
@@ -444,7 +439,7 @@ export function home(t, source = 'addon') {
 <section id="film"><div class="wrap">
   <h2 class="head reveal">${t.filmTitle}</h2>
   <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+  <div class="with">${ids.map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
 </div></section>
 
 <section id="answers"><div class="wrap">
@@ -471,7 +466,7 @@ export function home(t, source = 'addon') {
       ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
       <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
       <div class="panels">${ids.map(id => `
-        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
       </div>
     </div>
   </div>
@@ -527,7 +522,7 @@ export function home(t, source = 'addon') {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, claudeHref: appHref('claude'), kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,

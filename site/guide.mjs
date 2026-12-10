@@ -21,6 +21,19 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
+export function claudeSteps(lang, mcpUrl) {
+  if (lang === 'en') return [
+    `Click <strong>Open Claude</strong> and check that the server URL is <code>${mcpUrl}</code>.`,
+    'Click <strong>Continue</strong>, then <strong>Connect</strong> and <strong>Allow read access</strong>.',
+    'To enter it manually, use <strong>Customize → Connectors → Add custom connector</strong> and paste the server URL.',
+  ]
+  return [
+    `点<strong>「打开 Claude」</strong>后核对服务器地址是 <code>${mcpUrl}</code>。`,
+    '点<strong>「Continue」</strong>，再点<strong>「Connect」</strong>并<strong>「允许读取」</strong>。',
+    '手动添加时，打开 <strong>Customize → Connectors → Add custom connector</strong> 并粘贴服务器地址。',
+  ]
+}
+
 export const firstQuestion = {
   en: '“Which character can you see, when was it last updated, and which of my gear has no enchant?”',
   zh: '「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」',
@@ -55,9 +68,8 @@ export const guideCopy = {
     apps: {
       chatgpt: ['ChatGPT’s custom MCP server form with OAuth selected, followed by Install and Connect',
         `<p>In ChatGPT on the web, open <strong>Plugins → Add → Add custom MCP server</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, and select <strong>OAuth</strong> for Authentication.</p><p>Click <strong>Create</strong>, then <strong>Install</strong> and <strong>Connect</strong>.</p>`],
-      claude: ['Claude’s custom connector form and the Connect button beside ForeverLink',
-        `<p>Open <strong>Customize → Connectors → Add custom connector</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')} and paste the server URL.</p><p>Click <strong>Add</strong>, then <strong>Connect</strong>.</p>`],
     },
+    claudeArt: 'Claude’s prefilled ForeverLink form with an external-link notice, followed by Continue and Connect',
     server: 'Server URL',
     otherApps: 'Using WorkBuddy or another assistant?',
     consent: ['The ForeverLink consent page shows Demohunter and highlights Allow read access',
@@ -99,6 +111,7 @@ export const guideCopy = {
       chatgpt: ['ChatGPT 的自定义 MCP 表单选中 OAuth，并标出创建、安装和连接按钮',
         `<p>在 ChatGPT 网页版打开 <strong>Plugins → Add → Add custom MCP server</strong>。名称填 ${copyValue('zh', 'name', 'ForeverLink')}，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p><p>依次点 <strong>Create → Install → Connect</strong>。</p>`],
     },
+    claudeArt: 'Claude 已填好的 ForeverLink 表单，标出外部链接提示、Continue 和 Connect 按钮',
     server: '服务器地址',
     otherApps: '使用 WorkBuddy 或其他助手？',
     consent: ['ForeverLink 授权页显示示例角色 Demohunter，并高亮「允许读取」',
@@ -112,11 +125,18 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {mcpUrl, kimiPrompt, logos, feedback}) {
+export function guideBody(t, {mcpUrl, claudeHref, kimiPrompt, logos, feedback}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
   const os = {windows: 'Windows', mac: 'Mac'}
-  const apps = Object.keys(g.apps)
+  const appPictures = {
+    ...g.apps,
+    claude: [
+      g.claudeArt,
+      `<a class="btn ghost" href="${claudeHref}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>${claudeSteps(lang, mcpUrl).map(step => `<p>${step}</p>`).join('')}`,
+    ],
+  }
+  const apps = Object.keys(appPictures)
   const inputs = (group, ids) => ids.map((id, i) => `<input class="sr" type="radio" name="${group}" id="${group}-${id}"${i ? '' : ' checked'}>`).join('')
   const labels = (group, ids, label) => `<div class="tablist">${ids.map(id => `<label for="${group}-${id}">${label(id)}</label>`).join('')}</div>`
   const picture = (id, [alt, copy, after], panel = '', extra = '') => {
@@ -166,7 +186,7 @@ export function guideBody(t, {mcpUrl, kimiPrompt, logos, feedback}) {
       ${labels('app', apps, id => logos[id] + t.appNames[id])}
       <div class="panels">
         ${copyUrl(lang, g.server, mcpUrl)}
-        ${apps.map(id => picture(id, g.apps[id], id, id === 'kimi' ? copyValue(lang, 'kimi', kimiPrompt, 'guide-prompt') : '')).join('\n')}
+        ${apps.map(id => picture(id, appPictures[id], id, id === 'kimi' ? copyValue(lang, 'kimi', kimiPrompt, 'guide-prompt') : '')).join('\n')}
       </div>
     </div>
     <p class="guide-more"><a href="${t.path}#connect">${g.otherApps}</a></p>

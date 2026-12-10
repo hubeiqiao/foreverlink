@@ -45,6 +45,11 @@ const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
 const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
+const claudeUrl = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`
+for (const [path, html, count] of [['/', en, 2], ['/zh', zh, 2], ['/guide', guideEn, 1], ['/zh/guide', guideZh, 1]]) {
+  const links = [...html.matchAll(/<a\b[^>]*\bhref="(https:\/\/claude\.ai[^"]*)"/g)]
+  assert.deepEqual(links.map(([, href]) => href.replaceAll('&amp;', '&')), Array(count).fill(claudeUrl), path)
+}
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
 const sharedScripts = executableScripts(en)
@@ -116,13 +121,13 @@ const prompt = {
   zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
 }
 const homeValues = lang => [
-  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink'],
+  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'],
   ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt[lang]],
 ]
 for (const [path, html, lang, expected] of [
   ['/', en, 'en', homeValues('en')],
   ['/zh', zh, 'zh', homeValues('zh')],
-  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink']]],
+  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink']]],
   ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink']]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
@@ -176,6 +181,12 @@ async function checkMobileSetupInChrome() {
       assert.ok(width >= 40 && height >= 40, path)
       assert.ok(await rendered.locator('.url code').evaluate(code =>
         getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
+      await rendered.locator('label[for="app-claude"]').click()
+      const claudePanel = rendered.locator('.p-claude')
+      const claudeButton = claudePanel.getByRole('link', {name: /Open Claude|打开 Claude/})
+      assert.ok(await claudeButton.isVisible(), path)
+      assert.equal(await claudeButton.getAttribute('href'), claudeUrl, path)
+      assert.match(await claudePanel.textContent(), /Continue.*Connect.*(?:Allow read access|允许读取)/s, path)
     }
     for (const [guide, home] of [['/guide', '/'], ['/zh/guide', '/zh']]) {
       await rendered.goto(origin + guide)
@@ -186,7 +197,7 @@ async function checkMobileSetupInChrome() {
       await rendered.locator('label[for="src-addon"]').click()
       assert.ok(await rendered.locator('.r-addon').isVisible(), home)
     }
-    console.log('site browser ok: copy controls and guide-to-Armory links at 375 px')
+    console.log('site browser ok: copy controls, Claude tabs and guide-to-Armory links at 375 px')
   } finally {
     await browser.close()
   }
@@ -202,7 +213,7 @@ const pictureGuides = [
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
-    apps: ['doubao', 'qwen', 'kimi', 'chatgpt'],
+    apps: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude'],
     macHeadings: ['打开「终端」', '粘贴命令并回车'],
     headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
@@ -326,7 +337,7 @@ for (const html of [en, zh]) {
   for (const slug of ['questie', 'auctionator', 'journalator', 'syndicator', 'bagbrother', 'bagnon', 'dungeonsforever', 'nova-instance-tracker', 'atlasloot-continued', 'attune', 'tamed']) {
     assert.ok(html.includes(`href="https://www.curseforge.com/wow/addons/${slug}"`), slug)
   }
-  for (const app of ['https://chatgpt.com', 'https://claude.ai', 'https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download']) {
+  for (const app of ['https://chatgpt.com', 'https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download']) {
     assert.ok(html.includes(`href="${app}"`), app)
   }
   assert.equal((html.match(/type="radio" name="app"/g) || []).length, 6)

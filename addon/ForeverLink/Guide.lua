@@ -59,7 +59,7 @@ local TEXT = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
         { id = "claude", name = "Claude", copy = MCP,
-          body = "Claude: Customize → Connectors → Add custom connector. Name it ForeverLink, paste the address below, Add, then Connect. Other AI apps: paste this address where they add a custom connector." },
+          body = "The website’s Open Claude button fills in the form. Check the URL below, then click Continue, Connect and Allow read access. To add it manually, copy the URL below." },
       } },
       { id = "consent", head = "Step 5: click “Allow read access”",
         body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },

@@ -141,6 +141,10 @@ class GuideTest(unittest.TestCase):
                     ask = bodies[f'ask-{lang}']
                     self.assertIn(FIRST_QUESTION[lang], ask)
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
+                    if lang == 'en':
+                        url, body = next((copy, body) for page, copy, body in pages if page == 'claude-en')
+                        self.assertEqual(url, 'https://mcp.wowforeverlink.com/mcp')
+                        self.assertIn('Open Claude button fills in the form', body)
                     for page, copy, body in pages:
                         with self.subTest(page=page):
                             for char in body.replace('\n', '') + copy:
