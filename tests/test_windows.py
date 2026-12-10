@@ -133,7 +133,7 @@ class HiddenConsoleTest(unittest.TestCase):
         # sync.py reads the macOS Keychain only on darwin.
         self.assertEqual([name.split(':')[0] for name in offenders], ['sync.py'])
         line = int(offenders[0].split(':')[1])
-        sync = (root / 'sync.py').read_text().splitlines()
+        sync = (root / 'sync.py').read_text(encoding='utf-8').splitlines()
         self.assertIn("sys.platform == 'darwin'", sync[line - 2])
         self.assertIn("'/usr/bin/security'", sync[line])
 

@@ -1,6 +1,8 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import ntpath
+import os
 from pathlib import Path
 import plistlib
 import stat
@@ -14,6 +16,12 @@ import xml.etree.ElementTree as ET
 from installer import foreverlink_setup as setup
 from helper_mark import MARK
 import launch_agent
+import processes
+
+
+def system_utility(name):
+    # The test replaces ctypes.windll, so resolve System32 without it on a real Windows runner.
+    return ntpath.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', name + '.exe')
 
 
 class InstallerTest(unittest.TestCase):
@@ -124,6 +132,7 @@ class InstallerTest(unittest.TestCase):
             for choose in (False, True):
                 with self.subTest(platform=platform, choose=choose), \
                         patch.object(setup.sys, 'platform', platform), \
+                        patch.object(processes, 'windows_utility', system_utility), \
                         patch.object(setup.ctypes, 'windll', create=True) as native:
                     self.assertIsNone(setup.select_account(config, game, choose=choose))
                     native.user32.MessageBoxW.assert_not_called()
@@ -186,7 +195,8 @@ class InstallerTest(unittest.TestCase):
             self.assertFalse(directory.exists())
             self.assertEqual(setup.run_setup(None, False, False, t), 0)
             self.assertEqual(program.read_bytes(), downloads.read_bytes())
-            self.assertTrue(program.stat().st_mode & stat.S_IXUSR)
+            if os.name != 'nt':  # Windows reports no POSIX execute bit
+                self.assertTrue(program.stat().st_mode & stat.S_IXUSR)
             self.assertIn('--pair-page', shortcut.read_text())
             self.assertEqual(install.call_args.args[::2], (plist, domain))
             rendered = install.call_args.args[1]
