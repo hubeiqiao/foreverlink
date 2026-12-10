@@ -4,7 +4,7 @@
 
 Download **ForeverLinkSetup.exe** from the latest tagged release that lists it under **Assets**, then double-click it. Everything it needs is bundled in the download. The helper installs the addon, links your default browser to ForeverLink Cloud, and starts the companion now and at Windows sign-in. Setup asks for a folder only if it cannot identify a single WoW Forever installation. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
 
-Restart WoW if it was open during setup. Enable **ForeverLink** at character selection, log in and run **/reload**. The local guide opens at `http://127.0.0.1:47615/`. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
+If setup asks you to restart WoW, quit the game completely and reopen it. Log in to your character. The local guide opens at `http://127.0.0.1:47615/`. You can reopen it from the **ForeverLink Pairing** desktop shortcut. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect** and select **Allow read access**.
 
 To remove sign-in startup and the desktop shortcut, run `.\ForeverLinkSetup.exe --uninstall` in PowerShell from the folder where you downloaded it. Your game files and settings stay in place.
 

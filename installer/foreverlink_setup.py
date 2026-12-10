@@ -1,6 +1,7 @@
 """Install the ForeverLink Cloud helper and run its bundled companion."""
 import argparse
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout, suppress
+import csv
 import ctypes
 from datetime import datetime, timezone
 import filecmp
@@ -34,6 +35,7 @@ import launch_agent
 import pair_page
 import processes
 from cloud_client import cloud_command, link_browser
+from helper_mark import mark_helper
 from state_files import file_lock
 from sync import UPLOAD_ERRORS
 
@@ -64,7 +66,9 @@ TEXT = {
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
         'task': 'Schedule the companion to start at sign-in.',
         'start': 'Start the companion and open the local guide.',
-        'done': 'Setup complete. Enable ForeverLink in WoW and run /reload.',
+        'done': 'Setup complete. Open WoW and log in to your character.',
+        'done_restart': 'Setup complete. Quit WoW completely, then reopen it and log in to your character.',
+        'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
         'cloud_error': 'Cloud registration failed. Check your connection and run setup again.',
@@ -90,7 +94,9 @@ TEXT = {
         'shortcut': '创建 ForeverLink 配对桌面快捷方式。',
         'task': '设置助手在登录 Windows 时启动。',
         'start': '启动助手并打开本地指南。',
-        'done': '安装完成。请在游戏中启用 ForeverLink，然后输入 /reload。',
+        'done': '完成。打开魔兽世界登录角色即可。',
+        'done_restart': '完成。请完全退出魔兽世界再重新打开，登录角色即可。',
+        'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
         'cloud_error': '云服务注册失败。请检查网络连接后重新运行安装程序。',
@@ -233,6 +239,11 @@ def addon_version(folder):
     return tuple(numbers), not prerelease, prerelease
 
 
+def regular_addon_folder(target):
+    info = target.lstat()
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def install_addon(source, game):
     interface = game / 'Interface'
     target = interface / 'AddOns' / ADDON
@@ -241,9 +252,7 @@ def install_addon(source, game):
         raise ValueError('Bundled addon has no version.')
     backup = None
     if os.path.lexists(target):
-        info = target.lstat()
-        reparse = getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        installed = addon_version(target) if stat.S_ISDIR(info.st_mode) and not reparse else None
+        installed = addon_version(target) if regular_addon_folder(target) else None
         if installed is None or installed >= bundled:
             return False
         backups = interface / 'ForeverLink Backups'
@@ -263,6 +272,19 @@ def install_addon(source, game):
                 backup.rename(target)
             raise
     return True
+
+
+def wow_running(*, run=processes.run):
+    for image in ('Wow.exe', 'WowClassic.exe', 'WowForever.exe'):
+        try:
+            result = run(['tasklist', '/FI', f'IMAGENAME eq {image}', '/FO', 'CSV', '/NH'],
+                         capture_output=True, text=True, errors='replace', timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0 and any(row and row[0].casefold() == image.casefold()
+                                          for row in csv.reader(result.stdout.splitlines())):
+            return True
+    return False
 
 
 def create_config(path, game):
@@ -456,7 +478,11 @@ def run_setup(game_option, dry_run, uninstall, t):
                 return report_error(t, t['game_error'])
 
             show('addon')
+            target = game / 'Interface/AddOns' / ADDON
+            restart = wow_running() and not target.is_dir()
             install_addon(PAYLOAD / 'addon' / ADDON, game)
+            if regular_addon_folder(target) and not (target / 'Helper.lua').is_symlink():
+                mark_helper(game)
             show('config')
             config = home / CONFIG
             create_config(config, game)
@@ -486,7 +512,7 @@ def run_setup(game_option, dry_run, uninstall, t):
                                                    (not opened, 'guide_error')) if failed]
             if warnings:
                 return report_error(t, '\n'.join(warnings))
-            print(t['done'], flush=True)
+            print(t['done_restart' if restart else 'done'], flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)
@@ -504,7 +530,13 @@ def main(argv=None):
     parser.add_argument('--game')
     parser.add_argument('--uninstall', action='store_true')
     options = parser.parse_args(argv)
-    return run_setup(options.game, options.dry_run, options.uninstall, messages())
+    t = messages()
+    try:
+        return run_setup(options.game, options.dry_run, options.uninstall, t)
+    finally:
+        if FROZEN and sys.platform == 'win32' and not options.dry_run and sys.stdin and sys.stdin.isatty():
+            with suppress(EOFError, KeyboardInterrupt):
+                input(t['enter'] + ' ')
 
 
 if __name__ == '__main__':

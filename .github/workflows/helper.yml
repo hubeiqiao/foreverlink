@@ -59,7 +59,7 @@ jobs:
             if ($ping -ne '204') { throw 'Frozen companion never served the local guide.' }
           } finally {
             if (!$worker.HasExited) { taskkill.exe /PID $worker.Id /T /F }
-            & $setup --uninstall
+            '' | & $setup --uninstall
             if ($LASTEXITCODE -ne 0 -or !(Test-Path $config)) { throw 'Frozen uninstall failed.' }
           }
 
