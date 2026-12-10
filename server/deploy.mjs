@@ -48,13 +48,19 @@ export function renderWranglerConfig(raw, {name = 'foreverlink', ownerId, origin
   return accountId ? withAccountId(rendered, accountId) : rendered
 }
 
-export function renderDemoConfig(accountId) {
+// FOREVERLINK_DEMO_DOMAIN adds a custom domain (for example demo.wowforeverlink.com) beside workers.dev.
+export function renderDemoConfig(accountId, env = process.env) {
+  const domain = env.FOREVERLINK_DEMO_DOMAIN
+  if (domain !== undefined && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
+    throw new DeployError('Set FOREVERLINK_DEMO_DOMAIN to a lowercase hostname such as demo.example.com.')
+  }
   return JSON.stringify({
     name: demoName,
     main: '../../demo/worker.mjs',
     compatibility_date: '2025-06-01',
     workers_dev: true,
     preview_urls: false,
+    ...(domain ? {routes: [{pattern: domain, custom_domain: true}]} : {}),
     vars: {DEMO_MODE: '1'},
     ...(accountId ? {account_id: accountId} : {}),
   }, null, 2) + '\n'
@@ -294,6 +300,7 @@ async function deployDemo(dryRun, accountId) {
       throw new DeployError('Wrangler did not confirm the demo Worker version and workers.dev URL.')
     }
     console.log(`Demo MCP URL: ${origin}/mcp (no authentication)`)
+    if (process.env.FOREVERLINK_DEMO_DOMAIN) console.log(`Demo custom domain: https://${process.env.FOREVERLINK_DEMO_DOMAIN}/mcp`)
   } finally {
     await rmdir(lock)
   }

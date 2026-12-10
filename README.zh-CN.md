@@ -59,7 +59,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ## 试一试
 
-- **不用安装：** 把 `https://foreverlink-demo.hubeiqiao.workers.dev/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
+- **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
 - **用自己的角色连接 ChatGPT：** 无需 Cloudflare 账号。[ForeverLink Cloud](https://mcp.wowforeverlink.com) · [托管设置](#foreverlink-cloud-设置)
 - **不装插件连接 ChatGPT：** 把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器，在登录页选择 **No addon? Use your Armory character**，输入角色的名字和姓氏。[英雄榜](#没装插件也能用英雄榜)
 - **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 ForeverLink Cloud、Claude Desktop 或自托管的 ChatGPT 连接。[Windows 设置](docs/WINDOWS.md)
