@@ -52,7 +52,7 @@ const groups = {
   equipment: {question: 'Reads equipped gear with applied enchants and their effects, upgrades to obtain, and bind-on-equip upgrades ranked by item-level gain per gold from recent auction listings.', title: 'Equipment & upgrades', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
-  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings, vendor flips, and crafting plans with reagent costs and enchant effects. Prices and reagents can also carry TradeSkillMaster region-wide reference prices beside the player’s own observations.', title: 'Gold & economy', views: {
+  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings and posting prices, vendor flips, and crafting plans with reagent costs, sales-rate estimates and enchant effects. Prices and reagents can also carry TradeSkillMaster region-wide reference prices beside the player’s own observations.', title: 'Gold & economy', views: {
     wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
     listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
   }},

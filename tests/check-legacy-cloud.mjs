@@ -63,7 +63,9 @@ else {
   // Armory lookup wording and openWorldHint on character, and plain descriptions with titles (guidance in instructions),
   // plus the TradeSkillMaster region reference prices in the economy and professions descriptions and the credit rule
   // in the instructions (only initialize and tools/list change), plus the Hunter pet wording (pet abilities with ranks,
-  // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes).
-  assert.equal(hash, 'd3abc6cf9c2b3ce057a538d40debc3a25a5c418d7ca14d0b576fc0a8f64a032a')
+  // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes), plus the
+  // turnover ranking (craft_plan sort turnover, posting prices and sales-rate wording in the economy description) and the
+  // turnover, check-before-asking and no-realms guidance in the instructions (only initialize and tools/list change).
+  assert.equal(hash, 'f5431d7c3dc8f8aa1db054d440e079144b12a80fe4b12f21a7e05142adacd70f')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

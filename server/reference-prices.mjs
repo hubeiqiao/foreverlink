@@ -19,7 +19,7 @@ const MAX_CSV_BYTES = 8 << 20
 const MAX_STORED_CHARS = 1_800_000 // under the 2 MB Durable Object value limit
 const MEMORY_TTL = HOUR
 export const MAX_REFERENCES_PER_CALL = 40
-export const needsReference = new Set(['price', 'price_history', 'professions', 'craft_plan'])
+export const needsReference = new Set(['price', 'price_history', 'professions', 'craft_plan', 'vendor_flips'])
 const COLUMNS = ['itemId', 'marketValue', 'historical', 'avgSalePrice', 'saleRate', 'soldPerDay', 'updatedAt']
 
 // Same signal as the weekly reset and official news: the uploaded region, else the linked Armory region. US by default.
@@ -176,9 +176,18 @@ export function referenceLookup(source, now = Date.now() / 1000, limit = MAX_REF
       const {historical, ...rest} = values
       return {source: REFERENCE_SOURCE, ...rest, ...(fresh(quote) ? {} : {note: REFERENCE_NOTE})}
     },
+    // Region-wide units sold per day, for turnover estimates. peek reads it for ranking without counting it as shown;
+    // anything returned to the player must be read without peek so it counts toward the per-call cap.
+    soldPerDay(item, peek = false) {
+      if (peek) {
+        const key = String(item)
+        return usable && /^\d{1,9}$/.test(key) && Object.hasOwn(doc.items, key) ? doc.items[key][4] ?? null : null
+      }
+      return row(item)?.soldPerDay ?? null
+    },
     summary() {
       return shown.size ? {...header(), items: shown.size,
-        about: 'Region-wide TradeSkillMaster market values for comparison. They are not current listings and are never used in costs or profit.'} : null
+        about: 'Region-wide TradeSkillMaster market values for comparison. They are not current listings and are never used in costs or profit. Where the player has no own sales evidence, soldPerDay may stand in as a region-wide sales rate in turnover estimates.'} : null
     },
   }
 }
