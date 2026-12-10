@@ -250,8 +250,15 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['equip']['items'][0], [2, 15411, expected])
                 self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325', 'displayName': 'Ring'}])
                 self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
-                self.assertEqual(data['pet']['name'], 'Testcat')
-                self.assertEqual(data['pet']['trainingPoints'], 130)
+                # The harness dismisses the pet last: the section keeps the summoned pet as lastSeen.
+                self.assertIs(data['pet']['present'], False)
+                seen = data['pet']['lastSeen']
+                self.assertEqual(seen['name'], 'Testcat')
+                self.assertEqual(seen['trainingPoints'], 130)
+                self.assertEqual([(a['spell'], a.get('rank')) for a in seen['abilities']], [(17253, 3), (3009, 4), (4188, 2)])
+                self.assertEqual(seen['actionBar'][2], {'slot': 3, 'name': 'Fixture Claw', 'spell': 3009, 'rank': 4,
+                                                        'autocastAllowed': True, 'autocastEnabled': False})
+                self.assertEqual(seen['talents'].get('source'), 'GetTalentInfo' if scenario == 'basic' else None)
                 self.assertEqual(data['auras']['buffs'], [{'name': 'Mongoose', 'spellID': 17538, 'remainingSeconds': 200}])
                 self.assertEqual(data['played'], {'totalSeconds': 50000, 'levelSeconds': 9000})
                 self.assertEqual(data['meta']['ridingRank'], 75)

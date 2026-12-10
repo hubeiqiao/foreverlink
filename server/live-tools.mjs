@@ -57,7 +57,7 @@ export const liveTools = [
     'Use when the player asks about reputation: standing with a faction, how far to the next level, or which factions are close. Names and standing labels are in the requested language when a translation is available.',
     {faction: {type: 'string', description: 'Part of a faction name. Omit for all.'}}),
   tool('talents', 'Talents',
-    'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec) or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names use available translations and fall back to the client language.'),
+    'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec), their Hunter pet\'s talents, or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names use available translations and fall back to the client language.'),
   tool('vendor_flips', 'Vendor flips',
     'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
   tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
@@ -157,6 +157,10 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
       out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
     } else if (sec) {
       out[kind] = {...sec.data, ...sectionMeta(sec, now)}
+      if (kind === 'pet' && sec.data?.lastSeen && typeof sec.data.lastSeen === 'object') {
+        const seen = sec.data.lastSeen
+        out.pet.lastSeen = {...seen, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)}
+      }
       if (kind === 'auras' && out.feed.status === 'live') {
         const elapsed = out[kind].ageSeconds ?? 0
         out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
@@ -168,6 +172,10 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     const {db, snapshot} = local
     const spell = (row, id = row.id) => ({...row, name: spellName(db, id, row.name)})
     if (out.auras?.buffs) out.auras.buffs = out.auras.buffs.map(row => spell(row, row.spellID))
+    for (const pet of [out.pet, out.pet?.lastSeen]) {
+      if (Array.isArray(pet?.abilities)) pet.abilities = pet.abilities.map(row => spell(row, row.spell))
+      if (Array.isArray(pet?.actionBar)) pet.actionBar = pet.actionBar.map(row => row.spell ? spell(row, row.spell) : row)
+    }
     if (out.actionbars?.slots) out.actionbars.slots = out.actionbars.slots.map(row => {
       if (row.type === 'spell') return spell(row)
       if (row.type === 'item') return {...row, name: englishItem(db, row.id, snapshot?.auctionItems?.itemNames?.[row.id], row.name,
@@ -668,7 +676,8 @@ function talents(live, snapshot, args, now, db) {
         row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
         effect: n.desc ?? null}))}
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
-  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy}
+  const pet = petTalents(c, args, now, db)
+  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy, ...(pet ? {pet} : {})}
   const d = sec.data
   const job = c?.sections?.player?.data?.class ?? snapshot?.characters?.find(x => x.id === id)?.job
   // Combined trait trees have no tree boundaries we can trust: sort talents into their class tree by name
@@ -701,7 +710,21 @@ function talents(live, snapshot, args, now, db) {
     build: g.trees.map(t => t.points).join('/'),
     trees: g.trees.map((t, i) => ({tree: treeName(t, i), points: t.points,
       talents: t.talents.map(x => ({talent: talentName(x), rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
-  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy}
+  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy, ...(pet ? {pet} : {})}
+}
+
+// Hunter pet talents from the pet section; a dismissed pet answers from its last summoned capture.
+function petTalents(c, args, now, db) {
+  const sec = c?.sections?.pet
+  if (!sec) return c?.unavailable?.pet ? missing(c, 'pet') : null
+  const seen = sec.data?.present === false ? sec.data.lastSeen : null
+  const t = (seen ?? sec.data)?.talents
+  if (!t || typeof t !== 'object') return {status: 'unknown', reason: 'No pet talents received yet (needs ForeverLink 0.4.7 with the pet summoned).'}
+  const stamp = seen ? {fromLastSeen: true, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)} : sectionMeta(sec, now)
+  if (!Array.isArray(t.talents)) return {status: t.status ?? 'unknown', reason: t.reason ?? null, unspentPoints: t.unspent ?? null, ...stamp}
+  return {source: t.source ?? null, unspentPoints: t.unspent ?? null, ...stamp,
+    talents: t.talents.map(x => ({talent: (zh(args) ? x.name : spellName(db, x.spell, x.name)) ?? null,
+      ...(x.tree ? {tree: x.tree} : {}), rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}
 }
 
 function reputation(live, snapshot, args, now, db) {

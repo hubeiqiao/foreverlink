@@ -43,7 +43,7 @@ const armoryTool = {
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank and equipment, live status, talents and PvP status. The armory view reads the character’s public official Armory page, for the character linked at sign-in or for a character given in armory as name-surname for that call only; the Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
+  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the character’s public official Armory page, for the character linked at sign-in or for a character given in armory as name-surname for that call only; the Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'Reads quest progress, quest chains, attunements, reputation standing and plans, suggested next steps, and recent official Blizzard news relevant to the character.', title: 'Quests & journal', views: {

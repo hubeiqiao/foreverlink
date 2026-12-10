@@ -104,13 +104,18 @@ function GetNumFactions() return #factions end
 function GetFactionInfo(i) return unpack(factions[i]) end
 -- Classic Era style: GetTalentTabInfo returns id first; two talent groups (dual spec).
 local trees = { { "野兽控制", { { "狂野怒火", 7, 2, 1, 1 }, { "凶暴", 2, 2, 5, 5 } } }, { "射击", { { "致命射击", 2, 3, 5, 5 } } }, { "生存", {} } }
-function GetNumTalentTabs() return #trees end
-function GetTalentTabInfo(tab) return 360 + tab, trees[tab][1], "", "", 0 end
-function GetNumTalents(tab) return #trees[tab][2] end
-function GetTalentInfo(tab, i, _, _, group)
-  local t = trees[tab][2][i]
+-- Pet talents (WotLK-style isPet argument): one synthetic tree. legacy-state-apis ignores the pet argument,
+-- which must not report the player's own talents as the pet's.
+local petTrees = { { "Ferocity", { { "Fixture Cobra Reflexes", 1, 1, 2, 2 }, { "Fixture Dive", 2, 2, 0, 1 } } } }
+local function treesFor(pet) return (pet and scenario ~= "legacy-state-apis") and petTrees or trees end
+function GetNumTalentTabs(_, pet) return #treesFor(pet) end
+function GetTalentTabInfo(tab, _, pet) return 360 + tab, treesFor(pet)[tab][1], "", "", 0 end
+function GetNumTalents(tab, _, pet) return #treesFor(pet)[tab][2] end
+function GetTalentInfo(tab, i, _, pet, group)
+  local t = treesFor(pet)[tab][2][i]
   return t[1], "", t[2], t[3], group == 2 and 0 or t[4], t[5]
 end
+if scenario ~= "legacy-state-apis" then function GetPetTalentPoints() return 3 end end
 function GetActiveTalentGroup() return 1 end
 function GetNumTalentGroups() return 2 end
 function UnitCharacterPoints() return 0 end
@@ -149,9 +154,10 @@ function GetInventoryItemID(_, slot)
 end
 local combat = false
 local attackPower, durability = 800, 35
+petOut, clawAutocast = true, true
 if scenario ~= "no-state-apis" then
   function InCombatLockdown() return combat end
-  function UnitExists(unit) return unit == "pet" end
+  function UnitExists(unit) return unit == "pet" and petOut end
   function UnitRangedAttackPower() return attackPower, 35, -10 end
   function UnitAttackPower() return 400, 20, -5 end
   function GetRangedCritChance() return 21.5 end
@@ -282,8 +288,60 @@ if scenario ~= "no-state-apis" then
   function GetSpellInfo(id) return ({[75] = "Auto Shot", [3044] = "Arcane Shot", [14281] = "Arcane Shot"})[id] end
   function GetNumSpellTabs() return 1 end
   function GetSpellTabInfo() return "Marksmanship", 1, 0, 3 end
-  function GetSpellBookItemInfo(i) return "SPELL", ({75, 3044, 14281})[i] end
-  function GetSpellBookItemName(i) return GetSpellInfo(({75, 3044, 14281})[i]), ({"", "Rank 1", "Rank 2"})[i] end
+  -- Pet book entries carry the action state in the high byte: 0x07 command, 0xC1/0x81 spell, 0x01 passive.
+  local petBook = { { "Attack", nil, 0x07000002 }, { "Fixture Bite", "Rank 3", 0xC1000000 + 17253 },
+    { "Fixture Claw", "Rank 4", 0x81000000 + 3009 }, { "Fixture Stamina", "Rank 2", 0x01000000 + 4188 } }
+  function HasPetSpells() if petOut then return #petBook, "HUNTER" end end
+  function GetSpellBookItemInfo(i, book)
+    if book == "pet" then return "PETACTION", petBook[i][3] end
+    return "SPELL", ({75, 3044, 14281})[i]
+  end
+  function GetSpellBookItemName(i, book)
+    if book == "pet" then return petBook[i][1], petBook[i][2] end
+    return GetSpellInfo(({75, 3044, 14281})[i]), ({"", "Rank 1", "Rank 2"})[i]
+  end
+  -- Older layout: name, subtext, texture, isToken, isActive, autoCastAllowed, autoCastEnabled.
+  function GetPetActionInfo(i)
+    if not petOut then return end
+    if i == 1 then return "PET_ACTION_ATTACK", nil, "Interface\\Icons\\Attack", true, false, false, false end
+    if i == 2 then return "Fixture Bite", "Rank 3", "Interface\\Icons\\Bite", false, false, true, true end
+    if i == 3 then return "Fixture Claw", "Rank 4", "Interface\\Icons\\Claw", false, false, true, clawAutocast end
+  end
+  if scenario == "pet-modern" then
+    HasPetSpells, GetSpellBookItemInfo, GetSpellBookItemName = nil, nil, nil
+    Enum = { SpellBookSpellBank = { Player = 0, Pet = 1 }, SpellBookItemType = { Spell = 1, PetAction = 3 },
+      TraitConfigType = { Combat = 1, Generic = 3, PetTalents = 9 } }
+    local modernBook = { { itemType = 3, actionID = 0x07000002, name = "Attack" },
+      { itemType = 3, spellID = 17253, actionID = 0xC1000000 + 17253, name = "Fixture Bite" },
+      { itemType = 3, spellID = 4188, name = "Fixture Stamina", isPassive = true } }
+    C_SpellBook = {
+      HasPetSpells = function() if petOut then return #modernBook, "HUNTER" end end,
+      GetSpellBookItemInfo = function(i, bank) assert(bank == 1, "pet bank expected"); return modernBook[i] end,
+    }
+    C_Spell.GetSpellSubtext = function(id) return ({ [17253] = "Rank 3", [4188] = "Rank 2" })[id] end
+    -- Newer layout: name, texture, isToken, isActive, autoCastAllowed, autoCastEnabled, spellID.
+    function GetPetActionInfo(i)
+      if not petOut then return end
+      if i == 1 then return "PET_ACTION_ATTACK", 132143, true, false, false, false end
+      if i == 2 then return "Fixture Bite", 132140, false, false, true, clawAutocast, 17253 end
+    end
+    -- A pet trait config, if a client exposes one: one purchased node.
+    GetNumTalentTabs = function(_, pet) return pet and 0 or #trees end
+    local configsByType, configInfo, treeNodes, nodeInfo = C_Traits.GetConfigsByType, C_Traits.GetConfigInfo,
+      C_Traits.GetTreeNodes, C_Traits.GetNodeInfo
+    C_Traits.GetConfigsByType = function(kind) if kind == 9 then return { 99 } end return configsByType(kind) end
+    C_Traits.GetConfigInfo = function(cid) if cid == 99 then return { treeIDs = { 960 } } end return configInfo(cid) end
+    C_Traits.GetTreeNodes = function(tid) if tid == 960 then return { 31 } end return treeNodes(tid) end
+    C_Traits.GetNodeInfo = function(cid, nid)
+      if cid == 99 then return { ranksPurchased = 2, maxRanks = 3, posX = 100, posY = 200, entryIDs = { 1031 } } end
+      return nodeInfo(cid, nid)
+    end
+    local definition = C_Traits.GetDefinitionInfo
+    C_Traits.GetDefinitionInfo = function(def)
+      if def == 1031 then return { overrideName = "Fixture Spiked Collar", spellID = 61685 } end
+      return definition(def)
+    end
+  end
   if scenario == "modern-loadout" then
     GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo, GetSpellBookItemName = nil, nil, nil, nil
     Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 2 } }
@@ -476,6 +534,15 @@ if scenario == "sales-query" then
   fire("OWNED_AUCTIONS_UPDATED"); drain()
   fire("AUCTION_HOUSE_CLOSED")
 end
+if scenario ~= "no-state-apis" then
+  -- Same clock as the records above: tests/make_live_fixture.py observes them all at one fixed time.
+  clawAutocast = false
+  fire("PET_BAR_UPDATE")
+  drain()
+  petOut = false
+  fire("UNIT_PET", "player")
+  drain()
+end
 local output = table.concat(lines, "\n")
 if scenario == "basic" then
   local equipment = assert(output:match(" equip 1/[^\n]+"), "missing equipment")
@@ -504,6 +571,39 @@ end
 for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections"}) do
   local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
   assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
+end
+if scenario == "basic" or scenario == "legacy-state-apis" or scenario == "pet-modern" then
+  -- Reassemble chunked pet records by sequence number.
+  local pets, parts = {}, {}
+  for line in output:gmatch("[^\n]+") do
+    local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) pet (%d+)/(%d+) %d+ (.*)$")
+    if seq then
+      parts[seq] = (parts[seq] or "") .. chunk
+      if part == total then pets[#pets + 1] = parts[seq] end
+    end
+  end
+  local first, dismissed = assert(pets[1], "missing pet"), pets[#pets]
+  assert(first:find('"present":true', 1, true), "first pet record is the summoned pet")
+  assert(first:find('"spell":17253', 1, true) and first:find('"rank":3', 1, true), "pet ability rank missing")
+  assert(not first:find('"name":"Attack"', 1, true), "pet command listed as an ability")
+  assert(first:find('"passive":true', 1, true), "passive pet ability not marked")
+  assert(first:find('"command":"PET_ACTION_ATTACK"', 1, true), "pet bar command not marked")
+  assert(first:find('"autocastAllowed":true', 1, true), "pet autocast missing")
+  if scenario == "pet-modern" then
+    assert(first:find('"source":"C_Traits"', 1, true) and first:find('Fixture Spiked Collar', 1, true), "pet trait talents missing")
+  elseif scenario == "legacy-state-apis" then
+    assert(first:find('"status":"unavailable"', 1, true), "pet talents should be unavailable when the pet argument is ignored")
+    assert(not first:find("狂野怒火", 1, true), "player talents reported as pet talents")
+  else
+    assert(first:find('"source":"GetTalentInfo"', 1, true) and first:find('Fixture Cobra Reflexes', 1, true), "pet talent tree missing")
+    assert(not first:find("Fixture Dive", 1, true), "unpurchased pet talent listed")
+    assert(first:find('"unspent":3', 1, true), "unspent pet talent points missing")
+  end
+  assert(#pets >= 3, "pet bar change did not refresh the pet")
+  assert(pets[#pets - 1]:find('"autocastEnabled":false', 1, true), "pet bar refresh missed the autocast change")
+  assert(dismissed:find('"present":false', 1, true), "dismissed pet not reported")
+  assert(dismissed:find('"lastSeen":{', 1, true) and dismissed:find('"spell":17253', 1, true), "dismissed pet lost its last details")
+  assert(dismissed:find('"seenAt":' .. now, 1, true), "lastSeen does not keep the capture time")
 end
 assert(not output:find(" error 1/", 1, true), "unexpected collector error")
 assert(not output:find("Otherguy", 1, true), "another character leaked")

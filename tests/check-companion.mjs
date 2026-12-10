@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { companionQuery } from '../server/companion-tools.mjs'
 import { callTool } from '../server/mcp-core.mjs'
-import { resolveTool } from '../server/tool-query.mjs'
+import { resolveTool, tools } from '../server/tool-query.mjs'
+import { characterState, liveQuery } from '../server/live-tools.mjs'
 
 const now = 1796410000
 const id = 'synthetic-owner'
@@ -89,12 +90,37 @@ function combatMarksUnobservedPetDamage() {
   assert.match(unobserved.petDamageNote, /no attributable pet damage/i)
 }
 
+function petAbilitiesTalentsAndLastSeen() {
+  const details = {family: 'Cat', level: 58,
+    abilities: [{spell: 17253, name: 'Fixture Bite', rank: 3}, {spell: 4188, name: 'Fixture Stamina', rank: 2, passive: true}],
+    actionBar: [{slot: 1, command: 'PET_ACTION_ATTACK', autocastAllowed: false, autocastEnabled: false},
+      {slot: 2, spell: 17253, name: 'Fixture Bite', rank: 3, autocastAllowed: true, autocastEnabled: true}],
+    talents: {source: 'GetTalentInfo', unspent: 1, talents: [{name: 'Fixture Cobra Reflexes', tree: 'Ferocity', tier: 1, col: 1, rank: 2, max: 2}]}}
+  const withPet = data => ({...live, characters: {[id]: {sections: {...c.sections, pet: sec(data)}}}})
+  const summoned = characterState(withPet({present: true, ...details}), id, now).pet
+  assert.deepEqual(summoned.abilities.map(a => [a.spell, a.rank]), [[17253, 3], [4188, 2]])
+  assert.equal(summoned.actionBar[1].autocastEnabled, true)
+  assert.equal(summoned.talents.talents[0].rank, 2)
+  const dismissed = characterState(withPet({present: false, lastSeen: {...details, seenAt: now - 3600}}), id, now).pet
+  assert.equal(dismissed.present, false)
+  assert.deepEqual(dismissed.lastSeen.abilities.map(a => a.rank), [3, 2])
+  assert.equal(dismissed.lastSeen.ageSeconds, 3600)
+  assert.equal(dismissed.lastSeen.seenAt, new Date((now - 3600) * 1000).toISOString())
+  const view = liveQuery(snapshot, withPet({present: false, lastSeen: {...details, seenAt: now - 3600}}), 'talents', {}, now).pet
+  assert.deepEqual(view.talents, [{talent: 'Fixture Cobra Reflexes', tree: 'Ferocity', rank: 2, maxRank: 2, row: 1, column: 1}])
+  assert.deepEqual([view.unspentPoints, view.fromLastSeen, view.ageSeconds], [1, true, 3600])
+  const none = liveQuery(snapshot, withPet({present: true, talents: {status: 'unavailable', reason: 'no pet talent API'}}), 'talents', {}, now).pet
+  assert.equal(none.status, 'unavailable')
+  assert.match(tools.find(t => t.name === 'character').description, /pet abilities with ranks.*pet talents/)
+}
+
 if (process.argv[2] === 'audit') { hunterAuditAccountsForShotsAndActivePet(); process.exit(0) }
 if (process.argv[2] === 'raid') { raidReadinessUsesDatedCaptures(); process.exit(0) }
 if (process.argv[2] === 'combat') { combatMarksUnobservedPetDamage(); process.exit(0) }
 hunterAuditAccountsForShotsAndActivePet()
 raidReadinessUsesDatedCaptures()
 combatMarksUnobservedPetDamage()
+petAbilitiesTalentsAndLastSeen()
 
 const who = call('whoami', {}, {tools: [{name: 'raid_ready', description: 'Prepare for a raid'}]})
 assert.equal(who.character.id, id)

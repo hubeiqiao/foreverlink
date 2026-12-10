@@ -15,7 +15,7 @@ const render = path => {
 const cloudPages = new Set(['/privacy', '/terms', '/support', '/icon.png', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png'])
 
 const security = {
-  'Content-Security-Policy': `default-src 'none'; img-src 'self' ${CLOUD} ${ICON_CDN} https://glama.ai; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy': `default-src 'none'; img-src 'self' ${CLOUD} ${ICON_CDN} https://glama.ai; font-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Strict-Transport-Security': 'max-age=31536000',
@@ -24,6 +24,24 @@ const security = {
 
 function respond(request, body, status, type, extra = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {status, headers: {'Content-Type': type, ...security, ...extra}})
+}
+
+// Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
+export async function media(request, files, path) {
+  const file = await files.fetch(new Request(new URL(path, SITE), {method: 'GET'}))
+  if (!file.ok) return respond(request, 'Not found\n', 404, 'text/plain; charset=utf-8')
+  const body = new Uint8Array(await file.arrayBuffer())
+  const type = file.headers.get('Content-Type') || 'application/octet-stream'
+  const base = {'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800'}
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') || '')
+  if (!range || (!range[1] && !range[2])) return respond(request, body, 200, type, {...base, 'Content-Length': String(body.length)})
+  let start = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]))
+  let end = range[1] && range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1
+  if (start >= body.length || start > end) {
+    return respond(request, null, 416, type, {...base, 'Content-Range': `bytes */${body.length}`})
+  }
+  return respond(request, body.subarray(start, end + 1), 206, type,
+    {...base, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': String(end - start + 1)})
 }
 
 export function handle(request, assets = {}) {
@@ -35,6 +53,7 @@ export function handle(request, assets = {}) {
   let path = url.pathname
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
   if (path === '/index.html') path = '/'
+  if (path.startsWith('/media/') && assets.files) return media(request, assets.files, path)
   if (path in html) return respond(request, render(path), 200, 'text/html; charset=utf-8', {'Cache-Control': 'public, max-age=300'})
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})

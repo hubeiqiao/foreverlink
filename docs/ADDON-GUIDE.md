@@ -2,7 +2,7 @@
 
 English | [简体中文](ADDON-GUIDE.zh-CN.md)
 
-The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.6 for WoW Forever (interface 16001).
+The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.7 for WoW Forever (interface 16001).
 
 ## Install
 
@@ -33,7 +33,7 @@ Everything is about your own character. Records update when the game reports a c
 | Professions and recipes | Skills change or you open a profession window |
 | Reputation, talents and legacy tree | They change |
 | Action bars, macros and spellbook | They change (macros are reduced to the spells they cast) |
-| Hunter pet | Your pet, its level or happiness changes |
+| Hunter pet: abilities with ranks, pet bar autocast and pet talents; the last pet seen is kept after you dismiss it | Your pet, its level, happiness, pet bar or abilities change |
 | Currencies, hearthstone location, honor, achievements, mounts, pets and toys | They change |
 | Raid lockouts | The game sends lockout info, and after each boss encounter |
 | Loot and coin | You loot an item or money (your own loot only) |

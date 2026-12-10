@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.6"
+local VERSION = "0.4.7"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -950,25 +950,6 @@ local function collectStats()
   return nil, "no supported stat reads"
 end
 
-local function collectPet()
-  if select(2, api(UnitClass, "player")) ~= "HUNTER" then return nil, "hunter only" end
-  local present = api(UnitExists, "pet")
-  if not present or present == 0 then
-    if present ~= nil then return { present = false } end
-    return nil, "no pet presence API"
-  end
-  local pet = C_PetInfo or {}
-  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
-  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
-  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
-  if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
-  return { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
-    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
-    damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
-    trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
-    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints) }
-end
-
 local function collectAuras()
   local modern = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
   if not (modern or UnitBuff) then return nil, "no player buff API" end
@@ -1446,6 +1427,178 @@ local function collectSpellbook()
   return { tabs = tabs }
 end
 
+-- Pet book and pet bar entries pack the action state into the high byte of the id (0x07 command,
+-- 0x06 stance, 0x01 passive, 0x81/0xC1 spell); the low 24 bits are the spell ID.
+local function petAction(id)
+  if type(id) ~= "number" or id <= 0 then return end
+  if id < 0x1000000 then return id, nil end
+  local state, low = math.floor(id / 0x1000000), id % 0x1000000
+  if state == 0x07 or state == 0x06 or low == 0 then return nil, "command" end
+  return low, state == 0x01
+end
+
+local function rankOf(subtext)
+  return type(subtext) == "string" and tonumber(subtext:match("%d+")) or nil
+end
+
+local function isToken(name) return type(name) == "string" and name:find("^PET_") ~= nil end
+
+local function petAbilities()
+  local book = C_SpellBook or {}
+  local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Pet
+  local modern = bank ~= nil and has("C_SpellBook.HasPetSpells") and has("C_SpellBook.GetSpellBookItemInfo")
+  if not modern and not (has("HasPetSpells") and has("GetSpellBookItemName")) then return nil end
+  local count = api(modern and book.HasPetSpells or HasPetSpells)
+  if type(count) ~= "number" then return {} end
+  local out = {}
+  for i = 1, math.min(count, 64) do
+    local id, name, subtext, passive
+    if modern then
+      local row = api(book.GetSpellBookItemInfo, i, bank)
+      if type(row) == "table" then
+        local decoded, flag = petAction(row.actionID)
+        id, name, subtext = row.spellID or decoded, row.name, row.subName
+        if row.spellID == nil and flag == "command" then id = nil end
+        passive = row.isPassive or flag == true or api(C_Spell and C_Spell.IsSpellPassive, id)
+      end
+    else
+      local kind, raw = api(GetSpellBookItemInfo, i, BOOKTYPE_PET or "pet")
+      local fallback
+      name, subtext, fallback = api(GetSpellBookItemName, i, BOOKTYPE_PET or "pet")
+      local decoded, flag = petAction(raw)
+      id = (flag ~= "command") and (type(fallback) == "number" and fallback or decoded) or nil
+      passive = flag == true or (kind ~= nil and api(IsPassiveSpell, i, BOOKTYPE_PET or "pet"))
+    end
+    if type(id) == "number" and id > 0 and not isToken(name) then
+      subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
+      out[#out + 1] = { spell = id, name = name or readSpellName(id), rank = rankOf(subtext), passive = passive and true or nil }
+    end
+  end
+  return out
+end
+
+local function petBar()
+  if not has("GetPetActionInfo") then return nil end
+  local out = {}
+  for slot = 1, math.min(tonumber(NUM_PET_ACTION_SLOTS) or 10, 12) do
+    local name, b, c, d, e, f, g = api(GetPetActionInfo, slot)
+    if name then
+      -- Older clients return a subtext before the texture; newer ones start the flags at the third value
+      -- and add the spell ID.
+      local subtext, token, allowed, enabled, spell
+      if type(c) == "string" or type(c) == "number" then
+        subtext, token, allowed, enabled = b, d, f, g
+      else
+        token, allowed, enabled, spell = c, e, f, g
+      end
+      local row = { slot = slot, autocastAllowed = allowed and true or false, autocastEnabled = enabled and true or false }
+      if token or isToken(name) then
+        row.command = name
+      else
+        row.name, row.spell, row.rank = name, type(spell) == "number" and spell or nil, rankOf(subtext)
+      end
+      out[#out + 1] = row
+    end
+  end
+  return out
+end
+
+local function petTraitTalents()
+  local T, kinds = C_Traits, Enum and Enum.TraitConfigType
+  if not (T and T.GetConfigsByType and T.GetConfigInfo and T.GetTreeNodes and T.GetNodeInfo and type(kinds) == "table") then return end
+  local kind
+  for key, value in pairs(kinds) do if type(key) == "string" and key:lower():find("pet") then kind = value end end
+  local configs = kind and T.GetConfigsByType(kind)
+  local cid = type(configs) == "table" and configs[1]
+  local ci = cid and T.GetConfigInfo(cid)
+  if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" or not ci.treeIDs[1] then return end
+  local nodes, ys, xs = {}, {}, {}
+  for _, nid in ipairs(T.GetTreeNodes(ci.treeIDs[1]) or {}) do
+    local ni = T.GetNodeInfo(cid, nid)
+    if type(ni) == "table" then
+      local eid = (ni.activeEntry and ni.activeEntry.entryID) or (ni.entryIDs and ni.entryIDs[1])
+      local e = eid and T.GetEntryInfo and T.GetEntryInfo(cid, eid)
+      local def = type(e) == "table" and e.definitionID and T.GetDefinitionInfo and T.GetDefinitionInfo(e.definitionID)
+      local spell = type(def) == "table" and def.spellID or nil
+      local n = { name = type(def) == "table" and def.overrideName or (spell and readSpellName(spell)), spell = spell,
+        rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0, x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0 }
+      nodes[#nodes + 1] = n
+      ys[n.y], xs[n.x] = true, true
+    end
+  end
+  local function order(set) local list = {} for v in pairs(set) do list[#list + 1] = v end table.sort(list)
+    local at = {} for i, v in ipairs(list) do at[v] = i end return at end
+  local rowOf, colOf = order(ys), order(xs)
+  local list = {}
+  for _, n in ipairs(nodes) do
+    if n.rank > 0 then list[#list + 1] = { name = n.name, spell = n.spell, tier = rowOf[n.y], col = colOf[n.x], rank = n.rank, max = n.max } end
+  end
+  return list
+end
+
+-- Pet talents: Forever's API is unknown, so try the WotLK-style pet tree (isPet argument), then a pet trait config.
+local function petTalents()
+  local unspent = api(GetPetTalentPoints) or api(GetUnspentTalentPoints, false, true)
+  if type(unspent) ~= "number" then unspent = nil end
+  if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+    local tabs = api(GetNumTalentTabs, false, true)
+    if type(tabs) == "number" and tabs > 0 then
+      -- A client that ignores the pet argument returns the player's own trees: compare the first talent.
+      local petFirst = api(GetTalentInfo, 1, 1, false, true)
+      local playerFirst = api(GetTalentInfo, 1, 1, false, false)
+      if petFirst ~= nil and petFirst ~= playerFirst then
+        local list = {}
+        for tab = 1, math.min(tabs, 3) do
+          local a, b = api(GetTalentTabInfo, tab, false, true)
+          local tree = type(a) == "string" and a or (type(b) == "string" and b or nil)
+          for i = 1, math.min(api(GetNumTalents, tab, false, true) or 0, 40) do
+            local name, _, tier, col, rank, max = api(GetTalentInfo, tab, i, false, true)
+            if name and (rank or 0) > 0 then list[#list + 1] = { name = name, tree = tree, tier = tier, col = col, rank = rank, max = max } end
+          end
+        end
+        return { source = "GetTalentInfo", unspent = unspent, talents = list }
+      end
+    end
+  end
+  local ok, traits = pcall(petTraitTalents)
+  if ok and traits then return { source = "C_Traits", unspent = unspent, talents = traits } end
+  return { status = "unavailable", reason = "no pet talent API", unspent = unspent }
+end
+
+local function collectPet()
+  if select(2, api(UnitClass, "player")) ~= "HUNTER" then return nil, "hunter only" end
+  local present = api(UnitExists, "pet")
+  if not present or present == 0 then
+    if present == nil and not has("UnitExists") then return nil, "no pet presence API" end
+    -- Keep the last summoned pet's details so a dismissed pet can still be described.
+    return { present = false, lastSeen = chardb and chardb.lastPet or nil }
+  end
+  local pet = C_PetInfo or {}
+  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
+  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
+  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
+  if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
+  local function safe(fn) local ok, v = pcall(fn) if ok then return v end end
+  local data = { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
+    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
+    damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
+    trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
+    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints),
+    abilities = safe(petAbilities), actionBar = safe(petBar), talents = safe(petTalents) }
+  -- Older pet bars give no spell ID: take it from the pet book by name.
+  for _, row in ipairs(data.actionBar or {}) do
+    for _, ability in ipairs(data.abilities or {}) do
+      if row.spell == nil and row.name ~= nil and ability.name == row.name then row.spell = ability.spell end
+    end
+  end
+  if chardb then
+    local seen = { seenAt = time() }
+    for k, v in pairs(data) do if k ~= "present" then seen[k] = v end end
+    chardb.lastPet = seen
+  end
+  return data
+end
+
 local function collectPvp()
   local today = api(GetPVPSessionStats)
   local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
@@ -1562,7 +1715,7 @@ local events = {
   ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
   PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
   ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
-  PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet",
+  PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet", PET_BAR_UPDATE = "pet", PET_TALENT_UPDATE = "pet",
   CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta",
   TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
@@ -1605,6 +1758,8 @@ local function capabilities()
     "GetCombatRatingBonus", "GetInventoryItemLink", "GetInventoryItemDurability", "GetRepairAllCost",
     "UnitCreatureFamily", "GetPetHappiness", "GetPetLoyalty", "GetPetTalentPoints", "GetPetTrainingPoints",
     "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetTrainingPoints",
+    "HasPetSpells", "GetSpellBookItemName", "C_SpellBook.HasPetSpells", "Enum.SpellBookSpellBank.Pet", "C_Spell.GetSpellSubtext",
+    "GetPetActionInfo", "GetUnspentTalentPoints", "Enum.TraitConfigType", "C_Traits.GetConfigsByType",
     "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo",
     "GetActionInfo", "GetNumMacros", "GetMacroInfo", "GetNumSpellTabs", "GetSpellTabInfo", "GetSpellBookItemInfo",
     "C_SpellBook.GetNumSpellBookSkillLines", "C_SpellBook.GetSpellBookItemInfo", "C_SpellBook.IsSpellBookItemLowRank", "UnitUsesAmmo", "UnitGUID",
@@ -1778,6 +1933,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if kind == "skills" then schedule("meta", 1) end
       if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end
       if kind == "macros" or kind == "spellbook" then schedule("actionbars", 1) end
+      if event == "SPELLS_CHANGED" and api(UnitExists, "pet") then schedule("pet", 1) end
     end
   end
 end)

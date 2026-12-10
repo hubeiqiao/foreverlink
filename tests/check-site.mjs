@@ -31,7 +31,7 @@ assert.match(privacy, /<html lang="zh-CN">/)
 assert.equal(en.match(/<p class="sub">(.*?)<\/p>/s)[1].replace(/<[^>]+>/g, ''),
   'Ask your AI assistant about your own WoW Forever character, read-only and live.')
 for (const html of [en, zh]) {
-  assert.match(html, /<h1>.*<span class="nw">WoW Forever<\/span>.*<\/h1>/s)
+  assert.match(html, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
   const ldJson = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])
   const types = ldJson['@graph'].map(node => node['@type'])
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
@@ -104,7 +104,7 @@ assert.deepEqual(Buffer.from(await response.arrayBuffer()), hero)
 response = await get('/fonts/cinzel.woff2')
 assert.equal(response.headers.get('Content-Type'), 'font/woff2')
 assert.match(response.headers.get('Cache-Control'), /immutable/)
-assert.match((await get('/')).headers.get('Content-Security-Policy'), /img-src 'self' https:\/\/mcp\.wowforeverlink\.com https:\/\/wow\.zamimg\.com https:\/\/glama\.ai; font-src 'self'/)
+assert.match((await get('/')).headers.get('Content-Security-Policy'), /img-src 'self' https:\/\/mcp\.wowforeverlink\.com https:\/\/wow\.zamimg\.com https:\/\/glama\.ai; font-src 'self'; media-src 'self'/)
 response = await get('/', {method: 'POST', body: 'x'})
 assert.equal(response.status, 405)
 response = await get('/', {method: 'HEAD'})
@@ -129,4 +129,34 @@ console.log('site ok')
 
 for (const html of [await (await get('/')).text(), await (await get('/zh')).text()]) {
   assert.ok(html.includes('<a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama"'))
+}
+
+// The launch film is served from site/public (Workers static assets), one cut per language.
+{
+  const {statSync} = await import('node:fs')
+  for (const [path, lang] of [['/', 'en'], ['/zh', 'zh']]) {
+    const html = await (await get(path)).text()
+    assert.ok(html.includes(`<video src="/media/film-${lang}.mp4" poster="/media/film-${lang}.jpg" autoplay muted loop playsinline`), lang)
+    assert.match(html, /"@type":"VideoObject"/)
+    for (const ext of ['mp4', 'jpg']) assert.ok(statSync(new URL(`../site/public/media/film-${lang}.${ext}`, import.meta.url)).size > 10000)
+  }
+}
+
+// Range requests on the film (Safari needs 206).
+{
+  const {readFileSync} = await import('node:fs')
+  const bytes = readFileSync(new URL('../site/public/media/film-en.mp4', import.meta.url))
+  const files = {fetch: async req => new URL(req.url).pathname === '/media/film-en.mp4'
+    ? new Response(bytes, {headers: {'Content-Type': 'video/mp4'}}) : new Response('no', {status: 404})}
+  const at = (range, path = '/media/film-en.mp4') => handle(new Request(`https://wowforeverlink.com${path}`, {headers: range ? {Range: range} : {}}), {files})
+  let r = await at('bytes=0-1')
+  assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 0-1/${bytes.length}`); assert.equal((await r.arrayBuffer()).byteLength, 2)
+  r = await at('bytes=100-')
+  assert.equal(r.status, 206); assert.equal((await r.arrayBuffer()).byteLength, bytes.length - 100)
+  r = await at('bytes=-10')
+  assert.equal(r.status, 206); assert.equal((await r.arrayBuffer()).byteLength, 10)
+  assert.equal((await at(`bytes=${bytes.length}-`)).status, 416)
+  r = await at(null)
+  assert.equal(r.status, 200); assert.equal(r.headers.get('Accept-Ranges'), 'bytes')
+  assert.equal((await at(null, '/media/nope.mp4')).status, 404)
 }
