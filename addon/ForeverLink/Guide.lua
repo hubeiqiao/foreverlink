@@ -1,22 +1,28 @@
--- First-login guide: tells the player the one step left on this PC (the
--- ForeverLink helper) until the helper has marked itself installed.
--- Helper.lua is rewritten by the helper; the copy shipped here leaves it unset.
+-- First-login guide: shows the player, as a picture, the steps left before an
+-- AI assistant can read this character, until the helper marks itself
+-- installed in Helper.lua (the copy shipped here leaves it unset).
 
 local URL = "wowforeverlink.com/go"
+local STEPS = {
+  { icon = "Interface\\Icons\\INV_Misc_Rune_01", done = true },
+  { icon = "Interface\\Icons\\INV_Gizmo_02", next = true },
+  { icon = "Interface\\Icons\\Spell_Holy_MindVision" },
+  { icon = "Interface\\Icons\\INV_Letter_15" },
+}
 local TEXT = {
   zhCN = {
-    title = "ForeverLink 已开始记录",
-    body = "只读，不会操作你的角色。\n在电脑上装 ForeverLink 助手，就能接上豆包、千问、Kimi、ChatGPT 等 AI。",
+    title = "ForeverLink · 还差两步",
+    steps = { { "插件", "已在记录" }, { "装助手", "电脑上下载，双击" }, { "连 AI", "豆包、千问、Kimi、ChatGPT" }, { "直接问", "“我还差什么装备？”" } },
     copy = "Ctrl+C 复制",
     done = "知道了",
-    nudge = "还差一步：在电脑上装 ForeverLink 助手 " .. URL .. "（输入 /flk guide 查看说明）",
+    nudge = "还差两步：电脑上装助手（" .. URL .. "），再在 AI 里连接。输入 /flk guide 看图示",
   },
   enUS = {
-    title = "ForeverLink is recording",
-    body = "Read-only. It never acts on your character.\nInstall the ForeverLink helper on this PC to connect ChatGPT, Claude or any MCP assistant.",
+    title = "ForeverLink · two steps left",
+    steps = { { "Addon", "Recording" }, { "Helper", "Download and run" }, { "Your AI", "ChatGPT, Claude, any MCP app" }, { "Ask", "“What gear am I missing?”" } },
     copy = "Ctrl+C to copy",
     done = "Got it",
-    nudge = "One step left: install the ForeverLink helper from " .. URL .. " (type /flk guide for details)",
+    nudge = "Two steps left: install the helper (" .. URL .. "), then connect your AI. Type /flk guide to see how",
   },
 }
 TEXT.zhTW = TEXT.zhCN
@@ -25,12 +31,14 @@ local function text()
   return TEXT[GetLocale and GetLocale()] or TEXT.enUS
 end
 
+local WIDTH, TILE, GAP = 540, 112, 22
+
 local panel
 local function build()
   local t = text()
   local ok, f = pcall(CreateFrame, "Frame", "ForeverLinkGuide", UIParent, "BasicFrameTemplateWithInset")
   if not ok then f = CreateFrame("Frame", "ForeverLinkGuide", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil) end
-  f:SetSize(420, 196)
+  f:SetSize(WIDTH, 206)
   f:SetPoint("CENTER", 0, 120)
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -47,15 +55,47 @@ local function build()
   title:SetPoint("TOP", 0, -6)
   title:SetText(t.title)
 
-  local body = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  body:SetPoint("TOPLEFT", 20, -38)
-  body:SetPoint("TOPRIGHT", -20, -38)
-  body:SetJustifyH("LEFT")
-  body:SetText(t.body)
+  -- Four tiles joined by arrows: done, next (highlighted), then the rest.
+  local left = (WIDTH - (TILE * 4 + GAP * 3)) / 2
+  for i, step in ipairs(STEPS) do
+    local x = left + (i - 1) * (TILE + GAP)
+    local icon = f:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(44, 44)
+    icon:SetPoint("TOP", f, "TOPLEFT", x + TILE / 2, -40)
+    icon:SetTexture(step.icon)
+    if step.done then
+      icon:SetDesaturated(true)
+      icon:SetAlpha(0.6)
+      local check = f:CreateTexture(nil, "OVERLAY")
+      check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+      check:SetSize(22, 22)
+      check:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 6, -6)
+    end
+    if step.next then
+      local glow = f:CreateTexture(nil, "OVERLAY")
+      glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+      glow:SetBlendMode("ADD")
+      glow:SetSize(84, 84)
+      glow:SetPoint("CENTER", icon, "CENTER")
+    end
+    local name = f:CreateFontString(nil, "OVERLAY", step.next and "GameFontHighlight" or "GameFontNormal")
+    name:SetPoint("TOP", icon, "BOTTOM", 0, -8)
+    name:SetText(t.steps[i][1])
+    local detail = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    detail:SetPoint("TOP", name, "BOTTOM", 0, -4)
+    detail:SetWidth(TILE)
+    detail:SetText(t.steps[i][2])
+    if i < #STEPS then
+      local arrow = f:CreateTexture(nil, "ARTWORK")
+      arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+      arrow:SetSize(16, 16)
+      arrow:SetPoint("CENTER", f, "TOPLEFT", x + TILE + GAP / 2, -62)
+    end
+  end
 
   local box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
-  box:SetSize(250, 24)
-  box:SetPoint("TOPLEFT", body, "BOTTOMLEFT", 6, -14)
+  box:SetSize(210, 24)
+  box:SetPoint("BOTTOMLEFT", 32, 22)
   box:SetAutoFocus(false)
   box:SetText(URL)
   box:SetScript("OnTextChanged", function(self) if self:GetText() ~= URL then self:SetText(URL); self:HighlightText() end end)
@@ -65,13 +105,11 @@ local function build()
 
   local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
-  hint:SetPoint("RIGHT", f, "RIGHT", -20, 0)
-  hint:SetJustifyH("LEFT")
   hint:SetText(t.copy)
 
   local button = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   button:SetSize(110, 24)
-  button:SetPoint("BOTTOM", 0, 16)
+  button:SetPoint("BOTTOMRIGHT", -24, 22)
   button:SetText(t.done)
   button:SetScript("OnClick", function()
     ForeverLinkDB = ForeverLinkDB or {}

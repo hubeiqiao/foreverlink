@@ -11,7 +11,8 @@ local function frame(name)
   function f:SetText(t) self.text = t end
   function f:GetText() return self.text end
   function f:Show() shown[#shown + 1] = name or "?" end
-  function f:CreateFontString() local s = frame(); return s end
+  function f:CreateFontString() return frame() end
+  function f:CreateTexture() return frame() end
   if name then _G[name] = f end
   return f
 end
