@@ -2,7 +2,7 @@
 
 [English](ADDON-GUIDE.md) | 简体中文
 
-ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink 伴侣程序（companion）再把这些数据交给 ChatGPT、Claude 和其他 AI 助手。插件只用正常的插件 API 读取信息，从不操作你的角色、拍卖行或其他玩家。本指南对应《魔兽世界：无限》（界面版本 16001）的 0.4.7 版插件。
+ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink 伴侣程序（companion）再把这些数据交给 ChatGPT、Claude 和其他 AI 助手。插件只用正常的插件 API 读取信息，从不操作你的角色、拍卖行或其他玩家。本指南对应《魔兽世界：无限》（界面版本 16001）的 0.4.8 版插件。
 
 ## 安装
 
