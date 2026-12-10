@@ -30,6 +30,8 @@ export const scope = 'mcp:read'
 const exactRedirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
+  // Glama runs health checks and tool indexing as a dedicated test profile.
+  ['https://glama.ai/api/mcp/oauth/callback', 'Glama'],
 ])
 const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
 

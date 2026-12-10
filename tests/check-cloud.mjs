@@ -156,7 +156,7 @@ async function runtime(run, vars = {}, extra = {}) {
     {...auth(value), 'X-Cloud-Hash': 'untrusted', 'X-Cloud-Grant': 'untrusted', 'X-Account-Id': requestedAccount ?? ''},
     'application/json')
   const register = (redirect, method = 'none', headers = {}) => post('/register',
-    JSON.stringify({redirect_uris: [redirect], token_endpoint_auth_method: method, grant_types: ['authorization_code', 'refresh_token']}),
+    JSON.stringify({redirect_uris: Array.isArray(redirect) ? redirect : [redirect], token_endpoint_auth_method: method, grant_types: ['authorization_code', 'refresh_token']}),
     headers, 'application/json')
   const flow = (client, redirect = client.redirect_uris[0], extra = {}) => '/authorize?' + new URLSearchParams({
     client_id: client.client_id, redirect_uri: redirect, response_type: 'code', scope: 'mcp:read',
@@ -500,6 +500,20 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
     'workbuddy-ai://workbuddy/mcp/x/oauth/callback/extra', 'javascript://workbuddy/mcp/x/oauth/callback',
     'https://chatgpt.com/connector_platform_oauth_redirect/', 'HTTP://127.0.0.1:5000/cb',
   ]) assert.equal((await f.register(redirect)).status, 400, redirect)
+  // Glama lists its hosted callback plus a loopback fallback; the client is bound to the first one only.
+  const glama = await f.register(['https://glama.ai/api/mcp/oauth/callback', 'http://localhost:6740/callback'])
+  assert.equal(glama.status, 201)
+  const glamaClient = await glama.json()
+  assert.deepEqual(glamaClient.redirect_uris, ['https://glama.ai/api/mcp/oauth/callback'])
+  const glamaPage = await f.request(f.flow(glamaClient))
+  assert.equal(glamaPage.status, 200)
+  assert.match(await glamaPage.text(), /Connect ForeverLink to Glama/)
+  assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6740/callback'))).status, 400, 'fallback is not bound')
+  for (const uris of [[], ['https://glama.ai/api/mcp/oauth/callback', 'https://evil.example/cb'],
+    ['https://glama.ai/api/mcp/oauth/callback', 'http://localhost:6740/callback', 'http://localhost:6741/callback']])
+    assert.equal((await f.register(uris)).status, 400, JSON.stringify(uris))
+  for (const redirect of ['https://glama.ai/api/mcp/oauth/callback/', 'https://evil.glama.ai/api/mcp/oauth/callback',
+    'http://glama.ai/api/mcp/oauth/callback']) assert.equal(redirectProvider(redirect), undefined, redirect)
   for (const redirect of ['https://chatgpt.com/connector/oauth/', 'https://chatgpt.com/connector/oauth/a/b',
     'http://chatgpt.com/connector/oauth/abc', 'https://chatgpt.com.evil.example/connector/oauth/abc',
     'https://evil.chatgpt.com/connector/oauth/abc', 'https://chatgpt.com/connector/oauth/abc?x=1',

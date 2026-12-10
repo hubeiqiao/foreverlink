@@ -148,11 +148,14 @@ async function register(req, env, url) {
   const retry = await rate(req, env, 'register')
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
-  if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length !== 1 || !redirects.has(data.redirect_uris[0])) {
+  // Some hosts (Glama) also list a fallback callback. Every listed callback must be supported, and the client is
+  // bound to the first one only.
+  if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length < 1 || data.redirect_uris.length > 2 ||
+    !data.redirect_uris.every(value => redirects.has(value))) {
     // Log the rejected callbacks (no secrets) so new MCP hosts can be added on evidence.
     console.warn('register: unsupported redirect_uris', JSON.stringify(data.redirect_uris)?.slice(0, 500),
       JSON.stringify(data.client_name ?? null)?.slice(0, 100))
-    return fail(400, 'invalid_redirect_uri', 'Register one supported callback: ChatGPT, Claude, WorkBuddy or a loopback address.')
+    return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Glama, WorkBuddy or a loopback address.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
   if (!clientMethods.includes(method) || (data.grant_types !== undefined &&
@@ -168,7 +171,7 @@ async function register(req, env, url) {
     origin: url.origin})
   return json(201, {client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000),
     ...(secret ? {client_secret: secret, client_secret_expires_at: 0} : {}),
-    redirect_uris: data.redirect_uris, token_endpoint_auth_method: method,
+    redirect_uris: [data.redirect_uris[0]], token_endpoint_auth_method: method,
     grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope})
 }
 
