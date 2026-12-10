@@ -1,7 +1,7 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, SITE, CLOUD, ICON_CDN} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -44,11 +44,16 @@ export function handle(request, assets = {}) {
   }
   if (cloudPages.has(path)) return Response.redirect(CLOUD + path, 302)
   if (path === '/robots.txt') {
-    return respond(request, `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
+    // Search and AI answer engines are welcome: the site is public documentation.
+    const bots = ['*', 'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended', 'Bytespider']
+    return respond(request, bots.map(bot => `User-agent: ${bot}\nAllow: /\n`).join('\n') + `\nSitemap: ${SITE}/sitemap.xml\n`,
+      200, 'text/plain; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   }
+  if (path === '/llms.txt') return respond(request, llms(), 200, 'text/markdown; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   if (path === '/sitemap.xml') {
-    const urls = ['/', '/zh', '/zh/privacy'].map(p => `<url><loc>${SITE}${p}</loc></url>`).join('')
-    return respond(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`,
+    const alt = `<xhtml:link rel="alternate" hreflang="en" href="${SITE}/"/><xhtml:link rel="alternate" hreflang="zh-CN" href="${SITE}/zh"/><xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/"/>`
+    const urls = [['/', alt], ['/zh', alt], ['/zh/privacy', '']].map(([p, links]) => `<url><loc>${SITE}${p}</loc>${links}</url>`).join('')
+    return respond(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`,
       200, 'application/xml; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   }
   return respond(request, `Not found. ForeverLink: ${SITE}/\n`, 404, 'text/plain; charset=utf-8')

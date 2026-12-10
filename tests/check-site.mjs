@@ -28,8 +28,17 @@ assert.equal(await page('/index.html'), en)
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
-assert.equal(en.match(/<h1>(.*?)<\/h1>\s*<p class="sub">(.*?)<\/p>/s).slice(1).join(' ').replace(/<[^>]+>/g, ''),
+assert.equal(en.match(/<p class="sub">(.*?)<\/p>/s)[1].replace(/<[^>]+>/g, ''),
   'Ask your AI assistant about your own WoW Forever character, read-only and live.')
+for (const html of [en, zh]) {
+  assert.match(html, /<h1>.*<span class="nw">WoW Forever<\/span>.*<\/h1>/s)
+  const ldJson = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])
+  const types = ldJson['@graph'].map(node => node['@type'])
+  for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
+  const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
+  assert.equal(faq.length, (html.match(/<details class="reveal"/g) || []).length)
+  assert.match(html, /<meta name="twitter:title"/)
+}
 assert.match(en, /Unofficial fan project by Just Joe Technologies Inc\., not affiliated with or endorsed by Blizzard Entertainment\./)
 assert.match(zh, /与暴雪娱乐无关/)
 assert.match(privacy, /与暴雪娱乐无关/)
@@ -46,7 +55,7 @@ for (const html of [en, zh]) {
   assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
-  assert.doesNotMatch(html, /<script/i)
+  assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
@@ -101,7 +110,13 @@ assert.equal(response.status, 405)
 response = await get('/', {method: 'HEAD'})
 assert.equal(response.status, 200)
 assert.equal(await response.text(), '')
-assert.match(await (await get('/robots.txt')).text(), /Sitemap: https:\/\/wowforeverlink\.com\/sitemap\.xml/)
+assert.match(await (await get('/robots.txt')).text(), /User-agent: GPTBot\nAllow: \/[\s\S]*Sitemap: https:\/\/wowforeverlink\.com\/sitemap\.xml/)
+const llmsTxt = await get('/llms.txt')
+assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
+const llmsBody = await llmsTxt.text()
+assert.match(llmsBody, /^# ForeverLink\n\n> /)
+assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
+assert.match(await (await get('/sitemap.xml')).text(), /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
 
 // The English policy links the translation, and both describe self-hosted and local setups.
