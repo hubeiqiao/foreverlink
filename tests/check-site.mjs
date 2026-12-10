@@ -2,10 +2,12 @@
 // guides, the required disclaimer, and wording the site must never use.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {handle} from '../site/worker.mjs'
+import {handle} from '../site/router.mjs'
 import {MCP_URL, PAIRING} from '../site/pages.mjs'
 
-const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init))
+const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
+const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
+const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font})
 const page = async path => {
   const response = await get(path)
   assert.equal(response.status, 200, path)
@@ -35,7 +37,7 @@ for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
   assert.ok(html.includes(PAIRING), 'pairing page')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
-  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<h3>[^<]*${app}`), app)
+  for (const app of ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']) assert.match(html, new RegExp(`<summary>[^<]*${app}`), app)
   for (const site of ['curseforge.com/wow/addons/foreverlink', 'addons.wago.io/addons/foreverlink', 'wowinterface.com/downloads/info27374']) {
     assert.ok(html.includes(site), site)
   }
@@ -44,6 +46,9 @@ for (const html of [en, zh]) {
   assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
   assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
   assert.doesNotMatch(html, /<script/i)
+  // Game icons load from the icon CDN; the repository holds none.
+  assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
+  assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
 }
 assert.ok(en.includes('https://mcp.wowforeverlink.com/privacy'), 'English privacy')
 assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
@@ -72,6 +77,13 @@ for (const path of ['/privacy', '/terms', '/support', '/icon.png']) {
 for (const path of ['/mcp', '/authorize', '/token', '/register', '/.well-known/oauth-authorization-server']) {
   assert.equal((await get(path)).status, 404, path)
 }
+response = await get('/hero.jpg')
+assert.equal(response.headers.get('Content-Type'), 'image/jpeg')
+assert.deepEqual(Buffer.from(await response.arrayBuffer()), hero)
+response = await get('/fonts/cinzel.woff2')
+assert.equal(response.headers.get('Content-Type'), 'font/woff2')
+assert.match(response.headers.get('Cache-Control'), /immutable/)
+assert.match((await get('/')).headers.get('Content-Security-Policy'), /img-src 'self' https:\/\/mcp\.wowforeverlink\.com https:\/\/wow\.zamimg\.com; font-src 'self'/)
 response = await get('/', {method: 'POST', body: 'x'})
 assert.equal(response.status, 405)
 response = await get('/', {method: 'HEAD'})

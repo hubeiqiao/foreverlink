@@ -1,7 +1,7 @@
 // Chinese translation of the ForeverLink Cloud privacy policy (cloud/privacy.html). Keep the two in step.
-import {head, content, CLOUD} from './pages.mjs'
+import {page, content, CLOUD} from './pages.mjs'
 
-const body = `<main class="frame doc">
+const body = `<main class="doc">
   <h1>ForeverLink Cloud 隐私政策</h1>
   <p>生效日期：2026 年 12 月 10 日。本页为<a href="${CLOUD}/privacy" hreflang="en" lang="en">英文版</a>的中文翻译，两者不一致时以英文版为准。</p>
   <p>ForeverLink Cloud 由加拿大公司 Just Joe Technologies Inc.（下称「我们」）运营。本政策适用于 <code>mcp.wowforeverlink.com</code> 上的托管服务。</p>
@@ -28,4 +28,4 @@ const body = `<main class="frame doc">
   <p>政策变更会发布在本页并更新生效日期。ForeverLink 是非官方玩家项目，与暴雪娱乐无关，也未获其认可。隐私问题、访问或删除请求，请发邮件到 <a href="mailto:support@joespeaking.com">support@joespeaking.com</a>。</p>
 </main>`
 
-export const privacyZh = () => head({...content.zh, title: 'ForeverLink Cloud 隐私政策', other: {path: CLOUD + '/privacy', label: 'English', lang: 'en'}}, body, {path: '/zh/privacy', alternates: false})
+export const privacyZh = () => page({...content.zh, title: 'ForeverLink Cloud 隐私政策', other: {path: CLOUD + '/privacy', label: 'EN', lang: 'en'}}, body, {path: '/zh/privacy', alternates: false})
