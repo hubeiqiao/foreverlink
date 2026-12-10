@@ -20,7 +20,7 @@ local TEXT = {
       { id = "download", head = "第 1 步：在电脑上下载助手",
         body = "游戏插件自己不能联网，要靠这个免费开源的小助手。按 Ctrl+C 复制下面的地址，切到电脑浏览器粘贴打开，点「下载 ForeverLinkSetup.exe」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
-        body = "双击下载好的文件。弹出蓝色提示是因为这个免费工具没买微软签名，不是病毒：先点「更多信息」，再点出现的「仍要运行」。装完回到游戏，输入 /reload，这个教程会接着第 3 步。" },
+        body = "只用从 wowforeverlink.com 或 GitHub 官方页面下载的文件。双击它，会弹出蓝色提示，因为这个免费工具没买微软签名：先点「更多信息」，确认应用名是 ForeverLinkSetup.exe，再点「仍要运行」。装完回到游戏输入 /reload，教程接着第 3 步。" },
       { head = "第 3 步：在 AI 里添加 ForeverLink", tabs = {
         { id = "doubao", name = "豆包", copy = MCP,
           body = "打开豆包电脑版（手机和网页版没有这个菜单）：插件·技能·伙伴 → 添加 → 新建自定义连接器。名称填 ForeverLink，类型下拉选 HTTP，把下面的地址粘贴进去，点「保存」，再在列表里点「去授权」。" },
@@ -49,7 +49,7 @@ local TEXT = {
       { id = "download", head = "Step 1: download the helper on this PC",
         body = "The addon can’t go online by itself, so a free, open-source helper does it (Windows PC). Press Ctrl+C to copy the address below, paste it in your browser and click “Download ForeverLinkSetup.exe”.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
-        body = "Double-click the downloaded file. The blue window appears because this free tool has no paid Microsoft signature: click “More info”, then “Run anyway”. When it’s done, type /reload in WoW and this guide continues at step 3." },
+        body = "Only use the file from wowforeverlink.com or the official GitHub page. Double-click it. Windows warns because this free tool isn’t paid-signed: click “More info”, check the app is ForeverLinkSetup.exe, then “Run anyway”. Then type /reload in WoW." },
       { head = "Step 3: add ForeverLink to your AI", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
