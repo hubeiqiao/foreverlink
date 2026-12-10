@@ -352,6 +352,7 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
   }
   message = t.messages[message] ?? message
   const provider = t.provider(redirects.get(redirect))
+  const reviewerOnly = reviewOnly(redirect)
   const detail = confirmation && (confirmation.label
     ? t.character(escapeHtml(confirmation.label))
     : confirmation.saved ? t.saveReceived : t.waitingForSave + (confirmation.expires ? ' ' + t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)) : ''))
@@ -386,7 +387,7 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
     </form>
     ${armoryForm(t, undefined, '')}
     <form class="unlink" method="post"><button class="quiet" name="unlink" value="1">${t.unlink}</button></form>
-  </details>` : confirmation ? '' : armoryForm(t, entry, message, challenge)}
+  </details>` : confirmation || reviewerOnly ? '' : armoryForm(t, entry, message, challenge)}
 </main>${challenge && !confirmation ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}</html>`,
   redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, Boolean(challenge))
 }
@@ -435,7 +436,8 @@ async function authorize(req, env, url) {
   const reviewerOnly = reviewOnly(redirect)
   const linked = reviewerOnly ? null : await browserLink(req, env, url)
   const show = (message, status, headers, confirmation, entry) =>
-    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked, challengeKey(env))
+    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked,
+      reviewerOnly ? undefined : challengeKey(env))
   if (!post) return show()
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
@@ -458,9 +460,11 @@ async function authorize(req, env, url) {
   const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
   const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
   const control = registry(env)
-  if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) return armoryLookup(req, env, url, redirect, input)
+  if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) {
+    return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, redirect, input)
+  }
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
-    return armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
+    return reviewerOnly ? invalidPair() : armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
   }
   const review = reviewAccess(env)
   if (!Object.hasOwn(input, 'confirmation')) {

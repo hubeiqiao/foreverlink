@@ -620,8 +620,7 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
   assert.equal(glamaPage.status, 200)
   assert.match(await glamaPage.text(), /Connect ForeverLink to Glama/)
   assert.equal((await f.request(f.flow(glamaClient, 'http://localhost:6749/callback'))).status, 400)
-  for (const uris of [[], [glamaCallbacks[1], 'https://evil.example/cb'],
-    [glamaCallbacks[1], 'http://localhost:6749/callback']])
+  for (const uris of [[], [glamaCallbacks[1], 'https://evil.example/cb']])
     assert.equal((await f.register(uris)).status, 400, JSON.stringify(uris))
   for (const redirect of ['https://glama.ai/api/mcp/oauth/callback/', 'https://evil.glama.ai/api/mcp/oauth/callback',
     'http://glama.ai/api/mcp/oauth/callback']) assert.equal(redirectProvider(redirect), undefined, redirect)
@@ -635,6 +634,20 @@ await test('ChatGPT per-app and desktop MCP hosts link through their own scheme 
 const grokCallbacks = ['https://grok.com/connectors-oauth-exchange-code/', 'https://grok.com/connectors/oauth/callback']
 const geminiCallbacks = ['', '-sandbox', '-test'].flatMap(suffix =>
   ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/user_bound_custom-mcp-0123abcd'))
+
+await test('registration rejects mixing a Glama callback with another provider in either order', () => runtime(async f => {
+  const glama = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
+  const otherCallbacks = [...callbacks, geminiCallbacks[0], grokCallbacks[0],
+    'workbuddy-ai://workbuddy/mcp/foreverlink/oauth/callback', 'http://localhost:6749/callback']
+  for (const [index, other] of otherCallbacks.entries()) {
+    const reviewer = glama[index % glama.length]
+    for (const redirects of [[reviewer, other], [other, reviewer]]) {
+      const response = await f.register(redirects)
+      assert.equal(response.status, 400, JSON.stringify(redirects))
+      assert.equal((await response.json()).error, 'invalid_redirect_uri')
+    }
+  }
+}))
 
 await test('Gemini and Grok callbacks match only their allowed HTTPS URLs', () => {
   for (const redirect of grokCallbacks) assert.equal(redirectProvider(redirect), 'Grok')
@@ -1182,6 +1195,45 @@ await test('consent page offers the pairing code and a separate Armory path', ()
   assert.equal((page.match(/<form class="decide/g) ?? []).length, 2)
   assert.deepEqual(requests, [])
 }))
+
+await test('both registered Glama callbacks enforce reviewer-only consent and MCP grants', () => armoryRuntime(async (f, requests) => {
+  await seedReviewAccount(f)
+  const player = await f.signUp()
+  const pairing = await f.pair(player)
+  const browserClient = await (await f.register(callbacks[0])).json()
+  const linked = await f.approve(f.flow(browserClient), pairing)
+  assert.equal(linked.status, 302)
+  const cookie = {Cookie: linked.headers.get('Set-Cookie').split(';')[0]}
+
+  const response = await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback'])
+  assert.equal(response.status, 201)
+  const client = await response.json()
+  const reviewer = await f.account(reviewAccountId)
+  for (const redirect of client.redirect_uris) {
+    const flow = f.flow(client, redirect)
+    const consent = await f.request(flow, {headers: cookie})
+    assert.equal(consent.status, 200)
+    const page = await consent.text()
+    assert.match(page, /Pairing code/)
+    assert.doesNotMatch(page, /name="(?:link|armory)"/)
+    assert.equal((await f.preview(flow, pairing, cookie)).status, 403)
+    assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})).status, 403)
+    assert.equal((await lookUp(f, flow, 'Testy Fixturewood')).status, 403)
+
+    const code = await f.callbackCode(await f.approve(flow, reviewCode))
+    assert.equal(accountOf(code), reviewAccountId)
+    const issued = await f.exchange(client, code, {redirect_uri: redirect})
+    assert.equal(issued.status, 200)
+    const {access_token: token} = await issued.json()
+    assert.equal((await f.mcp(token, 'ping')).status, 200)
+    const grantKey = 'grant:' + code.split('.')[2]
+    assert.equal((await reviewer.inspect()).data[grantKey].review, true)
+    await reviewer.expire(grantKey, {review: undefined})
+    assert.equal((await f.mcp(token, 'ping')).status, 401)
+    assert.equal((await reviewer.inspect()).data[grantKey], undefined)
+  }
+  assert.deepEqual(requests, [])
+}, reviewVars))
 
 await test('one pairing code connects several apps within its window, then runs out', () => runtime(async f => {
   const account = await f.signUp()
