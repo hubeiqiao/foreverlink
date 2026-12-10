@@ -3,6 +3,7 @@
 Run: python3 -m unittest tests/test_live.py  (needs luajit on PATH)
 """
 import json
+import shutil
 import subprocess
 import tempfile
 import time
@@ -11,6 +12,7 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 import live
 
@@ -37,6 +39,27 @@ class LiveTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.log = self.dir / 'General.log'
+
+    def test_status_throttle_does_not_delay_a_live_upload(self):
+        uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30,
+                                      pause=self.dir / 'http-pause', socket=Mock(connected=False))
+        uploader.checkpoint_by = float('inf')
+        error = HTTPError('https://fixture.example/live/status', 503, 'fixture', {'Retry-After': '600'}, None)
+        with patch.object(uploader, 'open', side_effect=error), patch.object(live.Uploader, 'send', return_value=True) as send:
+            self.assertTrue(uploader.send({'heartbeat': {'gameRunning': True}}, b'{}', 'market'))
+        self.assertGreater(uploader.status_poll_at - time.monotonic(), 590)
+        self.assertFalse(uploader.pause.exists())
+        send.assert_called_once()
+
+    def test_closed_uploader_drains_all_acknowledged_history_batches(self):
+        uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30)
+        closed = {'heartbeat': {'gameRunning': False}, 'farm': {'events': [{}]}}
+        uploader.was_active = True
+        with patch.object(live.Uploader, 'send', return_value=True) as send:
+            for _ in range(3):
+                self.assertTrue(uploader.send(closed, b'{}', 'market'))
+            self.assertEqual(send.call_count, 3)
+            self.assertIsNone(uploader.send({'heartbeat': {'gameRunning': False}}, b'{}', 'market'))
 
     def state_from(self, text, chunks=1, **options):
         self.log.write_bytes(b'')
@@ -119,17 +142,16 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(resumed.history)
         self.assertEqual(actual['characters']['id-Hunterx']['sections']['bank']['data']['items'], [[2589, 40]])
 
-    def test_resume_reads_chat_appended_while_companion_was_offline(self):
+    def test_chat_file_is_ignored_and_probes_stay_out_of_live_state(self):
         now = 1796400300
         (self.dir / 'Logs').mkdir()
-        chat = self.dir / 'Logs/WoWChatLog.txt'
-        chat.write_text(f'FLK1 PROBE old sink=chat t={now}\n')
-        self.assertEqual(self.capture(self.dir, now)[1]['probe'], {})
-        with chat.open('a') as f:
-            f.write(f'FLK1 PROBE fixture sink=chat t={now}\n')
-        probes = self.capture(self.dir, now)[1]['probe']
-        self.assertEqual(probes['token'], 'fixture')
-        self.assertIn('chat@chatlog', probes['seen'])
+        (self.dir / 'Logs/WoWChatLog.txt').write_text(f'FLK1 PROBE synthetic sink=chat t={now}\n')
+        (self.dir / 'Logs/General.log').write_text(f'FLK1 PROBE synthetic sink=clog-nopad t={now}\n')
+        state, captured, _ = self.capture(self.dir, now)
+        self.assertIn('clog-nopad@general.log', state.data['probe']['seen'])
+        self.assertNotIn('chat@chatlog', state.data['probe']['seen'])
+        self.assertNotIn('probe', captured)
+        self.assertNotIn('probe', state.checkpoint()['data'])
 
     def test_resume_replays_rotated_truncated_and_rewritten_logs(self):
         now = 1796400300
@@ -294,6 +316,73 @@ class LiveTest(unittest.TestCase):
                          [3827, 2, 1000, 10, 50, 960])
         self.assertEqual([rows[0]['house'], rows[1]['item'], rows[1]['quantity']], ['neutral', 2453, 3])
 
+    def test_mailbox_stock_from_addon(self):
+        snap = self.state_from(as_general_log(addon_lines('mail'))).snapshot()
+        mail = snap['characters']['id-Hunterx']['sections']['mail']['data']
+        self.assertEqual([mail['shown'], mail['total'], mail['unresolved']], [50, 60, 1])
+        self.assertEqual(mail['mails'][1], {'kind': 'own_character', 'from': 'Altx', 'days': 29.4, 'items': [[2771, 10]]})
+        self.assertEqual(mail['mails'][2], {'kind': 'auction_expired', 'days': 1.5, 'items': [[21277, 1], [21277, 1]]})
+        self.assertEqual(mail['mails'][0], {'kind': 'player', 'money': 500, 'days': 12.5, 'items': [[2589, 20]]})
+        text = json.dumps(snap)
+        for private in ('PrivatePlayerSender', 'PrivateSubjectLine', 'PrivateAltSubject', 'PrivateSystemSubject', 'Fixture Herald'):
+            self.assertNotIn(private, text)
+
+    def test_mailbox_survives_both_allowlists(self):
+        st = self.state_from(as_general_log(addon_lines('mail')))
+        section = st.data['characters']['id-Hunterx']['sections']['mail']
+        # A tampered capture: unknown fields and a player sender name must not leave the PC or reach the Worker.
+        tamper = {'from': 'PrivatePlayerSender', 'subject': 'PrivateSubjectLine', 'body': 'PrivateBody',
+                  'sender': 'PrivatePlayerSender'}
+        section['data']['mails'][0].update(tamper)
+        section['data'].update({'subject': 'PrivateSubjectLine', 'body': 'PrivateBody'})
+        upload = live.project_upload(st.snapshot(include_market=False))
+        mail = upload['characters']['id-Hunterx']['sections']['mail']['data']
+        self.assertEqual(mail['mails'][0], {'kind': 'player', 'money': 500, 'days': 12.5, 'items': [[2589, 20]]})
+        self.assertEqual(mail['mails'][1]['from'], 'Altx')
+        self.assertEqual([mail['shown'], mail['total'], mail['unresolved'], len(mail['mails'])], [50, 60, 1, 6])
+        self.assertNotIn('Private', json.dumps(upload))
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        # The Worker projects again on its own: send it the tampered section directly.
+        both = {**upload, 'characters': {'id-Hunterx': {'sections': {'mail': section}}}}
+        script = ("import {projectLive} from './server/live-schema.mjs';import fs from 'node:fs';"
+                  "process.stdout.write(JSON.stringify(projectLive(JSON.parse(fs.readFileSync(0, 'utf8')))))")
+        out = subprocess.run([node, '--input-type=module', '-e', script], input=json.dumps(both), cwd=ROOT,
+                             check=True, capture_output=True, text=True).stdout
+        self.assertEqual(json.loads(out)['characters']['id-Hunterx']['sections']['mail']['data'], mail)
+        self.assertNotIn('Private', out)
+
+    def test_mailbox_ingest_keeps_stock_only_and_survives_restart(self):
+        now = 1796400010
+        state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')
+
+        def emit(state, session, seq, kind, offset, data):
+            state.feed_general(f'FLK1 {session} {seq} {kind} 1/1 {now + offset} {json.dumps(data)}')
+
+        def mail(state):
+            return state.snapshot(include_market=False)['characters']['id-Fixture']['sections']['mail']
+
+        emit(state, 'A', 1, 'player', -10, {'name': 'Fixture'})
+        emit(state, 'A', 2, 'mail', -8, {'shown': 2, 'total': 2, 'mails': [
+            {'kind': 'player', 'from': 'PrivatePlayerSender', 'subject': 'PrivateSubjectLine', 'body': 'PrivateBody',
+             'days': 2.5, 'items': [[2589, 4], ['bad', 1]]},
+            {'kind': 'own_character', 'from': 'Altx', 'cod': 0, 'money': 75, 'days': 9},
+            {'kind': 'unknown-kind', 'items': [[1, 1]]},
+        ]})
+        original = mail(state)
+        self.assertEqual(original['data'], {'shown': 2, 'total': 2, 'mails': [
+            {'kind': 'player', 'days': 2.5, 'items': [[2589, 4]]},
+            {'kind': 'own_character', 'money': 75, 'days': 9, 'from': 'Altx'}]})
+        emit(state, 'A', 3, 'mail', -9, {'mails': []})  # older read
+        emit(state, 'B', 1, 'player', -4, {'name': 'Fixture'})
+        emit(state, 'B', 2, 'mail.unavailable', -3, {'reason': 'fixture'})
+        self.assertEqual(mail(state), original)
+        path = self.dir / 'live-state.json'
+        live.write_json(path, state.snapshot(include_market=False))
+        restarted = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture', saved_state=live.read_json(path))
+        self.assertEqual(mail(restarted), original)
+
     def test_mail_dedup_and_privacy(self):
         lines = addon_lines('sales')
         self.assertEqual(sum(' auctionResults 1/' in line for line in lines), 1)
@@ -344,7 +433,9 @@ class LiveTest(unittest.TestCase):
     def test_windows_game_detection_reads_each_tasklist_row(self):
         background = '"Background.exe","80","Console","1","10 K"\n"Other.exe","81","Console","1","10 K"\n'
         game = '"WowClassic.exe","82","Console","1","10 K"\n'
-        with patch.object(live.sys, 'platform', 'win32'), patch.object(live.subprocess, 'run') as command:
+        with patch.object(live.sys, 'platform', 'win32'), \
+                patch('processes.windows_utility', return_value=r'C:\Windows\System32\tasklist.exe'), \
+                patch.object(live.subprocess, 'run') as command:
             command.return_value = subprocess.CompletedProcess([], 0, stdout=background)
             self.assertIs(live.game_running(self.dir), False)
             command.return_value.stdout += game
@@ -508,7 +599,7 @@ class LiveTest(unittest.TestCase):
         first, latest = requests[1][1], requests[4][1]
         self.assertEqual(set(first['scans']['id-Hunterx']), {'ahScan', 'ahScanNeutral'})
         self.assertEqual(latest['priceHistory']['id-Hunterx']['faction']['18334'][-1][2], 12000)
-        self.assertEqual(json.loads(market_file.read_text()), latest)
+        self.assertEqual(live.project_market(json.loads(market_file.read_text())), latest)
 
     def test_snapshot_caches_history_until_its_inputs_change(self):
         now = 1796400300
@@ -635,6 +726,13 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([a['id'] for a in report['abilities']], [75, 17253])
         for secret in ('Player-1-', 'Pet-1-', 'OtherName', 'Target', 'OtherPetLabel', 'combatIdentity'):
             self.assertNotIn(secret, json.dumps(snap))
+
+    def test_addon_threat_summary_waits_for_its_encounter(self):
+        st = self.state_from(as_general_log(addon_lines('threat')), farm_owner='id-Hunterx')
+        summary, = st.combat.threat
+        self.assertEqual({k: summary[k] for k in ('id', 'maxPct', 'aggroCount', 'samples')},
+                         {'id': 1084, 'maxPct': 100, 'aggroCount': 2, 'samples': 5})
+        self.assertNotIn('threat', st.snapshot()['characters']['id-Hunterx']['sections'])
 
     def test_combat_attributes_owned_pet_when_advanced_block_describes_target(self):
         at = 1796400000

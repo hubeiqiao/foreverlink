@@ -1,9 +1,15 @@
 // Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
 // guides, the required disclaimer, and wording the site must never use.
 import assert from 'node:assert/strict'
+import {verifySiteDownloads} from '../server/deploy.mjs'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
-import {MCP_URL, PAIRING} from '../site/pages.mjs'
+import {MCP_URL} from '../site/pages.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
@@ -22,8 +28,85 @@ const page = async path => {
 const en = await page('/')
 const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
+const guideEn = await page('/guide')
+const guideZh = await page('/zh/guide')
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
+
+const pictureGuides = [
+  {
+    html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
+    apps: ['chatgpt', 'claude'],
+    macHeadings: ['Open Terminal', 'Paste one line and press Return'],
+    headings: ['Download the helper', 'Install the helper', 'Approve in your browser', 'Add ForeverLink to your AI', 'Click “Allow read access”'],
+    disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
+  },
+  {
+    html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
+    apps: ['doubao', 'qwen', 'kimi', 'chatgpt'],
+    macHeadings: ['打开「终端」', '粘贴命令并回车'],
+    headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
+    disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
+  },
+]
+for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, disclaimer} of pictureGuides) {
+  assert.ok(html.includes(`<html lang="${tag}">`), path)
+  assert.ok(html.includes(`<link rel="canonical" href="https://wowforeverlink.com${path}">`), path)
+  assert.ok(html.includes(`<a href="${other}" hreflang=`), 'switch to the other picture guide')
+  assert.ok(html.includes(`href="${home}#connect"`), 'use the localized home setup for other assistants')
+  const homeHtml = home === '/' ? en : zh
+  assert.ok(homeHtml.includes(`class="note guide-entry reveal"><a href="${path}"`), 'home setup links to the picture guide')
+  assert.ok(homeHtml.includes(`<a class="hide" href="${path}"`), 'home desktop nav links to the picture guide')
+  const images = html.match(/<img class="guide-art"[^>]*>/g) ?? []
+  const imageIds = ['download', 'install', 'mac1', 'mac2', 'approve', ...apps, 'consent', 'ask', 'trouble']
+  assert.equal(images.length, imageIds.length, path)
+  for (const id of imageIds) {
+    const src = `/guide/${id}-${lang}.webp`
+    const img = images.find(image => image.includes(`src="${src}"`))
+    assert.ok(img, src)
+    assert.match(img, /width="1024" height="512".*alt="[^"]+"/, src)
+    assert.equal(img.includes('loading="lazy"'), id !== 'download', src)
+    assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
+  }
+  assert.deepEqual([...html.matchAll(/<h2 class="guide-heading"><span>(\d+)\.<\/span> ([^<]+)<\/h2>/g)]
+    .map(([, number, heading]) => [Number(number), heading]), [
+      [1, headings[0]], [2, headings[1]], [1, macHeadings[0]], [2, macHeadings[1]],
+      ...headings.slice(2).map((heading, i) => [i + 3, heading]),
+    ])
+  assert.ok(html.includes(`<code>${MCP_URL}</code>`), 'selectable MCP URL')
+  assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
+  assert.ok(html.includes('href="/download/windows"'), 'Windows download')
+  assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
+  assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
+  assert.doesNotMatch(html, /<script\b/i, path)
+}
+assert.match(guideZh, /<strong>「添加」<\/strong>，弹出网页立刻点<strong>「允许读取」<\/strong>，再到<strong>「已安装 → 自定义」<\/strong>打开开关/)
+
+{
+  const path = '/guide/approve-zh.webp'
+  const url = `https://wowforeverlink.com${path}`
+  const bytes = await readFile(new URL(`../site/public${path}`, import.meta.url))
+  const files = {fetch: async request => {
+    assert.equal(request.url, url)
+    return new Response(request.method === 'HEAD' ? null : bytes, {headers: {'Content-Length': String(bytes.length)}})
+  }}
+  const response = await handle(new Request(url), {files})
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Content-Type'), 'image/webp')
+  assert.equal(response.headers.get('Cache-Control'), 'public, max-age=2592000')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
+}
+
+for (const [language, path] of [
+  [null, '/guide'], ['en-US,en;q=0.9,zh-CN;q=0.8', '/guide'],
+  ['zh-CN,zh;q=0.9,en;q=0.8', '/zh/guide'], ['en;q=0.5,zh-TW;q=0.9', '/zh/guide'],
+  ['fr,zh;q=0', '/guide'],
+]) {
+  const response = await get('/go', language ? {headers: {'Accept-Language': language}} : {})
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('Location'), `https://wowforeverlink.com${path}`)
+  assert.equal(response.headers.get('Vary'), 'Accept-Language')
+}
 
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
@@ -48,7 +131,8 @@ assert.match(privacy, /与暴雪娱乐无关/)
 
 for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
-  assert.ok(html.includes(PAIRING), 'pairing page')
+  assert.match(html, /<strong>ForeverLink Pairing<\/strong>/)
+  assert.doesNotMatch(html, /http:\/\/127\.0\.0\.1:47615/)
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
 }
 for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', 'Qwen Work', 'Kimi']], [zh, ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']]]) {
@@ -58,14 +142,21 @@ for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', '
   }
   for (const id of ['answers', 'start', 'connect', 'addons', 'data']) assert.ok(html.includes(`id="${id}"`), id)
   assert.ok(html.includes('https://github.com/hubeiqiao/foreverlink'), 'GitHub')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/terms'), 'terms')
-  assert.ok(html.includes('https://mcp.wowforeverlink.com/support'), 'support')
+  const policyPrefix = html === zh ? '/zh' : 'https://mcp.wowforeverlink.com'
+  assert.ok(html.includes(`href="${policyPrefix}/terms"`), 'terms')
+  assert.ok(html.includes(`href="${policyPrefix}/support"`), 'support')
   assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
 }
 assert.ok(en.includes('https://mcp.wowforeverlink.com/privacy'), 'English privacy')
+for (const path of ['/zh/terms', '/zh/support']) {
+  const localized = await get(path)
+  assert.equal(localized.status, 302)
+  assert.equal(localized.headers.get('Location'), 'https://mcp.wowforeverlink.com' + path)
+}
+
 assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
 assert.match(en, /Allow read access/)
 assert.match(zh, /允许读取/)
@@ -86,8 +177,8 @@ for (const html of [en, zh]) {
 
 // Never call Forever a private server or mention a realm.
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(pkg.scripts.site, 'wrangler deploy -c site/wrangler.site.toml')
-for (const [name, html] of Object.entries({en, zh, privacy})) {
+assert.equal(pkg.scripts.site, 'node server/deploy.mjs --site')
+for (const [name, html] of Object.entries({en, zh, privacy, guideEn, guideZh})) {
   assert.doesNotMatch(html, /private server|私服|\brealms?\b/i, name)
 }
 
@@ -121,8 +212,21 @@ assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
-assert.match(await (await get('/sitemap.xml')).text(), /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
-assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
+assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
+assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
+assert.ok(llmsBody.includes('「保存」:\n\n{') && llmsBody.includes('Send:\n\nTurn the remote'))
+const sitemap = await (await get('/sitemap.xml')).text()
+assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
+assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
+for (const {path} of pictureGuides) {
+  const url = `https://wowforeverlink.com${path}`
+  assert.ok(llmsBody.includes(url), url)
+  const item = sitemap.split('<url>').find(entry => entry.startsWith(`<loc>${url}</loc>`))
+  assert.ok(item, url)
+  for (const [lang, alternate] of [['en', '/guide'], ['zh-CN', '/zh/guide'], ['x-default', '/guide']]) {
+    assert.ok(item.includes(`hreflang="${lang}" href="https://wowforeverlink.com${alternate}"`), `${path} ${lang}`)
+  }
+}
 
 // The English policy links the translation, and both describe self-hosted and local setups.
 const policy = await readFile(new URL('../cloud/privacy.html', import.meta.url), 'utf8')
@@ -151,8 +255,12 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 {
   const {readFileSync} = await import('node:fs')
   const bytes = readFileSync(new URL('../site/public/media/film-en.mp4', import.meta.url))
-  const files = {fetch: async req => new URL(req.url).pathname === '/media/film-en.mp4'
-    ? new Response(bytes, {headers: {'Content-Type': 'video/mp4'}}) : new Response('no', {status: 404})}
+  const methods = []
+  const files = {fetch: async req => {
+    methods.push(req.method)
+    if (new URL(req.url).pathname !== '/media/film-en.mp4') return new Response('no', {status: 404})
+    return new Response(req.method === 'HEAD' ? null : bytes, {headers: {'Content-Type': 'video/mp4', 'Content-Length': String(bytes.length)}})
+  }}
   const at = (range, path = '/media/film-en.mp4') => handle(new Request(`https://wowforeverlink.com${path}`, {headers: range ? {Range: range} : {}}), {files})
   let r = await at('bytes=0-1')
   assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 0-1/${bytes.length}`); assert.equal((await r.arrayBuffer()).byteLength, 2)
@@ -164,7 +272,24 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   r = await at(null)
   assert.equal(r.status, 200); assert.equal(r.headers.get('Accept-Ranges'), 'bytes')
   assert.equal((await at(null, '/media/nope.mp4')).status, 404)
+  const head = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {method: 'HEAD'}), {files})
+  assert.equal(methods.at(-1), 'HEAD')
+  assert.equal(head.headers.get('Content-Length'), String(bytes.length))
+  assert.equal(await head.text(), '')
 }
+
+const english = await (await get('/')).text()
+assert.match(english, /characters in the selected WoW account/i)
+assert.match(english, /Approve in your browser<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
+assert.match(english, /Addon only: [^\n]+<a href="https:\/\/addons\.wago\.io\//)
+
+assert.match(english, /Install the helper<[^\n]+ForeverLinkSetup\.exe/)
+assert.match(english, /Approve in your browser<[^\n]+<strong>Approve and link this browser<\/strong>, then <strong>Confirm link/)
+assert.match(english, /AI in a different web browser\? Copy link/)
+const chinese = await (await get('/zh')).text()
+assert.match(chinese, /安装助手<[^\n]+ForeverLinkSetup\.exe/)
+assert.match(chinese, /在浏览器里批准<[^\n]+<strong>批准并关联此浏览器<\/strong>，再点<strong>确认关联/)
+assert.match(chinese, /AI 在另一个浏览器的网页里？复制链接/)
 
 // Assistant logos and the display font.
 for (const path of ['/', '/zh']) {
@@ -174,16 +299,150 @@ for (const path of ['/', '/zh']) {
 }
 assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-decorative.woff2'), {display: new Uint8Array([1])})).headers.get('Content-Type'), 'font/woff2')
 
-// /go follows the player's language; /download/windows serves the helper from this domain or falls back to /go.
+// Immutable helper selection ignores releases that are incomplete, mutable or disagree with the manifest.
 {
-  const go = lang => handle(new Request('https://wowforeverlink.com/go', {headers: {'Accept-Language': lang}}))
-  assert.equal((await go('zh-CN,zh;q=0.9')).headers.get('Location'), 'https://wowforeverlink.com/zh#start')
-  assert.equal((await go('en-US')).headers.get('Location'), 'https://wowforeverlink.com/#start')
-  const exe = upstream => handle(new Request('https://wowforeverlink.com/download/windows'), {upstream})
-  const ok = await exe(async url => { assert.match(url, /releases\/latest\/download\/ForeverLinkSetup\.exe$/); return new Response('MZ', {headers: {'Content-Length': '2'}}) })
-  assert.equal(ok.status, 200)
-  assert.match(ok.headers.get('Content-Disposition'), /ForeverLinkSetup\.exe/)
-  assert.equal(await ok.text(), 'MZ')
-  assert.equal((await exe(async () => new Response('', {status: 404}))).headers.get('Location'), 'https://wowforeverlink.com/go')
-  assert.equal((await exe(async () => { throw new Error('offline') })).headers.get('Location'), 'https://wowforeverlink.com/go')
+  const proxy = (path, upstream, init) => handle(new Request(`https://wowforeverlink.com/download/${path}`, init), {upstream})
+  const names = {'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum'}
+  const manifest = {version: 1, tag: 'v1.2.3', assets: Object.fromEntries(Object.entries(names)
+    .map(([name, body]) => [name, {size: body.length, sha256: 'a'.repeat(64)}]))}
+  const good = {tag_name: manifest.tag, immutable: true, assets: [
+    {name: 'helper-manifest.json', size: 500},
+    ...Object.entries(manifest.assets).map(([name, meta]) => ({name, state: 'uploaded', size: meta.size, digest: 'sha256:' + meta.sha256})),
+  ]}
+  const calls = []
+  let binaryFailure = false
+  const upstream = async (url, options) => {
+    calls.push(url)
+    assert.equal(options.cf.cacheTtlByStatus['201-599'], -1)
+    if (new URL(url).hostname === 'api.github.com') return Response.json([
+      {tag_name: 'v1.2.5', immutable: true, assets: []},
+      {...good, tag_name: 'v1.2.4', immutable: false}, good,
+    ])
+    assert.match(url, /\/download\/v1\.2\.3\//)
+    if (url.endsWith('helper-manifest.json')) return Response.json(manifest)
+    const body = names[url.split('/').at(-1)]
+    return binaryFailure ? new Response(null, {status: 503}) : new Response(body, {headers: {'Content-Length': String(body.length)}})
+  }
+  const latest = await proxy('latest', upstream)
+  assert.equal(await latest.text(), 'v1.2.3\n')
+  assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=60')
+  const windows = await proxy('windows', upstream)
+  assert.equal(windows.headers.get('X-ForeverLink-Release'), 'v1.2.3')
+  assert.equal(await windows.text(), 'MZ')
+  const mac = await proxy('mac?tag=v1.2.3', upstream)
+  assert.match(mac.headers.get('Cache-Control'), /immutable/)
+  assert.equal(mac.headers.get('X-ForeverLink-SHA256'), 'a'.repeat(64))
+  assert.equal(await mac.text(), 'Mach-O')
+  assert.equal(await (await proxy('sha256sums?tag=v1.2.3', upstream)).text(), 'checksum')
+  assert.equal(await (await proxy('mac?tag=v1.2.3', upstream, {method: 'HEAD'})).text(), '')
+  assert.equal(calls.length, 6)
+  assert.equal(await verifySiteDownloads(upstream), 'v1.2.3')
+  assert.equal((await proxy('mac?tag=v1%2F..', upstream)).status, 400)
+  binaryFailure = true
+  await assert.rejects(verifySiteDownloads(upstream), /complete immutable helper release/)
+  for (const path of ['mac', 'windows']) {
+    const response = await proxy(path, upstream)
+    assert.equal(response.status, 503)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    assert.match(await response.text(), /Verified download unavailable.*\n已验证的下载暂不可用/)
+  }
+  assert.equal((await proxy('windows', async () => new Response(null, {status: 503}))).status, 503)
+}
+
+for (const url of ['https://www.wowforeverlink.com/', 'https://wowforeverlink.com/go', 'https://wowforeverlink.com/support']) {
+  const response = await handle(new Request(url, {headers: {'Accept-Language': 'zh-CN'}}))
+  assert.ok(response.headers.has('Strict-Transport-Security'))
+}
+
+// The Terminal installer verifies the binary before making it executable.
+{
+  const response = await get('/mac')
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Content-Type'), /^text\/(plain|x-shellscript)/)
+  const script = await response.text()
+  assert.ok(script.startsWith('#!/bin/bash\n'))
+  assert.match(script, /set -euo pipefail/)
+  assert.match(script, /SHA256SUMS\.txt/)
+  assert.match(script, /shasum -a 256/)
+  assert.match(script, /exec 3<\/dev\/tty/)
+  assert.equal(await (await get('/mac', {method: 'HEAD'})).text(), '')
+
+  if (process.platform !== 'win32') {
+    const fixture = mkdtempSync(join(tmpdir(), 'flk-mac-route-'))
+    const payload = '#!/bin/bash\nprintf "Synthetic helper ran with %s\\n" "$1"\n[[ ! -t 0 ]] && ! read -r input\n'
+    const checksum = createHash('sha256').update(payload).digest('hex')
+    const harness = `
+defaults() { printf '(\\n    "%s",\\n    "en-US"\\n)\\n' "$TEST_LANGUAGE"; }
+mktemp() { command mkdir "$TEST_TMP/download" && printf '%s\\n' "$TEST_TMP/download"; }
+curl() {
+  local url="\${!#}" output="\${@: -2:1}" asset
+  printf '%s\\n' "$url" >> "$TEST_TMP/requests"
+  case "$url" in
+    https://wowforeverlink.com/download/latest)
+      [[ "$TEST_FAILURE" != latest ]] || return 22
+      printf 'v1.2.3\\n'
+      return ;;
+    https://github.com/*/releases/latest)
+      printf '%s\\n' "\${url%/latest}/tag/v1.2.3"
+      return ;;
+    https://wowforeverlink.com/download/sha256sums?tag=v1.2.3|https://github.com/*/releases/download/v1.2.3/SHA256SUMS.txt) asset=sha256sums ;;
+    https://wowforeverlink.com/download/mac?tag=v1.2.3|https://github.com/*/releases/download/v1.2.3/ForeverLinkSetup-macos) asset=mac ;;
+    *) exit 90 ;;
+  esac
+  if [[ "$url" == https://wowforeverlink.com/* && "$asset" == "$TEST_FAILURE" ]]; then return 22; fi
+  if [[ "$asset" == mac ]]; then
+    printf '%s' "$TEST_PAYLOAD" > "$output"
+  else
+    printf '%s  ForeverLinkSetup-macos\\n' "$TEST_SUM" > "$output"
+  fi
+}
+: > "$TEST_TMP/requests"
+source /dev/stdin
+`
+    const run = (input, sum, language, failure = '') => spawnSync('bash', ['-c', harness, 'bash', '--dry-run'], {
+      input, detached: true, encoding: 'utf8',
+      env: {...process.env, TEST_TMP: fixture, TEST_PAYLOAD: payload, TEST_SUM: sum, TEST_LANGUAGE: language, TEST_FAILURE: failure},
+    })
+    const requests = async () => (await readFile(join(fixture, 'requests'), 'utf8')).trim().split('\n')
+    const site = 'https://wowforeverlink.com/download'
+    const releases = 'https://github.com/hubeiqiao/foreverlink/releases'
+    const siteRequests = [`${site}/latest`, `${site}/sha256sums?tag=v1.2.3`, `${site}/mac?tag=v1.2.3`]
+    try {
+      const good = run(script, checksum, 'en-US')
+      assert.equal(good.status, 0, good.stderr)
+      assert.match(good.stdout, /Synthetic helper ran with --dry-run/)
+      assert.deepEqual(await requests(), siteRequests)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      for (const [failure, after, fallback] of [
+        ['sha256sums', 1, `${releases}/download/v1.2.3/SHA256SUMS.txt`],
+        ['mac', 2, `${releases}/download/v1.2.3/ForeverLinkSetup-macos`],
+      ]) {
+        const retry = run(script, checksum, 'en-US', failure)
+        assert.equal(retry.status, 0, retry.stderr)
+        const expected = [...siteRequests]
+        expected.splice(after + 1, 0, fallback)
+        assert.deepEqual(await requests(), expected)
+      }
+
+      const noManifest = run(script, checksum, 'en-US', 'latest')
+      assert.equal(noManifest.status, 1)
+      assert.deepEqual(await requests(), [siteRequests[0]])
+
+      const mismatch = run(script, '0'.repeat(64), 'zh-Hans-CN')
+      assert.equal(mismatch.status, 1, mismatch.stderr)
+      assert.match(mismatch.stderr, /SHA-256 校验失败/)
+      assert.doesNotMatch(mismatch.stdout, /Synthetic helper ran/)
+      assert.deepEqual(await requests(), siteRequests)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      const truncated = run(script.slice(0, script.lastIndexOf('}')), checksum, 'en-US')
+      assert.notEqual(truncated.status, 0)
+      assert.match(truncated.stderr, /unexpected end of file/)
+      assert.equal(truncated.stdout, '')
+      assert.ok(!existsSync(join(fixture, 'download')))
+    } finally {
+      rmSync(fixture, {recursive: true, force: true})
+    }
+  }
 }

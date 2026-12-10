@@ -3,9 +3,14 @@ name: Upload to WoWInterface
 # The BigWigs packager has no WoWInterface game type for Forever, so this
 # uploads the GitHub release zip through the WoWInterface API instead.
 on:
-  workflow_run:
-    workflows: [Release addon]
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      WOWI_API_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -17,18 +22,19 @@ permissions:
 
 jobs:
   upload:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
-      GH_TOKEN: ${{ github.token }}
-      WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Download release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'ForeverLink-*.zip' -D dist
           ls dist
       - name: Upload
+        env:
+          WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
         run: |
           set -euo pipefail
           zip=$(ls dist/ForeverLink-*.zip | head -1)

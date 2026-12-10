@@ -89,13 +89,19 @@ export const empty = (status, headers) => new Response(null, {status, headers: {
 export const json = (status, body, headers) => Response.json(body, {status, headers: {...noStore, ...headers}})
 export const fail = (status, error, error_description, headers) => json(status, {error, error_description}, headers)
 export const rateLimited = (error, message, seconds) => fail(429, error, message, {'Retry-After': String(seconds)})
-export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 3600, 30)
-export const requestLimit = env => integer(env.CLOUD_DAILY_REQUESTS, 1, 20_000, 3600)
-export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 1 << 30, 16 << 20)
-export const globalRequestLimit = env => integer(env.CLOUD_GLOBAL_DAILY_REQUESTS, 1, 1_000_000, 12_000)
-export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 512 << 20)
+export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 600, 30)
+export const idleLiveInterval = 600
+export const socketLiveLimit = (1 << 20) - 1
+export const questionLimit = env => integer(env.CLOUD_DAILY_QUESTIONS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 240)
+export const uploadLimit = env => integer(env.CLOUD_DAILY_UPLOADS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 360)
+export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 2 ** 30, 16 << 20)
+export const globalRequestLimit = (env, lane) => integer(
+  {upload: env.CLOUD_GLOBAL_DAILY_UPLOADS ?? env.CLOUD_GLOBAL_DAILY_REQUESTS,
+    read: env.CLOUD_GLOBAL_DAILY_QUESTIONS, status: env.CLOUD_GLOBAL_DAILY_STATUS}[lane],
+  1, 100_000_000, {upload: 12_000, read: 36_000, status: 12_000}[lane])
+export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 2 * 2 ** 30)
 
-function integer(value, min, max, fallback) {
+export function integer(value, min, max, fallback) {
   const n = Number(value)
   return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback
 }
@@ -118,19 +124,54 @@ export async function verifyMac(secret, message, signature) {
     crypto.subtle.verify('HMAC', await key(secret), bytes, encoder.encode(message))
 }
 
-export async function credential(secret, kind, account, grant = '-', parentHash) {
+const idPattern = /^[A-Za-z0-9_-]{1,24}$/
+const keyConfig = source => typeof source === 'string' ? {CLOUD_SIGNING_KEY: source} : source
+export function signingKeys(source) {
+  const env = keyConfig(source)
+  const current = {id: env.CLOUD_SIGNING_KEY_ID ?? 'v1', secret: env.CLOUD_SIGNING_KEY}
+  const previous = {id: env.CLOUD_PREVIOUS_SIGNING_KEY_ID, secret: env.CLOUD_PREVIOUS_SIGNING_KEY}
+  const window = Date.parse(env.CLOUD_PREVIOUS_SIGNING_KEY_UNTIL ?? '')
+  const usable = key => idPattern.test(key.id ?? '') && typeof key.secret === 'string' && key.secret.length >= 32
+  if (!usable(current)) return []
+  return usable(previous) && previous.id !== current.id && previous.secret !== current.secret && window > Date.now()
+    ? [current, previous] : [current]
+}
+
+export async function sign(env, message) {
+  const {id, secret} = signingKeys(env)[0]
+  return id + '.' + await mac(secret, id + '.' + message)
+}
+
+export async function verifySignature(env, message, value) {
+  const [first, second] = value.split('.')
+  const entry = signingKeys(env).find(key => key.id === (second ? first : 'v1'))
+  return !!entry && verifyMac(entry.secret, second ? first + '.' + message : message, second ?? first)
+}
+
+export async function credential(env, kind, account, grant = '-', parentHash, version) {
+  const ring = signingKeys(env)
+  const {id, secret} = ring.find(key => key.id === version) ?? ring[0]
   const nonce = parentHash ? await mac(secret, 'successor:' + kind + ':' + parentHash) : random()
-  const body = [kind, account, grant, nonce].join('.')
+  const body = [kind, account, grant, nonce, id].join('.')
   const value = body + '.' + await mac(secret, body)
   return {value, hash: await digest(value)}
 }
 
-export async function identify(secret, kind, value) {
+export async function identify(env, kind, value) {
   if (typeof value !== 'string' || value.length > 200) return null
-  const match = /^([ucra])\.([\w-]{22})\.(-|[\w-]{22})\.([\w-]{43})\.([\w-]{43})$/.exec(value)
+  const match = /^([ucra])\.([\w-]{22})\.(-|[\w-]{22})\.([\w-]{43})(?:\.([\w-]{1,24}))?\.([\w-]{43})$/.exec(value)
   if (!match || match[1] !== kind || (kind === 'u') !== (match[3] === '-')) return null
-  if (!await verifyMac(secret, value.slice(0, value.lastIndexOf('.')), match[5])) return null
-  return {account: match[2], grant: match[3], hash: await digest(value)}
+  const keys = signingKeys(env)
+  const entry = keys.find(key => key.id === (match[5] ?? 'v1'))
+  if (!entry || !await verifyMac(entry.secret, value.slice(0, value.lastIndexOf('.')), match[6])) return null
+  return {account: match[2], grant: match[3], hash: await digest(value), keyId: entry.id, renew: !match[5] || entry !== keys[0]}
+}
+
+// The random credential itself is an ownership proof even after its signing key is retired.
+export async function ownerProof(value) {
+  if (typeof value !== 'string' || value.length > 200) return null
+  const token = /^u\.([\w-]{22})\.-\.[\w-]{43}(?:\.[\w-]{1,24})?\.[\w-]{43}$/.exec(value)
+  return token && {account: token[1], hash: await digest(value)}
 }
 
 export function clientNetwork(address) {
@@ -240,3 +281,15 @@ export async function bodyFields(request, format) {
 
 export const form = req => bodyFields(req, 'application/x-www-form-urlencoded')
 export const bearer = req => /^Bearer ([^\s]+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1]
+// Companions gzip uploads once Cloud advertises it. The decoded body keeps the same size limit.
+export async function decodeUpload(encoding, wire, limit) {
+  if (encoding === '' || encoding === 'identity') return wire
+  if (encoding !== 'gzip') throw new InputError(415)
+  // A runtime that already decoded the body leaves plain JSON behind.
+  if (wire[0] !== 0x1f || wire[1] !== 0x8b) return wire
+  try {
+    return await boundedBody(new Response(new Blob([wire]).stream().pipeThrough(new DecompressionStream('gzip'))), limit)
+  } catch (error) {
+    throw error instanceof InputError ? error : new InputError(400)
+  }
+}

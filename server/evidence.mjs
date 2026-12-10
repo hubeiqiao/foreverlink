@@ -37,9 +37,9 @@ export function evidenceFor(name, out, inputs, id, args) {
   const char = snapshot?.characters?.find(x => x.id === id)
   const rows = new Map()
   const put = (src, as_of) => rows.set(src, {src, as_of: iso(as_of)})
-  const inventoryOnly = name === 'character' && ['bank', 'bags'].includes(args?.section)
+  const inventoryOnly = name === 'character' && ['bank', 'bags', 'mail'].includes(args?.section)
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
-  for (const kind of ['bank', 'bags']) {
+  for (const kind of ['bank', 'bags', 'mail']) {
     const capture = inventory?.[kind]
     if (capture?.src) put(capture.src, capture.as_of)
   }
@@ -90,7 +90,7 @@ export function evidenceFor(name, out, inputs, id, args) {
 const NULL_REASON = 'No supporting observation for this field'
 const MAX_RESPONSE = 48 * 1024
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
-export function buildToolResult(out, evidence, offset = 0, card = null) {
+export function buildToolResult(out, evidence, offset = 0, card = null, replacer) {
   let truncated = false
   const encoder = new TextEncoder()
   // Keep the bounded inventory capture intact when candidates or other sections exceed the response budget.
@@ -145,7 +145,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null) {
     const data = {...normalized, evidence: observations}
     if (truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
       offset, nextOffset: offset + cap, why: 'Response capped by size; select a section or continue a top-level list with offset'}
-    const text = JSON.stringify(data)
+    const text = JSON.stringify(data, replacer)
     // The RPC response carries structured and text representations, including text escaping.
     const result = {content: [{type: 'text', text}], structuredContent: card ? {...data, card} : data}
     if (encoder.encode(JSON.stringify(result)).byteLength + 1024 <= MAX_RESPONSE) return result
@@ -153,5 +153,5 @@ export function buildToolResult(out, evidence, offset = 0, card = null) {
   const data = {src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
     value: null, why: 'Select a narrower view or section to fit the response budget',
     ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})}
-  return {structuredContent: card ? {...data, card} : data, content: [{type: 'text', text: JSON.stringify(data)}]}
+  return {structuredContent: card ? {...data, card} : data, content: [{type: 'text', text: JSON.stringify(data, replacer)}]}
 }

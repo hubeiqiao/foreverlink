@@ -1,4 +1,4 @@
-name: Windows helper
+name: ForeverLink helpers
 
 on:
   pull_request:
@@ -14,17 +14,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Check installer and Windows companion
         run: python -m unittest tests.test_installer tests.test_windows -v
       - name: Build the Windows helper
         run: |
-          python -m pip install pyinstaller
+          python -m pip install --require-hashes -r installer/requirements-build.txt
           python -m PyInstaller --noconfirm installer/ForeverLink.spec
       - name: Smoke test the frozen helper
         shell: pwsh
@@ -52,7 +52,7 @@ jobs:
           try {
             $deadline = (Get-Date).AddSeconds(45)
             do {
-              $ping = curl.exe --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
+              $ping = & "$env:SystemRoot\System32\curl.exe" --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
               if ($ping -eq '204') { break }
               Start-Sleep -Seconds 1
             } while ((Get-Date) -lt $deadline)
@@ -74,36 +74,184 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
             throw 'The frozen snapshot worker did not capture the synthetic character.'
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLinkSetup
           path: dist/ForeverLinkSetup.exe
           if-no-files-found: error
 
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install universal2 Python for the build runner
+        run: |
+          pkg="$RUNNER_TEMP/python-3.13.14-macos11.pkg"
+          curl -fsSL https://www.python.org/ftp/python/3.13.14/python-3.13.14-macos11.pkg -o "$pkg"
+          printf '%s  %s\n' 8e58affb218c155a1dfdc27b291f817129669f8760e7a297adb2e4439ba5d2e8 "$pkg" | shasum -a 256 -c
+          sudo /usr/sbin/installer -pkg "$pkg" -target /
+          printf '%s\n' /Library/Frameworks/Python.framework/Versions/3.13/bin >> "$GITHUB_PATH"
+      - name: Check installer and build the macOS helper
+        env:
+          SSL_CERT_FILE: /etc/ssl/cert.pem
+        run: |
+          export PATH=/opt/homebrew/opt/node@22/bin:$PATH
+          python3 -m unittest tests.test_installer tests.test_config -v
+          python3 -m venv "$RUNNER_TEMP/build-python"
+          python="$RUNNER_TEMP/build-python/bin/python"
+          "$python" -m pip install --require-hashes -r installer/requirements-build.txt
+          "$python" -m PyInstaller --noconfirm installer/ForeverLink.spec
+          lipo dist/ForeverLinkSetup-macos -verify_arch arm64 x86_64
+      - name: Smoke test the frozen helper
+        run: |
+          export PATH=/opt/homebrew/opt/node@22/bin:$PATH
+          fixture="$RUNNER_TEMP/ForeverLink Helper Fixture"
+          export HOME="$fixture/Home"
+          game="$fixture/World of Warcraft/_forever_"
+          mkdir -p "$game/Interface/AddOns" "$HOME/Desktop"
+          setup="$PWD/dist/ForeverLinkSetup-macos"
+          "$setup" --dry-run --game "$game"
+          test ! -e "$game/Interface/AddOns/ForeverLink"
+          test ! -e "$HOME/Library"
+
+          # Start the permanent binary from the LaunchAgent without registering with Cloud.
+          home_path="$HOME/Library/Application Support/ForeverLink"
+          config="$home_path/forever.config.json"
+          mkdir -p "$home_path"
+          cp "$setup" "$home_path/ForeverLink"
+          trap '"$setup" --uninstall' EXIT
+          python3 - "$game" "$config" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          from installer import foreverlink_setup as setup
+
+          game, config = sys.argv[1:]
+          Path(config).write_text(json.dumps({'wow_dir': game, 'mode': 'cloud',
+                                             'cloud_origin': 'https://cloud.example', 'cloud_token': 'x' * 40}))
+          assert setup.pair_page.create_shortcut(Path(config), executable=Path(config).with_name('ForeverLink'))
+          sys.frozen = True
+          setup.install_task(Path(config))
+          PY
+          for attempt in {1..45}; do
+            ping=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping) || true
+            if [[ "$ping" == 204 ]]; then break; fi
+            sleep 1
+          done
+          test "$ping" = 204
+          "$setup" --uninstall
+          trap - EXIT
+          test -f "$config"
+          test ! -e "$HOME/Desktop/ForeverLink Pairing.command"
+          test ! -e "$HOME/Library/LaunchAgents/local.forever-mcp.companion.plist"
+
+          capture="$fixture/Local Snapshot"
+          python3 tests/make_wow_fixture.py "$capture" Demohunter
+          capture_config="$capture/forever.config.json"
+          printf '{"wow_dir":"%s/World of Warcraft/_forever_"}\n' "$capture" > "$capture_config"
+          printf '{"raid_dates":[]}\n' > "$capture/goals.json"
+          "$setup" --companion --config "$capture_config" --local --once --autostart-log "$capture/companion.log"
+          test -f "$capture/.forever-state/latest.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ForeverLinkSetup-macos
+          path: dist/ForeverLinkSetup-macos
+          if-no-files-found: error
+
+  package-addon:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/release.yml
+    secrets: inherit
+
   attach-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-macos, package-addon]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ForeverLinkSetup
-      - name: Attach the helper to the addon release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ForeverLinkSetup-macos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ForeverLink-addon
+          path: addon
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            ForeverLinkSetup.exe
+            ForeverLinkSetup-macos
+      - name: Verify provenance and publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          # The addon release workflow also runs on tag pushes and creates the release.
-          for attempt in {1..30}; do
-            if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
-              if ! grep -Fxq ForeverLinkSetup.exe <<< "$assets"; then
-                gh release upload "$TAG" ForeverLinkSetup.exe --repo "$GITHUB_REPOSITORY" || exit 1
-              fi
-              exit 0
-            fi
-            sleep 10
+          set -euo pipefail
+          for file in ForeverLinkSetup.exe ForeverLinkSetup-macos; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$TAG"
           done
-          echo "No GitHub release found for $TAG."
-          exit 1
+          sha256sum ForeverLinkSetup.exe ForeverLinkSetup-macos > SHA256SUMS.txt
+          python3 - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          assets = {}
+          for name in ('ForeverLinkSetup.exe', 'ForeverLinkSetup-macos', 'SHA256SUMS.txt'):
+              path = Path(name)
+              with path.open('rb') as stream:
+                  digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+              assets[name] = {'size': path.stat().st_size, 'sha256': digest}
+          Path('helper-manifest.json').write_text(json.dumps({
+              'tag': os.environ['TAG'], 'version': 1, 'assets': assets,
+          }) + '\n')
+          PYTHON
+
+          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos SHA256SUMS.txt helper-manifest.json)
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes "${files[@]}"
+          else
+            mkdir existing
+            for file in "${files[@]}"; do
+              name=${file##*/}
+              if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir existing; then
+                cmp "$file" "existing/$name"
+              elif jq -e .isDraft release.json >/dev/null; then
+                gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY"
+              else
+                exit 1
+              fi
+            done
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx true; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > published.json
+          jq -e --slurpfile manifest helper-manifest.json '
+            . as $release
+            | .immutable and (.draft | not) and (.prerelease | not)
+              and any(.assets[]; .name == "helper-manifest.json" and .state == "uploaded")
+              and all($manifest[0].assets | to_entries[];
+                . as $entry | any($release.assets[]; .name == $entry.key and .state == "uploaded"
+                  and .size == $entry.value.size and .digest == ("sha256:" + $entry.value.sha256)))
+          ' published.json
+
+  upload-wowi:
+    needs: attach-release
+    uses: ./.github/workflows/wowi.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}

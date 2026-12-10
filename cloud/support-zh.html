@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeverLink Cloud 支持</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main>
+  <h1>ForeverLink Cloud 支持</h1>
+  <p><a href="/support" hreflang="en" lang="en">English</a></p>
+  <h2>连接助手</h2>
+  <ol>
+    <li>到 <a href="https://wowforeverlink.com/zh">wowforeverlink.com/zh</a> 安装助手。Windows 下载并双击 <a href="https://wowforeverlink.com/download/windows">ForeverLinkSetup.exe</a>。Mac 在终端粘贴 <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> 并回车。</li>
+    <li>登录游戏并输入 <code>/reload</code>。在「ForeverLink 配对」页核对角色，点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。</li>
+    <li>在 ChatGPT、Claude、Kimi 工作、豆包、千问办公或 WorkBuddy 中添加 <code>{{origin}}/mcp</code>，选择 OAuth 并连接。</li>
+    <li>浏览器打开 ForeverLink 授权页时，点<strong>允许读取</strong>。</li>
+  </ol>
+  <p>关闭配对页后，双击桌面上的 <strong>ForeverLink Pairing</strong> 快捷方式可重新打开。还可以在游戏里输入 <code>/flk guide</code> 查看图文教程。</p>
+  <p>只用英雄榜的玩家请选择<strong>没装插件？使用英雄榜角色</strong>。确认角色后，请妥善保存删除凭证，再继续连接助手。英雄榜在角色下线后更新，提供公开角色信息。</p>
+  <h2>删除数据</h2>
+  <p>只使用英雄榜时，请在<a href="/manage">账号删除页面</a>提交注册时保存的凭证。安装了助手的用户请保留原有配置，并按安装方式运行以下命令。</p>
+  <ul>
+    <li>Windows PowerShell <code>&amp; "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account</code></li>
+    <li>macOS 终端 <code>"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account</code></li>
+    <li>从源码安装 <code>python companion/companion.py --delete-cloud-account</code></li>
+  </ul>
+  <p>若遗失凭证，或注册时还没有发放凭证，请先在各个助手内断开 ForeverLink，然后联系支持。公开的角色名无法验证账号所有权。请勿通过邮件发送凭证、配对码、配置文件或游戏记录。</p>
+  <h2>联系</h2>
+  <p>请发邮件至 <a href="mailto:support@joespeaking.com">support@joespeaking.com</a>，并附上操作系统和错误状态，或在 <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub Issues</a> 寻求帮助。</p>
+</main>
+</html>

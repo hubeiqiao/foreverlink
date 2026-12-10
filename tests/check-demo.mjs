@@ -116,6 +116,9 @@ try {
   }
   assert.deepEqual(samples.quests.readyToTurnIn, ['High Chief Winterfall', 'Hameya’s Plea'])
   assert.equal(samples.recipes.recipes.Engineering.recipes.length, 3)
+  const [fight] = samples.encounters.encounters
+  assert.deepEqual([fight.rank.rank, fight.split.owner.boss, fight.mana.minPct, fight.threat], [9, 91200, 2, null])
+  assert.ok(Buffer.byteLength(JSON.stringify(samples.encounters)) < 12 * 1024)
   assert.equal(samples.recipes.recipes.Mining.recipes.length, 2)
   const [tube] = samples.craft.plans
   assert.equal(tube.recipe, 'Thorium Tube')

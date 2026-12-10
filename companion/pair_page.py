@@ -3,11 +3,19 @@
 The companion serves it on 127.0.0.1 while it runs. The page only answers requests addressed to its own host, and
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
+from dataclasses import replace
 from html import escape
+import hashlib
+import json
+import plistlib
+import hmac
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
-import plistlib
+import re
+import shlex
+import subprocess
 import secrets
 import socket
 import sys
@@ -16,20 +24,62 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from urllib.parse import parse_qs
 
-from cloud_client import PAIR_PAGE, link_browser, pairing
-from forever_config import cloud_origin
-from state_files import read_json
-from sync import UPLOAD_ERRORS, upload_status
+import processes
+from cloud_client import (
+    ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
+    write_private_bytes, write_private_config,
+)
+from forever_config import (
+    account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
+)
+from state_files import NoRedirect, file_lock, read_json
+from sync import UPLOAD_ERRORS, refresh, upload_status
 
 HOST = '127.0.0.1'
 PORT = 47615
 SHORTCUT = 'ForeverLink Pairing'
+COOKIE = 'ForeverLinkLocal'
+SESSION_TTL = 600
+LAUNCH_TTL = 30
+NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
+
+
+def launch_secret(config):
+    path = Path(config).expanduser().resolve().with_name('pair-launch.key')
+    with file_lock(path.with_suffix('.lock'), timeout=5) as acquired:
+        if not acquired:
+            raise OSError('Pairing settings are busy.')
+        try:
+            secret = bytes.fromhex(path.read_text(encoding='ascii'))
+            if len(secret) != 32 or (os.name != 'nt' and path.stat().st_mode & 0o077):
+                raise ValueError('Invalid pairing key.')
+        except (FileNotFoundError, ValueError):
+            secret = secrets.token_bytes(32)
+            write_private_bytes(path, secret.hex().encode('ascii'))
+    return secret
+
+
+def proof(secret, purpose, instance, challenge):
+    return hmac.digest(secret, f'{purpose}:{instance}:{challenge}'.encode('ascii'), 'sha256').hex()
+
 
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
-        'intro': 'Link this browser once. After that, choose Allow on the ForeverLink page your AI app opens. No code needed.',
+        'approve': 'Approve and link this browser',
+        'copy_other': 'AI in a different web browser? Copy link',
+        'character': '{name} · Level {level} · {job}',
+        'unknown': 'Unknown',
+        'saved_waiting': 'Waiting for a save',
+        'approved': 'WoW account approved',
+        'copy_hint': 'Open this link in that browser.',
+        'copy_next': 'After confirming, click Next in the WoW guide or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
+        'link_label': 'One-time link',
+        'choose_failed': 'Could not approve and link this account. Review your selection and try again.',
+        'intro': 'Link this browser once. After that, choose Allow read access on the ForeverLink page your AI app opens. No code needed.',
+        'public': 'Open the ForeverLink Pairing desktop shortcut to connect an assistant.',
         'link': 'Link this browser', 'alt': 'Use a pairing code instead',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
@@ -37,11 +87,26 @@ TEXT = {
         'connected': lambda count: f'Connected apps: {count}',
         'busy': lambda minutes: f'Too many new codes this hour. Try again in {minutes} minute{"s" if minutes != 1 else ""}.',
         'offline': 'ForeverLink Cloud can’t be reached. Check your internet connection and try again.',
-        'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Run ForeverLink setup and choose ForeverLink Cloud.',
+        'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Download and run ForeverLink Setup from wowforeverlink.com.',
         'failed': 'Something went wrong. Try again in a minute.',
+        'choose_account': 'Choose your WoW account folder',
+        'choose_hint': 'Only the selected account’s data will be uploaded.',
+        'waiting': 'Type /reload in WoW. This page updates by itself.',
+        'checking': 'Checking for a save…',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
+        'approve': '批准并关联此浏览器',
+        'copy_other': 'AI 在另一个浏览器的网页里？复制链接',
+        'character': '{name} · {level} 级 · {job}',
+        'unknown': '未知',
+        'saved_waiting': '等待角色存档',
+        'approved': '魔兽账号已批准',
+        'copy_hint': '在那个浏览器里打开这个链接。豆包、千问办公、Kimi 工作电脑版不用这一步。',
+        'copy_next': '确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
+        'link_label': '一次性链接',
+        'choose_failed': '无法批准并关联此账号。请核对所选账号后重试。',
+        'public': '请打开桌面快捷方式 ForeverLink Pairing 来连接 AI 助手。',
         'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
         'link': '关联此浏览器', 'alt': '改用配对码',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
@@ -50,8 +115,12 @@ TEXT = {
         'connected': lambda count: f'已连接的应用：{count}',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
-        'setup': '这台电脑还没有设置 ForeverLink Cloud。请运行 ForeverLink 安装向导并选择 ForeverLink Cloud。',
+        'setup': '这台电脑还没有设置 ForeverLink Cloud。请到 wowforeverlink.com/zh 下载并运行 ForeverLink 安装程序。',
         'failed': '出了点问题，请一分钟后再试。',
+        'choose_account': '选择你的魔兽账号文件夹',
+        'choose_hint': '仅上传所选账号的数据。',
+        'waiting': '回到游戏输入 /reload，这里会自动更新。',
+        'checking': '正在检查存档…',
     },
 }
 
@@ -75,9 +144,26 @@ button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; curso
   background: linear-gradient(180deg, #f0cf8f, #c99a4a); }
 .primary:hover { filter: brightness(1.06); }
 .quiet { margin-top: 18px; padding: 8px 16px; color: #e7c27c; background: rgba(231,194,124,.13); }
+button:disabled { opacity: .48; cursor: not-allowed; filter: none; }
 .alert { color: #ef8f7a; }
 :focus-visible { outline: 2px solid #e7c27c; outline-offset: 2px; }
 form { margin: 0; }
+.account-summary, .account-option { display: block; text-align: left; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(231,194,124,.23); background: rgba(0,0,0,.16); }
+.account-summary, .account-option:last-child { margin-bottom: 18px; }
+.account-option { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; cursor: pointer; }
+.account-option input { accent-color: #e7c27c; }
+.account-option:has(:checked) { border-color: #e7c27c; }
+.account-option:has(:disabled) { cursor: default; }
+.account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
+.account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
+fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
+.link-value { display: block; width: 100%; padding: 8px; border: 1px solid rgba(231,194,124,.3);
+  border-radius: 8px; font: inherit; margin: 6px 0 14px; background: #100e0b; color: #f3ecdf; }
+.approved { font-weight: 650; color: #f3ecdf; }
+.checking { font-size: .86rem; }
+.copy-next { margin-top: 14px; }
 """
 
 
@@ -85,8 +171,140 @@ def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
 
 
-def render(t, found, message, nonce):
-    if found:
+CLASS_ZH = dict(WARRIOR='战士', PALADIN='圣骑士', HUNTER='猎人', ROGUE='潜行者', PRIEST='牧师',
+                SHAMAN='萨满祭司', MAGE='法师', WARLOCK='术士', DRUID='德鲁伊', DEATHKNIGHT='死亡骑士',
+                MONK='武僧', DEMONHUNTER='恶魔猎手', EVOKER='唤魔师')
+CLASS_EN = {'DEATHKNIGHT': 'Death Knight', 'DEMONHUNTER': 'Demon Hunter'}
+
+
+def character_summary(t, player):
+    if player is None:
+        return escape(t['saved_waiting'])
+    job = player.info.get('class') or player.info.get('classFile')
+    if isinstance(job, str):
+        canonical = job.upper().replace(' ', '')
+        if canonical in CLASS_ZH:
+            job = CLASS_ZH[canonical] if t['lang'] == 'zh-CN' else CLASS_EN.get(canonical, canonical.title())
+    return escape(t['character'].format(name=player.name, level=player.info.get('level') or t['unknown'],
+                                        job=job or t['unknown']))
+
+
+def render_account(t, candidates, ticket, nonce):
+    if not ticket:
+        return f'<p>{escape(t["waiting"])}</p><p class="checking">{escape(t["checking"])}</p>'
+    choosing = len(candidates) > 1
+    if not choosing:
+        account, player = candidates[0]
+        options = f"""<div class="account-summary">
+<div class="account-name">{character_summary(t, player)}</div>
+<div class="account-details">{escape(account)}</div></div>
+<input type="hidden" name="account" value="{escape(account)}">"""
+    else:
+        candidates = sorted(candidates, key=lambda row: row[1].latest_save if row[1] else -1, reverse=True)
+        rows = ''.join(f"""<label class="account-option">
+<input type="radio" name="account" value="{escape(account)}" {'required' if player else 'disabled'}>
+<span><span class="account-name">{character_summary(t, player)}</span>
+<span class="account-details">{escape(account)}</span></span></label>"""
+                       for account, player in candidates)
+        options = f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>{rows}</fieldset>'
+    script = ''
+    if choosing:
+        refresh = """
+const refreshWaiting = setInterval(() => {
+  if (!selected() && !approval.contains(document.activeElement)) location.reload();
+}, 10000);
+approval.addEventListener('submit', () => clearInterval(refreshWaiting), {once: true});
+""" if any(player is None for _, player in candidates) else ''
+        script = f"""<script nonce="{nonce}">
+const approval = document.querySelector('form[action="/approve"]');
+const selected = () => approval.querySelector('input[name="account"]:checked:enabled');
+const updateButtons = () => {{
+  for (const button of approval.querySelectorAll('button[type="submit"]')) button.disabled = !selected();
+}};
+approval.addEventListener('change', updateButtons);
+window.addEventListener('pageshow', updateButtons);
+updateButtons();
+{refresh}
+</script>"""
+    disabled = ' disabled' if choosing else ''
+    return f"""<form action="/approve" method="post">
+{options}
+<input type="hidden" name="preview" value="{ticket}">
+<button class="primary" type="submit" name="action" value="open"{disabled}>{escape(t['approve'])}</button>
+<button class="quiet" type="submit" name="action" value="copy"{disabled}>{escape(t['copy_other'])}</button>
+</form>{script}"""
+
+
+def render_copy_link(t, nonce, link):
+    return f"""<p class="approved">{escape(t['approved'])}</p>
+<p>{escape(t['copy_hint'])}</p>
+<label for="approval-link">{escape(t['link_label'])}</label>
+<input class="link-value" id="approval-link" value="{escape(link)}" readonly>
+<button class="primary" type="button" id="copy-link" data-done="{escape(t['copied'])}">{escape(t['copy'])}</button>
+<p class="copy-next">{escape(t['copy_next'])}</p>
+<script nonce="{nonce}">
+document.getElementById('copy-link').addEventListener('click', async event => {{
+  const button = event.currentTarget;
+  const input = document.getElementById('approval-link');
+  try {{ await navigator.clipboard.writeText(input.value) }} catch {{
+    input.select();
+    if (!document.execCommand('copy')) return;
+  }}
+  button.textContent = button.dataset.done;
+}})
+</script>"""
+
+
+def needs_approval(data):
+    return data.get('account_pending') or (data.get('mode') == 'cloud' and data.get('account') and
+                                           not data.get('cloud_token'))
+
+
+def complete_approval(path, account, expected):
+    """Keep the companion pending through enrollment, the first upload, and the link offer."""
+    with file_lock(path.with_name(path.name + '.lock'), timeout=5) as acquired:
+        if not acquired:
+            raise OSError('The companion settings are busy.')
+        data = read_json(path) or {}
+        if not needs_approval(data):
+            raise ValueError('There is no pending approval.')
+        config = load_config(path)
+        player = dict(approval_candidates(config)).get(account)
+        if not player or player.id != expected:
+            raise ValueError('The displayed character changed.')
+        if not config.account_pending:
+            save_account_settings(path, data, config.game, account, 'save')
+        scope = account_scope(data, config.game, account)
+        identities = data.setdefault('cloud_identities', {})
+        previous = data.get('cloud_switch_from')
+        if previous and previous != scope and (old := identities.get(previous, {})).get('cloud_token'):
+            old_origin, _, _ = json.loads(previous)
+            revoke_cloud_connections(cloud_origin({'cloud_origin': old_origin}), old['cloud_token'])
+            old.pop('cloud_pairing', None)
+            data.pop('cloud_switch_from', None)
+            write_private_config(path, data)
+        credentials = identities.setdefault(scope, {})
+        token, _ = ensure_cloud_account(credentials, config.origin)
+        write_private_config(path, data)
+        # This request holds the settings lock. The running companion can renew the token once activated.
+        approved = replace(config, account=account, name=None, realm=None, account_pending=None,
+                           config_path=None, write_token=token,
+                           cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
+        refresh(approved, player, attempts=3, manual=True)
+        link = request_browser_link(config.origin, token)
+        data.pop('cloud_switch_from', None)
+        save_account_settings(path, data, config.game, account, reset_character=True)
+        return link
+
+
+def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None):
+    if not authorized:
+        body = f'<p>{escape(t["public"])}</p>'
+    elif link:
+        body = render_copy_link(t, nonce, link)
+    elif pending:
+        body = render_account(t, candidates, ticket, nonce)
+    elif found:
         until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
         count = found.get('active_connections')
         body = f"""<div class="code" id="code">{escape(found['code'])}</div>
@@ -110,8 +328,13 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
 <form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
-    # While a code is shown, refresh now and then so its remaining uses and expiry stay current.
-    refresh = '<meta http-equiv="refresh" content="60">' if found else ''
+    # Recheck a new installation for incoming account folders. Leave a visible account form in place.
+    if authorized and pending and not ticket:
+        refresh = '<meta http-equiv="refresh" content="10">'
+    elif found and not pending and not link:
+        refresh = '<meta http-equiv="refresh" content="60">'
+    else:
+        refresh = ''
     return f"""<!doctype html>
 <html lang="{t['lang']}">
 <meta charset="utf-8">
@@ -146,11 +369,40 @@ class PairingServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != 'nt'
 
     def __init__(self, config, port=PORT):
-        self.config, self.port = Path(config), port
-        self.origins = {f'http://{HOST}:{port}', f'http://localhost:{port}'}
-        self.hosts = {f'{HOST}:{port}', f'localhost:{port}'}
-        self.flash = {}
+        self.config = Path(config)
+        self.secret = launch_secret(config)
+        self.instance = secrets.token_urlsafe(24)
+        self.private_lock = threading.Lock()
+        self.sessions = {}
+        self.launches = {}
         super().__init__((HOST, port), Handler)
+        self.port = self.server_address[1]
+        self.hosts = {f'{HOST}:{self.port}', f'localhost:{self.port}'}
+        self.origins = {'http://' + host for host in self.hosts}
+
+    def challenge(self, challenge):
+        with self.private_lock:
+            now = time.monotonic()
+            self.launches = {k: v for k, v in self.launches.items() if v > now}
+            if len(self.launches) >= 128:
+                return None
+            self.launches.setdefault(challenge, now + LAUNCH_TTL)
+        return proof(self.secret, 'listener', self.instance, challenge)
+
+    def redeem(self, ticket):
+        challenge, _, digest = ticket.partition('.')
+        if not NONCE.fullmatch(challenge) or len(digest) != 64 or not digest.isascii():
+            return None
+        if not hmac.compare_digest(digest, proof(self.secret, 'browser', self.instance, challenge)):
+            return None
+        with self.private_lock:
+            now = time.monotonic()
+            if self.launches.pop(challenge, 0) <= now:
+                return None
+            self.sessions = {k: v for k, v in self.sessions.items() if v['until'] > now}
+            session = secrets.token_urlsafe(32)
+            self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None}
+            return session
 
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
@@ -179,31 +431,72 @@ class Handler(BaseHTTPRequestHandler):
     def trusted_host(self):
         return self.headers.get('Host') in self.server.hosts
 
+    def session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+        except CookieError:
+            return None
+        if COOKIE not in cookie:
+            return None
+        session = self.server.sessions.get(cookie[COOKIE].value)
+        return session if session and session['until'] > time.monotonic() else None
+
     def do_GET(self):
         if not self.trusted_host():
             return self.send(403)
         if self.path == '/ping':
-            return self.send(204)
+            challenge = self.headers.get('X-ForeverLink-Challenge', '')
+            request_proof = self.headers.get('X-ForeverLink-Client', '')
+            headers = {}
+            authorized = (NONCE.fullmatch(challenge) and request_proof.isascii() and
+                          hmac.compare_digest(request_proof, proof(self.server.secret, 'client', '', challenge)))
+            if authorized and (answer := self.server.challenge(challenge)):
+                headers = {'X-ForeverLink-Instance': self.server.instance, 'X-ForeverLink-Proof': answer}
+            return self.send(204, headers=headers)
+        if self.path.startswith('/?ticket=') and self.command == 'GET':
+            session = self.server.redeem(self.path.removeprefix('/?ticket='))
+            if not session:
+                return self.send(403)
+            return self.send(303, headers={
+                'Location': '/', 'Referrer-Policy': 'no-referrer',
+                'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}',
+            })
         if self.path.split('?', 1)[0] != '/':
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
-        flash = self.server.flash.pop(self.path.partition('?m=')[2], None)
-        message, found = flash if flash else (None, None)
-        if found is None and message is None:
+        session = self.session()
+        flash = session.get('flash') if session else None
+        message, found, link = None, None, None
+        if flash and flash[0] == self.path.partition('?m=')[2]:
+            session['flash'] = None
+            message, found, *copied = flash[1]
+            link = copied[0] if copied else None
+        nonce = secrets.token_urlsafe(16)
+        pending, candidates, ticket = False, [], None
+        cloud = ''
+        try:
+            settings = read_json(self.server.config) or {}
+            cloud = cloud_origin(settings)
+            if session and self.command == 'GET':
+                session.pop('preview', None)
+                pending = bool(needs_approval(settings))
+                if pending:
+                    candidates = list(approval_candidates(load_config(self.server.config)))
+                    eligible = {account: player.id for account, player in candidates if player}
+                    if eligible:
+                        ticket = secrets.token_urlsafe(16)
+                        session['preview'] = (ticket, eligible)
+        except (OSError, ValueError):
+            if session and pending:
+                message = t['choose_failed']
+        if session and not pending and not link and found is None and message is None:
             try:
                 found = pairing(self.server.config, mint=False)
             except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
                 message = failure_message(t, error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-        nonce = secrets.token_urlsafe(16)
-        page = render(t, found, message, nonce).encode()
-        # Link this browser redirects to Cloud, and form-action also governs where a form's redirect may go.
-        try:
-            settings = read_json(self.server.config)
-            cloud = cloud_origin(settings if isinstance(settings, dict) else {})
-        except (OSError, ValueError):
-            cloud = ''
+        page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
@@ -215,9 +508,29 @@ class Handler(BaseHTTPRequestHandler):
         if not self.trusted_host() or self.headers.get('Origin') not in self.server.origins or \
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
-        if self.path not in ('/code', '/new', '/link'):
+        session = self.session()
+        if not session:
+            return self.send(403)
+        if self.path not in ('/code', '/new', '/link', '/approve'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
+        if self.path == '/approve':
+            try:
+                fields = self.approval_form()
+                ticket, account, action = (fields[key] for key in ('preview', 'account', 'action'))
+                preview = session.pop('preview', None)
+                if (not preview or ticket != [preview[0]] or len(account) != 1 or
+                        account[0] not in preview[1] or action not in (['open'], ['copy'])):
+                    raise ValueError('The approval preview has changed.')
+                link = complete_approval(self.server.config, account[0], preview[1][account[0]])
+                if action == ['open']:
+                    return self.send(303, headers={'Location': link})
+                return self.flash(session, (None, None, link))
+            except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                message = t['choose_failed'] if isinstance(error, (ValueError, KeyError)) else failure_message(t, error)
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                return self.flash(session, (message, None))
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -225,9 +538,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = (failure_message(t, error), None)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-                key = secrets.token_urlsafe(9)
-                self.server.flash = {key: result}
-                return self.send(303, headers={'Location': '/?m=' + key})
+                return self.flash(session, result)
         try:
             result = (None, pairing(self.server.config, fresh=self.path == '/new'))
         except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
@@ -236,9 +547,18 @@ class Handler(BaseHTTPRequestHandler):
                 error.close()
             print(f'Pairing code request failed ({upload_status(error) if not isinstance(error, ValueError) else error})',
                   file=sys.stderr)
+        return self.flash(session, result)
+
+    def flash(self, session, result):
         key = secrets.token_urlsafe(9)
-        self.server.flash = {key: result}
-        self.send(303, headers={'Location': '/?m=' + key})
+        session['flash'] = (key, result)
+        return self.send(303, headers={'Location': '/?m=' + key})
+
+    def approval_form(self):
+        length = self.headers.get('Content-Length', '')
+        if not re.fullmatch(r'[0-9]{1,4}', length) or not 0 < int(length) <= 4096:
+            raise ValueError('Invalid account form.')
+        return parse_qs(self.rfile.read(int(length)).decode('ascii'), max_num_fields=3, errors='strict')
 
 
 def serve_in_background(config, port=PORT, *, retry=60):
@@ -272,13 +592,10 @@ def page_running(port=PORT):
 
 def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
     """Open ForeverLink Pairing in the browser. Without a running companion, serve it here for half an hour."""
-    url = f'http://{HOST}:{port}/'
     deadline = time.monotonic() + wait
     while True:
-        if page_running(port):
-            webbrowser.open(url)
-            print(f'ForeverLink Pairing is open in your browser: {url}')
-            return 0
+        if url := launch_url(config, port):
+            return 0 if webbrowser.open(url) else 1
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -290,12 +607,41 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True):
     except OSError:
         print(f'Port {port} is in use by another program, so ForeverLink Pairing cannot open.', file=sys.stderr)
         return 1
-    print(f'ForeverLink Pairing is open in your browser: {url} (this window can close after {linger // 60} minutes)')
-    threading.Timer(linger, server.shutdown).start()
-    webbrowser.open(url)
-    with server:
-        server.serve_forever()
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        url = launch_url(config, server.port)
+        if not url or not webbrowser.open(url):
+            return 1
+        print('ForeverLink Pairing is open. Leave this window open while pairing.')
+        worker.join(linger)
+    finally:
+        server.shutdown()
+        worker.join()
+        server.server_close()
     return 0
+
+
+def launch_url(config, port):
+    """Prove the listener owns this user's key before opening an instance-bound URL."""
+    challenge = secrets.token_urlsafe(24)
+    base = f'http://{HOST}:{port}'
+    secret = launch_secret(config)
+    request = urllib.request.Request(base + '/ping', headers={
+        'X-ForeverLink-Challenge': challenge, 'X-ForeverLink-Client': proof(secret, 'client', '', challenge),
+    })
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    try:
+        with opener.open(request, timeout=3) as response:
+            instance = response.headers.get('X-ForeverLink-Instance', '')
+            answer = response.headers.get('X-ForeverLink-Proof', '')
+            if response.status != 204 or not NONCE.fullmatch(instance) or not answer.isascii():
+                return None
+            if hmac.compare_digest(answer, proof(secret, 'listener', instance, challenge)):
+                return base + '/?ticket=' + challenge + '.' + proof(secret, 'browser', instance, challenge)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def desktop_folder(platform=sys.platform, home=None):
@@ -313,23 +659,79 @@ def desktop_folder(platform=sys.platform, home=None):
 
 
 def shortcut(platform=sys.platform):
-    """The desktop shortcut's file name and contents: a plain link to the page, nothing that runs code."""
-    if platform == 'darwin':
-        return SHORTCUT + '.webloc', plistlib.dumps({'URL': PAIR_PAGE})
-    if platform == 'win32':
-        return SHORTCUT + '.url', f'[InternetShortcut]\r\nURL={PAIR_PAGE}\r\n'.encode()
-    return 'foreverlink-pairing.desktop', (f'[Desktop Entry]\nType=Link\nName={SHORTCUT}\nURL={PAIR_PAGE}\n'
-                                           'Icon=web-browser\n').encode()
+    return {
+        'darwin': SHORTCUT + '.command',
+        'win32': SHORTCUT + '.lnk',
+    }.get(platform, 'foreverlink-pairing.desktop')
 
 
-def create_shortcut(platform=sys.platform, folder=None):
+def launcher_args(config, executable=None):
+    if executable:
+        return [str(executable), '--companion', '--config', str(config), '--pair-page']
+    return [sys.executable, str(Path(__file__).with_name('companion.py')),
+            '--config', str(config), '--pair-page']
+
+
+def windows_shortcut(path, args):
+    import tempfile
+
+    # Use environment entries for literals. PowerShell only executes this fixed command.
+    command = ("$ErrorActionPreference='Stop'; $shell=New-Object -ComObject WScript.Shell; "
+               "$link=$shell.CreateShortcut($env:FLK_SHORTCUT_PATH); $link.TargetPath=$env:FLK_SHORTCUT_EXE; "
+               "$link.Arguments=$env:FLK_SHORTCUT_ARGS; $link.Save()")
+    powershell = processes.windows_utility(r'WindowsPowerShell\v1.0\powershell')
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        temp = Path(staging) / path.name
+        processes.run([powershell, '-NoProfile', '-NonInteractive', '-Command', command], check=True, timeout=15,
+                      env={**os.environ, 'FLK_SHORTCUT_PATH': str(temp), 'FLK_SHORTCUT_EXE': args[0],
+                           'FLK_SHORTCUT_ARGS': subprocess.list2cmdline(args[1:])})
+        temp.replace(path)
+
+
+def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None):
     folder = Path(folder) if folder else desktop_folder(platform)
     if not folder.is_dir():
         return None
-    name, contents = shortcut(platform)
-    target = folder / name
-    target.write_bytes(contents)
+    config = Path(config).expanduser().resolve()
+    launch_secret(config)
+    target = folder / shortcut(platform)
+    args = launcher_args(config, executable)
+    if platform == 'win32':
+        windows_shortcut(target, args)
+    elif platform == 'darwin':
+        write_private_bytes(target, ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode())
+        target.chmod(0o700)
+    else:
+        # Desktop Entry Exec uses double quotes and its own escaping, independent of a shell.
+        quoted = ' '.join('"' + re.sub(r'([\"`$\\])', r'\\\1', arg.replace('%', '%%')) + '"' for arg in args)
+        write_private_bytes(target, (f'[Desktop Entry]\nType=Application\nName={SHORTCUT}\nExec={quoted}\n'
+                                     'Icon=web-browser\n').encode())
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    write_private_bytes(config.with_name('pair-shortcut.sha256'), digest.encode('ascii'))
+    remove_legacy_shortcut(folder, platform)
     return target
 
 
-__all__ = ['PAIR_PAGE', 'PairingServer', 'create_shortcut', 'open_page', 'serve_in_background', 'shortcut']
+def remove_legacy_shortcut(folder, platform):
+    address = 'http://127.0.0.1:47615/'
+    if platform == 'darwin':
+        path = folder / (SHORTCUT + '.webloc')
+        expected = plistlib.dumps({'URL': address})
+    elif platform == 'win32':
+        path = folder / (SHORTCUT + '.url')
+        expected = f'[InternetShortcut]\r\nURL={address}\r\n'.encode()
+    else:
+        return
+    if path.is_file() and not path.is_symlink() and path.read_bytes() == expected:
+        path.unlink()
+
+
+def remove_shortcut(config, platform):
+    folder = desktop_folder(platform)
+    target = folder / shortcut(platform)
+    receipt = Path(config).with_name('pair-shortcut.sha256')
+    if target.is_file() and not target.is_symlink() and receipt.is_file() and \
+            hashlib.sha256(target.read_bytes()).hexdigest() == receipt.read_text(encoding='ascii'):
+        target.unlink()
+        receipt.unlink()
+    remove_legacy_shortcut(folder, platform)

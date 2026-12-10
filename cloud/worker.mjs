@@ -1,14 +1,17 @@
 import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
+import termsZh from './terms-zh.html'
+import supportZh from './support-zh.html'
 import {iconPath, iconResponse} from '../server/icons.mjs'
 import {themed} from './theme.mjs'
-import {mcpDenied} from './account.mjs'
+import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
-import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, credential, digest, empty, fail,
-  browserTTL, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifyMac, allowedOrigins, callbackSource} from './protocol.mjs'
+import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, credential, digest, empty, fail,
+  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairTTL, pairUses, parsePair, random,
+  rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
+export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
 
 const clientMethods = ['none', 'client_secret_basic', 'client_secret_post']
@@ -16,10 +19,11 @@ const pageHeaders = {
   ...noStore, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
-function page(html, redirect, status = 200, headers) {
-  const action = redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
+function page(html, redirect, status = 200, headers, challenge = false) {
+  const action = redirect === 'self' ? "'self'" : redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
+  const widget = challenge ? ' script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com;' : ''
   return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
-    'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none';${widget}`,
   }})
 }
 
@@ -27,18 +31,21 @@ const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion 
 const invalidCode = () => fail(400, 'invalid_grant', 'The code or refresh token is invalid or expired.')
 const invalidClient = () => fail(401, 'invalid_client', 'Client authentication failed.', {'WWW-Authenticate': 'Basic realm="ForeverLink"'})
 
-const linkCodeHash = (env, value) => mac(env.CLOUD_SIGNING_KEY, 'pair:' + value)
-const ownerToken = (request, env) => identify(env.CLOUD_SIGNING_KEY, 'u', bearer(request))
+const linkCodeHash = (env, value) => mac(signingKeys(env)[0].secret, 'pair:' + value)
+const pairProofs = (env, value) => Promise.all(signingKeys(env).map(({secret}) => mac(secret, 'pair:' + value)))
+const ownerToken = (request, env) => identify(env, 'u', bearer(request))
 
-const rateKey = (req, env) => mac(env.CLOUD_SIGNING_KEY, 'rate:' + clientNetwork(req.headers.get('CF-Connecting-IP')))
-const rate = async (req, env, kind) => registry(env).limit(kind, await rateKey(req, env))
+const rateKey = (req, env) => mac(env.CLOUD_RATE_KEY ?? env.CLOUD_SIGNING_KEY, 'rate:' + clientNetwork(req.headers.get('CF-Connecting-IP')))
+const rate = async (req, env, kind, human) => registry(env).limit(kind, await rateKey(req, env), human)
 const escapeHtml = text => text.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch])
 
 async function signup(req, env) {
+  if (env.CLOUD_SYNTHETIC_ONLY === '1' && !(env.CLOUD_STAGING_KEY?.length >= 32 &&
+      sameSecret(req.headers.get('X-ForeverLink-Staging-Key'), env.CLOUD_STAGING_KEY))) return empty(403)
   const retry = await rate(req, env, 'signup')
-  if (retry) return rateLimited('signup_limit', 'Too many new accounts. Try again later.', retry)
+  if (retry) return rateLimited('signup_limit', 'New accounts are paused. Try again after the indicated time. 新账号注册暂缓，请在提示的时间后重试。', retry)
   const account = random(16)
-  const {value, hash} = await credential(env.CLOUD_SIGNING_KEY, 'u', account)
+  const {value, hash} = await credential(env, 'u', account)
   if (!await accountStub(env, account).create(hash)) return fail(503, 'temporarily_unavailable', 'Try creating the account again.')
   return json(201, {account_id: account, upload_token: value, live_interval_seconds: liveInterval(env)})
 }
@@ -60,6 +67,7 @@ async function pairStatus(req, env) {
   const token = await ownerToken(req, env)
   if (!token) return uploadDenied()
   const result = await accountStub(env, token.account).pairStatus(token.hash)
+  if (result.expired) return fail(410, 'account_expired', 'This account has expired. Set up a new account to continue.')
   if (result.denied) return uploadDenied()
   return json(200, {pairing_id: result.id, uses_left: result.uses,
     expires_in: result.expires ? Math.max(0, Math.floor((result.expires - Date.now()) / 1000)) : 0,
@@ -73,17 +81,17 @@ const linkCookie = '__Host-flk_link'
 const browserMessage = (origin, account, id) => JSON.stringify(['browser', origin, account, id])
 const offerMessage = (origin, account, nonce, expires) => JSON.stringify(['link', origin, account, nonce, expires])
 async function browserCookie(env, origin, account, id) {
-  const value = `${account}.${id}.${await mac(env.CLOUD_SIGNING_KEY, browserMessage(origin, account, id))}`
+  const value = `${account}.${id}.${await sign(env, browserMessage(origin, account, id))}`
   return `${linkCookie}=${value}; Path=/; Max-Age=${browserTTL / 1000}; Secure; HttpOnly; SameSite=Lax`
 }
 const clearBrowser = `${linkCookie}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`
 
 async function browserLink(req, env, url) {
   const raw = (req.headers.get('Cookie') ?? '').split(/;\s*/).find(part => part.startsWith(linkCookie + '='))
-  const match = /^([\w-]{22})\.([\w-]{22})\.([\w-]{43})$/.exec(raw?.slice(linkCookie.length + 1) ?? '')
-  if (!match || !await verifyMac(env.CLOUD_SIGNING_KEY, browserMessage(url.origin, match[1], match[2]), match[3])) return null
+  const match = /^([\w-]{22})\.([\w-]{22})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(raw?.slice(linkCookie.length + 1) ?? '')
+  if (!match || !await verifySignature(env, browserMessage(url.origin, match[1], match[2]), match[3])) return null
   const details = await accountStub(env, match[1]).linkDetails(match[2])
-  return details && {account: match[1], id: match[2], label: details.label}
+  return details && {account: match[1], id: match[2], ...details}
 }
 
 async function linkOffer(req, env, url) {
@@ -94,25 +102,52 @@ async function linkOffer(req, env, url) {
   const result = await accountStub(env, token.account).linkOffer(token.hash, nonce, expires)
   if (result === 'denied') return uploadDenied()
   if (result === 'limit') return rateLimited('link_limit', 'Too many open browser links. Try again later.', linkTTL / 1000)
-  const signature = await mac(env.CLOUD_SIGNING_KEY, offerMessage(url.origin, token.account, nonce, expires))
+  const signature = await sign(env, offerMessage(url.origin, token.account, nonce, expires))
   return json(201, {link_url: `${url.origin}/link?t=${token.account}.${nonce}.${expires}.${signature}`, expires_in: linkTTL / 1000})
 }
 
-async function redeemLink(req, env, url) {
+async function browserLinkPage(req, env, url) {
   const lang = language(req)
-  const match = /^([\w-]{22})\.([\w-]{22})\.(\d{13})\.([\w-]{43})$/.exec(url.searchParams.get('t') ?? '')
-  const id = random(16)
+  const post = req.method === 'POST'
+  if (post && req.headers.get('Origin') !== url.origin) return empty(403)
+  const fields = post ? await form(req) : null
+  const ticket = post ? fields.t : url.searchParams.get('t')
+  const match = /^([\w-]{22})\.([\w-]{22})\.(\d{13})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(ticket ?? '')
   const valid = match && Number(match[3]) > Date.now() &&
-    await verifyMac(env.CLOUD_SIGNING_KEY, offerMessage(url.origin, match[1], match[2], Number(match[3])), match[4])
-  const result = valid && await accountStub(env, match[1]).redeemLink(match[2], id)
-  if (!result) return linkPage(lang, null, 403)
-  return linkPage(lang, result, 200, {'Set-Cookie': await browserCookie(env, url.origin, match[1], id)})
+    await verifySignature(env, offerMessage(url.origin, match[1], match[2], Number(match[3])), match[4])
+  if (!valid) return linkPage(lang, {status: 403})
+  const [, account, nonce] = match
+  const stub = accountStub(env, account)
+  const current = await browserLink(req, env, url)
+  const previous = current?.account === account ? null : current
+  if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
+    const result = await stub.linkOfferDetails(nonce)
+    if (!result) return linkPage(lang, {status: 403})
+    return linkPage(lang, {...result, ticket, previous, origin: url.origin})
+  }
+  const id = random(16)
+  const result = await stub.redeemLink(nonce, id)
+  if (!result) return linkPage(lang, {status: 403})
+  return linkPage(lang, {...result, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, result, status, headers) {
+function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
-  const [title, body] = result ? [t.linkedTitle, t.linkedBody(result.label ? escapeHtml(result.label) : t.yourCharacter)]
-    : [t.expiredTitle, t.expiredBody]
+  const character = label ? t.character(escapeHtml(label)) : saved ? t.saveReceived : t.waitingForSave
+  const [title, body] = ticket ? [t.confirmLinkTitle, character]
+    : status === 200 ? [t.linkedTitle, t.linkedBody] : [t.expiredTitle, t.expiredBody]
+  const confirmation = ticket ? `
+  ${previous ? alert(t.replaceLink(previous.label && escapeHtml(previous.label))) : ''}
+  <form method="post" action="/link">
+    <input type="hidden" name="t" value="${ticket}">
+    ${previous ? `<input type="hidden" name="previous" value="${previous.id}">` : ''}
+    <div class="actions"><button class="primary" type="submit">${t.confirmLink}</button></div>
+  </form>
+  <details>
+    <summary>${t.copyLink}</summary>
+    <label for="copy-browser-link">${t.copyLinkHint}</label>
+    <input id="copy-browser-link" readonly value="${escapeHtml(origin + '/link?t=' + encodeURIComponent(ticket))}">
+  </details>` : ''
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -122,7 +157,10 @@ function linkPage(lang, result, status, headers) {
 <main class="consent">
   <h1>${title}</h1>
   <p>${body}</p>
-</main></html>`, undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language'})
+  ${!ticket && status === 200 && label ? `<p>${character}</p>` : ''}
+  ${confirmation}
+</main></html>`, ticket ? 'self' : undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language',
+    ...(ticket ? {'Referrer-Policy': 'strict-origin'} : {})})
 }
 
 async function rotate(req, env) {
@@ -130,18 +168,35 @@ async function rotate(req, env) {
   if (!token) return uploadDenied()
   const id = req.headers.get('Idempotency-Key')
   if (id !== null && !/^[A-Za-z0-9_-]{22,96}$/.test(id)) return fail(400, 'invalid_request', 'Invalid rotation request identifier.')
+  const revoke = new URL(req.url).searchParams.getAll('revoke_connections')
+  if (revoke.length > 1 || (revoke.length && !['true', 'false'].includes(revoke[0]))) throw new InputError(400)
+  const revokeConnections = revoke[0] === 'true'
   const key = id && await digest(id)
-  const next = await credential(env.CLOUD_SIGNING_KEY, 'u', token.account, '-', key ? token.hash + ':' + key : undefined)
-  const changed = await accountStub(env, token.account).rotate(token.hash, next.hash, key)
+  const next = await credential(env, 'u', token.account, '-', key ? token.hash + ':' + key : undefined)
+  const changed = await accountStub(env, token.account).rotate(token.hash, next.hash, key, revokeConnections)
   return changed ? json(200, {upload_token: next.value}) : uploadDenied()
 }
 
-async function remove(req, env) {
+async function revokeConnections(req, env) {
   const token = await ownerToken(req, env)
+  return token && await accountStub(env, token.account).revokeConnections(token.hash) ? empty(204) : uploadDenied()
+}
+
+async function remove(req, env) {
+  const signed = await ownerToken(req, env)
+  const token = signed ?? (env.CLOUD_OWNER_RECOVERY === '1' ? await ownerProof(bearer(req)) : null)
   if (!token) return uploadDenied()
   // A valid signed token for a previously deleted account makes retrying deletion safe.
   const result = await accountStub(env, token.account).remove(token.hash)
-  return result === 'denied' ? uploadDenied() : empty(204)
+  return result === 'denied' || (!signed && result === 'missing') ? uploadDenied() : empty(204)
+}
+
+async function recoverOwner(req, env) {
+  const proof = await ownerProof(bearer(req))
+  if (!proof) return uploadDenied()
+  const next = await credential(env, 'u', proof.account, '-', 'recover:' + proof.hash)
+  if (!await accountStub(env, proof.account).recover(proof.hash, next.hash)) return uploadDenied()
+  return json(200, {upload_token: next.value})
 }
 
 async function register(req, env, url) {
@@ -152,9 +207,6 @@ async function register(req, env, url) {
   // bound to the first one only.
   if (!Array.isArray(data.redirect_uris) || data.redirect_uris.length < 1 || data.redirect_uris.length > 2 ||
     !data.redirect_uris.every(value => redirects.has(value))) {
-    // Log the rejected callbacks (no secrets) so new MCP hosts can be added on evidence.
-    console.warn('register: unsupported redirect_uris', JSON.stringify(data.redirect_uris)?.slice(0, 500),
-      JSON.stringify(data.client_name ?? null)?.slice(0, 100))
     return fail(400, 'invalid_redirect_uri', 'Register a supported callback: ChatGPT, Claude, Glama, WorkBuddy or a loopback address.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
@@ -182,9 +234,14 @@ const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
 const alert = message => message ? `<p class="alert" role="alert">${message}</p>` : ''
 
-// The consent page follows the browser's first language: Chinese for zh, otherwise English.
-const language = req => /^\s*zh\b/i.test(req.headers.get('Accept-Language') ?? '') ? 'zh' : 'en'
-const pairLink = text => `<a href="${pairPage}" target="_blank" rel="noopener noreferrer">${text}</a>`
+// Choose the highest-ranked supported browser language. Header order breaks ties.
+function language(req) {
+  const preferences = (req.headers.get('Accept-Language') ?? '').slice(0, 512).split(',')
+    .map(value => value.trim().match(/^(en|zh)(?:-[a-z0-9]{1,8})*(?:\s*;\s*q=(0(?:\.\d{1,3})?|1(?:\.0{1,3})?))?$/i))
+    .filter(match => match && Number(match[2] ?? 1) > 0)
+    .sort((left, right) => Number(right[2] ?? 1) - Number(left[2] ?? 1))
+  return preferences[0]?.[1].toLowerCase() ?? 'en'
+}
 const strings = {
   en: {
     lang: 'en', provider: name => name,
@@ -192,14 +249,20 @@ const strings = {
     dest: host => `After you allow access, you’ll return to <strong class="pill">${host}</strong>`,
     scope: provider => `Allow ${provider} to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.`,
     safe: 'It can’t change your character or play the game.',
-    character: 'Character', expires: time => `Code expires at ${time} UTC`,
+    character: label => `Character: <strong>${label}</strong>`, expires: time => `Code expires at ${time} UTC`,
     code: 'Pairing code',
-    hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
+    hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
-    yourCharacter: 'your ForeverLink character', other: 'Use a different character', unlink: 'Unlink this browser',
+    armoryLevel: (level, job) => [`level ${level}`, job].filter(Boolean).join(' '),
+    saveReceived: 'Your first save has been received.', waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
+    confirmLinkTitle: 'Link this browser',
+    replaceLink: label => `Confirm to switch this browser from ${label ? `<strong>${label}</strong>` : 'the previous account'}. Their uploads and existing assistant access stay in place.`,
+    confirmLink: 'Confirm link',
+    copyLink: 'AI in a different web browser? Copy link',
+    copyLinkHint: 'Copy this link before confirming and open it in that browser.',
     linkedTitle: 'This browser is linked',
-    linkedBody: label => `Character: <strong>${label}</strong>. When ChatGPT, Claude or another AI app opens ForeverLink in this browser, choose <strong>Allow read access</strong>. No code needed.`,
+    linkedBody: 'Back in WoW, click Next in the guide, or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
     expiredTitle: 'This link has expired',
     expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
     messages: {},
@@ -208,16 +271,30 @@ const strings = {
     lang: 'zh-CN', provider: name => name === 'a desktop app' ? '桌面应用' : name,
     title: provider => `将 ForeverLink 连接到 ${provider}`,
     dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
-    scope: provider => `允许 ${provider} 读取你的魔兽世界：无限角色的装备、背包、任务、专业、拍卖和游戏动态。`,
+    scope: provider => `允许 ${provider} 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。`,
     safe: '它不能修改你的角色，也不能代你玩游戏。',
-    character: '角色', expires: time => `配对码将于 UTC ${time} 过期`,
+    character: label => `角色：<strong>${label}</strong>`, expires: time => `配对码将于 UTC ${time} 过期`,
     code: '配对码',
-    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
+    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
-    yourCharacter: '你的 ForeverLink 角色', other: '使用其他角色', unlink: '取消关联此浏览器',
+    armoryLevel: (level, job) => {
+      const classes = new Map([
+        ['Warrior', '战士'], ['Paladin', '圣骑士'], ['Hunter', '猎人'], ['Rogue', '潜行者'],
+        ['Priest', '牧师'], ['Shaman', '萨满祭司'], ['Mage', '法师'], ['Warlock', '术士'], ['Druid', '德鲁伊'],
+        ['Death Knight', '死亡骑士'], ['Monk', '武僧'], ['Demon Hunter', '恶魔猎手'], ['Evoker', '唤魔师'],
+      ])
+      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(' ')
+    },
+    saveReceived: '已收到你的首次存档。',
+    waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
+    confirmLinkTitle: '关联此浏览器',
+    replaceLink: label => `确认后，此浏览器将切换到新角色，${label ? `<strong>${label}</strong>` : '原账号'}的存档和现有 AI 授权会保留。`,
+    confirmLink: '确认关联',
+    copyLink: 'AI 在另一个浏览器的网页里？复制链接',
+    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问办公、Kimi 工作电脑版不用这一步。',
     linkedTitle: '此浏览器已关联',
-    linkedBody: label => `角色：<strong>${label}</strong>。以后 ChatGPT、Claude 或其他 AI 应用在这个浏览器里打开 ForeverLink 时，点<strong>允许读取</strong>即可，不需要配对码。`,
+    linkedBody: '回游戏点教程的「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
     expiredTitle: '链接已过期',
     expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
     messages: {
@@ -226,6 +303,8 @@ const strings = {
       'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.': '配对码已过期或连接次数已用完。请打开 ForeverLink Pairing 获取新的配对码。',
       'Too many attempts. Try again in a minute.': '尝试次数过多，请一分钟后再试。',
       'This account has too many connections. Disconnect an existing connection first.': '这个账号的连接太多了，请先断开一个已有连接。',
+      'Complete the browser verification, then try again.': '请完成浏览器验证后重试。',
+      'New Armory enrollment is temporarily limited. Try again after the indicated time.': '英雄榜新账号注册暂缓，请在提示的时间后重试。',
       'Too many lookups. Try again in a minute.': '查询次数过多，请一分钟后再试。',
       'Enter the character’s name and surname, like Name Surname.': '请输入角色的名字和姓氏，例如 Name Surname。',
       [NOT_FOUND + ' Check the spelling and region.']: '英雄榜只显示 10 级以上并已下线的角色。请检查拼写和地区。',
@@ -240,7 +319,7 @@ const invalidPairMessage = 'That code is invalid or expired. Open ForeverLink Pa
 const usedPairMessage = 'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.'
 
 // With an entry, the form repeats what was typed and holds the message, so the focus lands beside it.
-function armoryForm(t, entry, message) {
+function armoryForm(t, entry, message, challenge) {
   const region = entry?.region === 'eu' ? 'eu' : 'us'
   const value = typeof entry?.armory === 'string' ? ` value="${escapeHtml(entry.armory.slice(0, 80))}"` : ''
   return `<form class="decide armory" method="post">
@@ -251,6 +330,7 @@ function armoryForm(t, entry, message) {
       <label><input type="radio" name="region" value="us"${region === 'us' ? ' checked' : ''}><span>US</span></label>
       <label><input type="radio" name="region" value="eu"${region === 'eu' ? ' checked' : ''}><span>EU</span></label>
     </div>
+    ${challenge ? `<div class="cf-turnstile" data-sitekey="${challenge}" data-action="armory" data-language="${t.lang}"></div>` : ''}
     <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
   </form>`
 }
@@ -261,17 +341,17 @@ function codeFields(t, entry, autofocus) {
     <p class="hint" id="pair-hint">${t.hint}</p>`
 }
 
-function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked) {
+function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked, challenge) {
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
   if (linked && !confirmation && !entry) {
-    confirmation = {label: linked.label ?? t.yourCharacter, ticket: null}
+    confirmation = {...linked, ticket: null}
   }
   message = t.messages[message] ?? message
   const provider = t.provider(redirects.get(redirect))
   const detail = confirmation && (confirmation.label
-    ? t.character + ': <strong>' + escapeHtml(confirmation.label) + '</strong>'
-    : t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)))
+    ? t.character(escapeHtml(confirmation.label))
+    : confirmation.saved ? t.saveReceived : t.waitingForSave + (confirmation.expires ? ' ' + t.expires(new Date(confirmation.expires).toISOString().slice(11, 16)) : ''))
   const host = new URL(redirect).host
   return page(`<!doctype html>
 <html lang="${t.lang}">
@@ -303,15 +383,21 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
     </form>
     ${armoryForm(t, undefined, '')}
     <form class="unlink" method="post"><button class="quiet" name="unlink" value="1">${t.unlink}</button></form>
-  </details>` : confirmation ? '' : armoryForm(t, entry, message)}
-</main></html>`, redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
+  </details>` : confirmation ? '' : armoryForm(t, entry, message, challenge)}
+</main>${challenge && !confirmation ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}</html>`,
+  redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, Boolean(challenge))
 }
 
-function authorizationResponse(origin, redirect, state, name, value, headers) {
+function callbackUrl(origin, redirect, state, name, value) {
   const callback = new URL(redirect)
   callback.searchParams.set(name, value)
   if (state !== null) callback.searchParams.set('state', state)
   callback.searchParams.set('iss', origin)
+  return callback
+}
+
+function authorizationResponse(origin, redirect, state, name, value, headers) {
+  const callback = callbackUrl(origin, redirect, state, name, value)
   // Chrome checks form-action against every redirect that follows a form POST. The ChatGPT per-app callback
   // can redirect again inside OpenAI when the browser is signed in, so it is reached by a page that navigates
   // on its own instead of a 302 from the consent form.
@@ -346,7 +432,7 @@ async function authorize(req, env, url) {
   const reviewerOnly = reviewOnly(redirect)
   const linked = reviewerOnly ? null : await browserLink(req, env, url)
   const show = (message, status, headers, confirmation, entry) =>
-    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked)
+    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked, challengeKey(env))
   if (!post) return show()
   const input = await form(req)
   if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
@@ -359,7 +445,7 @@ async function authorize(req, env, url) {
   if (input.link === '1') {
     if (!linked) return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
     const grant = random(16)
-    const code = await credential(env.CLOUD_SIGNING_KEY, 'c', linked.account, grant)
+    const code = await credential(env, 'c', linked.account, grant)
     const outcome = await accountStub(env, linked.account).linkAuthorize(linked.id, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
     if (outcome === 'limit') return show('This account has too many connections. Disconnect an existing connection first.', 429)
     if (outcome !== 'ok') return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
@@ -376,28 +462,30 @@ async function authorize(req, env, url) {
   const review = reviewAccess(env)
   if (!Object.hasOwn(input, 'confirmation')) {
     const value = parsePair(input.pair)
-    const hash = value && await linkCodeHash(env, value)
+    const hashes = value ? await pairProofs(env, value) : []
+    const hash = hashes[0]
     const isReview = Boolean(review && value && sameSecret(value, review.code))
-    const outcome = await control.probePair(await rateKey(req, env), hash, isReview)
+    const outcome = await control.probePair(await rateKey(req, env), hashes, isReview)
     if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
     if ((!outcome.account && !outcome.review) || (reviewerOnly && !outcome.review)) return invalidPair()
     const details = outcome.review
       ? await accountStub(env, review.account).reviewDetails()
-      : await accountStub(env, outcome.account).pairDetails(hash)
+      : await accountStub(env, outcome.account).pairDetails(outcome.hash)
     if (!details) return invalidPair()
-    const signature = await mac(env.CLOUD_SIGNING_KEY, ticketMessage(hash))
-    return consent(lang, redirect, '', 200, undefined, {...details, ticket: hash + '.' + signature})
+    const confirmedHash = outcome.hash ?? hash
+    const signature = await sign(env, ticketMessage(confirmedHash))
+    return consent(lang, redirect, '', 200, undefined, {...details, ticket: confirmedHash + '.' + signature})
   }
-  const proof = /^([\w-]{43})\.([\w-]{43})$/.exec(input.confirmation)
-  if (!proof || !await verifyMac(env.CLOUD_SIGNING_KEY, ticketMessage(proof[1]), proof[2])) return invalidPair()
+  const proof = /^([\w-]{43})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(input.confirmation)
+  if (!proof || !await verifySignature(env, ticketMessage(proof[1]), proof[2])) return invalidPair()
   const hash = proof[1]
   // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
-  const isReview = Boolean(review && sameSecret(hash, await linkCodeHash(env, review.code)))
+  const isReview = Boolean(review && (await pairProofs(env, review.code)).some(candidate => sameSecret(hash, candidate)))
   if (reviewerOnly && !isReview) return invalidPair()
   const account = isReview ? review.account : await control.pairAccount(hash)
   if (!account) return invalidPair()
   const grant = random(16)
-  const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
+  const code = await credential(env, 'c', account, grant)
   const pending = {...flow, codeUntil: Date.now() + codeTTL}
   // A player's own code also links this browser, so the next app connects without one. Reviewer codes never link.
   const browser = isReview ? null : random(16)
@@ -411,13 +499,35 @@ async function authorize(req, env, url) {
 }
 
 // Armory-only sign-in: look the character up, confirm it, then create an account that holds only that Armory link.
-const armoryTicket = /^([\w-]{22})\.([\w-]{43})$/
+const armoryTicket = /^([\w-]{22})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/
 const armoryTicketMessage = (url, account) => JSON.stringify(['armory', url.href, account])
 
+const challengeKey = env => /^[A-Za-z0-9_-]{10,64}$/.test(env.CLOUD_TURNSTILE_SITE_KEY ?? '') &&
+  env.CLOUD_TURNSTILE_SECRET ? env.CLOUD_TURNSTILE_SITE_KEY : undefined
+
+async function humanEnrollment(env, url, token) {
+  if (!challengeKey(env) || typeof token !== 'string' || token.length < 1 || token.length > 2048) return false
+  try {
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST', body: new URLSearchParams({secret: env.CLOUD_TURNSTILE_SECRET, response: token}),
+      signal: AbortSignal.timeout(3000),
+    })
+    const result = await response.json()
+    return response.ok && result.success === true && result.hostname === url.hostname && result.action === 'armory'
+  } catch { return false }
+}
+
 async function armoryLookup(req, env, url, redirect, input) {
+  if (env.CLOUD_SYNTHETIC_ONLY === '1') return empty(403)
   const lang = language(req)
-  const retry = await rate(req, env, 'armory')
-  if (retry) return consent(lang, redirect, 'Too many lookups. Try again in a minute.', 429, {'Retry-After': String(retry)}, undefined, input)
+  const challenge = challengeKey(env)
+  const show = (message, status, headers) => consent(lang, redirect, message, status, headers, undefined, input, undefined, challenge)
+  const human = await humanEnrollment(env, url, input['cf-turnstile-response'])
+  if (env.CLOUD_ENROLLMENT_CHALLENGE === '1' && !human) {
+    return show('Complete the browser verification, then try again.', 403)
+  }
+  const retry = await rate(req, env, 'armory', human)
+  if (retry) return show('New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': String(retry)})
   const region = input.region ?? 'us'
   const link = (region === 'us' || region === 'eu') && parseArmoryName(input.armory, region)
   if (!link) return consent(lang, redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
@@ -429,8 +539,8 @@ async function armoryLookup(req, env, url, redirect, input) {
     return consent(lang, redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
   }
   const {level, class: job} = result.data
-  const label = [armoryName(link), ['level ' + level, job].filter(Boolean).join(' ')].join(', ')
-  const ticket = account + '.' + await mac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account))
+  const label = [armoryName(link), strings[lang].armoryLevel(level, job)].join(', ')
+  const ticket = account + '.' + await sign(env, armoryTicketMessage(url, account))
   return consent(lang, redirect, '', 200, undefined, {label, ticket})
 }
 
@@ -438,17 +548,51 @@ async function armoryConfirm(req, env, url, redirect, state, ticket, flow) {
   const lang = language(req)
   const invalid = () => consent(lang, redirect, 'That confirmation has expired. Enter the character again.', 403)
   const [, account, signature] = armoryTicket.exec(ticket)
-  if (!await verifyMac(env.CLOUD_SIGNING_KEY, armoryTicketMessage(url, account), signature)) return invalid()
-  const retry = await rate(req, env, 'signup')
-  if (retry) return consent(lang, redirect, 'Too many new accounts. Try again later.', 429, {'Retry-After': String(retry)})
-  // The upload credential is never shown, so only the OAuth grant can reach this account.
-  const {hash: upload} = await credential(env.CLOUD_SIGNING_KEY, 'u', account)
+  if (!await verifySignature(env, armoryTicketMessage(url, account), signature)) return invalid()
+  if (env.CLOUD_ENROLLMENT_PAUSED === '1') return consent(lang, redirect,
+    'New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': '300'})
+  const receipt = account + '.' + random()
+  const proof = await digest(receipt)
   const grant = random(16)
-  const code = await credential(env.CLOUD_SIGNING_KEY, 'c', account, grant)
-  const outcome = await accountStub(env, account).armorySignup(upload, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+  const code = await credential(env, 'c', account, grant)
+  const outcome = await accountStub(env, account).armorySignup(proof, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
   if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return invalid()
-  return authorizationResponse(url.origin, redirect, state, 'code', code.value)
+  const authorization = authorizationResponse(url.origin, redirect, state, 'code', code.value)
+  // The regular redirect or ChatGPT continuation URL still uses the registered callback.
+  const location = authorization.headers.get('Location') ?? callbackUrl(url.origin, redirect, state, 'code', code.value).href
+  const zh = lang === 'zh'
+  const title = zh ? '保存删除凭证' : 'Save your deletion receipt'
+  return page(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<main class="consent"><h1>${title}</h1>
+<p>${zh ? '请私下保存此凭证。以后可以用它删除英雄榜账号及所有连接。' : 'Keep this receipt private. It lets you delete your Armory account and all its connections.'}</p>
+<pre style="overflow-wrap:anywhere;white-space:pre-wrap"><code>${receipt}</code></pre>
+<p><a href="/manage">${zh ? '删除数据页面' : 'Account deletion page'}</a></p>
+<div class="actions"><a class="primary" href="${escapeHtml(location)}">${zh ? '继续连接' : 'Continue to your assistant'}</a></div>
+</main></html>`)
+}
+
+async function manage(req, env, url) {
+  const zh = language(req) === 'zh'
+  const title = zh ? '删除英雄榜账号' : 'Delete your Armory account'
+  const post = req.method === 'POST'
+  if (post && req.headers.get('Origin') !== url.origin) return empty(403)
+  let deleted = false
+  if (post) {
+    const {receipt} = await form(req)
+    const match = /^([\w-]{22})\.[\w-]{43}$/.exec(receipt?.trim() ?? '')
+    if (match) deleted = await accountStub(env, match[1]).removeArmory(await digest(receipt.trim()))
+  }
+  return page(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<main class="consent"><h1>${title}</h1>
+${deleted ? `<p>${zh ? '此账号的数据和连接已删除。' : 'This account’s data and connections have been deleted.'}</p>` : `
+${post ? alert(zh ? '凭证无效，或账号已删除。' : 'The receipt is invalid or the account has already been deleted.') : ''}
+<form method="post" action="/manage"><label>${zh ? '删除凭证' : 'Deletion receipt'}
+<input name="receipt" required maxlength="66" autocomplete="off" spellcheck="false"></label>
+<div class="actions"><button type="submit">${zh ? '永久删除账号' : 'Permanently delete account'}</button></div></form>`}
+</main></html>`, 'self', post && !deleted ? 403 : 200, {'Referrer-Policy': 'same-origin'})
 }
 
 function basicCredentials(request) {
@@ -480,7 +624,7 @@ async function token(req, env, url) {
   const fields = await form(req)
   const kind = {authorization_code: 'c', refresh_token: 'r'}[fields.grant_type]
   if (kind !== 'c' && kind !== 'r') return fail(400, 'unsupported_grant_type', 'Use authorization code or refresh token.')
-  const proof = await identify(env.CLOUD_SIGNING_KEY, kind, kind === 'c' ? fields.code : fields.refresh_token)
+  const proof = await identify(env, kind, kind === 'c' ? fields.code : fields.refresh_token)
   if (!proof) return invalidCode()
   const client = await authenticatedClient(req, env, url, fields)
   if (!client) return invalidClient()
@@ -493,19 +637,23 @@ async function token(req, env, url) {
     if (fields.redirect_uri !== client.redirect || !/^[A-Za-z0-9._~-]{43,128}$/.test(fields.code_verifier ?? '')) return invalidCode()
     challenge = await digest(fields.code_verifier)
   }
-  const secret = env.CLOUD_SIGNING_KEY
   const parent = kind === 'r' ? proof.hash : undefined
-  const [access, refresh] = await Promise.all([
-    credential(secret, 'a', proof.account, proof.grant, parent), credential(secret, 'r', proof.account, proof.grant, parent),
-  ])
-  const expires = await accountStub(env, proof.account).exchange(proof.grant, {
+  const keys = signingKeys(env)
+  const minted = await Promise.all(keys.slice(0, kind === 'r' ? 2 : 1).map(async ({id}) => {
+    const [access, refresh] = await Promise.all([
+      credential(env, 'a', proof.account, proof.grant, parent, id), credential(env, 'r', proof.account, proof.grant, parent, id),
+    ])
+    return {version: id, access, refresh}
+  }))
+  const [current, ...previous] = minted.map(({version, access, refresh}) => ({version, access: access.hash, refresh: refresh.hash}))
+  const issued = await accountStub(env, proof.account).exchange(proof.grant, {
     kind, hash: proof.hash, client: client.id, redirect: fields.redirect_uri, challenge, origin: url.origin,
-  }, {access: access.hash, refresh: refresh.hash})
-  if (!expires) return invalidCode()
-  await registry(env).touchClient(client.id).catch(() => {})
-  return json(200, {token_type: 'Bearer', access_token: access.value, refresh_token: refresh.value,
-    expires_in: Math.max(0, Math.ceil((expires - Date.now()) / 1000)), scope},
-    {Pragma: 'no-cache'})
+  }, {...current, previous})
+  const tokens = minted.find(key => key.version === issued?.version)
+  if (!tokens) return invalidCode()
+  if (client.expires < Date.now() + clientTTL - 7 * day) await registry(env).touchClient(client.id).catch(() => {})
+  return json(200, {token_type: 'Bearer', access_token: tokens.access.value, refresh_token: tokens.refresh.value,
+    expires_in: Math.max(0, Math.ceil((issued.expires - Date.now()) / 1000)), scope}, {Pragma: 'no-cache'})
 }
 
 async function revoke(req, env, url) {
@@ -514,7 +662,7 @@ async function revoke(req, env, url) {
   if (!client) return invalidClient()
   const kind = fields.token?.[0]
   if (kind === 'a' || kind === 'r') {
-    const proof = await identify(env.CLOUD_SIGNING_KEY, kind, fields.token)
+    const proof = await identify(env, kind, fields.token)
     if (proof) await accountStub(env, proof.account).revoke(proof.grant, {hash: proof.hash, kind, client: client.id, origin: url.origin})
   }
   return empty(200)
@@ -537,81 +685,165 @@ function metadata(path, origin) {
 
 async function data(req, env, url) {
   const isMcp = url.pathname === '/mcp'
+  const socket = url.pathname === '/live/socket'
+  const status = url.pathname === '/live/status'
   const origin = req.headers.get('Origin')
   if (origin !== null && origin !== url.origin) return empty(403)
-  if (!isMcp && req.method !== 'PUT') return empty(405, {Allow: 'PUT'})
-  const proof = await identify(env.CLOUD_SIGNING_KEY, isMcp ? 'a' : 'u', bearer(req))
+  if (socket && url.search) return empty(400)
+  if (socket && (req.method !== 'GET' || req.headers.get('Upgrade')?.toLowerCase() !== 'websocket')) return empty(426)
+  if (status && req.method !== 'GET') return empty(405, {Allow: 'GET'})
+  if (!isMcp && !socket && !status && req.method !== 'PUT') return empty(405, {Allow: 'PUT'})
+  const proof = await identify(env, isMcp ? 'a' : 'u', bearer(req))
   if (!proof) return isMcp ? mcpDenied(url.origin) : uploadDenied()
+  if (!isMcp && env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+  const progress = socket ? 'socket' : status ? 'status' : isMcp ? 'read' : 'upload'
+  const edge = socket ? env.SOCKET_RATE : isMcp ? env.MCP_RATE : env.UPLOAD_RATE
+  if (edge && !(await edge.limit({key: progress + ':' + proof.account})).success) {
+    return rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
+  }
+  const stub = accountStub(env, proof.account)
+  const renewal = !isMcp && proof.renew && req.headers.get('X-ForeverLink-Key-Renewal') === '1'
+    ? await credential(env, 'u', proof.account, '-', 'renew:' + proof.hash) : null
+  const owner = renewal ? {'X-Cloud-Renew-Hash': renewal.hash, 'X-Cloud-Renew-Value': renewal.value} : {}
+  if (socket) return stub.fetch(new Request(url.origin + url.pathname, {
+    headers: {Upgrade: 'websocket', 'X-Cloud-Hash': proof.hash, 'X-Cloud-Key-ID': proof.keyId, ...owner},
+  }))
+  if (status) return stub.fetch(new Request(url.origin + url.pathname, {headers: {'X-Cloud-Hash': proof.hash}}))
   const limit = isMcp ? 32768 : uploads.get(url.pathname)
-  const wire = await boundedBody(req, limit)
-  const bytes = isMcp ? wire : await decoded(req, wire, limit)
-  return accountStub(env, proof.account).fetch(new Request(url.origin + url.pathname, {method: req.method,
-    body: req.method === 'GET' || req.method === 'HEAD' ? null : bytes,
-    // Quotas count the bytes the companion sent, so a compressed upload costs what it transferred.
-    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, 'X-Cloud-Wire-Bytes': String(wire.byteLength)},
+  const amount = Number(req.headers.get('Content-Length'))
+  if (amount > limit) return empty(413)
+  const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
+  if (!isMcp && !['', 'identity', 'gzip'].includes(encoding)) return fail(415, 'invalid_request', 'Check the request format and size.')
+  return stub.fetch(new Request(url.origin + url.pathname, {method: req.method,
+    body: req.method === 'GET' || req.method === 'HEAD' ? null : req.body,
+    // Keep payload streaming at the edge. The account bounds, decodes and validates it once.
+    headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, ...owner, 'X-Cloud-Encoding': encoding,
+      'X-Cloud-Checkpoint': req.headers.get('X-ForeverLink-Live-Checkpoint') === '1' ? '1' : '0',
+      'X-Cloud-Game-Closed': req.headers.get('X-ForeverLink-Game-Closed') === '1' ? '1' : '0'},
   }))
 }
 
-// Companions gzip uploads once Cloud advertises it. The decoded body keeps the same size limit.
-async function decoded(req, wire, limit) {
-  const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
-  if (encoding === '' || encoding === 'identity') return wire
-  if (encoding !== 'gzip') throw new InputError(415)
-  // A runtime that already decoded the body leaves plain JSON behind.
-  if (wire[0] !== 0x1f || wire[1] !== 0x8b) return wire
+const secure = {
+  'Strict-Transport-Security': 'max-age=31536000',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+}
+const metricRoutes = new Set(['/healthz', '/readyz', '/mcp', '/v1/accounts', '/register', '/authorize',
+  '/token', '/revoke', '/link', '/manage', '/v1/accounts/me', '/v1/accounts/me/recover', '/live/socket', ...uploads.keys()])
+const quotaReasons = new Set(['daily_request_quota', 'daily_upload_bytes', 'global_daily_requests', 'global_daily_bytes',
+  'live_interval', 'signup_limit', 'registration_limit', 'uploads_paused', 'cloud_paused', 'edge_rate_limit'])
+const version = env => /^[\w.-]{1,64}$/.test(env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION ?? '')
+  ? env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION : 'local'
+const latency = ms => ms < 50 ? 'lt50ms' : ms < 250 ? 'lt250ms' : ms < 1000 ? 'lt1s' : ms < 3000 ? 'lt3s' : 'gte3s'
+
+async function ready(env) {
+  if (env.CLOUD_ENABLED !== '1' || !signingKeys(env).length) return empty(503)
+  let timer
   try {
-    return await boundedBody(new Response(new Blob([wire]).stream().pipeThrough(new DecompressionStream('gzip'))), limit)
-  } catch (error) {
-    throw error instanceof InputError ? error : new InputError(400)
-  }
+    const checks = Promise.all([registry(env).ready(), accountStub(env, 'readiness-probe-v1').ready()])
+    const done = await Promise.race([checks, new Promise(resolve => { timer = setTimeout(() => resolve(null), 1200) })])
+    return done?.every(Boolean) ? json(200, {status: 'ready'}) : empty(503)
+  } catch { return empty(503) }
+  finally { clearTimeout(timer) }
+}
+
+const enrollmentRoutes = new Set(['/v1/accounts', '/register', '/authorize', '/link', '/v1/accounts/me/recover'])
+async function edgeAllow(req, env, path) {
+  if (!enrollmentRoutes.has(path)) return true
+  const binding = path === '/register' ? env.REGISTRATION_RATE : env.ENROLLMENT_RATE
+  if (!binding) return true
+  const network = clientNetwork(req.headers.get('CF-Connecting-IP'))
+  const key = env.CLOUD_RATE_KEY || env.CLOUD_SIGNING_KEY ? await rateKey(req, env) : await digest(network)
+  return (await binding.limit({key: path + ':' + key})).success
 }
 
 export default {
   scheduled(_event, env, ctx) {
-    ctx.waitUntil(registry(env).cleanup())
-    // At most one download per region per day; the registry skips the job until then.
-    ctx.waitUntil(registry(env).refreshReferencePrices().catch(() => {}))
+    ctx.waitUntil(registry(env).runCron().then(cron => {
+      console.log({route: 'cron', outcome: cron === 'stale' ? 'error' : 'success', version: version(env), cron})
+    }, () => console.log({route: 'cron', outcome: 'error', version: version(env), cron: 'failed'})))
   },
 
   async fetch(req, env) {
-    const url = new URL(req.url)
-    if (!allowedOrigins(env).has(url.origin)) return empty(404)
-    const path = url.pathname
-    const icon = iconResponse(req.method, path)
-    if (icon) return icon
-    if (req.method === 'GET') {
-      if (path === '/privacy') return page(privacy)
-      if (path === '/terms') return page(terms)
-      if (path === '/support' || path === '/') return page(support.replaceAll('{{origin}}', url.origin))
-      if (path === '/.well-known/openai-apps-challenge' && env.CLOUD_OPENAI_CHALLENGE) {
-        return new Response(env.CLOUD_OPENAI_CHALLENGE, {headers: {...noStore, 'Content-Type': 'text/plain'}})
-      }
+    const started = Date.now()
+    const path = new URL(req.url).pathname
+    const raw = await route(req, env)
+    const response = new Response(raw.body, {status: raw.status, statusText: raw.statusText, headers: raw.headers,
+      ...(raw.status === 101 ? {webSocket: raw.webSocket} : {})})
+    for (const [name, value] of Object.entries(secure)) {
+      if (!response.headers.has(name)) response.headers.set(name, value)
     }
-    if (typeof env.CLOUD_SIGNING_KEY !== 'string' || env.CLOUD_SIGNING_KEY.length < 32) return empty(503)
-    try {
-      if (path === '/v1/accounts/me' && req.method === 'DELETE') return await remove(req, env)
-      if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
-      if (env.CLOUD_ENABLED !== '1') return fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
-      if (req.method === 'GET') {
-        const document = metadata(path, url.origin)
-        if (document) return document
+    const toolError = response.headers.get('X-Cloud-Tool-Error') === '1'
+    response.headers.delete('X-Cloud-Tool-Error')
+    if (metricRoutes.has(path)) {
+      let quota
+      if ([429, 503].includes(response.status) && response.headers.get('Content-Type')?.includes('json')) {
+        const reason = (await response.clone().json().catch(() => null))?.error
+        if (quotaReasons.has(reason)) quota = reason
       }
-      if (path === '/mcp' || uploads.has(path)) return await data(req, env, url)
-      if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
-      if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
-      if (path === '/link' && req.method === 'GET') return await redeemLink(req, env, url)
-      if (req.method === 'POST') {
-        if (path === '/register') return await register(req, env, url)
-        if (path === '/token') return await token(req, env, url)
-        if (path === '/v1/accounts') return await signup(req, env)
-        if (path === '/v1/pairing') return await pair(req, env)
-        if (path === '/v1/links') return await linkOffer(req, env, url)
-        if (path === '/v1/accounts/me/rotate') return await rotate(req, env)
-      }
-      return empty(404)
-    } catch (error) {
-      if (error instanceof InputError) return fail(error.status, 'invalid_request', 'Check the request format and size.')
-      return fail(503, 'temporarily_unavailable', 'ForeverLink Cloud could not complete the request. Try again later.')
+      const outcome = toolError ? 'tool_error' : response.status === 429 ? 'limited'
+        : response.status >= 500 ? 'error' : response.status >= 400 ? 'rejected' : 'success'
+      console.log({route: path, outcome, ...(quota ? {quota} : {}), latency: latency(Date.now() - started), version: version(env)})
     }
+    return response
   },
 }
+
+async function route(req, env) {
+  const url = new URL(req.url)
+  if (!allowedOrigins(env).has(url.origin)) return empty(404)
+  const path = url.pathname
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (path === '/healthz') return noBody(req, json(200, {status: 'up'}))
+    if (path === '/readyz') return noBody(req, await ready(env))
+  }
+  const icon = iconResponse(req.method, path)
+  if (icon) return icon
+  if (req.method === 'GET') {
+    if (path === '/privacy') return page(privacy)
+    if (path === '/terms') return page(terms)
+    if (path === '/zh/terms') return page(termsZh)
+    if (path === '/zh/support') return page(supportZh.replaceAll('{{origin}}', url.origin))
+    if (path === '/support' || path === '/') return page(support.replaceAll('{{origin}}', url.origin))
+    if (path === '/.well-known/openai-apps-challenge' && env.CLOUD_OPENAI_CHALLENGE) {
+      return new Response(env.CLOUD_OPENAI_CHALLENGE, {headers: {...noStore, 'Content-Type': 'text/plain'}})
+    }
+  }
+  try {
+    if (path === '/manage' && ['GET', 'POST'].includes(req.method)) return await manage(req, env, url)
+    if (!signingKeys(env).length) return empty(503)
+    if (path === '/v1/accounts/me/recover' && req.method === 'POST' && env.CLOUD_OWNER_RECOVERY === '1') {
+      if (!await edgeAllow(req, env, path)) return rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
+      return await recoverOwner(req, env)
+    }
+    if (path === '/v1/accounts/me' && req.method === 'DELETE') return await remove(req, env)
+    if (path === '/v1/accounts/me/revoke-connections' && req.method === 'POST') return await revokeConnections(req, env)
+    if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
+    if (env.CLOUD_ENABLED !== '1') return fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
+    if (!await edgeAllow(req, env, path)) return rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
+    if (req.method === 'GET') {
+      const document = metadata(path, url.origin)
+      if (document) return document
+    }
+    if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url)
+    if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
+    if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
+    if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)
+    if (req.method === 'POST') {
+      if (path === '/register') return await register(req, env, url)
+      if (path === '/token') return await token(req, env, url)
+      if (path === '/v1/accounts') return await signup(req, env)
+      if (path === '/v1/pairing') return await pair(req, env)
+      if (path === '/v1/links') return await linkOffer(req, env, url)
+      if (path === '/v1/accounts/me/rotate') return await rotate(req, env)
+    }
+    return empty(404)
+  } catch (error) {
+    if (error instanceof InputError) return fail(error.status, 'invalid_request', 'Check the request format and size.')
+    return fail(503, 'temporarily_unavailable', 'ForeverLink Cloud could not complete the request. Try again later.')
+  }
+}
+
+const noBody = (req, response) => req.method === 'HEAD' ? empty(response.status, Object.fromEntries(response.headers)) : response

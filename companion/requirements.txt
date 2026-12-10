@@ -1,1 +1,2 @@
 cbor2==6.3.0
+websocket-client==1.9.2

@@ -63,7 +63,12 @@ else {
   // Armory lookup wording and openWorldHint on character, and plain descriptions with titles (guidance in instructions),
   // plus the TradeSkillMaster region reference prices in the economy and professions descriptions and the credit rule
   // in the instructions (only initialize and tools/list change), plus the Hunter pet wording (pet abilities with ranks,
-  // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes).
-  assert.equal(hash, 'd3abc6cf9c2b3ce057a538d40debc3a25a5c418d7ca14d0b576fc0a8f64a032a')
+  // pet bar autocast, pet talents, last pet seen) in the character description (only tools/list changes), plus the
+  // turnover ranking (craft_plan sort turnover, posting prices and sales-rate wording in the economy description) and the
+  // turnover, check-before-asking and no-realms guidance in the instructions (only initialize and tools/list change).
+  // The one-call Armory privacy wording changes tools/list in both fixtures. Mailbox stock in the character and craft_plan
+  // descriptions and the check-before-asking list changes only initialize and tools/list. The boss-fight metrics in the
+  // combat description and the matching instructions sentence change only initialize and tools/list.
+  assert.equal(hash, 'a459029d3d790442fc3efd9cb15c99ea35735a374cf5e1be096ddaf003022425')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

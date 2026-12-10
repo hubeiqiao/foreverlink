@@ -2,28 +2,28 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-Use ChatGPT on the web with a plan or workspace that allows custom MCP servers. Install Node.js 22.12+, Python 3.10+ and the ForeverLink addon first. Follow [Quick start](../README.md#quick-start), steps 1–3, from a permanent ForeverLink folder so autostart can find it.
+Use ChatGPT on the web with a plan or workspace that allows custom MCP servers. ForeverLink Cloud setup requires no Node.js or Python.
 
 ## ForeverLink Cloud (easiest)
 
 ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://mcp.wowforeverlink.com/privacy)
 
-1. From the ForeverLink folder, run `python3 companion/companion.py --register-cloud` to register and get an eight-character pairing code. Use `python` on Windows if needed.
-2. Log into your character and run `/reload`. When ready to send your data to ForeverLink Cloud, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install` to keep uploading at sign-in.
-3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://mcp.wowforeverlink.com/mcp`. One code connects up to six apps within 30 minutes. For a new one, open **ForeverLink Pairing** at `http://127.0.0.1:47615/` (setup also puts a shortcut on your desktop) while the companion runs, or run `python3 companion/companion.py --pair`.
+1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
+2. Log in to WoW and type `/reload`. On the **ForeverLink Pairing** page that setup opens, check your character, click **Approve and link this browser**, then **Confirm link**. If ChatGPT is in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm. To reopen the page, double-click **ForeverLink Pairing** on your desktop.
+3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://mcp.wowforeverlink.com/mcp` and select **Allow read access** on the ForeverLink page.
 4. [Check the connection](#check-the-connection) in a new chat.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
 
 ## Self-hosted Cloudflare
 
-Use a free Cloudflare account to deploy and store data in your own Worker.
+Use a free Cloudflare account to deploy and store data in your own Worker. First install Node.js, Python and the addon using the [source quick start](../README.md#quick-start).
 
 In the ForeverLink directory:
 
 ```sh
 npm ci
-npm run deploy
+npm run deploy -- --self-host
 ```
 
 Sign in to Cloudflare in the browser window that opens. If Cloudflare asks, enable a `workers.dev` subdomain under **Workers & Pages** first. The command deploys a Worker named `foreverlink` and prints its MCP URL:
@@ -36,7 +36,7 @@ It also writes `write_token` and `owner_token` to your private `forever.config.j
 
 Log into your character and run `/reload`. When ready to send data to your Worker, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install`. Use the URL printed by deployment to add the connector below.
 
-If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy` again.
+If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy -- --self-host` again.
 
 ## Add ForeverLink to ChatGPT
 
@@ -54,7 +54,7 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 
 4. Read the risk notice, tick **I understand and want to continue**, and create the server.
 5. Open the new connector, review the tools and select **Install** if offered. Choose **Connect**.
-6. For ForeverLink Cloud, confirm the consent page is on `mcp.wowforeverlink.com`, enter your pairing code, select **Continue**, then **Allow read access**. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
+6. For ForeverLink Cloud, confirm the consent page is on `mcp.wowforeverlink.com`, check your character, and select **Allow read access**. If this browser is unlinked, open the **ForeverLink Pairing** desktop shortcut and follow the browser-linking steps above. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
 
 ## Check the connection
 
@@ -86,4 +86,4 @@ In ChatGPT, open **Settings** → **Plugins** → **ForeverLink**:
 
 - **App name** and **App description** change what you see in the `@` list.
 - **Refresh tools** reloads the tools from your connector.
-- **Uninstall** disconnects ChatGPT. To erase hosted data, run `python3 companion/companion.py --delete-cloud-account`. For self-hosted data, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare. [Troubleshooting](../README.md#faq)
+- **Uninstall** disconnects ChatGPT. To erase hosted data, follow the Windows or macOS commands on the [support page](https://mcp.wowforeverlink.com/support). For a source install, run `python3 companion/companion.py --delete-cloud-account`. For self-hosted data, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare. [Troubleshooting](../README.md#faq)

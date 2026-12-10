@@ -213,6 +213,24 @@ for (const input of [assembleState(snapshot, live, null), withReference(null),
 // Two days without an update: still shown, marked stale.
 assert.equal(run('price_history', {item: String(ORE)}, withReference({...bigDoc, updatedAt: '2026-12-06T00:00:00Z'})).regionReference.stale, true)
 
+// Turnover: with no own sales or market drops, the region soldPerDay is the labelled, credited fallback for profit per day.
+const RING = 90002
+const ringSnapshot = structuredClone(snapshot)
+ringSnapshot.characters[0].savedRecipes.vendor = {[RING]: [1, null, 0]}
+const ringLive = structuredClone(live)
+ringLive.characters[owner].sections.ahScan.data.items.push([RING, 1000, 3, 3, 1000, [[1000, 3]]])
+ringLive.characters[owner].recipes.Tailoring.data.recipes = [{id: 2, name: 'Fixture Ring', item: RING, min: 1, max: 1, mats: [[ORE, 1]]}]
+const ringDoc = {...bigDoc, items: {...bigDoc.items, [RING]: [900, 900, 850, 0.2, 2.5]}}
+const ringRun = doc => callTool('craft_plan', {recipe: 'Fixture Ring'}, assembleState(ringSnapshot, ringLive, null,
+  doc ? {referencePrices: {region: 'US', doc}} : {}), now).structuredContent
+const ring = ringRun(ringDoc)
+assert.deepEqual([ring.plans[0].salesBasis, ring.plans[0].salesPerDay, ring.plans[0].profitPerUnitCopper, ring.plans[0].profitPerDayCopper],
+  ['region_reference', 2.5, 850, 2125])
+credited(ring.regionReference)
+const noRing = ringRun(null)
+assert.deepEqual([noRing.plans[0].salesBasis, noRing.plans[0].salesPerDay, noRing.plans[0].profitPerDayCopper], ['none', null, null])
+assert.equal(noRing.regionReference, undefined)
+
 // The descriptions and server instructions tell the assistant about the reference and its credit.
 for (const name of ['price_history', 'professions', 'craft_plan']) {
   assert.match(liveTools.find(t => t.name === name).description, /TradeSkillMaster/)
@@ -220,5 +238,7 @@ for (const name of ['price_history', 'professions', 'craft_plan']) {
 assert.match(tools.find(t => t.name === 'economy').description, /TradeSkillMaster/)
 assert.match(instructions, /Pricing data from TradeSkillMaster/)
 assert.match(instructions, /tradeskillmaster\.com/)
+assert.match(instructions, /turnover first/)
+assert.match(instructions, /no realms/)
 assert.ok(!/endorse|official/i.test(liveTools.find(t => t.name === 'price_history').description.match(/TradeSkillMaster[^.]*/)[0]))
 console.log('tsm reference prices ok')

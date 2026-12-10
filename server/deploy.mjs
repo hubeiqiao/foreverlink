@@ -5,6 +5,8 @@ import {join} from 'node:path'
 import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
+import {handle as siteRequest} from '../site/router.mjs'
+import {byteLimit, globalByteLimit, globalRequestLimit, integer, liveInterval, questionLimit, uploadLimit} from '../cloud/protocol.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const configFile = join(root, 'forever.config.json')
@@ -22,7 +24,19 @@ const cloudOrigin = 'https://mcp.wowforeverlink.com'
 // Existing ChatGPT and Claude connections and saved companion configs still use the original Worker URL.
 const cloudLegacyOrigins = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
 const cloudOriginShape = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
-const usage = 'Use npm run deploy with optional --name <worker-name>, --account-id <id>, --demo, --cloud, or --dry-run after --.'
+export async function verifySiteDownloads(upstream = fetch) {
+  const request = (path, method = 'GET') => siteRequest(new Request('https://wowforeverlink.com' + path, {method}), {upstream})
+  const latest = await request('/download/latest')
+  if (latest.ok) {
+    const tag = (await latest.text()).trim()
+    const assets = await Promise.all(['windows', 'mac', 'sha256sums'].map(
+      asset => request('/download/' + asset + '?tag=' + encodeURIComponent(tag), 'HEAD')))
+    if (assets.every(response => response.ok && response.headers.get('X-ForeverLink-Release') === tag)) return tag
+  }
+  throw new DeployError('Publish a complete immutable helper release and verify its manifest before deploying the site.')
+}
+
+const usage = 'Use npm run deploy -- with exactly one of --cloud, --staging, --demo, --site or --self-host. Add --dry-run for a local build.'
 const wrongWorker = 'The private config already points to another Worker. Use a separate checkout or update the private config first.'
 const templateOriginLine = /^OAUTH_ORIGIN = "https:\/\/forever(?:link|-mcp)\.invalid"$/m
 
@@ -66,43 +80,67 @@ export function renderDemoConfig(accountId, env = process.env) {
   }, null, 2) + '\n'
 }
 
-export function renderCloudConfig(accountId, env = process.env) {
-  const origin = env.FOREVERLINK_CLOUD_ORIGIN || cloudOrigin
+export function renderCloudConfig(accountId, env = process.env, staging = false) {
+  if (!['0', '1'].includes(env.CLOUD_ENABLED)) throw new DeployError('Set CLOUD_ENABLED explicitly to 0 or 1.')
+  const name = staging ? cloudName + '-staging' : cloudName
+  const origin = staging ? env.FOREVERLINK_STAGING_ORIGIN : env.FOREVERLINK_CLOUD_ORIGIN || cloudOrigin
+  const productionOrigins = [cloudOrigin, env.FOREVERLINK_CLOUD_ORIGIN, cloudLegacyOrigins,
+    ...String(env.FOREVERLINK_CLOUD_LEGACY_ORIGINS ?? '').split(/[\s,]+/)]
+  if (staging && (!origin || productionOrigins.includes(origin))) throw new DeployError('Set FOREVERLINK_STAGING_ORIGIN to a dedicated staging hostname.')
   if (!cloudOriginShape.test(origin)) {
     throw new DeployError('Set FOREVERLINK_CLOUD_ORIGIN to the canonical HTTPS origin without a trailing slash.')
   }
   // The default legacy origin belongs to the default deployment. A custom primary origin starts without one.
-  const legacyList = env.FOREVERLINK_CLOUD_LEGACY_ORIGINS ?? (env.FOREVERLINK_CLOUD_ORIGIN ? '' : cloudLegacyOrigins)
+  const legacyList = staging ? '' : env.FOREVERLINK_CLOUD_LEGACY_ORIGINS ?? (env.FOREVERLINK_CLOUD_ORIGIN ? '' : cloudLegacyOrigins)
   const legacy = [...new Set(legacyList.split(/[\s,]+/).filter(Boolean))].filter(value => value !== origin)
   if (legacy.some(value => !cloudOriginShape.test(value))) {
     throw new DeployError('Set FOREVERLINK_CLOUD_LEGACY_ORIGINS to canonical HTTPS origins without trailing slashes, separated by commas.')
   }
   const origins = [origin, ...legacy]
   const isWorkersDev = value => new URL(value).hostname.endsWith('.workers.dev')
-  if (origins.some(value => isWorkersDev(value) && !parseWorkersDevOrigin(value, cloudName))) {
-    throw new DeployError('Use the foreverlink-cloud Worker name in the workers.dev origin.')
+  if (origins.some(value => isWorkersDev(value) && !parseWorkersDevOrigin(value, name))) {
+    throw new DeployError(`Use the ${name} Worker name in the workers.dev origin.`)
   }
   const workersDev = origins.some(isWorkersDev)
   // Wrangler creates the DNS record and certificate for each custom domain on deploy.
   const routes = origins.filter(value => !isWorkersDev(value)).map(value => ({pattern: new URL(value).hostname, custom_domain: true}))
   return JSON.stringify({
-    name: cloudName,
+    name,
     main: '../../cloud/worker.mjs',
     compatibility_date: '2026-03-17',
     workers_dev: workersDev,
     preview_urls: false,
     ...(routes.length ? {routes} : {}),
     ...(accountId ? {account_id: accountId} : {}),
-    observability: {enabled: false},
-    secrets: {required: ['CLOUD_SIGNING_KEY']},
+    observability: {enabled: true, logs: {enabled: true, invocation_logs: false}, traces: {enabled: false}},
+    version_metadata: {binding: 'DEPLOYMENT_VERSION'},
+    ...(env.CLOUD_CPU_MS ? {limits: {cpu_ms: integer(env.CLOUD_CPU_MS, 10, 300_000, 10)}} : {}),
+    ratelimits: [
+      {name: 'ENROLLMENT_RATE', namespace_id: staging ? '41003' : '41001', simple: {limit: 90, period: 60}},
+      {name: 'REGISTRATION_RATE', namespace_id: staging ? '41004' : '41002', simple: {limit: 30, period: 60}},
+      {name: 'UPLOAD_RATE', namespace_id: staging ? '41008' : '41005', simple: {limit: 20, period: 60}},
+      {name: 'MCP_RATE', namespace_id: staging ? '41009' : '41006', simple: {limit: 60, period: 60}},
+      {name: 'SOCKET_RATE', namespace_id: staging ? '41010' : '41007', simple: {limit: 10, period: 60}},
+    ],
+    secrets: {required: ['CLOUD_SIGNING_KEY', ...(staging ? ['CLOUD_STAGING_KEY'] : [])]},
     rules: [{type: 'Text', globs: ['**/*.html']}],
     vars: {
       CLOUD_ORIGIN: origin,
       ...(legacy.length ? {CLOUD_LEGACY_ORIGINS: legacy.join(',')} : {}),
-      CLOUD_ENABLED: env.CLOUD_ENABLED ?? '0',
-      ...Object.fromEntries(['CLOUD_LIVE_INTERVAL_SECONDS', 'CLOUD_DAILY_REQUESTS', 'CLOUD_DAILY_BYTES',
-        'CLOUD_GLOBAL_DAILY_REQUESTS', 'CLOUD_GLOBAL_DAILY_BYTES',
-        'CLOUD_OPENAI_CHALLENGE'].filter(key => env[key] !== undefined).map(key => [key, env[key]])),
+      CLOUD_ENABLED: env.CLOUD_ENABLED,
+      ...(staging ? {CLOUD_SYNTHETIC_ONLY: '1'} : {}),
+      CLOUD_LIVE_INTERVAL_SECONDS: String(liveInterval(env)),
+      CLOUD_DAILY_QUESTIONS: String(questionLimit(env)),
+      CLOUD_DAILY_UPLOADS: String(uploadLimit(env)),
+      CLOUD_DAILY_BYTES: String(byteLimit(env)),
+      CLOUD_GLOBAL_DAILY_QUESTIONS: String(globalRequestLimit(env, 'read')),
+      CLOUD_GLOBAL_DAILY_UPLOADS: String(globalRequestLimit(env, 'upload')),
+      CLOUD_GLOBAL_DAILY_STATUS: String(globalRequestLimit(env, 'status')),
+      CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),
+      ...Object.fromEntries(['CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
+        'CLOUD_PREVIOUS_SIGNING_KEY_ID', 'CLOUD_PREVIOUS_SIGNING_KEY_UNTIL', 'CLOUD_SIGNUP_DAILY', 'CLOUD_ARMORY_DAILY',
+        'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
+        .filter(key => env[key] !== undefined).map(key => [key, env[key]])),
     },
     durable_objects: {bindings: [
       {name: 'ACCOUNTS', class_name: 'CloudAccount'},
@@ -133,7 +171,7 @@ function legacyPrivateEntrypoint(main) {
   if (main === 'oauth.mjs' || main === './oauth.mjs' || main === '.\\oauth.mjs') return privateMain
 }
 
-function wrangler(args, {config = wranglerFile, accountId, entrypoint} = {}) {
+function wrangler(args, {config = wranglerFile, accountId, entrypoint, allowMissingWorker = false} = {}) {
   const env = {...process.env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_SEND_METRICS: 'false'}
   if (accountId) env.CLOUDFLARE_ACCOUNT_ID = accountId
   const login = args[0] === 'login'
@@ -151,6 +189,7 @@ function wrangler(args, {config = wranglerFile, accountId, entrypoint} = {}) {
     cwd: root, encoding: 'utf8', stdio: login ? 'inherit' : 'pipe', windowsHide: true, env,
   })
   if (result.error || result.status !== 0) {
+    if (allowMissingWorker && /\[code: (?:10007|10090)\]/.test(stripVTControlCharacters(result.stderr ?? ''))) return '[]'
     if (args[0] === 'deploy' && /register a workers\.dev subdomain before publishing to workers\.dev|or register a workers\.dev subdomain here:/i.test(
       stripVTControlCharacters(`${result.stdout ?? ''}\n${result.stderr ?? ''}`))) {
       throw new DeployError('Enable a workers.dev subdomain in the Cloudflare dashboard under Workers & Pages, then rerun npm run deploy.')
@@ -306,8 +345,49 @@ async function deployDemo(dryRun, accountId) {
   }
 }
 
-async function deployCloud(dryRun, accountId) {
-  const folder = join(wranglerDir, 'cloud')
+function command(program, args) {
+  return spawnSync(program, args, {cwd: root, encoding: 'utf8', timeout: 30_000})
+}
+
+export function greenCI(runs, head) {
+  return Array.isArray(runs) && runs.some(run => run.headSha === head && run.conclusion === 'success')
+}
+
+function releaseHead(skip) {
+  const git = command('git', ['rev-parse', 'HEAD'])
+  const head = git.stdout?.trim()
+  if (git.status !== 0 || !/^[a-f0-9]{40}$/.test(head)) throw new DeployError('Could not read the exact Git HEAD.')
+  const status = command('git', ['status', '--porcelain'])
+  if (status.status !== 0 || status.stdout.trim()) throw new DeployError('Deploy from a clean checkout so that the artifact matches CI.')
+  if (skip) {
+    console.warn(`WARNING: skipping the exact-HEAD CI check for ${head}.`)
+    return head
+  }
+  const run = command('gh', ['run', 'list', '--workflow', 'ci.yml', '--commit', head, '--status', 'success', '--json', 'headSha,conclusion'])
+  let entries
+  try { entries = JSON.parse(run.stdout) } catch {}
+  if (run.status !== 0 || !greenCI(entries, head)) throw new DeployError(`CI must have a successful run for ${head}. Emergency override: --skip-ci-check.`)
+  return head
+}
+
+function hostedAccount(value) {
+  const id = value ?? process.env.CLOUDFLARE_ACCOUNT_ID
+  if (!/^[a-f0-9]{32}$/i.test(id ?? '')) throw new DeployError('Set an explicit Cloudflare account ID with --account-id or CLOUDFLARE_ACCOUNT_ID.')
+  return id
+}
+
+export function previousVersions(deployments) {
+  if (!Array.isArray(deployments)) throw new DeployError('Unexpected deployment history from Wrangler.')
+  // Wrangler emits the list oldest first.
+  const current = deployments.at(-1)
+  if (!current) return []
+  if (!Array.isArray(current.versions) || !current.versions.length || current.versions.some(({version_id, percentage}) =>
+    !/^[a-f0-9-]{36}$/i.test(version_id ?? '') || !Number.isFinite(percentage))) throw new DeployError('Could not resolve the active Worker version.')
+  return current.versions.map(({version_id, percentage}) => ({id: version_id, percentage}))
+}
+
+async function deployCloud(dryRun, accountId, staging, head, firstDeploy) {
+  const folder = join(wranglerDir, staging ? 'staging' : 'cloud')
   const config = join(folder, 'wrangler.json')
   const lock = join(folder, 'deploy-lock')
   await mkdir(folder, {recursive: true})
@@ -317,19 +397,36 @@ async function deployCloud(dryRun, accountId) {
     throw error
   }
   try {
-    const raw = renderCloudConfig(accountId)
+    const raw = renderCloudConfig(accountId, process.env, staging)
     await replacePrivate(config, raw)
     if (dryRun) {
       wrangler(['deploy', '--dry-run', '--outdir', join(folder, 'dry-run')], {config})
       console.log('ForeverLink Cloud dry run passed.')
       return
     }
-    const file = process.env.FOREVERLINK_CLOUD_SECRETS_FILE
+    const file = staging ? process.env.FOREVERLINK_STAGING_SECRETS_FILE : process.env.FOREVERLINK_CLOUD_SECRETS_FILE
+    const {vars, durable_objects: bindings, migrations, name} = JSON.parse(raw)
+    const active = previousVersions(JSON.parse(stripVTControlCharacters(
+      wrangler(['deployments', 'list', '--json'], {config, accountId, allowMissingWorker: firstDeploy}))))
+    if (!firstDeploy && !active.length) throw new DeployError('No previous version found. Use --first-deploy only for a new Worker.')
+    if (firstDeploy && active.length) throw new DeployError('The Worker already has a deployment. Omit --first-deploy.')
+    const previous = active.map(version => {
+      const details = JSON.parse(stripVTControlCharacters(
+        wrangler(['versions', 'view', version.id, '--json'], {config, accountId})))
+      const bindings = details.resources?.bindings?.filter(binding => binding.type === 'durable_object_namespace')
+        .map(({name, class_name, namespace_id, script_name}) => ({name, class_name, namespace_id, script_name}))
+      if (!bindings?.length) throw new DeployError('Could not record the existing Durable Object bindings.')
+      return {...version, bindings}
+    })
+    const record = {name, accountId, head, previous, bindings, migrations, at: new Date().toISOString(),
+      capacity: Object.fromEntries(Object.entries(vars).filter(([key]) => key.includes('DAILY') || key.endsWith('_PAUSED') || key === 'CLOUD_ENABLED'))}
+    const recordFile = join(folder, `release-${Date.now()}.json`)
+    await replacePrivate(recordFile, JSON.stringify(record, null, 2) + '\n')
     const output = wrangler(['deploy', ...(file ? ['--secrets-file', file] : [])], {config, accountId})
-    if (!/^Current Version ID: /m.test(stripVTControlCharacters(output))) {
-      throw new DeployError('Wrangler did not confirm the ForeverLink Cloud version.')
-    }
-    const {vars} = JSON.parse(raw)
+    const version = /^Current Version ID: ([a-f0-9-]{36})/im.exec(stripVTControlCharacters(output))?.[1]
+    if (!version) throw new DeployError('Wrangler did not confirm the ForeverLink Cloud version.')
+    await replacePrivate(recordFile, JSON.stringify({...record, version}, null, 2) + '\n')
+    console.log(`Rollback record written to ${recordFile}`)
     console.log(`ForeverLink Cloud MCP URL: ${vars.CLOUD_ORIGIN}/mcp`)
     for (const legacy of vars.CLOUD_LEGACY_ORIGINS?.split(',') ?? []) console.log(`Still served for existing connections: ${legacy}/mcp`)
   } finally {
@@ -340,7 +437,9 @@ async function deployCloud(dryRun, accountId) {
 async function main(args) {
   let options
   try { options = parseArgs({args, options: {
-    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, cloud: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
+    name: {type: 'string'}, 'account-id': {type: 'string'}, demo: {type: 'boolean'}, cloud: {type: 'boolean'},
+    staging: {type: 'boolean'}, site: {type: 'boolean'}, 'self-host': {type: 'boolean'}, 'dry-run': {type: 'boolean'},
+    'skip-ci-check': {type: 'boolean'}, 'first-deploy': {type: 'boolean'},
   }}).values }
   catch { throw new DeployError(usage) }
   if (options.name !== undefined && !isWorkerName(options.name)) {
@@ -349,13 +448,29 @@ async function main(args) {
   if (options['account-id'] !== undefined && !/^[a-f0-9]{32}$/i.test(options['account-id'])) {
     throw new DeployError('Use a 32-character hexadecimal Cloudflare account ID with --account-id.')
   }
-  if (options.cloud) {
-    if (options.demo || options.name !== undefined) throw new DeployError('Use --cloud by itself with optional --dry-run or --account-id.')
-    return deployCloud(options['dry-run'], options['account-id'])
+  const targets = ['cloud', 'staging', 'demo', 'site', 'self-host'].filter(target => options[target])
+  if (targets.length !== 1) throw new DeployError(usage)
+  if (options.name && !options['self-host']) throw new DeployError('--name applies only to --self-host.')
+  if (options['first-deploy'] && !(options.cloud || options.staging)) throw new DeployError('--first-deploy applies only to hosted Cloud targets.')
+  const dryRun = options['dry-run']
+  if (dryRun && options['skip-ci-check']) throw new DeployError('--skip-ci-check applies only to a live deployment.')
+  let accountId = options['account-id']
+  if (options.cloud || options.staging) {
+    if (!['0', '1'].includes(process.env.CLOUD_ENABLED)) throw new DeployError('Set CLOUD_ENABLED explicitly to 0 or 1.')
+    if (!dryRun) accountId = hostedAccount(accountId)
+    const head = dryRun ? undefined : releaseHead(options['skip-ci-check'])
+    return deployCloud(dryRun, accountId, options.staging, head, options['first-deploy'])
   }
-  if (options.demo) {
-    if (options.name !== undefined) throw new DeployError('The demo uses the reserved Worker name foreverlink-demo. Omit --name.')
-    return deployDemo(options['dry-run'], options['account-id'])
+  if (!dryRun) releaseHead(options['skip-ci-check'])
+  if (options.demo) return deployDemo(dryRun, accountId)
+  if (options.site) {
+    if (!dryRun) await verifySiteDownloads()
+    const config = join(root, 'site', 'wrangler.site.toml')
+    const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : []
+    const output = wrangler(['deploy', ...args], {config, accountId})
+    if (!dryRun && !/^Current Version ID: /m.test(stripVTControlCharacters(output))) throw new DeployError('Wrangler did not confirm the site version.')
+    console.log(dryRun ? 'Site dry run passed.' : 'Site Worker version confirmed.')
+    return
   }
   await mkdir(wranglerDir, {recursive: true})
   if (options['dry-run']) {

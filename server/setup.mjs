@@ -385,8 +385,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     let deployed = false
     let deployApproved = false
     const cloud = mode === '4'
-    let pairing
-    let connector = 'https://mcp.wowforeverlink.com/mcp'
+    const connector = 'https://mcp.wowforeverlink.com/mcp'
     const pythonOptions = {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000}
     if (mode === '1') {
       try {
@@ -423,7 +422,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
           note('Cloudflare Worker', 'deployment planned')
         } else {
           const dependencies = hasDependencies(true, repo) || npm(['ci', '--include=dev']).status === 0
-          const result = dependencies ? npm(['run', 'deploy'], {stdio: ['inherit', 'pipe', 'pipe']}) : null
+          const result = dependencies ? npm(['run', 'deploy', '--', '--self-host'], {stdio: ['inherit', 'pipe', 'pipe']}) : null
           const mcpUrl = result?.stdout?.match(/^MCP URL: (https:\/\/[a-z0-9.-]+\/mcp)\r?$/m)?.[1]
           deployed = result?.status === 0
           if (deployed) {
@@ -444,21 +443,13 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
         note('Cloudflare Worker', 'deployment skipped')
       }
     } else if (cloud) {
-      print('The companion starts at sign-in and uploads your selected character’s data to ForeverLink Cloud.')
-      if (dryRun) {
-        print('Would register with ForeverLink Cloud and request a pairing code.')
-      } else {
-        const registered = run(python, [join(repo, 'companion', 'companion.py'), '--register-cloud'], pythonOptions)
-        pairing = registered.stdout?.match(/^Pairing code: ([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8})\r?$/m)?.[1]
-        connector = registered.stdout?.match(/^Add (https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/mcp) as a custom connector /m)?.[1] ?? connector
-        if (registered.status !== 0 || !pairing) {
-          const status = registered.stderr?.match(/\(HTTP (\d{3})(?:, retry in (\d+) seconds)?\)\./)
-          throw new SetupError(status
-            ? `ForeverLink Cloud setup returned HTTP ${status[1]}${status[2] ? `. Retry in ${status[2]} seconds` : ''}.`
-            : 'ForeverLink Cloud setup failed. Check your connection and run setup again.')
-        }
+      print('The companion starts at sign-in. Approve your WoW account in ForeverLink Pairing to start uploads.')
+      if (!dryRun) {
+        const prepared = run(python, [join(repo, 'installer', 'foreverlink_setup.py'), '--game', game,
+          '--prepare-cloud-config', config], pythonOptions)
+        if (prepared.status !== 0) throw new SetupError('Could not prepare ForeverLink Pairing. Check the selected game folder and run setup again.')
       }
-      note('ForeverLink Cloud', dryRun ? 'registration planned' : 'account ready')
+      note('ForeverLink Cloud', 'waiting for approval in ForeverLink Pairing')
     } else {
       print('Add the following MCP server entry to your client settings:')
       print(JSON.stringify({mcpServers: {forever: entry}}, null, 2))
@@ -470,16 +461,17 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       ? 'Start ForeverLink at sign-in and upload your WoW character data to your Worker?'
       : 'Start ForeverLink at sign-in to keep capturing game data on this computer?')
     if (dryRun) {
-      print('Would run companion/companion.py --local --once.')
+      if (!cloud) print('Would run companion/companion.py --local --once.')
       if (installAtLogin) print(`Would run companion/launch_agent.py --install${uploadPrompt || cloud ? '' : ' --local'}.`)
       print('Would run npm run health.')
       note('Local capture and health', 'checks planned')
     } else {
       print('Checking character capture and companion health on this computer…')
-      const capture = run(python, [join(repo, 'companion', 'companion.py'), '--local', '--once'], pythonOptions)
-      const running = capture.stderr?.includes('Companion is already running for this state directory.')
-      const captureStatus = capture.status === 0 ? (running ? 'companion already running' : 'completed') : 'needs attention'
-      note('Local capture', captureStatus)
+      if (!cloud) {
+        const capture = run(python, [join(repo, 'companion', 'companion.py'), '--local', '--once'], pythonOptions)
+        const running = capture.stderr?.includes('Companion is already running for this state directory.')
+        note('Local capture', capture.status === 0 ? (running ? 'companion already running' : 'completed') : 'needs attention')
+      }
       if (installAtLogin) {
         const flags = deployed || cloud ? ['--install'] : ['--install', '--local']
         const result = run(python, [join(repo, 'companion', 'launch_agent.py'), ...flags], pythonOptions)
@@ -491,17 +483,14 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       note('Health check', `${health.status === 0 ? 'passed' : 'needs attention'}${status ? '. ' + status : ''}`)
     }
     if (!installAtLogin || dryRun) note('Start at sign-in', installAtLogin ? 'installation planned' : 'skipped')
-    // Linking the default browser lets AI apps connect there with one Allow and no code. ForeverLink Pairing, a page
-    // the companion serves on this computer, links another browser or shows a code for other devices.
-    let browserLinked = false
     if (cloud && dryRun) {
-      print('Would link your default browser to ForeverLink Cloud and add a ForeverLink Pairing shortcut to the desktop.')
+      print('Would open the local ForeverLink Pairing page and add its desktop shortcut.')
     } else if (cloud) {
       const companion = join(repo, 'companion', 'companion.py')
-      browserLinked = run(python, [companion, '--link-browser'], pythonOptions).status === 0
       const shortcut = run(python, [companion, '--pairing-shortcut'], pythonOptions)
-      note('Browser', browserLinked ? 'linked, no code needed' : 'not linked, use the pairing code')
-      note('ForeverLink Pairing', shortcut.status === 0 ? 'desktop shortcut added' : `open ${pairPage} while the companion runs`)
+      const opened = run(python, [companion, '--pair-page', '--open-only'], pythonOptions)
+      note('ForeverLink Pairing', opened.status === 0 ? 'opened for approval'
+        : shortcut.status === 0 ? 'open the desktop shortcut' : `open ${pairPage} while the companion runs`)
     }
     print('\nSetup checklist')
     checklist.forEach(print)
@@ -509,14 +498,10 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     print('1. Restart WoW if it was open during setup, then enable ForeverLink on the character selection screen.')
     print('2. Log in to the character you want to connect and run /reload.')
     print('3. Type /flk to confirm the addon is active. Run /flk sync if the live capture is missing.')
-    print('4. Run setup again to recheck health if the first check needs a character capture.')
+    if (cloud) print('4. In ForeverLink Pairing, click Approve and link this browser, then click Confirm link.')
+    if (!cloud) print('4. Run setup again to recheck health if the first check needs a character capture.')
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
-    if (cloud && pairing) {
-      print(`\nAdd ${connector} as a custom connector in ChatGPT, Claude or another AI app and choose Connect.`)
-      if (browserLinked) print('Your browser is linked: on the ForeverLink page, choose Allow read access. No code needed.')
-      print(`${browserLinked ? 'In another browser or on another device, enter' : 'Enter'} this pairing code: ${pairing}. One code connects up to 6 apps within 30 minutes.`)
-      print(`For a new code or to link another browser, open the ForeverLink Pairing shortcut on your desktop or ${pairPage}`)
-    }
+    if (cloud) print(`Add ${connector} as a custom connector in your AI app and choose Allow read access.`)
     if (deployed && !installAtLogin) {
       print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)
     }

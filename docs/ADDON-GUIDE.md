@@ -2,11 +2,13 @@
 
 English | [简体中文](ADDON-GUIDE.zh-CN.md)
 
-The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.9 for WoW Forever (interface 16001).
+The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.10 for WoW Forever (interface 16001).
 
 ## Install
 
-Install it from any of these sites. Pick the **Forever** game version where the site asks.
+Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to link your browser and connect your assistant.
+
+For an addon-only install, use one of these sites. Pick the **Forever** game version where the site asks.
 
 - [CurseForge](https://www.curseforge.com/wow/addons/foreverlink)
 - [Wago](https://addons.wago.io/addons/foreverlink)
@@ -16,7 +18,7 @@ To install by hand, copy the `addon/ForeverLink` folder from this repository int
 
 Restart the game if it was open, make sure **ForeverLink** is enabled in the AddOns list on the character screen, log in and run `/reload` once.
 
-The addon only writes data. To send it to an assistant you also need the companion: run `npm run setup` (or `Setup-ForeverLink.cmd` on Windows) and choose ForeverLink Cloud, self-hosted or a local client. See the [Quick start](../README.md#quick-start).
+For source installs and self-hosting, see the [Quick start](../README.md#quick-start).
 
 ## What it records
 
@@ -29,6 +31,7 @@ Everything is about your own character. Records update when the game reports a c
 | Stats, resistances and buffs | Gear or buffs change, and again when combat ends |
 | Bags and gold | Your bags or money change |
 | Bank | You open the bank |
+| Mailbox items, money and COD | You open the mailbox |
 | Quests | Your quest log changes; NPC dialogs also record which quests an NPC offers |
 | Professions and recipes | Skills change or you open a profession window |
 | Reputation, talents and legacy tree | They change |
@@ -43,11 +46,11 @@ Everything is about your own character. Records update when the game reports a c
 
 When you enter the world, the addon also sends a full copy of every area above, a status record, and a heartbeat every two minutes so the companion can tell "nothing changed" from "the addon stopped".
 
-It does not record chat text, macro text, other players' names or mail senders. Auction mail is read only for your own sales, expiries and cancellations.
+It does not record chat text, macro text, mail text or subjects, other players' names or mail senders. The mailbox read keeps each letter's items, money, COD, days left and kind (auction, your own character, another player or the game), plus the sender's name only when it is one of your own characters.
 
 ### What the addon changes in your client
 
-- **Chat logging.** After every loading screen the addon turns on the game's chat log (`Logs/WoWChatLog.txt`). The companion reads only ForeverLink's own test markers from it. The addon has no setting to stop this; `/chatlog` turns it off until the next loading screen.
+- **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
 - **Combat logging.** In dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights. When you leave, it turns logging off again, but only if it was the one that turned it on.
 - **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. `/flk pad` changes the count.
 
@@ -57,7 +60,7 @@ The addon writes each record as a line in `Logs/General.log` through the game's 
 
 The addon also keeps the newest record of each kind in its saved variables (`WTF/Account/<account>/SavedVariables/ForeverLink.lua`, plus a per-character file for auctions, recipes and NPC quest offers). The game writes saved variables only at `/reload`, logout or exit. The companion checks them, and other addons' saved data, every 5 minutes. When the game is closed, assistants see these last saved records.
 
-With ForeverLink Cloud, the companion uploads live changes at the interval the service sets (30 seconds by default) and uploads saved snapshots when they change. A self-hosted Worker accepts live uploads every 2 seconds.
+With ForeverLink Cloud, the companion keeps one connection open while you play and sends the latest live data when your assistant asks. If the live connection is unavailable, the service uses the last upload while the helper sends changed data at the interval the service sets. Saved snapshots upload when they change. With a self-hosted Worker, the helper uploads live state at most once every 2 seconds.
 
 ## When data refreshes
 
@@ -65,6 +68,7 @@ With ForeverLink Cloud, the companion uploads live changes at the interval the s
 | --- | --- |
 | Gear, bags, gold, quests, position, buffs | Nothing: 1–3 seconds |
 | Bank contents | Open the bank |
+| Mailbox contents | Open the mailbox |
 | Recipes | Open the profession window |
 | Auction prices | Run a scan with Auctionator or DungeonsForeverProf, then close the auction house |
 | Repair cost | Open a merchant |
@@ -80,6 +84,7 @@ The addon has no options panel. Everything is a `/flk` command, and settings are
 
 | Command | What it does |
 | --- | --- |
+| `/flk guide` | Reopens the in-game picture setup guide. |
 | `/flk` | Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
 | `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |
@@ -99,7 +104,7 @@ The addon has no options panel. Everything is a `/flk` command, and settings are
 
 **Completed quests or other addons' data are old.** Saved data reaches the companion only after `/reload` or logout. Wait up to 5 minutes afterwards.
 
-**It shows the wrong character.** The companion chooses a character when it starts. Log in with the character you want, `/reload`, then restart the companion. You can also set `character.name` in your private config ([details](../README.md#quick-start)).
+**It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the installed helper with `--choose-account` and approve the new account in ForeverLink Pairing. For local source installs, see [character discovery](../README.md#quick-start).
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 

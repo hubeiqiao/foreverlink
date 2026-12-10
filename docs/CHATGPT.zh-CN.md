@@ -2,28 +2,28 @@
 
 [English](CHATGPT.md) | 简体中文
 
-请使用允许添加自定义 MCP 服务器的 ChatGPT 套餐或工作区，在网页版操作。先安装 Node.js 22.12+、Python 3.10+ 和 ForeverLink 插件，并把 ForeverLink 放在长期使用的目录下，方便自启动找到它。见[快速开始](../README.zh-CN.md#快速开始)第 1–3 步。
+请使用允许添加自定义 MCP 服务器的 ChatGPT 套餐或工作区，在网页版操作。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
 
 ## ForeverLink Cloud（最简单）
 
-ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://mcp.wowforeverlink.com/privacy)
+ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://wowforeverlink.com/zh/privacy)
 
-1. 在 ForeverLink 目录运行 `python3 companion/companion.py --register-cloud`，注册并获取八位配对码。在 Windows 上可用 `python`。
-2. 登录角色，执行 `/reload`。准备好向 ForeverLink Cloud 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`，让伴侣程序在登录后自动上传。
-3. 用 `https://mcp.wowforeverlink.com/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)。一个配对码 30 分钟内最多可连接六个应用。需要新码时，在伴侣程序运行期间打开 **ForeverLink Pairing**（`http://127.0.0.1:47615/`，安装向导也会在桌面放一个快捷方式），或运行 `python3 companion/companion.py --pair`。
+1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
+2. 登录游戏并输入 `/reload`。在安装后打开的「ForeverLink 配对」页核对角色，点 **批准并关联此浏览器**，再点 **确认关联**。如果 ChatGPT 在另一个网页浏览器里，请在确认前点 **AI 在另一个浏览器的网页里？复制链接**，到那个浏览器打开链接并确认。关闭配对页后，双击桌面上的 **ForeverLink Pairing** 快捷方式可重新打开。
+3. 用 `https://mcp.wowforeverlink.com/mcp` [添加自定义连接器](#把-foreverlink-添加到-chatgpt)，在 ForeverLink 授权页点 **允许读取**。
 4. 新开对话，[检查连接](#检查连接)。
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。
 
 ## 自托管 Cloudflare
 
-用免费的 Cloudflare 账号部署 Worker，把数据存储在自己的 Worker 里。
+用免费的 Cloudflare 账号部署 Worker，把数据存储在自己的 Worker 里。先按[源码快速开始](../README.zh-CN.md#快速开始)安装 Node.js、Python 和插件。
 
 在 ForeverLink 目录下运行：
 
 ```sh
 npm ci
-npm run deploy
+npm run deploy -- --self-host
 ```
 
 在弹出的浏览器窗口里登录 Cloudflare。如果 Cloudflare 提示需要子域名，先到 **Workers & Pages** 里开通 `workers.dev` 子域名。命令会部署一个名为 `foreverlink` 的 Worker，并打印出 MCP 地址：
@@ -36,7 +36,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 登录角色后执行 `/reload`。准备好向自己的 Worker 发送数据后，运行 `python3 companion/companion.py --once`。首次上传成功后，运行 `python3 companion/launch_agent.py --install`。用部署命令打印的地址，按下面的步骤添加连接器。
 
-如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy`。
+如果 ChatGPT 报的回调地址不是 `https://chatgpt.com/connector_platform_oauth_redirect`，就在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 改成它报的那个地址，然后重新运行 `npm run deploy -- --self-host`。
 
 ## 把 ForeverLink 添加到 ChatGPT
 
@@ -54,7 +54,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 4. 看完风险提示，勾选 **I understand and want to continue**，然后创建。
 5. 打开刚创建的连接器，检查工具列表。如果出现 **Install** 就点击它，然后选择 **Connect**。
-6. 使用 ForeverLink Cloud 时，确认授权页面的域名是 `mcp.wowforeverlink.com`，亲自输入配对码，点 **Continue**，再选择 **Allow read access**。使用自托管 Worker 时，确认域名是你自己的 `workers.dev` 地址，把私有 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，然后点 **Allow**。
+6. 使用 ForeverLink Cloud 时，确认授权页面的域名是 `mcp.wowforeverlink.com`，核对角色，再点 **允许读取**。如果当前浏览器还未关联，请从桌面打开 **ForeverLink Pairing** 快捷方式，按上面的步骤完成关联。使用自托管 Worker 时，确认域名是你自己的 `workers.dev` 地址，把私有 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，然后点 **Allow**。
 
 ## 检查连接
 
@@ -62,7 +62,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 > 你能看到我角色的哪些数据来源？
 
-确认 ChatGPT 调用了 `character` 的 `sources` 视图，并显示插件实时数据的近期时间戳。如果它说数据离线，检查 companion 有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
+确认 ChatGPT 调用了 `character` 的 `sources` 视图，并显示插件实时数据的近期时间戳。如果它说数据离线，检查 助手有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
 
 ## 开始提问
 
@@ -86,4 +86,4 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 - **App name** 和 **App description** 决定 `@` 列表里显示的名字和描述。
 - 点 **Refresh tools**，从连接器重新加载工具。
-- **Uninstall** 会断开 ChatGPT。要删除托管数据，运行 `python3 companion/companion.py --delete-cloud-account`。要删除自托管数据，在 Cloudflare 删除 Worker、Durable Object 和 OAuth KV 命名空间。见[常见问题](../README.zh-CN.md#常见问题)。
+- **Uninstall** 会断开 ChatGPT。要删除托管数据，按[支持页面](https://mcp.wowforeverlink.com/zh/support)运行 Windows 或 macOS 命令。如果从源码安装，运行 `python3 companion/companion.py --delete-cloud-account`。要删除自托管数据，在 Cloudflare 删除 Worker、Durable Object 和 OAuth KV 命名空间。见[常见问题](../README.zh-CN.md#常见问题)。

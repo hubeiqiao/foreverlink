@@ -21,6 +21,6 @@
     "deploy": "node server/deploy.mjs",
     "plugin": "node scripts/build-plugin.mjs",
     "review-account": "node scripts/review-account.mjs",
-    "site": "wrangler deploy -c site/wrangler.site.toml"
+    "site": "node server/deploy.mjs --site"
   }
 }

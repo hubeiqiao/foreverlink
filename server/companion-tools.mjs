@@ -16,10 +16,25 @@ export const companionTools = [
     {lang, spec: {type: 'string', enum: ['bm', 'mm', 'surv'], description: 'Optional Hunter specialization override.'}}),
   tool('raid_ready', 'Raid readiness', 'See announced Forever raids, entry requirements, reputation gates and observed character readiness.',
     {lang, instance: {type: 'string', description: 'A Forever raid name, such as Barrow Deeps, Hyjal Summit or Onyxia.'}}),
-  tool('my_combat', 'My encounter performance', 'Read damage, DPS, abilities and deaths from completed encounters with attributable owner or pet activity.',
+  tool('my_combat', 'My encounter performance', 'Read damage, DPS, abilities, deaths, casts and idle time, mana, damage taken, boss versus adds damage, anonymous group rank and addon-reported threat from completed encounters with attributable owner or pet activity.',
     {lang, limit: {type: 'integer', minimum: 1, maximum: 20}, instance: {type: 'string'}}),
   tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
 ]
+const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. casts: total and perMinute count the player’s successful casts; ' +
+  'activePct is the share of the fight not idle, where idle is any gap beyond 2.5 s between the player’s casts, cast starts, swings ' +
+  'or shots (a cast start to its own cast success counts as active; channels and movement can read as idle). ' +
+  'mana.pct is mana percent at the end of each bucketSeconds window (null where no sample), below10At is when mana first fell under 10%, ' +
+  'gains counts mana energize events to the player such as potions. taken is damage the player took by source ability (id 0 Melee, -1 environment); ' +
+  'killedBy is the last hit before each death. split divides player and pet damage between the boss (the creature the whole group damaged ' +
+  'most, or one named like the encounter) and adds. rank is the player’s place by player+pet damage among all players seen in the log, ' +
+  'with sharePct of the group total; no other player is identified. threat is the addon’s reading of the player’s own threat ' +
+  'against the target and boss units: maxPct is the highest scaled threat percent (100 means the player pulled aggro), ' +
+  'aggroCount how many times the player became the one being attacked, samples the number of reads (at most two a second).'
+const MANA_NOTES = {
+  advanced_log_off: 'No mana data: turn on Advanced Combat Logging in System > Network for mana curves.',
+  no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
+}
+const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon 0.4.10 or newer and a game client with UnitDetailedThreatSituation.'
 export const companionNames = new Set(companionTools.map(t => t.name))
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -41,6 +56,20 @@ const HUNTER_SHOTS = new Set([
   3034, 14279, 14280, 3043, 5116, 19503, 19801, // Other stings and shots
 ])
 
+const priceHistoryDays = new WeakMap()
+export function newestPriceHistoryDay(history) {
+  if (!history || typeof history !== 'object') return -Infinity
+  if (priceHistoryDays.has(history)) return priceHistoryDays.get(history)
+  let newest = -Infinity
+  for (const house of Object.values(history)) {
+    for (const days of Object.values(house)) {
+      for (const [day] of days) if (day > newest) newest = day
+    }
+  }
+  priceHistoryDays.set(history, newest)
+  return newest
+}
+
 function onboarding({live, snapshot, char, id, c, now, tools, db, gear, histories, args}) {
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
     [name, {as_of: iso(s.eventTime), source: s.source}]))
@@ -56,8 +85,7 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
   const [cash, cashAt] = characterCash(snapshot, char, c)
   const p = c?.sections?.player?.data
   const scans = snapshot?.auctionScans?.[char?.auctionMarket] || {}
-  const priceDays = Object.values(live?.priceHistory?.[id] || {}).flatMap(house =>
-    Object.values(house).flatMap(days => days.map(([day]) => day)))
+  const newestPriceDay = newestPriceHistoryDay(live?.priceHistory?.[id])
   return {
     character: id ? {id, name: p?.name ?? null, realm: p?.realm ?? null, level: p?.level ?? char?.level ?? null,
       class: p?.class ?? char?.job ?? null, race: char?.race ?? null, zone: (args.lang === 'en' ? placeName(db, p?.zone,
@@ -70,7 +98,7 @@ function onboarding({live, snapshot, char, id, c, now, tools, db, gear, historie
       snapshotFiles: snapshot?.savedUTC ?? {}, characterSections: char?.context?.saved_at ?? {},
       snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
       savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
-      livePriceHistory: iso(Math.max(...priceDays) * 86400),
+      livePriceHistory: iso(newestPriceDay * 86400),
       questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
       gearDatabase: gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
       combatAndFarmHistory: histories ?? null,
@@ -322,14 +350,22 @@ function combat({encounters, args, snapshot, base, db}) {
       (requested && instanceInfo(r.instance)?.name === requested.name)))
     .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
+  const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
   return {...base, status: rows.length ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime),
     ...(rows.length ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
-      return {...r, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
+      const {manaReason, ...rest} = r
+      return {...rest, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
-        abilities: r.abilities.map(a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name}))}
+        abilities: r.abilities.map(named),
+        ...(r.casts ? {casts: {...r.casts, abilities: (r.casts.abilities ?? []).map(named)},
+          mana: r.mana ?? null, ...(r.mana ? {} : {manaNote: MANA_NOTES[manaReason] ?? MANA_NOTES.advanced_log_off}),
+          taken: {...r.taken, abilities: (r.taken?.abilities ?? []).map(named), killedBy: (r.taken?.killedBy ?? []).map(named)},
+          rank: r.rank ?? null} : {metricsNote: 'Recorded by an older companion: no casts, mana, damage taken, boss/adds split or rank.'}),
+        threat: r.threat ?? null, ...(r.threat ? {} : {threatNote: THREAT_NOTE})}
     }),
   }
 }

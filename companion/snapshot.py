@@ -36,6 +36,23 @@ def parse(b, *, single_table=False):
   if advance()!=b'=':raise ValueError()
   d[x.decode()]=val(advance())
  return d
+def read_saved(p, *, strict=False):
+    """Read a save without accepting links in the WoW account subtree."""
+    from helper_mark import redirected
+
+    root = next((parent for parent in p.parents if parent.name == 'WTF'), None)
+    components = (p, *p.parents) if root is not None else (p,)
+    for component in components:
+        try:
+            if redirected(component.lstat()):
+                raise PermissionError('A WoW save path contains a filesystem redirect.')
+        except FileNotFoundError:
+            return {}
+        if component == root:
+            break
+    return read(p, strict=strict)
+
+
 def read(p, *, strict=False):
     try:
         return parse(p.read_bytes())
@@ -222,7 +239,7 @@ def snapshot(config=None, player=None):
         path = saved_dir / (name + '.lua')
         if path.exists():
             saved[alias + name] = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat()
-        data = read(path, strict=name in ('BagBrother', 'ForeverLink'))
+        data = read_saved(path, strict=name in ('BagBrother', 'ForeverLink'))
         return data if key is None else data.get(key, {})
 
     bags_by_realm = load('BagBrother', 'BrotherBags')
@@ -308,7 +325,7 @@ def snapshot(config=None, player=None):
     if faction:
         observations = owner_instance_observations(config.state_dir / 'live-state.json', player.id)
         character['context'] = read_character_context(
-            saved_dir, addons, read, player.bucket, faction, now, character['questieCompleted'],
+            saved_dir, addons, read_saved, player.bucket, faction, now, character['questieCompleted'],
             observations, job=job, level=character['level'], name=player.name, realm_name=player.realm,
         )
     selected = sorted(history, key=lambda item: (item not in wanted, item))[:HISTORY_ITEMS]

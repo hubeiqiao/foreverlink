@@ -13,8 +13,12 @@ rules = [
 ]
 
 # The launch film and its posters (site/public/media). /media/* runs the Worker first so it can answer
-# HTTP Range requests (Safari needs 206 responses to play video); the files come from the ASSETS binding.
+# HTTP Range requests (Safari needs 206 responses to play video). The Worker sets the type and cache
+# lifetime for the guide images too. Both load their files from the ASSETS binding.
+[version_metadata]
+binding = "DEPLOYMENT_VERSION"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/media/*"]
+run_worker_first = ["/media/*", "/guide/*.webp"]

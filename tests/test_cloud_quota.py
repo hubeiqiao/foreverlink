@@ -118,7 +118,7 @@ class CloudQuotaTests(unittest.TestCase):
         (_, first, plain), (_, second, packed) = [r for r in opener.requests if r[0] == '/live']
         self.assertNotIn('Content-encoding', plain)
         self.assertEqual(packed['Content-encoding'], 'gzip')
-        self.assertEqual(json.loads(gzip.decompress(second)), synthetic_live(2))
+        self.assertEqual(json.loads(gzip.decompress(second)), live.project_upload(synthetic_live(2)))
         self.assertLess(len(second), len(first) / 4)
         self.assertTrue((self.root / 'cloud-gzip').exists())
 
@@ -153,9 +153,9 @@ class CloudQuotaTests(unittest.TestCase):
             clock.return_value += 300
             refresh(config, None)
             self.assertEqual(requests, ['/snapshot'])
-            with self.assertRaisesRegex(ValueError, 'daily quota'):
+            with self.assertRaisesRegex(ValueError, 'uploads resume at'):
                 refresh(config, None, manual=True)
-            clock.return_value += 3600
+            clock.return_value += 3661
             refresh(config, None)
         self.assertEqual(requests, ['/snapshot', '/snapshot'])
 
@@ -174,7 +174,7 @@ class CloudQuotaTests(unittest.TestCase):
             uploader.open = opener
             clock.return_value = 3600
             self.assertFalse(uploader.send(synthetic_live(2), b'{}', 'same'))
-            clock.return_value = 3701
+            clock.return_value = 3761
             self.assertTrue(uploader.send(synthetic_live(3), b'{}', 'same'))
         self.assertTrue((self.root / 'cloud-pause').exists())
 

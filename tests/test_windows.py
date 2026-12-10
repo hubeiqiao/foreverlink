@@ -24,15 +24,20 @@ WINDOWS_OS = SimpleNamespace(**{**vars(os), 'name': 'nt'})
 POSIX_OS = SimpleNamespace(**{**vars(os), 'name': 'posix'})
 
 
+def inbox(name):
+    return rf'C:\Windows\System32\{name}.exe'
+
+
 def fake_alias(name, realm):
     return f'id-{name}'
 
 
 class WindowsSidTest(unittest.TestCase):
     def sid_from(self, output):
-        with patch.object(processes.subprocess, 'check_output', return_value=output) as command:
+        with patch.object(processes, 'windows_utility', side_effect=inbox), \
+                patch.object(processes.subprocess, 'check_output', return_value=output) as command:
             sid = processes.windows_sid()
-        self.assertEqual(command.call_args.args[0], ['whoami', '/user', '/fo', 'csv', '/nh'])
+        self.assertEqual(command.call_args.args[0], [inbox('whoami'), '/user', '/fo', 'csv', '/nh'])
         return sid
 
     def test_reads_sid_from_whoami_csv_in_any_code_page(self):
@@ -63,6 +68,7 @@ class WindowsSidTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'forever.config.json'
             with patch.object(cloud_client, 'os', WINDOWS_OS), patch.object(processes, 'os', WINDOWS_OS), \
+                    patch.object(processes, 'windows_utility', side_effect=inbox), \
                     patch.object(processes.subprocess, 'check_output',
                                  return_value=b'\r\n"pc\\y\x81n","' + SID.encode() + b'"\r\n') as whoami, \
                     patch.object(processes.subprocess, 'run', side_effect=run):
@@ -70,9 +76,27 @@ class WindowsSidTest(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'cloud': True})
         self.assertEqual(whoami.call_args.kwargs['creationflags'] & processes.CREATE_NO_WINDOW, processes.CREATE_NO_WINDOW)
         (args, options), = calls
-        self.assertEqual(args[0], 'icacls')
+        self.assertEqual(args[0], inbox('icacls'))
         self.assertEqual(args[-1], f'*{SID}:(F)')
         self.assertEqual(options['creationflags'] & processes.CREATE_NO_WINDOW, processes.CREATE_NO_WINDOW)
+
+
+    def test_acl_failure_never_writes_a_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'forever.config.json'
+            path.write_text('existing')
+            def failed(command, **options):
+                self.assertTrue(options['check'])
+                self.assertEqual(Path(command[1]).read_bytes(), b'')
+                raise subprocess.CalledProcessError(5, command)
+            with patch.object(cloud_client, 'os', WINDOWS_OS), \
+                    patch.object(processes, 'windows_sid', return_value=SID), \
+                    patch.object(processes, 'windows_utility', side_effect=inbox), \
+                    patch.object(processes, 'run', side_effect=failed):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    cloud_client.write_private_config(path, {'cloud_token': TOKEN})
+            self.assertEqual(path.read_text(), 'existing')
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
 
 @unittest.skipUnless(os.name == 'nt', 'needs Windows')
@@ -81,7 +105,7 @@ class RealWindowsTest(unittest.TestCase):
 
     def test_real_whoami_and_tasklist(self):
         self.assertRegex(processes.windows_sid(), r'^S-1-(?:\d+-)+\d+$')
-        response = processes.run(['tasklist', '/NH', '/FO', 'CSV'], capture_output=True, text=True,
+        response = processes.run([processes.windows_utility('tasklist'), '/NH', '/FO', 'CSV'], capture_output=True, text=True,
                                  errors='replace', timeout=30)
         self.assertEqual(response.returncode, 0)
         self.assertIn('.exe', response.stdout.lower())
@@ -107,10 +131,15 @@ class HiddenConsoleTest(unittest.TestCase):
                                                   'subprocess.call(', 'subprocess.check_call(', 'os.system(')):
                     offenders.append(f'{path.name}:{number}')
         # sync.py reads the macOS Keychain only on darwin.
-        self.assertEqual(offenders, ['sync.py:167'])
+        self.assertEqual([name.split(':')[0] for name in offenders], ['sync.py'])
+        line = int(offenders[0].split(':')[1])
+        sync = (root / 'sync.py').read_text().splitlines()
+        self.assertIn("sys.platform == 'darwin'", sync[line - 2])
+        self.assertIn("'/usr/bin/security'", sync[line])
 
     def test_tasklist_is_hidden(self):
         with patch.object(live.sys, 'platform', 'win32'), patch.object(processes, 'os', WINDOWS_OS), \
+                    patch.object(processes, 'windows_utility', side_effect=inbox), \
                 patch.object(live.subprocess, 'run',
                              return_value=subprocess.CompletedProcess([], 0, stdout='')) as command:
             live.game_running(Path('/synthetic/_forever_'))
@@ -151,6 +180,7 @@ class WindowsCloudGearTest(unittest.TestCase):
             return nullcontext(Mock(status=204, headers={}))
 
         with patch.object(live.sys, 'platform', 'win32'), \
+                patch.object(processes, 'windows_utility', side_effect=inbox), \
                 patch.object(live.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=tasklist)), \
                 patch.object(live, 'State', partial(live.State, now=lambda: self.now)), \
                 patch.object(live, 'make_alias', return_value=(fake_alias, self.game)), \
@@ -182,6 +212,7 @@ class WindowsCloudGearTest(unittest.TestCase):
 
     def test_no_game_and_no_records_still_reports_closed(self):
         with patch.object(live.sys, 'platform', 'win32'), \
+                patch.object(processes, 'windows_utility', side_effect=inbox), \
                 patch.object(live.subprocess, 'run',
                              return_value=subprocess.CompletedProcess([], 0, stdout='"svchost.exe","4","Services","0","10 K"\r\n')):
             self.assertIs(live.game_running(self.game), False)
@@ -207,13 +238,13 @@ class CloudRetryAfterTest(unittest.TestCase):
             uploader.open = put
             active = {'heartbeat': {'gameRunning': True}}
             with patch('live.time.monotonic', return_value=100) as clock:
-                self.assertTrue(uploader.send({**active, 'n': 1}, b'{}', 'same'))
+                self.assertTrue(uploader.send({**active, 'version': 1}, b'{}', 'same'))
                 clock.return_value = 130
                 with self.assertRaises(HTTPError) as rejected:
-                    uploader.send({**active, 'n': 2}, b'{}', 'same')
+                    uploader.send({**active, 'version': 2}, b'{}', 'same')
                 rejected.exception.close()
                 clock.return_value = 131
-                self.assertTrue(uploader.send({**active, 'n': 2}, b'{}', 'same'))
+                self.assertTrue(uploader.send({**active, 'version': 2}, b'{}', 'same'))
             self.assertEqual(requests, ['/live', '/live/market', '/live', '/live'])
 
     def test_live_loop_does_not_add_its_own_backoff_to_a_cloud_429(self):
@@ -224,6 +255,8 @@ class CloudRetryAfterTest(unittest.TestCase):
             requests = []
 
             def put(req, **_options):
+                if req.selector == '/live/status':
+                    return nullcontext(Mock(status=200, read=lambda _limit: b'{"due":false}'))
                 requests.append(req.selector)
                 if len(requests) == 1:
                     raise HTTPError(req.full_url, 429, 'synthetic', {'Retry-After': '1'}, None)

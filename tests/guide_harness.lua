@@ -1,5 +1,5 @@
 -- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
--- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload
+-- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload | helperreload
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
@@ -11,7 +11,8 @@ local function frame(name)
   function f:SetText(t) self.text = t end
   function f:GetText() return self.text end
   function f:Show() shown[#shown + 1] = name or "?" end
-  function f:CreateFontString() local s = frame(); return s end
+  function f:CreateFontString() return frame() end
+  function f:CreateTexture() return frame() end
   if name then _G[name] = f end
   return f
 end
@@ -20,19 +21,28 @@ UIParent, UISpecialFrames = {}, {}
 function GetLocale() return locale end
 function print(s) printed[#printed + 1] = s end
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
-if state == "seen" then ForeverLinkDB = { guideSeen = true } end
-if state == "helper" then ForeverLinkHelper = { installed = 1796400000 } end
+if state == "seen" or state == "helperdone" then ForeverLinkDB = { guideDone = true } end
+if state == "oldseen" then ForeverLinkDB = { guideSeen = true } end
+if state == "mac" then function IsMacClient() return true end end
+if state == "helper" or state == "helperdone" or state == "helperreload" then ForeverLinkHelper = { installed = true } end
 local watcher
 local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
 dofile(path)
 assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
-watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload")
+watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload" and state ~= "helperreload")
 for _, fn in ipairs(timers) do fn() end
 io.write("shown=", #shown, " printed=", #printed, "\n")
 for _, line in ipairs(printed) do io.write(line, "\n") end
 local guide = _G.ForeverLinkGuide
-if guide then io.write("title=", tostring(guide.text), "\n") end
+if guide then
+  io.write("page=", tostring(guide.page), "\n")
+  guide.next.scripts.OnClick()
+  io.write("head2=", tostring(guide.head.text), " copy2=", tostring(rawget(guide.box, "value")), "\n")
+  -- walk every page and tab; the last Next marks the guide done
+  for _ = 1, 10 do io.write("body=", tostring(guide.body.text), "\n"); guide.next.scripts.OnClick() end
+  io.write("done=", tostring(ForeverLinkDB and ForeverLinkDB.guideDone), "\n")
+end
 if #shown > 0 then
   -- the copy box keeps the URL even if the player types into it
   assert(type(ForeverLinkGuideShow) == "function")

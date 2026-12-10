@@ -195,7 +195,7 @@ class SetupTests(unittest.TestCase):
             with patch('sync.snapshot', return_value={}), patch('sync.questdb.build', return_value=partial), \
                     patch('sync.questdb.cbor2', None):
                 refresh(Config(root, root), object())
-            self.assertEqual(json.loads(catalog.read_text()), {**before, 'gear': {'version': 2}})
+            self.assertEqual(json.loads(catalog.read_text()), {key: value for key, value in before.items() if key != 'gear'})
 
     def test_autostart_renderers(self):
         import plistlib
@@ -371,7 +371,8 @@ class AutostartInstallTests(unittest.TestCase):
                 payloads.append(Path(command[command.index('/XML') + 1]).read_text(encoding='utf-16'))
             return run(command, **options)
 
-        with self.assertRaisesRegex(InstallError, '/Run.*restored'):
+        with patch('processes.windows_utility', return_value=r'C:\Windows\System32\schtasks.exe'), \
+                self.assertRaisesRegex(InstallError, '/Run.*restored'):
             install_windows_task('Fixture Task', next_xml, run=record)
         self.assertEqual(payloads, [next_xml, old_xml])
         self.assertEqual([cmd[1] for cmd in self.calls], ['/Query', '/End', '/Create', '/Run', '/Create', '/Run'])

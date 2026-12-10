@@ -18,24 +18,6 @@
 
 <h3 align="center">让 ChatGPT 和 Claude 看到你在魔兽世界：无限 里的整个角色：装备、背包、任务、专业、拍卖，再据此回答你。</h3>
 
-**ChatGPT 托管版：用我的服务器（最简单）**
-
-ForeverLink Cloud 是我（ForeverLink 作者）在 Cloudflare 上运行的服务器，你的角色数据存在我这里，不在你自己的账号里。90 天没有上传会自动删除，也可以随时用 `--delete-cloud-account` 删除。[隐私说明](https://mcp.wowforeverlink.com/privacy)
-
-```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用 ForeverLink Cloud 把我的魔兽世界：无限 角色接入 ChatGPT，无需 Cloudflare 账号。请克隆仓库、找到游戏、安装插件和伴侣程序、注册托管账号，经我确认后首次上传并设置自启动，再引导我在 ChatGPT 添加 https://mcp.wowforeverlink.com/mcp 为 OAuth 自定义连接器、输入配对码并测试工具调用。请用中文回复。
-```
-
-**ChatGPT 自托管版（用自己的 Cloudflare 账号）**
-
-数据只存在你自己免费 Cloudflare 账号里的 Worker 上，不经过我的服务器。
-
-```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用我自己的 Cloudflare 账号把魔兽世界：无限 角色接入 ChatGPT。请克隆仓库、找到游戏、安装插件和伴侣程序，经我确认后部署 Worker、首次上传并设置自启动，再引导我在 ChatGPT 添加 OAuth 自定义连接器、完成授权并测试工具调用。请用中文回复。
-```
-
-在任意文件夹打开 Claude Code、Codex 或 Gemini CLI，粘贴其中一条。Claude 和 Codex 的本地设置也在[同一份指南](docs/SETUP_PROMPT.md)里。
-
 https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 普通聊天机器人懂魔兽世界，但不懂你的角色。ForeverLink 把你的装备、背包、银行、任务、专业和你自己扫的拍卖行数据交给 ChatGPT 或 Claude，回答就是按你手上真有的东西来的。
@@ -59,17 +41,24 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ## 试一试
 
-- **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供一个虚构的 60 级猎人（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
-- **用自己的角色连接 ChatGPT：** 无需 Cloudflare 账号。[ForeverLink Cloud](https://mcp.wowforeverlink.com) · [托管设置](#foreverlink-cloud-设置)
-- **不装插件连接 ChatGPT：** 把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器，在登录页选择 **No addon? Use your Armory character**，输入角色的名字和姓氏。[英雄榜](#没装插件也能用英雄榜)
-- **Windows 上用你自己的角色：** 解压源码包，双击 `Setup-ForeverLink.cmd`。安装向导会找到游戏、复制插件，并配置 ForeverLink Cloud、Claude Desktop 或自托管的 ChatGPT 连接。[Windows 设置](docs/WINDOWS.md)
-- **macOS、Linux 或手动安装：** 从 [CurseForge 安装插件](https://www.curseforge.com/wow/addons/foreverlink)（选 Forever 版本）或 [Wago](https://addons.wago.io/addons/foreverlink)，然后按[快速开始](#快速开始)操作。
-- **用你自己的 Cloudflare 账号：** ForeverLink 是开源的，整套都可以自己部署。[自托管设置](#自托管-cloudflare-设置)
-- **Claude Code、Codex、Cursor 等编程助手：** 运行 `npx skills add hubeiqiao/foreverlink`。这个技能会告诉助手怎么用这些工具，没装好时还会带它完成设置。
+### ForeverLink Cloud 设置
+
+1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
+2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。
+3. 如果页面还没显示角色，请登录游戏并输入 `/reload`。在配对页核对角色，点 **批准并关联此浏览器**，再点 **确认关联**。如果 AI 用的是另一个网页浏览器，请在确认前点 **AI 在另一个浏览器的网页里？复制链接**，到那个浏览器打开链接并确认。
+4. 在 ChatGPT、Claude、豆包、千问办公、Kimi 工作或 WorkBuddy 中添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，选择 OAuth 并连接。
+5. 在 ForeverLink 授权页点 **允许读取**，然后回到 AI 提问。在 ChatGPT 的新对话里，先选 `@ForeverLink`。
+
+查看[网页图文教程](https://wowforeverlink.com/zh/guide)、[Windows 设置](docs/WINDOWS.md)、[macOS 设置](docs/MACOS.md)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。如果关掉了配对页，双击桌面上的 **ForeverLink Pairing** 快捷方式。
+
+### 其他体验方式
+
+- **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供虚构的 60 级猎人 Demohunter（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
+- **只用英雄榜：** 添加同一个 OAuth 连接器，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
-**会被封号吗？** 它的工作方式和战斗记录上传工具一样。插件只用正常的插件 API，companion 只读取游戏自己写到硬盘上的日志和 SavedVariables 文件。它从不读取内存、注入代码、发送按键，也不会替你玩。暴雪既没有批准也没有禁止这类工具，安装前请先读[暴雪政策](#暴雪政策)。
+**会被封号吗？** 它的工作方式和战斗记录上传工具一样。插件只用正常的插件 API，助手读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 标记，让插件识别已安装的助手。它从不读取内存、注入代码、发送按键，也不会替你玩。暴雪既没有批准也没有禁止这类工具，安装前请先读[暴雪政策](#暴雪政策)。
 
 ## 可以问什么
 
@@ -77,7 +66,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | --- | --- | --- |
 | *现在有哪些任务可以交？接下来做什么？* | `journal` → `quests`、`chain`、`next` | 来自实时任务日志的目标进度和完成情况，任务链各步骤（有数据时附任务给予者和地图坐标），以及后续奖励带来的物品等级提升。 |
 | *我准备好打奥妮克希亚的巢穴了吗？* | `readiness` → `raid` | 龙火护符在不在背包里，加上观测到的耐久度、弹药、宠物、抗性和增益效果，以及相关的官方改动。 |
-| *做什么东西卖了能赚钱？* | `economy` → `craft`、`flips` | 按你自己的扫描和商人价格算的材料成本、市场深度、每种材料在背包和银行里的数量、你过去拍卖的成交率，以及对过时或稀薄报价的提醒。 |
+| *做什么东西卖了能赚钱？* | `economy` → `craft`、`flips` | 按你自己的扫描和商人价格算的材料成本、市场深度、每种材料在背包、银行和邮箱里的数量、你过去拍卖的成交率，以及对过时或稀薄报价的提醒。 |
 | *这周在哪里刷金每小时最多？* | `activity` → `farm` | 按区域或时段统计的商人收入和估算拍卖收入（每小时）、收益前五的物品、实测时长，以及距离金币目标还要多少小时。 |
 | *动作条上缺了哪些技能？* | `readiness` → `loadout` | 已学会但没放上动作条的技能、法术书里缺少的推荐技能，以及还在用的低等级技能。输出循环建议目前只覆盖猎人。 |
 
@@ -86,17 +75,17 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 ## 工作原理
 
 <p align="center">
-  <img src="docs/assets/how-it-works@2x.png" alt="魔兽世界：无限 中的 ForeverLink 插件记录你的角色，交给你电脑上的 ForeverLink companion，再由它向 ChatGPT 或 Claude 提供 8 个只读工具。每个回答都可以用到装备与属性、背包银行与金币、任务与声望、专业与配方、拍卖与价格，以及团本准备情况。两种连接方式：在你的电脑上通过 stdio 连接 Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等本地 MCP 客户端；或通过你自己的 Cloudflare Worker，以 HTTPS 和 OAuth 连接 ChatGPT 等远程 MCP 客户端。只读，不读内存，不自动操作，不交易也不上架拍卖，并过滤其他玩家的信息。" width="100%">
+  <img src="docs/assets/how-it-works@2x.png" alt="魔兽世界：无限 中的 ForeverLink 插件记录你的角色，交给你电脑上的 ForeverLink 助手，再由它向 ChatGPT 或 Claude 提供 8 个只读工具。每个回答都可以用到装备与属性、背包银行与金币、任务与声望、专业与配方、拍卖与价格，以及团本准备情况。两种连接方式：在你的电脑上通过 stdio 连接 Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等本地 MCP 客户端；或通过你自己的 Cloudflare Worker，以 HTTPS 和 OAuth 连接 ChatGPT 等远程 MCP 客户端。只读，不读内存，不自动操作，不交易也不上架拍卖，并过滤其他玩家的信息。" width="100%">
 </p>
 
-插件用 `C_Log` 把记录写进客户端的本地日志，它保存的状态会在 `/reload`、登出或退出游戏时写入硬盘。companion 持续读取这些文件，只保留一个角色的记录，并把它们作为八个工具提供出去。每个工具都标记为只读。
+插件用 `C_Log` 把记录写进客户端的本地日志，它保存的状态会在 `/reload`、登出或退出游戏时写入硬盘。助手持续读取这些文件，只保留一个角色的记录，并把它们作为八个工具提供出去。每个工具都标记为只读。
 
 英雄榜这条路不经过插件。你给出角色的名字和姓氏后，服务器会打开这个角色在魔兽世界：无限官方英雄榜上的公开页面，读取暴雪嵌在页面里的角色数据（装备、天赋、属性、专业），为你的账户保存一份精简副本。只有你提问时才会重新读取，最多 30 分钟一次；插件和英雄榜都有的数据以插件为准。
 
-| 模式 | 客户端 | companion 把数据发到哪里 |
+| 模式 | 客户端 | 助手把数据发到哪里 |
 | --- | --- | --- |
 | **本地（stdio）** | Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 stdio MCP 客户端 | 你电脑上的客户端进程。不需要服务器，也不需要 Cloudflare 账号。 |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT 和 Claude | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时使用电脑上 ForeverLink Pairing 页面给出的短时配对码，没装插件也可以只填英雄榜角色。 |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT、Claude、Kimi 工作、豆包、千问办公和 WorkBuddy | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时在「ForeverLink 配对」页批准并关联浏览器。也可以只用英雄榜角色。 |
 | **自托管（HTTPS + OAuth）** | ChatGPT 和兼容的远程 MCP 客户端 | 你自己 Cloudflare 账号里的 Worker 和存储。用 Workers 免费版时只需要一个 SQLite Durable Object 和一个 KV 命名空间。 |
 
 | 工具 | 视图 |
@@ -115,10 +104,10 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 ## 能看到什么
 
 <p align="center">
-  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="十类数据、48 个字段，按更新方式划分：24 个实时更新（1 到 3 秒），10 个在打开银行、拍卖行或邮箱时更新，1 个在首领战开打后更新，8 个在 /reload 后 5 分钟内更新，5 个来自已安装插件的目录。数据从魔兽世界：无限 到你的电脑，再到你自己的存储，然后通过 8 个只读工具交给 ChatGPT 或 Claude。游戏内存、聊天内容和其他玩家的名字从不收集。" width="100%"></a>
+  <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="十类数据、48 个字段，按更新方式划分：24 个实时更新（1 到 3 秒），10 个在打开银行、拍卖行或邮箱时更新，1 个在首领战结束后更新，8 个在 /reload 后 5 分钟内更新，5 个来自已安装插件的目录。数据从《魔兽世界：无限》到你的电脑，再到你自己的存储，然后通过 8 个只读工具交给 ChatGPT 或 Claude。助手保留游戏现有的聊天记录设置，从磁盘读取游戏记录。探测详情和原始日志不会上传。" width="100%"></a>
 </p>
 
-只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
+只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。DungeonsForeverGear 可提供装备来源名称，其装备数据和 BiS 导入功能已停用。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
 
 ### 插件
 
@@ -146,32 +135,52 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，设置好伴侣程序后用它的配对码重新连接。伴侣程序会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，在「ForeverLink 配对」页批准并关联浏览器，再重新连接。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
 
-## 快速开始
+## 开发者与自托管
+
+可将[设置提示词](docs/SETUP_PROMPT.md)粘贴到 Claude Code、Codex 或 Gemini CLI，按步骤从源码设置。Windows 也可双击 `Setup-ForeverLink.cmd`。Claude Code、Codex、Cursor 等编程助手可运行 `npx skills add hubeiqiao/foreverlink` 安装 ForeverLink 技能。
+
+**从源码设置 ForeverLink Cloud**
+
+```text
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在「ForeverLink 配对」页批准账号、确认关联，再在 ChatGPT 把 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器。请让我点击「允许读取」，然后测试连接。请用中文回复。
+```
+
+**用自己的 Cloudflare 账号**
+
+```text
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 用我自己的 Cloudflare 账号把魔兽世界：无限 角色接入 ChatGPT。请克隆仓库、找到游戏、安装插件和助手，经我确认后部署 Worker、首次上传并设置自启动，再引导我在 ChatGPT 添加 OAuth 自定义连接器、完成授权并测试工具调用。请用中文回复。
+```
+
+### 高级选项：手动配对码
+
+在玩游戏的电脑上双击桌面上的 **ForeverLink Pairing**，选择 **改用配对码** 并获取配对码。手动设置时也可运行 `python3 companion/companion.py --pair`（Windows 可用 `python`）。在 AI 打开的 ForeverLink 授权页粘贴配对码，点 **继续**，再点 **允许读取**。一个配对码 30 分钟内最多可连接六个应用。
+
+### 快速开始
 
 克隆这个仓库，或者下载并解压源码包。在 ForeverLink 目录里打开终端。想要引导式安装，就在这个目录里打开 Claude Code、Codex 或 Gemini CLI，把 [SETUP_PROMPT.md](docs/SETUP_PROMPT.md) 粘贴进去。
 
 1. 安装 Node.js 22.12+ 和 Python 3.10+，在这里运行 `npm ci`。基础流程不需要额外的 Python 包。可选数据源、CBOR 支持和 LuaJIT 见 [ADDONS.md](docs/ADDONS.md)。
 2. 找到魔兽世界安装目录下的 `_forever_` 文件夹。从 [CurseForge](https://www.curseforge.com/wow/addons/foreverlink) 安装插件（选 Forever 版本），或者把本仓库的 `addon/ForeverLink` 文件夹复制到 `_forever_/Interface/AddOns`，确保新文件夹里有 `ForeverLink.toc`。如果是在游戏开着时加的插件，请重启游戏。启用 ForeverLink 插件，登录要用的角色，运行 `/reload` 并等加载画面结束。
 3. 保持默认的本地配置，或者把 `examples/forever.config.example.json` 复制为 `forever.config.json` 再按需修改。游戏装在别处时，把 `FOREVER_WOW_DIR` 或 `wow_dir` 设为游戏根目录或其中的 `_forever_` 文件夹。然后运行下面的采集和健康检查。Windows 上如果 Python 3.10+ 的命令是 `python`，就用 `python`。
-4. 把服务器添加到你的 [MCP 客户端](#本地客户端设置)。客户端用一条命令同时启动 companion 和 stdio 服务器。想在 MCP 客户端关闭时也继续采集，运行 `python3 companion/launch_agent.py --install`，并且要用你希望 companion 使用的同一个 Python 环境来运行。不带参数运行可以预览 launchd plist、任务计划程序 XML 或 systemd 用户单元。用 `--uninstall` 卸载。
+4. 把服务器添加到你的 [MCP 客户端](#本地客户端设置)。客户端用一条命令同时启动助手 和 stdio 服务器。想在 MCP 客户端关闭时也继续采集，运行 `python3 companion/launch_agent.py --install`，并且要用你希望助手 使用的同一个 Python 环境来运行。不带参数运行可以预览 launchd plist、任务计划程序 XML 或 systemd 用户单元。用 `--uninstall` 卸载。
 
 ```sh
 python3 companion/companion.py --local --once
 npm run health
 ```
 
-健康检查会检查角色快照、companion 心跳和最近一次本人数据采集。游戏关闭时，只要快照有效、心跳是最近的，结果为 `game: closed` 和 `capture: stale` 也算通过。登录游戏并运行 `/reload` 可以刷新采集。快照缺失或无法解析、心跳缺失或过期、采集缺失都会判为失败。游戏正在运行或状态未知时，采集过期也会判为失败。`npm run local` 会在前台同时启动两个进程，方便手动使用 stdio，按 Ctrl-C 停止。MCP 客户端应该直接启动 Node，这样 npm 的提示信息不会混进协议数据流。
+健康检查会检查角色快照、助手心跳和最近一次本人数据采集。游戏关闭时，只要快照有效、心跳是最近的，结果为 `game: closed` 和 `capture: stale` 也算通过。登录游戏并运行 `/reload` 可以刷新采集。快照缺失或无法解析、心跳缺失或过期、采集缺失都会判为失败。游戏正在运行或状态未知时，采集过期也会判为失败。`npm run local` 会在前台同时启动两个进程，方便手动使用 stdio，按 Ctrl-C 停止。MCP 客户端应该直接启动 Node，这样 npm 的提示信息不会混进协议数据流。
 
 <details>
 <summary><b>自启动日志、设置和角色识别</b></summary>
 
-自启动使用 Python 可执行文件所在目录和系统的标准命令目录，macOS 上如果存在 `/opt/homebrew/bin` 也会加上。companion 的 stderr 写到 macOS 的 `~/Library/Logs/forever-mcp/companion.log`、Windows 的 `%LOCALAPPDATA%\forever-mcp\companion.log`，以及 Linux 的 `$XDG_STATE_HOME/forever-mcp/companion.log`（默认在 `~/.local/state`）。
+自启动使用 Python 可执行文件所在目录和系统的标准命令目录，macOS 上如果存在 `/opt/homebrew/bin` 也会加上。助手的 stderr 写到 macOS 的 `~/Library/Logs/forever-mcp/companion.log`、Windows 的 `%LOCALAPPDATA%\forever-mcp\companion.log`，以及 Linux 的 `$XDG_STATE_HOME/forever-mcp/companion.log`（默认在 `~/.local/state`）。
 
-companion 会检查 macOS 和 Windows 上魔兽世界的标准安装目录，以及 Linux 上常见的 Wine/Lutris 前缀。游戏装在别处时，显式指定的路径优先，`FOREVER_WOW_DIR` 优先于 `wow_dir`。私有配置里的相对路径以该配置文件所在目录为基准。在客户端配置里，Node 请用绝对路径；如果客户端找不到 Python，把 `python` 设为 Python 可执行文件的绝对路径。
+助手会检查 macOS 和 Windows 上魔兽世界的标准安装目录，以及 Linux 上常见的 Wine/Lutris 前缀。游戏装在别处时，显式指定的路径优先，`FOREVER_WOW_DIR` 优先于 `wow_dir`。私有配置里的相对路径以该配置文件所在目录为基准。在客户端配置里，Node 请用绝对路径；如果客户端找不到 Python，把 `python` 设为 Python 可执行文件的绝对路径。
 
-companion 启动时会选定一个账号和一个角色。它依据 ForeverLink 插件最近一次保存的玩家数据、各角色的保存时间和可用的背包数据来排序。如果无法确定，把 `account` 设为 `WTF/Account` 下账号目录的名字，把 `character.name` 和 `character.realm` 设为游戏里的值。要切换角色，先让目标角色保存一次再重启 companion，或者修改显式设置后重启。游戏区域在客户端 API 可用时自动获取，缺失或不对时可以手动设置 `region`。想分开保存不同角色的历史，就使用不同的状态目录。
+助手启动时会选定一个账号和一个角色。它依据 ForeverLink 插件最近一次保存的玩家数据、各角色的保存时间和可用的背包数据来排序。如果无法确定，把 `account` 设为 `WTF/Account` 下账号目录的名字，把 `character.name` 和 `character.realm` 设为游戏里的值。要切换角色，先让目标角色保存一次再重启助手，或者修改显式设置后重启。游戏区域在客户端 API 可用时自动获取，缺失或不对时可以手动设置 `region`。想分开保存不同角色的历史，就使用不同的状态目录。
 
 </details>
 
@@ -214,22 +223,13 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 也可以运行 `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/server/local-mcp.mjs"`，然后用 `codex mcp list` 检查。[Codex MCP 文档](https://developers.openai.com/codex/mcp)
 
-不管用哪个客户端，都让它调用 `character` 并传入 `view: "sources"`，报告找到了哪些数据来源。如果装了自启动，stdio 服务器可以直接读取它的状态，不会再启动第二个 companion。在服务器参数里加上 `--no-companion` 可以显式这样做。
-
-### ForeverLink Cloud 设置
-
-1. 把 ForeverLink 放在长期使用的目录下。在该目录运行 `npm run setup`（Windows 可双击 `Setup-ForeverLink.cmd`），选择 **ForeverLink Cloud (easiest)**。向导会注册托管账号、设置伴侣程序登录时启动，并把你的默认浏览器关联到账号，之后 AI 应用在这个浏览器里连接就不需要配对码。向导还会在桌面添加 **ForeverLink Pairing** 快捷方式：这是你自己电脑上的一个页面，可以关联其他浏览器，或给其他设备显示配对码。
-2. 登录角色并执行 `/reload`，让伴侣程序上传数据。在 ChatGPT 网页版打开 **Plugins** 或 **Apps**，选择 **Add custom MCP server**，填入 `https://mcp.wowforeverlink.com/mcp`，选择 **OAuth** 并使用动态客户端注册。
-3. 创建连接器、检查工具列表，如果出现 **Install** 就点击它。选择 **Connect**。ForeverLink 页面会显示你的角色，点 **允许读取**（英文界面为 **Allow read access**）就完成了。Claude、WorkBuddy 等其他在这个浏览器里打开的应用也一样。换了浏览器或设备时，打开桌面快捷方式（或 `http://127.0.0.1:47615/`），点 **关联此浏览器**，或者改用配对码：粘贴到 ForeverLink 页面，点 **继续**，再点 **允许读取**。一个配对码 30 分钟内最多可连接六个应用，并会关联输入它的浏览器。在 ForeverLink 页面点 **取消关联此浏览器** 可以解除关联。伴侣程序运行时这个页面就可用，开机登录后它会自动运行。在终端运行 `python3 companion/companion.py --pair` 也能看到同一个配对码（Windows 可用 `python`）。
-4. 新开对话，选择 `@ForeverLink`，让 ChatGPT 调用 `character` 的 `sources` 视图，确认实时数据带有近期时间戳。[ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)
-
-之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 建立的连接和伴侣程序可以照常使用，无需改动。
+不管用哪个客户端，都让它调用 `character` 并传入 `view: "sources"`，报告找到了哪些数据来源。如果装了自启动，stdio 服务器可以直接读取它的状态，不会再启动第二个助手。在服务器参数里加上 `--no-companion` 可以显式这样做。
 
 ### 国服与国内 AI 应用
 
-ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧服用法相同。支持远程 MCP 和浏览器授权的国内 AI 应用，都可以连接 ForeverLink Cloud。先按上面第 1、2 步装好伴侣程序，向导会关联你的默认浏览器。之后应用打开 ForeverLink 页面时，点 **允许读取** 即可，不需要配对码。应用打开的是其他浏览器时，打开桌面上的 **ForeverLink Pairing** 快捷方式，点 **关联此浏览器** 或 **改用配对码**。浏览器为中文时，页面也会显示中文。
+ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧服用法相同。支持远程 MCP 和浏览器授权的国内 AI 应用，都可以连接 ForeverLink Cloud。先按[托管设置](#foreverlink-cloud-设置)安装助手并关联浏览器。应用打开 ForeverLink 授权页时，点 **允许读取**。如果 AI 使用另一个网页浏览器，请用配对页上的 **AI 在另一个浏览器的网页里？复制链接**。浏览器为中文时，页面也会显示中文。
 
-**WorkBuddy**：打开「专家·技能·连接器」→「连接器」→「自定义连接器」→「添加 MCP」，在配置里加入下面这一项，保存后点「信任」，再点「连接」。浏览器会打开 ForeverLink 授权页，填入配对码并允许读取，回到 WorkBuddy 后 ForeverLink 旁边亮绿点即可。
+**WorkBuddy**：打开「专家·技能·连接器」→「连接器」→「自定义连接器」→「添加 MCP」，在配置里加入下面这一项，保存后点「信任」，再点「连接」。浏览器会打开 ForeverLink 授权页，点 **允许读取**，回到 WorkBuddy 后 ForeverLink 旁边亮绿点即可。
 
 ```json
 {
@@ -239,57 +239,57 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 }
 ```
 
-**豆包、千问办公、Kimi** 等应用：在自定义连接器里选择 HTTP（Streamable HTTP），填入同一个地址 `https://mcp.wowforeverlink.com/mcp`，按提示去浏览器授权。授权页支持应用自己的回调和本机回调（`127.0.0.1`）。千问办公等待授权的时间较短，打开授权页后请尽快点 **允许读取**；授权完成后连接器默认是关闭的，需要手动打开开关。如果授权时提示回调地址不受支持，请[提交 issue](https://github.com/hubeiqiao/foreverlink/issues) 并附上应用名称和版本。
+**豆包、千问办公、Kimi 工作**：按[图文教程](https://wowforeverlink.com/zh/guide)第 4 步选择应用，添加 `https://mcp.wowforeverlink.com/mcp`，再到浏览器授权。授权页支持应用自己的回调和本机回调（`127.0.0.1`）。千问办公等待授权的时间较短，打开授权页后请尽快点 **允许读取**。授权后需要手动打开连接器开关。如果授权时提示回调地址不受支持，请[提交 issue](https://github.com/hubeiqiao/foreverlink/issues) 并附上应用名称和版本。
 
 不想用 Cloud 的话，支持本地命令（stdio）的应用也可以照[本地客户端设置](#本地客户端设置)，用 `command` 和 `args` 启动本地服务器。
 
 ### 自托管 Cloudflare 设置
 
 1. 在 Cloudflare 控制台的 **Workers & Pages** 下，如果账号还没有 `workers.dev` 子域名，先启用一个。
-2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
+2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy -- --self-host`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --self-host --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
 3. 在网页版 ChatGPT 里打开 **Plugins**，用命令打印出的 `/mcp` URL 添加一个自定义 MCP 服务器。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py --once` 上传第一份快照，再用 `python3 companion/launch_agent.py --install` 设置开机自动上传，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 默认的 OAuth 回调地址是 `https://chatgpt.com/connector_platform_oauth_redirect`。如果 ChatGPT 显示的回调地址不同，在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 设为那个地址，然后重新部署。Worker 在注册和授权两个环节都会校验回调地址必须完全一致，要求 PKCE S256，并检查授权 POST 请求的来源。它的读取权限和上传密钥是分开的。手动配置的 `READ_TOKEN` 密钥可以支持兼容的私有 bearer 客户端。[ChatGPT OAuth 与回调](https://developers.openai.com/plugins/build/auth)
 
-默认的 Worker 名字是 `foreverlink`。新建 Worker 时想换个名字，运行 `npm run deploy -- --name <worker-name>`。要用自定义域名，把 `examples/wrangler.example.toml` 复制到仓库根目录并命名为 `wrangler.toml`，设置 `main = "server/oauth.mjs"`、Worker 名字、路由、对应的 HTTPS `OAUTH_ORIGIN` 和一个固定的 `OAUTH_OWNER_ID`，然后运行 `npm run deploy`。
+默认的 Worker 名字是 `foreverlink`。新建 Worker 时想换个名字，运行 `npm run deploy -- --self-host --name <worker-name>`。要用自定义域名，把 `examples/wrangler.example.toml` 复制到仓库根目录并命名为 `wrangler.toml`，设置 `main = "server/oauth.mjs"`、Worker 名字、路由、对应的 HTTPS `OAUTH_ORIGIN` 和一个固定的 `OAUTH_OWNER_ID`，然后运行 `npm run deploy -- --self-host`。
 
 ## 魔兽世界：无限与经典旧世数据
 
 已安装的插件里可能带有经典旧世的团本任务链、掉落表和任务定义。带有 `origin: "classic-addon-data"` 和 `forever_verified: false` 的结果只是这些数据的参考。对于未验证的团本，Attune 保存的百分比会显示为 `addon_percent`，不能证明你在 Forever 里的进度。地下城钥匙可以通过已安装的 Forever 任务或物品目录来佐证。
 
-[魔兽世界：无限内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：深穴、海加尔峰和奥妮克希亚的巢穴。深穴和海加尔峰不需要进门任务。团本开放后，深穴部分会显示你在守望者的声望；开放之前，它会说明这个声望暂时还刷不了。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
+[魔兽世界：无限内容登记表](data/forever_content.json)记录了数据来源、验证日期和已知的进入条件。团本准备按官方公布的 12 月 9 日阵容判断：深穴、海加尔峰和奥妮克希亚的巢穴。深穴和海加尔峰不需要进门任务。深穴部分会显示已采集到的守望者声望。奥妮克希亚的巢穴要求背包里有龙火护符，准备检查会告诉你有没有。[暴雪上线指南](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [上线进门任务访谈](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
 <details>
 <summary><b>官方新闻</b></summary>
 
-调用 `journal` → `news` 可以看到和你的角色相关的改动链接。传入 `YYYY-MM-DD` 格式的 `since` 可以改变默认的七天范围。装备升级、技能配置、团本准备和角色数据来源最多附带三条近期相关帖子。companion 和 Worker 使用暴雪论坛公开的 JSON，简短摘录最多缓存 60 天。新闻源不可用时，可能只剩带日期的预置内容，或者没有匹配的改动。
+调用 `journal` → `news` 可以看到和你的角色相关的改动链接。传入 `YYYY-MM-DD` 格式的 `since` 可以改变默认的七天范围。装备升级、技能配置、团本准备和角色数据来源最多附带三条近期相关帖子。助手和 Worker 使用暴雪论坛公开的 JSON，简短摘录最多缓存 60 天。新闻源不可用时，可能只剩带日期的预置内容，或者没有匹配的改动。
 
-本地新闻刷新在 companion 运行且有 Node 可用时进行。想离线采集，在私有配置里设 `official_news: false`；如果自启动找不到 Node，把 `news_node` 设为你的 Node 22 可执行文件。已有的 Worker 想开启刷新，在下次部署前把 [examples/wrangler.example.toml](examples/wrangler.example.toml) 里的 `[triggers]` 部分复制进自己的 Wrangler 配置即可。想根据本地缓存检查登记表可能需要的更新，运行 `node tools/suggest_content_updates.mjs`；如果用了自定义状态目录，传入缓存路径。脚本只打印建议，由人来审核。
+本地新闻刷新在助手 运行且有 Node 可用时进行。想离线采集，在私有配置里设 `official_news: false`；如果自启动找不到 Node，把 `news_node` 设为你的 Node 22 可执行文件。已有的 Worker 想开启刷新，在下次部署前把 [examples/wrangler.example.toml](examples/wrangler.example.toml) 里的 `[triggers]` 部分复制进自己的 Wrangler 配置即可。想根据本地缓存检查登记表可能需要的更新，运行 `node tools/suggest_content_updates.mjs`；如果用了自定义状态目录，传入缓存路径。脚本只打印建议，由人来审核。
 
 </details>
 
 ## 隐私与限制
 
-- companion 在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。
+- 助手在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。读取邮箱时从不保存信件正文、标题或其他玩家的名字。
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
-- ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成配对并上传数据的账号在连续 90 天未上传后会被删除。也可以运行 `python3 companion/companion.py --delete-cloud-account` 删除账号及托管数据。[隐私政策](https://mcp.wowforeverlink.com/privacy) · [服务条款](https://mcp.wowforeverlink.com/terms)
-- Cloudflare 模式下，companion 会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止 companion。想清除远端数据，删除 Worker 的存储和 OAuth KV。
+- ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成首次上传和授权的助手账号在连续 90 天未上传后会被删除。仅使用英雄榜的账号在首次授权后，每次成功调用工具都会延长 90 天保留期。可按[支持页面](https://mcp.wowforeverlink.com/zh/support)删除账号及托管数据。[隐私政策](https://wowforeverlink.com/zh/privacy) · [服务条款](https://mcp.wowforeverlink.com/zh/terms)
+- Cloudflare 模式下，助手会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止助手。想清除远端数据，删除 Worker 的存储和 OAuth KV。
 - Worker（自托管或 ForeverLink Cloud）每天下载一次 TradeSkillMaster 公开的美服和欧服区域价格文件。下载时不发送任何玩家数据。
 - 关联英雄榜角色后，服务器会从 worldofwarcraft.blizzard.com 请求这一个角色的公开英雄榜页面，并把关联信息和精简摘要与你的其他数据保存在一起。它不会列出或搜索其他角色。
-- SavedVariables 会在 `/reload`、登出或退出游戏时写入。companion 每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。通过 ForeverLink Cloud 时最多每 30 秒上传一次。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
-- 上架价格是观测值，销售收入来自能归属到你的结果，采集不完整时有些字段可能未知。输出循环建议目前只覆盖猎人。插件和 companion 只读取游戏数据，不执行任何游戏操作。
+- SavedVariables 会在 `/reload`、登出或退出游戏时写入。助手每五分钟检查一次保存的变化。ForeverLink 插件的实时更新通常几秒内到达，加载画面之后的采集也包括在内。使用 ForeverLink Cloud 时，AI 提问会触发实时拉取。实时连接不可用时，先用上次上传的数据，助手按服务设定的间隔补传有变化的记录。有些字段要等到插件事件触发、打开过专业窗口、完整扫过一次拍卖行或记录过一场首领战之后才有。属性和收藏取决于游戏 API。
+- 上架价格是观测值，销售收入来自能归属到你的结果，采集不完整时有些字段可能未知。输出循环建议目前只覆盖猎人。插件和助手只读取游戏数据，不执行任何游戏操作。
 
 ## 暴雪政策
 
 魔兽世界是暴雪娱乐公司的商标。
 
 - ForeverLink 插件使用游戏的插件 API。它免费、源码可读，没有广告也不求捐赠，符合[界面插件开发政策](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534)的要求。它用 `C_Log` 把记录写进客户端的本地日志。会把聊天流量发到服务器的 `whisper` 输出默认关闭，除非你手动开启。
-- companion 不读取游戏内存、不注入代码、不修改游戏文件，也不发送按键。它从不移动你的角色、不交易、不上架拍卖。它只读取游戏自己写到硬盘上的文件，比如日志和插件的 SavedVariables。战斗记录上传工具和拍卖行桌面程序也是这样工作的。
-- 市场价格只来自你在游戏里自己做的扫描。打开拍卖行时，ForeverLink 插件会查询一次你自己的上架物品，从不搜索市场。
+- 助手不读取游戏内存、不注入代码，也不发送按键。它从不移动你的角色、不交易、不上架拍卖。它读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 安装标记。战斗记录上传工具和拍卖行桌面程序也是这样工作的。
+- 你自己的市场价格来自你在游戏里做的扫描。支持的查询也可能显示 TradeSkillMaster 的区域参考价。打开拍卖行时，ForeverLink 插件会查询一次你自己的上架物品，从不搜索市场。
 
 暴雪的[最终用户许可协议](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement)限制读取或收集平台数据的未授权软件。使用 ForeverLink 前，请先了解你所玩服务的规则。暴雪可能修改或移除本项目依赖的插件 API。
 
-暴雪没有明确批准读取游戏文件的配套程序。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。这一条针对的是读取内存或网络流量的工具，没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
+暴雪没有明确批准读取游戏文件的助手。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。这一条针对的是读取内存或网络流量的工具，没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
 
 ## 常见问题
 
@@ -297,7 +297,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 **不装其他插件能用吗？** 能。ForeverLink 插件提供实时角色数据和一份简短的保存备份。装上其他插件能解锁更丰富的任务、库存、经济和准备视图。[支持的插件](docs/ADDONS.md)
 
-**为什么我刚做的事没出现？** 在游戏里运行 `/flk` 查看插件状态，再用 `/flk sync` 重新发送当前状态。`/flk probe` 用来测试日志通道。对于保存的数据源，运行 `/reload` 并等下一次快照刷新。时间戳可以在 `character` → `sources` 里查看。
+**为什么我刚做的事没出现？** 需要重看图文教程时，输入 `/flk guide`。在游戏里运行 `/flk` 查看插件状态，再用 `/flk sync` 重新发送当前状态。`/flk probe` 用来测试日志通道。对于保存的数据源，运行 `/reload` 并等下一次快照刷新。时间戳可以在 `character` → `sources` 里查看。
 
 **能继续用我现有的私有 Worker 吗？** 能。按[迁移说明](docs/MIGRATION.md)操作，可以沿用原来的存储、凭据和角色选择。
 
@@ -306,7 +306,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 <details>
 <summary><b>故障排查</b></summary>
 
-**companion 在 macOS 或 Linux 上卡住了。** 运行 `kill -USR1 <companion-pid>`，所有线程的 Python 调用栈会追加到 `companion.log` 旁边的 `companion-stacks.log`。
+**助手在 macOS 或 Linux 上卡住了。** 运行 `kill -USR1 <companion-pid>`，所有线程的 Python 调用栈会追加到 `companion.log` 旁边的 `companion-stacks.log`。
 
 **Wrangler 提示缺少 OAuth 权限。** 运行 `npx wrangler whoami --json`，看 `loggedIn` 的值。即使已经登录，也可能出现这个提示。如果 `loggedIn` 是 false，或者部署因为需要你还没授予的权限而失败，运行 `npx wrangler login`，批准 Cloudflare 请求的权限后再试。
 
@@ -314,7 +314,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 **移除测试用的 Worker 和它的 ChatGPT 连接器。**
 
-1. 停止测试用的 companion。如果安装过它的自启动任务，在那个目录里运行 `python3 companion/launch_agent.py --uninstall`。
+1. 停止测试用的助手。如果安装过它的自启动任务，在那个目录里运行 `python3 companion/launch_agent.py --uninstall`。
 2. 在 ChatGPT 里打开 Settings → Plugins 或 Apps，选中测试连接器，选择 Disconnect。如果它的自定义应用条目还在，移除或卸载它。如果是工作区托管的应用，管理员可以在工作区的插件设置里移除。[ChatGPT 连接设置](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt)
 3. 在测试目录的 `wrangler.toml` 里确认 Worker 名字。运行 `npx wrangler delete --config wrangler.toml --dry-run` 预览，准备好删除这个 Worker 及其 Durable Object 数据时，去掉 `--dry-run` 再运行。在 Cloudflare 控制台的 Workers KV 里找到测试用的 OAuth 命名空间，如果它还在且只给这个 Worker 用，就删除它。[Wrangler 删除 Worker](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 
@@ -328,6 +328,6 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 ForeverLink 读取的数据来自各自作者维护的插件，包括 Questie 与 QuestieDB、Auctionator、Journalator、Syndicator、BagBrother、Attune、Nova Instance Tracker、AtlasLootClassic 和 DungeonsForever 系列。本仓库从不再分发它们的文件。`C_Log` 通道沿用了 Witchcraft 的做法。
 
-魔兽世界图标 © 暴雪娱乐，来自 Wowhead。
+魔兽世界图标 © 暴雪娱乐，来自 Wowhead。品牌图标来自 Simple Icons，商标归各自所有者所有。
 
 [MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)

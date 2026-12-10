@@ -1,7 +1,6 @@
 import base64
 import json
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
 import unittest
 import zlib
@@ -150,25 +149,11 @@ class ContextTest(unittest.TestCase):
             location='Depths', locationZh='深渊', wowhead=12344, count=3, have=2))
         self.assertEqual(data['reputation'][0]['value'], 1000)
 
-    @unittest.skipUnless(shutil.which('luajit'), 'needs LuaJIT')
-    def test_generated_attune_steps_use_class_and_faction(self):
-        self.save('Attune', Attune_DB={'toons': {
-            NAME: {'class': 'HUNTER', 'next': {'6211-10': 1}},
-        }})
+    def test_installed_attune_builders_are_ignored(self):
+        self.save('Attune', Attune_DB={'toons': {NAME: {'class': 'HUNTER', 'next': {'6211-10': 1}}}})
         self.write('Attune/AttuneData.lua', 'Attune_Data.attunes = {}\nAttune_Data.steps = {}')
-        self.write('Attune/AttuneDungeonSet.lua', """
-            for _, c in ipairs({"HUNTER", "MAGE"}) do
-                local id = c == "HUNTER" and "6211" or "6311"
-                table.insert(Attune_Data.attunes, {ID=id, NAME=AttuneLang["Bracers"],
-                    GROUP=AttuneLang["DUNGEONSET"], FACTION="Alliance", CLASS=c})
-                table.insert(Attune_Data.steps, {ID_ATTUNE=id, ID="10", TYPE="Item",
-                    LOCATION=AttuneLang["Depths"], ID_WOWHEAD="16681", FOLLOWS="0", COUNT=1})
-            end
-        """)
-        self.write('Attune/Locales/enUS.lua', 'Lang["I_16681"] = "Beaststalker Bindings"')
-        attune, = self.context()['attune']
-        self.assertEqual(attune['id'], '6211')
-        self.assertEqual(attune['next'][0]['name'], 'Beaststalker Bindings')
+        self.write('Attune/AttuneDungeonSet.lua', '-- synthetic builder')
+        self.assertEqual(self.context()['attune'], [])
 
     def test_runs_merge_only_attributed_windows(self):
         enters = [{'t': NOW-offset, 'name': 'Depths', 'character': NAME} for offset in (3000, 2500, 1900, 1000, 300)]

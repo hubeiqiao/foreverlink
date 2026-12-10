@@ -1,7 +1,7 @@
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCurrencies, characterState, englishItem, inventoryCapture, itemNames} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCurrencies, characterState, englishItem, inventoryCapture, itemNames, mailboxCapture, MAIL_UNREAD} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
@@ -17,13 +17,13 @@ const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() 
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
   name,
-  description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank contents, equipped items and enchants with their effect. Use section "bank" or "bags" for an inventory list. ' + ENCHANT_RULE,
+  description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank and mailbox contents, equipped items and enchants with their effect. Use section "bank", "bags" or "mail" for an inventory list. ' + ENCHANT_RULE,
     price: 'What was the last observed item price? regionReference, when available, is the TradeSkillMaster region-wide market value for comparison, not a current listing.'}[name],
   inputSchema: {type: 'object', properties: {
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
     ...(name === 'price' ? {item: {type: 'string'}} : {}),
     ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string',
-      description: 'For detail, one section only. bank and bags give a paginated item list; equipment gives equipped items.'}} : {}),
+      description: 'For detail, one section only. bank, bags and mail give a paginated item list; equipment gives equipped items.'}} : {}),
   }},
 }))
 
@@ -34,16 +34,16 @@ const newsTool = {
 
 const armoryTool = {
   name: 'armory',
-  description: 'Read the public official WoW Forever Armory page for the character linked at sign-in: level, class, guild, equipped gear with enchants and stats, talents, character stats, hit from gear and professions. For another character, pass armory "name-surname" to read its public page for this call only; nothing is saved. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state.',
+  description: 'Read the public official WoW Forever Armory page for the character linked at sign-in: level, class, guild, equipped gear with enchants and stats, talents, character stats, hit from gear and professions. To look up another public character for this call, pass armory "name-surname". ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state.',
   inputSchema: {type: 'object', properties: {
-    armory: {type: 'string', description: 'Character name and surname as name-surname, read from the public Armory for this call only. Nothing is saved.'},
+    armory: {type: 'string', description: 'Character name and surname as name-surname. A one-call public Armory lookup of another character saves only a rate-limit timestamp.'},
     region: {type: 'string', enum: ['us', 'eu'], description: 'Armory region. Defaults to us.'},
   }},
 }
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the character’s public official Armory page, for the character linked at sign-in or for a character given in armory as name-surname for that call only; the Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
+  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank, mailbox and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the public official Armory page for the character linked at sign-in. Pass armory as name-surname to look up another public character for one call. ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'Reads quest progress, quest chains, attunements, reputation standing and plans, suggested next steps, and recent official Blizzard news relevant to the character.', title: 'Quests & journal', views: {
@@ -52,7 +52,7 @@ const groups = {
   equipment: {question: 'Reads equipped gear with applied enchants and their effects, upgrades to obtain, and bind-on-equip upgrades ranked by item-level gain per gold from recent auction listings.', title: 'Equipment & upgrades', views: {
     upgrades: 'gear_upgrades', value: 'upgrade_per_gold',
   }},
-  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings, vendor flips, and crafting plans with reagent costs and enchant effects. Prices and reagents can also carry TradeSkillMaster region-wide reference prices beside the player’s own observations.', title: 'Gold & economy', views: {
+  economy: {question: 'Reads gold and currency balances, net worth, income, observed auction prices and price history, the player’s own auction listings and posting prices, vendor flips, and crafting plans with reagent costs, sales-rate estimates and enchant effects. Prices and reagents can also carry TradeSkillMaster region-wide reference prices beside the player’s own observations.', title: 'Gold & economy', views: {
     wealth: 'net_worth', income: 'income', price: 'price', history: 'price_history',
     listings: 'my_auctions', flips: 'vendor_flips', craft: 'craft_plan',
   }},
@@ -62,7 +62,7 @@ const groups = {
   readiness: {question: 'Reads raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
-  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters.', title: 'Combat log', views: {encounters: 'my_combat'}},
+  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it.', title: 'Combat log', views: {encounters: 'my_combat'}},
   professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified, and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
@@ -125,21 +125,35 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
 }
 
 function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
-  const capture = inventoryCapture(snapshot, cached, liveChar, kind, now)
-  if (!capture) return {status: 'unknown', items: [], count: null, as_of: null, why: `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
+  const mail = kind === 'mail'
+  const capture = mail ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)
+  if (!capture) return {status: 'unknown', items: [], count: null, as_of: null,
+    why: mail ? MAIL_UNREAD : `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
   const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
-  const count = capture.counts.size
+  const held = mail ? capture.items : capture.counts
+  const count = held.size
   const end = Math.min(offset + 24, count)
   const catalog = snapshot?.auctionItems
   const zh = args.lang === 'zh'
   const names = itemNames(liveChar, cached, args, db, {...catalog?.itemNames, ...(zh ? catalog?.itemNamesZh : {})})
-  const items = [...capture.counts.keys()].sort((a, b) => a - b).slice(offset, end).map(id => ({id,
+  const items = [...held.keys()].sort((a, b) => a - b).slice(offset, end).map(id => ({id,
     name: (zh ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.n || db?.names?.items?.[id]
       : englishItem(db, id, names[id], catalog?.itemNamesZh?.[id])) ?? null,
-    count: capture.counts.get(id),
+    ...(mail ? mailItem(held.get(id)) : {count: held.get(id)}),
   }))
   const {src, as_of} = capture.meta
-  return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}), src, as_of}
+  return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}),
+    ...(mail && capture.money ? {money: capture.money} : {}),
+    ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
+    ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
+    src, as_of}
+}
+
+// One mailbox item: soonest daysLeft, letter kind (a list when several kinds hold it), COD units awaiting payment.
+function mailItem({count, daysLeft, kinds, cod}) {
+  const kind = [...kinds].filter(Boolean).sort()
+  return {count, ...(daysLeft !== null ? {daysLeft} : {}), ...(daysLeft !== null && daysLeft < 3 ? {expiresSoon: true} : {}),
+    kind: kind.length === 1 ? kind[0] : kind, ...(cod ? {cod} : {})}
 }
 
 function queryTool(name, args, input, now, reference = null) {
@@ -161,7 +175,7 @@ function queryTool(name, args, input, now, reference = null) {
     const cached = d?.characters?.find(c => c.id === id)
     const liveChar = live?.characters?.[id]
     const field = args.section
-    if (field === 'bank' || field === 'bags') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
+    if (field === 'bank' || field === 'bags' || field === 'mail') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
     const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
     const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
@@ -169,6 +183,7 @@ function queryTool(name, args, input, now, reference = null) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
     const raw = {...(cached ?? {id}), bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
+      mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
       ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
     if (args.lang === 'en' && context) {

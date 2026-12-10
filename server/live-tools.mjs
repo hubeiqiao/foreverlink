@@ -59,18 +59,18 @@ export const liveTools = [
   tool('talents', 'Talents',
     'Use when the player asks about their talent build (points per tree, talents and ranks, unspent points, the other spec with dual spec), their Hunter pet\'s talents, or about Forever\'s legacy tree (传承树): available legacy points and, per node, rank, row and column, points needed in that tree, and the effect text the game shows. Names use available translations and fall back to the client language.'),
   tool('vendor_flips', 'Vendor flips',
-    'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Check warnings and recommendBuy on each result.'),
-  tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, and 30-day sell-through by item and house. Amounts are in copper.'),
+    'Find potential buy-and-vendor, cross-house, and craft-and-vendor trades from observed prices. Cross-house trades are ranked by profit per day from a sales-rate estimate at the selling house. Check warnings and recommendBuy on each result.'),
+  tool('my_auctions', 'My auctions', 'Last observed own listings, latest mailbox outcomes, 30-day sell-through by item and house, and the account\'s recent posts with unit prices. Amounts are in copper.'),
   tool('price_history', 'Auction price history', 'Daily auction observations by house and the latest scan. Auctionator history has unknown house. quote is the price to use: every quote has seen and age; current false or kind last_seen means the newest full scan did not list the item, so the price is stale and not current. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs.',
     {item: {type: ['integer', 'string'], description: 'Item ID or exact English or Chinese name.'},
       house: {type: 'string', enum: ['faction', 'neutral', 'both']}, days: {type: 'integer', minimum: 1, maximum: 60}}),
   tool('craft_plan', 'Crafting plan and profit',
-    'Plan crafts and reagent purchases using the last observed bags and bank. Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE,
+    'Plan crafts and reagent purchases using the last observed bags, bank and mailbox, ranked by default by profit per day (unit profit times an observed sales rate). Compares vendor and auction proceeds using observed prices, listing counts and bind-on-pickup flags. Enchant plans carry the enchant effect. regionReference, when available, is the TradeSkillMaster region-wide market value for comparison; it is not a current listing and is never used in costs. ' + ENCHANT_RULE,
     {recipe: {type: 'string', description: 'Part of a recipe name, English or Chinese. Omit to rank all known recipes.'},
       profession: {type: 'string', description: 'Only this profession, English or Chinese (for example cooking or 烹饪).'},
       quantity: {type: 'number', description: 'How many crafts to plan, default 1.'},
       includeLocationBound: {type: 'boolean', description: 'Also use recipes that only work at one place (for example smelting Dark Iron at the Black Forge). Default false.'},
-      sort: {type: 'string', enum: ['profit', 'own_mats', 'vendor', 'neutral'], description: 'profit (default): best profit buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor; neutral: profit buying reagents at the faction auction house and selling the result at the neutral one (Gadgetzan, Booty Bay, Everlook).'}}),
+      sort: {type: 'string', enum: ['turnover', 'profit', 'own_mats', 'vendor', 'neutral'], description: 'turnover (default): profit per day, crafts with sales evidence first; profit: best profit per craft buying every reagent; own_mats: crafts possible from bags, ranked by gain over selling those reagents; vendor: profit when selling the result to a vendor; neutral: profit buying reagents at the faction auction house and selling the result at the neutral one (Gadgetzan, Booty Bay, Everlook).'}}),
 ]
 export const liveToolNames = new Set(liveTools.map(t => t.name))
 
@@ -413,14 +413,53 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
     m.medianTimeToSellSeconds = times.length ? (times[middle] + times[Math.floor((times.length - 1) / 2)]) / 2 : null
     m.timingSamples = times.length
     delete m.times
-    const quantities = (live?.priceHistory?.[id]?.[m.house]?.[m.item] || [])
-      .filter(([day, , , units]) => day >= dayOf(since) && day <= dayOf(now) && Number.isFinite(units))
-      .map(row => row[3])
-    m.marketUnitsDropped = quantities.length < 2 ? null
-      : quantities.slice(1).reduce((sum, q, i) => sum + Math.max(0, quantities[i] - q), 0)
+    m.marketUnitsDropped = marketDrops(live, id, m.house, m.item, since, now)?.units ?? null
   }
-  return {houses, results, byHouse, postings, since}
+  // Own outcomes are counted from the first recorded outcome (at most 30 days), so a new install is not diluted.
+  const first = results.length ? Math.min(...results.map(r => r.at)) : null
+  const observedDays = first === null ? null : Math.max(1, (now - first) / DAY)
+  return {houses, results, byHouse, postings, since, observedDays, live, id}
 }
+
+// Units that left all listings at one house between daily observations (sales, expiries and cancellations alike).
+function marketDrops(live, id, house, item, since, now) {
+  const rows = (live?.priceHistory?.[id]?.[house]?.[item] || [])
+    .filter(([day, , , units]) => day >= dayOf(since) && day <= dayOf(now) && Number.isFinite(units))
+  if (rows.length < 2) return null
+  const units = rows.slice(1).reduce((sum, row, i) => sum + Math.max(0, rows[i][3] - row[3]), 0)
+  return {units, days: Math.max(1, rows.at(-1)[0] - rows[0][0])}
+}
+
+const round2 = n => Math.round(n * 100) / 100
+// A region rate in an answer counts toward the per-call reference cap; past the cap it is withheld and marked.
+function regionShown(row, item, reference) {
+  if (reference?.soldPerDay(item) != null) return
+  if (row.salesBasis === 'region_reference') row.salesPerDay = row.profitPerDayCopper = null
+  delete row.regionSoldPerDay
+  row.regionWithheld = true
+}
+// Sales-per-day evidence for one item at one house, best source first: the player's own outcomes there, then units
+// leaving that house's listings, then TradeSkillMaster's region-wide soldPerDay. Unknown stays null.
+export function turnoverFor(own, item, house, now, regionSoldPerDay = null) {
+  const m = own?.byHouse?.[house]?.[item]
+  const resolved = m ? m.sold + m.expired + m.cancelled : 0
+  const ownSoldPerDay = resolved && own.observedDays ? round2(m.sold / own.observedDays) : null
+  const drops = house === unknownHouse ? null : marketDrops(own?.live, own?.id, house, item, own?.since ?? now - 30 * DAY, now)
+  const marketUnitsDroppedPerDay = drops ? round2(drops.units / drops.days) : null
+  const region = Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
+  const [salesPerDay, salesBasis] = ownSoldPerDay !== null ? [ownSoldPerDay, 'own_sales']
+    : marketUnitsDroppedPerDay !== null ? [marketUnitsDroppedPerDay, 'market_drops']
+    : region !== null ? [region, 'region_reference'] : [null, 'none']
+  // Flat fields, spread into each plan or row. salesPerDay is the rate named by salesBasis; the other known rates sit
+  // beside it, and unknown ones are left out to keep answers within the response budget.
+  const others = {ownSoldPerDay, ownSellThrough: m?.sellThroughRate ?? null, medianTimeToSellSeconds: m?.medianTimeToSellSeconds ?? null,
+    marketUnitsDroppedPerDay, regionSoldPerDay: region}
+  const used = RATE_FIELD[salesBasis]
+  return {salesPerDay, salesBasis, ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
+}
+const RATE_FIELD = {own_sales: 'ownSoldPerDay', market_drops: 'marketUnitsDroppedPerDay', region_reference: 'regionSoldPerDay'}
+// Profit per day from a unit profit and a turnover estimate; null when either is unknown.
+const perDay = (unitProfit, t) => unitProfit == null || t?.salesPerDay == null ? null : Math.round(unitProfit * t.salesPerDay)
 
 function myAuctions(live, snapshot, args, now, db) {
   const [id, c] = pickCharacter(live, args, snapshot)
@@ -445,7 +484,24 @@ function myAuctions(live, snapshot, args, now, db) {
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
     accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
       [item, rows.filter(([at]) => at >= since && at <= now).reduce((sum, row) => sum + row[2], 0)]).filter(([, units]) => units)),
-    notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house.'}
+    recentPostings: recentPostings(postings, houses, results, since, now, name),
+    notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
+}
+
+// The last few posts per item from the account posting log, newest items first.
+function recentPostings(postings, houses, results, since, now, name, perItem = 5, items = 40) {
+  const pricesAt = {}
+  const mark = (house, item, unitPrice) => { if (house !== unknownHouse) ((pricesAt[item] ||= {})[unitPrice] ||= new Set()).add(house) }
+  for (const [house, {items: rows}] of Object.entries(houses)) for (const r of rows) if (r.unitBuyout > 0) mark(house, r.item, r.unitBuyout)
+  for (const r of results) if (r.status === 'sold' && r.quantity > 0 && r.gross > 0 && r.gross % r.quantity === 0) mark(r.house, r.item, r.gross / r.quantity)
+  return Object.entries(postings).map(([item, rows]) => {
+    const recent = rows.filter(([at]) => at >= since && at <= now).sort((a, b) => b[0] - a[0])
+    return {item: Number(item), recent}
+  }).filter(x => x.recent.length).sort((a, b) => b.recent[0][0] - a.recent[0][0]).slice(0, items).map(({item, recent}) => ({
+    item, name: name(item, null), posts: recent.slice(0, perItem).map(([at, unitPrice, units]) => {
+      const seen = pricesAt[item]?.[unitPrice]
+      return {at: iso(at), unitPrice, units, house: seen?.size === 1 ? [...seen][0] : null}
+    })}))
 }
 
 function priceHistory(live, snapshot, args, now, db, reference) {
@@ -615,10 +671,11 @@ const CLASS_TREES = {
   DRUID: [['平衡', 'Balance'], ['野性战斗', 'Feral Combat'], ['恢复', 'Restoration']],
 }
 
-function vendorFlips(live, snapshot, args, now, db) {
+function vendorFlips(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const facts = vendorFacts(c, snapChar, snapshot)
+  const own = ownAuctionData(live, id, c, snapshot, snapChar, now)
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
   const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
@@ -652,16 +709,26 @@ function vendorFlips(live, snapshot, args, now, db) {
       if (profitEach <= 0) continue
       const flags = [...warnings(item, p), ...warnings(item, q)]
       if (differs(p, q)) flags.push({item, code: 'source_disagreement', house: 'both'})
-      crossHouse.push({item, name: itemName(item), buy: p, sell: q, profitEach, warnings: flags, recommendBuy: flags.length === 0})
+      const turnover = turnoverFor(own, item, q.house, now, reference?.soldPerDay(item, true))
+      crossHouse.push({item, name: itemName(item), profitEach, profitPerDayCopper: perDay(profitEach, turnover), ...turnover,
+        buy: p, sell: q, warnings: flags, recommendBuy: flags.length === 0})
     }
   }
+  // Resale needs buyers: rank by profit per day, rows without sales evidence after those with it, unit profit second.
+  const byTurnover = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) ||
+    Number(b.profitPerDayCopper > 0) - Number(a.profitPerDayCopper > 0) ||
+    Number(b.profitPerDayCopper == null) - Number(a.profitPerDayCopper == null) ||
+    (b.profitPerDayCopper ?? 0) - (a.profitPerDayCopper ?? 0) || b.profitEach - a.profitEach).slice(0, 60)
+  const resale = byTurnover(crossHouse)
+  for (const row of resale) if (row.salesBasis === 'region_reference' || row.regionSoldPerDay != null) regionShown(row, row.item, reference)
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db)
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
   return {character: id, buyAndVendor: list(faction, 'faction'), buyAtNeutralAndVendor: list(neutral, 'neutral'),
-    crossHouse: rank(crossHouse), craftAndVendor: crafts, notes: 'Per-unit estimates in copper from observed listings. Cross-house estimates include the sale cut and exclude deposits.'}
+    crossHouse: resale, craftAndVendor: crafts, ...(reference?.used ? {regionReference: reference.summary()} : {}),
+    notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Cross-house estimates include the sale cut and exclude deposits, and are ranked by profitPerDayCopper: profitEach times the turnover estimate at the selling house; null when there is no sales evidence.'}
 }
 
 function talents(live, snapshot, args, now, db) {
@@ -771,6 +838,39 @@ export function inventoryCapture(snapshot, snapChar, liveChar, kind, now) {
   return {counts, meta}
 }
 
+// Mailbox stock from the last inbox read. daysLeft counts down from that read; COD letters are kept apart
+// because their items are not the player's until paid.
+export const MAIL_UNREAD = 'The mailbox has not been read yet. Open the mailbox once in game.'
+export function mailboxCapture(liveChar, now) {
+  const sec = liveChar?.sections?.mail
+  if (!Array.isArray(sec?.data?.mails)) return null
+  const elapsed = Math.max(0, (now - sec.eventTime) / 86400) || 0
+  const counts = new Map(), items = new Map()
+  let money = 0, uncertain = false
+  for (const m of sec.data.mails) {
+    if (!m || typeof m !== 'object') continue
+    if (Number.isFinite(m.days) && m.days <= elapsed) continue
+    uncertain ||= !Number.isFinite(m.days)
+    const daysLeft = Number.isFinite(m.days) ? Math.max(0, Math.round((m.days - elapsed) * 10) / 10) : null
+    if (Number.isSafeInteger(m.money) && m.money > 0) money += m.money
+    for (const row of Array.isArray(m.items) ? m.items : []) {
+      const [id, count] = Array.isArray(row) ? row : []
+      if (!(Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0)) continue
+      if (!(m.cod > 0)) counts.set(id, (counts.get(id) ?? 0) + count)
+      const it = items.get(id) ?? {count: 0, daysLeft: null, kinds: new Set(), cod: 0}
+      it.count += count
+      it.kinds.add(m.kind)
+      if (m.cod > 0) it.cod += count
+      if (daysLeft !== null && (it.daysLeft === null || daysLeft < it.daysLeft)) it.daysLeft = daysLeft
+      items.set(id, it)
+    }
+  }
+  const {shown, total} = sec.data
+  const notRead = Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown ? total - shown : 0
+  const meta = {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/mail', as_of: iso(sec.eventTime)}
+  return {counts, items, money, notRead, uncertain: uncertain || notRead > 0, meta}
+}
+
 // Recipes that only work at one spot in the world. Left out of plans and of self-crafted
 // intermediates unless asked for, so a plan never quietly depends on travelling there.
 const LOCATION_BOUND = [
@@ -780,6 +880,7 @@ const boundPlace = (x, ...namers) => LOCATION_BOUND.find(b => b.ids.includes(x.i
   b.names.includes(x.name) || namers.some(name => b.names.includes(name(x))))
 
 const RANKS = {
+  turnover: p => p.profitPerDayCopper,
   profit: p => p.copper?.bestProfitBuyingAll,
   own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
   vendor: p => p.copper?.vendorProfitBuyingAll,
@@ -793,14 +894,17 @@ function craftPlan(live, snapshot, args, now, db, reference) {
   const qty = args.quantity > 0 ? Math.max(1, Math.floor(args.quantity)) : 1
   const bags = inventoryCapture(snapshot, snapChar, c, 'bags', now)
   const bank = inventoryCapture(snapshot, snapChar, c, 'bank', now)
-  const stockKnown = Boolean(bags || bank)
-  const stockSources = [bags?.meta, bank?.meta].filter(Boolean)
+  const mail = mailboxCapture(c, now)
+  const stockKnown = Boolean(bags || bank || mail)
+  const stockSources = [bags?.meta, bank?.meta, mail?.meta].filter(Boolean)
   const stockStamp = {src: stockSources.map(meta => meta.src).join(' + ') || 'owner inventory',
     as_of: stockSources.map(meta => meta.as_of).sort((a, b) => compareInstants(b, a))[0] ?? null}
   const stock = item => {
     const inBags = bags ? bags.counts.get(item) ?? 0 : null
     const inBank = bank ? bank.counts.get(item) ?? 0 : null
-    return {bags: inBags, bank: inBank, total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) : null}
+    const inMail = mail?.counts.get(item) ?? 0
+    return {bags: inBags, bank: inBank, ...(inMail ? {mail: inMail} : {}),
+      total: stockKnown ? (inBags ?? 0) + (inBank ?? 0) + inMail : null}
   }
   const yieldOf = x => x.min > 0 ? ((x.min + (x.max ?? x.min)) / 2) : null
   const sets = recipeSets(c, snapChar)
@@ -814,8 +918,9 @@ function craftPlan(live, snapshot, args, now, db, reference) {
   const chineseRecipe = recipeNamer(snapChar, {lang: 'zh'}, db)
   const englishRecipe = recipeNamer(snapChar, {lang: 'en'}, db)
   const filter = (args.recipe || '').toLowerCase()
-  const rank = RANKS[args.sort] ? args.sort : 'profit'
-  const {byHouse} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const rank = RANKS[args.sort] ? args.sort : 'turnover'
+  const own = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const {byHouse} = own
   const priceOf = p => p ? {...p} : null
   // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
   const makers = {}
@@ -947,14 +1052,41 @@ function craftPlan(live, snapshot, args, now, db, reference) {
           : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
         if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= all.total
       }
-      plans.push(plan)
+      // Sales rate at the house this ranking sells to; the region rate is only peeked here and shown for listed plans.
+      // Sell-through and timing already sit in product.sellThrough, so plans carry only the rates.
+      const {ownSellThrough, medianTimeToSellSeconds, ...turnover} = f.bop ? {} : turnoverFor(own, x.item,
+        rank === 'neutral' ? 'neutral' : 'faction', now, reference?.soldPerDay(x.item, true))
+      if (plan.copper) {
+        const neutralSale = rank === 'neutral', vendorSale = !neutralSale && plan.copper.bestOutlet === 'vendor'
+        const profit = neutralSale ? plan.copper.neutralProfitBuyingAll ?? null
+          : plan.copper.bestOutlet === 'auction' ? plan.copper.bestProfitBuyingAll : null
+        plan.profitPerUnitCopper = profit === null ? null : Math.round(profit / (makes * qty))
+        // A vendor buys any amount at once, so the planned batch is realised the same day.
+        plan.profitPerDayCopper = vendorSale ? plan.copper.bestProfitBuyingAll : perDay(plan.profitPerUnitCopper, turnover)
+        if (vendorSale) {
+          // Auction evidence stays listed beside the vendor basis.
+          if (RATE_FIELD[turnover.salesBasis]) turnover[RATE_FIELD[turnover.salesBasis]] = turnover.salesPerDay
+          Object.assign(turnover, {salesPerDay: null, salesBasis: 'vendor_sale'})
+        }
+      }
+      // Turnover first in each plan, so it survives when a long answer is cut down to fit.
+      plans.push({profession: plan.profession, recipe: plan.recipe, profitPerDayCopper: plan.profitPerDayCopper ?? null,
+        profitPerUnitCopper: plan.profitPerUnitCopper ?? null, ...turnover, ...plan})
     }
   }
   const score = p => RANKS[rank](p) ?? -Infinity
   const recommends = p => !p.warnings.length && score(p) > 0
-  plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || score(b) - score(a))
+  // Turnover: positive profit per day with sales evidence first, then crafts with no evidence (by unit profit),
+  // then those whose evidence shows no profitable sales.
+  const tier = p => rank !== 'turnover' || !p.copper ? 0 : p.profitPerDayCopper > 0 ? 2
+    : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
+  const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
+  plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
+    secondary(b) - secondary(a))
   const priced = plans.filter(p => p.copper)
   const shown = plans.slice(0, args.recipe || args.profession ? 25 : 15)
+  // Region sales rates count toward the per-call reference cap only for the plans in the answer, before reagent lines.
+  for (const p of shown) if (p.salesBasis === 'region_reference' || p.regionSoldPerDay != null) regionShown(p, p.product.item, reference)
   // Reference lines only for the plans in the answer, beside each observed auction price.
   for (const p of shown) for (const m of p.reagents) {
     const regionReference = reference?.line(m.item, m.auction)
@@ -966,6 +1098,7 @@ function craftPlan(live, snapshot, args, now, db, reference) {
       vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
     bags: bags?.meta ?? missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
+    ...(mail ? {mail: mail.meta} : {}), // omitted when never read: craft answers sit near the response budget
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c, db, args)),
       auctionHouseCut: `${AH_CUT * 100}% of the sale price (Auctionator's constant; Forever's rate not yet confirmed)`,
@@ -975,7 +1108,8 @@ function craftPlan(live, snapshot, args, now, db, reference) {
       reagents: 'reagentCostCopper sums each reagent need (quantity per craft times crafts) at its cost. Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
-        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.'},
+        : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
+      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
     plans: shown, ...(reference?.used ? {regionReference: reference.summary()} : {}),
     ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
 }
@@ -997,7 +1131,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'price_history') return priceHistory(live, snapshot, {...args, id}, now, questdb, reference)
   if (name === 'my_auctions') return myAuctions(live, snapshot, {...args, id}, now, questdb)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now, questdb, reference)
-  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb, reference)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now, questdb)
   if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now, questdb)
   throw Error('Invalid query')

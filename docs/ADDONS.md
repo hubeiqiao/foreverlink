@@ -8,7 +8,7 @@ Install third-party addons from their CurseForge pages and select a file compati
 
 | Addon | Data and tools | Install |
 | --- | --- | --- |
-| ForeverLink | Your live quests, professions and recipes, bags, equipment, talents, reputation, lockouts, owned loot, auction observations, pet and combat attribution. Supplies player identity for discovery and a SavedVariables fallback. | [Bundled in this repository](../addon/ForeverLink). Copy it into `_forever_/Interface/AddOns`. |
+| ForeverLink | Your live quests, professions and recipes, bags, equipment, talents, reputation, lockouts, owned loot, auction observations, pet and combat attribution. Supplies player identity for discovery and a SavedVariables fallback. | Installed by the [ForeverLink helper](https://wowforeverlink.com). For the addon alone, use [CurseForge](https://www.curseforge.com/wow/addons/foreverlink), [Wago](https://addons.wago.io/addons/foreverlink), [WoWInterface](https://www.wowinterface.com/downloads/info27374-ForeverLink.html), or copy [addon/ForeverLink](../addon/ForeverLink) into `_forever_/Interface/AddOns`. |
 
 ## Recommended
 
@@ -34,7 +34,7 @@ Install third-party addons from their CurseForge pages and select a file compati
 | DungeonsForever | **Forever-specific reader.** Attributable instance windows, dungeon and boss names, and translated game labels for `activity` and income. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
 | DungeonsForeverClass | **Forever-specific.** Hunter rotations and spell families for loadout, and talent tree data. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
 | DungeonsForeverFaction | **Forever-specific.** Faction definitions, requirements and NPC locations for reputation planning. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
-| DungeonsForeverGear | **Forever-specific.** Item levels, slots, localized drop sources and BiS ranks for gear and raid readiness. Requires LuaJIT on the companion’s PATH. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
+| DungeonsForeverGear | **Forever-specific.** The name catalog can read gear-source labels. The gear and BiS importer is disabled. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
 | DungeonsForeverProf | **Forever-specific.** Saved recipes, full scans, vendor and binding facts and localized names for professions and economy. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
 | DungeonsForeverPvP | **Forever-specific.** PvP rank point thresholds for `character → pvp`. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |
 | DungeonsForeverQuest | **Forever-specific.** Quest reward IDs and names for `journal → next` and gear follow-ups. | [DungeonsForever suite](https://www.curseforge.com/wow/addons/dungeonsforever) |

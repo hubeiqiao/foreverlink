@@ -4,15 +4,17 @@ import http.client
 import io
 import json
 from pathlib import Path
-import plistlib
+import re
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
 
 from cloud_client import cloud_command, pairing
+from forever_config import first_player, load_config
 import pair_page
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
@@ -108,15 +110,27 @@ class PairingPageTests(Settings):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def call(self, method, path, headers=None, host=None):
+    def authorize(self):
+        url = urlsplit(pair_page.launch_url(self.settings, self.port))
+        target = '/?' + url.query
+        response, _ = self.call('GET', target)
+        self.assertEqual(response.status, 303)
+        cookie = response.getheader('Set-Cookie')
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        self.assertEqual(self.call('GET', target)[0].status, 403)
+        self.cookie = cookie.split(';', 1)[0]
+
+    def call(self, method, path, headers=None, host=None, body=b''):
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         self.addCleanup(connection.close)
         connection.putrequest(method, path, skip_host=True)
         connection.putheader('Host', host or f'127.0.0.1:{self.port}')
-        for key, value in (headers or {}).items():
+        session = {'Cookie': self.cookie} if getattr(self, 'cookie', None) else {}
+        for key, value in {**session, **(headers or {})}.items():
             connection.putheader(key, value)
-        connection.putheader('Content-Length', '0')
-        connection.endheaders()
+        connection.putheader('Content-Length', str(len(body)))
+        connection.endheaders(body)
         response = connection.getresponse()
         return response, response.read().decode()
 
@@ -124,7 +138,146 @@ class PairingPageTests(Settings):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
         return self.call('POST', path, {**own, **(headers or {})})
 
+    def prepare_approval(self):
+        game = self.root / '_forever_'
+        (game / 'Interface/AddOns').mkdir(parents=True)
+        self.settings.write_text(json.dumps({'wow_dir': str(game), 'mode': 'cloud',
+            'cloud_origin': 'https://cloud.fixture.example', 'account_pending': 'first'}))
+        self.authorize()
+        return game
+
+    def save_player(self, game, folder, name, level, job, at=100):
+        saved = game / 'WTF/Account' / folder / 'SavedVariables'
+        saved.mkdir(parents=True, exist_ok=True)
+        player = json.dumps({'name': name, 'realm': 'FixtureGroup', 'level': level, 'class': job})
+        (saved / 'ForeverLink.lua').write_text(
+            'ForeverLinkDB = { last = { player = { t = %s, body = %s } } }' % (at, json.dumps(player)))
+
+    def approval_body(self, page, account, action='open'):
+        ticket = re.search(r'name="preview" value="([^"]+)"', page)[1]
+        return urlencode({'preview': ticket, 'account': account, 'action': action}).encode()
+
+    def test_waiting_and_existing_save_use_one_local_button(self):
+        game = self.prepare_approval()
+        origin = f'http://127.0.0.1:{self.port}'
+        url = 'https://cloud.fixture.example/link?t=fixture-one-time'
+        calls = []
+
+        def remote(_origin, path, method, token=None):
+            self.assertEqual(_origin, 'https://cloud.fixture.example')
+            calls.append((path, method, token))
+            self.assertIn('account_pending', json.loads(self.settings.read_text()))
+            return {'upload_token': TOKEN} if path == '/v1/accounts' else {'link_url': url}
+
+        def upload(config, player, **kwargs):
+            self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN, 'Fixture Hunter'))
+            self.assertIn('account_pending', json.loads(self.settings.read_text()))
+            calls.append(('upload', player.name))
+
+        with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
+            _, page = self.call('GET', '/')
+            self.assertIn('Type /reload in WoW. This page updates by itself.', page)
+            self.assertIn('Checking for a save…', page)
+            self.assertIn('http-equiv="refresh" content="10"', page)
+            self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
+            _, page = self.call('GET', '/')
+            self.assertIn('Approve and link this browser', page)
+            self.assertIn('AI in a different web browser? Copy link', page)
+            self.assertRegex(page, r'<button class="primary"[^>]*value="open">')
+            for value in ('FixtureA', 'Fixture Hunter', '42', 'Hunter'):
+                self.assertIn(value, page)
+            body = self.approval_body(page, 'FixtureA')
+            self.assertEqual(self.call('POST', '/approve', {'Origin': 'https://other.example'}, body=body)[0].status, 403)
+            self.assertEqual(calls, [])
+            response, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
+            self.assertEqual(response.status, 303)
+            self.assertEqual(response.getheader('Location'), url)
+            self.assertEqual(calls, [('/v1/accounts', 'POST', None), ('upload', 'Fixture Hunter'), ('/v1/links', 'POST', TOKEN)])
+            self.assertEqual(first_player(load_config(self.settings))[1].name, 'Fixture Hunter')
+            self.assertNotEqual(self.call('POST', '/approve', {'Origin': origin}, body=body)[0].getheader('Location'), url)
+
+    def test_two_accounts_choose_and_copy_without_visiting_cloud(self):
+        game = self.prepare_approval()
+        self.save_player(game, 'Fixture & A', 'Fixture Hunter', 42, 'HUNTER')
+        self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE', at=200)
+        origin = f'http://127.0.0.1:{self.port}'
+        url = 'https://cloud.fixture.example/link?t=fixture-one-time'
+        with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
+                patch('pair_page.refresh', create=True) as upload:
+            _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
+            for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '批准并关联此浏览器'):
+                self.assertIn(text, page)
+            self.assertEqual(re.findall(r'type="radio" name="account" value="([^"]+)" required>', page),
+                             ['FixtureB', 'Fixture &amp; A'])
+            self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
+            self.assertIn('<span class="account-details">FixtureB</span>', page)
+            self.assertRegex(page, r'<button class="primary"[^>]*value="open" disabled>')
+            self.assertRegex(page, r'<button class="quiet"[^>]*value="copy" disabled>')
+            response, _ = self.call('POST', '/approve', {'Origin': origin},
+                                    body=self.approval_body(page, 'FixtureB', 'copy'))
+            self.assertEqual(response.status, 303)
+            location = response.getheader('Location')
+            self.assertTrue(location.startswith('/?m='))
+            self.assertNotIn(url, location)
+            _, approved = self.call('GET', location, {'Accept-Language': 'zh'})
+            self.assertIn(url, approved)
+            self.assertIn('豆包、千问办公、Kimi 工作电脑版不用这一步。', approved)
+            self.assertIn('确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。', approved)
+            self.assertEqual(upload.call_args.args[1].name, 'Fixture Mage')
+            self.assertEqual(remote.call_count, 2)
+
+    def test_switch_revokes_the_previous_scope_before_enrolling_the_new_one(self):
+        from forever_config import save_account_settings
+
+        game = self.prepare_approval()
+        self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
+        self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE')
+        data = json.loads(self.settings.read_text())
+        data.pop('account_pending')
+        data.update(account='FixtureA', cloud_token=TOKEN)
+        save_account_settings(self.settings, data, game, None, 'choice')
+        new_token = 'new-fixture-scope-'.ljust(64, 'y')
+        url = 'https://cloud.fixture.example/link?t=fixture-new-scope'
+        origin = f'http://127.0.0.1:{self.port}'
+        _, page = self.call('GET', '/')
+        with patch('cloud_client.cloud_request', side_effect=[
+            None, {'upload_token': new_token}, {'link_url': url},
+        ]) as remote, patch('pair_page.refresh') as upload:
+            response, _ = self.call('POST', '/approve', {'Origin': origin},
+                                    body=self.approval_body(page, 'FixtureB'))
+        self.assertEqual(response.getheader('Location'), url)
+        self.assertEqual([call.args[1:] for call in remote.call_args_list], [
+            ('/v1/accounts/me/revoke-connections', 'POST', TOKEN),
+            ('/v1/accounts', 'POST'), ('/v1/links', 'POST', new_token),
+        ])
+        self.assertEqual(upload.call_args.args[0].write_token, new_token)
+        active = json.loads(self.settings.read_text())
+        self.assertEqual((active['account'], active['cloud_token']), ('FixtureB', new_token))
+
+    def test_approval_retry_reuses_enrollment_and_waits_for_a_successful_upload(self):
+        game = self.prepare_approval()
+        self.save_player(game, 'FixtureA', 'Fixture Hunter', 42, 'HUNTER')
+        origin = f'http://127.0.0.1:{self.port}'
+        url = 'https://cloud.fixture.example/link?t=fixture-one-time'
+        with patch('cloud_client.cloud_request', side_effect=[
+            {'upload_token': TOKEN}, {}, {'link_url': url},
+        ]) as remote, patch('pair_page.refresh', side_effect=[TimeoutError(), None]):
+            _, page = self.call('GET', '/')
+            failed, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(page, 'FixtureA'))
+            self.assertTrue(failed.getheader('Location').startswith('/?m='))
+            still_pending = json.loads(self.settings.read_text())
+            self.assertIn('account_pending', still_pending)
+            self.assertNotIn('cloud_token', still_pending)
+            _, retry = self.call('GET', failed.getheader('Location'))
+            self.assertIn('Approve and link this browser', retry)
+            response, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(retry, 'FixtureA'))
+            self.assertEqual(response.getheader('Location'), url)
+        self.assertEqual([call.args[1:3] for call in remote.call_args_list], [
+            ('/v1/accounts', 'POST'), ('/v1/pairing', 'GET'), ('/v1/links', 'POST'),
+        ])
+
     def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
+        self.authorize()
         with patch('cloud_client.cloud_request', return_value=MINTED):
             empty, page = self.call('GET', '/')
             self.assertEqual(empty.status, 200)
@@ -147,7 +300,26 @@ class PairingPageTests(Settings):
         self.assertIn('还可以连接 4 个应用', again)
         self.assertIn('已连接的应用：2', again)
 
+    def test_public_page_and_ping_need_no_ticket_but_pairing_needs_a_session(self):
+        with patch('pair_page.pairing') as pairing, patch('pair_page.link_browser') as link:
+            self.assertEqual(self.call('GET', '/')[0].status, 200)
+            self.assertEqual(self.call('GET', '/ping')[0].status, 204)
+            own = {'Origin': f'http://127.0.0.1:{self.port}'}
+            for action in ('code', 'new', 'link'):
+                self.assertEqual(self.call('POST', '/' + action, own)[0].status, 403)
+        pairing.assert_not_called()
+        link.assert_not_called()
+
+    def test_expired_local_session_cannot_show_or_mint_codes(self):
+        self.authorize()
+        self.server.sessions[self.cookie.split('=', 1)[1]]['until'] = 0
+        with patch('pair_page.pairing') as pairing:
+            self.assertNotIn('Use a pairing code instead', self.call('GET', '/')[1])
+            self.assertEqual(self.press('/new')[0].status, 403)
+        pairing.assert_not_called()
+
     def test_other_sites_and_rebound_hosts_are_refused(self):
+        self.authorize()
         with patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')):
             for headers in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Origin': ''},
                             {'Sec-Fetch-Site': 'cross-site'}):
@@ -163,6 +335,7 @@ class PairingPageTests(Settings):
         self.assertNotIn('cloud_pairing', json.loads(self.settings.read_text()))
 
     def test_failures_are_explained_in_plain_words(self):
+        self.authorize()
         limited = HTTPError('https://cloud.invalid', 429, 'synthetic', {'Retry-After': '90'}, None)
         with patch('cloud_client.cloud_request', side_effect=limited), patch('sys.stderr', io.StringIO()):
             moved, _ = self.press()
@@ -174,9 +347,10 @@ class PairingPageTests(Settings):
         self.assertIn('无法连接 ForeverLink Cloud', page)
         self.settings.write_text(json.dumps({'mode': 'local'}))
         _, page = self.call('GET', '/')
-        self.assertIn('Run ForeverLink setup and choose ForeverLink Cloud', page)
+        self.assertIn('Download and run ForeverLink Setup from wowforeverlink.com', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
+        self.authorize()
         url = 'https://mcp.wowforeverlink.com/link?t=synthetic-one-time-link'
         with patch('cloud_client.cloud_request', return_value={'link_url': url}) as remote:
             moved, _ = self.press('/link')
@@ -213,16 +387,24 @@ class LinkCommandTests(Settings):
         self.assertIn('Allow read access', output.getvalue())
 
 
-class ShortcutTests(unittest.TestCase):
-    def test_shortcuts_are_plain_links_for_each_platform(self):
-        with tempfile.TemporaryDirectory() as folder:
-            mac = pair_page.create_shortcut('darwin', folder)
-            self.assertEqual(mac.name, 'ForeverLink Pairing.webloc')
-            self.assertEqual(plistlib.loads(mac.read_bytes()), {'URL': 'http://127.0.0.1:47615/'})
-            windows = pair_page.create_shortcut('win32', folder)
-            self.assertEqual(windows.read_bytes(), b'[InternetShortcut]\r\nURL=http://127.0.0.1:47615/\r\n')
-            self.assertIn(b'Type=Link', pair_page.create_shortcut('linux', folder).read_bytes())
-            self.assertIsNone(pair_page.create_shortcut('darwin', Path(folder) / 'missing'))
+class ShortcutTests(Settings):
+    def test_shortcuts_launch_the_local_helper_without_embedding_the_key(self):
+        with patch('pair_page.windows_shortcut', side_effect=lambda target, args: target.write_text(str(args))) as win:
+            mac = pair_page.create_shortcut(self.settings, 'darwin', self.root)
+            self.assertEqual(mac.name, 'ForeverLink Pairing.command')
+            self.assertTrue(mac.read_bytes().startswith(b'#!/bin/sh'))
+            self.assertIn('--pair-page', mac.read_text())
+            windows = pair_page.create_shortcut(self.settings, 'win32', self.root)
+            self.assertEqual(windows.name, 'ForeverLink Pairing.lnk')
+            self.assertIn('--pair-page', win.call_args.args[1])
+            linux = pair_page.create_shortcut(self.settings, 'linux', self.root)
+            key = self.root / 'pair-launch.key'
+            for shortcut in (mac, windows, linux):
+                self.assertNotIn(key.read_bytes(), shortcut.read_bytes())
+            self.assertIn(b'Type=Application', linux.read_bytes())
+            if pair_page.os.name != 'nt':
+                self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+            self.assertIsNone(pair_page.create_shortcut(self.settings, 'darwin', self.root / 'missing'))
 
 
 if __name__ == '__main__':

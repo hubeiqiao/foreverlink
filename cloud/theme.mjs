@@ -136,9 +136,10 @@ footer a:hover { color: var(--gold); }
 
 const brand = '<header class="brand"><img src="/icon.png" alt="" width="40" height="40"><span>ForeverLink</span></header>'
 const footer = '<footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>'
+const footerZh = '<footer><a href="/zh/support">帮助</a><a href="https://wowforeverlink.com/zh/privacy">隐私政策</a><a href="/zh/terms">服务条款</a></footer>'
 
 export const themed = html => html
   .replace('<link rel="icon" href="/favicon.png" type="image/png">',
     `$&\n<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n<style>${css}</style>`)
   .replace(/<main\b[^>]*>/, m => `<body>\n${brand}\n${m}`)
-  .replace('</main>', `</main>\n${footer}\n</body>`)
+  .replace('</main>', `</main>\n${/<html lang="zh(?:-[a-z]+)?"/i.test(html) ? footerZh : footer}\n</body>`)

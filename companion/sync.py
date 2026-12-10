@@ -1,5 +1,7 @@
 """Write a current snapshot and catalog, optionally sending updated documents to a Worker."""
 import argparse
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
 from http.client import HTTPException
@@ -7,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import random
 import subprocess
 import sys
 import time
@@ -35,12 +38,13 @@ def upload_status(error):
     return type(error).__name__
 
 
-DAILY_QUOTA = ('daily_request_quota', 'daily_upload_bytes')
-
-
 def retry_after(error):
     value = error.headers.get('Retry-After', '') if error.headers is not None else ''
-    return int(value) if value.isdigit() else None
+    try:
+        return max(0, int(value)) if value.isascii() and value.isdigit() else max(
+            0, int(parsedate_to_datetime(value).timestamp() - time.time() + 1))
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def http_detail(error):
@@ -59,33 +63,68 @@ def http_detail(error):
             pass
         error.cloud_code = code
     wait = retry_after(error)
-    return f'HTTP {error.code}' + (f' {code}' if code else '') + (f', retry in {wait} s' if error.code == 429 and wait is not None else '')
+    return f'HTTP {error.code}' + (f' {code}' if code else '') + (f', retry in {wait} s' if error.code in (429, 503) and wait is not None else '')
+
+
+def jitter_deadline(seconds):
+    wait = max(0, min(seconds, 7 * 86400))
+    return wait + random.uniform(0.1, max(0.2, min(60, wait / 10)))
 
 
 def note_pause(path, error):
-    """After a daily-quota 429, record when Cloud accepts uploads again so no process retries before then."""
-    if path is None or not isinstance(error, urllib.error.HTTPError) or error.code != 429:
-        return
-    http_detail(error)
-    wait = retry_after(error)
-    if error.cloud_code in DAILY_QUOTA and wait:
-        temporary = path.with_name(path.name + '.tmp')
-        try:
-            temporary.write_text(str(int(time.time()) + min(wait, 86400)))
+    if not isinstance(error, urllib.error.HTTPError):
+        return 0
+    deadline = retry_after(error) if error.code in (429, 503) else None
+    if deadline is not None:
+        delay = jitter_deadline(deadline)
+        store_pause(path, delay)
+        return delay
+    if path is not None and 500 <= error.code < 600:
+        return store_pause(path)
+    return 0
+
+
+def store_pause(path, delay=None):
+    """Share cooldown and exponential retry state across companion workers and restarts."""
+    if path is None:
+        return delay or 2
+    try:
+        with file_lock(path.with_name(path.name + '.lock')):
+            try:
+                stored = json.loads(path.read_text())
+            except (OSError, ValueError):
+                stored = {}
+            if not isinstance(stored, dict):
+                stored = {'until': stored} if type(stored) is int else {}
+            now = time.time()
+            previous = stored.get('failures', 0) if now - stored.get('until', 0) < 900 else 0
+            failures = 0 if delay is not None else min(8, previous + 1)
+            delay = delay if delay is not None else random.uniform(0.75, 1) * min(300, 2 ** failures)
+            until = max(stored.get('until', 0), now + delay)
+            temporary = path.with_name(path.name + '.tmp')
+            temporary.write_text(json.dumps({'until': until, 'failures': failures}))
             temporary.replace(path)
-        except OSError:
-            pass  # each process still honours the Retry-After it received
+        if until > now:
+            print(resume_message(until), file=sys.stderr, flush=True)
+        return until - now
+    except (OSError, TypeError, ValueError, OverflowError):
+        return delay or 2
+
+
+def resume_message(until):
+    local = datetime.fromtimestamp(until).astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')
+    return f'ForeverLink Cloud uploads resume at {local}. 云同步将于 {local} 恢复。'
 
 
 def paused_for(path):
-    """Seconds until Cloud's daily quota resets, 0 when uploads may go ahead."""
     try:
-        return max(0, int(path.read_text()) - int(time.time())) if path else 0
-    except (OSError, ValueError):
+        value = json.loads(path.read_text()) if path else 0
+        return max(0, (value.get('until', 0) if isinstance(value, dict) else value) - time.time())
+    except (OSError, ValueError, TypeError):
         return 0
 
 
-def send_upload(open_request, request, timeout, *, attempts=1, on_success=None):
+def send_upload(open_request, request, timeout, *, attempts=1, on_success=None, pause=None):
     for attempt in range(attempts):
         try:
             with open_request(request, timeout=timeout) as response:
@@ -95,24 +134,26 @@ def send_upload(open_request, request, timeout, *, attempts=1, on_success=None):
                     on_success(response.headers)
             return
         except UPLOAD_ERRORS as error:
-            if attempt + 1 == attempts or (isinstance(error, urllib.error.HTTPError) and not 500 <= error.code < 600):
+            deadline = note_pause(pause, error)
+            has_retry_after = isinstance(error, urllib.error.HTTPError) and error.code in (429, 503) and retry_after(error) is not None
+            if attempt + 1 == attempts or has_retry_after or (isinstance(error, urllib.error.HTTPError) and not 500 <= error.code < 600):
                 raise
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
-            delay = 2 ** attempt
-            print(f'{request.selector} upload failed ({upload_status(error)}). Retrying in {delay}s.',
+            delay = deadline or min(300, 2 ** attempt) * (random.uniform(0.75, 1) if pause else 1)
+            print(f'{request.selector} upload failed ({upload_status(error)}). Retrying in {delay:.1f}s.',
                   file=sys.stderr, flush=True)
             time.sleep(delay)
 
 
-def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1, gzip_marker=None, pause=None):
+def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1, gzip_marker=None, pause=None, renew=None):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
     with file_lock(state.with_name(state.name + '.lock')):
-        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause)
+        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause, renew)
 
 
-def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker=None, pause=None):
+def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker=None, pause=None, renew=None):
     started = time.time_ns() // 1_000_000
     doc = build()
     digest = hashlib.sha256(json.dumps([origin, path, doc], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -123,6 +164,7 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
         raise ValueError('Upload token missing or invalid')
     payload = json.dumps({**doc, 'generation': started}, sort_keys=True, separators=(',', ':')).encode()
     headers = {
+        **({'X-ForeverLink-Key-Renewal': '1'} if renew else {}),
         'Authorization': 'Bearer ' + token,
         'Content-Type': 'application/json',
         'User-Agent': 'ForeverLink/1.0',
@@ -134,7 +176,9 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
         headers['Content-Encoding'] = 'gzip'
 
     def accepted(response_headers):
-        if response_headers.get('X-ForeverLink-Accept-Encoding') == 'gzip' and not compressed:
+        if renew:
+            renew(token, response_headers.get('X-ForeverLink-Upload-Token'))
+        if gzip_marker and response_headers.get('X-ForeverLink-Accept-Encoding') == 'gzip' and not compressed:
             try:
                 gzip_marker.touch()
             except OSError:
@@ -143,16 +187,29 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
     request = urllib.request.Request(origin + path, payload, headers, method='PUT')
     try:
         send_upload(opener.open, request, timeout=30, attempts=attempts,
-                    on_success=accepted if gzip_marker is not None else None)
+                    on_success=accepted if gzip_marker or renew else None, pause=pause)
     except urllib.error.HTTPError as error:
         if compressed and error.code in (400, 415):
             gzip_marker.unlink(missing_ok=True)  # a Cloud without gzip support: send plain JSON next time
-        note_pause(pause, error)
         raise
     temporary = state.with_name(state.name + '.tmp')
     temporary.write_text(digest)
     temporary.replace(state)
     return True
+
+
+def cloud_target(origin, token):
+    parts = token.split('.')
+    stable = parts[1] if len(parts) in (5, 6) and parts[0] == 'u' else token
+    return hashlib.sha256((origin + '\0' + stable).encode()).hexdigest()[:12]
+
+
+def cloud_credential(config):
+    from cloud_client import cloud_token_reader, store_renewed_token
+
+    path = config.config_path
+    return (lambda: cloud_token_reader(path, config.write_token),
+            (lambda old, new: store_renewed_token(path, old, new)) if path else None)
 
 
 def cloud_files(state_dir, account):
@@ -171,6 +228,8 @@ def upload_token(origin, configured=None):
 
 
 def refresh(config, player, *, attempts=1, manual=False):
+    if config.cloud and not config.write_token:
+        raise ValueError('Finish ForeverLink Cloud registration in the pairing guide.')
     target = config.state_dir
     def waiting():
         print("Waiting for the companion's snapshot refresh…", file=sys.stderr, flush=True)
@@ -185,7 +244,7 @@ def refresh(config, player, *, attempts=1, manual=False):
             previous_catalog = read_json(target / 'catalog.json')
             if previous_catalog and previous_catalog.get('quests'):
                 # A refresh without CBOR can update independent catalogs without erasing quest data.
-                catalog = {**previous_catalog, **{k: v for k, v in (catalog or {}).items() if k in ('gear', 'names')}}
+                catalog = {**{k: v for k, v in previous_catalog.items() if k != 'gear'}, **{k: v for k, v in (catalog or {}).items() if k == 'names'}}
         for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
             path = target / filename
             if data is None:
@@ -193,21 +252,21 @@ def refresh(config, player, *, attempts=1, manual=False):
             elif read_json(path) != json.loads(json.dumps(data)):
                 write_json(path, data)
         if config.origin:
-            token = lambda: upload_token(config.origin, config.write_token)
+            token, renew = cloud_credential(config) if config.cloud else (lambda: upload_token(config.origin, config.write_token), None)
             opener = urllib.request.build_opener(NoRedirect)
             destination = config.origin + ('\0' + config.write_token if config.cloud else '')
-            account = hashlib.sha256(destination.encode()).hexdigest()[:12]
+            account = cloud_target(config.origin, config.write_token) if config.cloud else hashlib.sha256(destination.encode()).hexdigest()[:12]
             receipt = target / ('last-upload.' + account)
             cloud = cloud_files(target, account) if config.cloud else {}
             wait = paused_for(cloud.get('pause'))
             if wait:
                 if manual:
-                    raise ValueError(f'ForeverLink Cloud daily quota reached. Uploads resume in {wait} s')
+                    raise ValueError(resume_message(time.time() + wait))
                 return
-            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts, **cloud)
+            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts, renew=renew, **cloud)
             if catalog:
                 publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
-                        '/questdb', lambda: catalog, attempts=attempts, **cloud)
+                        '/questdb', lambda: catalog, attempts=attempts, renew=renew, **cloud)
 
 
 def main():

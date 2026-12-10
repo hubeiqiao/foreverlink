@@ -6,13 +6,10 @@ import json
 import math
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import unicodedata
 import zlib
 
 from journalator_archive import decode_archive
-import processes
 
 DAY = 86400
 WINDOW_LIMIT = 5
@@ -277,21 +274,6 @@ def attune_locale(path):
     return {lua_string(k): lua_string(v) for k, v in re.findall(pattern, path.read_text(encoding='utf-8-sig'), re.M)}
 
 
-def generated_attunes(folder, job, faction):
-    if not job or not any((folder / name).is_file() for name in ('AttuneClassQuests.lua', 'AttuneDungeonSet.lua')):
-        return []
-    lua = shutil.which('luajit')
-    if not lua:
-        return []
-    helper = Path(__file__).with_name('attune_export.lua')
-    try:
-        output = processes.run([lua, str(helper), str(folder), job, faction], check=True, timeout=30,
-                               capture_output=True, encoding='utf-8').stdout
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return output.splitlines()
-
-
 def attune_data(path, owner, faction, completed, bindings, job=None, level=None):
     if not path.is_file() or owner is None:
         return []
@@ -303,7 +285,6 @@ def attune_data(path, owner, faction, completed, bindings, job=None, level=None)
     job = str(job or owner.get('class') or '').upper()
     race = owner.get('race')
     lines = path.read_text(encoding='utf-8-sig').splitlines()
-    lines.extend(generated_attunes(path.parent, job, faction))
     for raw in lines:
         line = raw.lstrip()
         # The installed version hides MC in its menu but still ships and tracks its step table.

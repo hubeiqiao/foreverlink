@@ -1,7 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+import sys
 
 root = Path(SPECPATH).parent
+mac = sys.platform == 'darwin'
 companion = root / 'companion'
 payload = [(str(path), 'companion') for pattern in ('*.py', '*.lua') for path in companion.glob(pattern)]
 payload += [
@@ -14,7 +16,7 @@ analysis = Analysis(
     [str(root / 'installer' / 'foreverlink_setup.py')],
     pathex=[str(companion)],
     datas=payload,
-    excludes=['cbor2'],
+    excludes=['cbor2', 'tkinter'] if mac else ['cbor2'],
 )
 pyz = PYZ(analysis.pure)
 exe = EXE(
@@ -23,7 +25,8 @@ exe = EXE(
     analysis.binaries,
     analysis.datas,
     [],
-    name='ForeverLinkSetup',
+    name='ForeverLinkSetup-macos' if mac else 'ForeverLinkSetup',
+    target_arch='universal2' if mac else None,
     console=True,
     upx=False,
 )

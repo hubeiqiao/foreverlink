@@ -7,6 +7,9 @@ from pathlib import Path
 import sys
 import unicodedata
 
+from helper_mark import redirected
+from state_files import file_lock
+
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +72,9 @@ class Config:
     news_node: Path | None = None
     cloud: bool = False
     cloud_live_interval: int = 30
+    config_path: Path | None = None
+    # first: no folder selected; choice: picker required; save: selected folder still needs approval.
+    account_pending: str | None = None
 
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
@@ -89,17 +95,32 @@ def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, leg
     cloud = mode == 'cloud' and not local
     token = data.get('cloud_token' if cloud else 'write_token')
     if cloud:
-        if not isinstance(token, str) or len(token) < 32:
-            raise ValueError('Finish ForeverLink Cloud registration in the setup wizard.')
+        approved = data.get('cloud_scope')
+        root = path.parent / Path(wow).expanduser() if wow else None
+        if data.get('account_pending'):
+            token = None
+        elif approved and approved != account_scope(data, root, data.get('account')):
+            raise ValueError('Choose and approve this WoW account again in ForeverLink Setup.')
+        elif not isinstance(token, str) or len(token) < 32:
+            if not approved:
+                raise ValueError('Finish ForeverLink Cloud registration in the setup wizard.')
+            token = None
         if origin is not None and origin != cloud_origin(data):
             raise ValueError('Change the Cloud address in setup before registering a new cloud account.')
         origin = cloud_origin(data)
-    return Config(Path(game).expanduser().resolve() if game else find_game(path.parent / Path(wow).expanduser() if wow else None),
-                  (path.parent / state_dir).resolve(), data.get('account'), character.get('name'),
+    account = data.get('account')
+    # A selected folder belongs to the configured installation, even if the process environment changes.
+    pending = data.get('account_pending') if cloud else None
+    if (account or pending) and wow:
+        game = None  # Keep the game root attached to a persisted account selection.
+    game_env = {} if (account or pending) and wow else None
+    return Config(Path(game).expanduser().resolve() if game else
+                  find_game(path.parent / Path(wow).expanduser() if wow else None, env=game_env),
+                  (path.parent / state_dir).resolve(), account, character.get('name'),
                   character.get('realm'), data.get('region'), origin, token,
                   path.with_name('goals.json'), data.get('official_news') is not False,
                   (path.parent / Path(news_node).expanduser()).resolve() if news_node else None,
-                  cloud, cloud_interval(data.get('cloud_live_interval')))
+                  cloud, cloud_interval(data.get('cloud_live_interval')), path, pending)
 
 
 @dataclass(frozen=True)
@@ -111,6 +132,7 @@ class Player:
     bucket: str
     region: str | None
     info: dict = field(repr=False)
+    latest_save: float = field(default=0, repr=False, compare=False)
 
     @property
     def id(self):
@@ -174,34 +196,125 @@ def client_region(game):
     return match[1].upper() if match else None
 
 
-def discover(config):
-    from snapshot import read
+def account_folders(game, selected=None):
+    root = game / 'WTF' / 'Account'
+    for path in (root.parent, root):
+        if path.exists() and redirected(path.lstat()):
+            raise ValueError('The WoW account path contains a filesystem redirect.')
+    if selected is not None:
+        if not isinstance(selected, str) or selected in ('', '.', '..') or any(c in selected for c in '/\\:'):
+            raise ValueError('Choose a WoW account folder in setup.')
+        candidates = [root / selected]
+    else:
+        candidates = sorted(root.glob('*/'))
+    return [path for path in candidates if path.is_dir() and not redirected(path.lstat())]
 
-    root = config.game / 'WTF/Account'
+
+class NoCharacterSave(ValueError):
+    pass
+
+
+CLOUD_ACCOUNT_FIELDS = ('cloud_token', 'cloud_live_interval', 'cloud_pairing', 'cloud_rotation_id')
+
+
+def account_scope(data, game, account):
+    if not (game and account):
+        return None
+    return json.dumps([cloud_origin(data), os.path.normcase(str(Path(game).expanduser().resolve())), account],
+                      ensure_ascii=False, separators=(',', ':'))
+
+
+def save_account_settings(path, data, game, account, pending=None, *, reset_character=False):
+    from cloud_client import write_private_config
+
+    old_scope = data.get('cloud_scope')
+    if not old_scope and not data.get('account_pending') and data.get('wow_dir'):
+        old_scope = account_scope(data, path.parent / Path(data['wow_dir']).expanduser(), data.get('account'))
+    new_scope = None if pending else account_scope(data, game, account)
+    if old_scope != new_scope or pending:
+        credentials = {key: data.pop(key) for key in CLOUD_ACCOUNT_FIELDS if key in data}
+        identities = data.setdefault('cloud_identities', {})
+        if old_scope and credentials.get('cloud_token'):
+            identities[old_scope] = credentials
+            if pending:
+                data['cloud_switch_from'] = old_scope
+        if new_scope:
+            data.update(identities.pop(new_scope, {}))
+        if not identities:
+            data.pop('cloud_identities')
+    if new_scope:
+        data['cloud_scope'] = new_scope
+    else:
+        data.pop('cloud_scope', None)
+    if reset_character or data.get('account') != account or data.get('wow_dir') != str(game):
+        data.pop('character', None)
+    data.update(wow_dir=str(game), account=account)
+    if pending:
+        data['account_pending'] = pending
+    else:
+        data.pop('account_pending', None)
+    write_private_config(path, data)
+
+
+def approval_candidates(config):
+    """Preview a save within each eligible folder without approving any of them."""
+    selected = config.account if config.account_pending in ('save', None) else None
+    for folder in account_folders(config.game, selected):
+        try:
+            player = discover(replace(config, account=folder.name, account_pending=None, name=None, realm=None),
+                              foreverlink_only=True)
+        except NoCharacterSave:
+            player = None
+        yield folder.name, player
+
+
+def first_player(config):
+    """Wait for the local page to approve, enroll and publish the first snapshot."""
+    if config.account_pending or config.cloud and not config.write_token:
+        config = load_config(config.config_path)
+        if config.account_pending or config.cloud and not config.write_token:
+            raise NoCharacterSave('Open ForeverLink Pairing to approve and link your WoW account.')
+    return config, discover(config)
+
+
+def discover(config, *, foreverlink_only=False):
+    from snapshot import read_saved
+
+    if config.account_pending:
+        raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
+    if (config.origin or config.cloud) and not config.account:
+        raise ValueError('Rerun setup to choose a WoW account before uploading.')
     candidates = []
     region_hint = config.region or client_region(config.game)
-    for account in sorted(root.glob('*/')):
-        if config.account and account.name != config.account:
-            continue
+    for account in account_folders(config.game, config.account):
         saved = account / 'SavedVariables'
-        info, last_seen = identity(saved, read)
-        rows = bag_keys(saved, read)
+        if saved.exists() and redirected(saved.lstat()):
+            continue
+        info, last_seen = identity(saved, read_saved)
+        latest_save = last_seen
+        rows = bag_keys(saved, read_saved)
         region = config.region or REGIONS.get(info.get('region')) or region_hint
         by_identity = {}
+        character_saves = set()
+        saved_player = None
         for key, bucket, row in rows:
             name, realm = split_character_key(unicodedata.normalize('NFC', key))
             realm = realm or bucket
             pair = (name, realm_key(realm))
             at = number(row.get('lastUpdate'))
             if pair not in by_identity or at > by_identity[pair][1]:
-                by_identity[pair] = (Player(saved, name, realm, key, bucket, region, {}), at)
+                by_identity[pair] = (Player(saved, name, realm, key, bucket, region,
+                                           {'level': row.get('level'), 'class': text(row.get('class'))}), at)
 
         for folder in account.glob('*/*/SavedVariables'):
+            if any(redirected(path.lstat()) for path in (folder.parent.parent, folder.parent, folder)):
+                continue
             bucket = folder.parent.parent.name
             name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
             realm = suffix or bucket
             file = folder / 'ForeverLink.lua'
-            has_save = file.is_file()
+            has_save = (isinstance(read_saved(file).get('ForeverLinkCharDB'), dict)
+                        if foreverlink_only else file.is_file())
             pair = (name, realm_key(realm))
             if pair not in by_identity:
                 matches = [key for key, (player, _) in by_identity.items()
@@ -220,10 +333,14 @@ def discover(config):
             player, at = by_identity.get(pair, (Player(saved, name, realm, name, bucket, region, {}), 0))
             modified = (file if has_save else folder).stat().st_mtime
             by_identity[pair] = (player, max(at, modified))
+            if has_save:
+                character_saves.add(pair)
+                latest_save = max(latest_save, modified)
 
         if info:
             name, realm = unicodedata.normalize('NFC', info['name']), info['realm']
             pair = (name, realm_key(realm))
+            saved_player = pair
             if pair not in by_identity:
                 matches = [key for key, (player, _) in by_identity.items()
                            if key[0] == name and player.realm == player.bucket and player.bucket.isdecimal()]
@@ -234,14 +351,18 @@ def discover(config):
             by_identity[pair] = (replace(player, info=info), max(last_seen, at))
 
         fallback = (saved / 'BagBrother.lua').stat().st_mtime if rows else 0
-        for player, at in by_identity.values():
+        for pair, (player, at) in by_identity.items():
             if config.name and unicodedata.normalize('NFC', config.name) != player.name:
                 continue
             if config.realm and realm_key(config.realm) not in {realm_key(player.realm), realm_key(player.bucket)}:
                 continue
+            if foreverlink_only:
+                if pair != saved_player and pair not in character_saves:
+                    continue
+                player = replace(player, latest_save=latest_save)
             candidates.append((at, fallback, player))
     if not candidates:
-        raise ValueError('No matching character save. Log in with ForeverLink enabled, then run /reload.')
+        raise NoCharacterSave('No matching character save. Log in with ForeverLink enabled, then run /reload.')
     candidates.sort(key=lambda row: row[:2], reverse=True)
     if len(candidates) > 1 and candidates[0][:2] == candidates[1][:2]:
         raise ValueError('Character recency is ambiguous. Set account, character.name and character.realm in forever.config.json.')

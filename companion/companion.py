@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, load_config
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, discover, first_player, load_config
 import live
 import processes
 from state_files import file_lock
@@ -60,6 +60,8 @@ def main():
     parser.add_argument('--open-only', action='store_true', help=argparse.SUPPRESS)
     cloud.add_argument('--rotate-cloud-token', action='store_const', const='rotate', dest='cloud_action',
                        help='Replace the ForeverLink Cloud upload token')
+    cloud.add_argument('--recover-cloud-account', action='store_const', const='recover', dest='cloud_action',
+                       help='Recover the existing Cloud account during an owner-enabled recovery window')
     cloud.add_argument('--delete-cloud-account', action='store_const', const='delete', dest='cloud_action',
                        help='Erase your hosted account and unlink this companion')
     args = parser.parse_args()
@@ -89,8 +91,8 @@ def main():
                 return pair_page.open_page(args.config, wait=20, serve=False)
             return pair_page.open_page(args.config, wait=3)
         try:
-            made = pair_page.create_shortcut()
-        except OSError as error:
+            made = pair_page.create_shortcut(args.config, executable=sys.executable if getattr(sys, "frozen", False) else None)
+        except (OSError, subprocess.SubprocessError) as error:
             print(f'Could not create the ForeverLink Pairing shortcut ({type(error).__name__})', file=sys.stderr)
             return 1
         print(f'ForeverLink Pairing shortcut: {made}' if made else 'No desktop folder for the ForeverLink Pairing shortcut.')
@@ -195,36 +197,35 @@ def run(args):
             print('Companion is already running for this state directory.', file=sys.stderr)
             return 0
         register_stack_dump(stack)
+        if config.cloud and not args.once:
+            from pair_page import serve_in_background
+
+            serve_in_background(args.config)
         while True:
             try:
-                player = discover(config)
+                config, player = first_player(config)
                 break
-            except ValueError as error:
-                print(error, file=sys.stderr)
+            except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+                print(str(error) if type(error) is ValueError else type(error).__name__, file=sys.stderr)
                 if args.once:
                     return 1
                 time.sleep(10)
 
-        def snapshot_loop():
+        def snapshot_loop(current, stop):
             from helper_mark import mark_helper
 
-            while True:
-                try:
-                    mark_helper(config.game)
-                except OSError as error:
-                    print(f'Could not mark the addon guide as done ({error})', file=sys.stderr)
-                refresh_snapshot(config, player)
-                time.sleep(300)
+            while not stop.is_set():
+                if refresh_snapshot(config, current) and config.cloud:
+                    try:
+                        mark_helper(config.game)
+                    except OSError as error:
+                        print(f'Could not update the addon marker ({type(error).__name__})', file=sys.stderr)
+                stop.wait(300)
 
         if args.once:
             if not refresh_snapshot(config, player, attempts=3):
                 return 1
         else:
-            threading.Thread(target=snapshot_loop, daemon=True).start()
-            if config.cloud:
-                from pair_page import serve_in_background
-
-                serve_in_background(args.config)
             if config.official_news and not config.origin:
                 node = config.news_node or os.environ.get('FOREVER_NEWS_NODE') or shutil.which('node')
                 if not node and sys.platform == 'win32':
@@ -234,9 +235,27 @@ def run(args):
                     threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
                                      daemon=True).start()
         try:
-            cloud = {'cloud_interval': config.cloud_live_interval} if config.cloud else {}
-            live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=args.once,
-                     player=player, token=config.write_token, region=config.region, **cloud)
+            cloud = {'cloud_interval': config.cloud_live_interval, 'config_path': config.config_path} if config.cloud else {}
+            while True:
+                stop = threading.Event()
+                worker = None
+                if not args.once:
+                    worker = threading.Thread(target=snapshot_loop, args=(player, stop), daemon=True)
+                    worker.start()
+                try:
+                    if args.once:
+                        live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=True,
+                                 player=player, token=config.write_token, region=config.region, **cloud)
+                        break
+                    player = live.run(config.game, config.origin, config.state_dir / 'live-state.json',
+                                      player=player, token=config.write_token, region=config.region,
+                                      select_player=lambda: discover(config), **cloud)
+                    if player is None:
+                        break
+                finally:
+                    stop.set()
+                    if worker:
+                        worker.join()
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1

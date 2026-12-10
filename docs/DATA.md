@@ -12,7 +12,7 @@ Every field reaches the companion by one of five paths:
 - **On `/reload`.** Addons save their SavedVariables only at `/reload`, logout or exit. The companion checks for changes every 5 minutes.
 - **From installed addon data.** Catalogs such as QuestieDB and the DungeonsForever suite change only when you update those addons.
 
-Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a Cloudflare Worker, live state uploads at most every 2 seconds and saved snapshots upload when they change.
+Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a self-hosted Cloudflare Worker, the helper uploads live state at most once every 2 seconds. ForeverLink Cloud requests fresh live data on demand when your assistant asks. If the live connection is unavailable, it serves the latest upload while the helper sends changes at the service’s fallback interval. Saved snapshots upload when they change.
 
 ## Without the addon
 
@@ -35,15 +35,15 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 | Family | Fields | Trigger | Typical delay | Needs |
 |---|---|---|---|---|
 | Character & stats | Stats and resistances, buffs, talents and dual spec, legacy tree, honor and rank, bind, riding and currency, achievement and collection counts, played time | World entry, gear and aura changes, combat end, talent and PvP events; `/played` | 1–3 s; stats and buffs wait for combat to end | ForeverLink |
-| Gear & durability | Equipped items and enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | DungeonsForeverGear and LuaJIT for item levels and BiS |
+| Gear & durability | Equipped items and enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | ForeverLink for equipped data. The DungeonsForeverGear gear and BiS importer is disabled. |
 | Action bars, spells & pet | Action slots, macro spell references, spellbook and ranks, Hunter pet, Hunter rotations | Slot, macro, spell and pet changes | 1–3 s | DungeonsForeverClass and DungeonsForeverSpell for rotations |
 | Quests & chains | Quest log and objectives, quests NPCs offer, completed quests, chains, givers and rewards | Quest log events; NPC dialog; `/reload` | 1–3 s; completed quests up to 5 min after `/reload` | Questie with its Forever QuestieDB (`cbor2`) |
 | Reputation & attunements | Standing, Attune progress, faction rewards and NPCs | `UPDATE_FACTION`; `/reload` | 1–3 s; Attune after `/reload` | Attune, DungeonsForeverFaction |
 | Professions & recipes | Ranks, known recipes and reagents, saved recipes, vendor price and binding | Skill-ups; profession window open; `/reload` | 1–3 s after the window opens | DungeonsForeverProf for saved recipes and vendor facts |
-| Bags, bank & money | Bags and money, personal bank, saved inventory, bank, mail and cash | `BAG_UPDATE_DELAYED`, `PLAYER_MONEY`; bank open; `/reload` | 1–3 s | BagBrother, Syndicator |
+| Bags, bank & money | Bags and money, personal bank, mailbox stock, saved inventory, bank, mail and cash | `BAG_UPDATE_DELAYED`, `PLAYER_MONEY`; bank open; mailbox open; `/reload` | 1–3 s | BagBrother, Syndicator |
 | Auction house & prices | Faction or neutral house, own listings, full-scan depth, lowest scanned prices, sales, expiries and deposits, Auctionator history | AH open and close; mailbox; `/reload` | 1–3 s after you close the AH | Auctionator; DungeonsForeverProf for full-scan depth |
 | Farming, loot & income | Own item loot, coin loot, zone visits, deaths, gold ledger, instance runs | `CHAT_MSG_LOOT`, `CHAT_MSG_MONEY`, a position check every 10 s; `/reload` | 1–3 s; ledger after `/reload` | Journalator; DungeonsForever or Nova Instance Tracker |
-| Combat & encounters | Boss pulls and kills, raid lockouts, personal and pet damage | `ENCOUNTER_START` / `ENCOUNTER_END`; combat log | 1–3 s; damage when the combat log flushes | ForeverLink |
+| Combat & encounters | Boss pulls and kills, raid lockouts, personal and pet damage, casts and idle time, mana, damage taken, boss versus adds, anonymous group rank, threat | `ENCOUNTER_START` / `ENCOUNTER_END`; combat log | 1–3 s; damage when the combat log flushes | ForeverLink |
 
 ## Worked examples
 
@@ -55,16 +55,19 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You `/reload` after turning in quests.** Questie writes your completed quests to its SavedVariables. Within 5 minutes the companion's snapshot picks them up, and `journal` → `chain` marks those steps done.
 
-**You kill a boss.** ForeverLink logs the pull and the kill at `ENCOUNTER_START` and `ENCOUNTER_END`. The combat log carries the damage lines, which the companion matches to your character and pet and de-duplicates with the addon's records. When the log flushes, `combat` → `encounters` shows DPS from pull to kill, without overkill, with your pet's damage shown separately.
+**You kill a boss.** ForeverLink logs the pull and the kill at `ENCOUNTER_START` and `ENCOUNTER_END`. The combat log carries the damage lines, which the companion matches to your character and pet and de-duplicates with the addon's records. When the log flushes, `combat` → `encounters` shows DPS from pull to kill, without overkill, with your pet's damage shown separately. It also shows your casts per minute and idle gaps, your mana curve when Advanced Combat Logging is on, what hit you and what killed you, how much of your and your pet's damage went to the boss rather than adds, your anonymous rank and share among the players in the log, and the addon's threat reading (highest threat percent and times you pulled aggro) when the client supports it.
 
 **You open the bank.** `BANKFRAME_OPENED` sends a `bank` record with every character bank tab, and moving items while the bank is open sends a new one. The capture survives `/reload`, relogs and companion restarts, so `character` → `detail` lists bank items and crafting counts bank reagents until the next time you open the bank.
+
+**You open the mailbox.** About a second after the inbox loads, ForeverLink sends one `mail` record for the letters the game shows (at most 50). For each letter that carries items, money or COD it keeps the item IDs and counts, attached money, COD amount, days left, whether it was returned, and a kind: `auction_expired`, `auction_cancelled`, `auction_sold`, `auction_outbid`, `auction_won`, `own_character`, `player` or `system`. Auction kinds come from the game's auction subjects and invoices, and only for letters nobody can reply to. For `own_character` it keeps the sending character's name, when that character has logged in with ForeverLink on this account. It also records how many letters the inbox shows and how many exist, so answers say when letters beyond the 50 shown were not read. ForeverLink never takes, sends, returns or deletes mail. `character` → `detail` with section `mail` lists mailbox items with days left and an `expiresSoon` flag under 3 days, and crafting adds paid-for mailbox items to reagent totals as a separate `mail` count. COD items are listed but not counted. Like the bank, the capture survives `/reload`, relogs and companion restarts until you open the mailbox again.
 
 ## What is never collected or uploaded
 
 - **Game memory, code injection, input.** The companion reads only files the game writes. It never sends keystrokes, moves your character, trades or posts auctions.
 - **Chat text.** The chat log is checked only for ForeverLink's own probe markers. The addon's `whisper` sink, which would send server traffic, is off unless you enable it.
 - **Other players' names.** Loot is matched only against your own-loot templates. Uploads strip player identity fields, objective text that names other players, auction buyers and sellers, mail senders and trade partners.
-- **GUIDs.** The companion holds your own and your pet's GUIDs in memory to match combat log lines. Uploads carry encounter summaries without GUIDs, player names or target names.
+- **Mail text.** Letter bodies are never read. Subjects are used only to recognise auction mail and are not stored. A letter from another player keeps only its items, money, COD, days left and kind, never the sender's name.
+- **GUIDs.** The companion holds your own and your pet's GUIDs in memory to match combat log lines. Uploads carry encounter summaries without GUIDs, player names or target names. Rank and share are computed from all players in memory; no other player's name, GUID or numbers leave the machine.
 - **Raw files and macro text.** Raw logs, raw SavedVariables and macro bodies stay on your PC. Macros upload only slot, icon and resolved spell IDs.
 - **Coordinates in history.** Farm history records zones, not positions.
 

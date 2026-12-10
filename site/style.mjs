@@ -2,10 +2,10 @@
 // game icons in gold-rimmed tiles (as in the README diagrams), layered shadows instead of borders.
 // No scripts: tabs are radio inputs. Cinzel is self-hosted (OFL, site/assets/Cinzel-OFL.txt).
 export const appIds = ['chatgpt', 'claude', 'workbuddy', 'doubao', 'qwen', 'kimi']
-const tabRules = appIds.map(id => `
-#app-${id}:checked ~ .tablist label[for="app-${id}"] { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 4px 14px rgba(0,0,0,.35); }
-#app-${id}:focus-visible ~ .tablist label[for="app-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
-#app-${id}:checked ~ .panels .p-${id} { display: grid; }`).join('')
+const tabRules = (group, ids) => ids.map(id => `
+#${group}-${id}:checked ~ .tablist label[for="${group}-${id}"] { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 4px 14px rgba(0,0,0,.35); }
+#${group}-${id}:focus-visible ~ .tablist label[for="${group}-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
+#${group}-${id}:checked ~ .panels .p-${id} { display: grid; }`).join('')
 
 const srcRules = ['addon', 'armory'].map(id => `
 #src-${id}:checked ~ .seg label[for="src-${id}"] { background: linear-gradient(180deg, rgba(231,194,124,.16), rgba(231,194,124,.06)); box-shadow: inset 0 0 0 1px rgba(231,194,124,.45); }
@@ -263,7 +263,8 @@ ${srcRules}
 .status { grid-column: 1 / -1; position: relative; padding: 12px 14px 12px 34px; border-radius: 14px; background: var(--gold-dim); box-shadow: inset 0 0 0 1px rgba(231,194,124,.22); font-size: .875rem; color: var(--soft); }
 .status::before { content: ""; position: absolute; left: 14px; top: 1.15em; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 4px rgba(231,194,124,.18); }
 .status b { color: var(--gold-hi); font-weight: 600; }
-${tabRules}
+${tabRules('app', appIds)}
+${tabRules('os', ['windows', 'mac'])}
 
 /* How it works: one system panel (pipeline, guarantees, storage) */
 @keyframes packet { 0% { left: 12.5%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { left: 87.5%; opacity: 0; } }
@@ -303,7 +304,7 @@ ${tabRules}
 .field { display: grid; gap: 4px; }
 .field small { color: #7b7266; font-size: .6875rem; }
 .field span { padding: 8px 10px; border-radius: 9px; background: #fff; box-shadow: inset 0 0 0 1px #e2dbd0; font-size: .75rem; white-space: nowrap; overflow: hidden; }
-.field .type { color: #1d1408; font-family: var(--mono); animation: typing 5s steps(32) infinite; }
+.field .type { color: #1d1408; font-family: var(--mono); font-size: .6875rem; animation: typing 5s steps(34) infinite; }
 .fake-btn { justify-self: end; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; border-radius: 999px; font-weight: 600; font-size: .75rem; background: #1d1a15; color: #fff; }
 .addr { justify-self: stretch; padding: 5px 10px; border-radius: 999px; background: #e9e3d9; color: #6e6455; font: .6875rem/1.4 var(--mono); text-align: center; }
 .addr::before { content: "🔒 "; }
@@ -395,6 +396,29 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .doc h2 { font: 600 1.125rem/1.3 var(--sans); color: var(--gold); margin: 30px 0 8px; letter-spacing: 0; }
 .doc p { margin-bottom: 12px; }
 
+/* Picture guide */
+.guide-entry { margin: -20px auto 24px; }
+.guide { max-width: 68rem; }
+.guide-intro { padding: clamp(36px, 6vw, 72px) 0 32px; }
+.guide-intro h1 { display: block; font-size: clamp(2rem, 5vw, 3.375rem); }
+.guide-intro p { max-width: 62ch; margin-top: 14px; font-size: clamp(1rem, 2vw, 1.125rem); }
+.guide-step { padding: 28px 0 0; margin-top: 32px; border-top: 1px solid var(--hair); }
+.guide-intro + .guide-step { margin-top: 0; }
+.guide-heading { margin-bottom: 18px; font-size: clamp(1.375rem, 3vw, 1.875rem); text-wrap: wrap; }
+.guide-heading span { color: var(--gold); margin-inline-end: .18em; }
+.guide .tablist { display: flex; justify-content: flex-start; width: fit-content; margin: 0; }
+.guide .tablist label { padding-inline: 12px; }
+.guide-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: clamp(20px, 4vw, 44px); align-items: start; }
+.guide-choice { display: none; }
+.guide-copy { display: grid; gap: 12px; justify-items: start; min-width: 0; }
+.guide-copy .btn { max-width: 100%; text-align: center; white-space: normal; }
+.guide-copy ul { margin: 0; padding-inline-start: 1.25em; color: var(--soft); }
+.guide-copy li + li { margin-top: 8px; }
+.guide-art { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--lift); }
+.guide-code, .guide-prompt { padding: 10px 12px; background: var(--well); border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); user-select: all; -webkit-user-select: all; }
+.guide-more { margin-top: 16px; }
+.guide + footer { margin-top: 64px; }
+
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } .embers { display: none; } }
 @media (max-width: 1199px) { .drift { display: none; } }
 @media (max-width: 960px) {
@@ -422,10 +446,16 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .featured { grid-template-columns: auto 1fr; }
   .featured .links { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); }
 }
+@media (max-width: 720px) {
+  .guide-row { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 640px) {
   .wrap { padding: 0 18px; }
   .top .wrap { height: 56px; }
   .top nav a.hide { display: none; }
+  .guide-entry { margin-top: -8px; }
+  .guide .tablist label { padding-inline: 8px; }
+  .guide-step { padding-top: 22px; margin-top: 26px; }
   .hero { padding-top: 32px; }
   .sheet { padding: 14px; }
   .sheet .slots { gap: 4px; }

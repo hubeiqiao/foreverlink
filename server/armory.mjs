@@ -208,15 +208,24 @@ export async function fetchArmory(link, fetchImpl = (...args) => fetch(...args))
 const sameLink = (a, b) => a?.region === b?.region && a?.slug === b?.slug
 const linkKey = link => link.region + '/' + link.slug
 
-// One stored record per account: {link, attemptAt, result, error, lookup}. link is the character the player linked at
-// sign-in; tools never change it. lookup caches the last one-call lookup of another character, invisible to the player.
-// Each slot reads the Armory at most once every 30 minutes, so an account reads it at most four times an hour.
+export function migrateArmoryRecord(value) {
+  if (!record(value) || !Object.hasOwn(value, 'lookup')) return value
+  const {lookup, ...current} = value
+  if (Number.isFinite(lookup?.attemptAt)) {
+    const prior = Number.isFinite(current.lookupAttemptAt) ? current.lookupAttemptAt : 0
+    current.lookupAttemptAt = Math.max(lookup.attemptAt, prior)
+  }
+  return current
+}
+
+// The linked character has a stored result. A separate timestamp limits public lookups of other characters.
 export class ArmoryCache {
   #store
   #fetch
   #now
   #queue = Promise.resolve()
   #pending = null
+  #lookupPending = null
 
   constructor(store, {fetchImpl, now = () => Date.now()} = {}) {
     this.#store = store
@@ -232,12 +241,14 @@ export class ArmoryCache {
 
   async #raw() {
     const value = await this.#store.read()
-    return record(value) ? value : null
+    if (!record(value)) return null
+    const current = migrateArmoryRecord(value)
+    if (current !== value) await this.#store.write(current)
+    return current
   }
 
-  async #read() {
-    const value = await this.#raw()
-    return value && armoryLink(value.link) ? value : null
+  migrate() {
+    return this.#locked(async () => { await this.#raw() })
   }
 
   #view(saved) {
@@ -248,12 +259,16 @@ export class ArmoryCache {
   }
 
   peek() {
-    return this.#locked(async () => this.#view(await this.#read()))
+    return this.#locked(async () => {
+      const saved = await this.#raw()
+      return this.#view(armoryLink(saved?.link) ? saved : null)
+    })
   }
 
   async get(link) {
     const step = await this.#locked(async () => {
-      let saved = await this.#read()
+      const raw = await this.#raw()
+      let saved = armoryLink(raw?.link) ? raw : null
       if (link !== undefined) {
         const keep = record(link) && link.region == null && saved &&
           armoryLink({region: saved.link.region, slug: link.slug})?.slug === saved.link.slug
@@ -261,6 +276,7 @@ export class ArmoryCache {
         if (!target) return {done: unavailable(INVALID_LINK)}
         if (!sameLink(saved?.link, target)) {
           saved = {link: target, attemptAt: saved?.attemptAt ?? null, result: null}
+          if (Number.isFinite(raw?.lookupAttemptAt)) saved.lookupAttemptAt = raw.lookupAttemptAt
           this.#pending = null
           await this.#store.write(saved)
         }
@@ -283,7 +299,7 @@ export class ArmoryCache {
     const fresh = await fetchArmory(link, this.#fetch)
     return this.#locked(async () => {
       if (this.#pending === pending) this.#pending = null
-      const saved = await this.#read()
+      const saved = await this.#raw()
       if (!sameLink(saved?.link, link)) return unavailable('The linked Armory character changed while its page was loading. Ask again.')
       if (fresh.status === 'unavailable' && saved.result?.status === 'known') {
         const kept = {...saved, error: fresh.reason}
@@ -296,7 +312,7 @@ export class ArmoryCache {
     })
   }
 
-  // Reads a character for one call. The linked character is reused as is; any other is never saved as the link.
+  // Overlapping requests for the same public character share an in-flight result.
   async lookup(request) {
     const step = await this.#locked(async () => {
       const raw = await this.#raw()
@@ -306,24 +322,20 @@ export class ArmoryCache {
       const target = armoryLink(keep ? {...request, region: saved.link.region} : request)
       if (!target) return {done: unavailable(INVALID_LINK)}
       if (sameLink(saved?.link, target)) return {linked: true}
-      const key = 'lookup:' + linkKey(target)
-      if (this.#pending?.key === key) return {wait: this.#pending.promise}
-      const prior = record(raw?.lookup) && armoryLink(raw.lookup.link) ? raw.lookup : null
+      const key = linkKey(target)
+      if (this.#lookupPending?.key === key) return {wait: this.#lookupPending.promise}
+      const prior = raw?.lookupAttemptAt
       const now = this.#now()
-      if (prior && Number.isFinite(prior.attemptAt) && now - prior.attemptAt < ARMORY_WINDOW_MS) {
-        if (sameLink(prior.link, target) && prior.result) return {done: prior.result}
-        return {done: {status: 'unavailable', retry_after: new Date(prior.attemptAt + ARMORY_WINDOW_MS).toISOString(),
-          reason: 'Another Armory character was looked up recently. Ask again after retry_after.'}}
+      if (Number.isFinite(prior) && now - prior < ARMORY_WINDOW_MS) {
+        return {done: {status: 'unavailable', retry_after: new Date(prior + ARMORY_WINDOW_MS).toISOString(),
+          reason: 'A one-call Armory lookup was made recently. Ask again after retry_after.'}}
       }
-      await this.#store.write({...(raw ?? {}), lookup: {link: target, attemptAt: now, result: null}})
+      await this.#store.write({...(raw ?? {}), lookupAttemptAt: now})
       const pending = {key}
-      pending.promise = fetchArmory(target, this.#fetch).then(fresh => this.#locked(async () => {
-        if (this.#pending === pending) this.#pending = null
-        const current = await this.#raw()
-        if (current && sameLink(current.lookup?.link, target)) await this.#store.write({...current, lookup: {...current.lookup, result: fresh}})
-        return fresh
-      }))
-      this.#pending = pending
+      pending.promise = fetchArmory(target, this.#fetch).finally(() => {
+        if (this.#lookupPending === pending) this.#lookupPending = null
+      })
+      this.#lookupPending = pending
       return {wait: pending.promise}
     })
     return step.linked ? this.get() : step.wait ?? step.done
@@ -362,7 +374,7 @@ const gearRows = armory => armory.data.gear.map(row => ({...row, ...stamp(armory
 const statsBlock = armory => ({...stamp(armory), groups: armory.data.stats, hitFromGear: armory.data.hitFromGear})
 
 export const notLinked = {status: 'not_linked',
-  reason: 'No Armory character is linked to this account. To read one, ask for the character name and surname, then call character with view armory and armory "name-surname" (region us or eu); that reads it for one call and saves nothing. ' + ARMORY_LIMITS}
+  reason: 'No Armory character is linked to this account. Ask for the character name and surname, then call character with view armory and armory "name-surname" (region us or eu) to read the public profile for this call. ForeverLink saves only a rate-limit timestamp for that lookup. ' + ARMORY_LIMITS}
 
 export const addonMissing = {status: 'not_connected',
   reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them later, install the addon and companion (https://github.com/hubeiqiao/foreverlink#quick-start). On ForeverLink Cloud, run setup with ForeverLink Cloud and connect again; the companion uses its own account.'}

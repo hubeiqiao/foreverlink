@@ -3,6 +3,7 @@ import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
+import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
 
 const MAX_LIVE_BYTES = 4 << 20
 const MAX_CATALOG_BYTES = 8 << 20
@@ -14,9 +15,8 @@ const optional = (value, check) => value == null || check(value)
 const rows = (value, check = record) => Array.isArray(value) && value.every(check)
 const cash = value => Number.isSafeInteger(value) && value >= 0
 const validGeneration = d => optional(d.generation, value => Number.isSafeInteger(value) && value > 0)
-const validMarket = d => record(d.scans) && record(d.priceHistory) && Object.values(d.scans).every(sections =>
-  record(sections) && Object.entries(sections).every(([key, sec]) =>
-    (key === 'ahScan' || key === 'ahScanNeutral') && record(sec) && record(sec.data)))
+const validMarket = d => [d.scans, d.priceHistory].every(map => record(map) &&
+  Object.entries(map).every(([id, value]) => idKey(id) && record(value)))
 const validSnapshot = d => Array.isArray(d.characters) && d.characters.length === 1 && d.characters.every(c =>
   record(c) && idKey(c.id) && optional(c.context, record) && optional(c.equipment, rows) &&
   optional(c.copper, cash) && optional(c.context?.money, cash) &&
@@ -24,14 +24,9 @@ const validSnapshot = d => Array.isArray(d.characters) && d.characters.length ==
   optional(c.questieCompleted, quests => rows(quests, Number.isSafeInteger))) &&
   optional(d.savedUTC, record) &&
   record(d.markets) && Object.values(d.markets).every(record)
-const validCharacter = c => record(c) && record(c.sections) && Object.values(c.sections).every(section =>
-  record(section) && optional(section.data, record)) && optional(c.errors, rows) && optional(c.events, rows) &&
-  optional(c.recipes, record) && optional(c.unavailable, unavailable => record(unavailable) && Object.values(unavailable).every(record)) &&
-  optional(c.sections.quests?.data?.quests, quests => rows(quests, q => record(q) && optional(q.objectives, rows))) &&
-  optional(c.sections.macros?.data?.items, rows) && optional(c.sections.actionbars?.data?.slots, rows)
 const validLive = d => record(d.characters) && Object.entries(d.characters).length <= 1 &&
   optional(d.currentCharacter, id => idKey(id) && Object.hasOwn(d.characters, id)) &&
-  Object.entries(d.characters).every(([id, c]) => idKey(id) && validCharacter(c))
+  Object.entries(d.characters).every(([id, c]) => idKey(id) && record(c) && record(c.sections))
 const validCatalog = d => record(d.quests) && Object.values(d.quests).every(record) && record(d.npcs) &&
   optional(d.gear, gear => record(gear) && record(gear.items) && Object.values(gear.items).every(Array.isArray))
 
@@ -53,21 +48,25 @@ export default {async fetch(req, env) {
   if (body.byteLength > max) return new Response(null, {status: 413})
   let d
   try { d = JSON.parse(new TextDecoder().decode(body)) } catch { return new Response(null, {status: 400}) }
-  if (!record(d) || !validGeneration(d)) return new Response(null, {status: 400})
-  if (path === '/snapshot' || path === '/questdb') {
-    const snapshot = path === '/snapshot'
-    const valid = snapshot ? validSnapshot(d) : validCatalog(d)
-    if (!valid) return new Response(null, {status: 400})
-    if (env.LIVE) {
-      if (await liveStub(env).putDocument(snapshot ? 'snapshot' : 'catalog', d) === false) return new Response(null, {status: 409})
-    }
-    else await env.DATA.put(snapshot ? 'latest' : 'catalog', JSON.stringify(d))
-  } else {
-    if (d.version !== 1 || !(market ? validMarket(d) : validLive(d)) || !env.LIVE) return new Response(null, {status: 400})
-    if (await liveStub(env).put(d, market) === false) return new Response(null, {status: 409})
-  }
+  const upload = normalizeUpload(path, d)
+  if (!upload || (!env.LIVE && !upload.kind)) return new Response(null, {status: 400})
+  const {kind, doc} = upload
+  if (env.LIVE) {
+    const stub = liveStub(env)
+    const result = kind ? await stub.putDocument(kind, doc) : await stub.put(doc, market)
+    if (result === false) return new Response(null, {status: 409})
+  } else await env.DATA.put(kind === 'snapshot' ? 'latest' : 'catalog', JSON.stringify(doc))
   return new Response(null, {status: 204})
 }}
+
+export function normalizeUpload(path, doc, {hosted = false} = {}) {
+  if (!record(doc) || !validGeneration(doc)) return null
+  if (path === '/snapshot') return validSnapshot(doc) ? {kind: 'snapshot', doc: hosted ? projectSnapshot(doc) : doc} : null
+  if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc: hosted ? projectCatalog(doc) : doc} : null
+  const market = path === '/live/market'
+  if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
+  return {doc: market ? projectMarket(doc) : projectLive(doc), market}
+}
 
 async function readBoundedJson(req, limit) {
   if (Number(req.headers.get('Content-Length')) > limit) return new Response(null, {status: 413})
@@ -94,18 +93,26 @@ export async function handleMcp(req, env, demo) {
   let m
   try { m = demo ? await readBoundedJson(req, 32 * 1024) : await req.json() }
   catch { return new Response(null, {status: 400}) }
+  return dispatchMcp(m, url.origin, env, demo)
+}
+
+export async function dispatchMcp(m, origin, env, demo, format) {
   if (m instanceof Response) return m
   if (demo && (!record(m) || typeof m.method !== 'string')) return new Response(null, {status: 400})
   if (m?.id === undefined) return new Response(null, {status: 202})
   if (m.id !== null && !Number.isFinite(m.id) && (typeof m.id !== 'string' || m.id.length > 128)) {
-    return Response.json({jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid request ID'}})
+    const invalid = {jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid request ID'}}
+    return format ? format(invalid) : Response.json(invalid)
   }
-  const reply = x => Response.json({jsonrpc: '2.0', id: m.id, ...x}, {headers: {'Cache-Control': 'no-store'}})
+  const reply = x => {
+    const message = {jsonrpc: '2.0', id: m.id, ...x}
+    return format ? format(message) : Response.json(message, {headers: {'Cache-Control': 'no-store'}})
+  }
   let result = {}
   if (m.method === 'initialize') result = {
     protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
     capabilities: {tools: {}, resources: {}},
-    serverInfo: {...serverInfo, icons: serverIcons(url.origin)}, instructions: demo?.instructions ?? instructions,
+    serverInfo: {...serverInfo, icons: serverIcons(origin)}, instructions: demo?.instructions ?? instructions,
   }
   else if (m.method === 'tools/list') result = {tools: demo?.tools ?? tools}
   else if (m.method === 'resources/list') result = {resources: cardResources}

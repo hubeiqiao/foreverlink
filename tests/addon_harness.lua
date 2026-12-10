@@ -3,7 +3,7 @@
 -- Usage: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua [scenario]
 local path, scenario = arg[1], arg[2] or "basic"
 local lines = {}
-local handlers, timers = {}, {}
+local handlers, timers, createdFrames = {}, {}, {}
 local now = 1796400000
 
 local function chatFrame(name, shown)
@@ -62,6 +62,7 @@ function CreateFrame(kind, name)
     return f
   end
   local f = { events = {} }
+  createdFrames[#createdFrames + 1] = f
   function f:RegisterEvent(e) self.events[e] = true end
   function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
   function f:SetSize() end
@@ -438,10 +439,51 @@ if scenario == "sales" then
     if i == 4 then return "buyer", "Other item", "PrivateSeller", 200, 200 end
   end
   function C_Item.GetItemInfoInstant(name) if name == "Potion" then return 3827 end end
-  function GetInboxItem(i)
+  function GetInboxItem(i, slot)
+    if slot ~= 1 then return end
     if i == 2 or i == 3 then return "Bruiseweed", 2453, nil, 3 end
     if i == 5 then return "Potion", 3827, nil, 2 end
   end
+end
+local mailReads = 0
+if scenario == "mail" then
+  -- Synthetic inbox: 60 letters, 50 visible. An alt of this account logged in earlier with ForeverLink.
+  ForeverLinkDB = { last = { player = { t = now - 3600, owner = "Altx-Dawnbringer", body = "{}" } } }
+  AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  AUCTION_SOLD_MAIL_SUBJECT = "Auction successful: %s"
+  ATTACHMENTS_MAX_RECEIVE = 12
+  local inbox = {
+    { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", money = 500, days = 12.5, canReply = true,
+      items = { { "Linen Cloth", 2589, 20 } } },
+    { sender = "Altx", subject = "PrivateAltSubject", days = 29.4, canReply = true, items = { { "Fixture Ore", 2771, 10 } } },
+    { sender = "Fixture Auction House", subject = "Auction expired: Mechanical Yeti", days = 1.5,
+      items = { { "Mechanical Yeti", 21277, 1 }, [3] = { "Mechanical Yeti", 21277, 1 } } },
+    { sender = "Fixture Auction House", subject = "Auction successful: Fixture Potion", money = 960, days = 29 },
+    { sender = "Fixture Herald", subject = "PrivateSystemSubject", days = 2.25, legacy = true,
+      items = { { "Fixture Gift", 9001, 2 } } },
+    { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 3, canReply = true, cod = 5000,
+      returned = true, items = { { "Fixture Unknown", nil, 1 } } },
+  }
+  for i = #inbox + 1, 50 do inbox[i] = { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 20, canReply = true } end
+  function GetInboxNumItems() return 50, 60 end
+  function GetInboxHeaderInfo(i)
+    mailReads = mailReads + 1
+    local m = inbox[i]
+    return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, m.days, m.items and true or nil, false,
+      m.returned or false, false, m.canReply or false, false
+  end
+  function GetInboxInvoiceInfo(i) if i == 4 then return "seller", "Fixture Potion", "PrivateBuyer", 1000, 1000, 10, 50 end end
+  function GetInboxItem(i, slot)
+    local row = inbox[i].items and inbox[i].items[slot]
+    if not row then return end
+    if inbox[i].legacy then return row[1], 133784, row[3], 1, true end -- older order: no item ID
+    return row[1], row[2], 133784, row[3], 1, true
+  end
+  function GetInboxItemLink(i, slot)
+    local row = inbox[i].items and inbox[i].items[slot]
+    if row and row[2] then return "|cffffffff|Hitem:" .. row[2] .. "::::::::60:::::|h[" .. row[1] .. "]|h|r" end
+  end
+  function GetInboxText() error("mail body read") end
 end
 Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
@@ -465,6 +507,21 @@ C_TradeSkillUI = {
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance = nil, nil end
+-- Threat: the stub fails loudly if the addon asks about any unit pair except the player against target/boss1-4.
+local threatClock, threatUnits, threatValues, threatReads = 1000, {}, {}, {}
+if scenario == "threat" then
+  function GetTime() return threatClock end
+  local exists = UnitExists
+  function UnitExists(unit) return threatUnits[unit] or exists(unit) end
+  function UnitDetailedThreatSituation(unit, mob)
+    assert(unit == "player", "read another unit's threat: " .. tostring(unit))
+    assert(mob == "target" or tostring(mob):match("^boss[1-4]$"), "unexpected threat unit " .. tostring(mob))
+    threatReads[#threatReads + 1] = mob
+    local row = threatValues[mob]
+    if row == "secret" then error("attempt to compare a secret value") end
+    if row then return row[1], row[2], row[3], row[3], 1000 end
+  end
+end
 local chunk = assert(loadfile(path))
 chunk("ForeverLink")
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
@@ -554,6 +611,39 @@ if scenario == "sales" or legacy then
     fire("MAIL_CLOSED")
   end
 end
+if scenario == "mail" then
+  local function mailRecords()
+    local out = {}
+    for _, line in ipairs(lines) do
+      local body = line:match("^FLK1 %S+ %d+ mail 1/1 %d+ (.*)$")
+      if body then out[#out + 1] = body end
+    end
+    return out
+  end
+  fire("MAIL_INBOX_UPDATE"); drain()
+  assert(mailReads == 0, "inbox read while the mailbox was closed")
+  fire("MAIL_SHOW")
+  for _ = 1, 5 do fire("MAIL_INBOX_UPDATE") end
+  drain()
+  assert(#mailRecords() == 1, "one mailbox record per burst of inbox updates")
+  local mail = mailRecords()[1]
+  assert(mail:find('"shown":50', 1, true) and mail:find('"total":60', 1, true), "inbox cap not recorded")
+  assert(mail:find('{"days":12.5000,"items":[[2589,20]],"kind":"player","money":500}', 1, true), "player mail stock missing")
+  assert(mail:find('{"days":29.4000,"from":"Altx","items":[[2771,10]],"kind":"own_character"}', 1, true), "own-alt mail missing")
+  assert(mail:find('{"days":1.5000,"items":[[21277,1],[21277,1]],"kind":"auction_expired"}', 1, true), "expired auction items missing")
+  assert(mail:find('{"days":29,"kind":"auction_sold","money":960}', 1, true), "auction sale money missing")
+  assert(mail:find('{"days":2.2500,"items":[[9001,2]],"kind":"system"}', 1, true), "older GetInboxItem order not read")
+  assert(mail:find('{"cod":5000,"days":3,"kind":"player","returned":true}', 1, true), "COD letter missing")
+  assert(mail:find('"unresolved":1', 1, true), "unresolved attachment not counted")
+  for _, private in ipairs({ "PrivatePlayerSender", "PrivateSubjectLine", "PrivateAltSubject", "PrivateSystemSubject",
+    "Fixture Herald", "Fixture Auction House", "PrivateBuyer", "Mechanical Yeti" }) do
+    assert(not mail:find(private, 1, true), "mail record leaked " .. private)
+  end
+  -- Closing before the deferred read records nothing.
+  fire("MAIL_INBOX_UPDATE"); fire("MAIL_CLOSED"); drain()
+  assert(#mailRecords() == 1, "inbox read after the mailbox closed")
+  assert(not table.concat(lines, "\n"):find(" mail.unavailable ", 1, true), "closed mailbox reported as unavailable")
+end
 if scenario == "sales-query" then
   fire("AUCTION_HOUSE_SHOW")
   fire("AUCTION_HOUSE_SHOW")
@@ -604,6 +694,44 @@ if containers then
   -- Closing the bank before the deferred read must not record an empty bank.
   fire("BANKFRAME_OPENED"); fire("BANKFRAME_CLOSED"); drain()
   assert(#records("bank") == 2, "bank read after it closed")
+end
+if scenario == "threat" then
+  local main
+  for _, f in ipairs(createdFrames) do if f.events.ENCOUNTER_START then main = f end end
+  assert(main and main.events.UNIT_THREAT_LIST_UPDATE and main.events.UNIT_THREAT_SITUATION_UPDATE, "threat events not registered")
+  threatUnits.target, threatUnits.boss1 = true, true
+  threatValues.target, threatValues.boss1 = { false, 1, 60 }, { false, 1, 70 }
+  fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  assert(#threatReads == 0, "threat read outside an encounter")
+  fire("ENCOUNTER_START", 1084, "Onyxia", 9, 40)
+  assert(#threatReads == 2, "encounter start should read target and boss1 once")
+  threatClock = 1000.1
+  threatValues.boss1 = { true, 3, 100 }
+  local queued = #timers
+  for _ = 1, 3 do fire("UNIT_THREAT_SITUATION_UPDATE", "player") end
+  assert(#threatReads == 2 and #timers == queued + 1, "threat reads are not throttled to one trailing read")
+  threatClock = 1000.6; drain()
+  threatClock = 1001.2; threatValues.boss1 = { false, 2, 95 }; fire("UNIT_THREAT_LIST_UPDATE", "boss1"); drain()
+  threatClock = 1001.8; threatValues.boss1 = { true, 3, 100 }; fire("UNIT_THREAT_LIST_UPDATE", "boss1"); drain()
+  threatClock = 1002.4; threatValues.target = "secret"; fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  local reads = #threatReads
+  assert(reads == 10, "expected five passes over two units, got " .. reads)
+  fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1); drain()
+  threatClock = 1010; fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
+  assert(#threatReads == reads, "threat read after the encounter ended")
+  local record = assert(table.concat(lines, "\n"):match(" threat 1/1 %d+ ([^\n]+)"), "missing threat record")
+  for _, part in ipairs({ '"id":1084', '"maxPct":100', '"aggroCount":2', '"samples":5' }) do
+    assert(record:find(part, 1, true), "threat record lacks " .. part .. ": " .. record)
+  end
+  local hello = {}
+  for _, line in ipairs(lines) do
+    local chunk = line:match("^FLK1 %S+ %d+ hello %d+/%d+ %d+ (.*)$")
+    if chunk then hello[#hello + 1] = chunk end
+  end
+  assert(table.concat(hello):find('"UnitDetailedThreatSituation":true', 1, true), "threat API missing from capabilities")
+end
+if scenario ~= "threat" then
+  assert(not table.concat(lines, "\n"):find(" threat 1/", 1, true), "threat record without the threat API")
 end
 if scenario ~= "no-state-apis" then
   -- Same clock as the records above: tests/make_live_fixture.py observes them all at one fixed time.
