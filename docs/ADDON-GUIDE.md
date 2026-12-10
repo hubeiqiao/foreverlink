@@ -2,7 +2,7 @@
 
 English | [简体中文](ADDON-GUIDE.zh-CN.md)
 
-The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.8 for WoW Forever (interface 16001).
+The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. This guide covers addon version 0.4.9 for WoW Forever (interface 16001).
 
 ## Install
 
