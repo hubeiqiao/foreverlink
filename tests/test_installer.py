@@ -121,10 +121,10 @@ class InstallerTest(unittest.TestCase):
 
     def test_setup_stages_the_exe_and_payload_then_runs_cloud_setup(self):
         for running, existing, language, done in (
-            (False, False, 'en', 'Setup complete. Open WoW and log in to your character.'),
-            (True, False, 'en', 'Setup complete. Quit WoW completely, then reopen it and log in to your character.'),
-            (True, False, 'zh-CN', '完成。请完全退出魔兽世界再重新打开，登录角色即可。'),
-            (True, True, 'zh-CN', '完成。打开魔兽世界登录角色即可。'),
+            (False, False, 'en', 'Setup complete. The ForeverLink addon is installed too. Open WoW and log in: the guide in the game shows the last two steps.'),
+            (True, False, 'en', 'Setup complete. The ForeverLink addon is installed too. Quit WoW completely, reopen it and log in: the guide in the game shows the last two steps.'),
+            (True, False, 'zh-CN', '完成，游戏插件也一起装好了。请完全退出魔兽世界再重新打开，登录角色后游戏里会弹出教程，带你做完最后两步。'),
+            (True, True, 'zh-CN', '完成，游戏插件也一起装好了。打开魔兽世界登录角色，游戏里会弹出教程，带你做完最后两步。'),
         ):
             with self.subTest(running=running, existing=existing, language=language):
                 folder = self.root / f'{running}-{existing}-{language}'
