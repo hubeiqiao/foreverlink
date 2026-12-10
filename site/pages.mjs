@@ -263,7 +263,7 @@ const zh = {
   howTitle: '近实时、只读，数据归你',
   flow: [
     ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候，记下你自己角色的变化。'],
-    ['inv_gizmo_02', '你的电脑', '配套程序几秒内读到游戏写出的记录；存档类数据在 /reload 或下线后跟上。'],
+    ['inv_gizmo_02', '你的电脑', '助手几秒内读到游戏写出的记录；存档类数据在 /reload 或下线后跟上。'],
     ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上只保留你最新的一份数据。'],
     ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具，按你的问题去查。'],
   ],
@@ -286,7 +286,7 @@ const zh = {
     ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、豆包、千问办公、Kimi 等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
     ['支持哪些 AI 助手？', `ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi 通过服务器地址 ${MCP_URL} 连接。Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 MCP 客户端也可以在本机运行。`],
     ['数据多久更新一次？', '近实时。装了插件后，装备、背包、金币、任务进度等大多数变化 1 到 3 秒就到你的电脑；AI 提问时，ForeverLink Cloud 会在几秒内从你的电脑拉取最新数据。网络拦了这条连接时，先用上次上传的数据回答并注明是多久前的，约 30 秒内刷新。完成的任务、金币账本这类存档数据，在 /reload 或下线后 5 分钟内更新。英雄榜要等你下线后才更新。'],
-    ['一定要装插件吗？', '想看背包、任务、金币和近实时数据，需要装 ForeverLink 插件和配套程序。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
+    ['一定要装插件吗？', '想看背包、任务、金币和近实时数据，需要装 ForeverLink 插件和电脑上的助手。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
     ['为什么一个插件还要装程序？安全吗？', '游戏插件不能联网，要靠电脑上的小助手把角色交给 AI。WeakAuras Companion、Raider.IO 客户端、Warcraft Logs 上传器也都是这样。小助手开源、只读：只读游戏自己写到硬盘的日志和 SavedVariables 文件，不读游戏内存，不模拟按键。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明，Mac 命令会先校验文件再运行。Windows 弹出 SmartScreen 提示是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['我有好几个角色，它读哪个？', '授权涵盖所选魔兽账号中的角色。AI 读的是你最近登录的那个角色，想问哪个就先登录哪个。'],
     ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，也会过滤掉其他玩家。'],
