@@ -1,5 +1,5 @@
 -- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
--- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload
+-- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state> ; state = new | seen | helper | reload | helperreload
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
@@ -24,13 +24,13 @@ C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 if state == "seen" or state == "helperdone" then ForeverLinkDB = { guideDone = true } end
 if state == "oldseen" then ForeverLinkDB = { guideSeen = true } end
 if state == "mac" then function IsMacClient() return true end end
-if state == "helper" or state == "helperdone" then ForeverLinkHelper = { installed = true } end
+if state == "helper" or state == "helperdone" or state == "helperreload" then ForeverLinkHelper = { installed = true } end
 local watcher
 local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
 dofile(path)
 assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
-watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload")
+watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload" and state ~= "helperreload")
 for _, fn in ipairs(timers) do fn() end
 io.write("shown=", #shown, " printed=", #printed, "\n")
 for _, line in ipairs(printed) do io.write(line, "\n") end

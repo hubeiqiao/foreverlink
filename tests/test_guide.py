@@ -51,6 +51,11 @@ class GuideTest(unittest.TestCase):
     def test_reload_stays_quiet(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'reload'))
 
+    def test_reload_after_helper_install_continues_at_step_3(self):
+        out = run('zhCN', 'helperreload')
+        self.assertIn('shown=1', out)
+        self.assertIn('page=4', out)
+
     def test_every_picture_the_guide_names_is_shipped(self):
         import re
         source = GUIDE.read_text()
