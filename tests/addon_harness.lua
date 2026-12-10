@@ -529,6 +529,24 @@ local function drain() while #timers > 0 do local t = table.remove(timers, 1); t
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "guide-command" then
+  local locale = arg[3] or "enUS"
+  function GetLocale() return locale end
+  local messages = {}
+  function print(line) messages[#messages + 1] = line end
+  assert(ForeverLinkGuideShow == nil, "simulate an older TOC that did not load Guide.lua")
+  SlashCmdList.FOREVERLINK("guide")
+  assert(#messages == 1, "missing guide should print one restart hint")
+  io.write("restart=", messages[1], "\n")
+  SlashCmdList.FOREVERLINK("help")
+  assert(#messages == 4, "help should add a feedback line")
+  io.write("feedback=", messages[#messages], "\n")
+  local shown = 0
+  function ForeverLinkGuideShow() shown = shown + 1 end
+  SlashCmdList.FOREVERLINK("guide")
+  assert(shown == 1 and #messages == 4, "loaded guide should open without printing")
+  return
+end
 fire("TRADE_SKILL_SHOW")
 drain()
 -- A duplicate update must not produce a second quests record.

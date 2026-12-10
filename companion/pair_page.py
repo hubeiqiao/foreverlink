@@ -97,7 +97,8 @@ TEXT = {
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
-        'waiting': 'Type /reload in WoW. This page updates by itself.',
+        'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
+        'waiting': 'After logging in, type /reload to save your character. This page updates by itself.',
         'checking': 'Checking for a save…',
         'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing.',
     },
@@ -127,7 +128,8 @@ TEXT = {
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
-        'waiting': '回到游戏输入 /reload，这里会自动更新。',
+        'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
+        'waiting': '登录角色后输入 /reload 保存角色信息，这里会自动更新。',
         'checking': '正在检查存档…',
         'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击 ForeverLink Pairing。',
     },
@@ -211,8 +213,10 @@ def character_summary(t, player):
 
 def render_account(t, candidates, ticket, nonce):
     if not ticket:
-        return f'<p>{escape(t["waiting"])}</p><p class="checking">{escape(t["checking"])}</p>'
+        return (f'<p>{escape(t["restart_wow"])}</p><p>{escape(t["waiting"])}</p>'
+                f'<p class="checking">{escape(t["checking"])}</p>')
     choosing = len(candidates) > 1
+    waiting_for_save = any(player is None for _, player in candidates)
     if not choosing:
         account, player = candidates[0]
         options = f"""<div class="account-summary">
@@ -226,12 +230,14 @@ def render_account(t, candidates, ticket, nonce):
 <span><span class="account-name">{character_summary(t, player)}</span>
 <span class="account-details">{escape(account)}</span></span></label>"""
                        for account, player in candidates)
-        options = f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>{rows}</fieldset>'
+        restart_hint = f'<p>{escape(t["restart_wow"])}</p>' if waiting_for_save else ''
+        options = (f'<fieldset><legend>{escape(t["choose_account"])}</legend><p>{escape(t["choose_hint"])}</p>'
+                   f'{restart_hint}{rows}</fieldset>')
     refresh = """
 setInterval(() => {
   if (!submitting && !selected() && !approval.contains(document.activeElement)) location.reload();
 }, 10000);
-""" if any(player is None for _, player in candidates) else ''
+""" if waiting_for_save else ''
     disabled = ' disabled' if choosing else ''
     return f"""<form action="/approve" method="post" data-approving="{escape(t['approving'])}">
 {options}

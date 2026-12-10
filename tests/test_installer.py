@@ -162,6 +162,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
         game = self.make_game(self.root / 'World of Warcraft')
+        self.make_addon(game / 'Interface/AddOns/ForeverLink', '0.0.1', 'old addon')
         alternate = self.make_game(self.root / 'Alternate/World of Warcraft')
         downloads = self.root / 'ForeverLinkSetup-macos'
         downloads.write_bytes(b'synthetic setup executable')
@@ -221,9 +222,10 @@ class InstallerTest(unittest.TestCase):
                                        launch_agent.time.sleep)
         browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
         lines = output.getvalue().splitlines()
-        self.assertEqual(lines.count(t['done_restart']), 1)
-        self.assertNotIn(t['done'], lines)
-        self.assertNotIn('/reload', output.getvalue())
+        done = t['done'].format(restart=t['restart_wow'] + ' ')
+        self.assertEqual(lines.count(done), 1)
+        self.assertIn('quit it completely and reopen it', done)
+        self.assertTrue((addon / 'Guide.lua').is_file())
 
     def test_mac_setup_names_an_occupied_pairing_port(self):
         game = self.make_game(self.root / 'World of Warcraft')
@@ -266,18 +268,20 @@ class InstallerTest(unittest.TestCase):
             picker.assert_not_called()
 
     def test_setup_installs_and_opens_only_the_local_pairing_page(self):
-        for running, existing, language in (
-            (False, False, 'en'), (True, False, 'en'), (True, False, 'zh-CN'), (True, True, 'zh-CN'),
+        for running, version, language in (
+            (False, None, 'en'), (True, None, 'en'), (True, None, 'zh-CN'),
+            (True, '0.0.1', 'en'), (True, '0.0.1', 'zh-CN'), (True, '99.0.0', 'zh-CN'),
         ):
-            with self.subTest(running=running, existing=existing, language=language):
-                folder = self.root / f'{running}-{existing}-{language}'
-                self.check_setup(folder, running, existing, language)
+            with self.subTest(running=running, version=version, language=language):
+                folder = self.root / f'{running}-{version}-{language}'
+                self.check_setup(folder, running, version, language)
 
-    def check_setup(self, folder, running, existing, language):
+    def check_setup(self, folder, running, version, language):
         game = self.make_game(folder / 'World of Warcraft')
         addon = game / 'Interface/AddOns/ForeverLink'
+        existing = version is not None
         if existing:
-            self.make_addon(addon, '99.0.0', 'existing')
+            self.make_addon(addon, version, 'existing')
             (addon / 'Helper.lua').write_text('-- unmarked', encoding='utf-8')
             saved = game / 'WTF/Account/FixtureA/SavedVariables'
             saved.mkdir(parents=True)
@@ -312,8 +316,10 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue((home / 'companion/helper_mark.py').is_file())
         self.assertTrue((home / 'data/forever_content.json').is_file())
         self.assertNotEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
-        if existing:
+        if version == '99.0.0':
             self.assertEqual((addon / 'ForeverLink.lua').read_text(encoding='utf-8'), 'existing')
+        else:
+            self.assertTrue((addon / 'Guide.lua').is_file())
         settings = json.loads(config.read_text(encoding='utf-8'))
         self.assertEqual(settings['wow_dir'], str(game))
         self.assertIsNone(settings['account'])
@@ -322,11 +328,10 @@ class InstallerTest(unittest.TestCase):
         task.assert_called_once_with(config, already_stopped=False)
         browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
         t = setup.TEXT[language]
-        restart = running and not existing
         lines = output.getvalue().splitlines()
-        self.assertEqual(lines[-1], t['done_restart' if restart else 'done'])
-        self.assertNotIn(t['done' if restart else 'done_restart'], lines)
-        self.assertEqual('/reload' in output.getvalue(), not restart)
+        self.assertEqual(lines[-1], t['done'].format(restart=t['restart_wow'] + ' ' if running else ''))
+        hint = '完全退出再重新启动' if language == 'zh-CN' else 'quit it completely and reopen it'
+        self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)
         self.assertIn('ForeverLink Pairing', t['shortcut'])
 

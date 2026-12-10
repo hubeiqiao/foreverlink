@@ -178,8 +178,12 @@ class PairingPageTests(Settings):
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
             _, page = self.call('GET', '/')
-            self.assertIn('Type /reload in WoW. This page updates by itself.', page)
+            self.assertIn('quit it completely and reopen it (/reload isn’t enough the first time)', page)
+            self.assertIn('After logging in, type /reload to save your character.', page)
             self.assertIn('Checking for a save…', page)
+            _, chinese = self.call('GET', '/', {'Accept-Language': 'zh'})
+            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', chinese)
+            self.assertIn('登录角色后输入 /reload 保存角色信息', chinese)
             self.assertIn('http-equiv="refresh" content="10"', page)
             self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
             (game / 'WTF/Account/SavedVariables').mkdir()
@@ -205,6 +209,7 @@ class PairingPageTests(Settings):
         game = self.prepare_approval()
         self.save_player(game, 'Fixture & A', 'Fixture Hunter', 42, 'HUNTER')
         self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE', at=200)
+        (game / 'WTF/Account/FixtureWaiting').mkdir()
         origin = f'http://127.0.0.1:{self.port}'
         url = 'https://cloud.fixture.example/link?t=fixture-one-time'
         with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
@@ -212,6 +217,8 @@ class PairingPageTests(Settings):
             _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
             for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '批准并关联此浏览器'):
                 self.assertIn(text, page)
+            self.assertIn('等待角色存档', page)
+            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', page)
             self.assertEqual(re.findall(r'type="radio" name="account" value="([^"]+)" required>', page),
                              ['FixtureB', 'Fixture &amp; A'])
             self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
