@@ -40,7 +40,7 @@ if guide then
   guide.next.scripts.OnClick()
   io.write("head2=", tostring(guide.head.text), " copy2=", tostring(rawget(guide.box, "value")), "\n")
   -- walk every page and tab; the last Next marks the guide done
-  for _ = 1, 10 do guide.next.scripts.OnClick() end
+  for _ = 1, 10 do io.write("body=", tostring(guide.body.text), "\n"); guide.next.scripts.OnClick() end
   io.write("done=", tostring(ForeverLinkDB and ForeverLinkDB.guideDone), "\n")
 end
 if #shown > 0 then
