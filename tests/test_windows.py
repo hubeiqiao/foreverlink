@@ -107,7 +107,7 @@ class HiddenConsoleTest(unittest.TestCase):
                                                   'subprocess.call(', 'subprocess.check_call(', 'os.system(')):
                     offenders.append(f'{path.name}:{number}')
         # sync.py reads the macOS Keychain only on darwin.
-        self.assertEqual(offenders, ['sync.py:90'])
+        self.assertEqual(offenders, ['sync.py:167'])
 
     def test_tasklist_is_hidden(self):
         with patch.object(live.sys, 'platform', 'win32'), patch.object(processes, 'os', WINDOWS_OS), \

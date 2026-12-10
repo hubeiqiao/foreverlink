@@ -4,6 +4,8 @@ import snapshotWorker, {handleMcp} from '../server/worker.mjs'
 import {accessTTL, armoryTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, reviewOnly, scope, uploads} from './protocol.mjs'
 
+// Tells companions they may send gzip uploads (see data() in worker.mjs).
+const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
 const privateAdapterKey = 'cloud-internal-upload-validation-only'
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
 // Companion accounts need an upload and a pairing. Armory-only accounts are established by their first token
@@ -390,7 +392,9 @@ export class CloudAccount extends DurableObject {
 
       const usage = this.#usage()
       const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
-      const bytes = upload ? body.byteLength : 0
+      const wire = Number(req.headers.get('X-Cloud-Wire-Bytes'))
+      const sent = Number.isSafeInteger(wire) && wire >= 0 && wire <= body.byteLength ? wire : body.byteLength
+      const bytes = upload ? sent : 0
       if (usage.requests >= requestLimit(this.env)) {
         return rateLimited('daily_request_quota', 'Daily companion and MCP request quota reached. It resets at midnight UTC.', reset)
       }
@@ -401,7 +405,7 @@ export class CloudAccount extends DurableObject {
       const interval = liveInterval(this.env)
       const wait = Math.ceil(((usage.nextLive ?? 0) - Date.now()) / 1000)
       if (live && wait > 0) return rateLimited('live_interval', 'Live uploads are too frequent.', wait)
-      const budget = await registry(this.env).acceptData(body.byteLength)
+      const budget = await registry(this.env).acceptData(upload ? sent : body.byteLength)
       if (budget) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
         {'Retry-After': String(budget.retry)})
       usage.requests++
@@ -434,7 +438,7 @@ export class CloudAccount extends DurableObject {
         account.lastUpload = Date.now()
         if (label !== undefined) account.label = label
         this.#kv.put('account', account)
-        return empty(204, live ? {'X-ForeverLink-Live-Interval': String(interval)} : {})
+        return empty(204, {...acceptGzip, ...(live ? {'X-ForeverLink-Live-Interval': String(interval)} : {})})
       }
       if (response.status === 409) return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
       return fail(response.status, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
