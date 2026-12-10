@@ -1,5 +1,25 @@
 // Web copy follows the in-game guide and the labels in ForeverLink Pairing.
-const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
+export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
+
+const copyLabels = {
+  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', name: 'connector name', kimi: 'Kimi plugin prompt', json: 'WorkBuddy JSON config'},
+  zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置'},
+}
+const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+
+export function copyValue(lang, kind, value, format = '') {
+  const labels = copyLabels[lang]
+  const text = escapeText(value)
+  const wrapper = format === 'pre' || format === 'guide-prompt' ? 'div' : 'span'
+  const content = format === 'pre' ? `<pre>${text}</pre>`
+    : format === 'guide-prompt' ? `<p class="guide-prompt">${text}</p>`
+    : `<code${format ? ` class="${format}"` : ''}${kind === 'url' ? ' tabindex="0"' : ''}>${text}</code>`
+  return `<${wrapper} class="copy-value copy-${kind}${format === 'guide-code' ? ' copy-guide-code' : ''}">${content}<button type="button" class="copy-button" aria-label="${labels.copy} ${labels[kind]}" data-copied="${labels.copied}" hidden><span aria-live="polite">${labels.copy}</span></button></${wrapper}>`
+}
+
+export function copyUrl(lang, label, url) {
+  return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
+}
 
 export const guideCopy = {
   en: {
@@ -16,14 +36,14 @@ export const guideCopy = {
     mac1: ['Spotlight shows Terminal after pressing Command and Space',
       '<p>Press <strong>Command + Space</strong>, type <strong>Terminal</strong>, and press Return.</p>'],
     mac2: ['Terminal shows the setup command, the verification message, and the completed installation',
-      `<p>Paste this command into Terminal and press Return. It verifies the download and installs the helper and addon.</p><code class="guide-code">${macCommand}</code><p>When ForeverLink Pairing opens, log in to WoW and type <code>/reload</code>.</p>`],
+      `<p>Paste this command into Terminal and press Return. It verifies the download and installs the helper and addon.</p>${copyValue('en', 'mac', macCommand, 'guide-code')}<p>When ForeverLink Pairing opens, log in to WoW and type <code>/reload</code>.</p>`],
     approve: ['ForeverLink Pairing shows the example character Demohunter and the two browser-linking buttons',
       '<p>On the <strong>ForeverLink Pairing</strong> page, check that it shows your character. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong> on the page that opens.</p><p>Desktop apps that open this browser can use the same link. If your AI runs in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> on the pairing page before confirming and open the link in that browser.</p><p>If you closed the page, double-click <strong>ForeverLink Pairing</strong> on your desktop.</p>'],
     apps: {
       chatgpt: ['ChatGPT’s custom MCP server form with OAuth selected, followed by Install and Connect',
-        '<p>In ChatGPT on the web (paid plan), open <strong>Plugins → Add → Add custom MCP server</strong>. Name it <strong>ForeverLink</strong>, paste the server URL, and select <strong>OAuth</strong> for Authentication.</p><p>Click <strong>Create</strong>, then <strong>Install</strong> and <strong>Connect</strong>.</p>'],
+        `<p>In ChatGPT on the web (paid plan), open <strong>Plugins → Add → Add custom MCP server</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, and select <strong>OAuth</strong> for Authentication.</p><p>Click <strong>Create</strong>, then <strong>Install</strong> and <strong>Connect</strong>.</p>`],
       claude: ['Claude’s custom connector form and the Connect button beside ForeverLink',
-        '<p>Open <strong>Customize → Connectors → Add custom connector</strong>. Name it <strong>ForeverLink</strong> and paste the server URL.</p><p>Click <strong>Add</strong>, then <strong>Connect</strong>.</p>'],
+        `<p>Open <strong>Customize → Connectors → Add custom connector</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')} and paste the server URL.</p><p>Click <strong>Add</strong>, then <strong>Connect</strong>.</p>`],
     },
     server: 'Server URL',
     otherApps: 'Using WorkBuddy or another assistant?',
@@ -50,19 +70,19 @@ export const guideCopy = {
     mac1: ['按下 Command 和空格后，在聚焦搜索中找到「终端」',
       '<p>按 <strong>Command + 空格</strong>，输入<strong>「终端」</strong>并回车。</p>'],
     mac2: ['终端显示安装命令、校验提示和安装完成的信息',
-      `<p>把这行命令粘贴到终端并回车。它会校验下载文件，再安装助手和插件。</p><code class="guide-code">${macCommand}</code><p>打开「ForeverLink 配对」页后，登录游戏并输入 <code>/reload</code>。</p>`],
+      `<p>把这行命令粘贴到终端并回车。它会校验下载文件，再安装助手和插件。</p>${copyValue('zh', 'mac', macCommand, 'guide-code')}<p>打开「ForeverLink 配对」页后，登录游戏并输入 <code>/reload</code>。</p>`],
     approve: ['配对页显示示例角色 Demohunter，并标出「批准并关联此浏览器」和「确认关联」',
       '<p>在<strong>「ForeverLink 配对」</strong>页确认是你的角色，点<strong>「批准并关联此浏览器」</strong>，再在打开的页面点<strong>「确认关联」</strong>。</p><p>豆包、千问办公、Kimi 工作电脑版都用这个浏览器。只有 AI 在另一个浏览器的网页里，才在确认前点<strong>「AI 在另一个浏览器的网页里？复制链接」</strong>，然后去那个浏览器打开链接。</p><p>如果关掉了配对页，双击桌面上的 <strong>ForeverLink Pairing</strong>。</p>'],
     apps: {
       doubao: ['豆包电脑版的自定义连接器表单和「去授权」按钮',
-        '<p>在豆包电脑版打开<strong>「插件·技能·伙伴 → 添加 → 新建自定义连接器」</strong>。名称填 <strong>ForeverLink</strong>，类型选 <strong>HTTP</strong>，填入服务器地址。</p><p>点<strong>「保存」</strong>，再在列表里点<strong>「去授权」</strong>。</p>'],
+        `<p>在豆包电脑版打开<strong>「插件·技能·伙伴 → 添加 → 新建自定义连接器」</strong>。名称填 ${copyValue('zh', 'name', 'ForeverLink')}，类型选 <strong>HTTP</strong>，填入服务器地址。</p><p>点<strong>「保存」</strong>，再在列表里点<strong>「去授权」</strong>。</p>`],
       qwen: ['千问办公依次标出「添加」「允许读取」和自定义连接器开关',
-        '<p>在千问办公电脑版打开<strong>「扩展 → 连接器 → 添加 → 手动填写配置」</strong>。类型选 <strong>Streamable HTTP</strong>，名称填 <code>foreverlink</code>，填入服务器地址。</p><p>点<strong>「添加」</strong>，弹出网页立刻点<strong>「允许读取」</strong>，再到<strong>「已安装 → 自定义」</strong>打开开关。</p>'],
+        `<p>在千问办公电脑版打开<strong>「扩展 → 连接器 → 添加 → 手动填写配置」</strong>。类型选 <strong>Streamable HTTP</strong>，名称填 ${copyValue('zh', 'name', 'foreverlink')}，填入服务器地址。</p><p>点<strong>「添加」</strong>，弹出网页立刻点<strong>「允许读取」</strong>，再到<strong>「已安装 → 自定义」</strong>打开开关。</p>`],
       kimi: ['Kimi 工作依次展示创建插件、发送提示词和安装 ForeverLink',
         '<p>在 Kimi 工作中新建任务，输入 <code>/plugin</code>，选<strong>「创建插件」</strong>。发送这段话：</p>',
         '<p>创建后，进入<strong>「插件 → 个人 → ForeverLink → 安装」</strong>。之后跳到地址以 <code>127.0.0.1</code> 开头的网页是正常的。</p>'],
       chatgpt: ['ChatGPT 的自定义 MCP 表单选中 OAuth，并标出创建、安装和连接按钮',
-        '<p>在 ChatGPT 网页版（需付费账号）打开 <strong>Plugins → Add → Add custom MCP server</strong>。名称填 <strong>ForeverLink</strong>，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p><p>依次点 <strong>Create → Install → Connect</strong>。</p>'],
+        `<p>在 ChatGPT 网页版（需付费账号）打开 <strong>Plugins → Add → Add custom MCP server</strong>。名称填 ${copyValue('zh', 'name', 'ForeverLink')}，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p><p>依次点 <strong>Create → Install → Connect</strong>。</p>`],
     },
     server: '服务器地址',
     otherApps: '使用 WorkBuddy 或其他助手？',
@@ -77,7 +97,7 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {mcpUrl, kimiPrompt, logos}) {
+export function guideBody(t, {mcpUrl, kimiPrompt, logos, feedback}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
   const os = {windows: 'Windows', mac: 'Mac'}
@@ -130,8 +150,8 @@ export function guideBody(t, {mcpUrl, kimiPrompt, logos}) {
       ${inputs('app', apps)}
       ${labels('app', apps, id => logos[id] + t.appNames[id])}
       <div class="panels">
-        <div class="url"><small>${g.server}</small><code>${mcpUrl}</code></div>
-        ${apps.map(id => picture(id, g.apps[id], id, id === 'kimi' ? `<p class="guide-prompt">${kimiPrompt}</p>` : '')).join('\n')}
+        ${copyUrl(lang, g.server, mcpUrl)}
+        ${apps.map(id => picture(id, g.apps[id], id, id === 'kimi' ? copyValue(lang, 'kimi', kimiPrompt, 'guide-prompt') : '')).join('\n')}
       </div>
     </div>
     <p class="guide-more"><a href="${t.path}#connect">${g.otherApps}</a></p>
@@ -147,6 +167,7 @@ export function guideBody(t, {mcpUrl, kimiPrompt, logos}) {
   <section class="guide-step">
     <h2 class="guide-heading">${g.troubleHeading}</h2>
     ${picture('trouble', g.trouble)}
+    <p class="guide-more">${feedback}</p>
   </section>
 </main>`
 }

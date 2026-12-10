@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
@@ -14,15 +15,29 @@ import {MCP_URL} from '../site/pages.mjs'
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
 const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font})
+const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
+  .map(([, attributes, script]) => [attributes, script])
 const page = async path => {
   const response = await get(path)
   assert.equal(response.status, 200, path)
   assert.equal(response.headers.get('Content-Type'), 'text/html; charset=utf-8', path)
   const csp = response.headers.get('Content-Security-Policy')
   assert.match(csp, /default-src 'none'/, path)
-  assert.doesNotMatch(csp, /script-src/, path)
   assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff', path)
-  return response.text()
+  const html = await response.text()
+  const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src'))
+  const scripts = executableScripts(html)
+  if (path === '/zh/privacy') {
+    assert.deepEqual(scripts, [], path)
+    assert.deepEqual(scriptDirectives, [], path)
+  } else {
+    assert.equal(scripts.length, 1, path)
+    const [[attributes, script]] = scripts
+    assert.equal(attributes, '', path)
+    const hash = createHash('sha256').update(script).digest('base64')
+    assert.deepEqual(scriptDirectives, [`script-src 'sha256-${hash}'`], path)
+  }
+  return html
 }
 
 const en = await page('/')
@@ -32,6 +47,94 @@ const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
 assert.equal(await page('/zh/'), zh)
 assert.equal(await page('/index.html'), en)
+const sharedScripts = executableScripts(en)
+assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
+assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
+for (const html of [zh, guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts)
+const feedback = {
+  en: 'Questions or bugs? Open an issue on <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> or message <a href="https://x.com/hubeiqiao">@hubeiqiao on X</a>.',
+  zh: '有问题欢迎反馈：在 <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> 提 issue，或在 <a href="https://x.com/hubeiqiao">X 上找 @hubeiqiao</a>。',
+}
+for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
+  const faq = home.split('<section id="faq">')[1].split('</section>')[0]
+  assert.ok(faq.trimEnd().endsWith(`<p class="note">${feedback[lang]}</p>\n</div>`), lang)
+  const lastStep = guide.split('<section class="guide-step">').at(-1)
+  assert.ok(lastStep.includes(`<p class="guide-more">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
+}
+
+const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
+const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
+const prompt = {
+  en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
+  zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
+}
+const homeValues = lang => [
+  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink'],
+  ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt[lang]],
+]
+for (const [path, html, lang, expected] of [
+  ['/', en, 'en', homeValues('en')],
+  ['/zh', zh, 'zh', homeValues('zh')],
+  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'ForeverLink']]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink']]],
+]) {
+  const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
+  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value]), expected, path)
+  assert.equal((html.match(/class="copy-button"/g) ?? []).length, controls.length, path)
+  const [copy, copied] = lang === 'en' ? ['Copy', 'Copied'] : ['复制', '已复制']
+  for (const [, , , , label, confirmation, button] of controls) {
+    assert.match(label, new RegExp(`^${copy} .+`), path)
+    assert.equal(button, copy, path)
+    assert.equal(confirmation, copied, path)
+  }
+  for (const command of ['/flk guide', '/reload', '@ForeverLink', '/plugin']) {
+    assert.doesNotMatch(html, new RegExp(`<code[^>]*>${command}</code>\\s*<button`), path)
+  }
+  assert.doesNotMatch(html.match(/<div class="faq">[\s\S]*?<\/section>/)?.[0] ?? '', /class="copy-button"/, path)
+}
+
+// Use the same optional Chrome setup as check-cloud.mjs.
+async function checkCopyButtonsInChrome() {
+  const require = createRequire(import.meta.url)
+  let chromium
+  try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
+  catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND' || process.env.FOREVERLINK_PLAYWRIGHT) throw error
+    console.log('site browser check skipped: Playwright is unavailable')
+    return
+  }
+  const executablePath = [process.env.FOREVERLINK_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(file => file && existsSync(file))
+  if (!executablePath) {
+    console.log('site browser check skipped: Chrome or Chromium is unavailable')
+    return
+  }
+  const browser = await chromium.launch({executablePath, headless: true})
+  try {
+    const rendered = await browser.newPage({viewport: {width: 375, height: 820}, isMobile: true})
+    const origin = 'https://wowforeverlink.com'
+    await rendered.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== origin) return route.abort()
+      const response = await get(url.pathname)
+      await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer())})
+    })
+    for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
+      await rendered.goto(origin + path)
+      assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
+      const button = rendered.locator('.url .copy-button')
+      assert.ok(await button.isVisible(), path)
+      const {width, height} = await button.boundingBox()
+      assert.ok(width >= 40 && height >= 40, path)
+      assert.ok(await rendered.locator('.url code').evaluate(code =>
+        getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
+    }
+    console.log('site browser ok: copy controls visible at 375 px on all four pages')
+  } finally {
+    await browser.close()
+  }
+}
 
 const pictureGuides = [
   {
@@ -73,12 +176,11 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
       [1, headings[0]], [2, headings[1]], [1, macHeadings[0]], [2, macHeadings[1]],
       ...headings.slice(2).map((heading, i) => [i + 3, heading]),
     ])
-  assert.ok(html.includes(`<code>${MCP_URL}</code>`), 'selectable MCP URL')
+  assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
   assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
   assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
-  assert.doesNotMatch(html, /<script\b/i, path)
 }
 assert.match(guideZh, /<strong>「添加」<\/strong>，弹出网页立刻点<strong>「允许读取」<\/strong>，再到<strong>「已安装 → 自定义」<\/strong>打开开关/)
 
@@ -145,7 +247,6 @@ for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', '
   const policyPrefix = html === zh ? '/zh' : 'https://mcp.wowforeverlink.com'
   assert.ok(html.includes(`href="${policyPrefix}/terms"`), 'terms')
   assert.ok(html.includes(`href="${policyPrefix}/support"`), 'support')
-  assert.doesNotMatch(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script/i)
   // Game icons load from the icon CDN; the repository holds none.
   assert.match(html, /src="https:\/\/wow\.zamimg\.com\/images\/wow\/icons\/large\/inv_misc_bag_08\.jpg"/)
   assert.ok(html.includes('url("/hero.jpg")') && html.includes('/fonts/cinzel.woff2'), 'hero and font')
@@ -215,6 +316,9 @@ assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.t
 assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
 assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
 assert.ok(llmsBody.includes('「保存」:\n\n{') && llmsBody.includes('Send:\n\nTurn the remote'))
+assert.doesNotMatch(llmsBody, /ForeverLinkCopy|foreverlinkCopy|Copied/)
+assert.ok(llmsBody.includes('Questions or bugs? Open an issue on GitHub (https://github.com/hubeiqiao/foreverlink/issues) or message @hubeiqiao on X (https://x.com/hubeiqiao).'))
+assert.ok(llmsBody.includes('有问题欢迎反馈：在 GitHub (https://github.com/hubeiqiao/foreverlink/issues) 提 issue，或在 X 上找 @hubeiqiao (https://x.com/hubeiqiao)。'))
 const sitemap = await (await get('/sitemap.xml')).text()
 assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
@@ -233,8 +337,6 @@ const policy = await readFile(new URL('../cloud/privacy.html', import.meta.url),
 assert.ok(policy.includes('https://wowforeverlink.com/zh/privacy'))
 assert.match(policy, /Self-hosted and local setups/)
 assert.match(privacy, /自托管与本地模式/)
-
-console.log('site ok')
 
 for (const html of [await (await get('/')).text(), await (await get('/zh')).text()]) {
   assert.ok(html.includes('<a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama"'))
@@ -447,3 +549,6 @@ eval "$(cat)"
     }
   }
 }
+
+await checkCopyButtonsInChrome()
+console.log('site ok')

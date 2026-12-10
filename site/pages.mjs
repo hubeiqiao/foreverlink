@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {guideBody, guideCopy} from './guide.mjs'
+import {copyUrl, copyValue, guideBody, guideCopy, macCommand} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -9,6 +9,12 @@ export const MCP_URL = CLOUD + '/mcp'
 export const ICON_CDN = 'https://wow.zamimg.com'
 const ICON = CLOUD + '/icon.png'
 const REPO = 'https://github.com/hubeiqiao/foreverlink'
+const issueLink = `<a href="${REPO}/issues">GitHub</a>`
+const xProfile = 'https://x.com/hubeiqiao'
+const feedback = {
+  en: `Questions or bugs? Open an issue on ${issueLink} or message <a href="${xProfile}">@hubeiqiao on X</a>.`,
+  zh: `有问题欢迎反馈：在 ${issueLink} 提 issue，或在 <a href="${xProfile}">X 上找 @hubeiqiao</a>。`,
+}
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/addons/foreverlink', wowi: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html'}
 export const APPS = {
@@ -35,7 +41,42 @@ const kimiMessage = {
   en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
   zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
 }
-const pre = text => `<pre>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`
+export const copyScript = `
+function copySelection(value) {
+  const selection = window.getSelection()
+  const previous = Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
+  const range = document.createRange()
+  range.selectNodeContents(value)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    selection.removeAllRanges()
+    previous.forEach(range => selection.addRange(range))
+  }
+}
+
+for (const button of document.querySelectorAll('.copy-button')) {
+  const value = button.previousElementSibling
+  const label = button.firstElementChild
+  const idle = label.textContent
+  let reset
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value.textContent)
+    } catch {
+      if (!copySelection(value)) return
+    }
+    label.textContent = button.dataset.copied
+    clearTimeout(reset)
+    reset = setTimeout(() => { label.textContent = idle }, 1500)
+  })
+  button.hidden = false
+}
+`
 
 // Supported addons (README "Addons"). [icon, name, link, unlocks en, unlocks zh, tier]
 const addons = [
@@ -85,7 +126,7 @@ const en = {
   connectTitle: 'Connect your assistant',
   paths: [
     ['addon', 'With the addon', 'Your whole character, near-live', [
-      ['inv_gizmo_02', 'Install the helper', 'Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.'],
+      ['inv_gizmo_02', 'Install the helper', `Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste ${copyValue('en', 'mac', macCommand)} in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.`],
       ['inv_misc_rune_01', 'Approve in your browser', `If your character is missing, log in to WoW and type <code>/reload</code>. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI is in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> before confirming and open it there. The in-game guide walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>.`],
       ['spell_holy_mindvision', 'Connect', 'Add the server below, then <strong>Allow read access</strong>'],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
@@ -101,32 +142,32 @@ const en = {
   apps: {
     chatgpt: [
       '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Your plan must allow custom MCP servers.',
-      'Name <code>ForeverLink</code>, paste the server URL, choose <strong>OAuth</strong>. Create it, then <strong>Install</strong> and <strong>Connect</strong>.',
+      `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, choose <strong>OAuth</strong>. Create it, then <strong>Install</strong> and <strong>Connect</strong>.`,
       '<strong>Allow read access</strong>, then type <code>@ForeverLink</code> in a new chat.',
     ],
     claude: [
       '<strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong>.',
-      'Name <code>ForeverLink</code>, paste the server URL, <strong>Add</strong>, then <strong>Connect</strong>.',
+      `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, <strong>Add</strong>, then <strong>Connect</strong>.`,
       '<strong>Allow read access</strong>, then ask in a new chat.',
     ],
     workbuddy: [
-      '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + pre(workbuddyConfig),
+      '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
       '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
     ],
     doubao: [
       '「插件·技能·伙伴」 → 「添加」 → 「新建自定义连接器」.',
-      'Name <code>ForeverLink</code>, HTTP, paste the server URL, 「保存」.',
+      `Name ${copyValue('en', 'name', 'ForeverLink')}, HTTP, paste the server URL, 「保存」.`,
       '「去授权」, then <strong>Allow read access</strong>. Ask in 「工作」 mode.',
     ],
     qwen: [
       '「扩展」 → 「连接器」 → 「添加」 → 「手动填写配置」.',
-      'Streamable HTTP, name <code>foreverlink</code>, paste the server URL, 「添加」.',
+      `Streamable HTTP, name ${copyValue('en', 'name', 'foreverlink')}, paste the server URL, 「添加」.`,
       'Choose <strong>Allow read access</strong> right away: Qwen Work waits only briefly.',
       'Switch <code>foreverlink</code> on under 「已安装」 → 「自定义」. It starts off.',
     ],
     kimi: [
       'In Kimi Work, start a new task, type <code>/plugin</code> and choose 「创建插件」.',
-      'Send:' + pre(kimiMessage.en),
+      'Send:' + copyValue('en', 'kimi', kimiMessage.en, 'pre'),
       '「插件」 → 「个人」 → ForeverLink → 「安装」, then <strong>Allow read access</strong>. A <code>127.0.0.1</code> page afterwards is normal.',
     ],
   },
@@ -208,7 +249,7 @@ const zh = {
   connectTitle: '接进你的 AI 助手',
   paths: [
     ['addon', '装插件', '完整角色，近实时', [
-      ['inv_gizmo_02', '安装助手', 'Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。'],
+      ['inv_gizmo_02', '安装助手', `Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 ${copyValue('zh', 'mac', macCommand)} 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。`],
       ['inv_misc_rune_01', '在浏览器里批准', '如果页面还没显示角色，请登录游戏并输入 <code>/reload</code>。点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。游戏内的图文教程会带你完成后续步骤。'],
       ['spell_holy_mindvision', '连接', '在下面添加服务器，点<strong>允许读取</strong>'],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
@@ -224,32 +265,32 @@ const zh = {
   apps: {
     chatgpt: [
       '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。套餐需允许自定义 MCP 服务器。',
-      '名称 <code>ForeverLink</code>，粘贴服务器地址，认证选 <strong>OAuth</strong>。创建后点 <strong>Install</strong> 和 <strong>Connect</strong>。',
+      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，认证选 <strong>OAuth</strong>。创建后点 <strong>Install</strong> 和 <strong>Connect</strong>。`,
       '点 <strong>允许读取</strong>，新开对话输入 <code>@ForeverLink</code>。',
     ],
     claude: [
       '<strong>Customize</strong> → <strong>Connectors</strong> → <strong>Add custom connector</strong>。',
-      '名称 <code>ForeverLink</code>，粘贴服务器地址，<strong>Add</strong>，再 <strong>Connect</strong>。',
+      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，<strong>Add</strong>，再 <strong>Connect</strong>。`,
       '点 <strong>允许读取</strong>，新开对话直接问。',
     ],
     workbuddy: [
-      '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + pre(workbuddyConfig),
+      '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
       '点「信任」，再点 <strong>允许读取</strong>。亮绿点就连好了。',
     ],
     doubao: [
       '「插件·技能·伙伴」→「添加」→「新建自定义连接器」。',
-      '名称 <code>ForeverLink</code>，传输类型 HTTP，粘贴服务器地址，「保存」。',
+      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，传输类型 HTTP，粘贴服务器地址，「保存」。`,
       '点「去授权」，再点 <strong>允许读取</strong>。在「工作」模式里提问。',
     ],
     qwen: [
       '「扩展」→「连接器」→「添加」→「手动填写配置」。',
-      '类型 Streamable HTTP，名称 <code>foreverlink</code>，粘贴服务器地址，「添加」。',
+      `类型 Streamable HTTP，名称 ${copyValue('zh', 'name', 'foreverlink')}，粘贴服务器地址，「添加」。`,
       '尽快点 <strong>允许读取</strong>：千问办公等待授权的时间很短。',
       '在「已安装 → 自定义」里打开 <code>foreverlink</code> 的开关，它默认是关闭的。',
     ],
     kimi: [
       '在 Kimi 工作新建任务，输入 <code>/plugin</code>，选「创建插件」。',
-      '发送：' + pre(kimiMessage.zh),
+      '发送：' + copyValue('zh', 'kimi', kimiMessage.zh, 'pre'),
       '「插件」→「个人」→ ForeverLink →「安装」，再点 <strong>允许读取</strong>。之后跳到 <code>127.0.0.1</code> 是正常的。',
     ],
   },
@@ -317,7 +358,7 @@ const ld = t => {
   return JSON.stringify({'@context': 'https://schema.org', '@graph': graph}).replaceAll('<', '\\u003c')
 }
 
-export function page(t, body, {path, alternates = true} = {}) {
+export function page(t, body, {path, alternates = true, copy = false} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
   const zhPath = t.lang === 'en' ? t.other.path : path
   return `<!doctype html>
@@ -366,7 +407,7 @@ ${body}
   <a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama" height="20" loading="lazy"></a>
   <p>${t.footer}</p>
 </div></footer>
-</body>
+${copy ? `<script>${copyScript}</script>\n` : ''}</body>
 </html>
 `
 }
@@ -425,7 +466,7 @@ export function home(t) {
   </div>
 
   <div class="setup reveal">
-    <div class="url"><small>${t.urlLabel}</small><code>${MCP_URL}</code></div>
+    ${copyUrl(t.lang === 'en' ? 'en' : 'zh', t.urlLabel, MCP_URL)}
     <div class="tabs">
       ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
       <div class="tablist">${ids.map(id => `<label for="app-${id}">${LOGOS[id]}${t.appNames[id]}</label>`).join('')}</div>
@@ -477,23 +518,25 @@ export function home(t) {
   <div class="faq">${t.faq.map(([q, a], i) => `
     <details class="reveal"${i ? '' : ' open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}
   </div>
+  <p class="note">${feedback[t.lang === 'en' ? 'en' : 'zh']}</p>
 </div></section>
 </main>`
-  return page(t, body, {path: t.path})
+  return page(t, body, {path: t.path, copy: true})
 }
 
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS})
+  const body = guideBody(t, {mcpUrl: MCP_URL, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
-  }, body, {path: t.guideLink[0]})
+  }, body, {path: t.guideLink[0], copy: true})
 }
 
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html
+  .replace(/<button type="button" class="copy-button"[^>]*>.*?<\/button>/g, '')
   .replace(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g, '$2 ($1)')
   .replaceAll('<pre>', '\n\n')
   .replace(/<[^>]+>/g, '')
@@ -535,6 +578,8 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 ## Notes
 
+- ${plain(feedback.en)}
+- ${plain(feedback.zh)}
 - ${t.footer}
 `
 }
