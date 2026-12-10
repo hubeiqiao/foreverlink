@@ -1,7 +1,12 @@
 // Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
 // guides, the required disclaimer, and wording the site must never use.
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL, PAIRING} from '../site/pages.mjs'
 
@@ -186,4 +191,60 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(await ok.text(), 'MZ')
   assert.equal((await exe(async () => new Response('', {status: 404}))).headers.get('Location'), 'https://wowforeverlink.com/go')
   assert.equal((await exe(async () => { throw new Error('offline') })).headers.get('Location'), 'https://wowforeverlink.com/go')
+}
+
+// The Terminal installer verifies the binary before making it executable.
+{
+  const response = await get('/mac')
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Content-Type'), /^text\/(plain|x-shellscript)/)
+  const script = await response.text()
+  assert.ok(script.startsWith('#!/bin/bash\n'))
+  assert.match(script, /set -euo pipefail/)
+  assert.match(script, /SHA256SUMS\.txt/)
+  assert.match(script, /shasum -a 256/)
+  assert.equal(await (await get('/mac', {method: 'HEAD'})).text(), '')
+
+  if (process.platform !== 'win32') {
+    const fixture = mkdtempSync(join(tmpdir(), 'flk-mac-route-'))
+    const payload = '#!/bin/bash\nprintf "Synthetic helper ran with %s\\n" "$1"\n'
+    const checksum = createHash('sha256').update(payload).digest('hex')
+    const harness = `
+defaults() { printf '(\\n    "%s",\\n    "en-US"\\n)\\n' "$TEST_LANGUAGE"; }
+mktemp() { command mkdir "$TEST_TMP/download" && printf '%s\\n' "$TEST_TMP/download"; }
+curl() {
+  local url="\${!#}" output="\${@: -2:1}"
+  case "$url" in
+    */releases/latest) printf '%s\\n' "\${url%/latest}/tag/v1.2.3" ;;
+    */releases/download/v1.2.3/SHA256SUMS.txt) printf '%s  ForeverLinkSetup-macos\\n' "$TEST_SUM" > "$output" ;;
+    */releases/download/v1.2.3/ForeverLinkSetup-macos) printf '%s' "$TEST_PAYLOAD" > "$output" ;;
+    *) exit 90 ;;
+  esac
+}
+source /dev/stdin
+`
+    const run = (input, sum, language) => spawnSync('bash', ['-c', harness, 'bash', '--dry-run'], {
+      input, encoding: 'utf8', env: {...process.env, TEST_TMP: fixture, TEST_PAYLOAD: payload, TEST_SUM: sum, TEST_LANGUAGE: language},
+    })
+    try {
+      const good = run(script, checksum, 'en-US')
+      assert.equal(good.status, 0, good.stderr)
+      assert.match(good.stdout, /Synthetic helper ran with --dry-run/)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      const mismatch = run(script, '0'.repeat(64), 'zh-Hans-CN')
+      assert.equal(mismatch.status, 1, mismatch.stderr)
+      assert.match(mismatch.stderr, /SHA-256 校验失败/)
+      assert.doesNotMatch(mismatch.stdout, /Synthetic helper ran/)
+      assert.ok(!existsSync(join(fixture, 'download')))
+
+      const truncated = run(script.slice(0, script.lastIndexOf('}')), checksum, 'en-US')
+      assert.notEqual(truncated.status, 0)
+      assert.match(truncated.stderr, /unexpected end of file/)
+      assert.equal(truncated.stdout, '')
+      assert.ok(!existsSync(join(fixture, 'download')))
+    } finally {
+      rmSync(fixture, {recursive: true, force: true})
+    }
+  }
 }

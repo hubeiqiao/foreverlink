@@ -1,0 +1,59 @@
+# Set up ForeverLink on macOS
+
+## Install from Terminal
+
+Open **Terminal**, paste the following line, and press Return. The helper supports Apple silicon and Intel Macs. It runs without Python, Node.js, or `sudo`.
+
+```bash
+curl -fsSL https://wowforeverlink.com/mac | bash
+```
+
+The script fetches `ForeverLinkSetup-macos` and `SHA256SUMS.txt` from the same tagged release. It checks the binary's SHA-256 before running it, then removes the temporary download. For independent verification, follow the release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+
+If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup asks you to restart WoW, quit and reopen it, then log in to your character.
+
+Setup opens your default browser to link it to ForeverLink Cloud and opens the local pairing guide at `http://127.0.0.1:47615/`. To reopen the guide, use **ForeverLink Pairing** on your desktop. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
+
+## What the helper installs
+
+WoW addons run in a sandbox without network access. ForeverLink's desktop companion reads the addon's saved data and sends it to ForeverLink Cloud so your AI assistant can read it with your approval. WeakAuras Companion, the Raider.IO client, and the Warcraft Logs uploader use a similar desktop helper to bridge local game files and the web. ForeverLink is read-only with respect to gameplay. It never reads game memory or sends keystrokes. [WeakAuras Companion](https://weakauras.wtf/) · [Raider.IO client](https://raider.io/addon/) · [Warcraft Logs uploader](https://www.warcraftlogs.com/help/start)
+
+| What | Where |
+| --- | --- |
+| Addon | `_forever_/Interface/AddOns/ForeverLink` in your WoW folder. An older copy that setup replaces goes into `_forever_/Interface/ForeverLink Backups`. |
+| Companion, bundled files, configuration, and local state | `~/Library/Application Support/ForeverLink`. The companion is `ForeverLink` and settings are in `forever.config.json`. |
+| Companion log | `~/Library/Logs/forever-mcp/companion.log` |
+| Sign-in startup | `~/Library/LaunchAgents/local.forever-mcp.companion.plist`. It starts the companion now and when you sign in. |
+| Pairing shortcut | `~/Desktop/ForeverLink Pairing.webloc` |
+
+## Verify the download
+
+Download `ForeverLinkSetup-macos` and `SHA256SUMS.txt` from the same release. Open Terminal in that folder, run the check, and look for `ForeverLinkSetup-macos: OK`. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+
+```bash
+grep '  ForeverLinkSetup-macos$' SHA256SUMS.txt | shasum -a 256 -c
+```
+
+With an authenticated GitHub CLI, verify that GitHub Actions built the file in the ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
+
+```bash
+gh attestation verify ./ForeverLinkSetup-macos -R hubeiqiao/foreverlink
+```
+
+The helper has no Apple Developer ID signature or notarization. The Terminal install uses `curl`, which normally leaves the quarantine flag unset. This requires no changes to Gatekeeper settings. On Windows, the unsigned `.exe` may trigger SmartScreen. [Windows setup and SmartScreen](WINDOWS.md#verify-the-download)
+
+## Uninstall
+
+Run the following command in Terminal to stop the companion and remove the LaunchAgent and desktop shortcut.
+
+```bash
+"$HOME/Library/Application Support/ForeverLink/ForeverLink" --uninstall
+```
+
+The addon, settings, local data, and logs stay on disk. To remove those too, delete the ForeverLink addon folder and any ForeverLink backups you no longer need, then delete `~/Library/Application Support/ForeverLink` and the companion log.
+
+## 简体中文
+
+打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本从同一个 GitHub Release 下载助手和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
+
+魔兽插件在沙盒中运行，无法联网。ForeverLink 桌面助手读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_/Interface/AddOns/ForeverLink`，助手和设置放在 `~/Library/Application Support/ForeverLink`。安装会创建桌面配对快捷方式，助手会在登录时启动。移除登录启动项和配对快捷方式，请运行上面 **Uninstall** 中的命令。

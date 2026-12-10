@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Install the ForeverLink Cloud helper and run its bundled companion."""
 import argparse
 from contextlib import ExitStack, redirect_stderr, redirect_stdout, suppress
@@ -35,6 +36,7 @@ import launch_agent
 import pair_page
 import processes
 from cloud_client import cloud_command, link_browser
+from forever_config import default_game_dirs
 from helper_mark import mark_helper
 from state_files import file_lock
 from sync import UPLOAD_ERRORS
@@ -43,6 +45,7 @@ ADDON = 'ForeverLink'
 CONFIG = 'forever.config.json'
 EXAMPLE = Path('examples/forever.config.example.json')
 MARKERS = ('Interface/AddOns', 'WTF/Account', 'Wow.exe', 'WowClassic.exe', 'WowForever.exe')
+MAC_WOW = ('World of Warcraft', 'World of Warcraft Classic', 'World of Warcraft Forever')
 REGISTRY = (
     (r'Blizzard Entertainment\World of Warcraft', 'InstallPath'),
     (r'Blizzard Entertainment\World of Warcraft Classic', 'InstallPath'),
@@ -75,7 +78,7 @@ TEXT = {
         'link_error': 'Open the local guide and select Link this browser.',
         'shortcut_error': 'Desktop shortcut unavailable. Open http://127.0.0.1:47615/ to view the guide.',
         'guide_error': 'The guide could not open. Wait a moment, then open http://127.0.0.1:47615/.',
-        'windows': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
+        'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
         'failed': 'Setup could not finish this step: {step} ({reason})',
         'permission': 'Check that you can write to the game folder, then run setup again.',
@@ -103,12 +106,25 @@ TEXT = {
         'link_error': '请打开本地指南，并选择「关联此浏览器」。',
         'shortcut_error': '无法创建桌面快捷方式。请打开 http://127.0.0.1:47615/ 查看指南。',
         'guide_error': '无法打开指南。请稍等片刻，然后访问 http://127.0.0.1:47615/。',
-        'windows': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
+        'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
         'uninstall': '移除助手的开机登录启动项和 ForeverLink 配对快捷方式。',
         'removed': '已移除助手的登录启动项和配对快捷方式。',
+    },
+}
+MAC_TEXT = {
+    'en': {
+        'home': 'Prepare ~/Library/Application Support/ForeverLink.',
+        'game_error': 'No valid game folder selected. In Battle.net, choose Show in Finder and run setup again.',
+        'unsupported': 'Run the bundled ForeverLinkSetup-macos to install. Use --dry-run to preview from source.',
+    },
+    'zh-CN': {
+        'home': '准备 ~/Library/Application Support/ForeverLink 安装目录。',
+        'task': '设置助手在登录 macOS 时启动。',
+        'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
+        'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
     },
 }
 STEPS = ('home', 'game', 'addon', 'config', 'cloud', 'link', 'shortcut', 'task', 'start')
@@ -122,17 +138,28 @@ def messages():
                 return TEXT['zh-CN' if language & 0x3ff == 0x04 else 'en']
         except (AttributeError, OSError):
             pass
-    language = (locale.getlocale()[0] or '').lower().replace('-', '_')
-    return TEXT['zh-CN' if language.split('_')[0] in ('zh', 'chinese') else 'en']
+    language = locale.getlocale()[0] or ''
+    if sys.platform == 'darwin':
+        try:
+            preferred = processes.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
+                                      capture_output=True, text=True, check=True, timeout=5)
+            if first := re.match(r'\s*\(\s*"?([\w-]+)', preferred.stdout):
+                language = first[1]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    lang = 'zh-CN' if language.lower().replace('-', '_').split('_')[0] in ('zh', 'chinese') else 'en'
+    return {**TEXT[lang], **MAC_TEXT[lang]} if sys.platform == 'darwin' else TEXT[lang]
 
 
-def game_folder(candidate):
+def game_folder(candidate, *, platform=None):
     candidate = str(candidate).strip().strip('"')
     if not candidate:
         return None
     folder = Path(candidate).expanduser()
     game = folder if folder.name.lower() == '_forever_' else folder / '_forever_'
-    if any((game / marker).exists() for marker in MARKERS):
+    platform = sys.platform if platform is None else platform
+    markers = (*MARKERS, *(name + '.app' for name in MAC_WOW)) if platform == 'darwin' else MARKERS
+    if any((game / marker).exists() for marker in markers):
         return game.resolve()
     return None
 
@@ -175,22 +202,23 @@ def windows_roots(env):
     yield from registry_roots(env)
 
 
-def discover_game(*, platform=sys.platform, env=None, home=None):
+def discover_game(*, platform=None, env=None, home=None):
+    platform = sys.platform if platform is None else platform
     env = os.environ if env is None else env
     home = Path.home() if home is None else home
     if override := (env.get('FOREVER_WOW_DIR') or '').strip():
-        game = game_folder(override)
+        game = game_folder(override, platform=platform)
         return [game] if game else []
     if platform == 'win32':
         roots = windows_roots(env)
     elif platform == 'darwin':
-        roots = [Path('/Applications/World of Warcraft'), home / 'Applications/World of Warcraft']
+        roots = default_game_dirs(platform, home, env)
     else:
         roots = [home / prefix / 'Program Files (x86)/World of Warcraft'
                  for prefix in ('Games/battlenet/drive_c', '.wine/drive_c')]
     found = {}
     for root in roots:
-        if game := game_folder(root):
+        if game := game_folder(root, platform=platform):
             key = str(game).casefold() if platform == 'win32' else game
             found.setdefault(key, game)
     return list(found.values())
@@ -202,6 +230,16 @@ def pick_game(candidates, title):
             return input(title + ': ').strip()
         except (EOFError, KeyboardInterrupt):
             return ''
+
+    if sys.platform == 'darwin':
+        # The setup command is piped into Bash, so use a native folder picker.
+        start = candidates[0].parent if candidates else Path.home()
+        script = ('on run argv\n'
+                  'return POSIX path of (choose folder with prompt (item 1 of argv) '
+                  'default location ((POSIX file (item 2 of argv)) as alias))\nend run')
+        result = processes.run(['/usr/bin/osascript', '-e', script, title, str(start)],
+                               capture_output=True, text=True)
+        return game_folder(result.stdout) if result.returncode == 0 else None
 
     try:
         import tkinter
@@ -274,7 +312,16 @@ def install_addon(source, game):
     return True
 
 
-def wow_running(*, run=processes.run):
+def wow_running(*, platform=None, run=processes.run):
+    platform = sys.platform if platform is None else platform
+    if platform == 'darwin':
+        try:
+            result = run(['/bin/ps', '-axww', '-o', 'comm='], capture_output=True,
+                         text=True, errors='replace', timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return result.returncode == 0 and any(Path(line.strip()).name in MAC_WOW
+                                             for line in result.stdout.splitlines())
     for image in ('Wow.exe', 'WowClassic.exe', 'WowForever.exe'):
         try:
             result = run(['tasklist', '/FI', f'IMAGENAME eq {image}', '/FO', 'CSV', '/NH'],
@@ -307,6 +354,8 @@ def create_config(path, game):
 
 
 def permanent_home():
+    if sys.platform == 'darwin':
+        return Path.home() / 'Library/Application Support' / ADDON
     return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / ADDON
 
 
@@ -326,12 +375,20 @@ def task_exists():
 
 
 def copy_program(home, recovery):
-    source, target = Path(sys.executable), home / 'ForeverLink.exe'
-    if target.is_file() and filecmp.cmp(source, target, shallow=False):
+    source = Path(sys.executable)
+    mac = sys.platform == 'darwin'
+    target = home / launch_agent.helper_program(sys.platform)
+    if (not mac or not target.is_symlink()) and target.is_file() and filecmp.cmp(source, target, shallow=False):
+        if mac:
+            target.chmod(0o700)
         return False
     with tempfile.TemporaryDirectory(dir=home) as staging:
         staged = Path(staging) / target.name
         shutil.copyfile(source, staged)
+        if mac:
+            staged.chmod(0o700)
+            staged.replace(target)
+            return False
         try:
             staged.replace(target)
             return False
@@ -369,6 +426,11 @@ def copy_payload(home):
 def install_task(config, *, already_stopped=False):
     log = launch_agent.log_file(sys.platform, Path.home())
     args = launch_agent.companion_command(config)
+    if sys.platform == 'darwin':
+        log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        plist, domain = launch_agent.launchd_location()
+        launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
+        return
     xml = launch_agent.windows_task(args, log, processes.windows_sid())
     # Registration calls schtasks /Run, starting the companion outside the setup console.
     launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, already_stopped=already_stopped)
@@ -417,11 +479,13 @@ def run_companion(argv):
 
 
 def unlink_startup():
-    if task_exists():
+    if sys.platform == 'darwin':
+        launch_agent.remove_launchd(*launch_agent.launchd_location())
+    elif task_exists():
         task_call('/End', allowed=None)
         task_call('/Delete', '/F')
-    name, expected = pair_page.shortcut()
-    target = pair_page.desktop_folder() / name
+    name, expected = pair_page.shortcut(sys.platform)
+    target = pair_page.desktop_folder(sys.platform) / name
     if target.is_file() and target.read_bytes() == expected:
         target.unlink()
 
@@ -457,8 +521,8 @@ def run_setup(game_option, dry_run, uninstall, t):
             for key in STEPS:
                 show(key)
             return 0
-        if not FROZEN or sys.platform != 'win32':
-            return report_error(t, t['windows'])
+        if not FROZEN or sys.platform not in ('win32', 'darwin'):
+            return report_error(t, t['unsupported'])
 
         home = permanent_home()
         show('uninstall' if uninstall else 'home')
@@ -500,7 +564,7 @@ def run_setup(game_option, dry_run, uninstall, t):
                 linked = False
             show('shortcut')
             try:
-                shortcut = pair_page.create_shortcut()
+                shortcut = pair_page.create_shortcut(sys.platform)
             except OSError:
                 shortcut = None
             show('task')
@@ -522,6 +586,9 @@ def run_setup(game_option, dry_run, uninstall, t):
 
 
 def main(argv=None):
+    if FROZEN and sys.platform == 'darwin':
+        # The bundled Python cannot use an OpenSSL path from the build machine.
+        os.environ.setdefault('SSL_CERT_FILE', '/etc/ssl/cert.pem')
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['--companion']:
         return run_companion(argv[1:])

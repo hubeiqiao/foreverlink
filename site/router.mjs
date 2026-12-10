@@ -45,7 +45,8 @@ export async function media(request, files, path) {
 }
 
 // Serves the Windows helper from this domain, so players in China are not sent to GitHub downloads.
-export const HELPER = 'https://github.com/hubeiqiao/foreverlink/releases/latest/download/ForeverLinkSetup.exe'
+const RELEASES = 'https://github.com/hubeiqiao/foreverlink/releases'
+export const HELPER = `${RELEASES}/latest/download/ForeverLinkSetup.exe`
 async function helper(request, upstream) {
   let file
   try {
@@ -61,6 +62,49 @@ async function helper(request, upstream) {
     ...(file.headers.get('Content-Length') ? {'Content-Length': file.headers.get('Content-Length')} : {}),
   }})
 }
+
+// Bash parses the whole block before executing it, including when curl's output is cut short.
+const macSetup = `#!/bin/bash
+{
+set -euo pipefail
+
+preferred=$(defaults read -g AppleLanguages 2>/dev/null || true)
+preferred=$(printf '%s\\n' "$preferred" | awk 'NR == 2 { gsub(/^[[:space:]"]+|[",[:space:]]+$/, ""); print }')
+case "\${preferred:-\${LC_ALL:-\${LC_MESSAGES:-\${LANG:-}}}}" in
+  [zZ][hH]*)
+    downloading='正在下载并校验 ForeverLink 安装程序…'
+    download_error='无法下载 ForeverLink。请检查网络连接，稍后再试。'
+    checksum_error='SHA-256 校验失败。安装程序未运行。'
+    ;;
+  *)
+    downloading='Downloading and verifying ForeverLink Setup…'
+    download_error='Could not download ForeverLink. Check your connection and try again later.'
+    checksum_error='SHA-256 verification failed. Setup did not run.'
+    ;;
+esac
+fail() { printf '%s\\n' "$1" >&2; exit 1; }
+download() { curl -q --proto '=https' --proto-redir '=https' -fsSL "$@"; }
+
+printf '%s\\n' "$downloading"
+releases='${RELEASES}'
+release=$(download -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "$download_error"
+tag=\${release#"$releases/tag/"}
+[[ "$tag" =~ ^v[[:alnum:]._-]+$ ]] || fail "$download_error"
+assets="$releases/download/$tag"
+tmp=$(mktemp -d) || fail "$download_error"
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+binary="$tmp/ForeverLinkSetup-macos"
+download -o "$tmp/SHA256SUMS.txt" "$assets/SHA256SUMS.txt" || fail "$download_error"
+download -o "$binary" "$assets/ForeverLinkSetup-macos" || fail "$download_error"
+expected=$(awk '$2 == "ForeverLinkSetup-macos" { sum=$1; count++ } END { if (count != 1) exit 1; print sum }' "$tmp/SHA256SUMS.txt") || fail "$checksum_error"
+actual=$(shasum -a 256 "$binary") || fail "$checksum_error"
+[[ "$expected" =~ ^[0-9a-f]{64}$ && "$expected" == "\${actual%% *}" ]] || fail "$checksum_error"
+chmod +x "$binary"
+"$binary" "$@"
+}
+`
 
 export function handle(request, assets = {}) {
   const url = new URL(request.url)
@@ -89,6 +133,7 @@ export function handle(request, assets = {}) {
     return Response.redirect(`${SITE}${zh ? '/zh' : '/'}#start`, 302)
   }
   if (path === '/download/windows') return helper(request, assets.upstream || fetch)
+  if (path === '/mac') return respond(request, macSetup, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
   if (path === '/robots.txt') {
     // Search and AI answer engines are welcome: the site is public documentation.
     const bots = ['*', 'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended', 'Bytespider']

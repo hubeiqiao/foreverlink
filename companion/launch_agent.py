@@ -166,6 +166,17 @@ def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sl
         restore_job(failure, restore, message)
 
 
+def launchd_location():
+    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist'), f'gui/{os.getuid()}'
+
+
+def remove_launchd(plist, domain):
+    target = f'{domain}/{LABEL}'
+    if launchd_loaded(processes.run, target):
+        unload_launchd(processes.run, target, time.sleep)
+    plist.unlink(missing_ok=True)
+
+
 def install_systemd(file, unit, rendered, *, run=processes.run):
     previous = file.read_bytes() if file.exists() else None
 
@@ -258,10 +269,14 @@ def install_windows_task(task, rendered, *, run=processes.run, already_stopped=F
             restore_job(failure, restore, message)
 
 
+def helper_program(platform):
+    return 'ForeverLink' if platform == 'darwin' else 'ForeverLink.exe'
+
+
 def companion_command(config, *, local=False):
     config = config.expanduser().resolve()
     if getattr(sys, 'frozen', False):
-        args = [str(config.with_name('ForeverLink.exe')), '--companion']
+        args = [str(config.with_name(helper_program(sys.platform))), '--companion']
     else:
         python = Path(sys.executable)
         if sys.platform == 'win32' and python.with_name('pythonw.exe').is_file():
@@ -287,16 +302,12 @@ def main():
     if options.install:
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.platform == 'darwin':
-        plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
-        domain = f'gui/{os.getuid()}'
+        plist, domain = launchd_location()
         rendered = launchd_plist(args, log)
         if options.install:
             install_launchd(plist, rendered, domain)
         elif options.uninstall:
-            target = f'{domain}/{LABEL}'
-            if launchd_loaded(processes.run, target):
-                unload_launchd(processes.run, target, time.sleep)
-            plist.unlink(missing_ok=True)
+            remove_launchd(plist, domain)
         else:
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
