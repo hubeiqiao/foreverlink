@@ -106,11 +106,12 @@ form.armory .alert { margin: 0 0 12px; }
 .region input:checked + span { color: var(--ink); background: var(--gold-dim); box-shadow: inset 0 0 0 1px var(--gold-edge); }
 .region input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
 .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
-button {
+button, a.button {
   min-height: 48px; width: 100%; padding: 0 20px; border: 0; border-radius: var(--r-inner);
   font: 600 1rem/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer;
   transition-property: scale, background-color, box-shadow; transition-duration: .15s;
 }
+a.button { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
 button:active { scale: .96; }
 .primary {
   color: #1d1408; background: linear-gradient(180deg, #f0d08f, var(--gold) 55%, var(--gold-deep));

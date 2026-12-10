@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, normalizeUpload} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, day, decodeUpload, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
@@ -228,6 +228,7 @@ export class CloudAccount extends DurableObject {
   }
 
   #clearConnections() {
+    this.#kv.put('connect-generation', random(16))
     for (const prefix of ['offer:', 'link:', 'grant:']) {
       for (const [key] of this.#kv.list({prefix})) this.#kv.delete(key)
     }
@@ -374,6 +375,39 @@ export class CloudAccount extends DurableObject {
     this.#kv.delete('link:' + id)
   }
 
+  connectOwner(upload, checkSnapshot = false) {
+    const account = this.#account()
+    // The old upload bearer can still recover a lost renewal response elsewhere. Connect requires the current one.
+    if (!upload || account?.upload !== upload) return null
+    return {generation: this.#kv.get('connect-generation') ?? null,
+      ...(checkSnapshot ? {saved: this.#character(account).saved} : {})}
+  }
+
+  prepareConnect(id, upload, generation, flow, expires, approved) {
+    const owner = this.connectOwner(upload)
+    if (!owner || owner.generation !== generation) return 'denied'
+    const now = Date.now()
+    if (expires <= now || reviewOnly(flow.redirect)) return 'invalid'
+    const key = 'grant:' + id
+    const existing = this.#kv.get(key)
+    if (existing?.connectPending) return 'ok'
+    if (existing || approved) return 'invalid'
+    if (this.#activeGrants(now) >= 16) return 'limit'
+    const {client, redirect, challenge, origin} = flow
+    this.#kv.put(key, {client, redirect, challenge, origin, codeUntil: expires, connectPending: true})
+    return 'ok'
+  }
+
+  finishConnect(id, code) {
+    const key = 'grant:' + id
+    const pending = this.#kv.get(key)
+    const now = Date.now()
+    if (!this.#account() || !pending?.connectPending || pending.codeUntil <= now || reviewOnly(pending.redirect)) return false
+    const {client, redirect, challenge, origin} = pending
+    this.#kv.put(key, {client, redirect, challenge, origin, code, codeUntil: now + codeTTL})
+    return true
+  }
+
   // Each connection uses up one of the code's uses. The last one clears the code.
   // A successful code connection also links the browser it came from, when given a link id.
   authorize(pair, id, code, flow, link) {
@@ -431,6 +465,7 @@ export class CloudAccount extends DurableObject {
     const grant = this.#kv.get(key)
     const now = Date.now()
     if (grant?.client !== proof.client || !issuedBy(grant, proof.origin)) return null
+    if (reviewOnly(grant.redirect) && !grant.review) return null
     if (proof.kind === 'c') {
       if (grant.redirect !== proof.redirect || grant.challenge !== proof.challenge) return null
       if (grant.usedCode === proof.hash) {

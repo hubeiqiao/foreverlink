@@ -153,6 +153,18 @@ const options = {
         }
       }
       export class CloudRegistry extends Registry {
+        expireConnect(id) { this.ctx.storage.sql.exec('UPDATE connect_requests SET expires = 0 WHERE id = ?', id) }
+        connectCount() { return this.ctx.storage.sql.exec('SELECT count(*) AS n FROM connect_requests').one().n }
+        connectRecord(id) { return this.ctx.storage.sql.exec('SELECT * FROM connect_requests WHERE id = ?', id).toArray()[0] }
+        seedConnectLimit(key, count) {
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO connect_limits VALUES (?, ?, ?)', key, Math.floor(Date.now() / 60000), count)
+        }
+        dropNextConnectConfirmation() { this.dropConfirm = true }
+        confirmConnect(...args) {
+          if (!this.dropConfirm) return super.confirmConnect(...args)
+          this.dropConfirm = false
+          throw Error('Synthetic interruption between grant preparation and request confirmation')
+        }
         expirePair(id) {
           this.ctx.storage.sql.exec("UPDATE records SET expires = 0 WHERE account = ?", id)
         }
@@ -846,6 +858,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
           body: Buffer.from(await sent.arrayBuffer())})
       })
       await page.goto(host + flow)
+      await page.getByText('AI on another device?').click()
       await page.getByLabel('Pairing code').fill(code)
       await page.locator('form', {has: page.getByLabel('Pairing code')}).getByRole('button').first().click()
       assert.deepEqual(posts, [[host, 200]])
@@ -869,6 +882,46 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       assert.deepEqual(posts.at(-1), [host, 200])
       assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
       assert.match(await page.locator('main').textContent(), /Back in WoW, click Next in the guide.*Character: Fixture Beta/s)
+
+      const connectPage = await browser.newPage({locale: 'zh-CN', viewport: {width: 850, height: 940}})
+      const connectClient = await (await f.register('https://chatgpt.com/connector/oauth/fixture-app')).json()
+      const loopback = 'http://127.0.0.1:47615'
+      const finishPosts = []
+      await connectPage.route('**/*', async route => {
+        const req = route.request()
+        const url = new URL(req.url())
+        if (url.origin === loopback && url.pathname === '/connect') {
+          if (req.method() === 'GET') return route.fulfill({contentType: 'text/html', body:
+            '<form method="post"><button>Allow synthetic connection</button></form>'})
+          const id = url.searchParams.get('request')
+          const approval = await approveConnect(f, id, account)
+          assert.equal(approval.status, 200)
+          const {receipt} = await approval.json()
+          // Use a top-level GET as the loopback return. Playwright only intercepts the first hop of a 303 chain.
+          const finish = (host + landingPath(id, receipt)).replaceAll('&', '&amp;')
+          return route.fulfill({contentType: 'text/html', body: `<meta http-equiv="refresh" content="0;url=${finish}">`})
+        }
+        if (url.origin !== host) return route.fulfill({status: 200, body: 'Synthetic callback'})
+        const headers = await req.allHeaders()
+        const response = await f.request(url.pathname + url.search, {method: req.method(), headers, body: req.postData() ?? undefined})
+        if (url.pathname === '/connect/finish' && req.method() === 'POST') finishPosts.push([headers.origin, headers.referer, response.status])
+        await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
+          body: Buffer.from(await response.arrayBuffer())})
+      })
+      await connectPage.goto(host + f.flow(connectClient))
+      const deepLink = connectPage.getByRole('link', {name: '在这台电脑上批准'})
+      await deepLink.waitFor()
+      const connectScreenshot = process.env.FOREVERLINK_CONNECT_SCREENSHOT
+      if (connectScreenshot) {
+        await connectPage.getByText('AI 在另一台设备上？').click()
+        await connectPage.screenshot({path: connectScreenshot, fullPage: true})
+      }
+      await deepLink.click()
+      await connectPage.getByRole('button', {name: 'Allow synthetic connection'}).click()
+      await connectPage.waitForURL(url => url.origin === 'https://chatgpt.com')
+      assert.deepEqual(finishPosts, [[host, host + '/', 200]])
+      const oauthCode = new URL(connectPage.url()).searchParams.get('code')
+      assert.equal((await f.exchange(connectClient, oauthCode)).status, 200)
     } finally { await browser.close() }
   })
 })
@@ -1289,19 +1342,25 @@ await test('both registered Glama callbacks enforce reviewer-only consent and MC
     const page = await consent.text()
     assert.match(page, /Pairing code/)
     assert.doesNotMatch(page, /name="(?:link|armory)"/)
+    assert.doesNotMatch(page, /47615\/connect/)
     assert.equal((await f.preview(flow, pairing, cookie)).status, 403)
     assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})).status, 403)
     assert.equal((await lookUp(f, flow, 'Testy Fixturewood')).status, 403)
+
+    const deniedCode = await f.callbackCode(await f.approve(flow, reviewCode))
+    await reviewer.expire('grant:' + deniedCode.split('.')[2], {review: undefined})
+    assert.equal((await f.exchange(client, deniedCode, {redirect_uri: redirect})).status, 400)
 
     const code = await f.callbackCode(await f.approve(flow, reviewCode))
     assert.equal(accountOf(code), reviewAccountId)
     const issued = await f.exchange(client, code, {redirect_uri: redirect})
     assert.equal(issued.status, 200)
-    const {access_token: token} = await issued.json()
+    const {access_token: token, refresh_token: refresh} = await issued.json()
     assert.equal((await f.mcp(token, 'ping')).status, 200)
     const grantKey = 'grant:' + code.split('.')[2]
     assert.equal((await reviewer.inspect()).data[grantKey].review, true)
     await reviewer.expire(grantKey, {review: undefined})
+    assert.equal((await f.refresh(client, refresh)).status, 400)
     assert.equal((await f.mcp(token, 'ping')).status, 401)
     assert.equal((await reviewer.inspect()).data[grantKey], undefined)
   }
@@ -1353,6 +1412,230 @@ await test('one pairing code connects several apps within its window, then runs 
   const one = await (await f.register(callbacks[0])).json()
   assert.equal((await f.approve(f.flow(one), legacy.pairing_code)).status, 302)
   assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
+}))
+
+async function startConnect(f, flow, headers = {}) {
+  const response = await f.request(flow, {headers})
+  assert.equal(response.status, 200)
+  const cookie = response.headers.get('Set-Cookie')
+  assert.match(cookie, /^__Host-flk_connect=[\w-]{43}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/)
+  const html = await response.text()
+  const id = html.match(/href="http:\/\/127\.0\.0\.1:47615\/connect\?request=([\w-]{22})"/)?.[1]
+  assert.ok(id, 'OAuth consent links to the loopback companion with an opaque ticket')
+  return {id, html, headers: {Cookie: cookie.split(';')[0]}}
+}
+
+const connectSummary = id => '/v1/connect/request?request=' + id
+function approveConnect(f, id, owner) {
+  return f.post('/v1/connect/approve', JSON.stringify({request_id: id}),
+    owner ? auth(owner.upload_token) : {}, 'application/json')
+}
+function landingPath(id, receipt) {
+  return '/connect/finish?' + new URLSearchParams({request: id, receipt})
+}
+const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
+const finishPost = (f, fields, headers, origin = host) => f.fieldPost('/connect/finish', fields, {Origin: origin, ...headers})
+
+await test('same-PC connection enrolls, previews, uploads, retries approval and exchanges exactly once', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const {id, headers, html} = await startConnect(f, f.flow(client))
+  assert.match(html, /Approve on this computer/)
+  assert.match(html, /AI on another device\?/)
+  assert.match(html, /No addon\? Use your Armory character/)
+  assert.equal((await f.request(connectSummary(id))).status, 401)
+  assert.equal((await approveConnect(f, id)).status, 401)
+
+  const owner = await f.signUp()
+  const summary = await f.request(connectSummary(id), {headers: auth(owner.upload_token)})
+  assert.equal(summary.status, 200)
+  const {provider_name, created_at, expires_at, ...other} = await summary.json()
+  assert.equal(provider_name, 'ChatGPT')
+  assert.equal(Date.parse(expires_at) - Date.parse(created_at), 600_000)
+  assert.deepEqual(other, {})
+  assert.deepEqual(JSON.parse((await (await f.registry()).connectRecord(id)).flow), {
+    client: client.client_id, redirect: callbacks[0], challenge: sha(verifier), origin: host,
+    state: 'synthetic-oauth-state', resource: host + '/mcp',
+  })
+  assert.equal((await (await approveConnect(f, id, owner)).json()).error, 'snapshot_required')
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+
+  const account = await f.account(owner.account_id)
+  await (await f.registry()).dropNextConnectConfirmation()
+  assert.equal((await approveConnect(f, id, owner)).status, 503)
+  assert.equal((await account.inspect()).data['grant:' + id].connectPending, true)
+  const first = await approveConnect(f, id, owner)
+  assert.equal(first.status, 200)
+  const {receipt} = await first.json()
+  assert.match(receipt, /^[\w-]{43}$/)
+  assert.deepEqual(await (await approveConnect(f, id, owner)).json(), {receipt})
+  assert.equal(Object.keys((await account.inspect()).data).filter(key => key.startsWith('grant:')).length, 1)
+
+  const landed = await f.request(landingPath(id, receipt), {headers})
+  assert.equal(landed.status, 200)
+  assert.equal(landed.headers.get('Referrer-Policy'), 'origin')
+  const landing = await landed.text()
+  const script = landing.match(/<script>([^<]+)<\/script>/)[1]
+  assert.ok(landed.headers.get('Content-Security-Policy').includes(`'sha256-${createHash('sha256').update(script).digest('base64')}'`))
+  assert.equal((await f.request(landingPath(id, receipt), {headers})).status, 200, 'GET does not consume the receipt')
+  const fields = finishFields(id, receipt, landing)
+  assert.equal((await finishPost(f, fields, headers, 'https://other.fixture.example')).status, 403)
+  assert.equal((await f.fieldPost('/connect/finish', fields, headers)).status, 403)
+  assert.equal((await finishPost(f, {...fields, csrf: 'incorrect'}, headers)).status, 403)
+  const finishes = await Promise.all([finishPost(f, fields, headers), finishPost(f, fields, headers)])
+  assert.deepEqual(finishes.map(result => result.status).sort(), [302, 403])
+  const code = await f.callbackCode(finishes.find(result => result.status === 302))
+  assert.equal(code.split('.')[2], id)
+  assert.equal(accountOf(code), owner.account_id)
+  const exchanged = await f.exchange(client, code)
+  assert.equal(exchanged.status, 200)
+  const {access_token} = await exchanged.json()
+  assert.equal((await f.mcp(access_token, 'ping')).status, 200)
+  assert.equal((await f.exchange(client, code)).status, 400)
+  assert.equal((await f.request(landingPath(id, receipt), {headers})).status, 403)
+  assert.equal((await approveConnect(f, id, owner)).status, 404)
+}))
+
+await test('same-PC receipt and browser nonce must come together, on the original issuer and request', () => runtime(async f => {
+  const issuer = 'https://legacy.fixture.example'
+  const client = await (await f.register(callbacks[0])).json()
+  const victim = await startConnect(f, f.flow(client))
+  const initiator = await startConnect(f, f.flow(client, callbacks[0], {state: 'second-fixture-state'}))
+  assert.notEqual(initiator.headers.Cookie, victim.headers.Cookie)
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const {receipt} = await (await approveConnect(f, initiator.id, owner)).json()
+  const goodPath = landingPath(initiator.id, receipt)
+  assert.equal((await f.request(goodPath, {headers: victim.headers})).status, 403)
+  assert.equal((await finishPost(f, {request: initiator.id, receipt}, victim.headers)).status, 403)
+  assert.equal((await f.request('/connect/finish?request=' + initiator.id, {headers: initiator.headers})).status, 403)
+  assert.equal((await f.request(landingPath(initiator.id, 'X'.repeat(43)), {headers: initiator.headers})).status, 403)
+  assert.equal((await f.request(landingPath(victim.id, receipt), {headers: victim.headers})).status, 403)
+  assert.equal((await f.at(issuer, goodPath, {headers: initiator.headers})).status, 403)
+  assert.equal((await f.at(issuer, connectSummary(initiator.id), {headers: auth(owner.upload_token)})).status, 404)
+  const landed = await f.request(goodPath, {headers: initiator.headers})
+  const fields = finishFields(initiator.id, receipt, await landed.text())
+  assert.equal((await finishPost(f, fields, victim.headers)).status, 403)
+  assert.equal((await finishPost(f, fields, initiator.headers)).status, 302)
+}, {CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example'}))
+
+await test('same browser keeps independent requests, with one approval winner per request and current owner auth', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const secondClient = await (await f.register(callbacks[1])).json()
+  const a = await startConnect(f, f.flow(client))
+  const b = await startConnect(f, f.flow(secondClient), a.headers)
+  assert.notEqual(a.id, b.id)
+  assert.equal(a.headers.Cookie, b.headers.Cookie)
+  const owners = [await f.signUp(), await f.signUp()]
+  for (const owner of owners) assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const results = await Promise.all(owners.map(async owner => {
+    const response = await approveConnect(f, a.id, owner)
+    return {status: response.status, body: await response.json()}
+  }))
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409])
+  const winner = results.findIndex(result => result.status === 200)
+  const loser = owners[1 - winner]
+  assert.equal((await (await f.account(loser.account_id)).inspect()).data['grant:' + a.id], undefined)
+  const oldHash = sha(loser.upload_token)
+  const loserStub = await f.account(loser.account_id)
+  const next = await credential(options.bindings.CLOUD_SIGNING_KEY, 'u', loser.account_id)
+  const account = (await loserStub.inspect()).data.account
+  await loserStub.expire('account', {...account, upload: next.hash, renewedFrom: oldHash})
+  assert.equal((await f.request(connectSummary(b.id), {headers: auth(loser.upload_token)})).status, 401)
+  assert.equal((await approveConnect(f, b.id, loser)).status, 401)
+  const second = await approveConnect(f, b.id, {...loser, upload_token: next.value})
+  assert.equal(second.status, 200)
+  const secondReceipt = (await second.json()).receipt
+  for (const [request, receipt, expected, callback] of [[a, results[winner].body.receipt, owners[winner], callbacks[0]],
+    [b, secondReceipt, loser, callbacks[1]]]) {
+    const landed = await f.request(landingPath(request.id, receipt), {headers: a.headers})
+    const response = await finishPost(f, finishFields(request.id, receipt, await landed.text()), a.headers)
+    const location = new URL(response.headers.get('Location'))
+    assert.equal(location.origin + location.pathname, callback)
+    assert.equal(accountOf(await f.callbackCode(response)), expected.account_id)
+  }
+}))
+
+await test('expiry, cancellation and revocation prevent completion and expired requests are cleaned up', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const owner = await f.signUp()
+  const registry = await f.registry()
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const request = await startConnect(f, flow)
+  const approved = await approveConnect(f, request.id, owner)
+  const {receipt} = await approved.json()
+  const landing = await f.request(landingPath(request.id, receipt), {headers: request.headers})
+  const fields = finishFields(request.id, receipt, await landing.text())
+  await registry.expireConnect(request.id)
+  assert.equal((await f.request(connectSummary(request.id), {headers: auth(owner.upload_token)})).status, 404)
+  assert.equal((await approveConnect(f, request.id, owner)).status, 404)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 403)
+  await registry.cleanup()
+  assert.equal(await registry.connectCount(), 0)
+
+  const cancelled = await startConnect(f, flow, request.headers)
+  const cancelledReceipt = (await (await approveConnect(f, cancelled.id, owner)).json()).receipt
+  const cancellation = await f.fieldPost(flow, {decision: 'cancel', connect_request: cancelled.id}, {Origin: host, ...cancelled.headers})
+  assert.equal(new URL(cancellation.headers.get('Location')).searchParams.get('error'), 'access_denied')
+  assert.equal((await f.request(landingPath(cancelled.id, cancelledReceipt), {headers: cancelled.headers})).status, 403)
+  assert.equal((await approveConnect(f, cancelled.id, owner)).status, 404)
+
+  const revoked = await startConnect(f, flow, request.headers)
+  const revokedReceipt = (await (await approveConnect(f, revoked.id, owner)).json()).receipt
+  const page = await f.request(landingPath(revoked.id, revokedReceipt), {headers: revoked.headers})
+  assert.equal((await f.post('/v1/accounts/me/revoke-connections', undefined, auth(owner.upload_token))).status, 204)
+  assert.equal((await approveConnect(f, revoked.id, owner)).status, 409)
+  assert.equal((await finishPost(f, finishFields(revoked.id, revokedReceipt, await page.text()), revoked.headers)).status, 403)
+}))
+
+await test('pairing fallback still links the browser and closes the same-PC request', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const request = await startConnect(f, flow)
+  const owner = await f.signUp()
+  const fields = {connect_request: request.id}
+  const headers = {Origin: host, ...request.headers}
+  const preview = await f.fieldPost(flow, {...fields, pair: await f.pair(owner)}, headers)
+  assert.equal(preview.status, 200)
+  const html = await preview.text()
+  assert.ok(html.includes(`name="connect_request" value="${request.id}"`))
+  const paired = await f.fieldPost(flow, {...fields, confirmation: html.match(/name="confirmation" value="([\w.-]+)"/)[1]}, headers)
+  assert.equal(paired.status, 302)
+  const cookie = paired.headers.get('Set-Cookie').split(';')[0]
+  assert.match(cookie, /^__Host-flk_link=/)
+  assert.equal((await f.request(connectSummary(request.id), {headers: auth(owner.upload_token)})).status, 404)
+  const linked = await f.request(flow, {headers: {Cookie: cookie}})
+  const linkedPage = await linked.text()
+  assert.match(linkedPage, /name="link"/)
+  assert.doesNotMatch(linkedPage, /Approve on this computer/)
+  assert.equal(linked.headers.get('Set-Cookie'), null)
+  assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, Cookie: cookie})).status, 302)
+}))
+
+await test('connect requests are rate limited and Glama never creates one', () => runtime(async f => {
+  const registry = await f.registry()
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const request = await startConnect(f, flow)
+  await registry.seedConnectLimit('browser:' + sha(request.headers.Cookie.split('=')[1]), 12)
+  const limitedBrowser = await f.request(flow, {headers: request.headers})
+  assert.equal(limitedBrowser.status, 200)
+  assert.equal(limitedBrowser.headers.get('Set-Cookie'), null)
+  assert.match(await limitedBrowser.text(), /Pairing code/)
+  const address = '192.0.2.35'
+  await registry.seedConnectLimit('net:' + await mac(options.bindings.CLOUD_SIGNING_KEY, 'rate:' + address), 20)
+  assert.equal((await f.request(flow, {headers: {'CF-Connecting-IP': address}})).headers.get('Set-Cookie'), null)
+  await registry.seedConnectLimit('global', 240)
+  assert.equal((await f.request(flow)).headers.get('Set-Cookie'), null)
+  const redirects = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
+  const glama = await (await f.register(redirects)).json()
+  for (const redirect of redirects) {
+    const consent = await f.request(f.flow(glama, redirect))
+    assert.equal(consent.status, 200)
+    assert.equal(consent.headers.get('Set-Cookie'), null)
+    assert.doesNotMatch(await consent.text(), /47615\/connect/)
+  }
+  assert.equal(await registry.connectCount(), 1)
 }))
 
 await test('browser links expire from their original creation time', () => runtime(async f => {
@@ -1640,7 +1923,7 @@ await test('consent page says where the code comes from, in Chinese for zh brows
   const english = await (await f.request(f.flow(client))).text()
   assert.match(english, /<html lang="en">/)
   assert.match(english, /<strong>ForeverLink Pairing<\/strong> from its desktop shortcut/)
-  assert.doesNotMatch(english, /http:\/\/127\.0\.0\.1:47615/)
+  assert.match(english, /http:\/\/127\.0\.0\.1:47615\/connect\?request=[\w-]{22}/)
   assert.match(english, /One code connects up to 6 apps for 30 minutes/)
   assert.doesNotMatch(english, /--pair/)
   const zh = {'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'}
@@ -1650,6 +1933,8 @@ await test('consent page says where the code comes from, in Chinese for zh brows
   const page = await chinese.text()
   assert.match(page, /<html lang="zh-CN">/)
   assert.match(page, /将 ForeverLink 连接到 WorkBuddy/)
+  assert.match(page, /在这台电脑上批准/)
+  assert.match(page, /AI 在另一台设备上？/)
   assert.match(page, /从桌面快捷方式打开 <strong>ForeverLink Pairing<\/strong>/)
   assert.match(page, /30 分钟内最多可连接 6 个应用/)
   assert.match(page, /没装插件？使用英雄榜角色/)
