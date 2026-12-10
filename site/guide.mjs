@@ -32,8 +32,8 @@ export const guideCopy = {
     ask: ['An example chat shows the ForeverLink read-only indicator above a character-specific answer',
       '<p>Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first. In Claude, make sure the ForeverLink connector is on.</p><p>Try asking “What should I craft for gold at today’s prices?” Look for <strong>ForeverLink · read-only</strong> above the answer.</p>'],
     troubleHeading: 'Stuck?',
-    trouble: ['Three illustrated fixes for a hidden consent page, a missing character, and a generic AI answer',
-      '<ul><li><strong>No consent page?</strong> Switch from WoW to your browser.</li><li><strong>Character missing?</strong> Open the <strong>ForeverLink Pairing</strong> desktop shortcut and type <code>/reload</code> in WoW.</li><li><strong>Getting a generic answer?</strong> Check that ForeverLink is active in the chat.</li></ul><p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
+    trouble: ['No ForeverLink page opened: the game may be covering it, switch to your browser. Character not listed: open ForeverLink Pairing on your desktop, then type /reload in WoW. Generic answers: in ChatGPT, start with @ForeverLink.',
+      '<p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
   },
   zh: {
     title: 'ForeverLink 新手教程',
@@ -70,8 +70,8 @@ export const guideCopy = {
     ask: ['豆包示例对话中的「工作」模式，以及回答上方的 ForeverLink 只读标识',
       '<p>在 AI 里新开一个对话。豆包先选<strong>「工作」</strong>模式，ChatGPT 先输入 <code>@ForeverLink</code>，千问确认 <code>foreverlink</code> 的开关已打开。</p><p>试着问「按我的专业和图纸，现在做什么最赚金币？」回答上方出现 <strong>ForeverLink · 只读</strong>，就说明连上了。</p>'],
     troubleHeading: '卡住了？',
-    trouble: ['三幅图展示授权页被挡住、找不到角色和 AI 答非所问时的处理方法',
-      '<ul><li><strong>没看到授权页？</strong>从游戏切到浏览器看看。</li><li><strong>没看到角色？</strong>打开桌面上的 <strong>ForeverLink Pairing</strong>，回游戏输入 <code>/reload</code>。</li><li><strong>AI 答非所问？</strong>确认当前对话已启用 ForeverLink。</li></ul><p>在游戏聊天框输入 <code>/flk guide</code>，随时重看游戏内的教程。</p>'],
+    trouble: ['没弹出授权网页：网页可能被游戏挡在后面，切到浏览器看看。网页里没有我的角色：打开桌面上的 ForeverLink Pairing，回游戏输入 /reload。AI 答非所问：豆包选「工作」模式，ChatGPT 先输入 @ForeverLink。',
+      '<p>在游戏聊天框输入 <code>/flk guide</code>，随时重看游戏内的教程。</p>'],
   },
 }
 
