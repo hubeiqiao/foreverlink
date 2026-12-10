@@ -30,8 +30,10 @@ assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
 assert.equal(en.match(/<p class="sub">(.*?)<\/p>/s)[1].replace(/<[^>]+>/g, ''),
   'Ask your AI assistant about your own WoW Forever character, read-only and live.')
+assert.match(en, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
+assert.match(zh, /<h1>.*<span class="wf">魔兽世界：无限<\/span>.*<\/h1>/s)
+assert.ok(!zh.replace(/<script[\s\S]*?<\/script>|<head>[\s\S]*?<\/head>/g, '').includes('WoW Forever'), 'zh body uses 魔兽世界：无限')
 for (const html of [en, zh]) {
-  assert.match(html, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
   const ldJson = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])
   const types = ldJson['@graph'].map(node => node['@type'])
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
