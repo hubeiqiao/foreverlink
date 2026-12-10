@@ -28,6 +28,7 @@ const LOGOS = {
 const tile = (name, size = '') =>
   `<i class="tile${size ? ' ' + size : ''}"><span><img src="${ICON_CDN}/images/wow/icons/large/${name}.jpg" alt="" width="56" height="56" loading="lazy"></span></i>`
 // Hero icons drifting at the far edges on wide screens.
+const SLOTS = ['inv_helmet_01', 'inv_jewelry_amulet_03', 'inv_shoulder_01', 'inv_misc_cape_05', 'inv_chest_chain_05', 'inv_gauntlets_05', 'inv_boots_05', 'inv_weapon_bow_07']
 const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const kimiMessage = {
@@ -57,8 +58,14 @@ const en = {
   description: 'Ask ChatGPT, Claude, Kimi, Doubao, Qwen Work or WorkBuddy about your own WoW Forever character: gear, bags, gold, quests and raid prep. Read-only, near-live and free.',
   nav: [['#connect', 'Connect'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
   navCta: 'Connect',
-  h1: ['<span class="wf">WoW Forever</span>', 'Your character, inside your AI assistant'],
-  sub: 'Ask ChatGPT, Claude, Kimi and more about your gear, bags, gold, quests and raid prep. <b>Read-only</b> and <b>near-live</b>: what you do in game shows up within about 30 seconds.',
+  h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
+  stage: {
+    line: 'Level 60 Hunter', sync: 'Synced 28 s ago', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness · read-only',
+    answer: 'Almost. You’re attuned and the Drakefire Amulet is in your bags. Fix fire resistance first.',
+    rows: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']],
+  },
+  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'What you do in game, in about 30 s.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Six assistants', 'ChatGPT, Claude, Doubao, Qwen, Kimi, WorkBuddy.']],
+  filmTitle: 'Watch it read a real character',
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
@@ -171,8 +178,14 @@ const zh = {
   description: '让 ChatGPT、Claude、豆包、千问办公、Kimi 直接读懂你的《魔兽世界：无限》角色：装备、背包、金币、任务、团本准备。只读，近实时，免费。',
   nav: [['#connect', '连接'], ['#how', '原理'], ['#addons', '插件'], ['#faq', '问答']],
   navCta: '连接',
-  h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 真正读懂你的角色'],
-  sub: '装备、背包、金币、任务、团本准备，直接问 ChatGPT、Claude、豆包、Kimi。<b>只读</b>，<b>近实时</b>：游戏里的变化，大约 30 秒内就能问到。',
+  h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
+  stage: {
+    line: '60 级猎人', sync: '28 秒前同步', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备 · 只读',
+    answer: '差一点。你已经开门，龙火护符也在背包里，先把火焰抗性补上。',
+    rows: [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_misc_key_03', '进本资格', '已完成', ''], ['inv_jewelry_amulet_03', '龙火护符', '在背包', '']],
+  },
+  feats: [['只读', '8 个工具，改不了角色'], ['近实时', '游戏里的变化，约 30 秒同步'], ['你自己的角色', '装备、背包、任务、金币、拍卖'], ['6 个 AI 助手', 'ChatGPT、Claude、豆包、千问、Kimi、WorkBuddy']],
+  filmTitle: '看它读一个真实角色',
   cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
   check: ['免费', '开源', '不用邮箱和密码'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
@@ -359,12 +372,31 @@ export function home(t) {
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
-  <p class="sub">${t.sub}</p>
   <div class="cta">${t.cta.map(([href, label], i) => `<a class="btn ${i ? 'ghost' : 'gold'}" href="${href}">${label}${i ? '' : ' <span class="arrow">→</span>'}</a>`).join('')}</div>
+  <div class="stage">
+    <div class="sheet">
+      <div class="who">${tile('classicon_hunter')}<div><b>${t.auth.who}</b><span>${t.stage.line}</span></div></div>
+      <ul class="slots">${SLOTS.map((icon, i) => `<li style="--i:${i}">${tile(icon, 'lg')}</li>`).join('')}</ul>
+      <p class="sync"><i></i>${t.stage.sync}</p>
+    </div>
+    <div class="beam" aria-hidden="true"><i></i></div>
+    <div class="chat pane">
+      <div class="chat-top"><span class="rot">${['chatgpt', 'claude', 'doubao', 'kimi'].map(id => `<span>${LOGOS[id]}${t.appNames[id]}</span>`).join('')}</span></div>
+      <div class="bubble"><span class="typed">${t.stage.question}</span></div>
+      <div class="chip"><i>✓</i>${t.stage.tool}</div>
+      <p class="ans">${t.stage.answer}</p>
+      <ul class="mini">${t.stage.rows.map(([icon, label, v, k], i) => `<li style="--i:${i}">${tile(icon, 'sm')}<span>${label}</span><b class="${k}">${v}</b></li>`).join('')}</ul>
+    </div>
+    <ul class="feats">${t.feats.map(([b, d]) => `<li><b>${b}</b><span>${d}</span></li>`).join('')}</ul>
+  </div>
   <ul class="check">${t.check.map(c => `<li>${c}</li>`).join('')}</ul>
-  <figure class="film"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
 </div><div class="embers" aria-hidden="true">${'<i></i>'.repeat(14)}</div></section>
+
+<section id="film"><div class="wrap">
+  <h2 class="head reveal">${t.filmTitle}</h2>
+  <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
+  <div class="with">${ids.map(id => `<a href="${APPS[id]}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+</div></section>
 
 <section id="answers"><div class="wrap">
   <h2 class="head reveal">${t.answersTitle}</h2>
