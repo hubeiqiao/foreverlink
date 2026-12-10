@@ -8,7 +8,7 @@ import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, credential, digest, empty, fail,
-  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
+  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
@@ -242,7 +242,6 @@ function language(req) {
     .sort((left, right) => Number(right[2] ?? 1) - Number(left[2] ?? 1))
   return preferences[0]?.[1].toLowerCase() ?? 'en'
 }
-const pairLink = text => `<a href="${pairPage}" target="_blank" rel="noopener noreferrer">${text}</a>`
 const strings = {
   en: {
     lang: 'en', provider: name => name,
@@ -252,9 +251,10 @@ const strings = {
     safe: 'It can’t change your character or play the game.',
     character: label => `Character: <strong>${label}</strong>`, expires: time => `Code expires at ${time} UTC`,
     code: 'Pairing code',
-    hint: `On the computer where you play, open ${pairLink('ForeverLink Pairing')} from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
+    hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
+    armoryLevel: (level, job) => [`level ${level}`, job].filter(Boolean).join(' '),
     saveReceived: 'Your first save has been received.', waitingForSave: 'Waiting for your first save.', other: 'Use a different character', unlink: 'Unlink this browser',
     confirmLinkTitle: 'Link this browser',
     replaceLink: label => `Confirm to switch this browser from ${label ? `<strong>${label}</strong>` : 'the previous account'}. Their uploads and existing assistant access stay in place.`,
@@ -262,7 +262,7 @@ const strings = {
     copyLink: 'AI in a different web browser? Copy link',
     copyLinkHint: 'Copy this link before confirming and open it in that browser.',
     linkedTitle: 'This browser is linked',
-    linkedBody: 'Back in WoW, click Next in the guide.',
+    linkedBody: 'Back in WoW, click Next in the guide, or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
     expiredTitle: 'This link has expired',
     expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
     messages: {},
@@ -271,22 +271,30 @@ const strings = {
     lang: 'zh-CN', provider: name => name === 'a desktop app' ? '桌面应用' : name,
     title: provider => `将 ForeverLink 连接到 ${provider}`,
     dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
-    scope: provider => `允许 ${provider} 读取你的魔兽世界：无限角色的装备、背包、任务、专业、拍卖和游戏动态。`,
+    scope: provider => `允许 ${provider} 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。`,
     safe: '它不能修改你的角色，也不能代你玩游戏。',
     character: label => `角色：<strong>${label}</strong>`, expires: time => `配对码将于 UTC ${time} 过期`,
     code: '配对码',
-    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 ${pairLink('ForeverLink Pairing')}，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
+    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
+    armoryLevel: (level, job) => {
+      const classes = new Map([
+        ['Warrior', '战士'], ['Paladin', '圣骑士'], ['Hunter', '猎人'], ['Rogue', '潜行者'],
+        ['Priest', '牧师'], ['Shaman', '萨满祭司'], ['Mage', '法师'], ['Warlock', '术士'], ['Druid', '德鲁伊'],
+        ['Death Knight', '死亡骑士'], ['Monk', '武僧'], ['Demon Hunter', '恶魔猎手'], ['Evoker', '唤魔师'],
+      ])
+      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(' ')
+    },
     saveReceived: '已收到你的首次存档。',
     waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
     confirmLinkTitle: '关联此浏览器',
     replaceLink: label => `确认后，此浏览器将切换到新角色，${label ? `<strong>${label}</strong>` : '原账号'}的存档和现有 AI 授权会保留。`,
     confirmLink: '确认关联',
     copyLink: 'AI 在另一个浏览器的网页里？复制链接',
-    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问、Kimi 电脑版不用这一步。',
+    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问办公、Kimi 工作电脑版不用这一步。',
     linkedTitle: '此浏览器已关联',
-    linkedBody: '回到游戏，点教程的「下一步」。',
+    linkedBody: '回游戏点教程的「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
     expiredTitle: '链接已过期',
     expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
     messages: {
@@ -531,7 +539,7 @@ async function armoryLookup(req, env, url, redirect, input) {
     return consent(lang, redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
   }
   const {level, class: job} = result.data
-  const label = [armoryName(link), ['level ' + level, job].filter(Boolean).join(' ')].join(', ')
+  const label = [armoryName(link), strings[lang].armoryLevel(level, job)].join(', ')
   const ticket = account + '.' + await sign(env, armoryTicketMessage(url, account))
   return consent(lang, redirect, '', 200, undefined, {label, ticket})
 }

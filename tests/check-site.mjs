@@ -9,7 +9,7 @@ import {readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
-import {MCP_URL, PAIRING} from '../site/pages.mjs'
+import {MCP_URL} from '../site/pages.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
@@ -37,17 +37,19 @@ const pictureGuides = [
   {
     html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
     apps: ['chatgpt', 'claude'],
+    macHeadings: ['Open Terminal', 'Paste one line and press Return'],
     headings: ['Download the helper', 'Install the helper', 'Approve in your browser', 'Add ForeverLink to your AI', 'Click “Allow read access”'],
     disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
     apps: ['doubao', 'qwen', 'kimi', 'chatgpt'],
+    macHeadings: ['打开「终端」', '粘贴命令并回车'],
     headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
-for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of pictureGuides) {
+for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, disclaimer} of pictureGuides) {
   assert.ok(html.includes(`<html lang="${tag}">`), path)
   assert.ok(html.includes(`<link rel="canonical" href="https://wowforeverlink.com${path}">`), path)
   assert.ok(html.includes(`<a href="${other}" hreflang=`), 'switch to the other picture guide')
@@ -67,7 +69,10 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
     assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
   }
   assert.deepEqual([...html.matchAll(/<h2 class="guide-heading"><span>(\d+)\.<\/span> ([^<]+)<\/h2>/g)]
-    .map(([, number, heading]) => [Number(number), heading]), headings.map((heading, i) => [i + 1, heading]))
+    .map(([, number, heading]) => [Number(number), heading]), [
+      [1, headings[0]], [2, headings[1]], [1, macHeadings[0]], [2, macHeadings[1]],
+      ...headings.slice(2).map((heading, i) => [i + 3, heading]),
+    ])
   assert.ok(html.includes(`<code>${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
@@ -126,7 +131,8 @@ assert.match(privacy, /与暴雪娱乐无关/)
 
 for (const html of [en, zh]) {
   assert.ok(html.includes(MCP_URL), 'MCP URL')
-  assert.ok(html.includes(PAIRING), 'pairing page')
+  assert.match(html, /<strong>ForeverLink Pairing<\/strong>/)
+  assert.doesNotMatch(html, /http:\/\/127\.0\.0\.1:47615/)
   assert.ok(html.includes('https://mcp.wowforeverlink.com/icon.png'), 'brand icon')
 }
 for (const [html, names] of [[en, ['ChatGPT', 'Claude', 'WorkBuddy', 'Doubao', 'Qwen Work', 'Kimi']], [zh, ['ChatGPT', 'Claude', 'WorkBuddy', '豆包', '千问办公', 'Kimi']]]) {
@@ -206,6 +212,9 @@ assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
+assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
+assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
+assert.ok(llmsBody.includes('「保存」:\n\n{') && llmsBody.includes('Send:\n\nTurn the remote'))
 const sitemap = await (await get('/sitemap.xml')).text()
 assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
@@ -271,14 +280,16 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 
 const english = await (await get('/')).text()
 assert.match(english, /characters in the selected WoW account/i)
-assert.match(english, /Log in<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
+assert.match(english, /Approve in your browser<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
 assert.match(english, /Addon only: [^\n]+<a href="https:\/\/addons\.wago\.io\//)
 
-assert.match(english, /Run the helper<[^\n]+<strong>Approve and link this browser<\/strong>, then <strong>Confirm link/)
-assert.match(english, /My AI uses another browser: copy link/)
+assert.match(english, /Install the helper<[^\n]+ForeverLinkSetup\.exe/)
+assert.match(english, /Approve in your browser<[^\n]+<strong>Approve and link this browser<\/strong>, then <strong>Confirm link/)
+assert.match(english, /AI in a different web browser\? Copy link/)
 const chinese = await (await get('/zh')).text()
-assert.match(chinese, /运行助手<[^\n]+<strong>批准并关联此浏览器<\/strong>，再点击<strong>确认关联/)
-assert.match(chinese, /我的 AI 使用其他浏览器：复制链接/)
+assert.match(chinese, /安装助手<[^\n]+ForeverLinkSetup\.exe/)
+assert.match(chinese, /在浏览器里批准<[^\n]+<strong>批准并关联此浏览器<\/strong>，再点<strong>确认关联/)
+assert.match(chinese, /AI 在另一个浏览器的网页里？复制链接/)
 
 // Assistant logos and the display font.
 for (const path of ['/', '/zh']) {

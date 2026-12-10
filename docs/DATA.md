@@ -12,7 +12,7 @@ Every field reaches the companion by one of five paths:
 - **On `/reload`.** Addons save their SavedVariables only at `/reload`, logout or exit. The companion checks for changes every 5 minutes.
 - **From installed addon data.** Catalogs such as QuestieDB and the DungeonsForever suite change only when you update those addons.
 
-Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a Cloudflare Worker, live state uploads at most every 2 seconds and saved snapshots upload when they change.
+Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a self-hosted Cloudflare Worker, the helper uploads live state at most once every 2 seconds. ForeverLink Cloud requests fresh live data on demand when your assistant asks. If the live connection is unavailable, it serves the latest upload while the helper sends changes at the service’s fallback interval. Saved snapshots upload when they change.
 
 ## Without the addon
 
@@ -35,7 +35,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 | Family | Fields | Trigger | Typical delay | Needs |
 |---|---|---|---|---|
 | Character & stats | Stats and resistances, buffs, talents and dual spec, legacy tree, honor and rank, bind, riding and currency, achievement and collection counts, played time | World entry, gear and aura changes, combat end, talent and PvP events; `/played` | 1–3 s; stats and buffs wait for combat to end | ForeverLink |
-| Gear & durability | Equipped items and enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | DungeonsForeverGear and LuaJIT for item levels and BiS |
+| Gear & durability | Equipped items and enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | ForeverLink for equipped data. The DungeonsForeverGear gear and BiS importer is disabled. |
 | Action bars, spells & pet | Action slots, macro spell references, spellbook and ranks, Hunter pet, Hunter rotations | Slot, macro, spell and pet changes | 1–3 s | DungeonsForeverClass and DungeonsForeverSpell for rotations |
 | Quests & chains | Quest log and objectives, quests NPCs offer, completed quests, chains, givers and rewards | Quest log events; NPC dialog; `/reload` | 1–3 s; completed quests up to 5 min after `/reload` | Questie with its Forever QuestieDB (`cbor2`) |
 | Reputation & attunements | Standing, Attune progress, faction rewards and NPCs | `UPDATE_FACTION`; `/reload` | 1–3 s; Attune after `/reload` | Attune, DungeonsForeverFaction |
