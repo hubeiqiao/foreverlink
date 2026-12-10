@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import snapshotWorker, {handleMcp} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+import {accessTTL, armoryTTL, browserTTL, byteLimit, day, empty, fail, idleTTL, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, requestLimit, reviewOnly, scope, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
@@ -133,21 +133,44 @@ export class CloudAccount extends DurableObject {
     })
   }
 
-  rotate(upload, next, key) {
+  rotate(upload, next, key, revokeConnections = false) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
       if (!account) return false
       if (account.upload !== upload) {
-        return Boolean(key && account.rotation?.key === key && account.rotation.from === upload && account.upload === next)
+        return Boolean(key && account.rotation?.key === key && account.rotation.from === upload &&
+          Boolean(account.rotation.revokeConnections) === revokeConnections && account.upload === next)
       }
       if (this.#kv.get('pair')) await registry(this.env).clearPair(this.ctx.id.name)
       account.upload = next
-      if (key) account.rotation = {from: upload, key}
+      if (key) account.rotation = {from: upload, key, revokeConnections}
       else delete account.rotation
-      this.#kv.delete('pair')
-      this.#kv.put('account', account)
+      this.ctx.storage.transactionSync(() => {
+        this.#kv.delete('pair')
+        if (revokeConnections) this.#clearConnections()
+        this.#kv.put('account', account)
+      })
       return true
     })
+  }
+
+  revokeConnections(upload) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const account = this.#account()
+      if (!account || account.upload !== upload) return false
+      if (this.#kv.get('pair')) await registry(this.env).clearPair(this.ctx.id.name)
+      this.ctx.storage.transactionSync(() => {
+        this.#kv.delete('pair')
+        this.#clearConnections()
+      })
+      return true
+    })
+  }
+
+  #clearConnections() {
+    for (const prefix of ['offer:', 'link:', 'grant:']) {
+      for (const [key] of this.#kv.list({prefix})) this.#kv.delete(key)
+    }
   }
 
   async #erase() {
@@ -218,7 +241,7 @@ export class CloudAccount extends DurableObject {
   }
 
   // A linked browser connects with one click: the companion offers a one-time link, the browser redeems it and
-  // keeps a signed cookie naming this link. Links last as long as the account. At most ten are kept.
+  // keeps a signed cookie naming this link. At most ten links are kept, for up to 180 days each.
   linkOffer(upload, nonce, expires) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
@@ -235,14 +258,19 @@ export class CloudAccount extends DurableObject {
     })
   }
 
+  linkOfferDetails(nonce) {
+    const account = this.#account()
+    const offer = this.#kv.get('offer:' + nonce)
+    return account && offer?.expires > Date.now() ? {label: account.label ?? null} : null
+  }
+
   redeemLink(nonce, id) {
     return this.ctx.blockConcurrencyWhile(async () => {
-      const account = this.#account()
-      const offer = this.#kv.get('offer:' + nonce)
-      if (!account || !(offer?.expires > Date.now())) return null
+      const details = this.linkOfferDetails(nonce)
+      if (!details) return null
       this.#kv.delete('offer:' + nonce)
       this.#addLink(id)
-      return {label: account.label ?? null}
+      return details
     })
   }
 
@@ -254,13 +282,18 @@ export class CloudAccount extends DurableObject {
 
   linkDetails(id) {
     const account = this.#account()
-    return account && this.#kv.get('link:' + id) ? {label: account.label ?? null} : null
+    return account && this.#validLink(id, Date.now()) ? {label: account.label ?? null} : null
+  }
+
+  #validLink(id, now) {
+    const link = this.#kv.get('link:' + id)
+    return Number.isFinite(link?.createdAt) && link.createdAt + browserTTL > now ? link : null
   }
 
   linkAuthorize(link, id, code, flow) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now()
-      const record = this.#kv.get('link:' + link)
+      const record = this.#validLink(link, now)
       if (!this.#account() || !record) return 'invalid'
       if (this.#activeGrants(now) >= 16) return 'limit'
       this.#kv.put('link:' + link, {...record, lastUsed: now})
