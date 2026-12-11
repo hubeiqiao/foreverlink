@@ -1139,6 +1139,23 @@ await test('wrong reviewer codes fail and count toward the pairing limit', () =>
   assert.equal((await f.submit(flow, reviewCode, 'https://evil.example')).status, 403)
 }, reviewVars))
 
+await test('a second reviewer code reaches the same account while the first keeps working', () => runtime(async f => {
+  await seedReviewAccount(f)
+  for (const value of [reviewCode, 'MUSE2345']) {
+    const client = await (await f.register(callbacks[1])).json()
+    const shown = await f.preview(f.flow(client), value)
+    assert.equal(shown.status, 200, value)
+    const ticket = (await shown.text()).match(/name="confirmation" value="([^"]+)"/)[1]
+    const response = await f.exchange(client, await f.callbackCode(await f.confirm(f.flow(client), ticket)))
+    assert.equal(response.status, 200)
+    const tool = await (await f.mcp((await response.json()).access_token, 'tools/call',
+      {name: 'readiness', arguments: {view: 'raid', instance: 'Onyxia'}})).json()
+    assert.equal(tool.result.structuredContent.attunement.owned, 1)
+  }
+  const client = await (await f.register(callbacks[0])).json()
+  assert.equal((await f.preview(f.flow(client), 'MUSE2346')).status, 403)
+}, {...reviewVars, CLOUD_REVIEW_CODE_2: 'MUSE2345'}))
+
 await test('reviewer code is disabled unless both values are set and the account exists', async () => {
   for (const vars of [{}, {CLOUD_REVIEW_CODE: reviewCode}, {CLOUD_REVIEW_ACCOUNT: reviewAccountId},
     {CLOUD_REVIEW_CODE: 'REVIEW01', CLOUD_REVIEW_ACCOUNT: reviewAccountId}]) {

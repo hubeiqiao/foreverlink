@@ -680,7 +680,7 @@ async function authorize(req, env, url) {
     const value = parsePair(input.pair)
     const hashes = value ? await pairProofs(env, value) : []
     const hash = hashes[0]
-    const isReview = Boolean(review && value && sameSecret(value, review.code))
+    const isReview = Boolean(review && value && review.codes.some(code => sameSecret(value, code)))
     if (local && !transaction && !isReview) return signInPage(req)
     const outcome = await control.probePair(await rateKey(req, env), hashes, isReview)
     if (outcome.retry) return signInPage(req, 429, 'signInLimited', {'Retry-After': String(outcome.retry)})
@@ -697,7 +697,8 @@ async function authorize(req, env, url) {
   if (!proof) return invalidPair()
   const [, hash, signature] = proof
   // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
-  const isReview = Boolean(review && (await pairProofs(env, review.code)).some(candidate => sameSecret(hash, candidate)))
+  const isReview = Boolean(review && (await Promise.all(review.codes.map(code => pairProofs(env, code)))).flat()
+    .some(candidate => sameSecret(hash, candidate)))
   if (reviewerOnly && !isReview) return invalidPair()
   if ((local && !transaction && !isReview) || !await verifySignature(env, ticketMessage(hash, isReview), signature)) {
     return signInPage(req)
