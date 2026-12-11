@@ -662,9 +662,61 @@ const grokCallbacks = [
   'https://grok.com/connectors/oauth/callback',
   'https://console.x.ai/connectors-oauth-exchange-code/',
 ]
+const grokPublishedCallbacks = [
+  'https://grok.com/connectors-oauth-exchange-code/',
+  'https://console.x.ai/connectors-oauth-exchange-code/',
+  'http://localhost:8787/callback',
+  'http://127.0.0.1:8787/callback',
+]
 const geminiId = 'user_bound_custom-mcp-1a2b3c4d-mcp.wowforeverlink.com'
 const geminiCallbacks = ['', '-sandbox', '-test'].flatMap(suffix =>
   ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/' + geminiId))
+
+await test('published Grok and mixed Cursor callbacks complete OAuth and retain the exact consent callback', () => runtime(async f => {
+  const cursorCallbacks = ['http://[::1]:7777/callback', 'https://www.cursor.com/agents/mcp/oauth/callback',
+    'https://www.cursor.com/bot/mcp/oauth/callback', 'http://localhost:8787/callback',
+    'http://127.0.0.1:8787/callback', 'http://127.0.0.1:33389/callback']
+  for (const [provider, uris] of [['Grok', grokPublishedCallbacks], ['Cursor', cursorCallbacks]]) {
+    const registration = await f.register(uris)
+    assert.equal(registration.status, 201, provider)
+    const client = await registration.json()
+    assert.deepEqual(client.redirect_uris, uris)
+    const pairing = await f.pair(await f.signUp())
+    for (const [index, redirect] of uris.entries()) {
+      const flow = f.flow(client, redirect)
+      const page = await f.request(flow)
+      assert.equal(page.status, 200)
+      assert.match(await page.text(), new RegExp(`<h1>Connect ForeverLink to ${provider}</h1>`))
+      const preview = await f.preview(flow, pairing)
+      assert.equal(preview.status, 200)
+      const html = await preview.text()
+      assert.match(html, new RegExp(`<h1>Connect ForeverLink to ${provider}</h1>`))
+      const ticket = html.match(/name="confirmation" value="([^"]+)"/)?.[1]
+      assert.ok(ticket)
+      const approved = await f.confirm(flow, ticket)
+      const destination = new URL(approved.headers.get('Location'))
+      assert.equal(destination.origin + destination.pathname, redirect)
+      const code = await f.callbackCode(approved)
+      const other = uris[(index + 1) % uris.length]
+      assert.equal((await f.exchange(client, code, {redirect_uri: other})).status, 400)
+      const token = await f.exchange(client, code, {redirect_uri: redirect})
+      assert.equal(token.status, 200)
+      assert.equal((await token.json()).scope, 'mcp:read')
+    }
+    assert.equal((await f.request(f.flow(client, 'http://127.0.0.1:8788/callback'))).status, 400)
+  }
+  for (const uris of [
+    [...cursorCallbacks, 'http://localhost:8788/callback'],
+    [grokPublishedCallbacks[0], grokPublishedCallbacks[2], cursorCallbacks[1]],
+    [...grokPublishedCallbacks, 'https://grok.com.evil.example/connectors-oauth-exchange-code/'],
+    [...grokPublishedCallbacks, 'http://localhost.evil.example:8787/callback'],
+    [...grokPublishedCallbacks, 'http://127.1:8787/callback'],
+  ]) {
+    const response = await f.register(uris)
+    assert.equal(response.status, 400, JSON.stringify(uris))
+    assert.equal((await response.json()).error, 'invalid_redirect_uri')
+  }
+}))
 
 await test('registration rejects mixing a Glama callback with another provider in either order', () => runtime(async f => {
   const glama = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
@@ -1472,6 +1524,32 @@ const connectLanding = (f, request, receipt, headers = request.landing) =>
 const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
 const finishPost = (f, fields, headers, origin = host, decision = 'connect') =>
   f.fieldPost('/connect/finish', {...fields, decision}, {Origin: origin, ...headers})
+
+await test('companion handoff labels a Grok loopback callback with the registered provider', () => runtime(async f => {
+  const registration = await f.register(grokPublishedCallbacks)
+  assert.equal(registration.status, 201)
+  const client = await registration.json()
+  const redirect = grokPublishedCallbacks[2]
+  const request = await startConnect(f, f.flow(client, redirect))
+  assert.match(request.html, /<h1>Connect ForeverLink to Grok<\/h1>/)
+  const owner = await f.signUp()
+  const summary = await connectSummary(f, request, owner)
+  assert.equal(summary.status, 200)
+  assert.equal((await summary.json()).provider_name, 'Grok')
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const approval = await approveConnect(f, request, owner)
+  assert.equal(approval.status, 200)
+  const {receipt} = await approval.json()
+  const response = await connectLanding(f, request, receipt)
+  assert.equal(response.status, 200)
+  const landing = await response.text()
+  assert.match(landing, /<h1>Connect ForeverLink to Grok<\/h1>/)
+  assert.match(landing, /<strong class="pill">localhost:8787<\/strong>/)
+  const finished = await finishPost(f, finishFields(request.id, receipt, landing), request.headers)
+  const code = await f.callbackCode(finished)
+  assert.equal((await f.exchange(client, code)).status, 400)
+  assert.equal((await f.exchange(client, code, {redirect_uri: redirect})).status, 200)
+}, connectVars))
 
 await test('same-PC gate defaults off and serves the main consent page byte for byte', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()

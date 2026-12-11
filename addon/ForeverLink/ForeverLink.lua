@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.13"
+local VERSION = "0.4.14"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -13,6 +13,10 @@ local pending = {}
 local frame = CreateFrame("Frame")
 local db, chardb
 local beating = false
+local function isPlainString(value)
+  return type(value) == "string" and not (issecretvalue and issecretvalue(value))
+end
+
 local function characterKey()
   local name, realm = UnitFullName("player")
   return name .. "-" .. ((realm and realm ~= "") and realm or GetRealmName())
@@ -117,7 +121,9 @@ sinks.chat = function(line)
   cf:AddMessage(line, 0.5, 0.5, 0.5)
   -- Keep the visible chat clean when the client supports removal.
   if cf.RemoveMessagesByPredicate then
-    cf:RemoveMessagesByPredicate(function(text) return type(text) == "string" and text:sub(1, #PREFIX) == PREFIX end)
+    cf:RemoveMessagesByPredicate(function(text)
+      return isPlainString(text) and text:sub(1, #PREFIX) == PREFIX
+    end)
   end
   return true
 end
@@ -1912,7 +1918,8 @@ local function probe()
   local token = string.format("%s-%d", session, time())
   local function mark(name) return string.format("%s PROBE %s sink=%s t=%d", PREFIX, token, name, time()) end
   if C_Log and C_Log.LogMessage then pcall(C_Log.LogMessage, mark("clog-nopad")) end
-  for _, name in ipairs({ "chat", "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
+  if db.sinks.chat then writeLine("chat", mark("chat")) end
+  for _, name in ipairs({ "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
   if db.sinks.whisper then writeLine("whisper", mark("whisper")) end
   C_Timer.After(10, function() writeLine("clog", mark("clog-padded")) end)
   print("|cff88ccffForeverLink|r probe sent: " .. token)
@@ -1936,7 +1943,7 @@ local function lootPattern(template, token, capture)
 end
 
 local function ownLootMoney(msg)
-  if type(msg) ~= "string" then return end
+  if not isPlainString(msg) then return end
   local coins
   for _, template in pairs({ YOU_LOOT_MONEY, LOOT_MONEY_SPLIT }) do
     local pattern = lootPattern(template, "s", "(.+)")
@@ -2054,7 +2061,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     -- Only the player's own loot: the item link is kept, other players are skipped.
     local ok, mine, id, count, lootName = pcall(function()
       local msg = arg1
-      if type(msg) ~= "string" then return false end
+      if not isPlainString(msg) then return false end
       local sources = { { "loot", LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE },
         { "push", LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE },
         { "created", LOOT_ITEM_CREATED_SELF, LOOT_ITEM_CREATED_SELF_MULTIPLE } }

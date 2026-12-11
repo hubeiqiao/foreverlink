@@ -3,6 +3,7 @@
 The companion serves it on 127.0.0.1 while it runs. The page only answers requests addressed to its own host, and
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
+from base64 import b64encode
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -53,6 +54,9 @@ APPROVAL_STATUS = '/?approval=1'
 CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
 CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
+DESKTOP_PROVIDER = 'a desktop app'
+CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
+CONNECT_FINISH_HASH = b64encode(hashlib.sha256(CONNECT_FINISH_SCRIPT.encode()).digest()).decode('ascii')
 
 
 def launch_secret(config):
@@ -147,13 +151,16 @@ CONNECT_TEXT = {
     'en': {
         'title': 'Connect to your AI app',
         'provider': '{provider} wants to connect',
+        'desktop_app': 'a desktop app',
+        'desktop_app_title': 'A desktop app wants to connect',
         'scope': 'Read-only access. You can disconnect at any time.',
         'sync': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account.',
         'allow': 'Allow and connect',
         'cancel': 'Cancel',
         'opening': 'Opening the connection request…',
         'script_required': 'Enable JavaScript and start the connection again in your AI app.',
-        'approved': 'Character approved',
+        'returning': 'Returning to {provider}…',
+        'continue': 'Continue',
         'retry': 'Try again',
         'expired': 'This request expired. Start the connection again in your AI app.',
         'claimed': 'Start a new connection in your AI app.',
@@ -164,13 +171,16 @@ CONNECT_TEXT = {
     'zh': {
         'title': '连接 AI 助手',
         'provider': '{provider} 想连接',
+        'desktop_app': '桌面应用',
+        'desktop_app_title': '桌面应用想连接',
         'scope': '仅限读取，可以随时断开连接。',
         'sync': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。',
         'allow': '允许并连接',
         'cancel': '取消',
         'opening': '正在打开连接请求…',
         'script_required': '请启用 JavaScript，然后在 AI 应用中重新发起连接。',
-        'approved': '角色已批准',
+        'returning': '正在返回 {provider}…',
+        'continue': '继续',
         'retry': '重试',
         'expired': '此请求已过期。请在 AI 应用中重新发起连接。',
         'claimed': '请在 AI 应用中重新发起连接。',
@@ -573,7 +583,7 @@ def complete_connect(path, data, config, account, player, scope, request):
         data.pop('cloud_connect_enrollment')
         write_private_config(path, data)
     token = credentials['cloud_token']
-    connect_summary(config, token, request)
+    provider, _ = connect_summary(config, token, request)
     approved = replace(config, account=account, account_pending=None, config_path=None, write_token=token,
                        cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
 
@@ -591,7 +601,7 @@ def complete_connect(path, data, config, account, player, scope, request):
         raise ValueError('Invalid connection receipt.')
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account)
-    return receipt
+    return receipt, provider
 
 
 def retire_previous_account(path, data, scope):
@@ -900,8 +910,10 @@ class Handler(BaseHTTPRequestHandler):
                   file=sys.stderr)
         return self.flash(session, result)
 
-    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', landing=False):
+    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', landing=False, script_hash=None):
         script = f"'nonce-{nonce}'" if nonce else "'none'"
+        if script_hash:
+            script = f"'sha256-{script_hash}'"
         connect_src = "connect-src 'self'; " if landing else ''
         return self.send(status, render_connect(t, title, body).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
@@ -984,7 +996,8 @@ class Handler(BaseHTTPRequestHandler):
                     tickets[account]: (account, player.id, account_scope(data, config.game, account))
                     for account, player in candidates if player
                 })
-            return self.connect_page(200, t, copy['provider'].format(provider=provider),
+            title = copy['desktop_app_title'] if provider == DESKTOP_PROVIDER else copy['provider'].format(provider=provider)
+            return self.connect_page(200, t, title,
                                      render_connect_form(t, copy, candidates, tickets, self.path, nonce), nonce)
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             return self.connect_error(error, t, copy)
@@ -1032,19 +1045,19 @@ class Handler(BaseHTTPRequestHandler):
                     raise NoCharacterSave
                 if player.id != character:
                     return self.connect_message(409, copy['changed'], retry=True)
-                receipt = complete_connect(self.server.config, data, config, account, player, scope, request)
+                receipt, provider = complete_connect(self.server.config, data, config, account, player, scope, request)
                 self.server.connected[request.request_id] = request.expires
                 request.handoff = ''
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             return self.connect_error(error, t, copy)
-        return self.connect_page(200, t, copy['approved'], f"""<form method="post" target="_top"
+        label = copy['desktop_app'] if provider == DESKTOP_PROVIDER else provider
+        return self.connect_page(200, t, copy['returning'].format(provider=label), f"""<form id="connect-finish" method="post" target="_top"
 action="{escape(config.origin)}/connect/finish">
 <input type="hidden" name="request" value="{request.request_id}">
 <input type="hidden" name="receipt" value="{receipt}">
-<div class="connect-actions">
-<button class="primary" type="submit">{escape(copy['allow'])}</button>
-<a class="quiet" href="/">{escape(copy['cancel'])}</a>
-</div></form>""", cloud=config.origin)
+<noscript><button class="primary" type="submit">{escape(copy['continue'])}</button></noscript>
+</form>
+<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=config.origin, script_hash=CONNECT_FINISH_HASH)
 
     def approve(self, session, t):
         try:

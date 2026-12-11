@@ -537,12 +537,62 @@ if scenario == "threat" then
   end
 end
 local chunk = assert(loadfile(path))
+local secretText, chatWrites, chatSweeps, secretChecks
+if scenario == "secret-chat" then
+  secretText = setmetatable({}, {
+    __index = function(_, key) error("attempt to index secret chat text: " .. key) end,
+  })
+  chatWrites, chatSweeps, secretChecks = 0, 0, 0
+  local nativeType = type
+  -- WoW's type() still reports "string" for a secret string.
+  setfenv(chunk, setmetatable({
+    type = function(value) return value == secretText and "string" or nativeType(value) end,
+  }, { __index = _G }))
+  function issecretvalue(value)
+    if value ~= secretText then return false end
+    secretChecks = secretChecks + 1
+    return true
+  end
+  function DEFAULT_CHAT_FRAME:AddMessage(text)
+    chatWrites = chatWrites + 1
+    self.last = text
+  end
+  function DEFAULT_CHAT_FRAME:RemoveMessagesByPredicate(predicate)
+    if issecretvalue then assert(not predicate(secretText), "secret chat removed") end
+    assert(not predicate("Ordinary chat"), "ordinary chat removed")
+    assert(predicate(self.last), "ForeverLink log line not removed")
+    chatSweeps = chatSweeps + 1
+  end
+end
 chunk("ForeverLink")
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "secret-chat" then
+  assert(chatWrites == 0, "world entry used the disabled visible chat sink")
+  SlashCmdList.FOREVERLINK("probe")
+  drain()
+  assert(chatWrites == 0, "manual probe used the disabled visible chat sink")
+
+  SlashCmdList.FOREVERLINK("sink chat")
+  SlashCmdList.FOREVERLINK("probe")
+  drain()
+  assert(chatWrites == 1 and chatSweeps == 1 and secretChecks == 1,
+    "enabled chat probe did not finish scanning past secret text")
+  assert(DEFAULT_CHAT_FRAME.last:find("sink=chat", 1, true), "missing visible chat probe marker")
+
+  fire("CHAT_MSG_MONEY", secretText)
+  fire("CHAT_MSG_LOOT", secretText)
+  assert(secretChecks == 3 and chatWrites == 1, "restricted loot or money chat was processed")
+
+  issecretvalue = nil
+  SlashCmdList.FOREVERLINK("probe")
+  drain()
+  assert(chatWrites == 2 and chatSweeps == 2, "visible chat probe failed without issecretvalue")
+  return
+end
 if scenario == "guide-command" then
   local locale = arg[3] or "enUS"
   function GetLocale() return locale end
