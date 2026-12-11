@@ -19,6 +19,7 @@ BOSS = 'Creature-0-1-2-3-1084-00000000AA'
 ADD = 'Creature-0-1-2-3-12129-00000000BB'
 NOBODY = '0000000000000000'
 START = 1000.0
+OUTSIDER_FLAGS = '0x518'  # player, player-controlled, friendly, AFFILIATION_OUTSIDER
 
 
 class Stream:
@@ -88,8 +89,9 @@ def fight_rows():
         (5.1, spell_damage((OWNER, 'Own'), ADD_UNIT, 2136, 'Fire Blast', 300)),
         (6, swing((PET, 'Wolf'), BOSS_UNIT, 200, src_flags='0x1111')),
         (6.5, cast('SPELL_CAST_SUCCESS', 17253, 'Bite', ('2', 50, 100), src=(PET, 'Wolf'))),
-        (7, spell_damage((OTHER_A, 'Alpha'), BOSS_UNIT, 11366, 'Pyroblast', 5000)),
-        (7.5, spell_damage((OTHER_B, 'Bravo'), ADD_UNIT, 25294, 'Multi-Shot', 100)),
+        # Players outside the owner's group (AFFILIATION_OUTSIDER): counted only in the anonymous rank.
+        (7, spell_damage((OTHER_A, 'Alpha'), BOSS_UNIT, 11366, 'Pyroblast', 5000, src_flags=OUTSIDER_FLAGS)),
+        (7.5, spell_damage((OTHER_B, 'Bravo'), ADD_UNIT, 25294, 'Multi-Shot', 100, src_flags=OUTSIDER_FLAGS)),
         (8, spell_damage((OTHER_PET, 'Charlie Pet'), BOSS_UNIT, 17253, 'Bite', 50, src_flags='0x1112') [:12]
             + block(OTHER_PET, OTHER_C) + damage_suffix(50)),
         (12, cast('SPELL_CAST_SUCCESS', 2136, 'Fire Blast', mana(400))),
@@ -152,7 +154,7 @@ class CombatMetricsTest(unittest.TestCase):
     def test_name_matched_creature_counts_as_boss(self):
         # The add takes the most damage, but a creature named like the encounter is still the boss.
         rows = fight_rows()
-        rows.insert(-1, (19, spell_damage((OTHER_B, 'Bravo'), ADD_UNIT, 25294, 'Multi-Shot', 99999)))
+        rows.insert(-1, (19, spell_damage((OTHER_B, 'Bravo'), ADD_UNIT, 25294, 'Multi-Shot', 99999, src_flags=OUTSIDER_FLAGS)))
         split = self.report(rows)['split']
         self.assertEqual(split['owner'], {'boss': 1300, 'adds': 0})
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foreverlink",
-  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, auction house plans and raid readiness checks.",
+  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness checks.",
   "author": {
     "name": "Restar",
     "url": "https://wowforeverlink.com"
@@ -15,7 +15,7 @@
       "interface": {
         "displayName": "ForeverLink",
         "shortDescription": "Your WoW Forever character",
-        "longDescription": "Ask about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations and completed boss fights. Skills review a boss fight, plan auction house sales by turnover and check raid readiness.\n\nThe ForeverLink helper uploads your character's captures, and the assistant reads them through a read-only connection you approve. ForeverLink cannot change your character, post auctions or play the game. Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment.",
+        "longDescription": "Ask about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations and completed boss fights. Skills review your own boss fight, review the whole party or raid on one boss (names only from your own group, or anonymous for sharing), plan auction house sales by turnover and check raid readiness.\n\nThe ForeverLink helper uploads your character's captures, and the assistant reads them through a read-only connection you approve. ForeverLink cannot change your character, post auctions or play the game. Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment.",
         "developerName": "Restar",
         "category": "Entertainment",
         "capabilities": ["Read"],
@@ -23,7 +23,7 @@
         "composerIcon": "./assets/foreverlink-icon.png",
         "defaultPrompt": [
           "Review my last boss fight.",
-          "What should I sell on the auction house?",
+          "How did my raid do on the last boss?",
           "Am I ready for Onyxia's Lair?"
         ],
         "websiteURL": "https://wowforeverlink.com",

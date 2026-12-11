@@ -1,6 +1,6 @@
 # ForeverLink
 
-ForeverLink connects your AI assistant to your own World of Warcraft Forever character. This plugin adds the ForeverLink connector and skills that review your own fights against your class and spec, plan auction house sales by how fast items sell, and check raid readiness.
+ForeverLink connects your AI assistant to your own World of Warcraft Forever character. This plugin adds the ForeverLink connector and skills that review your own fights against your class and spec, review your whole party or raid on one boss, plan auction house sales by how fast items sell, and check raid readiness.
 
 ## Use it
 

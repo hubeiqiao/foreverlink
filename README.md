@@ -98,7 +98,7 @@ Gemini custom apps are US only, for ages 18+ with a personal Google account. On 
 | `economy` | wealth, income, price, history, listings, flips, craft |
 | `activity` | farm, dungeon |
 | `readiness` | raid, loadout |
-| `combat` | encounters |
+| `combat` | encounters, group |
 | `professions` | recipes |
 
 English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
@@ -263,7 +263,7 @@ The local news refresh runs while the companion is active and Node is available.
 
 ## Privacy and limits
 
-- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names.
+- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names. For boss encounters in a party or raid, ForeverLink keeps the names and combat numbers of members of your own group, in your account only, for 14 days. They are never public and never include players outside your group.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
 - Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. See [Support](https://mcp.wowforeverlink.com/support) for the account deletion steps. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.

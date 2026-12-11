@@ -45,7 +45,7 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 3. Select **Install** if offered, then **Connect**.
 4. Confirm the consent page is on `mcp.wowforeverlink.com`, check your character, and select **Allow read access**. If this browser is unlinked, open the **ForeverLink Pairing** desktop shortcut and follow the browser-linking steps above.
 
-The plugin also adds skills for personal fight reviews, auction house plans and raid readiness.
+The plugin also adds skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness.
 
 No upload option, or a self-hosted Worker? Select **Add** → **Add custom MCP server**, name it `ForeverLink`, enter the `/mcp` URL, choose **OAuth** and leave the advanced OAuth settings alone. For a self-hosted Worker, check your own `workers.dev` hostname on the consent page, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
 
