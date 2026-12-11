@@ -355,7 +355,7 @@ function nextSteps(view) {
   const upgrades = gearUpgrades(gear, db, snapshot, live,
     {id: char.id, lang: args.lang, maxRequiredLevel: c?.sections?.player?.data?.level ?? char.level, perSlot: 2},
     now, char.id, rewardQuests)
-  const gearOptions = (upgrades.slots || []).flatMap(slot => slot.upgrades)
+  const gearOptions = (upgrades.slots || []).flatMap(slot => slot.upgrades || [])
   const gearByItem = new Map(gearOptions.map(u => [u.item, u]))
   for (const q of readyQuests) {
     const id = q.id ?? q.questID

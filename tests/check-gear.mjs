@@ -65,7 +65,7 @@ assert.equal(lr.sources.equipment.from, 'ForeverLink live equipment')
 assert.equal(lr.slots[0].current[0].name, '新项链')
 assert.deepEqual(lr.slots[0].upgrades.map(u => u.name), ['旧项链', '60级才能用'])
 
-assert.equal(gearUpgrades(null, db, snapshot, null, {}, 0, 'aaaa1111-h').status, 'unknown')
+assert.equal(gearUpgrades(null, db, snapshot, null, {}, 0, 'aaaa1111-h').upgradeStatus, 'unknown')
 
 test('Unknown equipped item levels yield null gain and a current_unknown flag', () => {
   const newer = structuredClone(live)
@@ -303,3 +303,38 @@ test('A full equipment response retains all physical slots when upgrade lists hi
 })
 
 console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')
+
+test('Without a gear catalog, recorded equipment is known and the upgrade gap is reported separately', () => {
+  const id = 'aaaa1111-h'
+  const snap = {savedUTC: {'aaaa1111-BagBrother': '2026-12-05T10:50:00Z'}, characters: [{id, job: 'HUNTER', level: 60,
+    equipment: [{slot: 2, id: 100, enchant: 'none'}, {slot: 9, id: 920, enchant: 'none'}, {slot: 11, id: 921}, {slot: 12, id: 922}]}]}
+  const out = gearUpgrades(null, db, snap, null, {lang: 'en'}, 0, id)
+  assert.equal(out.status, 'known')
+  assert.equal(out.reason, undefined)
+  assert.equal(out.upgradeStatus, 'unknown')
+  assert.match(out.upgradeReason, /gear catalog/i)
+  assert.deepEqual(out.slots.map(s => s.slot), ['neck', 'wrist', 'finger'])
+  assert.equal(out.slots.find(s => s.slot === 'finger').current.length, 2)
+  // Neither equipment nor a catalog: still unknown.
+  assert.equal(gearUpgrades(null, db, {characters: [{id}]}, null, {}, 0, id).status, 'unknown')
+  // The auction view keeps the same split.
+  const value = gearUpgrades(null, db, snap, null, {lang: 'en'}, 0, id, null, {101: {copper: 100, seen: 0}})
+  assert.equal(value.status, 'known')
+  assert.equal(value.upgradeStatus, 'unknown')
+  assert.equal(value.equipment.length, 4)
+})
+
+test('The slot filter applies without a gear catalog', () => {
+  const id = 'aaaa1111-h'
+  const snap = {characters: [{id, job: 'HUNTER', level: 60,
+    equipment: [{slot: 2, id: 100, enchant: 1503}, {slot: 9, id: 920, enchant: 1503}, {slot: 11, id: 921}, {slot: 12, id: 922}]}]}
+  assert.equal(gearUpgrades(null, db, snap, null, {lang: 'en'}, 0, id).enchants.enchanted.length, 2)
+  const wrist = gearUpgrades(null, db, snap, null, {lang: 'en', slot: 'wrist'}, 0, id)
+  assert.deepEqual(wrist.slots.map(s => s.slot), ['wrist'])
+  assert.deepEqual(wrist.slots[0].current.map(x => x.item), [920])
+  assert.deepEqual([...wrist.enchants.enchanted, ...wrist.enchants.unenchanted].map(x => x.slot), [9])
+  const ring = gearUpgrades(null, db, snap, null, {lang: 'en', slot: 'ring'}, 0, id)
+  assert.deepEqual(ring.slots.map(s => s.slot), ['finger'])
+  const value = gearUpgrades(null, db, snap, null, {lang: 'en', slot: 'wrist'}, 0, id, null, {101: {copper: 100, seen: 0}})
+  assert.deepEqual(value.equipment.map(x => x.slot), [9])
+})

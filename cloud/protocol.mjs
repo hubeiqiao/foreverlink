@@ -44,6 +44,7 @@ const exactRedirects = new Map([
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'Cursor'],
   ['https://www.cursor.com/bot/mcp/oauth/callback', 'Cursor'],
   ['https://vscode.dev/redirect', 'VS Code'],
+  ['https://agent.meta.ai/api/hatch/oauth/callback', 'Meta AI'],
 ])
 const geminiHosts = new Set([
   'oauth-redirect.googleusercontent.com',

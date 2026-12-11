@@ -176,7 +176,8 @@ function queryTool(name, args, input, now, reference = null) {
     const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)
     const upgrades = id ? upgradePerGold(gear, db, d, live, {id, lang: args.lang}, now, id) : null
     out.upgrade_per_gold = upgrades?.upgrades?.length ? {status: 'available'} :
-      {status: upgrades?.status ?? 'unknown', reason: upgrades?.reason ?? 'No owner data for auction upgrades.'}
+      {status: upgrades?.upgradeStatus ?? upgrades?.status ?? 'unknown',
+        reason: upgrades?.upgradeReason ?? upgrades?.reason ?? 'No owner data for auction upgrades.'}
     return out
   }
   if (name === 'armory') return armoryView(input.armory)

@@ -223,6 +223,8 @@ function enchantSummary(items, db, gear, lang, itemName) {
 }
 const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say effect unknown and check in game. options lists enchanting recipes with a verified effect; unverifiedOptions counts the others.'
 
+const NO_CATALOG = 'Upgrade suggestions need a gear catalog, which is not loaded. The equipped items, item levels and enchants returned are current.'
+
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
   const excluded = blockedInstance(args.where)
   if (excluded) return unavailableInstance(excluded)
@@ -235,11 +237,13 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
   const eq = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
-  const noGear = {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
+  const noGear = {status: 'unknown', reason: 'Gear data is unavailable: no equipment is recorded for this character yet. /reload once in game so it is saved.'}
   if (!eq && !gear?.items) return noGear
   if (!eq) return {character: id, status: 'unknown', reason: 'No equipment recorded for this character yet. /reload once so BagBrother or ForeverLink saves it.'}
   const name = itemId => itemName(gear, db, snapshot, snapChar, itemId, lang)
-  const enchants = listings ? null : {...enchantSummary(eq.items, db, gear, lang, name), src: eq.source.src, as_of: eq.source.at}
+  const wantSlots = args.slot ? (SLOT_ARG[args.slot] || [args.slot]) : null
+  const eqItems = wantSlots ? eq.items.filter(row => wantSlots.includes(INV[row.slot])) : eq.items
+  const enchants = listings ? null : {...enchantSummary(eqItems, db, gear, lang, name), src: eq.source.src, as_of: eq.source.at}
 
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
   const info = (itemId, displayName = name(itemId), owned = false) => {
@@ -252,7 +256,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 
   // Current items per slot group.
   const current = {}
-  for (const {slot, id: itemId, itemLevel, name, enchant, suffixID, src, as_of} of eq.items) {
+  for (const {slot, id: itemId, itemLevel, name, enchant, suffixID, src, as_of} of eqItems) {
     const g = INV[slot]
     if (!g) continue
     const item = info(itemId, name)
@@ -260,13 +264,13 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     ;(current[g] ||= []).push({...item, slot, ...(suffixID ? {suffixID} : {}), ...(enchant !== undefined ? {enchant} : {}),
       bis: gear ? bisRank(gear, job, g, itemId) : null, src, as_of})
   }
-  if (!gear?.items) return {character: id, ...noGear,
-    ...(listings ? {equipment: eq.items} : {enchants, slots: Object.entries(current).map(([g, items]) =>
-      ({slot: zh ? SLOT_ZH[g] : g, current: items, upgrades: []}))}), sources: {equipment: eq.source}}
+  // Equipment is known without a gear catalog; only the upgrade comparison is missing.
+  if (!gear?.items) return {character: id, status: 'known', upgradeStatus: 'unknown', upgradeReason: NO_CATALOG,
+    ...(listings ? {equipment: eqItems} : {enchants, slots: Object.keys(SLOT_ZH).filter(g => current[g]).map(g =>
+      ({slot: zh ? SLOT_ZH[g] : g, current: current[g]}))}), sources: {equipment: eq.source}}
   // A two-hander in the main hand also fills the off hand.
   const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand')
 
-  const wantSlots = args.slot ? (SLOT_ARG[args.slot] || [args.slot]) : null
   const maxReq = args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
   const where = String(args.where || '').trim()
   const kind = args.source && args.source !== 'any' ? args.source : null
@@ -343,7 +347,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     candidates.sort(order)
     if (candidates.length > perSlot) candidates.pop()
   }
-  if (listings) return {character: id, status: 'known', equipment: eq.items, sources: {equipment: eq.source}, upgrades: auctionUpgrades
+  if (listings) return {character: id, status: 'known', equipment: eqItems, sources: {equipment: eq.source}, upgrades: auctionUpgrades
     .sort((a, b) => b.gainPerGold - a.gainPerGold || a.priceCopper - b.priceCopper || a.item - b.item)
     .slice(0, Math.max(1, Math.min(10, args.limit || 5)))}
   const slots = []
