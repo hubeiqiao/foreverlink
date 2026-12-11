@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {approvalFlow, claudeFallback, claudeSteps, copyUrl, copyValue, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {askBlock, block, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -17,7 +17,7 @@ const feedback = {
   zh: `有问题欢迎反馈：在 ${issueLink} 提 issue，或在 <a href="${xProfile}">X 上找 @hubeiqiao</a>。`,
 }
 const CF = 'https://www.curseforge.com/wow/addons/'
-const ADDON = {curseforge: CF + 'foreverlink', wago: 'https://addons.wago.io/addons/foreverlink', wowi: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html'}
+const ADDON = {curseforge: CF + 'foreverlink'}
 export const APPS = {
   chatgpt: 'https://chatgpt.com',
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
@@ -34,6 +34,11 @@ const svgLogo = (d, color) => `<svg class="logo-svg" viewBox="0 0 24 24" width="
 const LOGOS = {
   chatgpt: svgLogo('M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z'),
   claude: svgLogo('m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z', '#d97757'),
+  // Simplified marks drawn for this site, inline so the CSP needs no new image hosts.
+  gemini: svgLogo('M12 1.5c.5 5.6 4.9 10 10.5 10.5-5.6.5-10 4.9-10.5 10.5-.5-5.6-4.9-10-10.5-10.5C7.1 11.5 11.5 7.1 12 1.5Z', '#7ea4f6'),
+  grok: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M17.7 7.6A7 7 0 1 0 16.2 17.7M4.5 19.5 19.5 4.5"/></svg>',
+  perplexity: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#22b8cd" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M5 3.5l7 5.5 7-5.5V9H5V3.5ZM5 9v7.5l7-7.5 7 7.5V9M8 13v8l4-4 4 4v-8"/></svg>',
+  lechat: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#ffd800" d="M3 3h4v3.6H3zM17 3h4v3.6h-4z"/><path fill="#ffaf00" d="M3 6.6h7.5v3.6H3zM13.5 6.6H21v3.6h-7.5z"/><path fill="#ff8205" d="M3 10.2h18v3.6H3z"/><path fill="#fa500f" d="M3 13.8h4v3.6H3zM10 13.8h4v3.6h-4zM17 13.8h4v3.6h-4z"/><path fill="#e10500" d="M1 17.4h8v3.6H1zM15 17.4h8v3.6h-8z"/></svg>',
   workbuddy: '<img class="logo-img" src="/logos/workbuddy.svg" alt="" width="20" height="20">',
   doubao: '<img class="logo-img" src="/logos/doubao.png" alt="" width="20" height="20">',
   qwen: '<img class="logo-img" src="/logos/qwenwork.png" alt="" width="20" height="20">',
@@ -41,9 +46,6 @@ const LOGOS = {
 }
 const tile = (name, size = '') =>
   `<i class="tile${size ? ' ' + size : ''}"><span><img src="${ICON_CDN}/images/wow/icons/large/${name}.jpg" alt="" width="56" height="56" loading="lazy"></span></i>`
-// Hero icons drifting at the far edges on wide screens.
-const SLOTS = ['inv_helmet_01', 'inv_jewelry_amulet_03', 'inv_shoulder_01', 'inv_misc_cape_05', 'inv_chest_chain_05', 'inv_gauntlets_05', 'inv_boots_05', 'inv_weapon_bow_07']
-const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const kimiMessage = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 const copyScript = `
@@ -108,36 +110,22 @@ export function scriptsFor(path) {
   return []
 }
 
-// Supported addons (README "Addons"). [icon, name, link, unlocks en, unlocks zh, tier]
-const addons = [
-  ['inv_misc_book_09', 'Questie', CF + 'questie', 'Quest chains, prerequisites and givers', '任务链、前置任务和任务发布人', 'rec'],
-  ['inv_misc_coin_02', 'Auctionator', CF + 'auctionator', 'Saved prices, history and live market', '保存的价格、历史和实时行情', 'rec'],
-  ['inv_misc_note_01', 'Journalator', CF + 'journalator', 'Gold ledger and gold per hour', '金币账本和每小时收入', 'rec'],
-  ['inv_misc_bag_10', 'Syndicator', CF + 'syndicator', 'Saved bags, bank, mail and cash', '保存的背包、银行、邮件和金币', 'rec'],
-  ['inv_misc_bag_07_green', 'BagBrother', CF + 'bagbrother', 'Saved gear, bags and characters, with Bagnon', '保存的装备、背包和角色，配合 Bagnon', 'rec'],
-  ['inv_misc_bag_09', 'Bagnon', CF + 'bagnon', 'Bag window used with BagBrother', '与 BagBrother 一起使用的背包界面', 'rec'],
-  ['inv_misc_head_dragon_black', 'DungeonsForever', CF + 'dungeonsforever', 'Forever item levels, recipes and rotations', 'Forever 装等、配方和输出手法', 'opt'],
-  ['inv_misc_pocketwatch_01', 'Nova Instance Tracker', CF + 'nova-instance-tracker', 'Instance visits and durations', '副本次数和用时', 'opt'],
-  ['inv_box_02', 'AtlasLootClassic Continued', CF + 'atlasloot-continued', 'Raid loot and boss names', '团本掉落和首领名称', 'opt'],
-  ['inv_misc_key_03', 'Attune', CF + 'attune', 'Attunement steps', '进本资格步骤', 'opt'],
-  ['ability_hunter_beasttaming', 'Tamed', CF + 'tamed', 'Hunter pet abilities', '猎人宠物技能', 'opt'],
-]
-
 const englishAppNames = {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral'}
 const englishAppIds = Object.keys(englishAppNames)
+const setupIds = {en: englishAppIds, zh: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']}
 const englishAssistants = new Intl.ListFormat('en', {type: 'disjunction'}).format(Object.values(englishAppNames))
 
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
   description: `Ask ${englishAssistants} about your WoW Forever character’s gear, bags, gold, quests and raid prep. Read-only, near-live and free.`,
-  nav: [['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
+  nav: [['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
-  lead: 'Ask ChatGPT, Claude or Gemini to review boss fights, suggest gear upgrades, or help with gold and quests using your own <span class="game-title">WoW Forever</span> character data.',
+  lead: 'Ask ChatGPT, Claude or Gemini about boss fights, gear, gold and quests, using your own <span class="game-title">WoW Forever</span> character.',
   stage: {
-    line: 'Level 60 Hunter', sync: 'Synced 28 s ago', sample: 'Sample data', topics: 'Example questions',
+    sample: 'Sample data', topics: 'Example questions',
     demos: [
       ['fight', 'My fight', 'How did my last boss fight go?', 'ForeverLink · boss fight review · read-only',
         '<strong>Onyxia defeated in 3:42.</strong> Next pull, stay on her flank to avoid Flame Breath and keep shooting through the final stretch.',
@@ -153,10 +141,9 @@ const en = {
         [['inv_misc_leatherscrap_07', 'Post now', '5 stacks of 20', ''], ['inv_misc_coin_02', 'Ask per stack', '2 gold', '']]],
     ],
   },
-  feats: [['Boss fight reviews', 'Your own and your group’s boss fights from the last 14 days.'], ['Read-only', 'It can’t change your character or play the game.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.']],
   download: {
-    guide: 'Setup guide', windows: 'Download for Windows', mac: 'Download for macOS',
-    alternate: {windows: 'Windows instead?', mac: 'macOS instead?'},
+    guide: 'Setup guide', windows: 'Download for Windows', mac: 'Install on Mac',
+    alternate: {windows: 'On Windows?', mac: 'On a Mac?'},
     note: 'Install on the Windows PC or Mac you play on.',
     title: {windows: 'Install ForeverLink on Windows', mac: 'Install ForeverLink on macOS'},
     open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
@@ -179,23 +166,17 @@ const en = {
     ['trade_engraving', 'Professions', 'What should I craft and sell this week?'],
     ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
-  connectTitle: 'Connect your assistant',
-  install: {
-    title: 'Install the helper',
-    windows: 'Download ForeverLinkSetup.exe and open it.',
-    mac: 'Paste this command in Terminal and press Return.',
-  },
-  armory: ['Armory, no install', 'Public profile, after you log out', [
-    ['spell_holy_mindvision', 'Add ForeverLink', 'Add it to your assistant below.'],
-    ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
-    ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”'],
-  ], ['Gear', 'Talents', 'Stats', 'Professions']],
-  addon: ['With the addon', 'Your whole character, near-live'],
-  assistantTitle: 'Add ForeverLink to your AI',
+  connectTitle: 'Connect <em>your AI</em>',
+  armory: ['No install? Use the Armory', [
+    'Add ForeverLink to your AI as above.',
+    'On the consent page, choose <strong>No addon? Use your Armory character</strong>.',
+    'Find your character by name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”',
+    'You get gear, talents, stats and professions, updated after you log out.',
+  ]],
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
   fallback: {
-    chatgpt: 'No upload option? Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.',
+    chatgpt: `No upload option? Use <strong>Add custom MCP server</strong> with <code>${MCP_URL}</code> and <strong>OAuth</strong>.`,
     claude: claudeFallback('en', MCP_URL),
   },
   apps: {
@@ -207,48 +188,18 @@ const en = {
     ...remoteAssistantSteps.en,
   },
   hosting: {
-    title: 'Hosted, self-hosted or local',
-    cloud: 'Use ChatGPT, Claude or another remote assistant without running a server. Free, with no hosting setup.',
-    cloudAction: 'Connect to ForeverLink Cloud',
-    privacy: ['Only your latest snapshot is stored. It’s deleted 90 days after your last upload.', 'Privacy policy'],
-    self: 'Self-host on Cloudflare',
-    selfLead: 'For remote assistants using your own Cloudflare account. Workers Free works, and the character snapshot stays in your account.',
-    sourceGuide: 'Set up the source and addon',
-    selfSetup: 'Enable a <code>workers.dev</code> subdomain in Workers &amp; Pages if needed.',
-    selfConnect: 'Add the printed <code>/mcp</code> URL to your AI with OAuth and dynamic client registration. Enter <code>owner_token</code> from your private <code>forever.config.json</code> on your Worker’s consent page.',
-    selfUpload: 'Send your first snapshot and enable uploads at sign-in.',
-    selfAction: 'Self-hosting in the README',
-    local: 'Local only',
-    localLead: 'For Claude Desktop, Claude Code, Codex or Cursor on your computer. The server uses stdio and uploads no character snapshots.',
-    localSetup: 'Use absolute paths in this Claude Desktop or Cursor config.',
-    localAction: 'Local setup and CLI commands',
+    title: 'Self-host <em>or run locally</em>',
+    line: 'Prefer not to use ForeverLink Cloud? Keep your data in your own Cloudflare account or on your computer.',
+    self: 'Your own Cloudflare', selfLine: 'Workers Free works.', selfAction: 'Self-hosting in the README',
+    local: 'Local only', localLine: 'For Claude Desktop, Claude Code, Codex or Cursor.', localAction: 'Local setup in the README',
   },
-  howTitle: 'Near-live, read-only, yours',
-  flow: [
-    ['inv_misc_rune_01', 'WoW Forever', 'The addon records your own character as you play.'],
-    ['inv_gizmo_02', 'Your computer', 'The companion reads what the game writes, within seconds. Saved data follows /reload or logout.'],
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', 'Keeps only your latest snapshot, on Cloudflare.'],
-    ['spell_holy_mindvision', 'Your assistant', 'Asks it through 8 read-only tools.'],
-  ],
-  never: ['Never reads game memory', 'Never presses keys', 'Never trades or posts auctions', 'Only your own group is kept'],
-  addonsTitle: 'Addons that sharpen the answers',
-  addonsLead: 'ForeverLink is the only one you need. The others add quest chains, prices and your gold ledger.',
-  required: 'Required', more: 'More addons',
-  forever: 'Records your own character as you play and never acts in game.',
-  commands: [['/flk', 'status'], ['/flk sync', 'send again'], ['/flk probe', 'test logs'], ['/flk guide', 'setup guide']],
-  guide: [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'],
-  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [REPO, 'GitHub']],
+  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [REPO, 'GitHub']],
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
     ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets an AI assistant read your own WoW Forever character’s gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
-    ['Which AI assistants work with it?', `Connect ${englishAssistants} at ${MCP_URL}. Any other assistant with remote MCP and OAuth support can use the same URL.`],
-    ['How fresh is the data?', 'Near-live. With the addon, most changes such as gear, bags, gold and quest progress reach your computer in 1 to 3 seconds, and when your AI asks, ForeverLink Cloud fetches the latest from your computer within a few seconds. If that connection is blocked, it answers with the last upload, says how old it is, while the helper uploads changes at the interval set by the service. Saved data such as completed quests and the gold ledger follows within 5 minutes of /reload or logout. The Armory updates after you log out.'],
-    ['Do I need an addon?', 'For bags, quests, gold and near-live data, yes: install the ForeverLink addon and the companion. Without the addon, the Armory gives gear, talents, stats and professions.'],
-    ['Why install a program for an addon? Is it safe?', 'Addons cannot reach the internet, so a small helper on your computer passes your character on, the same way WeakAuras Companion, the Raider.IO client and the Warcraft Logs uploader work. It is open source and read-only: it reads the log and SavedVariables files the game writes, never game memory, and never sends keys. Every release publishes SHA-256 checksums and GitHub build provenance, and the Mac command checks the checksum before it runs anything. Windows shows a SmartScreen warning because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
-    ['I play several characters. Which one does it read?', 'One approval covers the characters in the selected WoW account. Your assistant reads the one you played last, so log in to the character you want to ask about.'],
-    ['Can it do anything in game?', 'No. All 8 tools are read-only. ForeverLink never reads game memory, automates input, trades or posts auctions, and keeps other players only for your own group in boss encounters: names and combat numbers, in your account, for 14 days, never public.'],
-    ['Where is my data stored?', 'On ForeverLink Cloud, on Cloudflare, deleted 90 days after your last upload. You can also self-host on your own Cloudflare account or run everything on your computer.'],
+    ['Is it safe? Can it do anything in game?', 'It only reads. All 8 tools are read-only: ForeverLink never reads game memory, presses keys, trades or posts auctions. Addons can’t reach the internet, so a small open-source helper passes on the log and SavedVariables files the game writes, like WeakAuras Companion or the Warcraft Logs uploader. Other players are kept only for your own group’s boss fights, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows warns about it only because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
+    ['Where is my data stored?', `Only your latest snapshot is kept, on ForeverLink Cloud on Cloudflare, and deleted 90 days after your last upload. You can also self-host or run everything on your computer. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
     ['Does it cost anything?', 'No. ForeverLink Cloud is free and the code is MIT licensed.'],
     ['Is ForeverLink official?', 'No. It is an unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.'],
   ],
@@ -258,13 +209,13 @@ const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
   description: '让 ChatGPT、Claude、WorkBuddy、豆包、千问办公、Kimi 工作直接读懂你的《魔兽世界：无限》角色：装备、背包、金币、任务、团本准备。只读，近实时，免费。',
-  nav: [['/zh/guide', '教程'], ['#hosting', '自部署'], ['#addons', '插件'], ['#faq', '问答']],
+  nav: [['/zh/guide', '教程'], ['#hosting', '自部署'], ['#faq', '问答']],
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
-  lead: '让豆包、Kimi、ChatGPT 或 Claude 根据你的<span class="game-title">《魔兽世界：无限》</span>角色记录复盘首领战、推荐装备，或帮你规划刷金和任务。',
+  lead: '让豆包、Kimi、ChatGPT 或 Claude 读懂你的<span class="game-title">《魔兽世界：无限》</span>角色：复盘首领战、推荐装备、规划刷金和任务。',
   stage: {
-    line: '60 级猎人', sync: '28 秒前同步', sample: '演示数据', topics: '示例问题',
+    sample: '演示数据', topics: '示例问题',
     demos: [
       ['fight', '个人复盘', '我上一场首领战打得怎么样？', 'ForeverLink · 首领战复盘 · 只读',
         '<strong>用时 3 分 42 秒，击败奥妮克希亚。</strong> 下次站在龙的侧面躲开烈焰吐息，最后阶段也能继续输出。',
@@ -280,9 +231,8 @@ const zh = {
         [['inv_misc_leatherscrap_07', '建议先挂', '5 组，每组 20 张', ''], ['inv_misc_coin_02', '每组挂价', '2 金', '']]],
     ],
   },
-  feats: [['首领战复盘', '查看近 14 天的个人和团队战斗记录。'], ['只读', '不会改动角色，也不会替你操作。'], ['近实时', '你一问，AI 就去查最新数据。'], ['你的角色', '装备、背包、任务、金币和拍卖。']],
   download: {
-    guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '下载 macOS 版',
+    guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '在 Mac 上安装',
     alternate: {windows: '用 Windows？', mac: '用 Mac？'},
     note: '请在玩游戏的 Windows 电脑或 Mac 上安装。',
     title: {windows: '在 Windows 上安装 ForeverLink', mac: '在 macOS 上安装 ForeverLink'},
@@ -306,23 +256,17 @@ const zh = {
     ['trade_engraving', '专业技能', '用我会的配方，这周做什么卖最赚？'],
     ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
-  connectTitle: '接进你的 AI 助手',
-  install: {
-    title: '安装助手',
-    windows: '下载并双击 ForeverLinkSetup.exe。',
-    mac: '在「终端」粘贴这行命令并回车。',
-  },
-  armory: ['英雄榜，免安装', '公开资料，下线后更新', [
-    ['spell_holy_mindvision', '添加 ForeverLink', '在下面把它加到 AI 助手。'],
-    ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
-    ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点<strong>「允许读取」</strong>。试着问「我哪几件装备没附魔？」'],
-  ], ['装备', '天赋', '属性', '专业技能']],
-  addon: ['装插件', '完整角色，近实时'],
-  assistantTitle: '在 AI 里添加 ForeverLink',
+  connectTitle: '接进你的 <em>AI 助手</em>',
+  armory: ['暂时不想装？用英雄榜', [
+    '按上面的步骤把 ForeverLink 加到 AI。',
+    '在授权页选<strong>「没装插件？使用英雄榜角色」</strong>。',
+    '输入名字和姓氏找到角色，再点<strong>「允许读取」</strong>。试着问「我哪几件装备没附魔？」',
+    '能读到装备、天赋、属性和专业技能，下线后更新。',
+  ]],
   urlLabel: '服务器地址',
   open: name => `打开 ${name}`,
   fallback: {
-    chatgpt: '没有上传选项？改用 <strong>Add custom MCP server</strong>，填服务器地址，认证选 <strong>OAuth</strong>。',
+    chatgpt: `没有上传选项？改用 <strong>Add custom MCP server</strong>，填 <code>${MCP_URL}</code>，认证选 <strong>OAuth</strong>。`,
     claude: claudeFallback('zh', MCP_URL),
   },
   apps: {
@@ -353,48 +297,18 @@ const zh = {
     ],
   },
   hosting: {
-    title: '托管、自部署或纯本地',
-    cloud: '适合用 ChatGPT、Claude、豆包等远程助手的玩家。免费，无需自己搭服务器。',
-    cloudAction: '连接 ForeverLink Cloud',
-    privacy: ['只保留最新一份角色快照，最后一次上传 90 天后删除。', '隐私政策'],
-    self: '部署到自己的 Cloudflare',
-    selfLead: '适合想用远程助手、又想自己托管的玩家。Workers 免费版即可，角色快照存在你自己的账号里。',
-    sourceGuide: '准备源码并安装游戏插件',
-    selfSetup: '如果没有 <code>workers.dev</code> 子域名，先到 Workers &amp; Pages 启用。',
-    selfConnect: '用命令输出的 <code>/mcp</code> 地址在 AI 里添加连接器，选择支持动态客户端注册的 OAuth。在自己 Worker 的授权页填入私有 <code>forever.config.json</code> 中的 <code>owner_token</code>。',
-    selfUpload: '上传第一份角色快照，并设置登录电脑后自动上传。',
-    selfAction: '查看 README 自部署步骤',
-    local: '纯本地',
-    localLead: '适合在本机使用 Claude Desktop、Claude Code、Codex 或 Cursor 的玩家。通过 stdio 连接，助手不上传角色快照。',
-    localSetup: 'Claude Desktop 或 Cursor 的这段配置需要填绝对路径。',
-    localAction: '查看本地配置和命令',
+    title: '自部署<em>或纯本地</em>',
+    line: '不想用 ForeverLink Cloud？数据可以放在你自己的 Cloudflare 账号，或只留在本机。',
+    self: '你自己的 Cloudflare', selfLine: 'Workers 免费版即可。', selfAction: '查看 README 自部署步骤',
+    local: '纯本地', localLine: '适合 Claude Desktop、Claude Code、Codex 或 Cursor。', localAction: '查看本地配置和命令',
   },
-  howTitle: '近实时、只读，数据归你',
-  flow: [
-    ['inv_misc_rune_01', '魔兽世界：无限', '插件在你玩的时候，记下你自己角色的变化。'],
-    ['inv_gizmo_02', '你的电脑', '助手几秒内读到游戏写出的记录；存档类数据在 /reload 或下线后跟上。'],
-    ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上只保留你最新的一份数据。'],
-    ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具，按你的问题去查。'],
-  ],
-  never: ['不读游戏内存', '不模拟按键', '不交易、不上架拍卖', '只保留自己队伍'],
-  addonsTitle: '搭配插件，问得更细',
-  addonsLead: '必装的只有 ForeverLink。其他插件按需装，补上任务链、拍卖行价格和金币账本。',
-  required: '必装', more: '更多插件',
-  forever: '只记录你自己的角色，从不在游戏里做任何操作。',
-  commands: [['/flk', '状态'], ['/flk sync', '重新发送'], ['/flk probe', '测试日志'], ['/flk guide', '新手教程']],
-  guide: [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件使用指南'],
-  footerNav: [['/zh/privacy', '隐私政策'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [REPO, 'GitHub']],
+  footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [REPO, 'GitHub']],
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
     ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、WorkBuddy、豆包、千问办公、Kimi 工作等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
-    ['支持哪些 AI 助手？', `ChatGPT、Claude、WorkBuddy、豆包、千问办公和 Kimi 工作通过服务器地址 ${MCP_URL} 连接。Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 MCP 客户端也可以在本机运行。`],
-    ['数据多久更新一次？', '近实时。装了插件后，装备、背包、金币、任务进度等大多数变化 1 到 3 秒就到你的电脑；AI 提问时，ForeverLink Cloud 会在几秒内从你的电脑拉取最新数据。网络拦了这条连接时，先用上次上传的数据回答并注明数据时间，助手按服务设定的间隔补传有变化的记录。完成的任务、金币账本这类存档数据，在 /reload 或下线后 5 分钟内更新。英雄榜要等你下线后才更新。'],
-    ['一定要装插件吗？', '想看背包、任务、金币和近实时数据，需要装 ForeverLink 插件和电脑上的助手。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
-    ['为什么一个插件还要装程序？安全吗？', '游戏插件不能联网，要靠电脑上的小助手把角色交给 AI。WeakAuras Companion、Raider.IO 客户端、Warcraft Logs 上传器也都是这样。小助手开源、只读：只读游戏自己写到硬盘的日志和 SavedVariables 文件，不读游戏内存，不模拟按键。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明，Mac 命令会先校验文件再运行。Windows 弹出 SmartScreen 提示是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
-    ['我有好几个角色，它读哪个？', '授权涵盖所选魔兽账号中的角色。AI 读的是你最近登录的那个角色，想问哪个就先登录哪个。'],
-    ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，只在首领战中保留你自己队伍成员的名字和战斗数据，存在你的账号里 14 天，从不公开。'],
-    ['数据存在哪里？', '用 ForeverLink Cloud 时存在 Cloudflare 上，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。'],
+    ['安全吗？会在游戏里做操作吗？', '只读。8 个工具全部只读：ForeverLink 不读游戏内存，不模拟按键，不交易，不上架拍卖。游戏插件不能联网，所以由电脑上开源的小助手转交游戏自己写到硬盘的日志和 SavedVariables 文件，和 WeakAuras Companion、Warcraft Logs 上传器一样。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
+    ['数据存在哪里？', '只保留最新一份角色快照，存在 Cloudflare 上的 ForeverLink Cloud，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
     ['要花钱吗？', '不用。ForeverLink Cloud 免费，代码采用 MIT 许可证开源。'],
     ['ForeverLink 是官方的吗？', '不是。它是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。'],
   ],
@@ -470,56 +384,18 @@ ${scriptsFor(path).map(script => `<script>${script}</script>\n`).join('')}</body
 `
 }
 
-const steps = list => `<ol>${list.map(item => `<li>${item}</li>`).join('')}</ol>`
-const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
-  `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
-
-const localConfig = `{
-  "mcpServers": {
-    "forever": {
-      "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/forever/server/local-mcp.mjs"]
-    }
-  }
-}`
 const sourceCommands = `git clone ${REPO}.git && cd foreverlink\nnpm ci`
 const deployCommands = `${sourceCommands}\nnpm run deploy -- --self-host`
-const uploadCommands = 'python3 companion/companion.py --once\npython3 companion/launch_agent.py --install'
 
 function hosting(t, lang) {
   const h = t.hosting
   const readme = lang === 'en' ? REPO : REPO + '/blob/main/README.zh-CN.md'
   const anchors = lang === 'en'
-    ? {quick: '#quick-start', self: '#self-hosted-cloudflare-setup', local: '#local-client-setup'}
-    : {quick: '#快速开始', self: '#自托管-cloudflare-设置', local: '#本地客户端设置'}
-  const sourceGuide = `<a href="${readme}${anchors.quick}">${h.sourceGuide}</a>`
-  const requirements = lang === 'en' ? `${sourceGuide} with Node.js 22.12+ and Python 3.10+.` : `用 Node.js 22.12+ 和 Python 3.10+ ${sourceGuide}。`
+    ? {self: '#self-hosted-cloudflare-setup', local: '#local-client-setup'}
+    : {self: '#自托管-cloudflare-设置', local: '#本地客户端设置'}
+  const option = (title, line, kind, commands, anchor, action) => `<article class="card host-option"><h3>${title}</h3><p>${line}</p>${copyValue(lang, kind, commands, 'scroll-pre')}<a class="host-link" href="${readme}${anchor}">${action} →</a></article>`
   return `<section id="hosting"><div class="wrap">
-  <h2 class="head">${h.title}</h2>
-  <div class="host-options" id="data">
-    <article class="host-card hosted">
-      <h3>ForeverLink Cloud</h3><p>${h.cloud}</p>
-      <a class="btn gold" href="#connect">${h.cloudAction}</a>
-      <div class="privacy"><p>${h.privacy[0]}</p><a href="${lang === 'en' ? CLOUD + '/privacy' : '/zh/privacy'}">${h.privacy[1]} →</a></div>
-    </article>
-    <article class="host-card">
-      <h3>${h.self}</h3><p>${h.selfLead}</p>
-      <p>${requirements} ${h.selfSetup}</p>
-      ${copyValue(lang, 'deploy', deployCommands, 'scroll-pre')}
-      <p>${h.selfConnect}</p>
-      <p>${h.selfUpload}</p>
-      ${copyValue(lang, 'upload', uploadCommands, 'scroll-pre')}
-      <a class="host-link" href="${readme}${anchors.self}">${h.selfAction} →</a>
-    </article>
-    <article class="host-card">
-      <h3>${h.local}</h3><p>${h.localLead}</p>
-      <p>${requirements}</p>
-      ${copyValue(lang, 'source', sourceCommands, 'scroll-pre')}
-      <p>${h.localSetup}</p>
-      ${copyValue(lang, 'stdio', localConfig, 'scroll-pre')}
-      <a class="host-link" href="${readme}${anchors.local}">${h.localAction} →</a>
-    </article>
-  </div>
+  ${block({tag: 'h2', title: h.title, line: h.line, cls: 'hosting', visual: `<div class="host-options">${option(h.self, h.selfLine, 'deploy', deployCommands, anchors.self, h.selfAction)}${option(h.local, h.localLine, 'source', sourceCommands, anchors.local, h.localAction)}</div>`})}
 </div></section>`
 }
 
@@ -574,116 +450,50 @@ function downloadPage(t, os) {
 
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
-  const setupApps = lang === 'en' ? englishAppIds : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
   const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
   const guidePath = t.guideLink[0]
   const {download, stage} = t
-  const [armoryTitle, armoryHint, armorySteps, armoryFeatures] = t.armory
+  const [armorySummary, armoryLines] = t.armory
   const body = `<main>
-<section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
+<section class="hero"><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
   <p class="sub">${t.lead}</p>
   ${heroActions(download, guidePath, lang)}
-  <div class="stage">
-    <div class="sheet">
-      <div class="who">${tile('classicon_hunter')}<div><b>Demohunter</b><span>${stage.line}</span></div></div>
-      <ul class="slots">${SLOTS.map((icon, i) => `<li style="--i:${i}">${tile(icon, 'lg')}</li>`).join('')}</ul>
-      <p class="sync"><i></i>${stage.sync}</p>
-    </div>
-    <div class="beam" aria-hidden="true"><i></i></div>
-    <div class="chat pane">
-      <div class="chat-top"><div class="chat-assistant" aria-hidden="true"><span class="rot">${heroApps.map(id => `<span class="assistant-name">${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div><span class="sample">${stage.sample}</span></div>
-      <div class="demos" role="group" aria-label="${stage.topics}">
-        ${stage.demos.map(([id], i) => `<input class="sr" type="radio" name="demo" id="demo-${id}" aria-controls="demo-panel-${id}"${i ? '' : ' checked'}>`).join('')}
-        <div class="tablist">${stage.demos.map(([id, label]) => `<label for="demo-${id}">${label}</label>`).join('')}</div>
-        <div class="panels">${stage.demos.map(([id, , question, tool, answer, rows]) => `
-          <div class="demo p-${id}" id="demo-panel-${id}">
-            <div class="bubble">${question}</div>
-            <span class="chip"><span aria-hidden="true">✓</span>${tool}</span>
-            <p class="ans">${answer}</p>
-            <ul class="mini">${rows.map(([icon, label, value, tone]) => `<li>${tile(icon, 'sm')}<span>${label}</span><b class="${tone}">${value}</b></li>`).join('')}</ul>
-          </div>`).join('')}
-        </div>
+  <div class="chat pane">
+    <div class="chat-top"><div class="chat-assistant" aria-hidden="true"><span class="rot">${heroApps.map(id => `<span class="assistant-name">${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div><span class="sample">${stage.sample}</span></div>
+    <div class="demos" role="group" aria-label="${stage.topics}">
+      ${stage.demos.map(([id], i) => `<input class="sr" type="radio" name="demo" id="demo-${id}" aria-controls="demo-panel-${id}"${i ? '' : ' checked'}>`).join('')}
+      <div class="tablist">${stage.demos.map(([id, label]) => `<label for="demo-${id}">${label}</label>`).join('')}</div>
+      <div class="panels">${stage.demos.map(([id, , question, tool, answer, rows]) => `
+        <div class="demo p-${id}" id="demo-panel-${id}">
+          <div class="bubble">${question}</div>
+          <span class="chip"><span aria-hidden="true">✓</span>${tool}</span>
+          <p class="ans">${answer}</p>
+          <ul class="mini">${rows.map(([icon, label, value, tone]) => `<li>${tile(icon, 'sm')}<span>${label}</span><b class="${tone}">${value}</b></li>`).join('')}</ul>
+        </div>`).join('')}
       </div>
     </div>
-    <ul class="feats">${t.feats.map(([b, d]) => `<li><b>${b}</b><span>${d}</span></li>`).join('')}</ul>
   </div>
-</div><div class="embers" aria-hidden="true">${'<i></i>'.repeat(14)}</div></section>
-
-<section id="connect"><div class="wrap">
-  <h2 class="head reveal">${t.connectTitle}</h2>
-  <div class="source reveal" id="start">
-    <input class="sr" type="radio" name="src" id="src-addon"${source === 'addon' ? ' checked' : ''}>
-    <input class="sr" type="radio" name="src" id="src-armory"${source === 'armory' ? ' checked' : ''}>
-    <div class="seg">
-      <label for="src-addon"><b>${t.addon[0]}</b><span>${t.addon[1]}</span></label>
-      <label for="src-armory"><b>${armoryTitle}</b><span>${armoryHint}</span></label>
-    </div>
-    <div class="route r-addon">
-      <h3>${t.install.title}</h3>
-      <div class="install-options">
-        <div><b>Windows</b><p><a href="/download/windows">${t.install.windows}</a></p></div>
-        <div><b>macOS</b><p>${t.install.mac}</p>${copyValue(lang, 'mac', macCommand, 'guide-code')}</div>
-      </div>
-      <a class="guide-entry" href="${guidePath}">${t.guideLink[1]} →</a>
-    </div>
-    <div class="route r-armory">
-      <ol class="nodes">${armorySteps.map(([icon, name, detail]) => `<li>${tile(icon)}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
-      <ul class="gets">${armoryFeatures.map(feature => `<li>${feature}</li>`).join('')}</ul></div>
-  </div>
-
-  <div class="setup reveal">
-    <h3>${t.assistantTitle}</h3>
-    ${copyUrl(lang, t.urlLabel, MCP_URL)}
-    <div class="tabs">
-      ${setupApps.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
-      <div class="tablist">${setupApps.map(id => `<label for="app-${id}">${LOGOS[id] ?? ''}${t.appNames[id]}</label>`).join('')}</div>
-      <div class="panels">${setupApps.map(id => `
-        <div class="panel p-${id}"><div>${steps(t.apps[id])}${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}</div><aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
-      </div>
-    </div>
-    <p class="note">${otherAssistants[lang]}</p>
-  </div>
-
-  <div class="approval reveal">${approvalFlow(lang)}</div>
 </div></section>
 
-<section id="answers"><div class="wrap">
-  <h2 class="head reveal">${t.answersTitle}</h2>
-  <div class="ledger reveal">${t.answers.map(([icon, label, ask]) => `
-    <div class="cell">${tile(icon)}<div><h3>${label}</h3><p>${ask}</p></div></div>`).join('')}
+<section id="connect"><div class="wrap">
+  <h2 class="head">${t.connectTitle}</h2>
+  ${connectFlow(t, {ids: setupIds[lang], logos: LOGOS, appHref, mcpUrl: MCP_URL})}
+  ${askBlock(lang)}
+  <div class="flow-foot">
+    <p class="note">${otherAssistants[lang]}</p>
+    ${disclosure(armorySummary, armoryLines, ` id="start"${source === 'armory' ? ' open' : ''}`)}
   </div>
 </div></section>
 
 ${hosting(t, lang)}
 
-<section id="how"><div class="wrap">
-  <h2 class="head reveal">${t.howTitle}</h2>
-  <div class="system reveal">
-    <ol class="pipe">${t.flow.map(([icon, name, detail]) => `<li>${tile(icon, 'lg')}<div><b>${name}</b><p>${detail}</p></div></li>`).join('')}</ol>
-    <ul class="never">${t.never.map(n => `<li>${n}</li>`).join('')}</ul>
-  </div>
-</div></section>
-
-<section id="addons"><div class="wrap">
-  <div class="head reveal"><h2>${t.addonsTitle}</h2><p>${t.addonsLead}</p></div>
-  <div class="featured reveal">
-    ${tile('inv_misc_rune_01', 'lg')}
-    <div><h3>ForeverLink<span class="tag">${t.required}</span></h3><p>${t.forever}</p>
-      <div class="cmds">${t.commands.map(([cmd, what]) => `<span><code>${cmd}</code>${what}</span>`).join('')}</div></div>
-    <div class="links"><a href="${ADDON.curseforge}">CurseForge</a><a href="${ADDON.wago}">Wago</a><a href="${ADDON.wowi}">WoWInterface</a><a href="${t.guide[0]}">${t.guide[1]}</a></div>
-  </div>
-  <div class="addons reveal">${addons.filter(a => a[5] === 'rec').map(addonRow(t)).join('')}</div>
-  <details class="more"><summary>${t.more}<span>${addons.filter(a => a[5] === 'opt').map(a => a[1]).join(' · ')}</span></summary>
-    <div class="addons">${addons.filter(a => a[5] === 'opt').map(addonRow(t)).join('')}</div></details>
-</div></section>
-
 <section id="faq"><div class="wrap narrow">
-  <h2 class="head reveal">${t.faqTitle}</h2>
-  <div class="faq">${t.faq.map(([q, a], i) => `
-    <details class="reveal"${i ? '' : ' open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}
+  <h2 class="head">${t.faqTitle}</h2>
+  <div class="faq">${t.faq.map(([q, a]) => `
+    <details><summary>${q}</summary><p>${a}</p></details>`).join('')}
   </div>
-  <p class="note">${feedback[t.lang === 'en' ? 'en' : 'zh']}</p>
+  <p class="note">${feedback[lang]}</p>
 </div></section>
 </main>`
   return page(t, body, {path: t.path})
@@ -692,7 +502,7 @@ ${hosting(t, lang)}
 function guide(t, otherPath, os) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage, logos: LOGOS, feedback: feedback[lang], os})
+  const body = guideBody(t, {ids: setupIds[lang], mcpUrl: MCP_URL, appHref, logos: LOGOS, feedback: feedback[lang], os})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
