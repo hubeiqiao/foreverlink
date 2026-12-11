@@ -17,6 +17,41 @@ class OperationsTests(unittest.TestCase):
         self.assertIn('workflow_call:', wowi)
         self.assertNotIn('workflow_run:', wowi)
 
+    def test_excluded_history_including_group_breakdowns_is_logged(self):
+        import contextlib
+        import io
+        from history_outbox import HistoryOutbox
+
+        with tempfile.TemporaryDirectory() as directory:
+            queue = HistoryOutbox(Path(directory) / 'outbox.sqlite3', 'fixture')
+            self.addCleanup(queue.close)
+            queue.capture({}, {'1:9:100': {'key': '1:9:100', 'eventTime': 1, 'raid': {'players': []}}})
+            _, cursor = queue.attach({'currentCharacter': 'fixture'})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                queue.acknowledge(cursor, 1)
+            self.assertIn('Cloud history excluded 1 records (activity, encounters or group breakdowns)', err.getvalue())
+            self.assertEqual(queue.attach({'currentCharacter': 'fixture'})[1], 0)
+
+    def test_a_rebuilt_encounter_with_its_group_breakdown_replaces_the_queued_copy(self):
+        from history_outbox import HistoryOutbox
+
+        state = {'currentCharacter': 'fixture'}
+        with tempfile.TemporaryDirectory() as directory:
+            queue = HistoryOutbox(Path(directory) / 'outbox.sqlite3', 'fixture')
+            self.addCleanup(queue.close)
+            queue.capture({}, {'1:9:100': {'key': '1:9:100', 'eventTime': 1}})
+            sent, cursor = queue.attach(state)
+            self.assertNotIn('raid', sent['combat']['encounters'][0])
+            # Rebuilt while that batch is in flight, then the old batch is acknowledged.
+            queue.capture({}, {'1:9:100': {'key': '1:9:100', 'eventTime': 1, 'raid': {'players': [{'name': 'A'}]}}})
+            queue.acknowledge(cursor)
+            resent, _ = queue.attach(state)
+            self.assertEqual(resent['combat']['encounters'][0]['raid']['players'][0]['name'], 'A')
+            # A copy without the breakdown never replaces one with it.
+            queue.capture({}, {'1:9:100': {'key': '1:9:100', 'eventTime': 1}})
+            self.assertIn('raid', queue.attach(state)[0]['combat']['encounters'][0])
+
     def test_global_retry_after_survives_a_new_uploader(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'pause'

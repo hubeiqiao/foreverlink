@@ -250,6 +250,41 @@ test('Live item levels fill the card and loadout without a gear catalog', () => 
   }
 })
 
+test('A BagBrother save written after the last live equip record keeps live item levels for the same items', () => {
+  const id = 'aaaa1111-h'
+  // Logout: the live equip record is ~50 s older than the BagBrother save, so the saved equipment wins.
+  const savedUTC = '2026-12-11T05:08:33Z', liveAt = Date.parse('2026-12-11T05:07:46Z') / 1000
+  const snap = {savedUTC: {'aaaa1111-BagBrother': savedUTC}, characters: [{id, job: 'HUNTER', level: 60,
+    equipment: [{slot: 1, id: 900, count: 1, enchant: 1503}, {slot: 2, id: 901, count: 1}, {slot: 3, id: 999, count: 1},
+      {slot: 5, id: 904, count: 1, enchant: null}]}]}
+  const state = projectLive({characters: {[id]: {sections: {equip: {source: 'general.log', eventTime: liveAt, data: {items: [
+    [1, 900, {name: 'Fixture Helm', itemLevel: 63, enchant: 1503, enchantText: 'Fixture Arcanum', cur: 50, max: 60}],
+    [2, 901, {name: 'Fixture Neck', itemLevel: 60, enchant: 0}],
+    [3, 902, {name: 'Fixture Shoulders', itemLevel: 58}],
+    [5, 904, {name: 'Fixture Chest', itemLevel: 61, enchant: 1891}],
+  ]}}}}}})
+  const input = assembleState(snap, state, {source: 'test', quests: {}, npcs: {}, objects: {}, items: {}})
+  assert.equal(input.gear, undefined)
+  for (const [tool, args] of [['character', {view: 'detail'}], ['readiness', {view: 'loadout'}]]) {
+    const result = callTool(resolveTool(tool, args), args, input, liveAt + 120).structuredContent
+    const rows = Object.fromEntries(result.equipment.map(row => [row.slot, row]))
+    assert.equal(rows[1].src, 'SavedVariables:BagBrother', tool)
+    assert.deepEqual([rows[1].itemLevel, rows[1].name, rows[1].enchant.id, rows[1].enchant.text], [63, 'Fixture Helm', 1503, 'Fixture Arcanum'])
+    assert.equal(rows[1].cur, undefined) // durability can change after the live record
+    assert.deepEqual([rows[2].itemLevel, rows[2].name, rows[2].enchant], [60, 'Fixture Neck', 'none'])
+    // A different item in the slot: nothing is carried over.
+    assert.equal(rows[3].itemLevel, undefined)
+    assert.notEqual(rows[3].name, 'Fixture Shoulders')
+    // The saved link said no enchant: the live enchant does not override it.
+    assert.deepEqual([rows[5].itemLevel, rows[5].enchant], [61, 'none'])
+    assert.deepEqual(result.card.equipment.map(row => row.itemLevel), [63, 61, 60, null], tool)
+    assert.equal(result.card.itemLevel, 61.3, tool)
+  }
+  const upgrades = callTool('gear_upgrades', {}, input, liveAt + 120).structuredContent
+  assert.deepEqual(Object.fromEntries(upgrades.slots.flatMap(slot => slot.current).map(row => [row.item, row.itemLevel])),
+    {900: 63, 901: 60, 999: null, 904: 61})
+})
+
 test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {
   const id = snapshot.characters[0].id
   const at = live.characters[id].sections.equip.eventTime

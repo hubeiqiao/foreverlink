@@ -131,20 +131,39 @@ function equipped(snapChar, liveChar, snapshot, liveOnly) {
   const sec = liveChar?.sections?.equip
   const savedKey = snapChar?.id ? snapChar.id.split('-')[0] + '-BagBrother' : null
   const savedAt = Date.parse(snapshot?.savedUTC?.[savedKey]) / 1000 || 0
-  if (Array.isArray(sec?.data?.items) && (liveOnly || (sec.eventTime || 0) >= savedAt)) {
+  const liveItems = Array.isArray(sec?.data?.items) ? sec.data.items.map(([slot, id, capture]) => {
+    const detail = typeof capture === 'number' ? {itemLevel: capture} : capture ?? {}
+    return {...detail, slot, id, ...(!detail.enchantUnknown ? {enchant: detail.enchant || null} : {})}
+  }) : null
+  if (liveItems && (liveOnly || (sec.eventTime || 0) >= savedAt)) {
     const from = sec.source === 'savedvariables' ? 'ForeverLink saved equipment' : 'ForeverLink live equipment'
     const src = (sec.source || 'ForeverLink') + '/equip'
     const at = sec.eventTime ? new Date(sec.eventTime * 1000).toISOString() : null
-    const items = sec.data.items.map(([slot, id, capture]) => {
-      const detail = typeof capture === 'number' ? {itemLevel: capture} : capture ?? {}
-      return {...detail, slot, id, ...(!detail.enchantUnknown ? {enchant: detail.enchant || null} : {})}
-    })
-    return {items, from, src, at}
+    return {items: liveItems, from, src, at}
   }
-  if (!liveOnly && snapChar?.equipment) return {items: snapChar.equipment, from: 'BagBrother saved equipment', src: 'SavedVariables:BagBrother',
-    at: snapshot?.savedUTC?.[savedKey] ?? null,
+  if (!liveOnly && snapChar?.equipment) return {items: withLiveDetail(snapChar.equipment, liveItems), from: 'BagBrother saved equipment',
+    src: 'SavedVariables:BagBrother', at: snapshot?.savedUTC?.[savedKey] ?? null,
     note: 'Saved at /reload, logout or exit; items swapped since then are not shown.'}
   return null
+}
+
+// BagBrother saves a bare item link: no item level, name or equip location. It usually saves at logout, shortly
+// after the last live equip record, so it wins on time. The live detail of the same item in the same slot is still
+// valid; durability is not carried over because it can change after that record. The saved enchant wins when the
+// link carried one; the live one fills in only when the link was collapsed to a bare item ID.
+const LIVE_ITEM_DETAIL = ['itemLevel', 'name', 'displayName', 'suffixID', 'equipLoc', 'subclass']
+function withLiveDetail(saved, live) {
+  if (!live?.length) return saved
+  const bySlot = new Map(live.map(row => [row.slot, row]))
+  return saved.map(row => {
+    const match = bySlot.get(row.slot)
+    if (!match || row.id == null || match.id !== row.id) return row
+    const out = {...row}
+    for (const key of LIVE_ITEM_DETAIL) if (out[key] === undefined && match[key] !== undefined) out[key] = match[key]
+    if (out.enchant === undefined && !match.enchantUnknown) out.enchant = match.enchant
+    if (out.enchant != null && out.enchant === match.enchant && match.enchantText) out.enchantText = match.enchantText
+    return out
+  })
 }
 
 function itemName(gear, db, snapshot, char, id, lang, clientName) {

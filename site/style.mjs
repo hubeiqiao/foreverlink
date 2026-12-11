@@ -219,8 +219,8 @@ ${tabRules('os', ['windows', 'mac'])}
 .os { margin: 0; justify-content: flex-start; }
 .os label { padding-inline: 18px; }
 
-/* Approval: the three real screens, in order */
-.screens { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+/* Approval: the two real screens, in order */
+.screens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .screen { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 172px; padding: 8px 8px 12px; border-radius: 16px; text-align: center; font-size: .8125rem; background: linear-gradient(180deg, var(--panel), var(--raise)); box-shadow: var(--lift); }
 .screen:not(:last-child)::after { content: "→"; position: absolute; top: 50%; right: -18px; translate: 0 -50%; color: var(--gold); font-size: 1rem; }
 .screen.local { box-shadow: 0 0 0 1px rgba(231,194,124,.35), 0 16px 40px -12px rgba(0,0,0,.55); }

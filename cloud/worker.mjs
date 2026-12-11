@@ -19,9 +19,10 @@ const pageHeaders = {
   ...noStore, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
-function page(html, redirect, status = 200, headers, challenge = false) {
+function page(html, redirect, status = 200, headers, challenge = false, scriptHash) {
   const action = redirect === 'self' ? "'self'" : redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
-  const widget = challenge ? ' script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com;' : ''
+  const widget = challenge ? ' script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com;'
+    : scriptHash ? ` script-src '${scriptHash}';` : ''
   return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
     'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${action}; frame-ancestors 'none'; base-uri 'none';${widget}`,
   }})
@@ -514,7 +515,14 @@ async function companionConnect(req, env, url) {
   return json(200, approval.finish_origin === url.origin ? {receipt: approval.receipt} : approval)
 }
 
-function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf) {
+// The confirmation page presses its own Connect button: a same-origin POST that carries the CSRF proof and the
+// browser cookie, so /connect/finish validates it exactly like a click. The button stays as the fallback.
+const connectFinishScript = "document.getElementById('connect').click();"
+let connectFinishHash
+const connectFinishScriptHash = async () => connectFinishHash ??= 'sha256-' + btoa(String.fromCharCode(
+  ...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(connectFinishScript)))))
+
+async function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf) {
   const t = strings[language(req)]
   const zh = t.lang === 'zh-CN'
   const title = t.title(t.provider(provider))
@@ -541,10 +549,11 @@ function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf)
 <input type="hidden" name="request" value="${id}">
 <input type="hidden" name="receipt" value="${receipt}">
 <input type="hidden" name="csrf" value="${csrf}">
-<button class="primary" name="decision" value="connect" type="submit">${zh ? '连接' : 'Connect'}</button>
+<button class="primary" id="connect" name="decision" value="connect" type="submit">${zh ? '连接' : 'Connect'}</button>
 <button class="quiet" name="decision" value="cancel" type="submit">${t.cancel}</button>
-</form></main></html>`,
-  flow.redirect, 200, {'Referrer-Policy': 'origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
+</form><script>${connectFinishScript}</script></main></html>`,
+  flow.redirect, 200, {'Referrer-Policy': 'origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, false,
+  await connectFinishScriptHash())
 }
 
 async function connectFinish(req, env, url) {

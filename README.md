@@ -51,7 +51,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
    Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
 
    In Claude, download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin), open **Customize → Plugins → Add → Upload plugin**, then choose **Connect** under **ForeverLink → Connectors**. In other AI apps that support remote MCP, add the same server URL with OAuth and click **Connect**.
-5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**. Return to your AI app and ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink (or the name you chose).
+5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink (or the name you chose).
 
 If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
@@ -152,7 +152,7 @@ Paste the [setup prompt](docs/SETUP_PROMPT.md) into Claude Code, Codex, or Gemin
 **ForeverLink Cloud from source**
 
 ```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector and selecting Connect in ChatGPT. Guide me through Approve on this computer, Allow and connect, and the final Connect, then test the connection.
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector and selecting Connect in ChatGPT. Guide me through Approve on this computer and Allow and connect, then test the connection.
 ```
 
 **Your own Cloudflare account**

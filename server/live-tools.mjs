@@ -124,7 +124,12 @@ export function feedStatus(live, c, now) {
   const hbAge = age(hb?.at, now)
   const addonAge = age(lastAddonRecord(c), now)
   let status, explain
-  if (hbAge === null || hbAge > HEARTBEAT_OK) {
+  if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
+    // The companion's last report said the game had closed. Cloud uploads stop then to save quota, so the
+    // heartbeat ages without anything being wrong.
+    status = 'game_closed'
+    explain = 'The game was closed at the companion\'s last report. Data is from the last play session. The companion reports again when the game starts; if the player is in game now and nothing updates, the ForeverLink helper is not running on that computer.'
+  } else if (hbAge === null || hbAge > HEARTBEAT_OK) {
     status = 'companion_offline'
     explain = 'The companion stopped reporting. Data is from its last capture. If the player reinstalled ForeverLink or set it up on another computer, tell them to reconnect ForeverLink in this AI app so it reads the new setup.'
   } else if (hb.gameRunning === false) {

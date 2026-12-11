@@ -1694,7 +1694,7 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
       const flow = f.flow(client, callbacks[0], {resource: issuer + '/mcp'})
       const screenshotDir = process.env.FOREVERLINK_CONNECT_SCREENSHOTS
       const cloudPosts = []
-      let callback
+      let callback, finishPage
       const checkHeadings = async (page, surface, locale, width, screenshot = true) => {
         await page.evaluate(() => document.fonts.ready)
         const findings = await page.locator('main :is(h1, h2, h3, h4, h5, h6, legend)').evaluateAll(headings => {
@@ -1728,7 +1728,7 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
         assert.equal((await context.cookies()).length, 0, 'fresh browser context has no cookies')
         const page = await context.newPage()
         page.setDefaultTimeout(10_000)
-        await page.route('**/*', async route => {
+        await context.route('**/*', async route => {
           const request = route.request()
           const url = new URL(request.url())
           if (url.origin === helperOrigin) return route.continue()
@@ -1747,7 +1747,9 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           }
           const outgoing = Object.fromEntries(response.headers)
           if (outgoing['set-cookie']) outgoing['set-cookie'] = response.headers.getSetCookie().join('\n')
-          await route.fulfill({status: response.status, headers: outgoing, body: Buffer.from(await response.arrayBuffer())})
+          const body = Buffer.from(await response.arrayBuffer())
+          if (request.method() === 'POST' && headers.origin === helperOrigin) finishPage = body
+          await route.fulfill({status: response.status, headers: outgoing, body})
         })
         await page.goto(issuer + flow)
         return {context, page}
@@ -1798,18 +1800,26 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
             returningHtml = await response.body()
             await route.fulfill({response})
           }, {times: 1})
+          // Allow and connect is the last click: the Cloud finish page submits itself and lands on the callback.
           await approve.click()
-          const finish = page.getByRole('button', {name: finishLabel, exact: true})
-          await finish.waitFor()
-          assert.equal(new URL(page.url()).origin, issuer)
-          assert.equal(new URL(page.url()).pathname, '/connect/finish')
-          assert.equal(new URL(page.url()).search, '', 'receipt stays out of the Cloud finish URL')
-          assert.equal(await page.getByText('FixtureAccount', {exact: true}).count(), 1)
+          await page.getByText('Fixture callback').waitFor()
           assert.deepEqual(uploads.slice(approveStart), [
             ['POST', '/v1/connect/request', 200], ['PUT', '/snapshot', 204], ['POST', '/v1/connect/approve', 200],
           ])
-          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200]])
-          await checkHeadings(page, 'cloud-finish', locale, width)
+          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
+          const firstCallback = callback.headers.get('Location')
+          // With its script blocked, the same Cloud finish page still offers a working Connect button.
+          const fallback = await context.newPage()
+          fallback.setDefaultTimeout(10_000)
+          await fallback.route(issuer + '/connect/finish', route => route.request().method() === 'GET'
+            ? route.fulfill({contentType: 'text/html; charset=utf-8', body: finishPage, headers: {
+              'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(callbacks[0]).origin}`,
+            }}) : route.fallback())
+          await fallback.goto(issuer + '/connect/finish')
+          const finish = fallback.getByRole('button', {name: finishLabel, exact: true})
+          await finish.waitFor()
+          assert.equal(await fallback.getByText('FixtureAccount', {exact: true}).count(), 1)
+          await checkHeadings(fallback, 'cloud-finish', locale, width)
           // Inspect the actual helper response with its auto-submit script blocked in a separate fixture tab.
           const returning = await context.newPage()
           const returningUrl = helperOrigin + '/__fixture_returning'
@@ -1818,12 +1828,12 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           await returning.goto(returningUrl)
           await checkHeadings(returning, 'helper-returning', locale, width)
           await returning.close()
-          await Promise.all([
-            page.waitForResponse(response => response.url() === issuer + '/connect/finish'),
-            finish.click(),
-          ])
-          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
-          await page.getByText('Fixture callback').waitFor()
+          await finish.click()
+          await fallback.getByText('Fixture callback').waitFor()
+          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200],
+            [issuer, '/connect/finish', 302], [issuer, '/connect/finish', 302]])
+          assert.equal(callback.headers.get('Location'), firstCallback, 'the fallback re-delivers the same code')
+          await fallback.close()
           const redirect = new URL(callback.headers.get('Location'))
           assert.ok(redirect.href.startsWith(callbacks[0] + '?'), 'registered callback')
           assert.equal(redirect.searchParams.get('iss'), issuer)
@@ -1968,7 +1978,7 @@ await test('verified companion handoff previews without a snapshot and connects 
   assert.match(landing, /chatgpt\.com/)
   assert.match(landing, />Connect<\/button>/)
   assert.match(landing, />Cancel<\/button>/)
-  assert.doesNotMatch(landing, /Fixture Realm|<script|<meta[^>]+refresh/)
+  assert.doesNotMatch(landing, /Fixture Realm|<meta[^>]+refresh/)
   const chinese = await connectLanding(f, request, receipt, {...request.landing, 'Accept-Language': 'zh-CN'})
   assert.equal(chinese.status, 200)
   const chineseCard = await chinese.text()
@@ -1993,6 +2003,89 @@ await test('verified companion handoff previews without a snapshot and connects 
   assert.equal((await f.mcp(access_token, 'ping')).status, 200)
   assert.equal((await finishPost(f, fields, request.headers)).status, 403)
   assert.equal((await f.exchange(client, codes[0])).status, 400)
+}, connectVars))
+
+const connectFinishScript = "document.getElementById('connect').click();"
+const scriptHash = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`
+
+await test('an approved landing completes itself through the same-origin Connect form', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const request = await startConnect(f, f.flow(client))
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const {receipt} = await (await approveConnect(f, request, owner)).json()
+  for (const [lang, label] of [['en', 'Connect'], ['zh-CN', '连接']]) {
+    const landed = await connectLanding(f, request, receipt, {...request.landing, 'Accept-Language': lang})
+    assert.equal(landed.status, 200)
+    const html = await landed.text()
+    // The only script presses the visible Connect button of the relative /connect/finish form.
+    assert.match(html, new RegExp(`<form class="actions" method="post" action="/connect/finish">[^]*?<button class="primary" id="connect" name="decision" value="connect" type="submit">${label}</button>\\s*<button class="quiet" name="decision" value="cancel" type="submit">[^<]+</button>\\s*</form><script>${connectFinishScript.replace(/[.()]/g, '\\$&')}</script></main>`))
+    assert.equal(html.match(/<script/g).length, 1)
+    assert.doesNotMatch(html, /<noscript|<button[^>]*\bhidden\b|<meta[^>]+refresh/)
+    const policy = landed.headers.get('Content-Security-Policy')
+    assert.ok(policy.includes(`script-src ${scriptHash(connectFinishScript)};`), policy)
+    assert.match(policy, /default-src 'none';[^]*form-action 'self' https:\/\/chatgpt\.com;/)
+  }
+  // The script submission arrives as an ordinary same-origin POST: it needs this Origin, the CSRF field and the cookie.
+  const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
+  assert.equal((await finishPost(f, fields, request.headers, loopbackOrigin)).status, 403)
+  assert.equal((await finishPost(f, fields, {})).status, 403)
+  const {csrf, ...unsigned} = fields
+  assert.equal((await finishPost(f, unsigned, request.headers)).status, 403)
+  const code = await f.callbackCode(await finishPost(f, fields, request.headers))
+  assert.equal(code.split('.')[2], request.id)
+  assert.equal((await f.exchange(client, code)).status, 200)
+}, connectVars))
+
+await test('no self-completing landing before approval, for another request, or after expiry', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const refused = async response => {
+    assert.equal(response.status, 403)
+    const html = await response.text()
+    assert.doesNotMatch(html, /<script|\/connect\/finish|name="csrf"/)
+    assert.doesNotMatch(response.headers.get('Content-Security-Policy') ?? '', /script-src/)
+  }
+  const pending = await startConnect(f, f.flow(client))
+  await refused(await connectLanding(f, pending, 'X'.repeat(43)))
+  const first = await startConnect(f, f.flow(client, callbacks[0], {state: 'first'}))
+  const second = await startConnect(f, f.flow(client, callbacks[0], {state: 'second'}), first.headers)
+  const {receipt} = await (await approveConnect(f, first, owner)).json()
+  // Another request in the same browser, or another browser, cannot use this receipt.
+  await refused(await connectLanding(f, second, receipt))
+  const other = await startConnect(f, f.flow(client, callbacks[0], {state: 'other'}))
+  await refused(await connectLanding(f, first, receipt, other.landing))
+  const expiring = await startConnect(f, f.flow(client, callbacks[0], {state: 'expiring'}))
+  const late = await (await approveConnect(f, expiring, owner)).json()
+  const fields = finishFields(expiring.id, late.receipt, await (await connectLanding(f, expiring, late.receipt)).text())
+  await (await f.registry()).expireConnect(expiring.id)
+  await refused(await connectLanding(f, expiring, late.receipt))
+  assert.equal((await finishPost(f, fields, expiring.headers)).status, 403)
+}, connectVars))
+
+await test('pairing-code consent keeps its labels and never completes on its own', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const account = await f.signUp()
+  assert.equal((await f.put('/snapshot', account.upload_token, connectSnapshot)).status, 204)
+  const noScript = response => {
+    assert.doesNotMatch(response.headers.get('Content-Security-Policy'), /script-src/)
+  }
+  for (const [lang, code, next, allow] of [['en', 'Pairing code', 'Continue', 'Allow read access'], ['zh-CN', '配对码', '继续', '允许读取']]) {
+    const headers = {'Accept-Language': lang}
+    const consentPage = await f.request(f.flow(client), {headers})
+    noScript(consentPage)
+    const html = await consentPage.text()
+    assert.match(html, new RegExp(`aria-label="${code}"[^]*?>${next}</button>`))
+    assert.doesNotMatch(html, /<script/)
+    const cookie = {Cookie: consentPage.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')}
+    const preview = await f.preview(f.flow(client), await f.pair(account), {...headers, ...cookie})
+    assert.equal(preview.status, 200)
+    noScript(preview)
+    const confirmation = await preview.text()
+    assert.match(confirmation, new RegExp(`<button class="primary" type="submit">${allow}</button>`))
+    assert.doesNotMatch(confirmation, /<script|\/connect\/finish/)
+  }
 }, connectVars))
 
 await test('body-only landing refuses other browsers and issuers, and the original browser can cancel', () => runtime(async f => {
@@ -3304,6 +3397,57 @@ await test('acknowledged timeline deltas remain queryable beyond the current liv
   const response = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'activity', arguments: {view: 'dungeon'}})).json()
   const events = response.result.structuredContent.events
   assert.deepEqual(events.map(item => item.at), [at - 30, at - 120, at - 180].map(seconds => new Date(seconds * 1000).toISOString()))
+}))
+
+await test('history keys in the companion\'s own shapes are stored, and a 20-member boss attempt reaches the group view', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Math.floor(Date.now() / 1000)
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  // companion/live.py keys a skill-up with its fractional log-line time; the timeline delta carries it to Cloud.
+  const lineTime = at - 300 + 0.125
+  const skillup = {key: `skill:171:250:${lineTime}`, kind: 'skillup', source: 'general.log:console', eventTime: lineTime,
+    observedAt: lineTime, data: {skillId: 171, from: 249, to: 250}}
+  const farm = {id: 'fixture-a', events: [{...skillup, kind: 'timeline', data: {}, recent: skillup}]}
+  // A failed 20-member boss attempt shaped like a companion 0.4.16 record (synthetic names and numbers).
+  const start = at - 200.125
+  const players = Array.from({length: 20}, (_, i) => ({name: `Member${i}`, ...(i === 0 ? {self: true} : {}),
+    damage: 20000 + i, petDamage: i % 4 ? 0 : 900, healing: i % 5 ? 0 : 30000, overheal: i % 5 ? 0 : 9000, absorbs: 0,
+    taken: 15000 + i, interrupts: i % 7 ? 0 : 1, dispels: 0, casts: 80 + i, activePct: 71.4,
+    deaths: [[null, 130.5]], takenBy: [[3001, 9000, 4], [3002, 4000, 2], [0, 2000, 9]], interrupted: i % 7 ? [] : [[3003, 1]],
+    avoidable: [[3001, 4], [3002, 2]]}))
+  const encounter = {key: `3337:242:${Math.round(start * 1000)}`, id: 3337, encounter: 'Fixture Boss', difficulty: 242,
+    instance: 'Fixture Raid', start, eventTime: at - 70, duration: 130.801, success: false, damage: 20000, petDamage: 900,
+    petDamageObserved: true, deaths: 1, petDeaths: 0, ownerEvents: 160,
+    abilities: [{id: 75, name: 'Fixture Shot', pet: false, damage: 20000}],
+    casts: {total: 80, perMinute: 36.7, petTotal: 0, activePct: 71.4, idleSeconds: 37.4, longestGapSeconds: 9.1, longestGapAt: 60.2,
+      abilities: [{id: 75, name: 'Fixture Shot', casts: 80, firstAt: 0.4}]},
+    mana: {bucketSeconds: 10, pct: [100, 90, null, 70], minPct: 70, below10At: null, gains: {count: 0, total: 0}},
+    taken: {total: 15000, abilities: [{id: 3001, name: 'Fixture Breath', damage: 9000, hits: 4}], killedBy: [{id: 3001, name: 'Fixture Breath', at: 130.5}]},
+    split: {owner: {boss: 18000, adds: 2000}, pet: {boss: 900, adds: 0}}, rank: {rank: 3, players: 20, sharePct: 5.1}, threat: null,
+    raid: {players, totals: {damage: 400190, healing: 120000, overheal: 36000, absorbs: 0, deaths: 20, unattributedPetDamage: 0},
+      abilities: [[3001, 180000, 80, 20], [3002, 80000, 40, 20]], pace: {bucketSeconds: 30, dps: [3000, 3100, 2900, 3050, 1200]},
+      spells: [[3001, 'Fixture Breath'], [3002, 'Fixture Sweep'], [3003, 'Fixture Bolt']]}}
+  const call = async args => (await (await f.mcp(tokens.access_token, 'tools/call', {name: 'combat', arguments: args})).json())
+    .result.structuredContent
+  // A group breakdown over the 32 KiB row cap (control characters escape to six bytes each in JSON). Its owner
+  // summary is kept; the rejected group row must be counted, never dropped silently.
+  const control = n => '\u0001'.repeat(n)
+  const oversized = {...encounter, key: `3337:242:${Math.round(start * 1000) - 600_000}`, start: start - 600, eventTime: at - 670,
+    raid: {...encounter.raid, players: Array.from({length: 40}, () => ({name: control(36), damage: 1})),
+      spells: Array.from({length: 96}, (_, i) => [4000 + i, control(40)])}}
+  const fight = await f.put('/live', owner.upload_token, {...live, farm, combat: {id: 'fixture-a', encounters: [encounter, oversized]}})
+  assert.equal(fight.status, 204)
+  assert.equal(fight.headers.get('X-ForeverLink-History-Excluded'), '1')
+  const owned = await call({view: 'encounters'})
+  assert.deepEqual(owned.encounters.map(row => row.start).sort(), [oversized.start, start].sort())
+  const group = await call({view: 'group', anonymous: true})
+  assert.equal(group.encounter.key, encounter.key)
+  assert.equal(group.otherEncounters.length, 0)
+  assert.equal(group.players.length + (group.nextOffset ? 5 : 0), 20)
+  assert.ok(!/Member\d/.test(JSON.stringify(group)), 'anonymous view replaces every name')
 }))
 
 await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {

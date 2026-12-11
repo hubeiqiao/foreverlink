@@ -21,6 +21,10 @@ class HistoryOutbox:
         if not (farm or combat):
             return
         with self.db:
+            # A re-read encounter that gained its group breakdown replaces a queued copy without one. The copy
+            # gets a new sequence number, so an acknowledgement of a batch that held the old copy keeps it.
+            self.db.executemany("DELETE FROM events WHERE kind = 'combat' AND key = ? AND instr(body, '\"raid\":') = 0",
+                                ((key,) for key, row in combat.items() if 'raid' in row))
             self.db.executemany('INSERT OR IGNORE INTO events(kind, key, body) VALUES (?, ?, ?)',
                                 ((kind, key, json.dumps(row, ensure_ascii=False, separators=(',', ':')))
                                  for kind, rows in (('farm', farm), ('combat', combat))
@@ -51,8 +55,11 @@ class HistoryOutbox:
 
     def acknowledge(self, watermark, excluded=0):
         if excluded:
-            print(f'Cloud history excluded {excluded} records outside its schema or retention window. '
-                  f'云历史记录有 {excluded} 条超出格式或保存期限。', file=sys.stderr, flush=True)
+            # The Worker counts activity events, encounter summaries and group breakdowns alike.
+            print(f'Cloud history excluded {excluded} records (activity, encounters or group breakdowns) outside its '
+                  f'schema, size limit or retention window. '
+                  f'云历史记录有 {excluded} 条（活动、战斗或团队明细）超出格式、大小上限或保存期限。',
+                  file=sys.stderr, flush=True)
         if watermark:
             with self.db:
                 self.db.execute('DELETE FROM events WHERE seq <= ?', (watermark,))
