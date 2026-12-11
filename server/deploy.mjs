@@ -142,7 +142,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       CLOUD_GLOBAL_DAILY_UPLOADS: String(globalRequestLimit(env, 'upload')),
       CLOUD_GLOBAL_DAILY_STATUS: String(globalRequestLimit(env, 'status')),
       CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),
-      ...Object.fromEntries(['CONNECT_LOCAL', 'CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
+      ...Object.fromEntries(['CONNECT_LOCAL', 'CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_MUSE_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
         'CLOUD_PREVIOUS_SIGNING_KEY_ID', 'CLOUD_PREVIOUS_SIGNING_KEY_UNTIL', 'CLOUD_SIGNUP_DAILY', 'CLOUD_ARMORY_DAILY',
         'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
         .filter(key => env[key] !== undefined).map(key => [key, env[key]])),

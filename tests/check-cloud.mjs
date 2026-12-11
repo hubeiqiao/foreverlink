@@ -233,7 +233,7 @@ const options = {
     REGISTRY: {className: 'CloudRegistry', useSQLite: true},
   },
   bindings: {CLOUD_ORIGIN: host, CLOUD_ENABLED: '1', CLOUD_SIGNING_KEY: 'synthetic-key-material-for-local-tests-only',
-    CLOUD_OPENAI_CHALLENGE: 'synthetic-domain-proof'},
+    CLOUD_OPENAI_CHALLENGE: 'synthetic-domain-proof', CLOUD_MUSE_CHALLENGE: 'a'.repeat(64)},
 }
 
 async function runtime(run, vars = {}, extra = {}) {
@@ -338,6 +338,11 @@ await runtime(async f => {
     assert.match(html, ['/support', '/'].includes(policy) ? /github\.com\/.*\/issues/ : /<h1>ForeverLink Cloud (privacy|terms)<\/h1>/)
   }
   assert.equal(await (await f.request('/.well-known/openai-apps-challenge')).text(), 'synthetic-domain-proof')
+  const muse = await f.request('/.well-known/muse-challenge/' + 'a'.repeat(64))
+  assert.equal(muse.status, 200)
+  assert.equal(muse.headers.get('content-type'), 'text/plain')
+  assert.equal(await muse.text(), 'muse-challenge=' + 'a'.repeat(64))
+  assert.notEqual((await f.request('/.well-known/muse-challenge/' + 'b'.repeat(64))).status, 200)
   const metadata = await (await f.request('/.well-known/oauth-authorization-server')).json()
   const protectedMetadata = await (await f.request('/.well-known/oauth-protected-resource/mcp')).json()
   assert.equal(metadata.issuer, host)
