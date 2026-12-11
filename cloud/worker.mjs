@@ -9,7 +9,7 @@ import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirectProvider, registrationProvider, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -204,10 +204,9 @@ async function register(req, env, url) {
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
   const redirectUris = data.redirect_uris
-  const provider = Array.isArray(redirectUris) && redirects.get(redirectUris[0])
-  if (!provider || redirectUris.length > 6 || !redirectUris.every(redirect => redirects.get(redirect) === provider)) {
+  if (!registrationProvider(redirectUris)) {
     return fail(400, 'invalid_redirect_uri',
-      'Register a supported callback: ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy or a loopback address. All callbacks must belong to the same provider.')
+      'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
   if (!clientMethods.includes(method) || (data.grant_types !== undefined &&
@@ -347,14 +346,14 @@ function codeFields(t, entry, autofocus) {
     <p class="hint" id="pair-hint">${t.hint}</p>`
 }
 
-function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked, challenge, local) {
+function consent(lang, redirect, providerName, message = '', status = 200, headers, confirmation, entry, linked, challenge, local) {
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
   if (linked && !confirmation && !entry) {
     confirmation = {...linked, ticket: null}
   }
   message = t.messages[message] ?? message
-  const provider = t.provider(redirects.get(redirect))
+  const provider = t.provider(providerName)
   const reviewerOnly = reviewOnly(redirect)
   const detail = confirmation && (confirmation.label
     ? t.character(escapeHtml(confirmation.label))
@@ -483,10 +482,10 @@ async function companionConnect(req, env, url) {
   return receipt ? json(200, {receipt}) : fail(409, 'connect_retry', 'Retry the approval or start a new connection.')
 }
 
-function connectConfirmation(req, flow, identity, id, receipt, csrf) {
+function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf) {
   const t = strings[language(req)]
   const zh = t.lang === 'zh-CN'
-  const title = t.title(t.provider(redirects.get(flow.redirect)))
+  const title = t.title(t.provider(provider))
   const label = identity.level ? (zh ? t.armoryLevel(identity.level, identity.job, ' · ')
     : [`Level ${identity.level}`, identity.job].filter(Boolean).join(' '))
     : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
@@ -532,7 +531,7 @@ async function connectFinish(req, env, url) {
     const identity = await accountStub(env, pending.account).connectDetails(id, pending.generation, pending.version)
     if (!identity) return empty(403)
     const proof = await sign(env, JSON.stringify(['connect-finish', url.origin, id, receipt, cookie]))
-    return connectConfirmation(req, pending.flow, identity, id, receipt, proof)
+    return connectConfirmation(req, pending, identity, id, receipt, proof)
   }
   if (!csrf || !['connect', 'cancel'].includes(decision)) return empty(403)
   const landing = await digest('connect-landing:' + cookie)
@@ -555,7 +554,8 @@ async function authorize(req, env, url) {
   if (url.search.length > 4096) return empty(400)
   const query = url.searchParams
   const id = query.get('client_id'), redirect = query.get('redirect_uri'), state = query.get('state')
-  if (new Set(query.keys()).size !== query.size || !validId(id) || !redirects.has(redirect) ||
+  const callbackProvider = redirectProvider(redirect)
+  if (new Set(query.keys()).size !== query.size || !validId(id) || !callbackProvider ||
       (state !== null && state.length > 1024)) return empty(400)
   const client = await registry(env).client(id)
   if (!registeredRedirect(client, redirect) || !sameIssuer(client, url)) return empty(400)
@@ -565,11 +565,13 @@ async function authorize(req, env, url) {
     (query.has('scope') && query.get('scope') !== scope) ||
     (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return empty(400)
   const lang = language(req)
+  const provider = registrationProvider(client.redirectUris) ?? callbackProvider
+  const renderConsent = consent.bind(null, lang, redirect, provider)
   // Glama may only receive the reviewer account, so a linked browser gets no one-click option there.
   const reviewerOnly = reviewOnly(redirect)
   const linked = reviewerOnly ? null : await browserLink(req, env, url)
   const show = (message, status, headers, confirmation, entry) =>
-    consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked,
+    renderConsent(message, status, headers, confirmation, entry, confirmation ? undefined : linked,
       reviewerOnly ? undefined : challengeKey(env))
   const flow = {client: id, redirect, challenge, origin: url.origin}
   const local = connectEnabled(env) && !reviewerOnly
@@ -582,8 +584,8 @@ async function authorize(req, env, url) {
     const browser = await digest(nonce)
     const landing = await digest('connect-landing:' + nonce)
     const request = linked ? undefined : await control.createConnect(await transactionId(browser), tuple,
-      redirects.get(redirect), browser, await digest(landing), await rateKey(req, env))
-    const response = consent(lang, redirect, '', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
+      provider, browser, await digest(landing), await rateKey(req, env))
+    const response = renderConsent('', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
       undefined, undefined, linked, challengeKey(env), request)
     if (request) response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
     return response
@@ -604,33 +606,33 @@ async function authorize(req, env, url) {
     const result = await issue(() => 'ok', true)
     return result === 'ok' ? authorizationResponse(url.origin, redirect, state, 'error', 'access_denied') : empty(403)
   }
-  if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return consent(lang, redirect, invalidPairMessage, 403)
+  if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return renderConsent(invalidPairMessage, 403)
   if (input.unlink === '1') {
     if (local && !transaction) return empty(403)
     if (linked) await accountStub(env, linked.account).unlink(linked.id)
-    return consent(lang, redirect, '', 200, {'Set-Cookie': clearBrowser})
+    return renderConsent('', 200, {'Set-Cookie': clearBrowser})
   }
   if (input.link === '1') {
-    if (!linked) return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
+    if (!linked) return renderConsent('This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
     const grant = random(16)
     const code = await credential(env, 'c', linked.account, grant)
     const outcome = await issue(() => accountStub(env, linked.account).linkAuthorize(linked.id, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL}))
     if (outcome === 'closed') return empty(403)
     if (outcome === 'limit') return show('This account has too many connections. Disconnect an existing connection first.', 429)
-    if (outcome !== 'ok') return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
+    if (outcome !== 'ok') return renderConsent('This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
     return authorizationResponse(url.origin, redirect, state, 'code', code.value)
   }
 
   // Reviewer confirmations keep their original OAuth URL binding and never claim a player transaction.
   const ticketMessage = (hash, isReview) => JSON.stringify(['confirm', isReview ? url.href : transaction ?? url.href, hash])
-  const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
+  const invalidPair = () => renderConsent(invalidPairMessage, 403)
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) {
     if (local && !transaction) return empty(403)
-    return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, redirect, input, transaction)
+    return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, input, transaction, lang, renderConsent)
   }
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
     if (local && !transaction) return empty(403)
-    return reviewerOnly ? invalidPair() : armoryConfirm(req, env, url, redirect, state, input.confirmation, flow, issue, transaction)
+    return reviewerOnly ? invalidPair() : armoryConfirm(env, url, state, input.confirmation, flow, issue, transaction, lang, renderConsent)
   }
   const review = reviewAccess(env)
   if (!Object.hasOwn(input, 'confirmation')) {
@@ -640,7 +642,7 @@ async function authorize(req, env, url) {
     const isReview = Boolean(review && value && sameSecret(value, review.code))
     if (local && !transaction && !isReview) return empty(403)
     const outcome = await control.probePair(await rateKey(req, env), hashes, isReview)
-    if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
+    if (outcome.retry) return renderConsent('Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
     if ((!outcome.account && !outcome.review) || (reviewerOnly && !outcome.review)) return invalidPair()
     const details = outcome.review
       ? await accountStub(env, review.account).reviewDetails()
@@ -648,7 +650,7 @@ async function authorize(req, env, url) {
     if (!details) return invalidPair()
     const confirmedHash = outcome.hash ?? hash
     const signature = await sign(env, ticketMessage(confirmedHash, Boolean(outcome.review)))
-    return consent(lang, redirect, '', 200, undefined, {...details, ticket: confirmedHash + '.' + signature})
+    return renderConsent('', 200, undefined, {...details, ticket: confirmedHash + '.' + signature})
   }
   const proof = /^([\w-]{43})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(input.confirmation)
   if (!proof) return invalidPair()
@@ -668,8 +670,8 @@ async function authorize(req, env, url) {
     ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
     : await issue(() => accountStub(env, account).authorize(hash, grant, code.hash, pending, browser))
   if (outcome === 'closed') return empty(403)
-  if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
-  if (outcome !== 'ok') return consent(lang, redirect, usedPairMessage, 403)
+  if (outcome === 'limit') return renderConsent('This account has too many connections. Disconnect an existing connection first.', 429)
+  if (outcome !== 'ok') return renderConsent(usedPairMessage, 403)
   return authorizationResponse(url.origin, redirect, state, 'code', code.value,
     browser ? {'Set-Cookie': await browserCookie(env, url.origin, account, browser)} : undefined)
 }
@@ -693,11 +695,10 @@ async function humanEnrollment(env, url, token) {
   } catch { return false }
 }
 
-async function armoryLookup(req, env, url, redirect, input, transaction) {
+async function armoryLookup(req, env, url, input, transaction, lang, renderConsent) {
   if (env.CLOUD_SYNTHETIC_ONLY === '1') return empty(403)
-  const lang = language(req)
   const challenge = challengeKey(env)
-  const show = (message, status, headers) => consent(lang, redirect, message, status, headers, undefined, input, undefined, challenge)
+  const show = (message, status, headers) => renderConsent(message, status, headers, undefined, input, undefined, challenge)
   const human = await humanEnrollment(env, url, input['cf-turnstile-response'])
   if (env.CLOUD_ENROLLMENT_CHALLENGE === '1' && !human) {
     return show('Complete the browser verification, then try again.', 403)
@@ -706,26 +707,26 @@ async function armoryLookup(req, env, url, redirect, input, transaction) {
   if (retry) return show('New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': String(retry)})
   const region = input.region ?? 'us'
   const link = (region === 'us' || region === 'eu') && parseArmoryName(input.armory, region)
-  if (!link) return consent(lang, redirect, 'Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
+  if (!link) return renderConsent('Enter the character’s name and surname, like Name Surname.', 400, undefined, undefined, input)
   const result = await fetchArmory(link)
-  if (result.status === 'not_found') return consent(lang, redirect, NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
-  if (result.status !== 'known') return consent(lang, redirect, 'The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
+  if (result.status === 'not_found') return renderConsent(NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
+  if (result.status !== 'known') return renderConsent('The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
   const account = random(16)
   if (!await accountStub(env, account).armoryPending({link, attemptAt: Date.now(), result})) {
-    return consent(lang, redirect, 'Try again in a few minutes.', 503, undefined, undefined, input)
+    return renderConsent('Try again in a few minutes.', 503, undefined, undefined, input)
   }
   const {level, class: job} = result.data
   const label = [armoryName(link), strings[lang].armoryLevel(level, job)].join(', ')
   const ticket = account + '.' + await sign(env, armoryTicketMessage(url, account, transaction))
-  return consent(lang, redirect, '', 200, undefined, {label, ticket})
+  return renderConsent('', 200, undefined, {label, ticket})
 }
 
-async function armoryConfirm(req, env, url, redirect, state, ticket, flow, issue, transaction) {
-  const lang = language(req)
-  const invalid = () => consent(lang, redirect, 'That confirmation has expired. Enter the character again.', 403)
+async function armoryConfirm(env, url, state, ticket, flow, issue, transaction, lang, renderConsent) {
+  const {redirect} = flow
+  const invalid = () => renderConsent('That confirmation has expired. Enter the character again.', 403)
   const [, account, signature] = armoryTicket.exec(ticket)
   if (!await verifySignature(env, armoryTicketMessage(url, account, transaction), signature)) return invalid()
-  if (env.CLOUD_ENROLLMENT_PAUSED === '1') return consent(lang, redirect,
+  if (env.CLOUD_ENROLLMENT_PAUSED === '1') return renderConsent(
     'New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': '300'})
   const receipt = account + '.' + random()
   const proof = await digest(receipt)
@@ -733,7 +734,7 @@ async function armoryConfirm(req, env, url, redirect, state, ticket, flow, issue
   const code = await credential(env, 'c', account, grant)
   const outcome = await issue(() => accountStub(env, account).armorySignup(proof, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL}))
   if (outcome === 'closed') return empty(403)
-  if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
+  if (outcome === 'limit') return renderConsent('This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return invalid()
   const authorization = authorizationResponse(url.origin, redirect, state, 'code', code.value)
   // The regular redirect or ChatGPT continuation URL still uses the registered callback.
