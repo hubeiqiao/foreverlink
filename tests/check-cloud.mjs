@@ -1140,6 +1140,17 @@ await test('wrong reviewer codes fail and count toward the pairing limit', () =>
   assert.equal((await f.submit(flow, reviewCode, 'https://evil.example')).status, 403)
 }, reviewVars))
 
+await test('Meta AI clients get hour-long access tokens; other clients keep fifteen minutes', () => runtime(async f => {
+  for (const [redirect, seconds] of [['https://platform.muse.ai/oauth/credential-test/callback', 3600],
+    ['https://muse.ai/api/hatch/oauth/callback', 3600], [callbacks[0], 900], [callbacks[1], 900]]) {
+    const client = await (await f.register(redirect)).json()
+    const code = await f.callbackCode(await f.approve(f.flow(client), await f.pair(await f.signUp())))
+    const tokens = await (await f.exchange(client, code)).json()
+    assert.equal(tokens.expires_in, seconds, redirect)
+    assert.equal((await (await f.refresh(client, tokens.refresh_token)).json()).expires_in, seconds, redirect + ' refresh')
+  }
+}))
+
 await test('a second reviewer code reaches the same account while the first keeps working', () => runtime(async f => {
   await seedReviewAccount(f)
   for (const value of [reviewCode, 'MUSE2345']) {
