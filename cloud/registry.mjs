@@ -204,7 +204,8 @@ export class CloudRegistry extends DurableObject {
           decision === 'cancel' ? 'cancelled' : 'connect', Date.now() + pairTTL, id)
         if (decision === 'cancel') this.#clearConnectProofs(row.id)
       }
-      return {flow: row.flow, account: row.account, generation: row.generation, version: row.claim_version, keyId: row.signing_key}
+      return {flow: row.flow, provider: row.provider, account: row.account, generation: row.generation,
+        version: row.claim_version, keyId: row.signing_key}
     })
   }
 

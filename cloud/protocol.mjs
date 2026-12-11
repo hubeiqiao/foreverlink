@@ -51,6 +51,7 @@ const geminiHosts = new Set([
   'oauth-redirect-test.googleusercontent.com',
 ])
 const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost'])
+const desktopProvider = 'a desktop app'
 
 // Returns the name shown on the consent page, or undefined when the callback is not allowed.
 // Desktop MCP hosts may use a named callback scheme or a loopback port chosen at run time (RFC 8252).
@@ -73,12 +74,21 @@ export function redirectProvider(value) {
     if (url.host === 'codebuddy-ide' && url.protocol === 'codebuddycn:') return 'CodeBuddy'
   }
   if (url.protocol === 'http:' && loopbackHosts.has(url.hostname) && url.port !== '' &&
-    /^\/[A-Za-z0-9._~\/-]{0,100}$/.test(url.pathname)) return 'a desktop app'
+    /^\/[A-Za-z0-9._~\/-]{0,100}$/.test(url.pathname)) return desktopProvider
   return undefined
 }
+
+export function registrationProvider(uris) {
+  if (!Array.isArray(uris) || uris.length === 0 || uris.length > 6) return undefined
+  const providers = uris.map(redirectProvider)
+  const provider = providers.find(name => name && name !== desktopProvider) ?? desktopProvider
+  // Glama's reviewer-only client must use exclusively Glama callbacks.
+  if (providers.every(name => name === provider || (provider !== 'Glama' && name === desktopProvider))) return provider
+  return undefined
+}
+
 // Glama only runs health checks and tool indexing, so it may only ever hold the synthetic reviewer account.
 export const reviewOnly = redirect => redirectProvider(redirect) === 'Glama'
-export const redirects = {has: value => redirectProvider(value) !== undefined, get: redirectProvider}
 
 // The form-action source that lets the consent form's 302 reach the callback.
 export function callbackSource(redirect) {
