@@ -309,7 +309,7 @@ def snapshot(config=None, player=None):
     wanted.update(row['id'] for bag in bags.values() for row in bag)
     cash = c.get('money', player.info.get('money'))
     character = dict(
-        id=player.id, job=job, level=c.get('level', player.info.get('level')),
+        id=player.id, name=player.name, job=job, level=c.get('level', player.info.get('level')),
         copper=cash if type(cash) is int and cash >= 0 else None,
         race=c.get('race', player.info.get('race')), faction=faction,
         equipment=items(c.get('equip', {})), bags=bags,

@@ -229,16 +229,19 @@ def upload_token(origin, configured=None):
     raise ValueError('Set write_token in the private Forever configuration.')
 
 
-def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False):
+def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, renew_token=None):
     if config.cloud and not config.write_token:
         raise ValueError('Finish ForeverLink Cloud registration in the pairing guide.')
     target = config.state_dir
     def waiting():
         print("Waiting for the companion's snapshot refresh…", file=sys.stderr, flush=True)
 
-    with file_lock(target / 'snapshot.lock', timeout=SNAPSHOT_LOCK_TIMEOUT if manual else None,
+    # Connect already holds the settings lock. A background refresh can need it to save a rotated bearer.
+    with file_lock(target / 'snapshot.lock', wait=renew_token is None, timeout=SNAPSHOT_LOCK_TIMEOUT if manual else None,
                    on_wait=waiting if manual else None) as acquired:
         if not acquired:
+            if renew_token:
+                raise ValueError('The companion is already refreshing its snapshot. Try again shortly.')
             raise ValueError(f'Timed out after {SNAPSHOT_LOCK_TIMEOUT:g}s waiting for snapshot.lock. Try again shortly.')
         doc = snapshot(config, player)
         catalog = None
@@ -269,7 +272,7 @@ def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False):
                     raise ValueError(resume_message(time.time() + wait))
                 return
             publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts,
-                    renew=renew, force=force_snapshot, **cloud)
+                    renew=renew_token or renew, force=force_snapshot, **cloud)
             if catalog:
                 publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
                         '/questdb', lambda: catalog, attempts=attempts, renew=renew, **cloud)

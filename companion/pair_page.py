@@ -4,7 +4,7 @@ The companion serves it on 127.0.0.1 while it runs. The page only answers reques
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import errno
 from html import escape
@@ -28,12 +28,12 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 
 import processes
 from cloud_client import (
     cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
-    write_private_bytes, write_private_config,
+    valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
     NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
@@ -50,8 +50,9 @@ SESSION_TTL = 600
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
 APPROVAL_STATUS = '/?approval=1'
-CONNECT_PATH = re.compile(r'(/connect(?:/continue)?)\?request=([A-Za-z0-9_-]{22})')
-CONNECT_RECEIPT = re.compile(r'[A-Za-z0-9_-]{43}')
+CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
+CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
+CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
 
 
 def launch_secret(config):
@@ -146,9 +147,12 @@ CONNECT_TEXT = {
         'sync': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account.',
         'allow': 'Allow and connect',
         'cancel': 'Cancel',
-        'continue': 'Continue',
+        'opening': 'Opening the connection request…',
+        'script_required': 'Enable JavaScript and start the connection again in your AI app.',
+        'approved': 'Character approved',
         'retry': 'Try again',
         'expired': 'This request expired. Start the connection again in your AI app.',
+        'claimed': 'Start a new connection in your AI app.',
         'waiting': 'Log in to your character and type /reload to save it.',
         'changed': 'The WoW account or character changed. Review your selection and try again.',
         'completed': 'This request has already been approved.',
@@ -160,9 +164,12 @@ CONNECT_TEXT = {
         'sync': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。',
         'allow': '允许并连接',
         'cancel': '取消',
-        'continue': '继续',
+        'opening': '正在打开连接请求…',
+        'script_required': '请启用 JavaScript，然后在 AI 应用中重新发起连接。',
+        'approved': '角色已批准',
         'retry': '重试',
         'expired': '此请求已过期。请在 AI 应用中重新发起连接。',
+        'claimed': '请在 AI 应用中重新发起连接。',
         'waiting': '请登录角色，输入 /reload 保存角色信息。',
         'changed': '魔兽账号或角色已更改。请核对选择后重试。',
         'completed': '此请求已经批准。',
@@ -273,6 +280,43 @@ def render_connect(t, title, body):
 {body}
 </main>
 </html>"""
+
+
+def render_connect_landing(t, copy, nonce):
+    return fr"""<p id="status" role="status">{escape(copy['opening'])}</p>
+<noscript><p>{escape(copy['script_required'])}</p></noscript>
+<div class="connect-actions"><button id="retry" class="quiet" type="button" hidden>{escape(copy['retry'])}</button>
+<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
+<script nonce="{nonce}">
+const match = /^#request=([A-Za-z0-9_-]{{22}})&handoff=([A-Za-z0-9_-]{{43}})$/.exec(location.hash);
+history.replaceState(null, '', '/connect');
+const status = document.getElementById('status');
+const retry = document.getElementById('retry');
+const claim = async () => {{
+  retry.hidden = true;
+  if (!match) {{
+    status.textContent = {json.dumps(copy['expired'])};
+    return;
+  }}
+  status.textContent = {json.dumps(copy['opening'])};
+  try {{
+    const response = await fetch('/connect/start', {{
+      method: 'POST', redirect: 'error', body: new URLSearchParams({{request: match[1], handoff: match[2]}})
+    }});
+    const next = response.headers.get('Location');
+    if (response.ok && /^\/connect\/review\?view=[A-Za-z0-9_-]{{32}}$/.test(next)) {{
+      location.replace(next);
+      return;
+    }}
+    status.textContent = response.status === 403 ? {json.dumps(t['public'])} : {json.dumps(t['failed'])};
+  }} catch {{
+    status.textContent = {json.dumps(t['failed'])};
+  }}
+  retry.hidden = false;
+}};
+retry.addEventListener('click', claim);
+claim();
+</script>"""
 
 
 def render_connect_form(t, copy, candidates, tickets, path, nonce):
@@ -435,14 +479,41 @@ class ConnectExpired(ValueError):
     pass
 
 
-def connect_summary(config, token, request_id):
+class ConnectClaimed(ValueError):
+    pass
+
+
+@dataclass
+class ConnectRequest:
+    request_id: str = field(repr=False)
+    handoff: str = field(repr=False)
+    expires: float
+    preview: tuple = None
+
+    def cloud_fields(self):
+        return {'request_id': self.request_id, 'handoff': self.handoff}
+
+
+def connect_call(config, endpoint, token, fields):
     try:
-        summary = cloud_request(config.origin, '/v1/connect/request?request=' + request_id, 'GET', token)
+        return cloud_request(config.origin, '/v1/connect/' + endpoint, 'POST', token,
+                             body=fields, expected_status=200)
     except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
-        error.close()
-        raise ConnectExpired from None
+        if error.code == 404:
+            error.close()
+            raise ConnectExpired from None
+        if error.code == 409 and error.fp is not None:
+            claimed = False
+            with suppress(ValueError, AttributeError):
+                claimed = json.loads(error.read(4096)).get('error') == 'connect_claimed'
+            if claimed:
+                error.close()
+                raise ConnectClaimed from None
+        raise
+
+
+def connect_summary(config, token, request):
+    summary = connect_call(config, 'request', token, request.cloud_fields())
     created, expires = (datetime.strptime(summary[key], '%Y-%m-%dT%H:%M:%S.%fZ')
                         .replace(tzinfo=timezone.utc).timestamp() for key in ('created_at', 'expires_at'))
     provider = summary['provider_name']
@@ -479,7 +550,7 @@ def connect_preview_token(path, data, config, candidates):
     return empty_connect_credentials(path, data, config.origin)['cloud_token']
 
 
-def complete_connect(path, data, config, account, player, scope, request_id):
+def complete_connect(path, data, config, account, player, scope, request):
     active = active_credentials(data, config)
     same_account = bool(active) and account == config.account
     credentials = active if same_account else data.setdefault('cloud_identities', {}).setdefault(scope, {})
@@ -489,25 +560,25 @@ def complete_connect(path, data, config, account, player, scope, request_id):
         data.pop('cloud_connect_enrollment')
         write_private_config(path, data)
     token = credentials['cloud_token']
-    connect_summary(config, token, request_id)
+    connect_summary(config, token, request)
     approved = replace(config, account=account, account_pending=None, config_path=None, write_token=token,
                        cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
-    refresh(approved, player, attempts=3, manual=True, force_snapshot=True)
+
+    def renew(expected, replacement):
+        if replacement and valid_renewed_token(expected, replacement):
+            credentials['cloud_token'] = replacement
+            write_private_config(path, data)
+
+    refresh(approved, player, attempts=3, manual=True, force_snapshot=True, renew_token=renew)
     retire_previous_account(path, data, scope)
-    try:
-        result = cloud_request(config.origin, '/v1/connect/approve', 'POST', token,
-                               body={'request_id': request_id}, expected_status=200)
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
-        error.close()
-        raise ConnectExpired from None
+    result = connect_call(config, 'approve', credentials['cloud_token'],
+                          {**request.cloud_fields(), 'character_name': player.name, 'wow_account': account})
     receipt = result.get('receipt')
-    if not isinstance(receipt, str) or not CONNECT_RECEIPT.fullmatch(receipt):
+    if not isinstance(receipt, str) or not CONNECT_SECRET.fullmatch(receipt):
         raise ValueError('Invalid connection receipt.')
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account)
-    return config.origin + '/connect/finish?' + urlencode({'request': request_id, 'receipt': receipt})
+    return receipt
 
 
 def retire_previous_account(path, data, scope):
@@ -701,11 +772,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.trusted_host():
             return self.send(403)
-        if self.path.split('?', 1)[0] in ('/connect', '/connect/continue'):
-            match = CONNECT_PATH.fullmatch(self.path)
-            if not match:
-                return self.send(400)
-            return self.connect_get(*match.groups())
+        connect_route = self.path.split('?', 1)[0]
+        if connect_route == '/connect':
+            return self.connect_landing() if self.path == '/connect' else self.send(400)
+        if connect_route == '/connect/review':
+            return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path == '/ping':
             challenge = self.headers.get('X-ForeverLink-Challenge', '')
             request_proof = self.headers.get('X-ForeverLink-Client', '')
@@ -780,15 +851,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
         session = self.session()
+        if self.path.split('?', 1)[0] in ('/connect/start', '/connect/review'):
+            if not session or self.headers['Origin'] != 'http://' + self.headers['Host']:
+                return self.send(403)
+            if self.path == '/connect/start':
+                return self.connect_start(session)
+            if not CONNECT_REVIEW.fullmatch(self.path):
+                return self.send(400)
+            return self.connect_post(session)
         if not session:
             return self.send(403)
-        if self.path.split('?', 1)[0] == '/connect':
-            if self.headers['Origin'] != 'http://' + self.headers['Host']:
-                return self.send(403)
-            match = CONNECT_PATH.fullmatch(self.path)
-            if not match:
-                return self.send(400)
-            return self.connect_post(session, match[2])
         if self.path not in ('/code', '/new', '/link', '/approve'):
             return self.send(404)
         t = TEXT[language(self.headers.get('Accept-Language'))]
@@ -812,78 +884,96 @@ class Handler(BaseHTTPRequestHandler):
                   file=sys.stderr)
         return self.flash(session, result)
 
-    def connect_page(self, status, t, title, body, nonce=None, cloud=''):
+    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', landing=False):
         script = f"'nonce-{nonce}'" if nonce else "'none'"
+        connect_src = "connect-src 'self'; " if landing else ''
         return self.send(status, render_connect(t, title, body).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
+            'Referrer-Policy': 'origin' if cloud else 'same-origin',
             'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src {script}; "
-                                       f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
+                                       f"{connect_src}form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
         })
 
-    def connect_message(self, status, request_id, message, *, retry=False):
+    def connect_message(self, status, message, *, retry=False):
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
-        again = (f'<a class="quiet" href="/connect?request={request_id}">{escape(copy["retry"])}</a>' if retry else '')
+        again = (f'<a class="quiet" href="{escape(self.path)}">{escape(copy["retry"])}</a>' if retry else '')
         return self.connect_page(status, t, copy['title'], f'<p role="status">{escape(message)}</p>'
                                  f'<div class="connect-actions">{again}<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>')
 
-    def connect_error(self, error, request_id, t, copy):
+    def connect_error(self, error, t, copy):
         if isinstance(error, ConnectExpired):
-            return self.connect_message(404, request_id, copy['expired'])
+            return self.connect_message(404, copy['expired'])
+        if isinstance(error, ConnectClaimed):
+            return self.connect_message(409, copy['claimed'])
         if isinstance(error, NoCharacterSave):
-            return self.connect_message(409, request_id, copy['waiting'], retry=True)
+            return self.connect_message(409, copy['waiting'], retry=True)
         message = failure_message(t, error)
         if isinstance(error, urllib.error.HTTPError):
             error.close()
-        return self.connect_message(502, request_id, message, retry=True)
+        return self.connect_message(502, message, retry=True)
 
-    def connect_get(self, route, request_id):
+    def connect_landing(self):
+        lang = language(self.headers.get('Accept-Language'))
+        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        nonce = secrets.token_urlsafe(16)
+        return self.connect_page(200, t, copy['title'], render_connect_landing(t, copy, nonce), nonce, landing=True)
+
+    def connect_start(self, session):
+        try:
+            fields = self.approval_form()
+            request_id, = fields['request']
+            handoff, = fields['handoff']
+            if len(fields) != 2 or not CONNECT_REQUEST.fullmatch(request_id) or not CONNECT_SECRET.fullmatch(handoff):
+                return self.send(400)
+        except (ValueError, KeyError):
+            return self.send(400)
+        view = secrets.token_urlsafe(24)
+        with self.server.private_lock:
+            requests = session.setdefault('connect_requests', {})
+            if len(requests) >= 16:
+                requests.pop(next(iter(requests)))
+            requests[view] = ConnectRequest(request_id, handoff, time.time() + SESSION_TTL)
+        return self.send(201, headers={'Location': '/connect/review?view=' + view})
+
+    def connect_get(self):
         if self.command == 'HEAD':
             return self.send(200)
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
         nonce = secrets.token_urlsafe(16)
-        path = '/connect?request=' + request_id
         session = self.session()
         if not session:
-            resume = '/connect/continue?request=' + request_id
-            if route == '/connect':
-                # Start a new navigation from a committed local document so Strict cookies are sent.
-                body = (f'<a href="{resume}">{escape(copy["continue"])}</a>'
-                        f'<script nonce="{nonce}">location.replace({json.dumps(resume)})</script>')
-            else:
-                body = (f'<p>{escape(t["public"])}</p>'
-                        f'<div class="connect-actions"><a class="quiet" href="{resume}">{escape(copy["retry"])}</a>'
-                        f'<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>')
-            return self.connect_page(200, t, copy['title'], body, nonce)
+            return self.connect_message(403, t['public'], retry=True)
+        request = session.get('connect_requests', {}).get(CONNECT_REVIEW.fullmatch(self.path)[1])
+        if not request:
+            return self.send(403)
         try:
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if not acquired:
-                    return self.connect_message(409, request_id, t['approving'], retry=True)
-                if self.server.connected.get(request_id, 0) > time.time():
-                    return self.connect_message(409, request_id, copy['completed'])
+                    return self.connect_message(409, t['approving'], retry=True)
+                if request.expires <= time.time():
+                    raise ConnectExpired
+                if self.server.connected.get(request.request_id, 0) > time.time():
+                    return self.connect_message(409, copy['completed'])
                 data = read_json(self.server.config) or {}
                 if data.get('mode') != 'cloud':
-                    return self.connect_message(409, request_id, t['setup'])
+                    return self.connect_message(409, t['setup'])
                 config = load_config(self.server.config)
                 candidates = list(approval_candidates(config, all_accounts=True))
                 token = connect_preview_token(self.server.config, data, config, candidates)
-                provider, expires = connect_summary(config, token, request_id)
+                provider, request.expires = connect_summary(config, token, request)
                 tickets = {account: secrets.token_urlsafe(24) for account, player in candidates if player}
-                forms = session.setdefault('connect_forms', {})
-                for key in list(forms):
-                    if forms[key][0] <= time.time():
-                        forms.pop(key)
-                forms[request_id] = (expires, len(candidates), {
+                request.preview = (len(candidates), {
                     tickets[account]: (account, player.id, account_scope(data, config.game, account))
                     for account, player in candidates if player
                 })
             return self.connect_page(200, t, copy['provider'].format(provider=provider),
-                                     render_connect_form(t, copy, candidates, tickets, path, nonce), nonce, config.origin)
+                                     render_connect_form(t, copy, candidates, tickets, self.path, nonce), nonce)
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            return self.connect_error(error, request_id, t, copy)
+            return self.connect_error(error, t, copy)
 
-    def connect_post(self, session, request_id):
+    def connect_post(self, session):
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
         try:
@@ -893,41 +983,52 @@ class Handler(BaseHTTPRequestHandler):
         ticket = fields.get('preview', [])
         if len(ticket) != 1 or not NONCE.fullmatch(ticket[0]) or len(fields) != 1:
             return self.send(400)
+        view = CONNECT_REVIEW.fullmatch(self.path)[1]
+        request = session.get('connect_requests', {}).get(view)
+        if not request:
+            return self.send(403)
         try:
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if not acquired:
-                    return self.connect_message(409, request_id, t['approving'], retry=True)
+                    return self.connect_message(409, t['approving'], retry=True)
                 now = time.time()
                 self.server.connected = {key: until for key, until in self.server.connected.items() if until > now}
-                if request_id in self.server.connected:
-                    return self.connect_message(409, request_id, copy['completed'])
-                forms = session.get('connect_forms', {})
-                expires, folder_count, tickets = forms.get(request_id, (0, 0, {}))
+                if request.request_id in self.server.connected:
+                    return self.connect_message(409, copy['completed'])
+                folder_count, tickets = request.preview or (0, {})
                 choice = tickets.get(ticket[0])
                 if not choice or self.session() is not session:
                     return self.send(403)
                 # All choices from this form are consumed together under the same lock as legacy approval.
-                del forms[request_id]
-                if expires <= now:
+                request.preview = None
+                if request.expires <= now:
                     raise ConnectExpired
                 account, character, scope = choice
                 data = read_json(self.server.config) or {}
                 config = load_config(self.server.config)
                 if not config.cloud or account_scope(data, config.game, account) != scope:
-                    return self.connect_message(409, request_id, copy['changed'], retry=True)
+                    return self.connect_message(409, copy['changed'], retry=True)
                 candidates = dict(approval_candidates(config, all_accounts=True))
                 if folder_count == 1 and len(candidates) > 1:
-                    return self.connect_message(409, request_id, copy['changed'], retry=True)
+                    return self.connect_message(409, copy['changed'], retry=True)
                 player = candidates.get(account)
                 if not player:
                     raise NoCharacterSave
                 if player.id != character:
-                    return self.connect_message(409, request_id, copy['changed'], retry=True)
-                location = complete_connect(self.server.config, data, config, account, player, scope, request_id)
-                self.server.connected[request_id] = expires
+                    return self.connect_message(409, copy['changed'], retry=True)
+                receipt = complete_connect(self.server.config, data, config, account, player, scope, request)
+                self.server.connected[request.request_id] = request.expires
+                request.handoff = ''
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            return self.connect_error(error, request_id, t, copy)
-        return self.send(303, headers={'Location': location, 'Referrer-Policy': 'no-referrer'})
+            return self.connect_error(error, t, copy)
+        return self.connect_page(200, t, copy['approved'], f"""<form method="post" target="_top"
+action="{escape(config.origin)}/connect/finish">
+<input type="hidden" name="request" value="{request.request_id}">
+<input type="hidden" name="receipt" value="{receipt}">
+<div class="connect-actions">
+<button class="primary" type="submit">{escape(copy['allow'])}</button>
+<a class="quiet" href="/">{escape(copy['cancel'])}</a>
+</div></form>""", cloud=config.origin)
 
     def approve(self, session, t):
         try:

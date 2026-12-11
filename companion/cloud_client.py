@@ -77,10 +77,14 @@ def cloud_token_reader(path, fallback):
     return fallback
 
 
+def valid_renewed_token(expected, replacement):
+    return (isinstance(replacement, str) and
+            re.fullmatch(r'u\.[\w-]{22}\.-\.[\w-]{43}\.[\w-]{1,24}\.[\w-]{43}', replacement, re.ASCII) is not None and
+            expected.split('.')[1:2] == replacement.split('.')[1:2])
+
+
 def store_renewed_token(path, expected, replacement):
-    if not replacement or not re.fullmatch(r'u\.[\w-]{22}\.-\.[\w-]{43}\.[\w-]{1,24}\.[\w-]{43}', replacement, re.ASCII):
-        return
-    if expected.split('.')[1:2] != replacement.split('.')[1:2]:
+    if not valid_renewed_token(expected, replacement):
         return
     with file_lock(path.with_name(path.name + '.lock')):
         data = read_json(path)

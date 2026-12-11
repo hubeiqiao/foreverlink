@@ -26,8 +26,9 @@ TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
 MINTED = {'pairing_code': 'ABCD2345', 'pairing_id': 'synthetic-pair01', 'expires_in': 1800, 'uses_left': 6,
           'active_connections': 0}
 REQUEST_ID = 'S' * 22
+HANDOFF = 'H' * 43
 RECEIPT = 'R' * 43
-CONNECT = '/connect?request=' + REQUEST_ID
+CONNECT_START = '/connect/start'
 
 
 class FakeConnectCloud:
@@ -41,6 +42,8 @@ class FakeConnectCloud:
         self.upload_release = threading.Event()
         self.upload_release.set()
         self.enrollments = 0
+        self.enrollment_token = TOKEN + '1'
+        self.renewed_token = None
 
     def opener(self, *handlers):
         real = build_opener(*handlers)
@@ -63,8 +66,10 @@ class FakeConnectCloud:
         self.calls.append((method, path, token, body))
         if path == '/v1/accounts' and method == 'POST':
             self.enrollments += 1
-            status, result = 201, {'upload_token': TOKEN + str(self.enrollments), 'live_interval_seconds': 60}
-        elif path.startswith('/v1/connect/request?') and method == 'GET':
+            status, result = 201, {'upload_token': self.enrollment_token, 'live_interval_seconds': 60}
+        elif path == '/v1/connect/request' and method == 'POST':
+            if not body or body.get('handoff') != HANDOFF:
+                raise AssertionError('Missing handoff in metadata POST')
             if self.expired:
                 raise HTTPError(request.full_url, 404, 'fixture expired', {}, None)
             now = datetime.now(timezone.utc)
@@ -83,6 +88,10 @@ class FakeConnectCloud:
         response = io.BytesIO(json.dumps(result).encode())
         response.status = status
         response.headers = {}
+        if path == '/snapshot' and self.renewed_token:
+            if request.get_header('X-foreverlink-key-renewal') != '1':
+                raise AssertionError('Missing snapshot renewal opt-in')
+            response.headers['X-ForeverLink-Upload-Token'] = self.renewed_token
         return response
 
 
@@ -232,28 +241,41 @@ class PairingPageTests(Settings):
         tickets = re.findall(r'name="preview" value="([\w-]{32})"', page)
         return urlencode({'preview': tickets[index]}).encode()
 
-    def connect_post(self, body, *, path=CONNECT, headers=None, host=None):
+    def start_connect(self, request=REQUEST_ID, handoff=HANDOFF):
+        response, _ = self.connect_post(urlencode({'request': request, 'handoff': handoff}).encode(),
+                                        path=CONNECT_START)
+        self.assertEqual(response.status, 201)
+        path = response.getheader('Location')
+        self.assertRegex(path, r'^/connect/review\?view=[\w-]{32}$')
+        self.assertNotIn(request, path)
+        self.assertNotIn(handoff, path)
+        return path
+
+    def connect_post(self, body, *, path=None, headers=None, host=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Content-Type': 'application/x-www-form-urlencoded'}
-        return self.call('POST', path, {**own, **(headers or {})}, host=host, body=body)
+        return self.call('POST', path or self.connect_path, {**own, **(headers or {})}, host=host, body=body)
 
     def test_connect_enrolls_then_uploads_before_approving_once(self):
         game = self.prepare_approval()
         cloud = self.connect_fixture()
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
-        response, page = self.call('GET', CONNECT)
+        self.connect_path = self.start_connect()
+        response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
         for text in ('ChatGPT wants to connect', 'Demohunter · Level 60 · Hunter', 'FixtureA',
                      'Read-only access.', 'ForeverLink Cloud will sync', 'Allow and connect', 'Cancel'):
             self.assertIn(text, page)
         self.assertIn('frame-ancestors', response.getheader('Content-Security-Policy'))
-        self.assertIn(cloud.origin, response.getheader('Content-Security-Policy'))
+        self.assertNotIn(cloud.origin, response.getheader('Content-Security-Policy'))
         self.assertEqual(response.getheader('X-Frame-Options'), 'DENY')
         self.assertEqual([row[:2] for row in cloud.calls],
-                         [('POST', '/v1/accounts'), ('GET', '/v1/connect/request?request=' + REQUEST_ID)])
+                         [('POST', '/v1/accounts'), ('POST', '/v1/connect/request')])
+        self.assertEqual(cloud.calls[-1][3], {'request_id': REQUEST_ID, 'handoff': HANDOFF})
         settings = json.loads(self.settings.read_text())
         self.assertTrue(settings['account_pending'])
         self.assertEqual(settings['cloud_connect_enrollment']['cloud_token'], TOKEN + '1')
         self.assertNotIn(TOKEN, page)
+        self.assertNotIn(HANDOFF, page)
         body = self.connect_body(page)
         cloud.upload_release.clear()
         try:
@@ -267,46 +289,60 @@ class PairingPageTests(Settings):
                     self.assertIn('Approving…', message)
                 finally:
                     cloud.upload_release.set()
-                response, _ = approval.result(timeout=5)
+                response, result = approval.result(timeout=5)
         finally:
             cloud.upload_release.set()
-        self.assertEqual(response.status, 303)
-        self.assertEqual(response.getheader('Location'), cloud.origin + '/connect/finish?' +
-                         urlencode({'request': REQUEST_ID, 'receipt': RECEIPT}))
-        self.assertEqual(response.getheader('Referrer-Policy'), 'no-referrer')
+        self.assertEqual(response.status, 200)
+        self.assertIsNone(response.getheader('Location'))
+        self.assertEqual(response.getheader('Referrer-Policy'), 'origin')
+        self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+        self.assertIn(cloud.origin, response.getheader('Content-Security-Policy'))
+        self.assertIn(f'<form method="post" target="_top"\naction="{cloud.origin}/connect/finish">', result)
+        self.assertEqual(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]+)">', result),
+                         [('request', REQUEST_ID), ('receipt', RECEIPT)])
+        self.assertNotIn(HANDOFF, result)
         self.assertEqual(cloud.calls[-1], ('POST', '/v1/connect/approve', 'Bearer ' + TOKEN + '1',
-                                          {'request_id': REQUEST_ID}))
+                                          {'request_id': REQUEST_ID, 'handoff': HANDOFF,
+                                           'character_name': 'Demohunter', 'wow_account': 'FixtureA'}))
         self.assertEqual(self.connect_post(body)[0].status, 409)
-        self.assertEqual(self.call('GET', CONNECT)[0].status, 409)
+        self.assertEqual(self.call('GET', self.connect_path)[0].status, 409)
         self.assertEqual(sum(row[1] == '/v1/connect/approve' for row in cloud.calls), 1)
         config, player = first_player(load_config(self.settings))
         self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN + '1', 'Demohunter'))
 
     def test_connect_missing_session_and_strict_request_path(self):
         cloud = self.connect_fixture()
-        response, page = self.call('GET', CONNECT, {'Sec-Fetch-Site': 'cross-site'})
+        response, page = self.call('GET', '/connect', {'Sec-Fetch-Site': 'cross-site'})
         self.assertEqual(response.status, 200)
-        self.assertIn('location.replace("/connect/continue?request=', page)
-        response, page = self.call('GET', CONNECT.replace('/connect?', '/connect/continue?'))
-        self.assertEqual(response.status, 200)
+        self.assertIn("history.replaceState(null, '', '/connect')", page)
+        self.assertIn("fetch('/connect/start'", page)
         self.assertIn('desktop shortcut', page)
-        self.assertEqual(self.connect_post(b'')[0].status, 403)
-        for path in ('/connect', '/connect?request=abc', CONNECT + '&request=' + REQUEST_ID,
-                     CONNECT + '%0A', CONNECT + '&extra=1', '/connect?request=' + '%53' * 22):
+        handoff_body = urlencode({'request': REQUEST_ID, 'handoff': HANDOFF}).encode()
+        self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START)[0].status, 403)
+        self.authorize()
+        self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START,
+                                           headers={'Origin': 'https://other.example'})[0].status, 403)
+        self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START, host='other.example')[0].status, 403)
+        for path in ('/connect?request=' + REQUEST_ID, '/connect/review', '/connect/review?view=abc'):
             self.assertEqual(self.call('GET', path)[0].status, 400, path)
+        for body in (b'', handoff_body + b'&extra=no', handoff_body + b'&handoff=' + HANDOFF.encode(),
+                     urlencode({'request': REQUEST_ID + '\n', 'handoff': HANDOFF}).encode(),
+                     urlencode({'request': REQUEST_ID, 'handoff': 'bad'}).encode()):
+            self.assertEqual(self.connect_post(body, path=CONNECT_START)[0].status, 400)
         self.assertEqual(cloud.calls, [])
 
     def test_connect_expiry_and_missing_character(self):
         game = self.prepare_approval()
         cloud = self.connect_fixture()
-        response, page = self.call('GET', CONNECT)
+        self.connect_path = self.start_connect()
+        response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
         self.assertIn('Log in to your character and type /reload', page)
         self.assertNotIn('Allow and connect', page)
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
-        _, page = self.call('GET', CONNECT)
+        _, page = self.call('GET', self.connect_path)
         cloud.expired = True
-        for response, page in (self.connect_post(self.connect_body(page)), self.call('GET', CONNECT)):
+        for response, page in (self.connect_post(self.connect_body(page)), self.call('GET', self.connect_path)):
             self.assertEqual(response.status, 404)
             self.assertIn('This request expired. Start the connection again in your AI app.', page)
         self.assertEqual(cloud.enrollments, 1)
@@ -322,7 +358,8 @@ class PairingPageTests(Settings):
         cloud = self.connect_fixture()
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER', 100)
         self.save_player(game, 'FixtureB', 'DemoMage', 45, 'MAGE', 200)
-        response, page = self.call('GET', CONNECT, {'Accept-Language': 'zh-CN'})
+        self.connect_path = self.start_connect()
+        response, page = self.call('GET', self.connect_path, {'Accept-Language': 'zh-CN'})
         self.assertEqual(response.status, 200)
         self.assertEqual(len(re.findall(r'<input type="radio" name="preview"', page)), 2)
         self.assertNotRegex(page, r'<input type="radio"[^>]*\bchecked')
@@ -330,14 +367,14 @@ class PairingPageTests(Settings):
         self.assertIn('Demohunter · 60 级 · 猎人', page)
         self.assertIn('DemoMage · 45 级 · 法师', page)
         body = self.connect_body(page)
-        other_request = '/connect?request=' + 'T' * 22
+        other_request = self.start_connect(request='T' * 22)
         self.call('GET', other_request)
         self.assertEqual(self.connect_post(body, path=other_request)[0].status, 403)
         self.assertEqual(self.connect_post(body, headers={'Origin': 'https://other.example'})[0].status, 403)
         self.assertEqual(self.connect_post(body, headers={'Origin': f'http://localhost:{self.port}'})[0].status, 403)
         self.assertEqual(self.connect_post(body, headers={'Sec-Fetch-Site': 'cross-site'})[0].status, 403)
         self.assertEqual(self.connect_post(body, host='other.example')[0].status, 403)
-        self.assertEqual(self.call('GET', CONNECT, host='other.example')[0].status, 403)
+        self.assertEqual(self.call('GET', self.connect_path, host='other.example')[0].status, 403)
         original_cookie = self.cookie
         self.authorize()
         self.assertEqual(self.connect_post(body)[0].status, 403)
@@ -351,7 +388,7 @@ class PairingPageTests(Settings):
             self.assertFalse(stop_capture())
             if len(captures) == 2:
                 raise KeyboardInterrupt
-            self.assertEqual(self.connect_post(body)[0].status, 303)
+            self.assertEqual(self.connect_post(body)[0].status, 200)
             self.assertTrue(stop_capture())
 
         with patch('companion.register_stack_dump'), patch('pair_page.serve_in_background'), \
@@ -363,28 +400,43 @@ class PairingPageTests(Settings):
         self.assertEqual(upload[2], 'Bearer ' + TOKEN + '1')
         player = first_player(load_config(self.settings))[1]
         self.assertEqual(player.name, 'Demohunter')
-        self.assertEqual([char['id'] for char in upload[3]['characters']], [player.id])
+        self.assertEqual([(char['id'], char['name']) for char in upload[3]['characters']], [(player.id, player.name)])
 
     def test_connect_rechecks_the_save_and_requires_204_even_on_retry(self):
         game = self.prepare_approval()
         cloud = self.connect_fixture()
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
-        _, page = self.call('GET', CONNECT)
+        self.connect_path = self.start_connect()
+        _, page = self.call('GET', self.connect_path)
         self.save_player(game, 'FixtureA', 'Replacement', 45, 'MAGE')
         response, page = self.connect_post(self.connect_body(page))
         self.assertEqual(response.status, 409)
         self.assertIn('character changed', page)
         self.assertFalse(any(method == 'PUT' for method, *_ in cloud.calls))
         cloud.upload_status = 200
-        _, page = self.call('GET', CONNECT)
+        _, page = self.call('GET', self.connect_path)
         response, _ = self.connect_post(self.connect_body(page))
         self.assertEqual(response.status, 502)
         self.assertNotIn('/v1/connect/approve', [row[1] for row in cloud.calls])
         self.assertTrue(json.loads(self.settings.read_text())['account_pending'])
         cloud.upload_status = 204
-        _, page = self.call('GET', CONNECT)
-        self.assertEqual(self.connect_post(self.connect_body(page))[0].status, 303)
+        _, page = self.call('GET', self.connect_path)
+        self.assertEqual(self.connect_post(self.connect_body(page))[0].status, 200)
         self.assertEqual(cloud.enrollments, 1)
+
+    def test_connect_persists_and_uses_the_replacement_snapshot_bearer(self):
+        game = self.prepare_approval()
+        cloud = self.connect_fixture()
+        prefix = f"u.{'a' * 22}.-.{'b' * 43}"
+        cloud.enrollment_token = prefix + '.old.' + 'c' * 43
+        cloud.renewed_token = prefix + '.new.' + 'd' * 43
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        self.connect_path = self.start_connect()
+        _, page = self.call('GET', self.connect_path)
+        self.assertEqual(self.connect_post(self.connect_body(page))[0].status, 200)
+        self.assertEqual(cloud.calls[-2][2], 'Bearer ' + cloud.enrollment_token)
+        self.assertEqual(cloud.calls[-1][2], 'Bearer ' + cloud.renewed_token)
+        self.assertEqual(load_config(self.settings).write_token, cloud.renewed_token)
 
     def test_waiting_and_existing_save_use_one_local_button(self):
         game = self.prepare_approval()
