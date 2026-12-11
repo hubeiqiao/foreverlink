@@ -11,6 +11,7 @@ local function frame(name)
   function f:SetScript(k, fn) self.scripts[k] = fn end
   function f:SetText(t) self.text = t end
   function f:GetText() return self.text end
+  function f:SetPoint(_, _, y) self.y = y end
   function f:SetShown(visible) self.visible = visible end
   function f:SetTexture(texture) self.texture = texture end
   function f:Show() shown[#shown + 1] = name or "?" end
@@ -54,9 +55,17 @@ if guide then
     if page == 2 then
       io.write("head2=", guide.head.text, " copy2=", tostring(rawget(guide.box, "value")), "\n")
     end
+    local otherAssistant = rawget(guide, "otherAssistant")
+    if otherAssistant and otherAssistant.visible then
+      assert(guide.tabs[1].visible)
+      io.write("otherAssistant=", otherAssistant.text, "\n")
+    end
     if guide.tabs[1].visible then
       for _, tab in ipairs(guide.tabs) do
-        if tab.visible then tab.scripts.OnClick(); capture() end
+        if tab.visible then
+          assert(tab.y - 22 > guide.art.y, "assistant tab overlaps artwork")
+          tab.scripts.OnClick(); capture()
+        end
       end
     else
       capture()

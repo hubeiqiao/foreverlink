@@ -26,6 +26,7 @@ RESTART = {
 FEEDBACK = {
     'enUS': 'Questions or bugs? GitHub or X @hubeiqiao',
     'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
+    'zhTW': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
 }
 FIRST_QUESTION = {
     'en': 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
@@ -129,11 +130,18 @@ class GuideTest(unittest.TestCase):
 
     def test_every_rendered_page_and_tab_fits_and_has_supported_glyphs(self):
         for locale, lang, apps in (
-            ('enUS', 'en', {'chatgpt', 'claude', 'gemini', 'grok'}), ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
+            ('enUS', 'en', {'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'}),
+            ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
+            ('zhTW', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
         ):
             for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
                 with self.subTest(locale=locale, state=state):
-                    pages = list(rendered_bodies(run(locale, state)))
+                    output = run(locale, state)
+                    generic = 'Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.'
+                    self.assertEqual(output.count(generic), 1 if lang == 'en' else 0)
+                    if lang == 'en':
+                        self.assertNotRegex(output, r'(?i)Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy')
+                    pages = list(rendered_bodies(output))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
                     bodies = {page: body for page, _, body in pages}
@@ -150,6 +158,11 @@ class GuideTest(unittest.TestCase):
                             [('gemini-en', url), ('grok-en', url)],
                         )
                         self.assertIn('Settings → Connected Apps → Custom apps → Add a custom app', bodies['gemini-en'])
+                        self.assertIn('Settings → Connectors → + Custom connector → Remote', bodies['perplexity-en'])
+                        self.assertIn('Connectors → + Add Connector → Custom MCP Connector', bodies['lechat-en'])
+                        for page, copy, _ in pages:
+                            if page in {'perplexity-en', 'lechat-en'}:
+                                self.assertEqual(copy, url)
                         self.assertIn('US only, 18+, personal Google account', bodies['gemini-en'])
                     for page, copy, body in pages:
                         with self.subTest(page=page):

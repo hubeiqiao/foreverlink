@@ -2,7 +2,7 @@
 export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', name: 'connector name', kimi: 'Kimi plugin prompt', json: 'WorkBuddy JSON config'},
+  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command'},
   zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -101,7 +101,7 @@ export const guideCopy = {
   en: {
     title: 'ForeverLink setup guide',
     description: 'Connect an AI assistant to your WoW Forever character in five steps. It can read your character data and can’t change anything in the game.',
-    plan: 'ChatGPT requires a paid plan on the web. Otherwise, you can use Doubao or Claude.',
+    plan: 'ChatGPT requires a paid plan on the web. Otherwise, use Claude, Gemini or Grok.',
     armory: `Don't want to install anything yet? <a href="/?source=armory#start">Try the Armory first</a>: gear, talents, stats and professions, updated after you log out.`,
     os: 'Operating system',
     assistant: 'AI assistant',
@@ -128,10 +128,10 @@ export const guideCopy = {
       '<p>When you connect, your browser opens a ForeverLink page. Check your character, click <strong>Allow read access</strong>, and return to your AI.</p><p>This also covers your other characters on the same WoW account. To ask about a different one, log in to that character first.</p>'],
     askHeading: 'Just ask',
     ask: ['An example chat shows the ForeverLink read-only indicator above a character-specific answer',
-      `<p>Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first. In Claude, make sure the ForeverLink connector is on.</p><p>Try asking ${firstQuestion.en} Look for <strong>ForeverLink · read-only</strong> above the answer.</p><p>Once you’ve opened your profession window and scanned the auction house, try “What should I craft for gold at today’s prices?”</p>`],
+      `<p>Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first. In Claude, make sure the ForeverLink connector is on. In other assistants, start a chat with the ForeverLink connector enabled.</p><p>Try asking ${firstQuestion.en} Look for <strong>ForeverLink · read-only</strong> above the answer.</p><p>Once you’ve opened your profession window and scanned the auction house, try “What should I craft for gold at today’s prices?”</p>`],
     troubleHeading: 'Stuck?',
     trouble: [`No ForeverLink page opened: the game may be covering it, switch to your browser. Character not listed: open ForeverLink Pairing on your desktop. ${restart.en} Generic answers: in ChatGPT, start with @ForeverLink.`,
-      '<p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
+      '<p>If the answer has no character data, check that the ForeverLink connector is enabled in the chat. In ChatGPT, start with <code>@ForeverLink</code>.</p><p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
   },
   zh: {
     title: 'ForeverLink 新手教程',

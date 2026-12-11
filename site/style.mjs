@@ -1,7 +1,6 @@
 // Look for wowforeverlink.com: warm near-black, one gold, modern sans headings, Cinzel only for the wordmark,
 // game icons in gold-rimmed tiles (as in the README diagrams), layered shadows instead of borders.
 // Tabs are radio inputs. Cinzel is self-hosted (OFL, site/assets/Cinzel-OFL.txt).
-export const appIds = ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy', 'doubao', 'qwen', 'kimi']
 const tabRules = (group, ids) => ids.map(id => `
 #${group}-${id}:checked ~ .tablist label[for="${group}-${id}"] { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 4px 14px rgba(0,0,0,.35); }
 #${group}-${id}:focus-visible ~ .tablist label[for="${group}-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -13,7 +12,7 @@ const srcRules = ['addon', 'armory'].map(id => `
 #src-${id}:focus-visible ~ .seg label[for="src-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
 #src-${id}:checked ~ .r-${id} { display: grid; }`).join('')
 
-export const css = `
+export const css = appIds => `
 @font-face { font-family: "Cinzel Decorative"; font-style: normal; font-weight: 900; font-display: swap; src: url("/fonts/cinzel-decorative.woff2") format("woff2"); }
 @font-face { font-family: "Cinzel"; font-style: normal; font-weight: 600 700; font-display: swap; src: url("/fonts/cinzel.woff2") format("woff2"); }
 :root {
@@ -254,8 +253,8 @@ ${srcRules}
 .copy-name, .copy-mac { display: inline-flex; align-items: center; vertical-align: middle; padding-block: 0; }
 .copy-guide-code { display: flex; width: 100%; }
 .copy-name { white-space: nowrap; }
-.copy-json, .copy-kimi { margin-top: 10px; }
-.guide-copy .copy-kimi { margin-top: 0; }
+${appIds.includes('kimi') ? `.copy-json, .copy-kimi { margin-top: 10px; }
+.guide-copy .copy-kimi { margin-top: 0; }` : ''}
 .copy-button { flex: none; display: grid; place-items: center; min-width: 60px; min-height: 40px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--gold-hi); font: 600 .75rem/1.2 var(--sans); cursor: pointer; }
 .copy-button[hidden] { display: none; }
 .copy-button span { display: grid; place-items: center; min-width: 100%; padding: 5px 6px; border-radius: inherit; background: var(--gold-dim); transition: color .15s, background-color .15s, transform .15s; }
