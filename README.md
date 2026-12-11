@@ -45,11 +45,13 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
 2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens **ForeverLink Pairing**.
-3. If the page is waiting for your character, log in to WoW and type `/reload`. Check your character, click **Approve and link this browser**, then **Confirm link**. If your AI runs in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm.
-4. In ChatGPT or Claude, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) on the Plugins page and connect. In Gemini, Grok, Kimi, Doubao, Qwen Work or WorkBuddy, or without an upload option, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth.
-5. Click **Allow read access** on the ForeverLink page, then ask in your AI app. In a new ChatGPT chat, select `@ForeverLink` first.
+3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
+4. In ChatGPT or Claude, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) on the Plugins page. In Gemini, Grok, Kimi, Doubao, Qwen Work or WorkBuddy, or without an upload option, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth. Click **Connect** in your AI app.
+5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**. Return to your AI app and ask a question. In a new ChatGPT chat, select `@ForeverLink` first.
 
-See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide. If you closed the pairing page, double-click **ForeverLink Pairing** on your desktop.
+If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
+
+See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide.
 
 ### Other ways to try it
 
@@ -85,7 +87,7 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve and link your browser in ForeverLink Pairing, or connect using your Armory character alone. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve on the computer where you play, or connect using your Armory character alone. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 Gemini custom apps are US only, for ages 18+ with a personal Google account. On [Gemini web](https://gemini.google.com/), go to **Settings → Connected Apps → Custom apps → Add a custom app**. Paste `https://mcp.wowforeverlink.com/mcp`, sign in, and choose **Allow read access** once server sign-in is enabled. See [Google’s Gemini help](https://support.google.com/gemini/answer/17209137).
@@ -137,7 +139,7 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) or add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, approve your account in ForeverLink Pairing, and connect again. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) or add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
 
 ## Developers and self-hosting
 
@@ -146,7 +148,7 @@ Paste the [setup prompt](docs/SETUP_PROMPT.md) into Claude Code, Codex, or Gemin
 **ForeverLink Cloud from source**
 
 ```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through approving my account in ForeverLink Pairing, confirming the browser link, and adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector. Ask me to select Allow read access, then test the connection.
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector and selecting Connect in ChatGPT. Guide me through Approve on this computer, Allow and connect, and the final Connect, then test the connection.
 ```
 
 **Your own Cloudflare account**
@@ -155,9 +157,9 @@ Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md t
 Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
 ```
 
-### Advanced option: manual pairing codes
+### Fallback: manual pairing codes
 
-On the computer where you play, double-click the **ForeverLink Pairing** desktop shortcut and choose **Use a pairing code instead** to get a code. For a source install, you can also run `python3 companion/companion.py --pair` (use `python` on Windows if needed). Paste the code on the ForeverLink page your AI opens, choose **Continue**, then **Allow read access**. A code can connect up to six apps in 30 minutes.
+For a source install, you can also get a pairing code by running `python3 companion/companion.py --pair` after approving an account (use `python` on Windows if needed). A code can connect up to six apps in 30 minutes.
 
 ### Quick start
 

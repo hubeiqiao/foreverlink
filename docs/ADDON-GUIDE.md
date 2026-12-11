@@ -6,7 +6,7 @@ The ForeverLink addon records your own character's state while you play, so the 
 
 ## Install
 
-Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to link your browser and connect your assistant.
+Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 
 For an addon-only install, use one of these sites. Pick the **Forever** game version where the site asks.
 

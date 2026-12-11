@@ -9,9 +9,12 @@ Use ChatGPT on the web with a plan or workspace that allows uploading plugins or
 ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://mcp.wowforeverlink.com/privacy)
 
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
-2. Log in to WoW and type `/reload`. On the **ForeverLink Pairing** page that setup opens, check your character, click **Approve and link this browser**, then **Confirm link**. If ChatGPT is in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm. To reopen the page, double-click **ForeverLink Pairing** on your desktop.
-3. [Add ForeverLink to ChatGPT](#add-foreverlink-to-chatgpt) and select **Allow read access** on the ForeverLink page.
-4. [Check the connection](#check-the-connection) in a new chat.
+2. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
+3. [Add ForeverLink to ChatGPT](#add-foreverlink-to-chatgpt) and click **Connect**.
+4. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**.
+5. [Check the connection](#check-the-connection) in a new chat.
+
+If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
 
@@ -43,7 +46,7 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 1. Download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin).
 2. In [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add** → **Upload plugin archive** and choose the file.
 3. Select **Install** if offered, then **Connect**.
-4. Confirm the consent page is on `mcp.wowforeverlink.com`, check your character, and select **Allow read access**. If this browser is unlinked, open the **ForeverLink Pairing** desktop shortcut and follow the browser-linking steps above.
+4. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
 
 The plugin also adds skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness.
 

@@ -218,7 +218,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(loaded.call_count, 2)
         unload.assert_called_once_with(launch_agent.processes.run, f'{domain}/{launch_agent.LABEL}',
                                        launch_agent.time.sleep)
-        browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
+        browser.assert_called_once_with('https://wowforeverlink.com/#connect')
         lines = output.getvalue().splitlines()
         done = t['done'].format(restart=t['restart_wow'] + ' ')
         self.assertEqual(lines.count(done), 1)
@@ -236,15 +236,32 @@ class InstallerTest(unittest.TestCase):
                     patch.object(launch_agent, 'launchd_location', return_value=(self.root / 'absent.plist', 'gui/501')), \
                     patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
                     patch.object(setup, 'install_task'), \
-                    patch.object(setup.pair_page, 'open_page', return_value=setup.pair_page.PORT_BUSY) as open_page, \
+                    patch.object(setup.pair_page, 'launch_url', return_value=None), \
+                    patch.object(setup.pair_page, 'mac_port_in_use', return_value=True), \
+                    patch.object(setup.pair_page, 'time', SimpleNamespace(monotonic=Mock(side_effect=[0, 26]))), \
+                    patch.object(setup.pair_page.webbrowser, 'open') as browser, \
                     redirect_stdout(StringIO()), redirect_stderr(StringIO()) as output:
                 t = {**setup.TEXT[lang], **setup.MAC_TEXT[lang]}
                 self.assertEqual(setup.run_setup(str(game), False, False, t), 1)
                 self.assertIn(expected, output.getvalue())
                 self.assertIn('47615', output.getvalue())
                 self.assertNotIn(t['guide_error'], output.getvalue())
-                open_page.assert_called_once_with(self.root / lang / setup.CONFIG,
-                                                  wait=25, serve=False, report_errors=False)
+                browser.assert_not_called()
+
+    def test_setup_does_not_open_a_browser_when_the_shortcut_fails(self):
+        game = self.make_game(self.root / 'World of Warcraft')
+        with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'permanent_home', return_value=self.root / 'no-shortcut'), \
+                patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
+                patch.object(launch_agent, 'launchd_location', return_value=(self.root / 'absent.plist', 'gui/501')), \
+                patch.object(setup.pair_page, 'create_shortcut', return_value=None), patch.object(setup, 'install_task'), \
+                patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/'), \
+                patch.object(setup.pair_page.webbrowser, 'open') as browser, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()) as output:
+            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en']), 1)
+            self.assertIn(setup.TEXT['en']['shortcut_error'], output.getvalue())
+            browser.assert_not_called()
 
     def check_reinstall(self, platform, source='job', rejection=None, *, choose=False, stale_pending=False):
         game = self.make_game(self.root / 'Game')
@@ -309,7 +326,7 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup, 'task_call', return_value=query) as task, \
                 patch.object(setup, 'pause_existing_companion', return_value=False), \
                 patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
-                patch.object(setup, 'install_task') as install, patch.object(setup, 'open_guide', return_value=0), \
+                patch.object(setup, 'install_task') as install, patch.object(setup, 'open_guide', return_value=0) as open_guide, \
                 patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')) as remote, \
                 ownership, redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(setup.run_setup(str(game), False, False, t, choose=choose), 0)
@@ -329,6 +346,7 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn(TOKEN, output.getvalue() + errors.getvalue())
         self.assertNotIn(OTHER_TOKEN, output.getvalue() + errors.getvalue())
         if rejection or choose:
+            open_guide.assert_called_once_with(config, 'https://wowforeverlink.com/#connect')
             self.assertNotIn('cloud_token', settings)
             self.assertEqual(settings['account_pending'], 'choice' if choose else 'first')
             self.assertNotIn(t['kept'], output.getvalue())
@@ -337,6 +355,7 @@ class InstallerTest(unittest.TestCase):
             else:
                 self.assertNotIn('cloud_identities', settings)
         else:
+            open_guide.assert_called_once_with(config, None)
             config_data = load_config(config)
             self.assertEqual((config_data.game, config_data.account, config_data.write_token), (game, account, TOKEN))
             self.assertNotIn('account_pending', settings)
@@ -401,7 +420,7 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(setup.run_setup(None, False, False, t), 1)
             picker.assert_not_called()
 
-    def test_setup_installs_and_opens_only_the_local_pairing_page(self):
+    def test_setup_installs_and_opens_the_localized_connection_guide(self):
         for running, version, language in (
             (False, None, 'en'), (True, None, 'en'), (True, None, 'zh-CN'),
             (True, '0.0.1', 'en'), (True, '0.0.1', 'zh-CN'), (True, '99.0.0', 'zh-CN'),
@@ -462,10 +481,16 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(settings['account_pending'], 'first')
         self.assertNotIn('cloud_token', settings)
         task.assert_called_once_with(config, already_stopped=False)
-        browser.assert_called_once_with('http://127.0.0.1:47615/?ticket=synthetic')
+        expected = 'https://wowforeverlink.com/zh#connect' if language == 'zh-CN' else 'https://wowforeverlink.com/#connect'
+        browser.assert_called_once_with(expected)
         t = setup.TEXT[language]
         lines = output.getvalue().splitlines()
         self.assertEqual(lines[-1], t['done'].format(restart=t['restart_wow'] + ' ' if running else ''))
+        self.assertIn(
+            '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。' if language == 'zh-CN'
+            else 'Now add ForeverLink in your AI app and click Connect.',
+            lines[-1],
+        )
         hint = '完全退出再重新启动' if language == 'zh-CN' else 'quit it completely and reopen it'
         self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)

@@ -78,7 +78,7 @@ def main():
             return 1
         # The URL is a one-time secret, so it goes to the browser and never to the terminal.
         if not webbrowser.open(url):
-            print('Could not open a browser. Open ForeverLink Pairing and choose Link this browser.', file=sys.stderr)
+            print('Could not open a browser. To connect an AI app, start in the app or get a code from ForeverLink Pairing.', file=sys.stderr)
             return 1
         print('ForeverLink opened in your browser to link it. Then, in ChatGPT, Claude or another AI app, choose Connect and Allow read access.')
         return 0

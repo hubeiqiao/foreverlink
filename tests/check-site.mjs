@@ -18,6 +18,8 @@ const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.u
 const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font})
 const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
   .map(([, attributes, script]) => [attributes, script])
+const windowsStart = '/download/windows/start'
+const macStart = '/download/mac/start'
 const page = async path => {
   const response = await get(path)
   assert.equal(response.status, 200, path)
@@ -26,15 +28,16 @@ const page = async path => {
   assert.match(csp, /default-src 'none'/, path)
   assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff', path)
   const html = await response.text()
-  const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src'))
+  assert.ok(csp.split('; ').includes("script-src-attr 'none'"), path)
+  const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src '))
   const scripts = executableScripts(html)
-  if (path === '/zh/privacy') {
+  const pathname = new URL(path, 'https://wowforeverlink.com').pathname.replace(/\/$/, '') || '/'
+  if (['/zh/privacy', windowsStart, '/zh' + windowsStart].includes(pathname)) {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
-    const pathname = new URL(path, 'https://wowforeverlink.com').pathname
-    const isGuide = ['/guide', '/zh/guide'].includes(pathname.replace(/\/$/, ''))
-    assert.equal(scripts.length, isGuide ? 1 : 2, path)
+    const isHome = ['/', '/zh', '/index.html'].includes(pathname)
+    assert.equal(scripts.length, isHome ? 2 : 1, path)
     const hashes = scripts.map(([attributes, script]) => {
       assert.equal(attributes, '', path)
       return "'sha256-" + createHash('sha256').update(script).digest('base64') + "'"
@@ -49,12 +52,21 @@ const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
 const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
+const downloadWinEn = await page(windowsStart)
+const downloadWinZh = await page('/zh' + windowsStart)
+const downloadMacEn = await page(macStart)
+const downloadMacZh = await page('/zh' + macStart)
+const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
+for (const html of [en, zh, guideEn, guideZh]) {
+  assert.doesNotMatch(html, oldFlow)
+  assert.doesNotMatch(html, /<video |"@type":"VideoObject"|<meta property="og:video"/)
+}
 const mainlandApps = /Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy/i
 for (const html of [en, guideEn]) assert.doesNotMatch(html, mainlandApps)
 for (const html of [zh, guideZh]) {
   for (const name of ['豆包', '千问办公', 'Kimi 工作']) assert.ok(html.includes(name), name)
 }
-assert.ok(zh.includes('WorkBuddy'))
+assert.ok(zh.includes('WorkBuddy') && guideZh.includes('WorkBuddy'))
 
 const remoteApps = [
   ['gemini', 'Gemini', 'https://gemini.google.com/', 'Settings → Connected Apps → Custom apps → Add a custom app'],
@@ -70,7 +82,7 @@ for (const [html, order, fallback, localized] of [
   [en, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
   [zh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
   [guideEn, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
-  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackZh, true],
+  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
 ]) {
   assert.deepEqual([...html.matchAll(/<label for="app-([a-z]+)">/g)].map(([, id]) => id), order)
   assert.equal(html.split(fallback).length, 2)
@@ -85,7 +97,7 @@ for (const [html, order, fallback, localized] of [
   }
 }
 const claudeUrl = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`
-for (const [path, html, count] of [['/', en, 2], ['/zh', zh, 2], ['/guide', guideEn, 1], ['/zh/guide', guideZh, 1]]) {
+for (const [path, html, count] of [['/', en, 1], ['/zh', zh, 1], ['/guide', guideEn, 1], ['/zh/guide', guideZh, 1]]) {
   const links = [...html.matchAll(/<a\b[^>]*\bhref="(https:\/\/claude\.ai[^"]*)"/g)]
   assert.deepEqual(links.map(([, href]) => href.replaceAll('&amp;', '&')), Array(count).fill(claudeUrl), path)
 }
@@ -95,23 +107,55 @@ const sharedScripts = executableScripts(en)
 assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
 assert.deepEqual(executableScripts(zh), sharedScripts)
-for (const html of [guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
-for (const [home, guidePath, answer, feature, count] of [
-  [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`],
-  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`],
+for (const html of [guideEn, guideZh, downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const [prefix, lang, win, mac, copy] of [
+  ['', 'en', downloadWinEn, downloadMacEn, ['Download didn’t start? Try again', 'More info', 'Run anyway', 'Return']],
+  ['/zh', 'zh', downloadWinZh, downloadMacZh, ['下载没开始？点此重试', '更多信息', '仍要运行', '回车']],
+]) {
+  assert.ok(win.includes('<meta http-equiv="refresh" content="1; url=/download/windows">'), lang)
+  assert.ok(win.includes(`class="download-retry" href="/download/windows" download>${copy[0]}</a>`), lang)
+  assert.ok(win.includes(`/guide/install-${lang}.webp`), lang)
+  for (const label of copy.slice(1, 3)) assert.ok(win.includes(label), lang)
+  assert.doesNotMatch(mac, /http-equiv="refresh"/, lang)
+  assert.ok(mac.includes(`<strong>${copy[3]}</strong>`), lang)
+  for (const html of [win, mac]) {
+    assert.ok(html.includes(`class="btn gold choose-ai" href="${prefix || '/'}#connect"`), lang)
+    assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
+  }
+}
+for (const [home, guidePath, answer, feature, count, topics, lead, gameTitle, headings] of [
+  [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`, ['boss fight review', 'raid review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'WoW Forever', ['Install the helper', 'Add ForeverLink to your AI', 'Approve on your computer']],
+  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`, ['首领战复盘', '团队复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '《魔兽世界：无限》', ['安装助手', '在 AI 里添加 ForeverLink', '在玩游戏的电脑上批准']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
-  assert.ok(hero.includes('class="btn gold download-primary" href="#connect"'))
-  assert.ok(hero.includes('href="/download/windows" data-os="windows"'))
-  assert.ok(hero.includes(`href="${guidePath}?os=mac#install" data-os="mac"`))
-  assert.ok(hero.includes(`href="${guidePath}">`))
+  const prefix = home === en ? '' : '/zh'
+  assert.ok(hero.includes(`class="btn gold download-primary" href="${guidePath}"`))
+  assert.ok(hero.includes(`href="${prefix}${windowsStart}" data-download-os="windows" hidden`))
+  assert.ok(hero.includes(`href="${prefix}${macStart}" data-download-os="mac" hidden`))
+  assert.doesNotMatch(hero, /windows-next|mac-command|hero-mac|data-downloaded|ForeverLinkSetup\.exe|\/guide\/install-/)
+  assert.doesNotMatch(hero, /href="#hosting"|class="(?:quick-start|connect-steps|check)"/)
   assert.doesNotMatch(hero, /github\.com/)
   assert.match(hero, /id="demo-fight"[^>]* checked>/)
   assert.ok(hero.includes(`<p class="ans"><strong>${answer}</strong>`))
   assert.ok(hero.includes(`<li><b>${feature}</b>`))
-  for (const label of ['combat · encounters', 'combat · group', 'readiness · raid', 'economy · listings']) {
-    assert.ok(hero.includes(label), label)
+  const lang = home === en ? 'en' : 'zh'
+  const intro = hero.match(/<p class="sub">(.*?)<\/p>/)[1]
+  assert.match(intro, lead)
+  assert.ok(intro.includes(`<span class="game-title">${gameTitle}</span>`), lang)
+  const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
+  assert.doesNotMatch(connect, /connect-steps/, lang)
+  assert.deepEqual([...connect.matchAll(/<h3(?: [^>]*)?>([^<]+)<\/h3>/g)].map(match => match[1]), headings, lang)
+  assert.match(home, lang === 'en' ? /href="\/#hosting">Self-host<\/a>/ : /href="\/zh#hosting">自部署<\/a>/)
+  for (const topic of topics) {
+    assert.ok(hero.includes(`ForeverLink · ${topic} · ${lang === 'en' ? 'read-only' : '只读'}`), topic)
   }
+  assert.doesNotMatch(hero, /combat · encounters/)
+  const answers = home.match(/<section id="answers">([\s\S]*?)<\/section>/)[1]
+  const cards = [...answers.matchAll(/class="cell".+?<h3>([^<]+)<\/h3><p>([^<]+)<\/p>/g)]
+  assert.equal(cards.length, 8, lang)
+  assert.deepEqual(cards.slice(0, 2).map(([, heading, question]) => [heading, question]), lang === 'en'
+    ? [['Boss fight review', 'How did my last boss fight go?'], ['Raid review', 'How did my raid do on the last boss?']]
+    : [['首领战复盘', '我上一场首领战打得怎么样？'], ['团队复盘', '上一个首领我们团打得怎么样？']])
   assert.ok(home.includes(count), count)
   const macGuide = await page(guidePath + '?os=mac#install')
   assert.match(macGuide, /id="install"/)
@@ -125,7 +169,7 @@ const feedback = {
 for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   const faq = home.split('<section id="faq">')[1].split('</section>')[0]
   assert.ok(faq.trimEnd().endsWith(`<p class="note">${feedback[lang]}</p>\n</div>`), lang)
-  const lastStep = guide.split('<section class="guide-step">').at(-1)
+  const lastStep = guide.split('<section class="guide-step" id="guide-trouble">').at(-1)
   assert.ok(lastStep.includes(`<p class="guide-more">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
 }
 
@@ -161,32 +205,50 @@ for (const {lang, home, guide, homePath, first, craft, prerequisites, armory, fe
   assert.ok(armoryRoute.includes(armory), lang)
   assert.doesNotMatch(armoryRoute, /\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/i)
   assert.ok(armoryRoute.includes(`<ul class="gets">${features.map(feature => `<li>${feature}</li>`).join('')}`), lang)
-  const addonRoute = home.match(/<div class="route r-addon">([\s\S]*?)<\/ul><\/div>/)[1]
-  assert.ok(addonRoute.includes(first), lang)
-  const ask = guide.split('<section class="guide-step">').find(step => step.includes(`src="/guide/ask-${lang}.webp"`))
+  const ask = guide.match(/<section class="guide-step" id="guide-ask">([\s\S]*?)<\/section>/)[1]
   assert.ok(ask.indexOf(first) >= 0 && ask.indexOf(first) < ask.indexOf(prerequisites), lang)
   assert.ok(ask.indexOf(prerequisites) < ask.indexOf(craft), lang)
-  for (const pic of ['install', 'mac2', 'trouble']) {
+  for (const pic of ['install', 'mac2']) {
     const illustration = guide.match(new RegExp(`<img class="guide-art" src="/guide/${pic}-${lang}\\.webp"[^>]*>`))[0]
-    if (pic === 'trouble') assert.ok(illustration.includes(restart + '/reload'), lang)
-    else {
-      const copy = guide.split(illustration)[0].split('<div class="guide-copy">').at(-1)
-      assert.ok(copy.includes(`<p>${restart}<code>/reload</code>${lang === 'en' ? '.' : '。'}</p>`), pic)
-    }
+    const copy = guide.split(illustration)[0].split('<div class="guide-copy">').at(-1)
+    assert.ok(copy.includes(`<p>${restart}<code>/reload</code>${lang === 'en' ? '.' : '。'}</p>`), pic)
   }
 }
 
 const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
+const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
+const localConfig = readme.split('### Local client setup')[1].match(/```json\n([\s\S]+?)\n```/)[1]
+const sourceCommands = 'git clone https://github.com/hubeiqiao/foreverlink.git && cd foreverlink\nnpm ci'
+const hostingSnippets = [
+  ['deploy', `${sourceCommands}\nnpm run deploy -- --self-host`],
+  ['upload', 'python3 companion/companion.py --once\npython3 companion/launch_agent.py --install'],
+  ['source', sourceCommands],
+  ['stdio', localConfig],
+]
+for (const [lang, home, guide, anchors] of [
+  ['en', en, guideEn, ['#self-hosted-cloudflare-setup', '#local-client-setup']],
+  ['zh', zh, guideZh, ['#自托管-cloudflare-设置', '#本地客户端设置']],
+]) {
+  const hosting = home.match(/<section id="hosting">([\s\S]*?)<\/section>/)[1]
+  assert.equal((hosting.match(/<article class="host-card/g) ?? []).length, 3, lang)
+  for (const anchor of ['#connect', ...anchors]) assert.ok(hosting.includes(`href="${anchor}`) || hosting.includes(`${anchor}"`), anchor)
+  assert.ok(guide.includes(`href="${lang === 'en' ? '/' : '/zh'}#hosting"`), lang)
+  for (const [kind, value] of hostingSnippets) {
+    assert.ok(hosting.includes(`copy-${kind}"><pre tabindex="0">${value.replaceAll('&', '&amp;')}</pre>`), kind)
+  }
+}
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', [['mac', mac], ['url', MCP_URL]]],
-  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config]]],
+  ['/', en, 'en', [['mac', mac], ['url', MCP_URL], ...hostingSnippets]],
+  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config], ...hostingSnippets]],
   ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL]]],
-  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt]]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config]]],
+  [macStart, downloadMacEn, 'en', [['mac', mac]]],
+  ['/zh' + macStart, downloadMacZh, 'zh', [['mac', mac]]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
-  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value]), expected, path)
+  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value.replaceAll('&amp;', '&')]), expected, path)
   assert.equal((html.match(/class="copy-button"/g) ?? []).length, controls.length, path)
   const [copy, copied] = lang === 'en' ? ['Copy', 'Copied'] : ['复制', '已复制']
   for (const [, , , , label, confirmation, button] of controls) {
@@ -201,7 +263,7 @@ for (const [path, html, lang, expected] of [
 }
 
 // Use the same optional Chrome setup as check-cloud.mjs.
-async function checkMobileSetupInChrome() {
+async function checkSetupInChrome() {
   const require = createRequire(import.meta.url)
   let chromium
   try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
@@ -225,6 +287,11 @@ async function checkMobileSetupInChrome() {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url())
         if (url.origin !== origin) return route.abort()
+        if (url.pathname === '/download/windows') {
+          return route.fulfill({body: 'synthetic installer fixture', headers: {
+            'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="ForeverLinkSetup.exe"',
+          }})
+        }
         const response = await get(url.pathname + url.search)
         await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
           body: Buffer.from(await response.arrayBuffer())})
@@ -234,7 +301,10 @@ async function checkMobileSetupInChrome() {
     for (const {width, platform, touch, os, javaScriptEnabled = true, reducedMotion = 'no-preference'} of [
       {width: 1440, platform: 'Windows', touch: 0, os: 'windows'},
       {width: 1440, platform: 'MacIntel', touch: 0, os: 'mac'},
+      {width: 375, platform: 'Windows', touch: 0, os: 'windows'},
+      {width: 375, platform: 'MacIntel', touch: 0, os: 'mac'},
       {width: 375, platform: 'MacIntel', touch: 5},
+      {width: 1440, platform: 'Linux x86_64', touch: 0},
       {width: 375, javaScriptEnabled: false, reducedMotion: 'reduce'},
     ]) {
       const homepage = await sitePage({viewport: {width, height: 900}, isMobile: width === 375, javaScriptEnabled, reducedMotion})
@@ -243,21 +313,58 @@ async function checkMobileSetupInChrome() {
         Object.defineProperty(navigator, 'userAgentData', {value: os === 'windows' ? {platform} : undefined})
         Object.defineProperty(navigator, 'platform', {value: os === 'windows' ? 'Linux' : platform})
         Object.defineProperty(navigator, 'maxTouchPoints', {value: touch})
+        Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copied = text }}})
       }, {platform, touch, os})
       for (const [path, guidePath, labels] of [
-        ['/', '/guide', ['Download', 'Download for Windows', 'Download for Mac']],
-        ['/zh', '/zh/guide', ['下载', '下载 Windows 版', '下载 Mac 版']],
+        ['/', '/guide', ['Setup guide', 'Download for Windows', 'Download for macOS']],
+        ['/zh', '/zh/guide', ['查看安装教程', '下载 Windows 版', '下载 macOS 版']],
       ]) {
         await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
+        const prefix = path === '/' ? '' : path
+        assert.ok(await homepage.locator('.hero .game-title').evaluate(title => {
+          return getComputedStyle(title).whiteSpace === 'nowrap' && title.getClientRects().length === 1 &&
+            getComputedStyle(title.parentElement).textWrapStyle === 'balance'
+        }), `${path} ${width}`)
         const cta = homepage.locator('.download-primary')
-        assert.equal(await cta.textContent(), labels[os === 'windows' ? 1 : os === 'mac' ? 2 : 0] + '↓', path)
-        const href = os === 'windows' ? '/download/windows' : os === 'mac' ? guidePath + '?os=mac#install' : '#connect'
+        assert.equal(await cta.textContent(), labels[os === 'windows' ? 1 : os === 'mac' ? 2 : 0], path)
+        const href = os ? prefix + (os === 'windows' ? windowsStart : macStart) : guidePath
         assert.equal(await cta.evaluate(link => link.href), new URL(href, origin + path).href, path)
+        assert.equal(await cta.locator('svg').count(), 1, path)
+        if (width === 375) assert.equal((await cta.boundingBox()).width, (await homepage.locator('.hero-actions').boundingBox()).width)
+        assert.equal(await homepage.locator('.download-note').isVisible(), !os, path)
         for (const platform of ['windows', 'mac']) {
-          assert.equal(await homepage.locator(`.download-links [data-os="${platform}"]`).isVisible(), platform !== os, path)
+          assert.equal(await homepage.locator(`[data-download-os="${platform}"]`).isVisible(), Boolean(os && platform !== os), path)
+        }
+        if (os && width === 1440) {
+          const alternate = homepage.locator('[data-download-os]:visible')
+          if (os === 'windows') {
+            await alternate.click()
+            assert.equal(homepage.url(), origin + prefix + macStart)
+          } else {
+            const [download] = await Promise.all([homepage.waitForEvent('download'), alternate.click()])
+            assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
+            assert.equal(homepage.url(), origin + prefix + windowsStart)
+          }
+          await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
         }
         const answer = homepage.locator('#demo-panel-fight .ans')
         assert.ok(await answer.isVisible(), path)
+        if (reducedMotion !== 'reduce') {
+          assert.ok(await homepage.locator('.rot').evaluate(el => {
+            const animation = el.getAnimations()[0]
+            const clip = el.parentElement.getBoundingClientRect()
+            const rows = [...el.children]
+            animation.pause()
+            return [0, 2999, 3000, 5999, 6000, 8999, 9000, 11999].every(time => {
+              animation.currentTime = time
+              const visible = rows.filter(row => {
+                const box = row.getBoundingClientRect()
+                return box.bottom > clip.top + 0.1 && box.top < clip.bottom - 0.1
+              })
+              return visible.length === 1 && visible[0] === rows[Math.floor(time / 3000)]
+            })
+          }), path)
+        }
         assert.ok(await answer.evaluate(el => {
           const style = getComputedStyle(el)
           return style.animationName === 'none' && style.opacity === '1' &&
@@ -274,58 +381,140 @@ async function checkMobileSetupInChrome() {
         }
         await homepage.locator('#demo-fight').press('ArrowRight')
         assert.ok(await homepage.locator('#demo-panel-raid').isVisible(), path)
-        if (os === 'mac') {
+        if (os === 'windows') {
+          const [download] = await Promise.all([homepage.waitForEvent('download'), cta.click()])
+          assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
+          assert.equal(homepage.url(), origin + prefix + windowsStart)
+          const next = homepage.locator('.download-page')
+          assert.equal(await next.locator('img').getAttribute('src'), `/guide/install-${path === '/' ? 'en' : 'zh'}.webp`, path)
+          assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
+          const image = await next.locator('.smartscreen-art').boundingBox()
+          assert.ok(image.width >= (width === 375 ? 300 : 500), path)
+          const [retry] = await Promise.all([homepage.waitForEvent('download'), next.locator('.download-retry').click()])
+          assert.equal(retry.suggestedFilename(), 'ForeverLinkSetup.exe')
+        } else if (os === 'mac') {
           await cta.click()
-          assert.equal(homepage.url(), origin + guidePath + '?os=mac#install')
-          assert.ok(await homepage.locator('.p-mac .guide-code').isVisible(), path)
+          assert.equal(homepage.url(), origin + prefix + macStart)
+          const next = homepage.locator('.download-page')
+          const command = next.locator('pre')
+          assert.ok(await command.isVisible(), path)
+          assert.equal(await command.textContent(), mac, path)
+          assert.ok(await command.evaluate(el => {
+            const style = getComputedStyle(el)
+            el.scrollLeft = el.scrollWidth
+            return style.whiteSpace === 'pre' && style.overflowX === 'auto' &&
+              (el.scrollWidth === el.clientWidth || el.scrollLeft > 0)
+          }), path)
+          await next.locator('.copy-button').click()
+          assert.equal(await homepage.evaluate(() => window.copied), mac, path)
+          assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
+        } else {
+          await cta.click()
+          assert.equal(homepage.url(), origin + guidePath)
+          if (!javaScriptEnabled) {
+            const [download] = await Promise.all([homepage.waitForEvent('download'),
+              homepage.locator('.p-windows a[href="/download/windows"]').click()])
+            assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
+            const [automatic] = await Promise.all([homepage.waitForEvent('download'), homepage.goto(origin + prefix + windowsStart)])
+            assert.equal(automatic.suggestedFilename(), 'ForeverLinkSetup.exe')
+            assert.equal(homepage.url(), origin + prefix + windowsStart)
+            assert.ok(await homepage.locator('.download-retry').isVisible(), path)
+            await homepage.goto(origin + prefix + macStart)
+            assert.equal(await homepage.locator('.download-page pre').textContent(), mac, path)
+          }
         }
       }
       await homepage.context().close()
     }
-    const rendered = await sitePage({viewport: {width: 375, height: 820}, isMobile: true})
-    for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
-      await rendered.goto(origin + path)
-      assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
-      const button = rendered.locator('.url .copy-button')
-      assert.ok(await button.isVisible(), path)
-      const {width, height} = await button.boundingBox()
-      assert.ok(width >= 40 && height >= 40, path)
-      assert.ok(await rendered.locator('.url code').evaluate(code =>
-        getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
-      const appTabs = rendered.locator('.tablist:has(label[for="app-claude"])')
-      assert.ok(await appTabs.evaluate(el => el.scrollWidth <= el.clientWidth), path)
-      assert.ok(await appTabs.locator('label').evaluateAll(labels =>
-        labels.every(label => label.scrollWidth <= label.clientWidth)), path)
-      assert.ok(await rendered.evaluate(() => document.documentElement.scrollWidth === 375), path)
-      await rendered.locator('label[for="app-chatgpt"]').click()
-      assert.ok(await rendered.locator('.p-chatgpt').isVisible(), path)
-      await rendered.locator('label[for="app-claude"]').click()
-      const claudePanel = rendered.locator('.p-claude')
-      const claudeButton = claudePanel.getByRole('link', {name: /Open Claude|打开 Claude/})
-      assert.ok(await claudeButton.isVisible(), path)
-      assert.equal(await claudeButton.getAttribute('href'), claudeUrl, path)
-      assert.match(await claudePanel.textContent(), /Continue.*Connect.*(?:Allow read access|允许读取)/s, path)
-      for (const [id, name, url, menus] of remoteApps) {
-        await rendered.locator(`label[for="app-${id}"]`).click()
-        const panel = rendered.locator(`.p-${id}`)
-        const open = panel.getByRole('link', {name: new RegExp(name)})
-        assert.ok(await open.isVisible(), path)
-        assert.equal(await open.getAttribute('href'), url, path)
-        assert.ok((await panel.textContent()).includes(menus), path)
+    for (const viewportWidth of [375, 1440]) {
+      const rendered = await sitePage({viewport: {width: viewportWidth, height: 820}, isMobile: viewportWidth === 375})
+      await rendered.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {value: {
+          writeText: async value => { window.copyValue = value },
+        }})
+      })
+      for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
+        await rendered.goto(origin + path)
+        assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
+        const button = rendered.locator('.url .copy-button')
         assert.ok(await button.isVisible(), path)
-        assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), path)
+        const hit = viewportWidth === 375 ? 44 : 40
+        const {width, height} = await button.boundingBox()
+        assert.ok(width >= hit && height >= hit, path)
+        assert.ok(await rendered.locator('.url code').evaluate(code =>
+          getComputedStyle(code).whiteSpace === 'nowrap' && code.scrollWidth <= code.clientWidth), path)
+        const appTabs = rendered.locator('.tablist:has(label[for="app-claude"])')
+        assert.ok(await appTabs.evaluate(el => el.scrollWidth <= el.clientWidth), path)
+        assert.ok(await appTabs.locator('label').evaluateAll(labels =>
+          labels.every(label => label.scrollWidth <= label.clientWidth)), path)
+        assert.ok(await rendered.evaluate(() => document.documentElement.scrollWidth) === viewportWidth, path)
+        assert.ok(await rendered.locator('.auth .addr').evaluateAll(addresses =>
+          addresses.every(address => {
+            const style = getComputedStyle(address)
+            const availableHeight = address.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+            return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
+          })), path)
+        await rendered.locator('label[for="app-chatgpt"]').click()
+        assert.ok(await rendered.locator('.p-chatgpt').isVisible(), path)
+        await rendered.locator('label[for="app-claude"]').click()
+        const claudePanel = rendered.locator('.p-claude')
+        const claudeButton = claudePanel.getByRole('link', {name: /Open Claude|打开 Claude/})
+        assert.ok(await claudeButton.isVisible(), path)
+        assert.equal(await claudeButton.getAttribute('href'), claudeUrl, path)
+        assert.match(await claudePanel.textContent(), /Continue.*Connect/s, path)
+        assert.ok(await appTabs.locator('label').evaluateAll((labels, hit) =>
+          labels.every(label => label.offsetHeight >= hit && label.offsetWidth >= hit), hit), path)
+        if (path === '/' || path === '/zh') {
+          const hostCards = rendered.locator('.host-card')
+          const first = await hostCards.first().boundingBox()
+          const second = await hostCards.nth(1).boundingBox()
+          assert.equal(first.y === second.y, viewportWidth === 1440, path)
+          for (const [kind, expected] of hostingSnippets) {
+            const block = rendered.locator(`#hosting .copy-${kind}`)
+            const pre = block.locator('pre')
+            assert.ok(await pre.evaluate(element => {
+              const style = getComputedStyle(element)
+              const overflows = element.scrollWidth > element.clientWidth
+              element.scrollLeft = element.scrollWidth
+              return style.whiteSpace === 'pre' && style.overflowX === 'auto' && (!overflows || element.scrollLeft > 0)
+            }), `${path} ${viewportWidth} ${kind}`)
+            const copy = block.locator('button')
+            assert.ok(await copy.isVisible(), kind)
+            assert.ok((await copy.boundingBox()).height >= hit, kind)
+            assert.ok(await copy.evaluate(button => {
+              const codeBox = button.previousElementSibling.getBoundingClientRect()
+              const buttonBox = button.getBoundingClientRect()
+              return buttonBox.top >= codeBox.bottom - 0.5 && Math.abs(buttonBox.right - codeBox.right) <= 0.5
+            }), `${path} ${viewportWidth} ${kind}`)
+            await copy.click()
+            assert.equal(await rendered.evaluate(() => window.copyValue), expected, kind)
+          }
+        }
+        for (const [id, name, url, menus] of remoteApps) {
+          await rendered.locator(`label[for="app-${id}"]`).click()
+          const panel = rendered.locator(`.p-${id}`)
+          const open = panel.getByRole('link', {name: new RegExp(name)})
+          assert.ok(await open.isVisible(), path)
+          assert.equal(await open.getAttribute('href'), url, path)
+          assert.ok((await panel.textContent()).includes(menus), path)
+          assert.ok(await button.isVisible(), path)
+          assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), path)
+        }
       }
+      for (const [guide, home] of [['/guide', '/'], ['/zh/guide', '/zh']]) {
+        await rendered.goto(origin + guide)
+        await rendered.locator('.guide-intro a[href*="source=armory"]').click()
+        assert.equal(rendered.url(), origin + home + '?source=armory#start')
+        assert.ok(await rendered.locator('.r-armory').isVisible(), home)
+        assert.equal(await rendered.locator('.r-addon').isVisible(), false, home)
+        assert.equal(await rendered.locator('.approval').isVisible(), false, home)
+        await rendered.locator('label[for="src-addon"]').click()
+        assert.ok(await rendered.locator('.r-addon').isVisible(), home)
+        assert.ok(await rendered.locator('.approval').isVisible(), home)
+      }
+      await rendered.context().close()
     }
-    for (const [guide, home] of [['/guide', '/'], ['/zh/guide', '/zh']]) {
-      await rendered.goto(origin + guide)
-      await rendered.locator('.guide-intro a').click()
-      assert.equal(rendered.url(), origin + home + '?source=armory#start')
-      assert.ok(await rendered.locator('.r-armory').isVisible(), home)
-      assert.equal(await rendered.locator('.r-addon').isVisible(), false, home)
-      await rendered.locator('label[for="src-addon"]').click()
-      assert.ok(await rendered.locator('.r-addon').isVisible(), home)
-    }
-    console.log('site browser ok: localized downloads and demo tabs at 375/1440 px, no-JS reduced motion, setup tabs and Armory links')
+    console.log('site browser ok: bilingual 375/1440 px platform links, installer pages and no-JS downloads, demos, setup and hosting')
   } finally {
     await browser.close()
   }
@@ -336,14 +525,14 @@ const pictureGuides = [
     html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
     apps: ['chatgpt', 'claude'],
     macHeadings: ['Open Terminal', 'Paste one line and press Return'],
-    headings: ['Download the helper', 'Install the helper', 'Approve in your browser', 'Add ForeverLink to your AI', 'Click “Allow read access”'],
+    headings: ['Download the helper', 'Install the helper', 'Add ForeverLink to your AI'],
     disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
-    apps: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude'],
+    apps: ['doubao', 'kimi', 'chatgpt', 'claude'],
     macHeadings: ['打开「终端」', '粘贴命令并回车'],
-    headings: ['下载助手', '安装助手', '在浏览器里批准', '在 AI 里添加 ForeverLink', '点「允许读取」'],
+    headings: ['下载助手', '安装助手', '在 AI 里添加 ForeverLink'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
@@ -357,10 +546,10 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
   assert.ok(html.includes(`<a href="${other}" hreflang=`), 'switch to the other picture guide')
   assert.ok(html.includes(`href="${home}#connect"`), 'use the localized home setup for other assistants')
   const homeHtml = home === '/' ? en : zh
-  assert.ok(homeHtml.includes(`class="note guide-entry reveal"><a href="${path}"`), 'home setup links to the picture guide')
+  assert.ok(homeHtml.includes(`class="guide-entry" href="${path}"`), 'home setup links to the picture guide')
   assert.ok(homeHtml.includes(`<a class="hide" href="${path}"`), 'home desktop nav links to the picture guide')
   const images = html.match(/<img class="guide-art"[^>]*>/g) ?? []
-  const imageIds = ['download', 'install', 'mac1', 'mac2', 'approve', ...apps, 'consent', 'ask', 'trouble']
+  const imageIds = ['download', 'install', 'mac1', 'mac2', ...apps, 'ask']
   assert.equal(images.length, imageIds.length, path)
   for (const id of imageIds) {
     const src = `/guide/${id}-${lang}.webp`
@@ -370,11 +559,10 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
     assert.equal(img.includes('loading="lazy"'), id !== 'download', src)
     assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
   }
-  assert.deepEqual([...html.matchAll(/<h2 class="guide-heading"><span>(\d+)\.<\/span> ([^<]+)<\/h2>/g)]
-    .map(([, number, heading]) => [Number(number), heading]), [
-      [1, headings[0]], [2, headings[1]], [1, macHeadings[0]], [2, macHeadings[1]],
-      ...headings.slice(2).map((heading, i) => [i + 3, heading]),
-    ])
+  const guideHeadings = [...html.matchAll(/<h2 class="guide-heading">([^<]+)<\/h2>/g)].map(match => match[1])
+  assert.deepEqual(guideHeadings.slice(0, 5), [...headings.slice(0, 2), ...macHeadings, headings[2]])
+  assert.doesNotMatch(html, /<h2 class="guide-heading"><span>/, path)
+  assert.doesNotMatch(html, /src="\/guide\/(?:approve|consent|trouble|qwen)-/, path)
   assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
@@ -383,7 +571,6 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
   assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
   assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
 }
-assert.match(guideZh, /<strong>「添加」<\/strong>，弹出网页立刻点<strong>「允许读取」<\/strong>，再到<strong>「已安装 → 自定义」<\/strong>打开开关/)
 
 {
   const path = '/guide/approve-zh.webp'
@@ -462,11 +649,7 @@ for (const path of ['/zh/terms', '/zh/support']) {
 assert.ok(zh.includes('href="/zh/privacy"'), 'Chinese privacy')
 assert.match(en, /Allow read access/)
 assert.match(zh, /允许读取/)
-assert.match(zh, /尽快点 <strong>允许读取<\/strong>/)
-assert.match(zh, /默认是关闭的/)
 assert.match(zh, /「工作」模式/)
-assert.match(en, /Official ChatGPT app in review/)
-assert.match(zh, /ChatGPT 官方插件审核中/)
 for (const html of [en, zh]) {
   for (const slug of ['questie', 'auctionator', 'journalator', 'syndicator', 'bagbrother', 'bagnon', 'dungeonsforever', 'nova-instance-tracker', 'atlasloot-continued', 'attune', 'tamed']) {
     assert.ok(html.includes(`href="https://www.curseforge.com/wow/addons/${slug}"`), slug)
@@ -517,7 +700,8 @@ assert.ok(llmsBody.includes(geminiEligibility))
 assert.match(llmsBody.split('## FAQ')[0].trimEnd(), /Any other assistant that supports remote MCP with OAuth: add the server URL and sign in\.$/)
 assert.match(llmsBody, /^# ForeverLink\n\n> /)
 assert.ok(llmsBody.includes('https://mcp.wowforeverlink.com/mcp') && !/<[a-z]/.test(llmsBody))
-assert.match(llmsBody, /## Setup \(5 steps\)[\s\S]*https:\/\/wowforeverlink\.com\/download\/windows[\s\S]*Approve and link this browser[\s\S]*Confirm link[\s\S]*Allow read access[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
+assert.match(llmsBody, /## Setup[\s\S]*\/download\/windows[\s\S]*Approve on this computer[\s\S]*Allow and connect[\s\S]*Get a pairing code[\s\S]*\/flk guide[\s\S]*## Connect an assistant/)
+assert.doesNotMatch(llmsBody, oldFlow)
 assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
 assert.doesNotMatch(llmsBody, mainlandApps)
 assert.doesNotMatch(llmsBody, /ForeverLinkCopy|foreverlinkCopy|Copied/)
@@ -535,6 +719,13 @@ for (const {path} of pictureGuides) {
     assert.ok(item.includes(`hreflang="${lang}" href="https://wowforeverlink.com${alternate}"`), `${path} ${lang}`)
   }
 }
+for (const base of [windowsStart, macStart]) {
+  for (const variant of [base, '/zh' + base]) {
+    const item = sitemap.split('<url>').find(entry => entry.startsWith(`<loc>https://wowforeverlink.com${variant}</loc>`))
+    assert.ok(item?.includes(`hreflang="en" href="https://wowforeverlink.com${base}"`), variant)
+    assert.ok(item.includes(`hreflang="zh-CN" href="https://wowforeverlink.com/zh${base}"`), variant)
+  }
+}
 
 // The English policy links the translation, and both describe self-hosted and local setups.
 const policy = await readFile(new URL('../cloud/privacy.html', import.meta.url), 'utf8')
@@ -544,17 +735,6 @@ assert.match(privacy, /自托管与本地模式/)
 
 for (const html of [await (await get('/')).text(), await (await get('/zh')).text()]) {
   assert.ok(html.includes('<a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama"'))
-}
-
-// The launch film is served from site/public (Workers static assets), one cut per language.
-{
-  const {statSync} = await import('node:fs')
-  for (const [path, lang] of [['/', 'en'], ['/zh', 'zh']]) {
-    const html = await (await get(path)).text()
-    assert.ok(html.includes(`<video src="/media/film-${lang}.mp4" poster="/media/film-${lang}.jpg" autoplay muted loop playsinline`), lang)
-    assert.match(html, /"@type":"VideoObject"/)
-    for (const ext of ['mp4', 'jpg']) assert.ok(statSync(new URL(`../site/public/media/film-${lang}.${ext}`, import.meta.url)).size > 10000)
-  }
 }
 
 // Range requests on the film (Safari needs 206).
@@ -584,18 +764,20 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   assert.equal(await head.text(), '')
 }
 
-const english = await (await get('/')).text()
-assert.match(english, /characters in the selected WoW account/i)
-assert.match(english, /Approve in your browser<[^\n]+Addon only: <a href="https:\/\/www\.curseforge\.com\//)
-assert.match(english, /Addon only: [^\n]+<a href="https:\/\/addons\.wago\.io\//)
-
-assert.match(english, /Install the helper<[^\n]+ForeverLinkSetup\.exe/)
-assert.match(english, /Approve in your browser<[^\n]+<strong>Approve and link this browser<\/strong>, then <strong>Confirm link/)
-assert.match(english, /AI in a different web browser\? Copy link/)
-const chinese = await (await get('/zh')).text()
-assert.match(chinese, /安装助手<[^\n]+ForeverLinkSetup\.exe/)
-assert.match(chinese, /在浏览器里批准<[^\n]+<strong>批准并关联此浏览器<\/strong>，再点<strong>确认关联/)
-assert.match(chinese, /AI 在另一个浏览器的网页里？复制链接/)
+for (const [lang, home, guide, [approve, allow, finish, fallback]] of [
+  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', 'Back in the browser, click <strong>Connect</strong>', 'Click <strong>Continue</strong>, check your character, then click <strong>Allow read access</strong>']],
+  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '回到浏览器，点<strong>「连接」</strong>', '点<strong>「继续」</strong>，核对角色后再点<strong>「允许读取」</strong>']],
+]) {
+  for (const html of [home, guide]) {
+    const auth = html.indexOf('<div class="auth" aria-hidden="true">')
+    assert.ok(auth >= 0, lang)
+    const start = html.indexOf(approve)
+    assert.ok(html.indexOf('id="app-chatgpt"') < start && start < html.indexOf(allow) && html.indexOf(allow) < html.indexOf(finish), lang)
+    assert.ok(html.indexOf(fallback) > auth, lang)
+    assert.ok(html.includes('<div class="addr">127.0.0.1:47615</div>'), lang)
+    assert.match(html.slice(auth), /Demohunter.*(?:Level 60 Hunter|60 级猎人)/, lang)
+  }
+}
 
 // Assistant logos and the display font.
 for (const logo of ['workbuddy.svg', 'doubao.png', 'qwenwork.png', 'kimi.png']) assert.ok(zh.includes(`src="/logos/${logo}"`), logo)
@@ -634,7 +816,7 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   const latest = await proxy('latest', upstream)
   assert.equal(await latest.text(), 'v1.2.3\n')
   assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=60')
-  for (const path of ['/', '/zh']) assert.match(await (await withReleaseCache(path)).text(), /<li>v1\.2\.3<\/li>/)
+  for (const path of ['/', '/zh']) assert.doesNotMatch(await (await withReleaseCache(path)).text(), /<li>v1\.2\.3<\/li>/)
   const windows = await proxy('windows', upstream)
   assert.equal(windows.headers.get('X-ForeverLink-Release'), 'v1.2.3')
   assert.equal(await windows.text(), 'MZ')
@@ -785,5 +967,5 @@ eval "$(cat)"
   }
 }
 
-await checkMobileSetupInChrome()
+await checkSetupInChrome()
 console.log('site ok')

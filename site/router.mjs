@@ -1,17 +1,17 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, copyScript, downloadScript} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
 const rendered = new Map()
-const render = (path, selection, version) => {
+const render = (path, selection) => {
   const key = selection ? path + '?' + selection : path
   const cached = rendered.get(key)
-  if (cached && cached.version === version) return cached.body
-  const body = html[path](selection, version)
-  rendered.set(key, {body, version})
+  if (cached) return cached
+  const body = html[path](selection)
+  rendered.set(key, body)
   return body
 }
 const isHome = path => path === '/' || path === '/zh'
@@ -20,7 +20,7 @@ const isHome = path => path === '/' || path === '/zh'
 const cloudPages = new Set(['/privacy', '/terms', '/support', '/zh/terms', '/zh/support', '/icon.png', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png'])
 
 const security = {
-  'Content-Security-Policy': `default-src 'none'; img-src 'self' ${CLOUD} ${ICON_CDN} https://glama.ai; font-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy': `default-src 'none'; img-src 'self' ${CLOUD} ${ICON_CDN} https://glama.ai; font-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; script-src-attr 'none'`,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Strict-Transport-Security': 'max-age=31536000',
@@ -36,15 +36,18 @@ async function scriptHash(script) {
   return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) + "'"
 }
 
-let pageScriptHashes
-async function pageResponse(request, path, selection, version) {
+const pageScriptHashes = new Map()
+async function pageResponse(request, path, selection) {
   const headers = {'Cache-Control': 'public, max-age=300'}
-  if (Object.hasOwn(pages, path)) {
-    pageScriptHashes ??= Promise.all([copyScript, downloadScript].map(scriptHash))
-    const [copyHash, downloadHash] = await pageScriptHashes
-    headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${copyHash}${isHome(path) ? ' ' + downloadHash : ''}`
+  const scripts = scriptsFor(path)
+  if (scripts.length) {
+    const hashes = await Promise.all(scripts.map(script => {
+      if (!pageScriptHashes.has(script)) pageScriptHashes.set(script, scriptHash(script))
+      return pageScriptHashes.get(script)
+    }))
+    headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${hashes.join(' ')}`
   }
-  return respond(request, render(path, selection, version), 200, 'text/html; charset=utf-8', headers)
+  return respond(request, render(path, selection), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -132,13 +135,6 @@ const isRecord = value => value != null && typeof value === 'object' && !Array.i
 const manifestName = 'helper-manifest.json'
 const tagAsset = (tag, name) => `${releases}/download/${tag}/${name}`
 const manifests = new WeakMap()
-
-// Reuse the verified version behind /download/latest when warm. A homepage visit needs no GitHub request.
-function cachedDownloadVersion(upstream) {
-  const state = manifests.get(upstream)
-  const tag = state?.manifests[0]?.tag
-  if (tag && Date.now() - state.checked < 60_000 && /^v\d+\.\d+\.\d+$/.test(tag)) return tag
-}
 
 async function manifestsFor(upstream) {
   const now = Date.now()
@@ -295,7 +291,7 @@ export function handle(request, assets = {}) {
   if (path in html) {
     if (isHome(path)) {
       const source = url.searchParams.get('source') === 'armory' ? 'armory' : undefined
-      return pageResponse(request, path, source, cachedDownloadVersion(assets.upstream || fetch))
+      return pageResponse(request, path, source)
     }
     const macGuide = (path === '/guide' || path === '/zh/guide') && url.searchParams.get('os') === 'mac'
     return pageResponse(request, path, macGuide ? 'mac' : undefined)
@@ -326,9 +322,11 @@ export function handle(request, assets = {}) {
   }
   if (path === '/llms.txt') return respond(request, llms(), 200, 'text/markdown; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   if (path === '/sitemap.xml') {
-    const homeAlt = sitemapAlternates('/', '/zh')
-    const guideAlt = sitemapAlternates('/guide', '/zh/guide')
-    const urls = [['/', homeAlt], ['/zh', homeAlt], ['/guide', guideAlt], ['/zh/guide', guideAlt], ['/zh/privacy', '']]
+    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], ...Object.values(DOWNLOAD_START).map(path => [path, '/zh' + path])]
+    const urls = [...pairs.flatMap(([en, zh]) => {
+      const alternates = sitemapAlternates(en, zh)
+      return [[en, alternates], [zh, alternates]]
+    }), ['/zh/privacy', '']]
       .map(([p, links]) => `<url><loc>${SITE}${p}</loc>${links}</url>`).join('')
     return respond(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`,
       200, 'application/xml; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})

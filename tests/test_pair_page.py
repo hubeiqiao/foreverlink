@@ -519,7 +519,7 @@ class PairingPageTests(Settings):
             for locale, status in (('en', 'ForeverLink Cloud connected'), ('zh', 'ForeverLink Cloud 已连接')):
                 _, page = self.call('GET', '/', {'Accept-Language': locale})
                 self.assertIn(f'role="status">{status}', page)
-                self.assertIn('action="/link"', page)
+                self.assertIn('action="/code"', page)
                 self.assertNotIn('action="/approve"', page)
                 self.assertNotIn(TOKEN, page)
             stale = urlencode({'preview': 'stale-preview', 'account': 'FixtureA', 'action': 'open'}).encode()
@@ -548,17 +548,21 @@ class PairingPageTests(Settings):
         self.assertEqual(cloud.enrollments, 0)
         self.assertEqual(json.loads(self.settings.read_text(encoding='utf-8')), settings)
 
-    def test_waiting_and_existing_save_use_one_local_button(self):
+    def test_fresh_install_waits_for_a_save_then_supports_the_pairing_code_fallback(self):
         game = self.prepare_approval()
         origin = f'http://127.0.0.1:{self.port}'
-        url = 'https://cloud.fixture.example/link?t=fixture-one-time'
         calls = []
 
         def remote(_origin, path, method, token=None):
             self.assertEqual(_origin, 'https://cloud.fixture.example')
             calls.append((path, method, token))
-            self.assertIn('account_pending', json.loads(self.settings.read_text(encoding='utf-8')))
-            return {'upload_token': TOKEN} if path == '/v1/accounts' else {'link_url': url}
+            settings = json.loads(self.settings.read_text(encoding='utf-8'))
+            if path == '/v1/accounts':
+                self.assertIn('account_pending', settings)
+                return {'upload_token': TOKEN}
+            self.assertEqual((path, method, token), ('/v1/pairing', 'POST', TOKEN))
+            self.assertNotIn('account_pending', settings)
+            return MINTED
 
         def upload(config, player, **kwargs):
             self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN, 'Demohunter'))
@@ -577,22 +581,29 @@ class PairingPageTests(Settings):
             self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
             (game / 'WTF/Account/SavedVariables').mkdir()
             _, page = self.call('GET', '/')
-            self.assertIn('Approve and link this browser', page)
-            self.assertIn('AI in a different web browser? Copy link', page)
-            self.assertRegex(page, r'<button class="primary"[^>]*value="open">')
+            self.assertIn('Now add ForeverLink in your AI app and click Connect.', page)
+            self.assertIn('Get pairing code', page)
+            self.assertRegex(page, r'<button class="primary"[^>]*value="code">')
             self.assertNotIn('Waiting for a save', page)
             self.assertNotIn('setInterval', page)
             for value in ('FixtureA', 'Demohunter', '42', 'Hunter'):
                 self.assertIn(value, page)
-            body = self.approval_body(page, 'FixtureA')
+            body = self.approval_body(page, 'FixtureA', 'code')
             self.assertEqual(self.call('POST', '/approve', {'Origin': 'https://other.example'}, body=body)[0].status, 403)
             self.assertEqual(calls, [])
             response, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
             self.assertEqual(response.status, 303)
-            self.assertEqual(response.getheader('Location'), url)
-            self.assertEqual(calls, [('/v1/accounts', 'POST', None), ('upload', 'Demohunter'), ('/v1/links', 'POST', TOKEN)])
+            location = response.getheader('Location')
+            self.assertTrue(location.startswith('/?m='))
+            self.assertNotIn(MINTED['pairing_code'], location)
+            _, page = self.call('GET', location)
+            self.assertIn('<div class="code" id="code">ABCD2345</div>', page)
+            self.assertEqual(calls, [
+                ('/v1/accounts', 'POST', None), ('upload', 'Demohunter'), ('/v1/pairing', 'POST', TOKEN),
+            ])
             self.assertEqual(first_player(load_config(self.settings))[1].name, 'Demohunter')
-            self.assertNotEqual(self.call('POST', '/approve', {'Origin': origin}, body=body)[0].getheader('Location'), url)
+            duplicate, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
+            self.assertEqual(duplicate.getheader('Location'), pair_page.APPROVAL_STATUS)
 
     def test_two_accounts_choose_and_copy_without_visiting_cloud(self):
         game = self.prepare_approval()
@@ -604,7 +615,7 @@ class PairingPageTests(Settings):
         with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
                 patch('pair_page.refresh', create=True) as upload:
             _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
-            for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '批准并关联此浏览器'):
+            for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '获取配对码'):
                 self.assertIn(text, page)
             self.assertIn('等待角色存档', page)
             self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', page)
@@ -612,8 +623,7 @@ class PairingPageTests(Settings):
                              ['FixtureB', 'Fixture &amp; A'])
             self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
             self.assertIn('<span class="account-details">FixtureB</span>', page)
-            self.assertRegex(page, r'<button class="primary"[^>]*value="open" disabled>')
-            self.assertRegex(page, r'<button class="quiet"[^>]*value="copy" disabled>')
+            self.assertRegex(page, r'<button class="primary"[^>]*value="code" disabled>')
             response, _ = self.call('POST', '/approve', {'Origin': origin},
                                     body=self.approval_body(page, 'FixtureB', 'copy'))
             self.assertEqual(response.status, 303)
@@ -622,8 +632,8 @@ class PairingPageTests(Settings):
             self.assertNotIn(url, location)
             _, approved = self.call('GET', location, {'Accept-Language': 'zh'})
             self.assertIn(url, approved)
-            self.assertIn('豆包、千问办公、Kimi 工作电脑版不用这一步。', approved)
-            self.assertIn('确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。', approved)
+            self.assertIn('在要关联的浏览器中打开这个旧版链接。', approved)
+            self.assertIn('要发起新连接，请在 AI 应用中添加 ForeverLink 并点击「连接」。', approved)
             self.assertEqual(upload.call_args.args[1].name, 'Fixture Mage')
             self.assertEqual(remote.call_count, 2)
 
@@ -670,7 +680,7 @@ class PairingPageTests(Settings):
             self.assertIn('account_pending', still_pending)
             self.assertNotIn('cloud_token', still_pending)
             _, retry = self.call('GET', failed.getheader('Location'))
-            self.assertIn('Approve and link this browser', retry)
+            self.assertIn('Get pairing code', retry)
             self.assertNotIn(pair_page.TEXT['en']['choose_failed'], retry)
             response, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(retry, 'FixtureA'))
             self.assertEqual(response.getheader('Location'), url)
@@ -723,7 +733,7 @@ class PairingPageTests(Settings):
             self.assertEqual((late.status, late.getheader('Location')), (303, status_url))
             _, approved = self.call('GET', status_url)
             self.assertIn('WoW account approved', approved)
-            self.assertIn('Link this browser', approved)
+            self.assertIn('Get pairing code', approved)
             self.assertNotIn(pair_page.TEXT['en']['choose_failed'], approved)
             self.assertNotIn('http-equiv="refresh"', approved)
             linked, _ = self.press('/link')
@@ -739,8 +749,8 @@ class PairingPageTests(Settings):
         with patch('cloud_client.cloud_request', return_value=MINTED):
             empty, page = self.call('GET', '/')
             self.assertEqual(empty.status, 200)
-            self.assertIn('Link this browser', page)
-            self.assertIn('Use a pairing code instead', page)
+            self.assertIn('Get pairing code', page)
+            self.assertIn('Approve on this computer', page)
             self.assertIn("form-action 'self' https://mcp.wowforeverlink.com;", empty.getheader('Content-Security-Policy'))
             self.assertIn("frame-ancestors 'none'", empty.getheader('Content-Security-Policy'))
             self.assertEqual(empty.getheader('X-Frame-Options'), 'DENY')
@@ -772,7 +782,7 @@ class PairingPageTests(Settings):
         self.authorize()
         self.server.sessions[self.cookie.split('=', 1)[1]]['until'] = 0
         with patch('pair_page.pairing') as pairing:
-            self.assertNotIn('Use a pairing code instead', self.call('GET', '/')[1])
+            self.assertNotIn('Get pairing code', self.call('GET', '/')[1])
             self.assertEqual(self.press('/new')[0].status, 403)
         pairing.assert_not_called()
 

@@ -443,13 +443,13 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
         note('Cloudflare Worker', 'deployment skipped')
       }
     } else if (cloud) {
-      print('The companion starts at sign-in. Approve your WoW account in ForeverLink Pairing to start uploads.')
+      print('The companion starts at sign-in. Start in your AI app and approve on this computer to begin uploads.')
       if (!dryRun) {
         const prepared = run(python, [join(repo, 'installer', 'foreverlink_setup.py'), '--game', game,
           '--prepare-cloud-config', config], pythonOptions)
         if (prepared.status !== 0) throw new SetupError('Could not prepare ForeverLink Pairing. Check the selected game folder and run setup again.')
       }
-      note('ForeverLink Cloud', 'waiting for approval in ForeverLink Pairing')
+      note('ForeverLink Cloud', 'ready for you to connect in your AI app')
     } else {
       print('Add the following MCP server entry to your client settings:')
       print(JSON.stringify({mcpServers: {forever: entry}}, null, 2))
@@ -489,7 +489,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       const companion = join(repo, 'companion', 'companion.py')
       const shortcut = run(python, [companion, '--pairing-shortcut'], pythonOptions)
       const opened = run(python, [companion, '--pair-page', '--open-only'], pythonOptions)
-      note('ForeverLink Pairing', opened.status === 0 ? 'opened for approval'
+      note('ForeverLink Pairing', opened.status === 0 ? 'opened for pairing-code fallback'
         : shortcut.status === 0 ? 'open the desktop shortcut' : `open ${pairPage} while the companion runs`)
     }
     print('\nSetup checklist')
@@ -498,10 +498,14 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     print('1. Restart WoW if it was open during setup, then enable ForeverLink on the character selection screen.')
     print('2. Log in to the character you want to connect and run /reload.')
     print('3. Type /flk to confirm the addon is active. Run /flk sync if the live capture is missing.')
-    if (cloud) print('4. In ForeverLink Pairing, click Approve and link this browser, then click Confirm link.')
     if (!cloud) print('4. Run setup again to recheck health if the first check needs a character capture.')
     if (mode === '1') print('Restart Claude Desktop after saving its settings.')
-    if (cloud) print(`Add ${connector} as a custom connector in your AI app and choose Allow read access.`)
+    if (cloud) {
+      print(`Add ${connector} as a custom connector with OAuth in your AI app and click Connect.`)
+      print('On the consent page, choose Approve on this computer. Check your character on the local page,')
+      print('click Allow and connect, then click Connect on the consent page.')
+      print('If nothing happens, open ForeverLink Pairing on this computer, copy the pairing code and paste it on the consent page.')
+    }
     if (deployed && !installAtLogin) {
       print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)
     }

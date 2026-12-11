@@ -81,22 +81,19 @@ def proof(secret, purpose, instance, challenge):
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
-        'approve': 'Approve and link this browser',
+        'connect_intro': 'Now add ForeverLink in your AI app and click Connect. On the consent page, choose Approve on this computer.',
+        'code_intro': 'If nothing happens or your AI is on another device, get a pairing code below.',
         'approving': 'Approving…',
-        'copy_other': 'AI in a different web browser? Copy link',
         'character': '{name} · Level {level} · {job}',
         'unknown': 'Unknown',
         'saved_waiting': 'Waiting for a save',
         'approved': 'WoW account approved',
         'cloud_linked': 'ForeverLink Cloud connected',
-        'linked_intro': 'Keep using your connected AI apps. To connect another app, link this browser or use a pairing code.',
         'copy_hint': 'Open this link in that browser.',
-        'copy_next': 'After confirming, click Next in the WoW guide or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
+        'copy_next': 'For a new connection, add ForeverLink in your AI app and click Connect.',
         'link_label': 'One-time link',
-        'choose_failed': 'Could not approve and link this account. Review your selection and try again.',
-        'intro': 'Link this browser once. After that, choose Allow read access on the ForeverLink page your AI app opens. No code needed.',
+        'choose_failed': 'Could not approve this account. Review your selection and try again.',
         'public': 'Open the ForeverLink Pairing desktop shortcut to connect an assistant.',
-        'link': 'Link this browser', 'alt': 'Use a pairing code instead',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
         'left': lambda uses, until: f'Connects {uses} more app{"s" if uses != 1 else ""} until {until}.',
@@ -114,22 +111,19 @@ TEXT = {
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对',
-        'approve': '批准并关联此浏览器',
+        'connect_intro': '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
+        'code_intro': '如果点击后没反应，或 AI 在另一台设备上，请在下方获取配对码。',
         'approving': '正在批准…',
-        'copy_other': 'AI 在另一个浏览器的网页里？复制链接',
         'character': '{name} · {level} 级 · {job}',
         'unknown': '未知',
         'saved_waiting': '等待角色存档',
         'approved': '魔兽账号已批准',
         'cloud_linked': 'ForeverLink Cloud 已连接',
-        'linked_intro': '可以继续使用已连接的 AI 应用，也可以关联此浏览器或获取配对码。',
-        'copy_hint': '在那个浏览器里打开这个链接。豆包、千问办公、Kimi 工作电脑版不用这一步。',
-        'copy_next': '确认关联后，回游戏点「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
+        'copy_hint': '在要关联的浏览器中打开这个旧版链接。',
+        'copy_next': '要发起新连接，请在 AI 应用中添加 ForeverLink 并点击「连接」。',
         'link_label': '一次性链接',
-        'choose_failed': '无法批准并关联此账号。请核对所选账号后重试。',
+        'choose_failed': '无法批准此账号。请核对所选账号后重试。',
         'public': '请打开桌面快捷方式 ForeverLink Pairing 来连接 AI 助手。',
-        'intro': '只需关联一次这个浏览器。之后在 AI 应用打开的 ForeverLink 页面上点「允许读取」即可，不需要配对码。',
-        'link': '关联此浏览器', 'alt': '改用配对码',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
         'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
@@ -425,8 +419,7 @@ setInterval(() => {
 {options}
 <input type="hidden" name="preview" value="{ticket}">
 <input type="hidden" name="action" disabled>
-<button class="primary" type="submit" name="action" value="open"{disabled}>{escape(t['approve'])}</button>
-<button class="quiet" type="submit" name="action" value="copy"{disabled}>{escape(t['copy_other'])}</button>
+<button class="primary" type="submit" name="action" value="code"{disabled}>{escape(t['get'])}</button>
 </form>
 <script nonce="{nonce}">
 const approval = document.querySelector('form[action="/approve"]');
@@ -614,8 +607,8 @@ def retire_previous_account(path, data, scope):
         write_private_config(path, data)
 
 
-def complete_approval(path, data, account, expected):
-    """Keep the companion pending through enrollment, the first upload, and the link offer."""
+def complete_approval(path, data, account, expected, *, browser_link):
+    """Keep the companion pending through enrollment and the first upload."""
     config = load_config(path)
     player = dict(approval_candidates(config)).get(account)
     if not player or player.id != expected:
@@ -633,7 +626,7 @@ def complete_approval(path, data, account, expected):
                        config_path=None, write_token=token,
                        cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
     refresh(approved, player, attempts=3, manual=True)
-    link = request_browser_link(config.origin, token)
+    link = request_browser_link(config.origin, token) if browser_link else None
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account, reset_character=True)
     return link
@@ -648,7 +641,8 @@ def render(t, found, message, nonce, authorized, pending=False, candidates=(), t
     elif approving:
         body = f'<p role="status">{escape(t["approving"])}</p>'
     elif pending:
-        body = render_account(t, candidates, ticket, nonce)
+        body = (f'<p>{escape(t["connect_intro"])}</p><p>{escape(t["code_intro"])}</p>'
+                + render_account(t, candidates, ticket, nonce))
     elif found:
         until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
         count = found.get('active_connections')
@@ -657,7 +651,6 @@ def render(t, found, message, nonce, authorized, pending=False, candidates=(), t
 <p style="margin-top:16px">{escape(t['paste'])} {escape(t['left'](found['uses_left'], until))}</p>
 {f"<p>{escape(t['connected'](count))}</p>" if type(count) is int and count >= 0 else ''}
 <form method="post" action="/new"><button class="quiet" type="submit">{escape(t['new'])}</button></form>
-<form method="post" action="/link"><button class="quiet" type="submit">{escape(t['link'])}</button></form>
 <script nonce="{nonce}">
 document.getElementById('copy').addEventListener('click', async event => {{
   const code = document.getElementById('code').textContent
@@ -669,10 +662,8 @@ document.getElementById('copy').addEventListener('click', async event => {{
 }})
 </script>"""
     else:
-        intro = t['linked_intro' if status == 'cloud_linked' else 'intro']
-        body = f"""<p>{escape(intro)}</p>
-<form method="post" action="/link"><button class="primary" type="submit" autofocus>{escape(t['link'])}</button></form>
-<form method="post" action="/code"><button class="quiet" type="submit">{escape(t['alt'])}</button></form>"""
+        body = f"""<p>{escape(t['connect_intro'])}</p><p>{escape(t['code_intro'])}</p>
+<form method="post" action="/code"><button class="primary" type="submit">{escape(t['get'])}</button></form>"""
     if status:
         body = f'<p class="approved" role="status">{escape(t[status])}</p>' + body
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
@@ -903,8 +894,11 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
                 return self.flash(session, result)
+        return self.show_pairing_code(session, t, fresh=self.path == '/new')
+
+    def show_pairing_code(self, session, t, *, fresh=False):
         try:
-            result = (None, pairing(self.server.config, fresh=self.path == '/new'))
+            result = (None, pairing(self.server.config, fresh=fresh))
         except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
             result = (failure_message(t, error), None)
             if isinstance(error, urllib.error.HTTPError):
@@ -1065,7 +1059,7 @@ action="{escape(config.origin)}/connect/finish">
     def approve(self, session, t):
         try:
             fields = self.approval_form()
-            link = None
+            action = None
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if acquired:
                     data = read_json(self.server.config) or {}
@@ -1073,16 +1067,19 @@ action="{escape(config.origin)}/connect/finish">
                         ticket, account, action = (fields[key] for key in ('preview', 'account', 'action'))
                         preview = session.pop('preview', None)
                         if (not preview or ticket != [preview[0]] or len(account) != 1 or
-                                account[0] not in preview[1] or action not in (['open'], ['copy'])):
+                                account[0] not in preview[1] or action not in (['code'], ['open'], ['copy'])):
                             raise ValueError('The approval preview has changed.')
-                        link = complete_approval(self.server.config, data, account[0], preview[1][account[0]])
+                        link = complete_approval(self.server.config, data, account[0], preview[1][account[0]],
+                                                 browser_link=action != ['code'])
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             message = t['choose_failed'] if isinstance(error, (ValueError, KeyError)) else failure_message(t, error)
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
             return self.flash(session, (message, None))
-        if link is None:
+        if action is None:
             return self.send(303, headers={'Location': APPROVAL_STATUS})
+        if action == ['code']:
+            return self.show_pairing_code(session, t)
         if action == ['open']:
             return self.send(303, headers={'Location': link})
         return self.flash(session, (None, None, link))
@@ -1146,12 +1143,12 @@ def report_port_busy(port, report_errors):
     return PORT_BUSY
 
 
-def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True):
-    """Open ForeverLink Pairing in the browser. Without a running companion, serve it here for half an hour."""
+def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True, destination=None):
+    """Open the setup destination once Pairing is reachable, defaulting to the local page."""
     deadline = time.monotonic() + wait
     while True:
         if url := launch_url(config, port):
-            return 0 if webbrowser.open(url) else 1
+            return 0 if webbrowser.open(destination or url) else 1
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -1173,7 +1170,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
     worker.start()
     try:
         url = launch_url(config, server.port)
-        if not url or not webbrowser.open(url):
+        if not url or not webbrowser.open(destination or url):
             return 1
         print('ForeverLink Pairing is open. Leave this window open while pairing.')
         worker.join(linger)

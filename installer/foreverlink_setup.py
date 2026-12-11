@@ -64,8 +64,9 @@ TEXT = {
         'config': 'Prepare ForeverLink Pairing.',
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
         'task': 'Schedule the companion to start at sign-in.',
-        'start': 'Start the companion and open the ForeverLink Pairing page.',
-        'done': 'Setup complete. {restart}Log in to WoW and type /reload to save your character, then click Approve and link this browser on the ForeverLink Pairing page, then Confirm link.',
+        'start': 'Start the companion and open the setup page.',
+        'connect_url': 'https://wowforeverlink.com/#connect',
+        'done': 'Setup complete. {restart}Log in to WoW and type /reload to save your character. Now add ForeverLink in your AI app and click Connect.',
         'kept': 'Existing ForeverLink Cloud connection kept.',
         'done_linked': 'Setup complete. {restart}Keep using ForeverLink in your connected AI apps.',
         'restart_wow': pair_page.TEXT['en']['restart_wow'],
@@ -90,8 +91,9 @@ TEXT = {
         'config': '准备「ForeverLink 配对」页。',
         'shortcut': '创建桌面快捷方式 ForeverLink Pairing。',
         'task': '设置助手在登录 Windows 时启动。',
-        'start': '启动助手并打开「ForeverLink 配对」页。',
-        'done': '安装完成。{restart}登录角色后输入 /reload 保存角色信息，然后在「ForeverLink 配对」页点「批准并关联此浏览器」，再点「确认关联」。',
+        'start': '启动助手并打开设置页面。',
+        'connect_url': 'https://wowforeverlink.com/zh#connect',
+        'done': '安装完成。{restart}登录角色后输入 /reload 保存角色信息。现在请在 AI 应用里添加 ForeverLink，并点击「连接」。',
         'kept': '已保留现有的 ForeverLink Cloud 连接。',
         'done_linked': '安装完成。{restart}可以继续在已连接的 AI 应用中使用 ForeverLink。',
         'restart_wow': pair_page.TEXT['zh']['restart_wow'],
@@ -628,8 +630,8 @@ def install_task(config, *, already_stopped=False):
     launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, already_stopped=already_stopped)
 
 
-def open_guide(config):
-    return pair_page.open_page(config, wait=25, serve=False, report_errors=False)
+def open_guide(config, destination):
+    return pair_page.open_page(config, wait=25, serve=False, report_errors=False, destination=destination)
 
 
 def run_companion(argv):
@@ -736,12 +738,11 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             install_task(config, already_stopped=already_stopped)
             recovery.pop_all()
             show('start')
-            guide_status = open_guide(config)
-            warnings = [] if shortcut else [t['shortcut_error']]
+            if not shortcut:
+                return report_error(t, t['shortcut_error'])
+            guide_status = open_guide(config, None if kept else t['connect_url'])
             if guide_status:
-                warnings.append(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
-            if warnings:
-                return report_error(t, '\n'.join(warnings))
+                return report_error(t, t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:

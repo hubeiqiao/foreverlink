@@ -269,7 +269,7 @@ const strings = {
     linkedTitle: 'This browser is linked',
     linkedBody: 'Back in WoW, click Next in the guide, or add https://mcp.wowforeverlink.com/mcp in your AI and select Allow read access.',
     expiredTitle: 'This link has expired',
-    expiredBody: 'Open ForeverLink Pairing on the computer where you play and choose Link this browser again.',
+    expiredBody: 'Start a new connection in your AI app. If you need a pairing code, open ForeverLink Pairing on the computer where you play.',
     messages: {},
   },
   zh: {
@@ -303,7 +303,7 @@ const strings = {
     linkedTitle: '此浏览器已关联',
     linkedBody: '回游戏点教程的「下一步」，或在 AI 里添加 https://mcp.wowforeverlink.com/mcp 并点「允许读取」。',
     expiredTitle: '链接已过期',
-    expiredBody: '请在玩游戏的电脑上打开 ForeverLink Pairing，再点一次「关联此浏览器」。',
+    expiredBody: '请在 AI 应用里重新发起连接。如果需要配对码，请在玩游戏的电脑上打开 ForeverLink Pairing。',
     messages: {
       'This browser is no longer linked. Use a pairing code.': '此浏览器已不再关联。请使用配对码。',
       'That code is invalid or expired. Open ForeverLink Pairing for a new code.': '配对码无效或已过期。请打开 ForeverLink Pairing 获取新的配对码。',
