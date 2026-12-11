@@ -248,7 +248,7 @@ class InstallerTest(unittest.TestCase):
                 self.assertNotIn(t['guide_error'], output.getvalue())
                 browser.assert_not_called()
 
-    def test_setup_does_not_open_a_browser_when_the_shortcut_fails(self):
+    def test_setup_warns_and_opens_the_guide_when_the_shortcut_fails(self):
         game = self.make_game(self.root / 'World of Warcraft')
         with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
                 patch.object(setup, 'permanent_home', return_value=self.root / 'no-shortcut'), \
@@ -259,9 +259,9 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/'), \
                 patch.object(setup.pair_page.webbrowser, 'open') as browser, \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()) as output:
-            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en']), 1)
+            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en']), 0)
             self.assertIn(setup.TEXT['en']['shortcut_error'], output.getvalue())
-            browser.assert_not_called()
+            browser.assert_called_once()
 
     def check_reinstall(self, platform, source='job', rejection=None, *, choose=False, stale_pending=False):
         game = self.make_game(self.root / 'Game')

@@ -73,7 +73,7 @@ TEXT = {
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
-        'shortcut_error': 'Desktop shortcut unavailable. Run ForeverLink Setup again to reopen ForeverLink Pairing.',
+        'shortcut_error': 'Desktop shortcut unavailable. Setup continues; run ForeverLink Setup again later to add ForeverLink Pairing.',
         'guide_error': 'ForeverLink Pairing could not open. Wait a moment, then use the ForeverLink Pairing shortcut.',
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
@@ -100,7 +100,7 @@ TEXT = {
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
-        'shortcut_error': '无法创建桌面快捷方式。请重新运行 ForeverLink 安装程序。',
+        'shortcut_error': '无法创建桌面快捷方式，安装继续。之后重新运行 ForeverLink 安装程序即可补上 ForeverLink Pairing。',
         'guide_error': '无法打开设置页面。请稍等片刻，再打开桌面上的 ForeverLink Pairing。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
@@ -739,7 +739,9 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             recovery.pop_all()
             show('start')
             if not shortcut:
-                return report_error(t, t['shortcut_error'])
+                # A missing shortcut (for example, macOS denies Desktop access) only loses the pairing-code
+                # fallback; same-computer approval works without it, so warn and keep going.
+                print(t['shortcut_error'], file=sys.stderr, flush=True)
             guide_status = open_guide(config, t['connect_url'])
             if guide_status:
                 return report_error(t, t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
