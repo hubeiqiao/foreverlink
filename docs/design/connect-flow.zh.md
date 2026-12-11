@@ -33,7 +33,11 @@ ForeverLink 页面按实际状态只说下一件事：
 
 ### 第 2 步：在 AI 里连接
 
-ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/download/plugin) 下载插件包，在 AI 里上传一次。其他支持远程 MCP 的 AI 添加服务器地址 `https://mcp.wowforeverlink.com/mcp`。然后在 AI 里点「连接」，浏览器打开 ForeverLink 授权页：
+在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。名称填 `ForeverLink`，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 从 [ForeverLink 官网](https://wowforeverlink.com/download/plugin) 下载插件包后上传并连接。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
+
+使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
+
+点 Connect 后，浏览器打开 ForeverLink 授权页：
 
 > **ChatGPT 想读取你的魔兽角色**
 > 只读，不能改你的角色，也不能替你玩游戏。

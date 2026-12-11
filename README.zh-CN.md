@@ -46,7 +46,11 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
 2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。
 3. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
-4. 从官网下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。在 ChatGPT 网页版打开 **Plugins → Add → Upload plugin archive**，选中 ZIP 后点 **Install → Connect**。在 Claude 打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。没有上传选项时，或使用其他支持远程 MCP 的应用时，添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，认证选 OAuth，再点「连接」（Connect）。
+4. 在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。名称填 `ForeverLink`，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。
+
+   使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
+
+   在 Claude 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)，打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。其他支持远程 MCP 的应用可添加同一服务器地址，认证选 OAuth，再点「连接」（Connect）。
 5. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。回到 AI 提问。在 ChatGPT 的新对话里，先选 `@ForeverLink`。
 
 如果点击后没反应、助手版本较旧，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码并粘贴到授权页，点 **继续**，核对角色后点 **允许读取**。
@@ -137,7 +141,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 或 Claude 上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**，或把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，重新连接，并在玩游戏的电脑上批准。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。名称填 `ForeverLink`，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 可沿用上面的插件连接方式。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，重新连接，并在玩游戏的电脑上批准。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 开发者与自托管
 
@@ -146,7 +150,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 **从源码设置 ForeverLink Cloud**
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我下载 https://wowforeverlink.com/download/plugin，在 ChatGPT 上传 ZIP 并连接。没有上传选项时，把 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器。请引导我依次点击「在这台电脑上批准」「允许并连接」「连接」，然后测试连接。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在付费版 ChatGPT 网页端选择 Plugins → Add → Add custom MCP server，将 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器，再点 Connect。请引导我依次点击「在这台电脑上批准」「允许并连接」「连接」，然后测试连接。请用中文回复。
 ```
 
 **用自己的 Cloudflare 账号**
@@ -256,7 +260,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 1. 在 Cloudflare 控制台的 **Workers & Pages** 下，如果账号还没有 `workers.dev` 子域名，先启用一个。
 2. 如果还没装依赖，先运行 `npm ci`。然后运行 `npm run deploy -- --self-host`（实际执行 `node server/deploy.mjs`），按提示在浏览器里登录 Cloudflare。这条命令会生成本地 Wrangler 配置、创建 OAuth KV、部署 Worker，并把它的 URL 和密钥写进被 Git 忽略的配置文件。有多个账号时，用 `npm run deploy -- --self-host --account-id <id>` 或 `CLOUDFLARE_ACCOUNT_ID` 选择一个。
-3. 在网页版 ChatGPT 里打开 **Plugins**，用命令打印出的 `/mcp` URL 添加一个自定义 MCP 服务器。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py --once` 上传第一份快照，再用 `python3 companion/launch_agent.py --install` 设置开机自动上传，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+3. 在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**，填写命令打印出的 `/mcp` URL。[在 ChatGPT 中设置 ForeverLink](docs/CHATGPT.zh-CN.md) 逐项说明了每个字段。你的账号或工作区必须允许自定义 MCP 连接。选择带动态客户端注册的 OAuth。在授权页面确认 Worker 的域名，并填入私有 `forever.config.json` 里的 `owner_token`。用 `python3 companion/companion.py --once` 上传第一份快照，再用 `python3 companion/launch_agent.py --install` 设置开机自动上传，然后让 ChatGPT 调用 `character` → `sources`。[ChatGPT 自定义 MCP 设置](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 默认的 OAuth 回调地址是 `https://chatgpt.com/connector_platform_oauth_redirect`。如果 ChatGPT 显示的回调地址不同，在 `wrangler.toml` 里把 `CHATGPT_REDIRECT_URI` 设为那个地址，然后重新部署。Worker 在注册和授权两个环节都会校验回调地址必须完全一致，要求 PKCE S256，并检查授权 POST 请求的来源。它的读取权限和上传密钥是分开的。手动配置的 `READ_TOKEN` 密钥可以支持兼容的私有 bearer 客户端。[ChatGPT OAuth 与回调](https://developers.openai.com/plugins/build/auth)
 

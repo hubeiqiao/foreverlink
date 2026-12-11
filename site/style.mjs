@@ -163,6 +163,7 @@ section { padding: 88px 0 0; }
 .approval .char { font-size: .75rem; }
 .block-text { display: grid; justify-items: start; align-content: center; gap: 14px; min-width: 0; }
 .block-title { margin: 0; font: 700 clamp(1.625rem, 2.6vw, 2.125rem)/1.2 var(--sans); letter-spacing: -.02em; color: #fbf6ec; text-wrap: balance; }
+.block-title em { white-space: nowrap; }
 .block-line { font-size: 1.0625rem; line-height: 1.6; }
 .block-note { font-size: .875rem; color: var(--mute); }
 .block-visual { min-width: 0; }

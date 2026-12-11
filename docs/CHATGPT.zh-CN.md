@@ -2,7 +2,7 @@
 
 [English](CHATGPT.md) | 简体中文
 
-请使用允许上传插件或添加自定义 MCP 服务器的 ChatGPT 套餐或工作区，在网页版操作。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
+ChatGPT 网页版需要付费套餐。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
 
 ## ForeverLink Cloud（最简单）
 
@@ -43,14 +43,14 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 ## 把 ForeverLink 添加到 ChatGPT
 
-1. 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
-2. 在 [ChatGPT 插件](https://chatgpt.com/plugins)页点 **Add** → **Upload plugin archive**，选择这个文件。
-3. 如果出现 **Install** 就点击它，然后点 **Connect**。
+1. 在 [ChatGPT 插件](https://chatgpt.com/plugins)页点 **Add** → **Add custom MCP server**。
+2. 名称填 `ForeverLink`，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**。高级 OAuth 设置保留默认值。
+3. 点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。
 4. 确认授权页面的域名是 `mcp.wowforeverlink.com`，按[托管版授权步骤](#foreverlink-cloud最简单)完成连接。
 
-插件包还带有个人战斗复盘、小队或团队复盘、拍卖行计划和团本准备等技能。
+使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
 
-没有上传选项，或者用的是自托管 Worker？点 **Add** → **Add custom MCP server**，名称填 `ForeverLink`，填入 `/mcp` 地址，认证选 **OAuth**，高级 OAuth 设置不用改。自托管 Worker 的授权页要确认域名是你自己的 `workers.dev` 地址，把 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，再点 **Allow**。
+如果使用自托管 Worker，第 2 步填写部署命令打印的 `/mcp` 地址。在授权页核对自己的 `workers.dev` 域名，把 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，再点 **Allow**。
 
 ## 检查连接
 

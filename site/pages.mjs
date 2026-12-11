@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {askBlock, block, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {askBlock, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -19,7 +19,7 @@ const feedback = {
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink'}
 export const APPS = {
-  chatgpt: 'https://chatgpt.com',
+  chatgpt: 'https://chatgpt.com/plugins',
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
   gemini: 'https://gemini.google.com/',
   grok: 'https://grok.com/connectors',
@@ -176,14 +176,11 @@ const en = {
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
   fallback: {
-    chatgpt: `No upload option? Use <strong>Add custom MCP server</strong> with <code>${MCP_URL}</code> and <strong>OAuth</strong>.`,
+    chatgpt: chatgptSetup.en.desktop,
     claude: claudeFallback('en', MCP_URL),
   },
   apps: {
-    chatgpt: [
-      '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>.',
-      '<strong>Install</strong>, then <strong>Connect</strong>. In a new chat, use <code>@ForeverLink</code>.',
-    ],
+    chatgpt: chatgptSetup.en.steps,
     claude: claudeSteps('en'),
     ...remoteAssistantSteps.en,
   },
@@ -266,14 +263,11 @@ const zh = {
   urlLabel: '服务器地址',
   open: name => `打开 ${name}`,
   fallback: {
-    chatgpt: `没有上传选项？改用 <strong>Add custom MCP server</strong>，填 <code>${MCP_URL}</code>，认证选 <strong>OAuth</strong>。`,
+    chatgpt: chatgptSetup.zh.desktop,
     claude: claudeFallback('zh', MCP_URL),
   },
   apps: {
-    chatgpt: [
-      '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>。',
-      '点 <strong>Install</strong>，再点 <strong>Connect</strong>。新开对话时输入 <code>@ForeverLink</code>。',
-    ],
+    chatgpt: chatgptSetup.zh.steps,
     claude: claudeSteps('zh'),
     ...remoteAssistantSteps.zh,
     workbuddy: [
@@ -512,7 +506,7 @@ function guide(t, otherPath, os) {
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html
   .replace(/<button type="button" class="copy-button"[^>]*>.*?<\/button>/g, '')
-  .replace(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g, '$2 ($1)')
+  .replace(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g, (_, href, label) => `${label} (${new URL(href, SITE)})`)
   .replaceAll('<pre>', '\n\n')
   .replace(/<[^>]+>/g, '')
   .replaceAll('&amp;', '&')
@@ -536,7 +530,7 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 ## Setup
 
 1. Install the helper on the computer where you play. On Windows, download and open ForeverLinkSetup.exe from ${SITE}/download/windows. On Mac, paste \`${macCommand}\` into Terminal and press Return.
-2. In your AI, add ${MCP_URL} as a custom MCP server with OAuth. You can also upload the plugin to ChatGPT or Claude from ${SITE}/download/plugin. Click Connect.
+2. In ChatGPT on the web (paid plan), choose Plugins → Add → Add custom MCP server. Add ${MCP_URL} with OAuth and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
 3. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. Back in the browser, click Connect to finish.
 
 If nothing opens or your AI is on another device, open ForeverLink Pairing on the computer where you play. Get a pairing code there and paste it on the consent page. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.

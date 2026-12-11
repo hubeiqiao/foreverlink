@@ -22,6 +22,25 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
+export const chatgptSetup = {
+  en: {
+    steps: [
+      'On a paid ChatGPT plan, open <strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>.',
+      'Name it <strong>ForeverLink</strong>, paste the server URL, choose <strong>OAuth</strong>, then select <strong>Create</strong>.',
+      'Select <strong>Install</strong> if prompted, then <strong>Connect</strong>. After approval, use <code>@ForeverLink</code> in a new chat.',
+    ],
+    desktop: 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.',
+  },
+  zh: {
+    steps: [
+      'ChatGPT 网页版需要付费套餐。打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。',
+      '名称填 <strong>ForeverLink</strong>，粘贴服务器地址，认证选 <strong>OAuth</strong>，再点 <strong>Create</strong>。',
+      '如果出现 <strong>Install</strong> 就点击它，再点 <strong>Connect</strong>。授权成功后，新开对话输入 <code>@ForeverLink</code>。',
+    ],
+    desktop: '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。',
+  },
+}
+
 // Claude: upload the plugin first; the prefilled connector link (Open Claude) is the fallback.
 export function claudeSteps(lang) {
   if (lang === 'en') return [
@@ -169,7 +188,7 @@ export function askBlock(lang, {tag = 'h3', line, chips = []} = {}) {
 }
 
 // Assistants whose setup asks you to paste the server URL get it next to their steps.
-const needsUrl = new Set(['gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
+const needsUrl = new Set(['chatgpt', 'gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
 
 export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', pictures = {}, helper = true}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
@@ -195,7 +214,6 @@ export const guideCopy = {
     title: 'ForeverLink setup guide',
     heading: 'ForeverLink <em>setup guide</em>',
     description: 'Install the helper, add ForeverLink to your AI, and approve access on the computer where you play. Your assistant gets read-only access to your WoW Forever character.',
-    plan: 'ChatGPT requires a paid plan on the web. Otherwise, use Claude, Gemini or Grok.',
     armory: 'No install? Try the Armory',
     hosting: 'Self-host or run locally',
     os: 'Operating system',
@@ -206,7 +224,6 @@ export const guideCopy = {
     mac: 'Open Terminal, paste this line and press <strong>Return</strong>.',
     macArt: 'Terminal shows the setup command, the verification message, and the completed installation',
     restart: 'If WoW is open, quit and reopen it.',
-    askLine: 'Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first.',
     craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     stuck: 'Stuck?',
     trouble: ['Character missing? Open <strong>ForeverLink Pairing</strong>, then restart WoW.',
@@ -217,7 +234,6 @@ export const guideCopy = {
     title: 'ForeverLink 新手教程',
     heading: 'ForeverLink <em>新手教程</em>',
     description: '先安装助手，再把 ForeverLink 加到 AI，最后在玩游戏的电脑上批准。AI 只能读取你的《魔兽世界：无限》角色数据。',
-    plan: 'ChatGPT 网页版需要付费套餐。没有的话，可以用豆包或 Claude。',
     armory: '暂时不想装？先用英雄榜',
     hosting: '自部署或纯本地',
     os: '操作系统',
@@ -228,7 +244,7 @@ export const guideCopy = {
     mac: '打开「终端」，粘贴这行命令并按<strong>回车</strong>。',
     macArt: '终端显示安装命令、校验提示和安装完成的信息',
     restart: '如果游戏开着，请完全退出再重新打开。',
-    askLine: '新开一个对话。豆包先选<strong>「工作」</strong>模式，ChatGPT 先输入 <code>@ForeverLink</code>。',
+    askLine: '新开一个对话。豆包先选<strong>「工作」</strong>模式。',
     craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     stuck: '卡住了？',
     trouble: ['没找到角色？打开 <strong>ForeverLink Pairing</strong>，再重启游戏。',
@@ -247,7 +263,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
   const pictures = Object.fromEntries(Object.entries(g.pictures).map(([id, alt]) => [id, shot(id, alt)]))
   const restart = `<p class="block-note">${g.restart}</p>`
   return `<main class="wrap guide">
-  <div class="guide-intro"><h1>${g.heading}</h1><p class="block-line">${g.plan}</p>
+  <div class="guide-intro"><h1>${g.heading}</h1>
     <p class="quiet-links"><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
   <section class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
