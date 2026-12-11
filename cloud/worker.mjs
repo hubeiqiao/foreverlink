@@ -284,13 +284,13 @@ const strings = {
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
-    armoryLevel: (level, job) => {
+    armoryLevel: (level, job, separator = ' ') => {
       const classes = new Map([
         ['Warrior', '战士'], ['Paladin', '圣骑士'], ['Hunter', '猎人'], ['Rogue', '潜行者'],
         ['Priest', '牧师'], ['Shaman', '萨满祭司'], ['Mage', '法师'], ['Warlock', '术士'], ['Druid', '德鲁伊'],
         ['Death Knight', '死亡骑士'], ['Monk', '武僧'], ['Demon Hunter', '恶魔猎手'], ['Evoker', '唤魔师'],
       ])
-      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(' ')
+      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(separator)
     },
     saveReceived: '已收到你的首次存档。',
     waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
@@ -487,17 +487,25 @@ function connectConfirmation(req, flow, identity, id, receipt, csrf) {
   const t = strings[language(req)]
   const zh = t.lang === 'zh-CN'
   const title = t.title(t.provider(redirects.get(flow.redirect)))
-  const label = identity.level ? t.armoryLevel(identity.level, identity.job)
+  const label = identity.level ? (zh ? t.armoryLevel(identity.level, identity.job, ' · ')
+    : [`Level ${identity.level}`, identity.job].filter(Boolean).join(' '))
     : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
   const host = new URL(flow.redirect).host
   return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
+<style>
+.account-summary { padding: 13px 15px; border-radius: 12px;
+  border: 1px solid rgba(231,194,124,.23); background: rgba(0,0,0,.16); }
+.account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
+.account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
+</style>
 <main class="consent"><h1>${title}</h1>
 <p class="dest">${t.dest(escapeHtml(host))}</p>
-<p class="who">${t.character(escapeHtml(identity.name))}</p>
-<p class="hint">${escapeHtml(label)}</p>
-<p>${zh ? '魔兽账号：' : 'WoW account: '}<strong>${escapeHtml(identity.wowAccount)}</strong></p>
+<div class="account-summary">
+<strong class="account-name">${escapeHtml(identity.name)} · ${escapeHtml(label)}</strong>
+<span class="account-details">${escapeHtml(identity.wowAccount)}</span>
+</div>
 <form class="actions" method="post" action="/connect/finish">
 <input type="hidden" name="request" value="${id}">
 <input type="hidden" name="receipt" value="${receipt}">
