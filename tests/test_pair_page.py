@@ -262,6 +262,10 @@ class PairingPageTests(Settings):
         game = self.prepare_approval()
         cloud = self.connect_fixture()
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        response, landing = self.call('GET', '/?connect', {'Sec-Fetch-Site': 'cross-site'})
+        self.assertEqual(response.status, 200)
+        self.assertIn("fetch('/connect/start'", landing)
+        self.assertIn("location.replace(next)", landing)
         self.connect_path = self.start_connect()
         response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
@@ -358,6 +362,32 @@ class PairingPageTests(Settings):
                      urlencode({'request': REQUEST_ID, 'handoff': 'bad'}).encode()):
             self.assertEqual(self.connect_post(body, path=CONNECT_START)[0].status, 400)
         self.assertEqual(cloud.calls, [])
+
+    def test_old_helper_serves_its_public_pairing_page_at_connect_url(self):
+        class OldPairingHandler(pair_page.Handler):
+            # v0.4.13 do_GET, limited to the public page with no session.
+            def do_GET(self):
+                if self.path.split('?', 1)[0] != '/':
+                    return self.send(404)
+                self.send(200, b'Open the ForeverLink Pairing desktop shortcut to connect an assistant.')
+
+        with pair_page.ThreadingHTTPServer(('127.0.0.1', 0), OldPairingHandler) as old:
+            threading.Thread(target=old.serve_forever, daemon=True).start()
+            try:
+                old_port = old.server_address[1]
+                for route, expected in (('/connect', 404), ('/?connect', 200)):
+                    connection = http.client.HTTPConnection('127.0.0.1', old_port, timeout=5)
+                    try:
+                        connection.request('GET', route)
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, expected, route)
+                        body = response.read()
+                        if expected == 200:
+                            self.assertIn(b'Open the ForeverLink Pairing desktop shortcut to connect an assistant.', body)
+                    finally:
+                        connection.close()
+            finally:
+                old.shutdown()
 
     def test_connect_expiry_and_missing_character(self):
         game = self.prepare_approval()

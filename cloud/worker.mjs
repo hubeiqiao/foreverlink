@@ -254,7 +254,8 @@ const strings = {
     safe: 'It can’t change your character or play the game.',
     character: label => `Character: <strong>${label}</strong>`, expires: time => `Code expires at ${time} UTC`,
     code: 'Pairing code',
-    approveHere: 'Approve on this computer', otherDevice: 'AI on another device?',
+    approveHere: 'Approve on this computer',
+    pairFallback: 'Nothing happened? Open <strong>ForeverLink Pairing</strong> on your computer and paste its pairing code here.',
     hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
@@ -279,7 +280,8 @@ const strings = {
     safe: '它不能修改你的角色，也不能代你玩游戏。',
     character: label => `角色：<strong>${label}</strong>`, expires: time => `配对码将于 UTC ${time} 过期`,
     code: '配对码',
-    approveHere: '在这台电脑上批准', otherDevice: 'AI 在另一台设备上？',
+    approveHere: '在这台电脑上批准',
+    pairFallback: '没反应？打开电脑上的 <strong>ForeverLink 配对</strong>，粘贴配对码。',
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
@@ -340,10 +342,13 @@ function armoryForm(t, entry, message, challenge) {
   </form>`
 }
 
-function codeFields(t, entry, autofocus) {
-  return `<label for="pair">${t.code}</label>
-    <input class="code" id="pair" name="pair" type="text" required${entry || !autofocus ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false" aria-describedby="pair-hint">
+function codeFields(t, entry, autofocus, fallback = false) {
+  const label = fallback ? `<p class="hint" id="pair-hint" style="margin-bottom:8px">${t.pairFallback}</p>`
+    : `<label for="pair">${t.code}</label>`
+  const description = fallback ? '' : `
     <p class="hint" id="pair-hint">${t.hint}</p>`
+  return `${label}
+    <input class="code" id="pair" name="pair" type="text" required${entry || !autofocus ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false"${fallback ? ` aria-label="${t.code}"` : ''} aria-describedby="pair-hint">${description}`
 }
 
 function consent(lang, redirect, providerName, message = '', status = 200, headers, confirmation, entry, linked, challenge, local) {
@@ -375,13 +380,15 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
   <form id="cancel" method="post"></form>
   ${local ? `<div class="actions">
     <a class="primary" style="display:grid;place-items:center;min-height:48px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none"
-      rel="noreferrer" href="${pairPage}connect#request=${local.id}&amp;handoff=${local.handoff}">${t.approveHere}</a>
-    <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
+      rel="noreferrer" href="${pairPage}?connect#request=${local.id}&amp;handoff=${local.handoff}">${t.approveHere}</a>
   </div>
-  <details class="other"><summary>${t.otherDevice}</summary><form class="decide" method="post">
-    ${codeFields(t, entry, false)}
-    <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
-  </form></details>` : `<form class="decide" method="post">
+  <form class="decide" method="post">
+    ${codeFields(t, entry, false, true)}
+    <div class="actions">
+      <button class="quiet" type="submit">${t.next}</button>
+      <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
+    </div>
+  </form>` : `<form class="decide" method="post">
     ${confirmation ? (confirmation.ticket === null ? '<input type="hidden" name="link" value="1">'
       : `<input type="hidden" name="confirmation" value="${confirmation.ticket}">`) : codeFields(t, entry, true)}
     <div class="actions">

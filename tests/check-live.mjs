@@ -80,6 +80,11 @@ const c1 = live.characters['x-1']
 assert.equal(feedStatus(live, c1, now + 400).status, 'companion_offline')
 assert.equal(feedStatus({...live, heartbeat: {at: now + 395, gameRunning: true}}, c1, now + 400).status, 'addon_silent')
 assert.equal(feedStatus({...live, heartbeat: {at: now, gameRunning: false}}, c1, now).status, 'game_closed')
+for (const [version, needsUpdate] of [[undefined, true], ['0.4.9', true], ['0.4.100', false], ['untrusted text', true]]) {
+  const feed = feedStatus({...live, heartbeat: {...live.heartbeat, companionVersion: version}}, c1, now)
+  assert.equal(feed.companionVersion, version === 'untrusted text' ? null : version ?? null)
+  assert.equal(feed.explain.includes('https://wowforeverlink.com'), needsUpdate)
+}
 assert.equal(liveQuery(snapshot, null, 'quests', {id: 'x-1'}, now).status, 'unknown')
 
 // Game closed, no live recipes: fall back to DungeonsForeverProf recipes and BagBrother bags from the snapshot.

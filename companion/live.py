@@ -38,6 +38,8 @@ SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
 MAX_LINE = 1 << 20
 CHECKPOINT_VERSION = 2  # Bump when a change makes old parser state unsafe to resume.
+HELPER_RELEASE = Path(__file__).resolve().parents[1] / 'data' / 'helper-release.json'
+COMPANION_VERSION = json.loads(HELPER_RELEASE.read_text(encoding='utf-8'))['version']
 FARM_DAYS = 14
 FARM_BATCH = 1200
 COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
@@ -1164,7 +1166,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             heartbeat = time.time() >= next_beat or bool(lines) and state.data.get('heartbeat', {}).get('gameRunning') is not True
             if heartbeat:
                 last_line = state.data['sources'].get('general.log', {}).get('lastLineAt')
-                state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line)}
+                state.data['heartbeat'] = {'at': round(time.time(), 3), 'gameRunning': game_running(game, last_line),
+                                           'companionVersion': COMPANION_VERSION}
                 state.changed = True
                 next_beat = time.time() + 60
             previous_mtime = saved_mtime

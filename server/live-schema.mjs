@@ -288,10 +288,13 @@ const probeSources = new Set(sinks.flatMap(sink => [sink + '@general.log', sink 
 const probe = shape({sentAt: number, seen: dictionary(key => probeSources.has(key),
   shape({lineTime: nullable(number), observedAt: number, secondsToDisk: number}))})
 
+export const companionReleaseVersion = value => typeof value === 'string' && /^(?:[0-9]{1,4}\.){2}[0-9]{1,4}$/.test(value)
+  ? value : undefined
+
 export const projectLive = shape({
   version: number, generation: number, currentCharacter: nullable(characterId), updatedAt: number,
   region: nullable(oneOf('US', 'KR', 'EU', 'TW', 'CN')),
-  heartbeat: shape({at: number, gameRunning: boolean}),
+  heartbeat: shape({at: number, gameRunning: boolean, companionVersion: companionReleaseVersion}),
   sources: dictionary(oneOf('general.log', 'combatlog'), shape({lastLineAt: number})), probe,
   characters: dictionary(characterId, character),
   farm: shape({id: characterId, events: farmEvents}),

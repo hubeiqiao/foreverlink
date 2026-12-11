@@ -12,6 +12,7 @@ import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
+import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 import {credential, mac, redirectProvider} from '../cloud/protocol.mjs'
 
@@ -1508,7 +1509,7 @@ async function startConnect(f, flow, headers = {}) {
   assert.match(cookies[0], /^__Host-flk_connect=[\w-]{43}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/)
   assert.match(cookies[1], /^__Host-flk_connect_landing=[\w-]{43}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=None$/)
   const html = await response.text()
-  const [, id, handoff] = html.match(/href="http:\/\/127\.0\.0\.1:47615\/connect#request=([\w-]{22})&amp;handoff=([\w-]{43})"/) ?? []
+  const [, id, handoff] = html.match(/href="http:\/\/127\.0\.0\.1:47615\/\?connect#request=([\w-]{22})&amp;handoff=([\w-]{43})"/) ?? []
   assert.ok(id && handoff, 'loopback handoff fields stay in the URL fragment')
   return {id, handoff, html, headers: {Cookie: cookies[0].split(';')[0]}, landing: {Cookie: cookies[1].split(';')[0]}}
 }
@@ -1570,9 +1571,14 @@ await test('same-PC gate defaults off and serves the main consent page byte for 
 await test('verified companion handoff previews without a snapshot and connects with explicit browser consent', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()
   const request = await startConnect(f, f.flow(client))
-  assert.match(request.html, /Approve on this computer/)
-  assert.match(request.html, /AI on another device\?/)
-  assert.match(request.html, /No addon\? Use your Armory character/)
+  const zh = await startConnect(f, f.flow(client), {...request.headers, 'Accept-Language': 'zh-CN'})
+  for (const [html, approve, hint, next, armory] of [
+    [request.html, 'Approve on this computer', 'Nothing happened\\? Open .*ForeverLink Pairing.* on your computer and paste its pairing code here', 'Continue', 'No addon\\? Use your Armory character'],
+    [zh.html, '在这台电脑上批准', '没反应？打开电脑上的 .*ForeverLink 配对.*，粘贴配对码', '继续', '没装插件？使用英雄榜角色'],
+  ]) {
+    assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<form[^>]*>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
+    assert.doesNotMatch(html, /<details\b|<label for="pair"/)
+  }
   const owner = await f.signUp()
   assert.equal((await connectSummary(f, request, null)).status, 401)
   assert.equal((await connectSummary(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)
@@ -2492,11 +2498,15 @@ await test('operations readiness, isolated upload budget and on-demand live capt
     pulls++
     const at = Date.now() / 1000
     socket.send(JSON.stringify({type: 'live', id: msg.id, doc: {
-      version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
+      version: 1, updatedAt: at, heartbeat: {at, gameRunning: true, companionVersion: helperRelease.version},
       currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}},
     }}))
   })
-  assert.equal((await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'sources'}})).status, 200)
+  const answer = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal(answer.status, 200)
+  const {feed} = (await answer.json()).result.structuredContent
+  assert.equal(feed.companionVersion, helperRelease.version)
+  assert.doesNotMatch(feed.explain, /Suggest downloading/)
   assert.equal(pulls, 1)
   socket.close()
 }))
@@ -2531,6 +2541,13 @@ await test('active question changes the fallback cadence and a real game close c
   assert.equal(done.headers.get('X-ForeverLink-Live-Interval'), '30')
   const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
   assert.equal(answer.result.structuredContent.feed.status, 'game_closed')
+  assert.equal(answer.result.structuredContent.feed.companionVersion, null)
+  assert.match(answer.result.structuredContent.feed.explain, /Suggest downloading the latest ForeverLink helper from https:\/\/wowforeverlink\.com/)
+  const versioned = {...live, updatedAt: at + 1, heartbeat: {at: at + 1, gameRunning: false, companionVersion: '0.4.13'}}
+  assert.equal((await f.put('/live', owner.upload_token, versioned, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
+  const updated = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+  assert.equal(updated.result.structuredContent.feed.companionVersion, '0.4.13')
+  assert.match(updated.result.structuredContent.feed.explain, /Suggest downloading the latest ForeverLink helper from https:\/\/wowforeverlink\.com/)
 }))
 
 const priorKey = 'fixture-previous-signing-key-for-rotation-only'

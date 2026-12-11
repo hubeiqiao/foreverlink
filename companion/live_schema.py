@@ -255,9 +255,13 @@ def character(value):
     return out
 
 
+def release_version(value):
+    return value if isinstance(value, str) and re.fullmatch(r'(?:[0-9]{1,4}\.){2}[0-9]{1,4}', value) else DROP
+
+
 def project_upload(state):
     out = project(state, fields(numbers='version updatedAt', strings='currentCharacter', region=choice('US', 'EU', 'KR', 'TW', 'CN'),
-                                heartbeat=fields(numbers='at', flags='gameRunning'),
+                                heartbeat=fields(numbers='at', flags='gameRunning', companionVersion=release_version),
                                 sources=fields(**dict.fromkeys(('general.log', 'combatlog'), SOURCE_STATS))))
     out['characters'] = {cid: character(value) for cid, value in state.get('characters', {}).items()
                          if isinstance(value, dict)}

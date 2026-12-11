@@ -198,6 +198,7 @@ class WindowsCloudGearTest(unittest.TestCase):
         self.assertEqual(equip['data']['items'], [[1, 1001, {'cur': 40, 'max': 40}]])
         self.assertEqual(equip['eventTime'], self.now - 2)
         self.assertIs(live_bodies[-1]['heartbeat']['gameRunning'], True)
+        self.assertEqual(live_bodies[-1]['heartbeat']['companionVersion'], live.COMPANION_VERSION)
 
     def test_client_named_by_its_game_folder(self):
         # The client's image name is whatever executable sits in the _forever_ folder, not a fixed guess.
