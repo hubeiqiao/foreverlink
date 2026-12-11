@@ -1,7 +1,7 @@
 {
   "name": "foreverlink",
   "displayName": "ForeverLink",
-  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, auction house plans and raid readiness checks.",
+  "description": "Read-only access to your own WoW Forever character, with skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness checks.",
   "author": {
     "name": "Restar",
     "url": "https://wowforeverlink.com"
