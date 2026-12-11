@@ -194,9 +194,11 @@ const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
 const localConfig = readme.split('### Local client setup')[1].match(/```json\n([\s\S]+?)\n```/)[1]
+const sourceCommands = 'git clone https://github.com/hubeiqiao/foreverlink.git && cd foreverlink\nnpm ci'
 const hostingSnippets = [
-  ['deploy', 'npm ci\nnpm run deploy -- --self-host'],
+  ['deploy', `${sourceCommands}\nnpm run deploy -- --self-host`],
   ['upload', 'python3 companion/companion.py --once\npython3 companion/launch_agent.py --install'],
+  ['source', sourceCommands],
   ['stdio', localConfig],
 ]
 for (const [lang, home, guide, anchors] of [
@@ -207,7 +209,9 @@ for (const [lang, home, guide, anchors] of [
   assert.equal((hosting.match(/<article class="host-card/g) ?? []).length, 3, lang)
   for (const anchor of ['#connect', ...anchors]) assert.ok(hosting.includes(`href="${anchor}`) || hosting.includes(`${anchor}"`), anchor)
   assert.ok(guide.includes(`href="${lang === 'en' ? '/' : '/zh'}#hosting"`), lang)
-  for (const [kind, value] of hostingSnippets) assert.ok(hosting.includes(`copy-${kind}"><pre>${value}</pre>`), kind)
+  for (const [kind, value] of hostingSnippets) {
+    assert.ok(hosting.includes(`copy-${kind}"><pre tabindex="0">${value.replaceAll('&', '&amp;')}</pre>`), kind)
+  }
 }
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
@@ -217,7 +221,7 @@ for (const [path, html, lang, expected] of [
   ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config]]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
-  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value]), expected, path)
+  assert.deepEqual(controls.map(([, kind, , value]) => [kind, value.replaceAll('&amp;', '&')]), expected, path)
   assert.equal((html.match(/class="copy-button"/g) ?? []).length, controls.length, path)
   const [copy, copied] = lang === 'en' ? ['Copy', 'Copied'] : ['复制', '已复制']
   for (const [, , , , label, confirmation, button] of controls) {
@@ -373,9 +377,22 @@ async function checkSetupInChrome() {
           const second = await hostCards.nth(1).boundingBox()
           assert.equal(first.y === second.y, viewportWidth === 1440, path)
           for (const [kind, expected] of hostingSnippets) {
-            const copy = rendered.locator(`.copy-${kind} button`)
+            const block = rendered.locator(`#hosting .copy-${kind}`)
+            const pre = block.locator('pre')
+            assert.ok(await pre.evaluate(element => {
+              const style = getComputedStyle(element)
+              const overflows = element.scrollWidth > element.clientWidth
+              element.scrollLeft = element.scrollWidth
+              return style.whiteSpace === 'pre' && style.overflowX === 'auto' && (!overflows || element.scrollLeft > 0)
+            }), `${path} ${viewportWidth} ${kind}`)
+            const copy = block.locator('button')
             assert.ok(await copy.isVisible(), kind)
             assert.ok((await copy.boundingBox()).height >= hit, kind)
+            assert.ok(await copy.evaluate(button => {
+              const codeBox = button.previousElementSibling.getBoundingClientRect()
+              const buttonBox = button.getBoundingClientRect()
+              return buttonBox.top >= codeBox.bottom - 0.5 && Math.abs(buttonBox.right - codeBox.right) <= 0.5
+            }), `${path} ${viewportWidth} ${kind}`)
             await copy.click()
             assert.equal(await rendered.evaluate(() => window.copyValue), expected, kind)
           }
@@ -648,8 +665,8 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 }
 
 for (const [lang, home, guide, [approve, allow, finish, fallback]] of [
-  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', 'Back in the browser, click <strong>Connect</strong>', 'Get a pairing code']],
-  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '回到浏览器，点<strong>「连接」</strong>', '获取配对码']],
+  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', 'Back in the browser, click <strong>Connect</strong>', 'Click <strong>Continue</strong>, check your character, then click <strong>Allow read access</strong>']],
+  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '回到浏览器，点<strong>「连接」</strong>', '点<strong>「继续」</strong>，核对角色后再点<strong>「允许读取」</strong>']],
 ]) {
   for (const html of [home, guide]) {
     const auth = html.indexOf('<div class="auth" aria-hidden="true">')
@@ -657,6 +674,7 @@ for (const [lang, home, guide, [approve, allow, finish, fallback]] of [
     const start = html.indexOf(approve)
     assert.ok(html.indexOf('id="app-chatgpt"') < start && start < html.indexOf(allow) && html.indexOf(allow) < html.indexOf(finish), lang)
     assert.ok(html.indexOf(fallback) > auth, lang)
+    assert.ok(html.includes('<div class="addr">127.0.0.1:47615</div>'), lang)
     assert.match(html.slice(auth), /Demohunter.*(?:Level 60 Hunter|60 级猎人)/, lang)
   }
 }

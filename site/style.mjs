@@ -302,7 +302,7 @@ ${tabRules('os', ['windows', 'mac'])}
 .hosted { background: linear-gradient(160deg, #251c10, var(--raise) 58%); }
 .host-card .btn { justify-self: start; min-height: var(--hit); padding: 8px 16px; text-align: center; line-height: 1.25; }
 .host-card .copy-value { display: grid; gap: 0; padding: 8px 8px 4px; border-radius: 12px; }
-.host-card pre { font-size: .75rem; }
+.host-card .copy-value > pre { font-size: .75rem; white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
 .host-card .copy-button { justify-self: end; }
 .host-card .privacy { margin-top: 4px; }
 .host-link, .privacy a, .guide-entry { display: inline-flex; justify-self: start; align-items: center; min-height: var(--hit); font-size: .875rem; font-weight: 600; }

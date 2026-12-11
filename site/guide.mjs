@@ -2,16 +2,17 @@
 export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', stdio: 'local MCP configuration'},
-  zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: '助手上传命令', stdio: '本地 MCP 配置'},
+  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
+  zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: '助手上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
 export function copyValue(lang, kind, value, format = '') {
   const labels = copyLabels[lang]
   const text = escapeText(value)
-  const wrapper = format === 'pre' || format === 'guide-prompt' ? 'div' : 'span'
-  const content = format === 'pre' ? `<pre>${text}</pre>`
+  const pre = format === 'pre' || format === 'scroll-pre'
+  const wrapper = pre || format === 'guide-prompt' ? 'div' : 'span'
+  const content = pre ? `<pre${format === 'scroll-pre' ? ' tabindex="0"' : ''}>${text}</pre>`
     : format === 'guide-prompt' ? `<p class="guide-prompt">${text}</p>`
     : `<code${format ? ` class="${format}"` : ''}${kind === 'url' ? ' tabindex="0"' : ''}>${text}</code>`
   return `<${wrapper} class="copy-value copy-${kind}${format === 'guide-code' ? ' copy-guide-code' : ''}">${content}<button type="button" class="copy-button" aria-label="${labels.copy} ${labels[kind]}" data-copied="${labels.copied}" hidden><span aria-live="polite">${labels.copy}</span></button></${wrapper}>`
@@ -100,7 +101,7 @@ const authorization = {
     character: 'Level 60 Hunter',
     allow: 'Allow and connect',
     finish: 'Back in the browser, click <strong>Connect</strong> to finish.',
-    fallback: 'If nothing opens or your AI is on another device, open <strong>ForeverLink Pairing</strong> on the computer where you play. Get a pairing code and paste it on the consent page, then click <strong>Continue</strong> and <strong>Allow read access</strong>.',
+    fallback: 'If nothing opens or your AI is on another device, open <strong>ForeverLink Pairing</strong> on the computer where you play. Get a pairing code and paste it on the consent page. Click <strong>Continue</strong>, check your character, then click <strong>Allow read access</strong>.',
     instructions: 'On the ForeverLink consent page, click <strong>Approve on this computer</strong>. Check your character on the local ForeverLink page, then click <strong>Allow and connect</strong>.',
   },
   zh: {
@@ -111,7 +112,7 @@ const authorization = {
     character: '60 级猎人',
     allow: '允许并连接',
     finish: '回到浏览器，点<strong>「连接」</strong>完成设置。',
-    fallback: '如果按钮没反应，或 AI 在另一台设备上，请在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>。获取配对码并填到授权页，再点<strong>「继续」</strong>和<strong>「允许读取」</strong>。',
+    fallback: '如果按钮没反应，或 AI 在另一台设备上，请在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>。获取配对码并填到授权页。点<strong>「继续」</strong>，核对角色后再点<strong>「允许读取」</strong>。',
     instructions: '在 ForeverLink 授权页点<strong>「在这台电脑上批准」</strong>。在本机打开的 ForeverLink 页面核对角色，再点<strong>「允许并连接」</strong>。',
   },
 }
@@ -129,7 +130,7 @@ function approvalMockups(a) {
     <div class="pane"><div class="addr">mcp.wowforeverlink.com</div>
       <strong class="ptitle">${a.consent}</strong><span class="fake-btn gold">${a.approve}</span></div>
     <span class="flow-arrow">→</span>
-    <div class="pane"><div class="addr">localhost</div>
+    <div class="pane"><div class="addr">127.0.0.1:47615</div>
       <strong class="ptitle">${a.helper}</strong><div class="char"><b>Demohunter</b> · <span>${a.character}</span></div>
       <span class="fake-btn gold">${a.allow}</span></div>
   </div>`

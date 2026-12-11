@@ -449,7 +449,8 @@ const localConfig = `{
     }
   }
 }`
-const deployCommands = 'npm ci\nnpm run deploy -- --self-host'
+const sourceCommands = `git clone ${REPO}.git && cd foreverlink\nnpm ci`
+const deployCommands = `${sourceCommands}\nnpm run deploy -- --self-host`
 const uploadCommands = 'python3 companion/companion.py --once\npython3 companion/launch_agent.py --install'
 
 function hosting(t, lang) {
@@ -471,16 +472,18 @@ function hosting(t, lang) {
     <article class="host-card">
       <h3>${h.self}</h3><p>${h.selfLead}</p>
       <p>${requirements} ${h.selfSetup}</p>
-      ${copyValue(lang, 'deploy', deployCommands, 'pre')}
+      ${copyValue(lang, 'deploy', deployCommands, 'scroll-pre')}
       <p>${h.selfConnect}</p>
       <p>${h.selfUpload}</p>
-      ${copyValue(lang, 'upload', uploadCommands, 'pre')}
+      ${copyValue(lang, 'upload', uploadCommands, 'scroll-pre')}
       <a class="host-link" href="${readme}${anchors.self}">${h.selfAction} →</a>
     </article>
     <article class="host-card">
       <h3>${h.local}</h3><p>${h.localLead}</p>
-      <p>${requirements} ${h.localSetup}</p>
-      ${copyValue(lang, 'stdio', localConfig, 'pre')}
+      <p>${requirements}</p>
+      ${copyValue(lang, 'source', sourceCommands, 'scroll-pre')}
+      <p>${h.localSetup}</p>
+      ${copyValue(lang, 'stdio', localConfig, 'scroll-pre')}
       <a class="host-link" href="${readme}${anchors.local}">${h.localAction} →</a>
     </article>
   </div>
@@ -654,7 +657,7 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 2. In your AI, add ${MCP_URL} as a custom MCP server with OAuth. You can also upload the plugin to ChatGPT or Claude from ${SITE}/download/plugin. Click Connect.
 3. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. Back in the browser, click Connect to finish.
 
-If nothing opens or your AI is on another device, open ForeverLink Pairing on the computer where you play. Get a pairing code there and paste it on the consent page. Click Continue, then Allow read access. Type /flk guide in WoW chat to open the in-game guide.
+If nothing opens or your AI is on another device, open ForeverLink Pairing on the computer where you play. Get a pairing code there and paste it on the consent page. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
 
 ## Connect an assistant
 
