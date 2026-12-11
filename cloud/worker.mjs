@@ -524,6 +524,7 @@ async function authorize(req, env, url) {
   const challengeSite = reviewerOnly ? undefined : challengeKey(env)
   if (!post) {
     if (linked || reviewerOnly) return consent(lang, redirect, '', 200, undefined, undefined, undefined, linked)
+    if (env.CONNECT_LOCAL !== '1') return consent(lang, redirect, '', 200, undefined, undefined, undefined, undefined, challengeSite)
     const browser = connectSecret.test(nonce ?? '') ? nonce : random()
     const connectId = await control.createConnect(tuple, redirects.get(redirect), await digest(browser), await rateKey(req, env))
     if (!connectId) return consent(lang, redirect, '', 200, undefined, undefined, undefined, undefined, challengeSite)

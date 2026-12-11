@@ -1079,7 +1079,8 @@ def restore_checkpoint(path, scope, logs, alias, options):
         return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
 
 
-def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None, cloud_interval=None, select_player=None, config_path=None):
+def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None,
+        cloud_interval=None, select_player=None, config_path=None, stop_capture=None):
     from forever_config import Config
     from sync import UPLOAD_ERRORS, http_detail, upload_token
 
@@ -1139,6 +1140,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     selected_mtime = None
     try:
         while True:
+            if stop_capture and stop_capture():
+                return None
             if select_player:
                 try:
                     modified = saved_file.stat().st_mtime_ns

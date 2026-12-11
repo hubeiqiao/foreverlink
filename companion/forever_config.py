@@ -257,12 +257,14 @@ def save_account_settings(path, data, game, account, pending=None, *, reset_char
     write_private_config(path, data)
 
 
-def approval_candidates(config):
+def approval_candidates(config, *, all_accounts=False):
     """Preview a save within each eligible folder without approving any of them."""
-    selected = config.account if config.account_pending in ('save', None) else None
+    selected = config.account if not all_accounts and config.account_pending in ('save', None) else None
     for folder in account_folders(config.game, selected):
+        pinned = all_accounts and not config.account_pending and folder.name == config.account
         try:
-            player = discover(replace(config, account=folder.name, account_pending=None, name=None, realm=None),
+            player = discover(replace(config, account=folder.name, account_pending=None,
+                                      name=config.name if pinned else None, realm=config.realm if pinned else None),
                               foreverlink_only=True)
         except NoCharacterSave:
             player = None

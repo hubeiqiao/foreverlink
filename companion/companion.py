@@ -201,15 +201,32 @@ def run(args):
             from pair_page import serve_in_background
 
             serve_in_background(args.config)
-        while True:
+        def wait_for_player():
+            while True:
+                try:
+                    return first_player(load_config(args.config, local=args.local))
+                except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+                    print(str(error) if type(error) is ValueError else type(error).__name__, file=sys.stderr)
+                    if args.once:
+                        return None, None
+                    time.sleep(10)
+
+        config, player = wait_for_player()
+        if config is None:
+            return 1
+
+        def account_changed():
+            nonlocal settings_revision
             try:
-                config, player = first_player(config)
-                break
-            except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-                print(str(error) if type(error) is ValueError else type(error).__name__, file=sys.stderr)
-                if args.once:
-                    return 1
-                time.sleep(10)
+                revision = config.config_path.stat().st_mtime_ns
+                if revision != settings_revision:
+                    updated = load_config(config.config_path)
+                    settings_revision = revision
+                    return (not updated.account_pending and updated.write_token and
+                            (updated.game, updated.account, updated.origin) != (config.game, config.account, config.origin))
+            except (OSError, ValueError):
+                pass  # The settings may be replaced while polling.
+            return False
 
         def snapshot_loop(current, stop):
             from helper_mark import mark_helper
@@ -235,8 +252,9 @@ def run(args):
                     threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
                                      daemon=True).start()
         try:
-            cloud = {'cloud_interval': config.cloud_live_interval, 'config_path': config.config_path} if config.cloud else {}
             while True:
+                cloud = {'cloud_interval': config.cloud_live_interval, 'config_path': config.config_path} if config.cloud else {}
+                settings_revision = None
                 stop = threading.Event()
                 worker = None
                 if not args.once:
@@ -249,13 +267,16 @@ def run(args):
                         break
                     player = live.run(config.game, config.origin, config.state_dir / 'live-state.json',
                                       player=player, token=config.write_token, region=config.region,
-                                      select_player=lambda: discover(config), **cloud)
-                    if player is None:
-                        break
+                                      select_player=lambda: discover(config),
+                                      stop_capture=account_changed if config.cloud else None, **cloud)
                 finally:
                     stop.set()
                     if worker:
                         worker.join()
+                if player is None:
+                    if not config.cloud:
+                        break
+                    config, player = wait_for_player()
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1

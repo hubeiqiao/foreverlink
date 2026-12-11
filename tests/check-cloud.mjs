@@ -214,12 +214,14 @@ const options = {
     ACCOUNTS: {className: 'CloudAccount', useSQLite: true},
     REGISTRY: {className: 'CloudRegistry', useSQLite: true},
   },
-  bindings: {CLOUD_ORIGIN: host, CLOUD_ENABLED: '1', CLOUD_SIGNING_KEY: 'synthetic-key-material-for-local-tests-only',
+  bindings: {CLOUD_ORIGIN: host, CLOUD_ENABLED: '1', CONNECT_LOCAL: '1', CLOUD_SIGNING_KEY: 'synthetic-key-material-for-local-tests-only',
     CLOUD_OPENAI_CHALLENGE: 'synthetic-domain-proof'},
 }
 
 async function runtime(run, vars = {}, extra = {}) {
-  const config = {...options, ...extra, bindings: {...options.bindings, ...vars}}
+  const bindings = {...options.bindings, ...vars}
+  if (bindings.CONNECT_LOCAL === undefined) delete bindings.CONNECT_LOCAL
+  const config = {...options, ...extra, bindings}
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
   const at = (origin, path, init) => mf.dispatchFetch(origin + path, {redirect: 'manual', ...init})
   const request = (path, init) => at(host, path, init)
@@ -1435,6 +1437,28 @@ function landingPath(id, receipt) {
 }
 const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
 const finishPost = (f, fields, headers, origin = host) => f.fieldPost('/connect/finish', fields, {Origin: origin, ...headers})
+
+await test('same-PC consent is off by default and keeps the pairing and Armory layout', async () => {
+  for (const value of [undefined, '0']) {
+    await runtime(async f => {
+      const client = await (await f.register(callbacks[0])).json()
+      const flow = f.flow(client)
+      for (const lang of ['en', 'zh']) {
+        const response = await f.request(flow, {headers: {'Accept-Language': lang}})
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('Set-Cookie'), null)
+        const html = await response.text()
+        assert.match(html, /<form class="decide"[\s\S]*?<input class="code"[\s\S]*? autofocus[\s\S]*?<button class="primary"/)
+        assert.match(html, /No addon\? Use your Armory character|英雄榜/)
+        assert.doesNotMatch(html, /47615\/connect|connect_request|AI on another device|AI 在另一台设备上/)
+      }
+      assert.equal(await (await f.registry()).connectCount(), 0)
+      const owner = await f.signUp()
+      const approved = await f.approve(flow, await f.pair(owner))
+      assert.equal((await f.exchange(client, await f.callbackCode(approved))).status, 200)
+    }, {CONNECT_LOCAL: value})
+  }
+})
 
 await test('same-PC connection enrolls, previews, uploads, retries approval and exchanges exactly once', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()

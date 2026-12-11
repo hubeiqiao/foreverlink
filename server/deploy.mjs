@@ -128,6 +128,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       CLOUD_ORIGIN: origin,
       ...(legacy.length ? {CLOUD_LEGACY_ORIGINS: legacy.join(',')} : {}),
       CLOUD_ENABLED: env.CLOUD_ENABLED,
+      CONNECT_LOCAL: env.CONNECT_LOCAL === '1' ? '1' : '0',
       ...(staging ? {CLOUD_SYNTHETIC_ONLY: '1'} : {}),
       CLOUD_LIVE_INTERVAL_SECONDS: String(liveInterval(env)),
       CLOUD_DAILY_QUESTIONS: String(questionLimit(env)),
