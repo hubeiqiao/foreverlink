@@ -767,6 +767,7 @@ await test('named web callbacks register and display their provider while lookal
     ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
     ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
     ['VS Code', ['https://vscode.dev/redirect']],
+    ['Meta AI', ['https://agent.meta.ai/api/hatch/oauth/callback']],
   ]) {
     const response = await f.register(redirects)
     assert.equal(response.status, 201, provider)
