@@ -3306,6 +3306,48 @@ await test('acknowledged timeline deltas remain queryable beyond the current liv
   assert.deepEqual(events.map(item => item.at), [at - 30, at - 120, at - 180].map(seconds => new Date(seconds * 1000).toISOString()))
 }))
 
+await test('history keys in the companion\'s own shapes are stored, and a 20-member boss attempt reaches the group view', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Math.floor(Date.now() / 1000)
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  // companion/live.py keys a skill-up with its fractional log-line time; the timeline delta carries it to Cloud.
+  const lineTime = at - 300 + 0.125
+  const skillup = {key: `skill:171:250:${lineTime}`, kind: 'skillup', source: 'general.log:console', eventTime: lineTime,
+    observedAt: lineTime, data: {skillId: 171, from: 249, to: 250}}
+  const farm = {id: 'fixture-a', events: [{...skillup, kind: 'timeline', data: {}, recent: skillup}]}
+  // A failed 20-member boss attempt shaped like a companion 0.4.16 record (synthetic names and numbers).
+  const start = at - 200.125
+  const players = Array.from({length: 20}, (_, i) => ({name: `Member${i}`, ...(i === 0 ? {self: true} : {}),
+    damage: 20000 + i, petDamage: i % 4 ? 0 : 900, healing: i % 5 ? 0 : 30000, overheal: i % 5 ? 0 : 9000, absorbs: 0,
+    taken: 15000 + i, interrupts: i % 7 ? 0 : 1, dispels: 0, casts: 80 + i, activePct: 71.4,
+    deaths: [[null, 130.5]], takenBy: [[3001, 9000, 4], [3002, 4000, 2], [0, 2000, 9]], interrupted: i % 7 ? [] : [[3003, 1]],
+    avoidable: [[3001, 4], [3002, 2]]}))
+  const encounter = {key: `3337:242:${Math.round(start * 1000)}`, id: 3337, encounter: 'Fixture Boss', difficulty: 242,
+    instance: 'Fixture Raid', start, eventTime: at - 70, duration: 130.801, success: false, damage: 20000, petDamage: 900,
+    petDamageObserved: true, deaths: 1, petDeaths: 0, ownerEvents: 160,
+    abilities: [{id: 75, name: 'Fixture Shot', pet: false, damage: 20000}],
+    casts: {total: 80, perMinute: 36.7, petTotal: 0, activePct: 71.4, idleSeconds: 37.4, longestGapSeconds: 9.1, longestGapAt: 60.2,
+      abilities: [{id: 75, name: 'Fixture Shot', casts: 80, firstAt: 0.4}]},
+    mana: {bucketSeconds: 10, pct: [100, 90, null, 70], minPct: 70, below10At: null, gains: {count: 0, total: 0}},
+    taken: {total: 15000, abilities: [{id: 3001, name: 'Fixture Breath', damage: 9000, hits: 4}], killedBy: [{id: 3001, name: 'Fixture Breath', at: 130.5}]},
+    split: {owner: {boss: 18000, adds: 2000}, pet: {boss: 900, adds: 0}}, rank: {rank: 3, players: 20, sharePct: 5.1}, threat: null,
+    raid: {players, totals: {damage: 400190, healing: 120000, overheal: 36000, absorbs: 0, deaths: 20, unattributedPetDamage: 0},
+      abilities: [[3001, 180000, 80, 20], [3002, 80000, 40, 20]], pace: {bucketSeconds: 30, dps: [3000, 3100, 2900, 3050, 1200]},
+      spells: [[3001, 'Fixture Breath'], [3002, 'Fixture Sweep'], [3003, 'Fixture Bolt']]}}
+  const fight = await f.put('/live', owner.upload_token, {...live, farm, combat: {id: 'fixture-a', encounters: [encounter]}})
+  assert.equal(fight.status, 204)
+  assert.equal(fight.headers.get('X-ForeverLink-History-Excluded'), '0')
+  const call = async args => (await (await f.mcp(tokens.access_token, 'tools/call', {name: 'combat', arguments: args})).json())
+    .result.structuredContent
+  const group = await call({view: 'group', anonymous: true})
+  assert.equal(group.encounter.key, encounter.key)
+  assert.equal(group.players.length + (group.nextOffset ? 5 : 0), 20)
+  assert.ok(!/Member\d/.test(JSON.stringify(group)), 'anonymous view replaces every name')
+}))
+
 await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()

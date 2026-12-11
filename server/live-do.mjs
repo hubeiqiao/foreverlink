@@ -17,6 +17,9 @@ const secondsPerDay = 86_400
 const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
+// The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
+// fractional log-line time, so the dot is part of the shape.
+const HISTORY_KEY = /^[\w:.-]{1,96}$/
 const farmFields = {location: ['zone', 'mapID', 'instance', 'instanceID'], loot: ['id', 'count', 'name', 'instance', 'vendor', 'bind'],
   timeline: [], moneyLoot: ['copper'], encounter: ['instance'], death: [], equip: ['items'], repair: ['copper', 'missing']}
 const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.eventTime, ...(e.recent ? {recent: e.recent} : {}),
@@ -367,7 +370,7 @@ export class LiveState extends DurableObject {
     let excluded = 0
     for (const e of events) {
       if (!Number.isFinite(e?.eventTime) || e.eventTime < cutoff || e.eventTime > now + 60
-          || typeof e.key !== 'string' || !/^[\w:-]{1,80}$/.test(e.key)) { excluded++; continue }
+          || typeof e.key !== 'string' || !HISTORY_KEY.test(e.key)) { excluded++; continue }
       const record = pack(e)
       if (record === undefined) continue
       if (!record) { excluded++; continue }
