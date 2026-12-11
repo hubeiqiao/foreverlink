@@ -273,7 +273,15 @@ try {
   ]}
   const encounter = {key: '1:9:123', id: 1, instance: 'Test Dungeon', encounter: 'Test Boss',
     eventTime: at, start: at - 20, duration: 20, damage: 1100, petDamage: 400, petDamageObserved: true,
-    deaths: 1, abilities: [], sourceGUID: 'Private-GUID'}
+    deaths: 1, abilities: [], sourceGUID: 'Private-GUID',
+    raid: {players: [
+      {name: 'Groupmate', damage: 3000, healing: 0, deaths: [[15847, 12.5]], takenBy: [[15847, 900, 1]], avoidable: [[18435, 2]],
+        guid: 'Player-1-0000ABCD'},
+      {name: 'Fixtureowner', self: true, damage: 1100, petDamage: 400, healing: 250, overheal: 50, interrupts: 1,
+        interrupted: [[18392, 1]]}],
+    totals: {damage: 4500, healing: 250, overheal: 50, absorbs: 0, deaths: 1, unattributedPetDamage: 0},
+    abilities: [[18435, 1800, 3, 2]], pace: {bucketSeconds: 30, dps: [225]},
+    spells: [[15847, 'Tail Sweep'], [18435, 'Flame Breath'], [18392, 'Fireball']]}}
   const combat = {id: 'test', encounters: [encounter, {...encounter, key: 'old', eventTime: at - 15 * 86400}]}
   liveState.characters.test.sections.stats = {eventTime: at, data: {rangedCrit: 25}}
   liveState.characters.test.sections.pvp = {eventTime: at, data: {rank: 3}}
@@ -307,6 +315,17 @@ try {
   const fights = (await call('my_combat')).structuredContent.encounters
   assert.deepEqual(fights.map(r => [r.dps, r.petDps]), [[55, 20]])
   assert.ok(!JSON.stringify(fights).includes('Private-GUID'))
+  assert.ok(!/Groupmate|Fixtureowner|"raid"/.test(JSON.stringify(fights)), 'owner summaries never carry the group section')
+  const group = (await call('combat', {view: 'group'})).structuredContent
+  assert.deepEqual(group.players.map(p => [p.name, p.dps, p.self ?? false]), [['Groupmate', 150, false], ['Fixtureowner', 75, true]])
+  assert.deepEqual(group.deaths, [[12.5, 'Groupmate', 15847, 'Tail Sweep']])
+  assert.equal(group.encounter.key, '1:9:123')
+  assert.ok(!/Player-1-|"guid"/i.test(JSON.stringify(group)), 'no GUID leaves the account')
+  const shared = (await call('combat', {view: 'group', anonymous: true})).structuredContent
+  assert.deepEqual(shared.players.map(p => p.name), ['Player 1', 'Player 2'])
+  assert.ok(!/Groupmate|Fixtureowner/.test(JSON.stringify(shared)), 'anonymous view replaces every name')
+  assert.equal((await call('combat', {view: 'group', encounter: 'missing'})).structuredContent.status, 'unknown')
+  assert.equal(info.sources.combatAndFarmHistory.raid.count, 1)
 
   const ns = await mf.getDurableObjectNamespace('LIVE')
   const stub = ns.get(ns.idFromName('owner'))
@@ -328,6 +347,9 @@ try {
   const combatBulk = Array.from({length: 260}, (_, i) => ({...encounter, key: 'new:' + i, eventTime: at + 1}))
   assert.equal((await post('/live', {...liveState, combat: {id: 'test', encounters: combatBulk}}, headers, 'PUT')).status, 204)
   assert.equal((await stub.getCombat('test')).encounters.length, 256)
+  assert.equal((await stub.historyStatus('test')).raid.count, 256, 'group breakdowns keep the same 256-row cap')
+  assert.equal((await stub.getRaid('test')).encounters.length, 10)
+  assert.equal((await stub.getRaid('test', '1:9:123')).encounters.length, 10, 'evicted encounters are gone from both tables')
   assert.equal((await stub.get(false)).combat, undefined)
   console.log('Live state: Durable Object write/read, write-only credential, quests and quest_chain tools passed.')
   console.log('Farm history: retry, state replacement, retention, size cap and MCP reads passed.')

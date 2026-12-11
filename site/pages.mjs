@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {claudeFallback, claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -44,10 +44,7 @@ const tile = (name, size = '') =>
 const SLOTS = ['inv_helmet_01', 'inv_jewelry_amulet_03', 'inv_shoulder_01', 'inv_misc_cape_05', 'inv_chest_chain_05', 'inv_gauntlets_05', 'inv_boots_05', 'inv_weapon_bow_07']
 const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
-const kimiMessage = {
-  en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
-  zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
-}
+const kimiMessage = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 export const copyScript = `
 function copySelection(value) {
   const selection = window.getSelection()
@@ -100,10 +97,14 @@ const addons = [
   ['ability_hunter_beasttaming', 'Tamed', CF + 'tamed', 'Hunter pet abilities', '猎人宠物技能', 'opt'],
 ]
 
+const englishAppNames = {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral'}
+const englishAppIds = Object.keys(englishAppNames)
+const englishAssistants = new Intl.ListFormat('en', {type: 'disjunction'}).format(Object.values(englishAppNames))
+
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
-  description: 'Ask ChatGPT, Claude, Kimi, Doubao, Qwen Work or WorkBuddy about your own WoW Forever character: gear, bags, gold, quests and raid prep. Read-only, near-live and free.',
+  description: `Ask ${englishAssistants} about your WoW Forever character’s gear, bags, gold, quests and raid prep. Read-only, near-live and free.`,
   nav: [['/guide', 'Guide'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
@@ -113,12 +114,12 @@ const en = {
     answer: 'Almost. You’re attuned and the Drakefire Amulet is in your bags. Fix fire resistance first.',
     rows: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']],
   },
-  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Any MCP assistant', 'ChatGPT, Claude, Doubao, Kimi and more.']],
+  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Any MCP assistant', 'Connect with remote MCP and OAuth.']],
   filmTitle: 'Watch it read a real character',
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  appNames: englishAppNames,
   answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
@@ -135,49 +136,33 @@ const en = {
     ['addon', 'With the addon', 'Your whole character, near-live', [
       ['inv_gizmo_02', 'Install the helper', `Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste ${copyValue('en', 'mac', macCommand)} in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.`],
       ['inv_misc_rune_01', 'Approve in your browser', `If your character is missing, log in to WoW and type <code>/reload</code>. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI is in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> before confirming and open it there. The in-game guide walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>.`],
-      ['spell_holy_mindvision', 'Connect', `Add the server below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
+      ['spell_holy_mindvision', 'Connect', `Add ForeverLink to your assistant below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
     ['armory', 'Armory, no install', 'Public profile, after you log out', [
-      ['spell_holy_mindvision', 'Add the server', 'Paste the server URL into your assistant below'],
+      ['spell_holy_mindvision', 'Add ForeverLink', 'Add it to your assistant below'],
       ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
       ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”'],
     ], ['Gear', 'Talents', 'Stats', 'Professions']],
   ],
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
-  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, add ForeverLink as a custom MCP server.'},
+  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, upload the ForeverLink plugin.'},
+  fallback: {
+    chatgpt: 'No upload option? Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.',
+    claude: claudeFallback('en', MCP_URL),
+  },
   apps: {
     chatgpt: [
-      '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Your plan must allow custom MCP servers.',
-      `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, choose <strong>OAuth</strong>. Create it, then <strong>Install</strong> and <strong>Connect</strong>.`,
-      '<strong>Allow read access</strong>, then type <code>@ForeverLink</code> in a new chat.',
+      '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>.',
+      '<strong>Install</strong>, <strong>Connect</strong>, then <strong>Allow read access</strong>.',
+      'Type <code>@ForeverLink</code> in a new chat.',
     ],
-    claude: claudeSteps('en', MCP_URL),
+    claude: claudeSteps('en'),
     ...remoteAssistantSteps.en,
-    workbuddy: [
-      '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
-      '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
-    ],
-    doubao: [
-      '「插件·技能·伙伴」 → 「添加」 → 「新建自定义连接器」.',
-      `Name ${copyValue('en', 'name', 'ForeverLink')}, HTTP, paste the server URL, 「保存」.`,
-      '「去授权」, then <strong>Allow read access</strong>. Ask in 「工作」 mode.',
-    ],
-    qwen: [
-      '「扩展」 → 「连接器」 → 「添加」 → 「手动填写配置」.',
-      `Streamable HTTP, name ${copyValue('en', 'name', 'foreverlink')}, paste the server URL, 「添加」.`,
-      'Choose <strong>Allow read access</strong> right away: Qwen Work waits only briefly.',
-      'Switch <code>foreverlink</code> on under 「已安装」 → 「自定义」. It starts off.',
-    ],
-    kimi: [
-      'In Kimi Work, start a new task, type <code>/plugin</code> and choose 「创建插件」.',
-      'Send:' + copyValue('en', 'kimi', kimiMessage.en, 'pre'),
-      '「插件」 → 「个人」 → ForeverLink → 「安装」, then <strong>Allow read access</strong>. A <code>127.0.0.1</code> page afterwards is normal.',
-    ],
   },
   authTitle: 'One click to allow',
   auth: {
-    add: 'Add the server', consent: 'Confirm your character', ask: 'Ask',
+    add: 'Upload the plugin', consent: 'Confirm your character', ask: 'Ask',
     page: 'Connect ForeverLink to ChatGPT', scope: 'Allow ChatGPT to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.',
     safe: 'It can’t change your character or play the game.', character: 'Character', allow: 'Allow read access', cancel: 'Cancel',
     who: 'Demohunter', whoLine: 'Level 60 Hunter', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness', answer: 'Almost. Your fire resistance is the gap.',
@@ -191,7 +176,7 @@ const en = {
     ['inv_misc_lockbox_1', 'ForeverLink Cloud', 'Keeps only your latest snapshot, on Cloudflare.'],
     ['spell_holy_mindvision', 'Your assistant', 'Asks it through 8 read-only tools.'],
   ],
-  never: ['Never reads game memory', 'Never presses keys', 'Never trades or posts auctions', 'Other players filtered out'],
+  never: ['Never reads game memory', 'Never presses keys', 'Never trades or posts auctions', 'Only your own group is kept'],
   data: [
     ['ForeverLink Cloud', `No email or password. Deleted 90 days after your last upload.`, `${CLOUD}/privacy`, 'Privacy'],
     ['Your own Cloudflare', 'Stays in your account. We never see it.', `${REPO}#self-hosted-cloudflare-setup`, 'Self-host'],
@@ -207,13 +192,13 @@ const en = {
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
-    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets AI assistants such as ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi read your own WoW Forever character: gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
-    ['Which AI assistants work with it?', `ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi connect through the server URL ${MCP_URL}. Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other MCP clients can also run it locally.`],
+    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets an AI assistant read your own WoW Forever character’s gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
+    ['Which AI assistants work with it?', `Connect ${englishAssistants} at ${MCP_URL}. Any other assistant with remote MCP and OAuth support can use the same URL.`],
     ['How fresh is the data?', 'Near-live. With the addon, most changes such as gear, bags, gold and quest progress reach your computer in 1 to 3 seconds, and when your AI asks, ForeverLink Cloud fetches the latest from your computer within a few seconds. If that connection is blocked, it answers with the last upload, says how old it is, while the helper uploads changes at the interval set by the service. Saved data such as completed quests and the gold ledger follows within 5 minutes of /reload or logout. The Armory updates after you log out.'],
     ['Do I need an addon?', 'For bags, quests, gold and near-live data, yes: install the ForeverLink addon and the companion. Without the addon, the Armory gives gear, talents, stats and professions.'],
     ['Why install a program for an addon? Is it safe?', 'Addons cannot reach the internet, so a small helper on your computer passes your character on, the same way WeakAuras Companion, the Raider.IO client and the Warcraft Logs uploader work. It is open source and read-only: it reads the log and SavedVariables files the game writes, never game memory, and never sends keys. Every release publishes SHA-256 checksums and GitHub build provenance, and the Mac command checks the checksum before it runs anything. Windows shows a SmartScreen warning because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['I play several characters. Which one does it read?', 'One approval covers the characters in the selected WoW account. Your assistant reads the one you played last, so log in to the character you want to ask about.'],
-    ['Can it do anything in game?', 'No. All 8 tools are read-only. ForeverLink never reads game memory, automates input, trades or posts auctions, and other players are filtered out.'],
+    ['Can it do anything in game?', 'No. All 8 tools are read-only. ForeverLink never reads game memory, automates input, trades or posts auctions, and keeps other players only for your own group in boss encounters: names and combat numbers, in your account, for 14 days, never public.'],
     ['Where is my data stored?', 'On ForeverLink Cloud, on Cloudflare, deleted 90 days after your last upload. You can also self-host on your own Cloudflare account or run everything on your computer.'],
     ['Does it cost anything?', 'No. ForeverLink Cloud is free and the code is MIT licensed.'],
     ['Is ForeverLink official?', 'No. It is an unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.'],
@@ -255,24 +240,28 @@ const zh = {
     ['addon', '装插件', '完整角色，近实时', [
       ['inv_gizmo_02', '安装助手', `Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 ${copyValue('zh', 'mac', macCommand)} 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。`],
       ['inv_misc_rune_01', '在浏览器里批准', '如果页面还没显示角色，请登录游戏并输入 <code>/reload</code>。点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。游戏内的图文教程会带你完成后续步骤。'],
-      ['spell_holy_mindvision', '连接', `在下面添加服务器，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
+      ['spell_holy_mindvision', '连接', `在下面把 ForeverLink 加进 AI，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
     ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
-      ['spell_holy_mindvision', '添加服务器', '把下面的服务器地址贴进 AI 助手'],
+      ['spell_holy_mindvision', '添加 ForeverLink', '在下面把它加进 AI 助手'],
       ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
       ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>。试着问「我哪几件装备没附魔？」'],
     ], ['装备', '天赋', '属性', '专业技能']],
   ],
   urlLabel: '服务器地址',
   open: name => `打开 ${name}`,
-  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先按下面的步骤手动添加。'},
+  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先上传 ForeverLink 插件包。'},
+  fallback: {
+    chatgpt: '没有上传选项？改用 <strong>Add custom MCP server</strong>，填服务器地址，认证选 <strong>OAuth</strong>。',
+    claude: claudeFallback('zh', MCP_URL),
+  },
   apps: {
     chatgpt: [
-      '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。套餐需允许自定义 MCP 服务器。',
-      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，认证选 <strong>OAuth</strong>。创建后点 <strong>Install</strong> 和 <strong>Connect</strong>。`,
-      '点 <strong>允许读取</strong>，新开对话输入 <code>@ForeverLink</code>。',
+      '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>。',
+      '点 <strong>Install</strong>、<strong>Connect</strong>，再点 <strong>允许读取</strong>。',
+      '新开对话输入 <code>@ForeverLink</code>。',
     ],
-    claude: claudeSteps('zh', MCP_URL),
+    claude: claudeSteps('zh'),
     ...remoteAssistantSteps.zh,
     workbuddy: [
       '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
@@ -291,13 +280,13 @@ const zh = {
     ],
     kimi: [
       '在 Kimi 工作新建任务，输入 <code>/plugin</code>，选「创建插件」。',
-      '发送：' + copyValue('zh', 'kimi', kimiMessage.zh, 'pre'),
+      '发送：' + copyValue('zh', 'kimi', kimiMessage, 'pre'),
       '「插件」→「个人」→ ForeverLink →「安装」，再点 <strong>允许读取</strong>。之后跳到 <code>127.0.0.1</code> 是正常的。',
     ],
   },
   authTitle: '点一下就授权',
   auth: {
-    add: '添加服务器', consent: '确认是你的角色', ask: '直接开问',
+    add: '上传插件包', consent: '确认是你的角色', ask: '直接开问',
     page: '将 ForeverLink 连接到 ChatGPT', scope: '允许 ChatGPT 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。',
     safe: '它不能修改你的角色，也不能代你玩游戏。', character: '角色', allow: '允许读取', cancel: '取消',
     who: 'Demohunter', whoLine: '60 级猎人', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备', answer: '差一点，火焰抗性是短板。',
@@ -311,7 +300,7 @@ const zh = {
     ['inv_misc_lockbox_1', 'ForeverLink Cloud', '在 Cloudflare 上只保留你最新的一份数据。'],
     ['spell_holy_mindvision', '你的 AI 助手', '通过 8 个只读工具，按你的问题去查。'],
   ],
-  never: ['不读游戏内存', '不模拟按键', '不交易、不上架拍卖', '不收集其他玩家'],
+  never: ['不读游戏内存', '不模拟按键', '不交易、不上架拍卖', '只保留自己队伍'],
   data: [
     ['ForeverLink Cloud', '不需要邮箱和密码。最后一次上传 90 天后删除。', '/zh/privacy', '隐私政策'],
     ['你自己的 Cloudflare', '只存在你的账号里，我们看不到。', `${REPO}/blob/main/README.zh-CN.md#自托管-cloudflare-设置`, '自托管'],
@@ -333,7 +322,7 @@ const zh = {
     ['一定要装插件吗？', '想看背包、任务、金币和近实时数据，需要装 ForeverLink 插件和电脑上的助手。不装插件，用英雄榜也能读到装备、天赋、属性和专业技能。'],
     ['为什么一个插件还要装程序？安全吗？', '游戏插件不能联网，要靠电脑上的小助手把角色交给 AI。WeakAuras Companion、Raider.IO 客户端、Warcraft Logs 上传器也都是这样。小助手开源、只读：只读游戏自己写到硬盘的日志和 SavedVariables 文件，不读游戏内存，不模拟按键。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明，Mac 命令会先校验文件再运行。Windows 弹出 SmartScreen 提示是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['我有好几个角色，它读哪个？', '授权涵盖所选魔兽账号中的角色。AI 读的是你最近登录的那个角色，想问哪个就先登录哪个。'],
-    ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，也会过滤掉其他玩家。'],
+    ['它会在游戏里做操作吗？', '不会。8 个工具全部只读。ForeverLink 不读取游戏内存，不模拟按键，不交易，不上架拍卖，只在首领战中保留你自己队伍成员的名字和战斗数据，存在你的账号里 14 天，从不公开。'],
     ['数据存在哪里？', '用 ForeverLink Cloud 时存在 Cloudflare 上，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。'],
     ['要花钱吗？', '不用。ForeverLink Cloud 免费，代码采用 MIT 许可证开源。'],
     ['ForeverLink 是官方的吗？', '不是。它是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。'],
@@ -395,7 +384,7 @@ ${t.film ? `<meta property="og:video" content="${SITE}/media/film-${t.film}.mp4"
 <meta name="twitter:image" content="${SITE}/hero.jpg">
 <link rel="alternate" type="text/markdown" title="llms.txt" href="${SITE}/llms.txt">
 ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
-<style>${css}</style>
+<style>${css(t.lang === 'en' ? englishAppIds : Object.keys(APPS))}</style>
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -414,13 +403,14 @@ ${copy ? `<script>${copyScript}</script>\n` : ''}</body>
 }
 
 const steps = list => `<ol>${list.map(item => `<li>${item}</li>`).join('')}</ol>`
-const ids = Object.keys(APPS)
 const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
-  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
+  const setupApps = lang === 'en' ? englishAppIds : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
+  const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
+  const filmApps = lang === 'en' ? englishAppIds : Object.keys(LOGOS)
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
@@ -433,7 +423,7 @@ export function home(t, source = 'addon') {
     </div>
     <div class="beam" aria-hidden="true"><i></i></div>
     <div class="chat pane">
-      <div class="chat-top"><span class="rot">${['chatgpt', 'claude', 'doubao', 'kimi'].map(id => `<span>${LOGOS[id]}${t.appNames[id]}</span>`).join('')}</span></div>
+      <div class="chat-top"><span class="rot">${heroApps.map(id => `<span>${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div>
       <div class="bubble"><span class="typed">${t.stage.question}</span></div>
       <div class="chip"><i>✓</i>${t.stage.tool}</div>
       <p class="ans">${t.stage.answer}</p>
@@ -447,7 +437,7 @@ export function home(t, source = 'addon') {
 <section id="film"><div class="wrap">
   <h2 class="head reveal">${t.filmTitle}</h2>
   <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${Object.keys(LOGOS).map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+  <div class="with">${filmApps.map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.appNames[id]}</a>`).join('')}</div>
 </div></section>
 
 <section id="answers"><div class="wrap">
@@ -474,7 +464,7 @@ export function home(t, source = 'addon') {
       ${setupApps.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
       <div class="tablist">${setupApps.map(id => `<label for="app-${id}">${LOGOS[id] ?? ''}${t.appNames[id]}</label>`).join('')}</div>
       <div class="panels">${setupApps.map(id => `
-        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}<div>${steps(t.apps[id])}${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}</div><aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
       </div>
     </div>
     <p class="note">${otherAssistants[lang]}</p>
@@ -483,7 +473,7 @@ export function home(t, source = 'addon') {
   <h3 class="minihead reveal">${t.authTitle}</h3>
   <div class="auth reveal">
     <figure class="win w1"><figcaption>${t.auth.add}</figcaption>
-      <div class="pane"><span class="crumb">Plugins › Add custom MCP server</span><div class="field"><small>Name</small><span>ForeverLink</span></div><div class="field"><small>MCP Server URL</small><span class="type">${MCP_URL}</span></div><div class="field"><small>Authentication</small><span>OAuth</span></div><span class="fake-btn">Create</span></div></figure>
+      <div class="pane"><span class="crumb">Plugins › Upload plugin archive</span><div class="field"><small>File</small><span class="type">ForeverLink-plugin.zip</span></div><span class="fake-btn">Upload</span></div></figure>
     <figure class="win w2"><figcaption>${t.auth.consent}</figcaption>
       <div class="pane"><div class="addr">mcp.wowforeverlink.com</div><img class="logo" src="${ICON}" alt="" width="36" height="36"><strong class="ptitle">${t.auth.page}</strong><p class="scope">${t.auth.scope}</p>
         <div class="char">${tile('classicon_hunter', 'sm')}<span><small>${t.auth.character}</small><b>${t.auth.who}</b> · ${t.auth.whoLine}</span></div>
@@ -531,7 +521,7 @@ export function home(t, source = 'addon') {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage, logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -567,14 +557,14 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 1. Get the helper from ${SITE}. On Windows, download ForeverLinkSetup.exe at ${SITE}/download/windows. On Mac, open Terminal.
 2. Double-click ForeverLinkSetup.exe on Windows. On Mac, paste \`curl -fsSL ${SITE}/mac | bash\` into Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.
 3. If your character is missing, log in to WoW and type /reload. Click Approve and link this browser, then Confirm link. For another web browser, choose AI in a different web browser? Copy link before confirming and open it there.
-4. Add ${MCP_URL} as a custom MCP server in your assistant and connect with OAuth.
+4. In ChatGPT or Claude, upload the plugin from ${SITE}/download/plugin. In other assistants, or without an upload option, add ${MCP_URL} as a custom MCP server and connect with OAuth.
 5. Click Allow read access and ask your assistant about your character.
 
 Type /flk guide in WoW chat to reopen the in-game guide. If you closed the pairing page, double-click ForeverLink Pairing on your desktop.
 
 ## Connect an assistant
 
-${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}`).join('\n\n')}
+${englishAppIds.map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
 
 ${otherAssistants.en}
 

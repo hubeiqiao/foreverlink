@@ -2,7 +2,7 @@
 export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', name: 'connector name', kimi: 'Kimi plugin prompt', json: 'WorkBuddy JSON config'},
+  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command'},
   zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -21,17 +21,22 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
-export function claudeSteps(lang, mcpUrl) {
+// Claude: upload the plugin first; the prefilled connector link (Open Claude) is the fallback.
+export function claudeSteps(lang) {
   if (lang === 'en') return [
-    `Click <strong>Open Claude</strong> and check that the server URL is <code>${mcpUrl}</code>.`,
-    'Click <strong>Continue</strong>, then <strong>Connect</strong> and <strong>Allow read access</strong>.',
-    'To enter it manually, use <strong>Customize → Connectors → Add custom connector</strong> and paste the server URL.',
+    '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then open <strong>Customize → Plugins → Add → Upload plugin</strong> and choose it.',
+    'Open ForeverLink, click <strong>Connect</strong> under Connectors, then <strong>Allow read access</strong>.',
   ]
   return [
-    `点<strong>「打开 Claude」</strong>后核对服务器地址是 <code>${mcpUrl}</code>。`,
-    '点<strong>「Continue」</strong>，再点<strong>「Connect」</strong>并<strong>「允许读取」</strong>。',
-    '手动添加时，打开 <strong>Customize → Connectors → Add custom connector</strong> 并粘贴服务器地址。',
+    '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Customize → Plugins → Add → Upload plugin</strong> 选择它。',
+    '打开 ForeverLink，在 Connectors 下点<strong>「Connect」</strong>，再点<strong>「允许读取」</strong>。',
   ]
+}
+
+export function claudeFallback(lang, mcpUrl) {
+  return lang === 'en'
+    ? `No upload option? Click <strong>Open Claude</strong>, check that the server URL is <code>${mcpUrl}</code>, then <strong>Continue</strong>, <strong>Connect</strong> and <strong>Allow read access</strong>.`
+    : `没有上传选项？点<strong>「打开 Claude」</strong>，核对服务器地址是 <code>${mcpUrl}</code>，再点<strong>「Continue」</strong>、<strong>「Connect」</strong>和<strong>「允许读取」</strong>。`
 }
 
 const remoteNetworkNote = '需要能访问 Gemini / Grok 的网络。'
@@ -96,7 +101,7 @@ export const guideCopy = {
   en: {
     title: 'ForeverLink setup guide',
     description: 'Connect an AI assistant to your WoW Forever character in five steps. It can read your character data and can’t change anything in the game.',
-    plan: 'ChatGPT requires a paid plan on the web. Otherwise, you can use Doubao or Claude.',
+    plan: 'ChatGPT requires a paid plan on the web. Otherwise, use Claude, Gemini or Grok.',
     armory: `Don't want to install anything yet? <a href="/?source=armory#start">Try the Armory first</a>: gear, talents, stats and professions, updated after you log out.`,
     os: 'Operating system',
     assistant: 'AI assistant',
@@ -113,19 +118,20 @@ export const guideCopy = {
     approve: ['ForeverLink Pairing shows the example character Demohunter and the two browser-linking buttons',
       '<p>On the <strong>ForeverLink Pairing</strong> page, check that it shows your character. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong> on the page that opens.</p><p>Desktop apps that open this browser can use the same link. If your AI runs in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> on the pairing page before confirming and open the link in that browser.</p><p>If you closed the page, double-click <strong>ForeverLink Pairing</strong> on your desktop.</p>'],
     apps: {
-      chatgpt: ['ChatGPT’s custom MCP server form with OAuth selected, followed by Install and Connect',
-        `<p>In ChatGPT on the web, open <strong>Plugins → Add → Add custom MCP server</strong>. Name it ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, and select <strong>OAuth</strong> for Authentication.</p><p>Click <strong>Create</strong>, then <strong>Install</strong> and <strong>Connect</strong>.</p>`],
+      chatgpt: ['Custom connector fallback in ChatGPT: choose OAuth, then Create, Install and Connect',
+        '<p>In ChatGPT on the web, open <strong>Plugins → Add → Upload plugin archive</strong> and choose <strong>ForeverLink-plugin.zip</strong>. Click <strong>Install</strong>, then <strong>Connect</strong>.</p><a class="btn gold" href="/download/plugin">Download ForeverLink-plugin.zip</a><p>No upload option? The illustration shows the fallback. Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.</p>'],
     },
-    claudeArt: 'Claude’s prefilled ForeverLink form with an external-link notice, followed by Continue and Connect',
+    claudeArt: 'Custom connector fallback in Claude: the prefilled ForeverLink form, then Continue and Connect',
+    claudeArtNote: 'The illustration shows the custom connector fallback.',
     server: 'Server URL',
     consent: ['The ForeverLink consent page shows Demohunter and highlights Allow read access',
       '<p>When you connect, your browser opens a ForeverLink page. Check your character, click <strong>Allow read access</strong>, and return to your AI.</p><p>This also covers your other characters on the same WoW account. To ask about a different one, log in to that character first.</p>'],
     askHeading: 'Just ask',
     ask: ['An example chat shows the ForeverLink read-only indicator above a character-specific answer',
-      `<p>Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first. In Claude, make sure the ForeverLink connector is on.</p><p>Try asking ${firstQuestion.en} Look for <strong>ForeverLink · read-only</strong> above the answer.</p><p>Once you’ve opened your profession window and scanned the auction house, try “What should I craft for gold at today’s prices?”</p>`],
+      `<p>Start a new chat. In ChatGPT, type <code>@ForeverLink</code> first. In Claude, make sure the ForeverLink connector is on. In other assistants, start a chat with the ForeverLink connector enabled.</p><p>Try asking ${firstQuestion.en} Look for <strong>ForeverLink · read-only</strong> above the answer.</p><p>Once you’ve opened your profession window and scanned the auction house, try “What should I craft for gold at today’s prices?”</p>`],
     troubleHeading: 'Stuck?',
     trouble: [`No ForeverLink page opened: the game may be covering it, switch to your browser. Character not listed: open ForeverLink Pairing on your desktop. ${restart.en} Generic answers: in ChatGPT, start with @ForeverLink.`,
-      '<p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
+      '<p>If the answer has no character data, check that the ForeverLink connector is enabled in the chat. In ChatGPT, start with <code>@ForeverLink</code>.</p><p>Type <code>/flk guide</code> in WoW chat to reopen the in-game guide.</p>'],
   },
   zh: {
     title: 'ForeverLink 新手教程',
@@ -154,10 +160,11 @@ export const guideCopy = {
       kimi: ['Kimi 工作依次展示创建插件、发送提示词和安装 ForeverLink',
         '<p>在 Kimi 工作中新建任务，输入 <code>/plugin</code>，选<strong>「创建插件」</strong>。发送这段话：</p>',
         '<p>创建后，进入<strong>「插件 → 个人 → ForeverLink → 安装」</strong>。之后跳到地址以 <code>127.0.0.1</code> 开头的网页是正常的。</p>'],
-      chatgpt: ['ChatGPT 的自定义 MCP 表单选中 OAuth，并标出创建、安装和连接按钮',
-        `<p>在 ChatGPT 网页版打开 <strong>Plugins → Add → Add custom MCP server</strong>。名称填 ${copyValue('zh', 'name', 'ForeverLink')}，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p><p>依次点 <strong>Create → Install → Connect</strong>。</p>`],
+      chatgpt: ['ChatGPT 自定义连接器备用流程：选中 OAuth，再点 Create、Install 和 Connect',
+        '<p>在 ChatGPT 网页版打开 <strong>Plugins → Add → Upload plugin archive</strong>，选择 <strong>ForeverLink-plugin.zip</strong>，再依次点 <strong>Install → Connect</strong>。</p><a class="btn gold" href="/download/plugin">下载 ForeverLink-plugin.zip</a><p>没有上传选项？图中展示的是备用流程。选 <strong>Add custom MCP server</strong>，填入服务器地址，Authentication 选 <strong>OAuth</strong>。</p>'],
     },
-    claudeArt: 'Claude 已填好的 ForeverLink 表单，标出外部链接提示、Continue 和 Connect 按钮',
+    claudeArt: 'Claude 自定义连接器备用流程：打开已填好的 ForeverLink 表单，再点 Continue 和 Connect',
+    claudeArtNote: '图中展示的是自定义连接器备用流程。',
     server: '服务器地址',
     consent: ['ForeverLink 授权页显示示例角色 Demohunter，并高亮「允许读取」',
       '<p>连接时，浏览器会打开 ForeverLink 授权页。确认是你的角色后，点<strong>「允许读取」</strong>，再回到 AI。</p><p>授权也覆盖同一个魔兽账号下的其他角色。想问哪个角色，就先登录哪个。</p>'],
@@ -178,7 +185,7 @@ export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
     ...g.apps,
     claude: [
       g.claudeArt,
-      `<a class="btn ghost" href="${appHref('claude')}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>${claudeSteps(lang, mcpUrl).map(step => `<p>${step}</p>`).join('')}`,
+      `${claudeSteps(lang).map(step => `<p>${step}</p>`).join('')}<a class="btn gold" href="/download/plugin">${lang === 'en' ? 'Download' : '下载'} ForeverLink-plugin.zip</a><p>${claudeFallback(lang, mcpUrl)} ${g.claudeArtNote}</p><a class="btn ghost" href="${appHref('claude')}" rel="noopener">${logos.claude}${t.open(t.appNames.claude)} ↗</a>`,
     ],
   }
   const apps = [...Object.keys(appPictures), ...Object.keys(remoteAssistantSteps[lang])]

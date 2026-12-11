@@ -27,4 +27,4 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > Type `/flk` in game to check that it's recording.
 >
-> Never reads memory, never automates play, never searches the auction house on its own, filters out other players. Free and open source, built with AI coding tools. Unofficial fan project, not affiliated with Blizzard Entertainment.
+> Never reads memory, never automates play, never searches the auction house on its own, keeps other players only for your own group's boss fights. Free and open source, built with AI coding tools. Unofficial fan project, not affiliated with Blizzard Entertainment.

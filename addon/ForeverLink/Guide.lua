@@ -32,7 +32,7 @@ local TEXT = {
         { id = "kimi", name = "Kimi 工作", copy = KIMI,
           body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。之后跳到 127.0.0.1 开头的网页是正常的。" },
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "要用 ChatGPT 网页版付费账号，没有的话用豆包。Plugins → Add → Add custom MCP server，名称填 ForeverLink，粘贴下面的地址，Authentication 选 OAuth，点 Create，再依次点 Install 和 Connect。" },
+          body = "下载 wowforeverlink.com/download/plugin。网页版（付费）：Plugins → Add → Upload plugin archive，再点 Install → Connect。\n无法上传？按上图添加 OAuth 自定义连接器。" },
       } },
       { id = "consent", head = "第 5 步：点「允许读取」",
         body = "授权时浏览器会打开 ForeverLink 网页。游戏是全屏的话按 Alt+Tab 切出去看。确认上面是你的角色，点「允许读取」，然后回到 AI。同一个魔兽账号下的小号也一起授权了：AI 看的是你最近登录的角色，想问哪个就先登录哪个。" },
@@ -44,11 +44,12 @@ local TEXT = {
   },
   en = {
     lang = "en", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
+    otherAssistant = "Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.",
     addon = "Addon installed and recording", helper = "Helper installed",
     nudge = "Finish setup: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
       { id = "intro", head = "Let your AI read your character",
-        body = "Install a helper on your computer to connect ChatGPT or Claude, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
+        body = "Install the helper to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the helper on this PC",
         body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
@@ -57,18 +58,22 @@ local TEXT = {
         body = "Check your character. Click “Approve and link this browser”, then “Confirm link”. For another browser, first use “AI in a different web browser? Copy link” and open it there. Click Next in WoW. Page closed? Double-click ForeverLink Pairing." },
       { head = "Step 4: add ForeverLink to your AI", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "ChatGPT on the web (paid plan): Plugins → Add → Add custom MCP server. Name it ForeverLink, paste the address below, choose OAuth, Create, then Install and Connect." },
+          body = "Get the ZIP at wowforeverlink.com/download/plugin. Web (paid): Plugins → Add → Upload plugin archive → Install → Connect.\nNo upload? Use the OAuth connector shown above." },
         { id = "claude", name = "Claude", copy = MCP,
-          body = "The website’s Open Claude button fills in the form. Check the URL below, then click Continue, Connect and Allow read access. To add it manually, copy the URL below." },
+          body = "Get the ZIP at wowforeverlink.com/download/plugin. Customize → Plugins → Add → Upload plugin, then Connect in ForeverLink.\nNo upload? The site’s Open Claude link opens the form above." },
         { id = "gemini", name = "Gemini", copy = MCP,
           body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below, sign in, and click Allow read access." },
         { id = "grok", name = "Grok", copy = MCP,
           body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below, sign in, and click Allow read access." },
+        { id = "perplexity", name = "Perplexity", copy = MCP,
+          body = "On Perplexity Pro or higher, open Settings → Connectors → + Custom connector → Remote. Paste the URL below and sign in." },
+        { id = "lechat", name = "Le Chat by Mistral", copy = MCP,
+          body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
       { id = "consent", head = "Step 5: click “Allow read access”",
         body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },
       { id = "ask", head = "Done. Just ask",
-        body = "In a new chat, type @ForeverLink in ChatGPT or turn on ForeverLink in Claude. Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
+        body = "Start a chat with ForeverLink enabled. In ChatGPT, type @ForeverLink. Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
       { id = "trouble", head = "Stuck?",
         body = "Type /flk guide in WoW chat to reopen this guide.\nQuestions or bugs? GitHub or X @hubeiqiao", copy = ISSUES },
     },
@@ -154,19 +159,25 @@ local function build()
   f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
   f.status:SetPoint("TOPRIGHT", -24, -42)
 
-  -- Four 96 px tabs and three 4 px gaps fit within the 512 px content width.
+  local appTabs = t.pages[CONNECT + 1].tabs
+  local extraTabHeight = #appTabs > 4 and 26 or 0
   f.tabs = {}
-  for i = 1, 4 do
+  for i = 1, #appTabs do
     local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    tab:SetSize(96, 22)
-    tab:SetPoint("TOPLEFT", 24 + (i - 1) * 100, -64)
+    tab:SetSize(i == 6 and 148 or 96, 22)
+    tab:SetPoint("TOPLEFT", 24 + ((i - 1) % 4) * 100, -64 - math.floor((i - 1) / 4) * 26)
     tab:SetScript("OnClick", function() f.tab = i; f:Render() end)
     f.tabs[i] = tab
   end
 
   f.art = f:CreateTexture(nil, "ARTWORK")
   f.art:SetSize(ART_W, ART_H)
-  f.art:SetPoint("TOP", 0, -92)
+
+  if t.otherAssistant then
+    f.otherAssistant = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.otherAssistant:SetPoint("BOTTOMLEFT", 24, 80)
+    f.otherAssistant:SetText(t.otherAssistant)
+  end
 
   f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   f.body:SetPoint("TOPLEFT", f.art, "BOTTOMLEFT", 0, -12)
@@ -217,6 +228,10 @@ local function build()
   function f:Render()
     local page = t.pages[self.page]
     local item = page
+    local tabHeight = page.tabs and extraTabHeight or 0
+    f:SetHeight(H + (tabHeight > 0 and tabHeight + 18 or 0))
+    self.art:SetPoint("TOP", 0, -92 - tabHeight)
+    if t.otherAssistant then self.otherAssistant:SetShown(page.tabs ~= nil) end
     for i, tab in ipairs(self.tabs) do
       local app = page.tabs and page.tabs[i]
       tab:SetShown(app ~= nil)

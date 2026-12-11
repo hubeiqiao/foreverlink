@@ -77,7 +77,8 @@ PRICES = fields(strings='source', market=choice('faction', 'neutral', 'saved', '
 SCAN = fields(numbers='at', market=choice('faction', 'neutral'),
               items=[(NUM, NUM, NUM, NUM, NUM, [PAIR])], ref=[(NUM, NUM, NUM)])
 EQUIP_DETAIL = fields(numbers='cur max enchant suffixID subclass', strings='enchantText displayName name equipLoc',
-                      flags='enchantUnknown')
+                      flags='enchantUnknown',
+                      itemLevel=lambda v: v if type(v) in (int, float) and math.isfinite(v) and v > 0 else DROP)
 def equipment_row(value):
     schema = PAIR if isinstance(value, list) and len(value) == 2 else (*PAIR, EQUIP_DETAIL)
     return project(value, schema)
@@ -192,7 +193,15 @@ COMBAT = fields(numbers='id difficulty start damage petDamage deaths petDeaths o
                              killedBy=[fields(numbers='id at', strings='name')]),
                 split=fields(owner=fields(numbers='boss adds'), pet=fields(numbers='boss adds')),
                 rank=fields(numbers='rank players sharePct'),
-                threat=fields(numbers='maxPct aggroCount samples'))
+                threat=fields(numbers='maxPct aggroCount samples'),
+                raid=fields(
+                    players=[fields(strings='name', flags='self', numbers='damage petDamage healing overheal absorbs taken interrupts '
+                                                       'dispels casts activePct',
+                                    deaths=[(NULL_NUM, NUM)], takenBy=[(NUM, NUM, NUM)], interrupted=[PAIR],
+                                    avoidable=[PAIR])],
+                    totals=fields(numbers='damage healing overheal absorbs deaths unattributedPetDamage'),
+                    abilities=[(NUM, NUM, NUM, NUM)], pace=fields(numbers='bucketSeconds', dps=[NUM]),
+                    spells=[(NUM, TEXT)]))
 # The addon's per-encounter threat summary before it joins the combat-log record.
 THREAT = fields(numbers='id at maxPct aggroCount samples')
 SOURCE = choice('savedvariables', 'general.log', 'general.log:clog', 'general.log:console', 'combatlog')
