@@ -45,6 +45,9 @@ const exactRedirects = new Map([
   ['https://www.cursor.com/bot/mcp/oauth/callback', 'Cursor'],
   ['https://vscode.dev/redirect', 'VS Code'],
   ['https://agent.meta.ai/api/hatch/oauth/callback', 'Meta AI'],
+  ['https://muse.ai/api/hatch/oauth/callback', 'Meta AI'],
+  // Muse Connector Platform's sign-in check for submitted connectors.
+  ['https://platform.muse.ai/oauth/credential-test/callback', 'Meta AI'],
 ])
 const geminiHosts = new Set([
   'oauth-redirect.googleusercontent.com',
