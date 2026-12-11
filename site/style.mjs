@@ -144,7 +144,7 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 .demos .tablist label:hover { color: #231d14; background: #f6f3ee; }
 .demos .panels { margin-top: 12px; }
 .demo { display: none; gap: 8px; }
-${tabRules('demo', ['fight', 'raid', 'ready', 'auction']).replaceAll('display: block', 'display: grid')}
+${tabRules('demo', ['gold', 'fight', 'ready', 'auction']).replaceAll('display: block', 'display: grid')}
 .bubble { justify-self: end; max-width: 100%; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: #e9e2d7; font-size: .9375rem; }
 .chat .chip { display: inline-flex; align-items: center; justify-self: start; gap: 6px; padding: 4px 9px; border-radius: 999px; background: #ebe6dd; color: #514538; font-size: .75rem; font-weight: 600; line-height: 1.4; }
 .chat .chip span { color: #276032; }

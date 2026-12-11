@@ -132,7 +132,8 @@ const options = {
               const cold = new Account(this.ctx, this.env)
               statuses.push((await cold.fetch(new Request(origin + '/mcp', {
                 method: 'POST', headers: {'X-Cloud-Hash': hash, 'X-Cloud-Grant': grant},
-                body: JSON.stringify({jsonrpc: '2.0', id: i, method: 'ping'}),
+                body: JSON.stringify({jsonrpc: '2.0', id: i, method: 'tools/call',
+                  params: {name: 'character', arguments: {view: 'sources'}}}),
               }))).status)
             }
             return {statuses, reads: this.ctx.storage.kv.get('usage').read}
@@ -1190,15 +1191,118 @@ await test('global authenticated request budget spans accounts and resets', () =
   assert.equal((await f.put('/snapshot', b.upload_token, fixtures.b)).status, 204)
 }, {CLOUD_GLOBAL_DAILY_REQUESTS: '1'}))
 
+const exemptId = 'owner-fixture-account1'
+const exemptVars = {CLOUD_EXEMPT_ACCOUNTS: ` ,invalid, ${exemptId} , ${exemptId},`}
+const sources = {name: 'character', arguments: {view: 'sources'}}
+async function seedExemptAccount(f) {
+  const upload = await credential(options.bindings.CLOUD_SIGNING_KEY, 'u', exemptId)
+  assert.equal(await (await f.account(exemptId)).create(upload.hash), true)
+  return {upload_token: upload.value}
+}
+
+await test('only tool calls spend questions and protocol has its own daily limit', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const mcp = (method, params) => f.mcp(tokens.access_token, method, params)
+  for (const method of ['initialize', 'tools/list', 'ping', 'resources/list']) {
+    assert.equal((await mcp(method)).status, 200, method)
+  }
+  const notification = await f.post('/mcp', JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
+    auth(tokens.access_token), 'application/json')
+  assert.equal(notification.status, 202)
+  const stub = await f.account(owner.account_id)
+  const {usage} = (await stub.inspect()).data
+  assert.equal(usage.protocol, 5)
+  assert.equal(usage.read, 0)
+  assert.equal(usage.lastQuestion, undefined)
+
+  const answer = await mcp('tools/call', sources)
+  assert.equal(answer.status, 200)
+  assert.ok((await answer.json()).result?.structuredContent)
+  const questionCapped = await mcp('tools/call', sources)
+  assert.equal(questionCapped.status, 429)
+  const retry = Number(questionCapped.headers.get('Retry-After'))
+  assert.ok(retry > 0 && retry <= 86400)
+  const quota = await questionCapped.json()
+  assert.equal(quota.error, 'daily_request_quota')
+  assert.ok(quota.error_description.includes('ForeverLink daily question limit'))
+  assert.ok(quota.error_description.includes(`midnight UTC (in about ${Math.ceil(retry / 3600)} hour`))
+  assert.ok(quota.error_description.includes('Protocol setup uses a separate allowance from questions.'))
+
+  assert.equal((await mcp('ping')).status, 200)
+  const protocolCapped = await mcp('ping')
+  assert.equal(protocolCapped.status, 429)
+  assert.match((await protocolCapped.json()).error_description, /ForeverLink daily protocol request limit/)
+  assert.equal((await stub.inspect()).data.usage.read, 1)
+  await stub.expire('usage', {day: usage.day - 1})
+  assert.equal((await mcp('ping')).status, 200)
+  assert.equal((await mcp('tools/call', sources)).status, 200)
+}, {CLOUD_DAILY_QUESTIONS: '1', CLOUD_DAILY_PROTOCOL: '6'}))
+
+await test('only the allowlisted account exceeds the normal question, upload and byte limits', () => runtime(async f => {
+  const owner = await seedExemptAccount(f)
+  const normal = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  for (const [account, id, elevated] of [[normal, normal.account_id, false], [owner, exemptId, true]]) {
+    assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, 204)
+    const stub = await f.account(id)
+    await stub.expire('usage', {read: 239, upload: 360, bytes: 16 << 20})
+    const tokens = await f.link(account, client)
+    const call = () => f.mcp(tokens.access_token, 'tools/call', sources, exemptId)
+    assert.equal((await call()).status, 200)
+    assert.equal((await call()).status, elevated ? 200 : 429)
+    assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, elevated ? 204 : 429)
+    assert.equal((await stub.inspect()).data.usage.read, elevated ? 241 : 240)
+  }
+  const stub = await f.account(exemptId)
+  await stub.expire('usage', {upload: 5000})
+  const countCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal(countCapped.status, 429)
+  assert.equal((await countCapped.json()).error, 'daily_request_quota')
+  await stub.expire('usage', {upload: 4999, bytes: 256 << 20})
+  const bytesCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal(bytesCapped.status, 429)
+  assert.equal((await bytesCapped.json()).error, 'daily_upload_bytes')
+}, exemptVars))
+
+await test('exempt and regular accounts share each service-wide MCP budget', () => runtime(async f => {
+  const owner = await seedExemptAccount(f)
+  const normal = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const a = (await f.link(owner, client)).access_token
+  const b = (await f.link(normal, client)).access_token
+  assert.equal((await f.put('/snapshot', normal.upload_token, fixtures.b)).status, 204)
+  const uploadCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal(uploadCapped.status, 503)
+  assert.equal((await uploadCapped.json()).error, 'global_daily_requests')
+
+  assert.equal((await f.mcp(a, 'tools/list')).status, 200)
+  const protocolCapped = await f.mcp(b, 'ping')
+  assert.equal(protocolCapped.status, 503)
+  const protocolQuota = await protocolCapped.json()
+  assert.equal(protocolQuota.error, 'global_daily_requests')
+  assert.match(protocolQuota.error_description, /ForeverLink daily service-wide protocol request limit/)
+
+  assert.equal((await f.mcp(b, 'tools/call', sources)).status, 200)
+  const questionCapped = await f.mcp(a, 'tools/call', sources)
+  assert.equal(questionCapped.status, 503)
+  assert.ok(Number(questionCapped.headers.get('Retry-After')) > 0)
+  const questionQuota = await questionCapped.json()
+  assert.equal(questionQuota.error, 'global_daily_requests')
+  assert.match(questionQuota.error_description, /ForeverLink daily service-wide question limit/)
+}, {...exemptVars, CLOUD_GLOBAL_DAILY_QUESTIONS: '1', CLOUD_GLOBAL_DAILY_PROTOCOL: '1', CLOUD_GLOBAL_DAILY_UPLOADS: '1'}))
+
 await test('global byte budget is shared across accounts', async () => {
   const bytes = Buffer.byteLength(JSON.stringify(fixtures.a))
   await runtime(async f => {
-    const [a, b] = [await f.signUp(), await f.signUp()]
+    const [a, b] = [await f.signUp(), await seedExemptAccount(f)]
     assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
     const reply = await f.put('/snapshot', b.upload_token, fixtures.b)
     assert.equal(reply.status, 503)
     assert.equal((await reply.json()).error, 'global_daily_bytes')
-  }, {CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
+  }, {...exemptVars, CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
 })
 
 await test('default account upload quota is capped at 16 MiB', () => runtime(async f => {
@@ -2786,6 +2890,7 @@ await test('browser linking and OAuth consent show a saved character even withou
 
 await test('probe-sized reads survive cold starts throughout a UTC day', () => runtime(async f => {
   const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
   const client = await (await f.register(callbacks[0])).json()
   const tokens = await f.link(owner, client)
   const [, , grant] = tokens.access_token.split('.')

@@ -5,7 +5,7 @@
 Assign a primary operator and a backup. Keep paging and the public status page outside the serving Cloudflare account.
 
 - Every minute check the site, OAuth discovery, `/healthz` and `/readyz` from mainland China and a second region. Health checks routing and the Worker. Readiness checks the signing configuration, the enable switch and one storage read in each Durable Object class within 1.2 seconds.
-- Every five minutes run `tools/probe.mjs` on an external host, rotating through three dedicated synthetic accounts. Each account runs every 15 minutes and uses 192 of its 240 daily assistant requests. Keep one scheduler per credential file. Pair each account with an approved test client and store its credentials in a private JSON file with `origin`, `uploadToken`, `clientId`, `refreshToken`, and `clientSecret` if applicable. Set `clientSecretPost: true` for that OAuth method. Set `FOREVERLINK_PROBE_CONFIG` to the file path. Keep the file outside the checkout with owner-only access. The probe refreshes OAuth, atomically saves the successor refresh token, writes a random repair cost, and verifies the exact cost and the capture age through MCP. A stale lock after a killed probe can be removed after confirming that no probe process is running.
+- Every five minutes run `tools/probe.mjs` on an external host, rotating through three dedicated synthetic accounts. Each account runs every 15 minutes and uses 192 of its 240 daily tool calls. Keep one scheduler per credential file. Pair each account with an approved test client and store its credentials in a private JSON file with `origin`, `uploadToken`, `clientId`, `refreshToken`, and `clientSecret` if applicable. Set `clientSecretPost: true` for that OAuth method. Set `FOREVERLINK_PROBE_CONFIG` to the file path. Keep the file outside the checkout with owner-only access. The probe refreshes OAuth, atomically saves the successor refresh token, writes a random repair cost, and verifies the exact cost and the capture age through MCP. A stale lock after a killed probe can be removed after confirming that no probe process is running.
 - Download both helpers using GET and check the content type, length, `X-ForeverLink-Release` and `X-ForeverLink-SHA256`. Verify a complete download against its digest and GitHub provenance. A 503 from this route means no verified asset can be served.
 - Page after two consecutive probe failures or five minutes above 2% unexpected failures at a minimum of 20 requests. Count structured `tool_error` outcomes even when MCP returns HTTP 200. Chart quota reasons, exception rates, CPU, Durable Object duration, SQLite rows and the last successful cron event. Alert on two missed hourly cron results or a stale reference-price result. Configure Workers Logs for the Cloud Worker with invocation logs and traces disabled. Preserve that setting across deployments and log drains.
 
@@ -39,6 +39,26 @@ For helper releases, enable GitHub immutable releases and protect tags. `attach-
 ## Rotate and recover
 
 See [Security](../SECURITY.md) for planned signing-key rotation, immediate distrust after compromise, and verifying an owner’s saved upload credential. For one companion token, use `--rotate-cloud-token` and restart the companion. For a single assistant grant, revoke it in the client. Replacing the reviewer code only blocks future use of that code. Revoke existing test grants separately. Rotate deployment tokens separately from GitHub and marketplace publishing secrets.
+
+## Daily quotas and owner allowances
+
+Only MCP `tools/call` spends the 240-per-account question allowance. Other MCP methods share a separate allowance of 2,000 per account and 12,000 across the service, configured with `CLOUD_DAILY_PROTOCOL` and `CLOUD_GLOBAL_DAILY_PROTOCOL`. The service-wide question cap stays at 36,000 by default. All daily counters reset at midnight UTC. Usage recorded by an older build counts until the first reset after upgrading.
+
+The optional Worker secret `CLOUD_EXEMPT_ACCOUNTS` takes a comma-separated list of ForeverLink Cloud account IDs. An unset or empty value grants no exemptions. Listed accounts have per-account floors of 5,000 questions, 5,000 uploads and 256 MiB of upload bytes. Their traffic counts against the same service-wide limits and keeps the standard protocol and status allowances.
+
+On the companion machine, `--cloud-account-id` reads the account ID from the saved upload credential locally. Pass the companion's private `forever.config.json` with `--config`. On macOS, the packaged helper keeps it in `~/Library/Application Support/ForeverLink`. On Windows, it uses `%LOCALAPPDATA%\ForeverLink`. Use a private shell with tracing disabled. To set a single owner directly without echoing the ID or credential, run the following from the checkout with the intended Worker's generated config.
+
+```sh
+set +x
+export PATH=/opt/homebrew/opt/node@22/bin:$PATH
+if flk_account_id="$(python3 companion/companion.py --config "/path/to/forever.config.json" --cloud-account-id)" &&
+  [ -n "$flk_account_id" ]; then
+  printf '%s' "$flk_account_id" | npx wrangler secret put CLOUD_EXEMPT_ACCOUNTS --config .wrangler/cloud/wrangler.json
+fi
+unset flk_account_id
+```
+
+`wrangler secret put` replaces the value and deploys a new Worker version immediately. Use the staging Wrangler config when setting a staging owner, and submit the full comma-separated list when updating several owners. Keep the list out of checked-in configuration and operational logs. [Cloudflare Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ## Restore and honor deletion
 

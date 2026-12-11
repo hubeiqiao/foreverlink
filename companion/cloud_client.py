@@ -241,11 +241,20 @@ def revoke_cloud_connections(origin, token):
 
 
 def manage_cloud(path, action):
+    path = path.expanduser().resolve()
+    if action == 'account-id':
+        data = read_json(path)
+        token = data.get('cloud_token') if isinstance(data, dict) else None
+        match = isinstance(token, str) and re.fullmatch(
+            r'u\.([\w-]{22})\.-\.[\w-]{43}(?:\.[\w-]{1,24})?\.[\w-]{43}', token, re.ASCII)
+        if not match:
+            raise ValueError('No valid Cloud upload credential in the private companion settings.')
+        print(match[1])
+        return
     if action == 'pair':
         found = pairing(path)
         print_pairing(found, found['origin'])
         return
-    path = path.expanduser().resolve()
     with file_lock(path.with_name(path.name + '.lock'), timeout=20) as acquired:
         if not acquired:
             raise ValueError('The companion settings are busy. Try again shortly.')

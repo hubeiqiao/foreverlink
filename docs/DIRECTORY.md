@@ -93,14 +93,15 @@ The companion commits owner event deltas to a local SQLite queue before advancin
 
 | UTC daily default | Setting |
 | --- | --- |
-| Per account, 240 assistant requests, 360 uploads, and 16 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
-| Service-wide, 36,000 assistant requests, 12,000 uploads, and 2 GiB upload bytes | `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS`, `CLOUD_GLOBAL_DAILY_BYTES` |
+| Per account, 240 tool calls, 360 uploads, and 16 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
+| Service-wide, 36,000 tool calls, 12,000 uploads, and 2 GiB upload bytes | `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS`, `CLOUD_GLOBAL_DAILY_BYTES` |
+| MCP protocol setup, 2,000 per account and 12,000 service-wide | `CLOUD_DAILY_PROTOCOL`, `CLOUD_GLOBAL_DAILY_PROTOCOL` |
 | Status checks, 120 per account and 12,000 service-wide | `CLOUD_GLOBAL_DAILY_STATUS` sets the service-wide limit |
 | New companion accounts, 100 per service and five per IPv4 or IPv6 /64 | `CLOUD_SIGNUP_DAILY` |
 | Pending Armory lookups, 200 per service and 50 per network | `CLOUD_ARMORY_DAILY` |
 | OAuth dynamic registrations, 800 per service and 120 per network | `CLOUD_REGISTER_DAILY` |
 
-The enrollment guard pauses new companion and Armory accounts at 75% of the configured read or upload request reservation budget. The owner can pause earlier with `CLOUD_ENROLLMENT_PAUSED=1` or tune `CLOUD_ENROLLMENT_CUTOFF_PERCENT`. All permitted hostnames share these account and registry counters. The pause leaves established grants and their supported machine OAuth registration paths available. When the upload limit is reached, questions still use the separate read budget and return saved captures. Owner deletion and revocation are independent of both budgets. The account reserves up to eight reads, four uploads or twelve status checks at a time from the service-wide budget. Remaining reservations and actual per-account usage are saved together, so a cold wake preserves both. A status limit returns a retry time without spending the question or upload allowances.
+The enrollment guard pauses new companion and Armory accounts at 75% of the configured read or upload request reservation budget. The owner can pause earlier with `CLOUD_ENROLLMENT_PAUSED=1` or tune `CLOUD_ENROLLMENT_CUTOFF_PERCENT`. All permitted hostnames share these account and registry counters. The pause leaves established grants and their supported machine OAuth registration paths available. When the upload limit is reached, questions still use the separate read budget and return saved captures. Owner deletion and revocation are independent of these budgets. The account reserves up to eight tool calls, eight protocol requests, four uploads or twelve status checks per refill. Remaining reservations and actual per-account usage are saved together, so a cold wake preserves both. A status limit returns a retry time without spending the question or upload allowances. See the [runbook](RUNBOOK.md#daily-quotas-and-owner-allowances) for owner allowances.
 
 ### Measured Free capacity
 
