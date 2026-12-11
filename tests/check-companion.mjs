@@ -3,7 +3,7 @@ import { companionQuery } from '../server/companion-tools.mjs'
 import { callTool } from '../server/mcp-core.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 import { characterState, liveQuery } from '../server/live-tools.mjs'
-import { COMBAT_RECORD_BYTES, combatRecord, projectLive } from '../server/live-schema.mjs'
+import { COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectLive, raidRecord } from '../server/live-schema.mjs'
 
 const now = 1796410000
 const id = 'synthetic-owner'
@@ -185,4 +185,83 @@ function bossMetricsRoundTrip() {
   assert.equal(noMana.manaReason, undefined)
 }
 bossMetricsRoundTrip()
+
+// Worst case: 40 members with 12-character 3-byte names, every list full, 96 distinct 40-byte spell names, wide numbers.
+function groupBreakdownBudget() {
+  const big = 999999999, spellName = i => '霜'.repeat(13) + String(i % 10)
+  const players = Array.from({length: 45}, (_, i) => ({
+    name: '名'.repeat(11) + String.fromCodePoint(0x4e00 + i) + '-Fixturerealm', self: i === 7, damage: big - i, petDamage: big,
+    healing: big, overheal: big, absorbs: big, taken: big, interrupts: 9999, dispels: 9999, casts: 99999, activePct: 99.9,
+    deaths: [[1000000 + i, 14399.9], [1000001 + i, 14399.9], [null, 14399.9], [5, 1]],
+    takenBy: [0, 1, 2, 3].map(j => [2000000 + i * 4 + j, big, 99999]),
+    interrupted: [0, 1, 2, 3].map(j => [3000000 + i * 4 + j, 9999]),
+    avoidable: Array.from({length: 8}, (_, j) => [4000000 + j, 99999]),
+    guid: 'Player-1-0000ABCD'}))
+  const encounter = {key: '1084:9:1796409000000', id: 1084, encounter: '雪'.repeat(40), difficulty: 9, instance: '雪'.repeat(40),
+    start: now - 14400, eventTime: now - 1, duration: 14399.9, success: true, damage: 1, petDamage: 0, deaths: 0, petDeaths: 0,
+    ownerEvents: 1, abilities: [], raid: {players,
+      totals: {damage: big * 99, healing: big * 99, overheal: big * 99, absorbs: big * 99, deaths: 120, unattributedPetDamage: big},
+      abilities: Array.from({length: 8}, (_, j) => [4000000 + j, big * 40, 99999, 40]),
+      pace: {bucketSeconds: 360, dps: Array.from({length: 50}, () => big)},
+      spells: Array.from({length: 120}, (_, i) => [2000000 + i, spellName(i)])}}
+  const wire = projectLive({combat: {id, encounters: [encounter]}}).combat.encounters[0]
+  assert.equal(wire.raid.players[0].guid, undefined)
+  const row = raidRecord(wire)
+  const bytes = new TextEncoder().encode(JSON.stringify(row)).length
+  assert.ok(bytes <= RAID_RECORD_BYTES, bytes)
+  assert.equal(row.raid.players.length, 40)
+  assert.equal(row.raid.spells.length, 96)
+  assert.equal(new TextEncoder().encode(row.raid.players[0].name).length, 36)
+  assert.ok(!JSON.stringify(row).includes('Player-1'))
+  assert.equal(raidRecord({...wire, raid: undefined}), undefined, 'an encounter without a group section stores no row')
+  assert.ok(new TextEncoder().encode(JSON.stringify(combatRecord(wire))).length <= COMBAT_RECORD_BYTES)
+  console.log(`worst-case group row: ${bytes} bytes (cap ${RAID_RECORD_BYTES})`)
+
+  const others = Array.from({length: 9}, (_, i) => ({...row, key: '1084:9:179640000000' + i, eventTime: now - 100 - i}))
+  const input = {snapshot, live, owner: id, raid: {id, encounters: [{...row, key: encounter.key}, ...others]}}
+  const pages = [0, 15, 30].map(offset => callTool('raid_combat', {offset}, input, now))
+  for (const page of pages) {
+    const size = new TextEncoder().encode(JSON.stringify(page)).length
+    assert.ok(size <= 48 * 1024, size)
+    assert.equal(page.structuredContent.page, undefined, 'a full page fits without generic truncation')
+  }
+  const [first, second, third] = pages.map(page => page.structuredContent)
+  assert.deepEqual([first.players.length, first.nextOffset, second.nextOffset], [15, 15, 30])
+  assert.deepEqual([third.players.length, third.nextOffset, third.playersShown], [10, undefined, [30, 40]])
+  assert.equal(first.totals.players, 40)
+  assert.deepEqual(first.players[0].name, '名'.repeat(11) + '一')
+  assert.equal(first.deaths.length, 10)
+  assert.equal(first.avoidable.length, 6)
+  assert.equal(first.otherEncounters.length, 5)
+  console.log(`group view pages: ${pages.map(page => new TextEncoder().encode(JSON.stringify(page)).length).join(', ')} bytes (budget 49152)`)
+
+  const shared = callTool('raid_combat', {anonymous: true}, input, now).structuredContent
+  assert.deepEqual(shared.players.slice(0, 3).map(p => p.name), ['Player 1', 'Player 2', 'Player 3'])
+  assert.ok(!JSON.stringify(shared).includes('名'), 'anonymous view shows no member name')
+  assert.ok(shared.deaths.every(([, player]) => /^Player \d+$/.test(player)))
+  assert.equal(shared.players[7].self, true)
+}
+groupBreakdownBudget()
+
+function groupViewSelectsEncounter() {
+  const header = {id: 1084, encounter: 'Onyxia', difficulty: 9, instance: 'Lair', start: now - 100, duration: 60, success: false}
+  const raid = {players: [{name: 'Bravo', damage: 600, healing: 0}, {name: 'Alpha', damage: 600, healing: 120, overheal: 40},
+    {damage: 10}], spells: [[15847, 'Tail Sweep']]}
+  const rows = [{...header, key: 'a', eventTime: now - 50, raid}, {...header, key: 'b', eventTime: now - 10, success: true, raid}]
+  const view = args => call('raid_combat', args, {raid: {id, encounters: rows}})
+  assert.equal(view({}).encounter.key, 'b')
+  assert.deepEqual(view({}).otherEncounters.map(r => r.key), ['a'])
+  assert.equal(view({encounter: 'a'}).encounter.success, false)
+  assert.deepEqual(view({}).players.map(p => p.name), ['Alpha', 'Bravo', 'Player 3'])
+  assert.deepEqual([view({}).totals.healing, view({}).totals.overhealPct], [0, 0])
+  assert.equal(view({encounter: 'zzz'}).status, 'unknown')
+  assert.equal(call('raid_combat', {}, {}).status, 'unknown')
+  // Local mode keeps the section inside retained encounters; the owner view never shows it.
+  const local = callTool('raid_combat', {}, {snapshot, live, owner: id, combat: {id, encounters: rows.map(r => ({...r,
+    damage: 1, petDamage: 0, abilities: []}))}}, now).structuredContent
+  assert.equal(local.encounter.key, 'b')
+  const owner = call('my_combat', {}, {encounters: rows.map(r => ({...r, damage: 1, petDamage: 0, abilities: []}))})
+  assert.ok(!JSON.stringify(owner).includes('Bravo'))
+}
+groupViewSelectsEncounter()
 console.log('companion tools: onboarding, loadout, raid, PvP and combat passed')

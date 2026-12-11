@@ -68,7 +68,9 @@ else {
   // turnover, check-before-asking and no-realms guidance in the instructions (only initialize and tools/list change).
   // The one-call Armory privacy wording changes tools/list in both fixtures. Mailbox stock in the character and craft_plan
   // descriptions and the check-before-asking list changes only initialize and tools/list. The boss-fight metrics in the
-  // combat description and the matching instructions sentence change only initialize and tools/list.
-  assert.equal(hash, 'a459029d3d790442fc3efd9cb15c99ea35735a374cf5e1be096ddaf003022425')
+  // combat description and the matching instructions sentence change only initialize and tools/list. The combat group
+  // view (raid_combat: encounter and anonymous arguments, group-breakdown sentences in the combat description and the
+  // instructions) changes only initialize and tools/list in both fixtures.
+  assert.equal(hash, 'aa951a2f77d0981b7d842c9ee1f9fa1f43bd8773af15e0f434c9d8af120a2fde')
   console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
 }

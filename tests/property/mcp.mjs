@@ -58,7 +58,7 @@ test('observed_or_unknown and checkout_contract across all advertised views and 
       seen.add(legacy)
     }
   }
-  assert.equal(seen.size, 29)
+  assert.equal(seen.size, 30)
 })
 
 test('unknown branches keep a null value and its reason after removing source documents', () => {

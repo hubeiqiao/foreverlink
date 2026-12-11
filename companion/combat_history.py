@@ -3,12 +3,15 @@
 Besides owner and pet damage, each encounter keeps compact derived metrics: cast cadence and idle time,
 a mana curve from the advanced log block, damage taken, a boss/adds split, and an anonymous raid rank.
 Other players' damage is accumulated only under per-encounter salted hashes and discarded at
-ENCOUNTER_END; only the owner's rank, player count and share leave this module.
+ENCOUNTER_END; only the owner's rank, player count and share leave this module. The separate raid
+section (raid_history.py) names members of the owner's own party or raid only, never outsiders.
 """
 import hashlib
 import math
 import os
 from bisect import bisect_right
+
+import raid_history
 
 DAMAGE = {'SWING_DAMAGE', 'RANGE_DAMAGE', 'SPELL_DAMAGE', 'SPELL_PERIODIC_DAMAGE', 'DAMAGE_SHIELD'}
 ENCOUNTERS = {'ENCOUNTER_START', 'ENCOUNTER_END'}
@@ -17,7 +20,8 @@ ENERGIZE = {'SPELL_ENERGIZE', 'SPELL_PERIODIC_ENERGIZE'}
 MISSES = {'SWING_MISSED', 'RANGE_MISSED'}
 ACTIVITY = CASTS | MISSES | {'SWING_DAMAGE', 'RANGE_DAMAGE'}
 TAKEN = DAMAGE | {'ENVIRONMENTAL_DAMAGE'}
-COMBAT_EVENTS = DAMAGE | ENCOUNTERS | CASTS | ENERGIZE | MISSES | {'UNIT_DIED', 'ENVIRONMENTAL_DAMAGE'}
+COMBAT_EVENTS = (DAMAGE | ENCOUNTERS | CASTS | ENERGIZE | MISSES | raid_history.EVENTS
+                 | {'UNIT_DIED', 'ENVIRONMENTAL_DAMAGE'})
 MAX_PENDING = 64
 MAX_WINDOW = 4 * 3600
 AFFILIATION_MINE = 0x0001
@@ -128,7 +132,7 @@ def fresh_metrics(start):
         'mana': {'buckets': {}, 'min': None, 'below': None, 'gains': [0, 0.0], 'advanced': False},
         'taken': {'total': 0, 'spells': {}, 'last': None, 'killedBy': []},
         'targets': {}, 'bossKeys': [], 'offTarget': [0, 0], 'players': {},
-        'salt': os.urandom(8).hex(),
+        'salt': os.urandom(8).hex(), 'raid': raid_history.fresh(start),
     }
 
 
@@ -304,12 +308,17 @@ class CombatHistory:
                                  'duration': duration, 'success': row[5] == '1', 'abilities': abilities,
                                  **summarize(encounter, at, duration),
                                  'threat': self.take_threat(encounter['id'], at)}
+            raid = raid_history.summarize(encounter['raid'], at, duration)
+            if raid:
+                self.pending[key]['raid'] = raid
             if not self.reliable and len(self.pending) > MAX_PENDING:
                 del self.pending[next(iter(self.pending))]
             return True
 
         if len(row) < 9 or at < encounter['start']:
             return False
+        amount = damage_amount(row) if kind in DAMAGE else None
+        raid_history.RaidHistory(encounter['raid'], player, pet).consume(row, kind, at, amount)
         if kind == 'UNIT_DIED':
             if row[5] == player:
                 encounter['deaths'] += 1
@@ -335,7 +344,6 @@ class CombatHistory:
             block is not None and source.startswith(('Pet-', 'Creature-')) and block[:2] == [source, player]
         ) or own_pet_flags(source, row[3])
         owner = source == player
-        amount = damage_amount(row) if kind in DAMAGE else None
         if amount is not None:
             self.raid_damage(encounter, row, amount, owner, pet_source, block, player)
         if dest == player and kind in TAKEN:
