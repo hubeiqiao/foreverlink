@@ -4,7 +4,8 @@ The companion serves it on 127.0.0.1 while it runs. The page only answers reques
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 import errno
 from html import escape
 import hashlib
@@ -31,11 +32,11 @@ from urllib.parse import parse_qs
 
 import processes
 from cloud_client import (
-    ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
-    write_private_bytes, write_private_config,
+    cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
+    valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
+    NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
 )
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, refresh, upload_status
@@ -49,6 +50,9 @@ SESSION_TTL = 600
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
 APPROVAL_STATUS = '/?approval=1'
+CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
+CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
+CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
 
 
 def launch_secret(config):
@@ -139,6 +143,43 @@ TEXT = {
     },
 }
 
+CONNECT_TEXT = {
+    'en': {
+        'title': 'Connect to your AI app',
+        'provider': '{provider} wants to connect',
+        'scope': 'Read-only access. You can disconnect at any time.',
+        'sync': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account.',
+        'allow': 'Allow and connect',
+        'cancel': 'Cancel',
+        'opening': 'Opening the connection request…',
+        'script_required': 'Enable JavaScript and start the connection again in your AI app.',
+        'approved': 'Character approved',
+        'retry': 'Try again',
+        'expired': 'This request expired. Start the connection again in your AI app.',
+        'claimed': 'Start a new connection in your AI app.',
+        'waiting': 'Log in to your character and type /reload to save it.',
+        'changed': 'The WoW account or character changed. Review your selection and try again.',
+        'completed': 'This request has already been approved.',
+    },
+    'zh': {
+        'title': '连接 AI 助手',
+        'provider': '{provider} 想连接',
+        'scope': '仅限读取，可以随时断开连接。',
+        'sync': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。',
+        'allow': '允许并连接',
+        'cancel': '取消',
+        'opening': '正在打开连接请求…',
+        'script_required': '请启用 JavaScript，然后在 AI 应用中重新发起连接。',
+        'approved': '角色已批准',
+        'retry': '重试',
+        'expired': '此请求已过期。请在 AI 应用中重新发起连接。',
+        'claimed': '请在 AI 应用中重新发起连接。',
+        'waiting': '请登录角色，输入 /reload 保存角色信息。',
+        'changed': '魔兽账号或角色已更改。请核对选择后重试。',
+        'completed': '此请求已经批准。',
+    },
+}
+
 CSS = """
 :root { color-scheme: dark; font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 * { box-sizing: border-box; }
@@ -181,6 +222,22 @@ legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
 .copy-next { margin-top: 14px; }
 """
 
+CONNECT_CSS = """
+main { max-width: 31rem; text-align: left; padding: clamp(22px, 6vw, 36px); }
+h1 { font-size: clamp(1.55rem, 5vw, 2rem); margin-bottom: 22px; }
+.account-summary, .account-option { padding: 13px 15px; }
+.account-option input { margin: 0 2px 0 0; width: 16px; height: 16px; flex: 0 0 auto; }
+.account-option:has(:checked) { background: rgba(231,194,124,.1); }
+legend { font-size: .94rem; }
+.scope { color: #f3ecdf; font-weight: 600; margin-bottom: 5px; }
+.sync { margin-bottom: 22px; }
+.connect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.connect-actions .primary { width: auto; flex: 1 1 12rem; }
+.connect-actions .quiet { margin-top: 0; }
+.connect-actions a { text-align: center; text-decoration: none; border-radius: 999px; }
+.connect-actions a:hover { text-decoration: underline; }
+"""
+
 
 def language(header):
     return 'zh' if (header or '').strip().lower().startswith('zh') else 'en'
@@ -213,6 +270,117 @@ def character_summary(t, player):
             job = CLASS_ZH[canonical] if t['lang'] == 'zh-CN' else CLASS_EN.get(canonical, canonical.title())
     return escape(t['character'].format(name=player.name, level=player.info.get('level') or t['unknown'],
                                         job=job or t['unknown']))
+
+
+def render_connect(t, title, body):
+    return f"""<!doctype html>
+<html lang="{t['lang']}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)}</title>
+<style>{CSS}{CONNECT_CSS}</style>
+<main>
+<h1>{escape(title)}</h1>
+{body}
+</main>
+</html>"""
+
+
+def render_connect_landing(t, copy, nonce):
+    return fr"""<p id="status" role="status">{escape(copy['opening'])}</p>
+<noscript><p>{escape(copy['script_required'])}</p></noscript>
+<div class="connect-actions"><button id="retry" class="quiet" type="button" hidden>{escape(copy['retry'])}</button>
+<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
+<script nonce="{nonce}">
+const match = /^#request=([A-Za-z0-9_-]{{22}})&handoff=([A-Za-z0-9_-]{{43}})$/.exec(location.hash);
+history.replaceState(null, '', '/connect');
+const status = document.getElementById('status');
+const retry = document.getElementById('retry');
+const claim = async () => {{
+  retry.hidden = true;
+  if (!match) {{
+    status.textContent = {json.dumps(copy['expired'])};
+    return;
+  }}
+  status.textContent = {json.dumps(copy['opening'])};
+  try {{
+    const response = await fetch('/connect/start', {{
+      method: 'POST', redirect: 'error', body: new URLSearchParams({{request: match[1], handoff: match[2]}})
+    }});
+    const next = response.headers.get('Location');
+    if (response.ok && /^\/connect\/review\?view=[A-Za-z0-9_-]{{32}}$/.test(next)) {{
+      location.replace(next);
+      return;
+    }}
+    status.textContent = response.status === 403 ? {json.dumps(t['public'])} : {json.dumps(t['failed'])};
+  }} catch {{
+    status.textContent = {json.dumps(t['failed'])};
+  }}
+  retry.hidden = false;
+}};
+retry.addEventListener('click', claim);
+claim();
+</script>"""
+
+
+def render_connect_form(t, copy, candidates, tickets, path, nonce):
+    def details(account, player):
+        return (f'<span class="account-name">{character_summary(t, player)}</span>'
+                f'<span class="account-details">{escape(account)}</span>')
+
+    choosing = len(candidates) > 1
+    if choosing:
+        rows = ''.join(f"""<label class="account-option">
+<input type="radio" name="preview" value="{tickets.get(account, '')}" {'required' if player else 'disabled'}>
+<span>{details(account, player)}</span></label>""" for account, player in candidates)
+        options = f'<fieldset><legend>{escape(t["choose_account"])}</legend>{rows}</fieldset>'
+    elif candidates:
+        account, player = candidates[0]
+        options = f'<div class="account-summary">{details(account, player)}</div>'
+        if player:
+            options += f'<input type="hidden" name="preview" value="{tickets[account]}">'
+    else:
+        options = ''
+    waiting = (f'<p role="status">{escape(copy["waiting"])}</p>'
+               if not candidates or any(player is None for _, player in candidates) else '')
+    primary = (f'<button class="primary" type="submit"{" disabled" if choosing else ""}>{escape(copy["allow"])}</button>'
+               if tickets else f'<a class="primary" href="{path}">{escape(copy["retry"])}</a>')
+    return f"""<form method="post" action="{path}" data-approving="{escape(t['approving'])}">
+{options}
+{waiting}
+<p class="scope">{escape(copy['scope'])}</p>
+<p class="sync">{escape(copy['sync'])}</p>
+<div class="connect-actions">{primary}<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
+</form>
+<script nonce="{nonce}">
+const form = document.querySelector('form');
+const allow = form.querySelector('button');
+if (allow) {{
+  const label = allow.textContent;
+  let submitting = false;
+  const update = () => {{
+    allow.disabled = submitting || (!form.querySelector('input[type="hidden"]') &&
+      !form.querySelector('input[type="radio"]:checked:enabled'));
+  }};
+  form.addEventListener('change', update);
+  form.addEventListener('submit', event => {{
+    if (submitting) return event.preventDefault();
+    submitting = true;
+    allow.textContent = form.dataset.approving;
+    allow.setAttribute('aria-busy', 'true');
+    update();
+  }});
+  window.addEventListener('pageshow', event => {{
+    if (event.persisted) {{
+      submitting = false;
+      allow.textContent = label;
+      allow.removeAttribute('aria-busy');
+      update();
+    }}
+  }});
+  update();
+}}
+</script>"""
 
 
 def render_account(t, candidates, ticket, nonce):
@@ -320,6 +488,122 @@ def has_linked_account(data, path):
                          scope == account_scope(data, path.parent / Path(wow).expanduser(), account))
 
 
+class ConnectExpired(ValueError):
+    pass
+
+
+class ConnectClaimed(ValueError):
+    pass
+
+
+@dataclass
+class ConnectRequest:
+    request_id: str = field(repr=False)
+    handoff: str = field(repr=False)
+    expires: float
+    preview: tuple = None
+
+    def cloud_fields(self):
+        return {'request_id': self.request_id, 'handoff': self.handoff}
+
+
+def connect_call(config, endpoint, token, fields):
+    try:
+        return cloud_request(config.origin, '/v1/connect/' + endpoint, 'POST', token,
+                             body=fields, expected_status=200)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            error.close()
+            raise ConnectExpired from None
+        if error.code == 409 and error.fp is not None:
+            claimed = False
+            with suppress(ValueError, AttributeError):
+                claimed = json.loads(error.read(4096)).get('error') == 'connect_claimed'
+            if claimed:
+                error.close()
+                raise ConnectClaimed from None
+        raise
+
+
+def connect_summary(config, token, request):
+    summary = connect_call(config, 'request', token, request.cloud_fields())
+    created, expires = (datetime.strptime(summary[key], '%Y-%m-%dT%H:%M:%S.%fZ')
+                        .replace(tzinfo=timezone.utc).timestamp() for key in ('created_at', 'expires_at'))
+    provider = summary['provider_name']
+    if not isinstance(provider, str) or not 0 < len(provider) <= 100 or created >= expires:
+        raise ValueError('Invalid connection summary.')
+    if expires <= time.time():
+        raise ConnectExpired
+    return provider, expires
+
+
+def active_credentials(data, config):
+    return data if config.account and not config.account_pending else {}
+
+
+def empty_connect_credentials(path, data, origin):
+    empty = data.get('cloud_connect_enrollment', {})
+    if empty.get('origin') != origin or not empty.get('cloud_token'):
+        empty = {'origin': origin}
+        ensure_cloud_account(empty, origin)
+        data['cloud_connect_enrollment'] = empty
+        write_private_config(path, data)
+    return empty
+
+
+def connect_preview_token(path, data, config, candidates):
+    active = active_credentials(data, config)
+    if active.get('cloud_token'):
+        return active['cloud_token']
+    identities = data.get('cloud_identities', {})
+    for account, _ in candidates:
+        credentials = identities.get(account_scope(data, config.game, account), {})
+        if credentials.get('cloud_token'):
+            return credentials['cloud_token']
+    return empty_connect_credentials(path, data, config.origin)['cloud_token']
+
+
+def complete_connect(path, data, config, account, player, scope, request):
+    active = active_credentials(data, config)
+    same_account = bool(active) and account == config.account
+    credentials = active if same_account else data.setdefault('cloud_identities', {}).setdefault(scope, {})
+    if not credentials.get('cloud_token'):
+        empty = empty_connect_credentials(path, data, config.origin)
+        credentials.update(cloud_token=empty['cloud_token'], cloud_live_interval=empty['cloud_live_interval'])
+        data.pop('cloud_connect_enrollment')
+        write_private_config(path, data)
+    token = credentials['cloud_token']
+    connect_summary(config, token, request)
+    approved = replace(config, account=account, account_pending=None, config_path=None, write_token=token,
+                       cloud_live_interval=cloud_interval(credentials.get('cloud_live_interval')))
+
+    def renew(expected, replacement):
+        if replacement and valid_renewed_token(expected, replacement):
+            credentials['cloud_token'] = replacement
+            write_private_config(path, data)
+
+    refresh(approved, player, attempts=3, manual=True, force_snapshot=True, renew_token=renew)
+    retire_previous_account(path, data, scope)
+    result = connect_call(config, 'approve', credentials['cloud_token'],
+                          {**request.cloud_fields(), 'character_name': player.name, 'wow_account': account})
+    receipt = result.get('receipt')
+    if not isinstance(receipt, str) or not CONNECT_SECRET.fullmatch(receipt):
+        raise ValueError('Invalid connection receipt.')
+    data.pop('cloud_switch_from', None)
+    save_account_settings(path, data, config.game, account)
+    return receipt
+
+
+def retire_previous_account(path, data, scope):
+    previous = data.get('cloud_switch_from')
+    if previous and previous != scope and (old := data.get('cloud_identities', {}).get(previous, {})).get('cloud_token'):
+        old_origin, _, _ = json.loads(previous)
+        revoke_cloud_connections(cloud_origin({'cloud_origin': old_origin}), old['cloud_token'])
+        old.pop('cloud_pairing', None)
+        data.pop('cloud_switch_from', None)
+        write_private_config(path, data)
+
+
 def complete_approval(path, data, account, expected):
     """Keep the companion pending through enrollment, the first upload, and the link offer."""
     config = load_config(path)
@@ -330,13 +614,7 @@ def complete_approval(path, data, account, expected):
         save_account_settings(path, data, config.game, account, 'save')
     scope = account_scope(data, config.game, account)
     identities = data.setdefault('cloud_identities', {})
-    previous = data.get('cloud_switch_from')
-    if previous and previous != scope and (old := identities.get(previous, {})).get('cloud_token'):
-        old_origin, _, _ = json.loads(previous)
-        revoke_cloud_connections(cloud_origin({'cloud_origin': old_origin}), old['cloud_token'])
-        old.pop('cloud_pairing', None)
-        data.pop('cloud_switch_from', None)
-        write_private_config(path, data)
+    retire_previous_account(path, data, scope)
     credentials = identities.setdefault(scope, {})
     token, _ = ensure_cloud_account(credentials, config.origin)
     write_private_config(path, data)
@@ -438,6 +716,7 @@ class PairingServer(ThreadingHTTPServer):
         self.private_lock = threading.Lock()
         self.sessions = {}
         self.launches = {}
+        self.connected = {}
         super().__init__((HOST, port), Handler)
         self.port = self.server_address[1]
         self.hosts = {f'{HOST}:{self.port}', f'localhost:{self.port}'}
@@ -508,6 +787,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.trusted_host():
             return self.send(403)
+        connect_route = self.path.split('?', 1)[0]
+        if connect_route == '/connect':
+            return self.connect_landing() if self.path == '/connect' else self.send(400)
+        if connect_route == '/connect/review':
+            return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path == '/ping':
             challenge = self.headers.get('X-ForeverLink-Challenge', '')
             request_proof = self.headers.get('X-ForeverLink-Client', '')
@@ -583,6 +867,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
         session = self.session()
+        if self.path.split('?', 1)[0] in ('/connect/start', '/connect/review'):
+            if not session or self.headers['Origin'] != 'http://' + self.headers['Host']:
+                return self.send(403)
+            if self.path == '/connect/start':
+                return self.connect_start(session)
+            if not CONNECT_REVIEW.fullmatch(self.path):
+                return self.send(400)
+            return self.connect_post(session)
         if not session:
             return self.send(403)
         if self.path not in ('/code', '/new', '/link', '/approve'):
@@ -607,6 +899,152 @@ class Handler(BaseHTTPRequestHandler):
             print(f'Pairing code request failed ({upload_status(error) if not isinstance(error, ValueError) else error})',
                   file=sys.stderr)
         return self.flash(session, result)
+
+    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', landing=False):
+        script = f"'nonce-{nonce}'" if nonce else "'none'"
+        connect_src = "connect-src 'self'; " if landing else ''
+        return self.send(status, render_connect(t, title, body).encode(), {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Referrer-Policy': 'origin' if cloud else 'same-origin',
+            'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src {script}; "
+                                       f"{connect_src}form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
+        })
+
+    def connect_message(self, status, message, *, retry=False):
+        lang = language(self.headers.get('Accept-Language'))
+        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        again = (f'<a class="quiet" href="{escape(self.path)}">{escape(copy["retry"])}</a>' if retry else '')
+        return self.connect_page(status, t, copy['title'], f'<p role="status">{escape(message)}</p>'
+                                 f'<div class="connect-actions">{again}<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>')
+
+    def connect_error(self, error, t, copy):
+        if isinstance(error, ConnectExpired):
+            return self.connect_message(404, copy['expired'])
+        if isinstance(error, ConnectClaimed):
+            return self.connect_message(409, copy['claimed'])
+        if isinstance(error, NoCharacterSave):
+            return self.connect_message(409, copy['waiting'], retry=True)
+        message = failure_message(t, error)
+        if isinstance(error, urllib.error.HTTPError):
+            error.close()
+        return self.connect_message(502, message, retry=True)
+
+    def connect_landing(self):
+        lang = language(self.headers.get('Accept-Language'))
+        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        nonce = secrets.token_urlsafe(16)
+        return self.connect_page(200, t, copy['title'], render_connect_landing(t, copy, nonce), nonce, landing=True)
+
+    def connect_start(self, session):
+        try:
+            fields = self.approval_form()
+            request_id, = fields['request']
+            handoff, = fields['handoff']
+            if len(fields) != 2 or not CONNECT_REQUEST.fullmatch(request_id) or not CONNECT_SECRET.fullmatch(handoff):
+                return self.send(400)
+        except (ValueError, KeyError):
+            return self.send(400)
+        view = secrets.token_urlsafe(24)
+        with self.server.private_lock:
+            requests = session.setdefault('connect_requests', {})
+            if len(requests) >= 16:
+                requests.pop(next(iter(requests)))
+            requests[view] = ConnectRequest(request_id, handoff, time.time() + SESSION_TTL)
+        return self.send(201, headers={'Location': '/connect/review?view=' + view})
+
+    def connect_get(self):
+        if self.command == 'HEAD':
+            return self.send(200)
+        lang = language(self.headers.get('Accept-Language'))
+        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        nonce = secrets.token_urlsafe(16)
+        session = self.session()
+        if not session:
+            return self.connect_message(403, t['public'], retry=True)
+        request = session.get('connect_requests', {}).get(CONNECT_REVIEW.fullmatch(self.path)[1])
+        if not request:
+            return self.send(403)
+        try:
+            with file_lock(self.server.settings_lock, wait=False) as acquired:
+                if not acquired:
+                    return self.connect_message(409, t['approving'], retry=True)
+                if request.expires <= time.time():
+                    raise ConnectExpired
+                if self.server.connected.get(request.request_id, 0) > time.time():
+                    return self.connect_message(409, copy['completed'])
+                data = read_json(self.server.config) or {}
+                if data.get('mode') != 'cloud':
+                    return self.connect_message(409, t['setup'])
+                config = load_config(self.server.config)
+                candidates = list(approval_candidates(config, all_accounts=True))
+                token = connect_preview_token(self.server.config, data, config, candidates)
+                provider, request.expires = connect_summary(config, token, request)
+                tickets = {account: secrets.token_urlsafe(24) for account, player in candidates if player}
+                request.preview = (len(candidates), {
+                    tickets[account]: (account, player.id, account_scope(data, config.game, account))
+                    for account, player in candidates if player
+                })
+            return self.connect_page(200, t, copy['provider'].format(provider=provider),
+                                     render_connect_form(t, copy, candidates, tickets, self.path, nonce), nonce)
+        except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            return self.connect_error(error, t, copy)
+
+    def connect_post(self, session):
+        lang = language(self.headers.get('Accept-Language'))
+        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        try:
+            fields = self.approval_form()
+        except ValueError:
+            return self.send(400)
+        ticket = fields.get('preview', [])
+        if len(ticket) != 1 or not NONCE.fullmatch(ticket[0]) or len(fields) != 1:
+            return self.send(400)
+        view = CONNECT_REVIEW.fullmatch(self.path)[1]
+        request = session.get('connect_requests', {}).get(view)
+        if not request:
+            return self.send(403)
+        try:
+            with file_lock(self.server.settings_lock, wait=False) as acquired:
+                if not acquired:
+                    return self.connect_message(409, t['approving'], retry=True)
+                now = time.time()
+                self.server.connected = {key: until for key, until in self.server.connected.items() if until > now}
+                if request.request_id in self.server.connected:
+                    return self.connect_message(409, copy['completed'])
+                folder_count, tickets = request.preview or (0, {})
+                choice = tickets.get(ticket[0])
+                if not choice or self.session() is not session:
+                    return self.send(403)
+                # All choices from this form are consumed together under the same lock as legacy approval.
+                request.preview = None
+                if request.expires <= now:
+                    raise ConnectExpired
+                account, character, scope = choice
+                data = read_json(self.server.config) or {}
+                config = load_config(self.server.config)
+                if not config.cloud or account_scope(data, config.game, account) != scope:
+                    return self.connect_message(409, copy['changed'], retry=True)
+                candidates = dict(approval_candidates(config, all_accounts=True))
+                if folder_count == 1 and len(candidates) > 1:
+                    return self.connect_message(409, copy['changed'], retry=True)
+                player = candidates.get(account)
+                if not player:
+                    raise NoCharacterSave
+                if player.id != character:
+                    return self.connect_message(409, copy['changed'], retry=True)
+                receipt = complete_connect(self.server.config, data, config, account, player, scope, request)
+                self.server.connected[request.request_id] = request.expires
+                request.handoff = ''
+        except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            return self.connect_error(error, t, copy)
+        return self.connect_page(200, t, copy['approved'], f"""<form method="post" target="_top"
+action="{escape(config.origin)}/connect/finish">
+<input type="hidden" name="request" value="{request.request_id}">
+<input type="hidden" name="receipt" value="{receipt}">
+<div class="connect-actions">
+<button class="primary" type="submit">{escape(copy['allow'])}</button>
+<a class="quiet" href="/">{escape(copy['cancel'])}</a>
+</div></form>""", cloud=config.origin)
 
     def approve(self, session, t):
         try:

@@ -20,6 +20,7 @@ export const linkTTL = 10 * 60_000
 export const browserTTL = 180 * day
 // The companion's local pairing page. The consent page links to it.
 export const pairPage = 'http://127.0.0.1:47615/'
+export const connectTTL = 10 * 60_000
 export const codeTTL = 2 * 60_000
 export const accessTTL = 15 * 60_000
 export const refreshTTL = 90 * day

@@ -67,6 +67,9 @@ const options = {
               return Response.json({status: response.status, messages})
             } finally { console.warn = warn }
           }
+          if (env.FIXTURE_BLOCK_CONNECT === '1') {
+            return worker.fetch(req, {...env, ACCOUNTS: null, REGISTRY: null, CONNECT_RATE: {limit: async () => ({success: false})}}, ctx)
+          }
           return worker.fetch(req, env, ctx)
         },
       }
@@ -147,12 +150,35 @@ const options = {
           const cold = new LiveState(this.ctx, {hosted: true})
           return {checkpoint: saved.checkpoint, age: cold.captureAge(), money: cold.get(false).characters['fixture-a'].sections.player.data.money}
         }
+        seedActiveConnectGrants(count) {
+          for (let i = 0; i < count; i++) this.ctx.storage.kv.put('grant:fixture-' + i, {refreshUntil: Date.now() + 600000})
+        }
+        clearConnectFixtureGrant(index) { this.ctx.storage.kv.delete('grant:fixture-' + index) }
+        dropNextConnectFinish() { this.dropFinish = true }
+        finishConnect(...args) {
+          const result = super.finishConnect(...args)
+          if (!this.dropFinish || result !== 'ok') return result
+          this.dropFinish = false
+          throw Error('Synthetic interruption after the account stores the code')
+        }
         readLive(prefix) {
           const rows = this.ctx.storage.sql.exec('SELECT v FROM live WHERE k GLOB ? ORDER BY k', prefix + '*').toArray()
           return JSON.parse(rows.map(row => row.v).join(''))
         }
       }
       export class CloudRegistry extends Registry {
+        expireConnect(id) { this.ctx.storage.sql.exec('UPDATE connect_transactions SET expires = 0, retain_until = 0 WHERE id = ?', id) }
+        connectCount() { return this.ctx.storage.sql.exec('SELECT count(*) AS n FROM connect_transactions').one().n }
+        connectRecord(id) { return this.ctx.storage.sql.exec('SELECT * FROM connect_transactions WHERE id = ?', id).toArray()[0] }
+        seedConnectLimit(key, count) {
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO connect_limits VALUES (?, ?, ?)', key, Math.floor(Date.now() / 60000), count)
+        }
+        dropNextConnectConfirmation() { this.dropConfirm = true }
+        confirmConnect(...args) {
+          if (!this.dropConfirm) return super.confirmConnect(...args)
+          this.dropConfirm = false
+          throw Error('Synthetic interruption between grant preparation and request confirmation')
+        }
         expirePair(id) {
           this.ctx.storage.sql.exec("UPDATE records SET expires = 0 WHERE account = ?", id)
         }
@@ -869,6 +895,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       assert.deepEqual(posts.at(-1), [host, 200])
       assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
       assert.match(await page.locator('main').textContent(), /Back in WoW, click Next in the guide.*Character: Fixture Beta/s)
+
     } finally { await browser.close() }
   })
 })
@@ -921,6 +948,61 @@ async function seedReviewAccount(f) {
   assert.equal(await (await f.account(reviewAccountId)).create(upload.hash), true)
   for (const [path, document] of [['/snapshot', demo.snapshot], ['/questdb', demo.db], ['/live', demo.live], ['/live/market', demo.market]]) {
     assert.equal((await f.put(path, upload.value, document)).status, 204)
+  }
+}
+
+for (const [provider, redirectUris] of [
+  ['ChatGPT', [callbacks[0], 'https://chatgpt.com/connector/oauth/reviewer-fixture']],
+  ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
+  ['Glama', ['https://glama.ai/api/mcp/oauth/callback', 'https://glama.ai/api/app/mcp/oauth/callback']],
+]) {
+  for (const enabled of [false, true]) {
+    await test(`reviewer code E2E: ${provider} reads Demohunter with CONNECT_LOCAL ${enabled ? 'on' : 'off'}`, () => runtime(async f => {
+      await seedReviewAccount(f)
+      const client = await (await f.register(redirectUris)).json()
+      const registry = await f.registry()
+      for (const redirect of redirectUris) {
+        const flow = f.flow(client, redirect)
+        const consent = await f.request(flow)
+        assert.equal(consent.status, 200)
+        assert.match(await consent.text(), /name="pair"/)
+        const cookies = consent.headers.getSetCookie()
+        const attempts = [{}]
+        if (enabled && provider !== 'Glama') {
+          const browser = {Cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ')}
+          const cancelled = await f.fieldPost(flow, {decision: 'cancel'}, {Origin: host, ...browser})
+          const callback = cancelled.headers.get('Location') ??
+            (await cancelled.text()).match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+          assert.equal(new URL(callback).searchParams.get('error'), 'access_denied')
+          attempts.push(browser)
+        } else {
+          assert.deepEqual(cookies, [])
+        }
+        const requests = await registry.connectCount()
+        for (const headers of attempts) {
+          const preview = await f.preview(flow, reviewCode, headers)
+          assert.equal(preview.status, 200)
+          assert.equal(preview.headers.get('Set-Cookie'), null)
+          const html = await preview.text()
+          assert.match(html, /Demohunter/)
+          assert.doesNotMatch(html, /\/connect\/finish|name="(?:armory|link|request|receipt)"/)
+          const ticket = html.match(/name="confirmation" value="([^"]+)"/)?.[1]
+          assert.ok(ticket)
+          const authorized = await f.fieldPost(flow, {confirmation: ticket}, {Origin: host, ...headers})
+          assert.equal(authorized.headers.get('Set-Cookie'), null)
+          const code = await f.callbackCode(authorized)
+          assert.equal(code.split('.')[1], reviewAccountId)
+          const exchanged = await f.exchange(client, code, {redirect_uri: redirect})
+          assert.equal(exchanged.status, 200)
+          const {access_token} = await exchanged.json()
+          const response = await f.mcp(access_token, 'tools/call', {name: 'character', arguments: {view: 'detail', section: 'name'}})
+          assert.equal(response.status, 200)
+          const {id, name} = (await response.json()).result.structuredContent
+          assert.deepEqual({id, name}, {id: 'demo-hunter', name: 'Demohunter'})
+        }
+        assert.equal(await registry.connectCount(), requests)
+      }
+    }, {...reviewVars, CONNECT_LOCAL: enabled ? '1' : '0'}))
   }
 }
 
@@ -1289,19 +1371,25 @@ await test('both registered Glama callbacks enforce reviewer-only consent and MC
     const page = await consent.text()
     assert.match(page, /Pairing code/)
     assert.doesNotMatch(page, /name="(?:link|armory)"/)
+    assert.doesNotMatch(page, /47615\/connect/)
     assert.equal((await f.preview(flow, pairing, cookie)).status, 403)
     assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})).status, 403)
     assert.equal((await lookUp(f, flow, 'Testy Fixturewood')).status, 403)
+
+    const deniedCode = await f.callbackCode(await f.approve(flow, reviewCode))
+    await reviewer.expire('grant:' + deniedCode.split('.')[2], {review: undefined})
+    assert.equal((await f.exchange(client, deniedCode, {redirect_uri: redirect})).status, 400)
 
     const code = await f.callbackCode(await f.approve(flow, reviewCode))
     assert.equal(accountOf(code), reviewAccountId)
     const issued = await f.exchange(client, code, {redirect_uri: redirect})
     assert.equal(issued.status, 200)
-    const {access_token: token} = await issued.json()
+    const {access_token: token, refresh_token: refresh} = await issued.json()
     assert.equal((await f.mcp(token, 'ping')).status, 200)
     const grantKey = 'grant:' + code.split('.')[2]
     assert.equal((await reviewer.inspect()).data[grantKey].review, true)
     await reviewer.expire(grantKey, {review: undefined})
+    assert.equal((await f.refresh(client, refresh)).status, 400)
     assert.equal((await f.mcp(token, 'ping')).status, 401)
     assert.equal((await reviewer.inspect()).data[grantKey], undefined)
   }
@@ -1354,6 +1442,350 @@ await test('one pairing code connects several apps within its window, then runs 
   assert.equal((await f.approve(f.flow(one), legacy.pairing_code)).status, 302)
   assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
 }))
+
+const connectVars = {CONNECT_LOCAL: '1'}
+const loopbackOrigin = 'http://127.0.0.1:47615'
+const selectedFixture = {character_name: 'Fixture Alpha', wow_account: 'Fixture WoW Account'}
+const connectSnapshot = {...fixtures.a,
+  characters: [{...fixtures.a.characters[0], name: selectedFixture.character_name, level: 60, realm: 'Fixture Realm'}]}
+
+async function startConnect(f, flow, headers = {}) {
+  const response = await f.request(flow, {headers})
+  assert.equal(response.status, 200)
+  const cookies = response.headers.getSetCookie()
+  assert.match(cookies[0], /^__Host-flk_connect=[\w-]{43}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/)
+  assert.match(cookies[1], /^__Host-flk_connect_landing=[\w-]{43}; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=None$/)
+  const html = await response.text()
+  const [, id, handoff] = html.match(/href="http:\/\/127\.0\.0\.1:47615\/connect#request=([\w-]{22})&amp;handoff=([\w-]{43})"/) ?? []
+  assert.ok(id && handoff, 'loopback handoff fields stay in the URL fragment')
+  return {id, handoff, html, headers: {Cookie: cookies[0].split(';')[0]}, landing: {Cookie: cookies[1].split(';')[0]}}
+}
+
+function connectApi(f, path, request, owner, fields = {}) {
+  return f.post('/v1/connect/' + path, JSON.stringify({request_id: request.id, handoff: request.handoff, ...fields}),
+    owner ? auth(owner.upload_token) : {}, 'application/json')
+}
+const approveConnect = (f, request, owner, selected = selectedFixture) => connectApi(f, 'approve', request, owner, selected)
+const connectSummary = (f, request, owner) => connectApi(f, 'request', request, owner)
+const connectLanding = (f, request, receipt, headers = request.landing) =>
+  f.fieldPost('/connect/finish', {request: request.id, receipt}, {Origin: loopbackOrigin, ...headers})
+const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
+const finishPost = (f, fields, headers, origin = host, decision = 'connect') =>
+  f.fieldPost('/connect/finish', {...fields, decision}, {Origin: origin, ...headers})
+
+await test('same-PC gate defaults off and serves the main consent page byte for byte', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  // Captured from main (72c31ed) with the same synthetic ChatGPT callback.
+  for (const [lang, baseline] of [['en', 'W-WNAl_u3xuKLr-D7CkfDC3gHDgyY9rCxF5NcTUoG8g'], ['zh-CN', 'UKXu-1Yaryyccgxf_KMyS7fTDc_C2CEytaGXfM4GqrQ']]) {
+    const legacy = await f.request(f.flow(client), {headers: {'Accept-Language': lang}})
+    assert.equal(legacy.status, 200)
+    assert.equal(legacy.headers.get('Set-Cookie'), null)
+    assert.equal(legacy.headers.get('Referrer-Policy'), 'same-origin')
+    assert.equal(sha(await legacy.text()), baseline)
+  }
+  for (const path of ['/v1/connect/request', '/v1/connect/approve', '/connect/finish']) {
+    assert.equal((await f.fieldPost(path, {}, {Origin: host})).status, 404)
+  }
+  assert.equal(await (await f.registry()).connectCount(), 0)
+}))
+
+await test('verified companion handoff previews without a snapshot and connects with explicit browser consent', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const request = await startConnect(f, f.flow(client))
+  assert.match(request.html, /Approve on this computer/)
+  assert.match(request.html, /AI on another device\?/)
+  assert.match(request.html, /No addon\? Use your Armory character/)
+  const owner = await f.signUp()
+  assert.equal((await connectSummary(f, request, null)).status, 401)
+  assert.equal((await connectSummary(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)
+  assert.equal((await approveConnect(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)
+  const summary = await connectSummary(f, request, owner)
+  assert.equal(summary.status, 200)
+  const {provider_name, created_at, expires_at, ...other} = await summary.json()
+  assert.equal(provider_name, 'ChatGPT')
+  assert.equal(Date.parse(expires_at) - Date.parse(created_at), 600_000)
+  assert.deepEqual(other, {})
+  const reg = await f.registry()
+  assert.deepEqual(JSON.parse((await reg.connectRecord(request.id)).flow), {
+    client: client.client_id, redirect: callbacks[0], challenge: sha(verifier), origin: host,
+    state: 'synthetic-oauth-state', resource: host + '/mcp',
+  })
+  assert.equal((await (await approveConnect(f, request, owner)).json()).error, 'snapshot_required')
+  assert.equal((await reg.connectRecord(request.id)).account, null, 'definitive preparation failure releases the claim')
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  await reg.dropNextConnectConfirmation()
+  assert.equal((await approveConnect(f, request, owner)).status, 503)
+  const account = await f.account(owner.account_id)
+  assert.ok((await account.inspect()).data['connect-pending:' + request.id])
+  assert.equal((await account.inspect()).data['grant:' + request.id], undefined)
+  const approval = await approveConnect(f, request, owner)
+  assert.equal(approval.status, 200)
+  const {receipt} = await approval.json()
+  assert.deepEqual(await (await approveConnect(f, request, owner)).json(), {receipt})
+  assert.equal((await approveConnect(f, request, owner, {...selectedFixture, wow_account: 'Different'})).status, 404)
+
+  const landed = await connectLanding(f, request, receipt)
+  assert.equal(landed.status, 200)
+  assert.equal(landed.headers.get('Location'), null)
+  assert.equal(landed.headers.get('Cache-Control'), 'no-store')
+  const landing = await landed.text()
+  assert.match(landing, /<div class="account-summary">\s*<strong class="account-name">Fixture Alpha · Level 60 Hunter<\/strong>\s*<span class="account-details">Fixture WoW Account<\/span>\s*<\/div>/)
+  assert.doesNotMatch(landing, /Character:|WoW account:/)
+  assert.match(landing, /chatgpt\.com/)
+  assert.match(landing, />Connect<\/button>/)
+  assert.match(landing, />Cancel<\/button>/)
+  assert.doesNotMatch(landing, /Fixture Realm|<script|<meta[^>]+refresh/)
+  const chinese = await connectLanding(f, request, receipt, {...request.landing, 'Accept-Language': 'zh-CN'})
+  assert.equal(chinese.status, 200)
+  const chineseCard = await chinese.text()
+  assert.match(chineseCard, /<div class="account-summary">\s*<strong class="account-name">Fixture Alpha · 60 级 · 猎人<\/strong>\s*<span class="account-details">Fixture WoW Account<\/span>\s*<\/div>/)
+  assert.doesNotMatch(chineseCard, /角色：|魔兽账号：/)
+  assert.equal((await account.inspect()).data['grant:' + request.id], undefined)
+  const fields = finishFields(request.id, receipt, landing)
+  assert.equal((await finishPost(f, fields, request.headers, 'https://other.fixture.example')).status, 403)
+  assert.equal((await finishPost(f, {...fields, csrf: 'incorrect'}, request.headers)).status, 403)
+  assert.equal((await f.request('/connect/finish?request=' + request.id + '&receipt=' + receipt)).status, 404)
+
+  await account.dropNextConnectFinish()
+  assert.equal((await finishPost(f, fields, request.headers)).status, 503, 'a lost account response does not consume the handoff')
+  const replies = await Promise.all([finishPost(f, fields, request.headers), finishPost(f, fields, request.headers)])
+  const codes = await Promise.all(replies.map(response => f.callbackCode(response)))
+  assert.equal(codes[0], codes[1], 'retry re-delivers the same code')
+  assert.equal(codes[0].split('.')[2], request.id)
+  assert.equal(accountOf(codes[0]), owner.account_id)
+  const exchanged = await f.exchange(client, codes[0])
+  assert.equal(exchanged.status, 200)
+  const {access_token} = await exchanged.json()
+  assert.equal((await f.mcp(access_token, 'ping')).status, 200)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 403)
+  assert.equal((await f.exchange(client, codes[0])).status, 400)
+}, connectVars))
+
+await test('body-only landing refuses other browsers and issuers, and the original browser can cancel', () => runtime(async f => {
+  const legacy = 'https://legacy.fixture.example'
+  const client = await (await f.register(callbacks[0])).json()
+  const fakes = [await startConnect(f, f.flow(client)), await startConnect(f, f.flow(client))]
+  const [initiator, victim] = fakes
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const {receipt} = await (await approveConnect(f, initiator, owner)).json()
+  assert.equal((await connectLanding(f, initiator, receipt, victim.landing)).status, 403)
+  assert.equal((await connectLanding(f, initiator, receipt, initiator.headers)).status, 403)
+  assert.equal((await connectLanding(f, initiator, 'X'.repeat(43))).status, 403)
+  assert.equal((await f.at(legacy, '/connect/finish', {method: 'POST', headers: {
+    'Content-Type': 'application/x-www-form-urlencoded', Origin: loopbackOrigin, ...initiator.landing,
+  }, body: new URLSearchParams({request: initiator.id, receipt})})).status, 403)
+  const fields = finishFields(initiator.id, receipt, await (await connectLanding(f, initiator, receipt)).text())
+  assert.equal((await finishPost(f, fields, victim.headers)).status, 403)
+  const cancelled = await finishPost(f, fields, initiator.headers, host, 'cancel')
+  assert.equal(new URL(cancelled.headers.get('Location')).searchParams.get('error'), 'access_denied')
+  assert.equal((await finishPost(f, fields, initiator.headers)).status, 403)
+  assert.equal((await connectLanding(f, initiator, receipt)).status, 403)
+}, {...connectVars, CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example'}))
+
+await test('one browser reuses each transaction and concurrent approvals choose one current owner', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const other = await (await f.register(callbacks[1])).json()
+  const flow = f.flow(client)
+  const a = await startConnect(f, flow)
+  const reload = await startConnect(f, flow.replace(/&resource=[^&]+/, ''), a.headers)
+  const b = await startConnect(f, f.flow(other), a.headers)
+  assert.equal(a.id, reload.id)
+  assert.equal(a.handoff, reload.handoff)
+  assert.notEqual(a.id, b.id)
+  assert.deepEqual(a.headers, b.headers)
+  assert.deepEqual(a.landing, b.landing)
+  const owners = [await f.signUp(), await f.signUp()]
+  for (const owner of owners) assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const responses = await Promise.all(owners.map(async owner => {
+    const response = await approveConnect(f, a, owner)
+    return {status: response.status, body: await response.json()}
+  }))
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+  const winner = responses.findIndex(response => response.status === 200)
+  const loser = owners[1 - winner]
+  const stub = await f.account(loser.account_id)
+  assert.equal((await stub.inspect()).data['connect-pending:' + a.id], undefined)
+  const next = await credential(options.bindings.CLOUD_SIGNING_KEY, 'u', loser.account_id)
+  await stub.expire('account', {upload: next.hash, renewedFrom: sha(loser.upload_token)})
+  assert.equal((await connectSummary(f, b, loser)).status, 401)
+  assert.equal((await approveConnect(f, b, loser)).status, 401)
+  const second = await approveConnect(f, b, {...loser, upload_token: next.value})
+  assert.equal(second.status, 200)
+  const secondReceipt = (await second.json()).receipt
+  for (const [request, receipt, expected, callback] of [[a, responses[winner].body.receipt, owners[winner], callbacks[0]],
+    [b, secondReceipt, loser, callbacks[1]]]) {
+    const landing = await connectLanding(f, request, receipt)
+    const response = await finishPost(f, finishFields(request.id, receipt, await landing.text()), a.headers)
+    const location = new URL(response.headers.get('Location'))
+    assert.equal(location.origin + location.pathname, callback)
+    assert.equal(accountOf(await f.callbackCode(response)), expected.account_id)
+  }
+}, connectVars))
+
+await test('pending approval leaves the grant slot free and final limit errors are resumable', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const request = await startConnect(f, f.flow(client))
+  const owner = await f.signUp()
+  const account = await f.account(owner.account_id)
+  await account.seedActiveConnectGrants(15)
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const {receipt} = await (await approveConnect(f, request, owner)).json()
+  const flow = f.flow(client, callbacks[0], {state: 'fixture-legacy'})
+  const paired = await f.preview(flow, await f.pair(owner), request.headers)
+  const result = await f.fieldPost(flow, {confirmation: await ticketOf(paired)}, {Origin: host, ...request.headers})
+  assert.equal(result.status, 302, 'ordinary pairing can use the sixteenth slot')
+  const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
+  const limited = await finishPost(f, fields, request.headers)
+  assert.equal(limited.status, 409)
+  assert.equal((await limited.json()).error, 'connection_limit')
+  await account.clearConnectFixtureGrant(0)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 302)
+}, connectVars))
+
+await test('wrong snapshots release only the current claim and revoke or expiry prevents delivery', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const owner = await f.signUp()
+  const other = await f.signUp()
+  for (const entry of [owner, other]) assert.equal((await f.put('/snapshot', entry.upload_token, connectSnapshot)).status, 204)
+  const request = await startConnect(f, f.flow(client))
+  const reg = await f.registry()
+  assert.equal((await (await approveConnect(f, request, owner, {...selectedFixture, character_name: 'Absent'})).json()).error, 'character_mismatch')
+  assert.equal((await reg.connectRecord(request.id)).account, null)
+  const stale = await reg.claimConnect(request.id, host, request.handoff, owner.account_id, null, 'v1')
+  const current = await reg.claimConnect(request.id, host, request.handoff, owner.account_id, null, 'v1')
+  await reg.releaseConnect(request.id, stale.version)
+  assert.equal((await reg.connectRecord(request.id)).account, owner.account_id)
+  await reg.releaseConnect(request.id, current.version)
+  const {receipt} = await (await approveConnect(f, request, other)).json()
+  assert.equal((await reg.connectRecord(request.id)).account, other.account_id)
+  const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
+  assert.equal((await f.post('/v1/accounts/me/revoke-connections', undefined, auth(other.upload_token))).status, 204)
+  assert.equal((await connectLanding(f, request, receipt)).status, 403)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 403)
+  await reg.expireConnect(request.id)
+  assert.equal((await connectSummary(f, request, other)).status, 404)
+  await reg.cleanup()
+  assert.equal(await reg.connectCount(), 0)
+
+  const next = await startConnect(f, f.flow(client, callbacks[0], {state: 'revoke-after-issuance'}), request.headers)
+  const nextReceipt = (await (await approveConnect(f, next, other)).json()).receipt
+  const nextFields = finishFields(next.id, nextReceipt, await (await connectLanding(f, next, nextReceipt)).text())
+  const issued = await finishPost(f, nextFields, next.headers)
+  assert.equal(issued.status, 302)
+  const code = new URL(issued.headers.get('Location')).searchParams.get('code')
+  assert.equal((await f.post('/v1/accounts/me/revoke-connections', undefined, auth(other.upload_token))).status, 204)
+  assert.equal((await finishPost(f, nextFields, next.headers)).status, 403)
+  assert.equal((await f.exchange(client, code)).status, 400)
+}, connectVars))
+
+await test('approval key allows rollover in its window and hard cutoff denies landing and finish', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const request = await startConnect(f, f.flow(client))
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const {receipt} = await (await approveConnect(f, request, owner)).json()
+  assert.equal((await (await f.registry()).connectRecord(request.id)).signing_key, 'v1')
+  const rotation = {CLOUD_SIGNING_KEY_ID: 'v2', CLOUD_SIGNING_KEY: 'synthetic-rotation-key-material-only',
+    CLOUD_PREVIOUS_SIGNING_KEY_ID: 'v1', CLOUD_PREVIOUS_SIGNING_KEY: options.bindings.CLOUD_SIGNING_KEY}
+  await f.reconfigure({...rotation, CLOUD_PREVIOUS_SIGNING_KEY_UNTIL: new Date(Date.now() + 60_000).toISOString()})
+  const inWindow = await connectLanding(f, request, receipt)
+  assert.equal(inWindow.status, 200)
+  const fields = finishFields(request.id, receipt, await inWindow.text())
+  const response = await finishPost(f, fields, request.headers)
+  assert.equal(response.status, 302)
+  assert.equal((await f.callbackCode(response)).split('.')[4], 'v1')
+  await f.reconfigure({...rotation, CLOUD_PREVIOUS_SIGNING_KEY_UNTIL: new Date(Date.now() - 1).toISOString()})
+  assert.equal((await connectLanding(f, request, receipt)).status, 403)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 403)
+}, connectVars))
+
+await test('pairing, linked browser and Armory share the transaction outcome without hidden request fields', () => armoryRuntime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const request = await startConnect(f, flow)
+  const {receipt} = await (await approveConnect(f, request, owner)).json()
+  const confirmation = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
+  const headers = {Origin: host, ...request.headers}
+  const armory = await ticketOf(await lookUp(f, flow, 'Testy Fixturewood', 'us', request.headers))
+  assert.ok(armory)
+  const pair = await ticketOf(await f.preview(flow, await f.pair(owner), request.headers))
+  const paired = await f.fieldPost(flow, {confirmation: pair}, headers)
+  assert.equal(paired.status, 302, 'pairing succeeds without a hidden connect handle')
+  assert.equal((await f.fieldPost(flow, {confirmation: armory}, headers)).status, 403)
+  assert.equal((await finishPost(f, confirmation, request.headers)).status, 403)
+  const linkCookie = paired.headers.get('Set-Cookie').split(';')[0]
+  const linked = {Cookie: request.headers.Cookie + '; ' + linkCookie}
+  assert.equal((await f.fieldPost(flow, {link: '1'}, {Origin: host, ...linked})).status, 403)
+  assert.doesNotMatch(await (await f.request(flow, {headers: request.headers})).text(), /#request=/)
+
+  const secondFlow = f.flow(client, callbacks[0], {state: 'fixture-armory-wins'})
+  const second = await startConnect(f, secondFlow, request.headers)
+  const secondArmory = await ticketOf(await lookUp(f, secondFlow, 'Testy Fixturewood', 'us', second.headers))
+  const signedUp = await f.fieldPost(secondFlow, {confirmation: secondArmory}, {Origin: host, ...second.headers})
+  assert.equal(signedUp.status, 200)
+  assert.match(await signedUp.text(), /Save your deletion receipt/)
+  assert.equal((await f.fieldPost(secondFlow, {link: '1'}, {Origin: host, ...linked})).status, 403)
+  assert.equal((await approveConnect(f, second, owner)).status, 404)
+
+  const thirdFlow = f.flow(client, callbacks[0], {state: 'fixture-linked-wins'})
+  const third = await startConnect(f, thirdFlow, request.headers)
+  assert.equal((await f.fieldPost(thirdFlow, {link: '1'}, {Origin: host, ...linked})).status, 302)
+  assert.equal((await approveConnect(f, third, owner)).status, 404)
+
+  const fourthFlow = f.flow(client, callbacks[0], {state: 'fixture-companion-wins'})
+  const fourth = await startConnect(f, fourthFlow, request.headers)
+  const fourthArmory = await ticketOf(await lookUp(f, fourthFlow, 'Testy Fixturewood', 'us', fourth.headers))
+  const fourthReceipt = (await (await approveConnect(f, fourth, owner)).json()).receipt
+  const fourthFields = finishFields(fourth.id, fourthReceipt, await (await connectLanding(f, fourth, fourthReceipt)).text())
+  assert.equal((await finishPost(f, fourthFields, fourth.headers)).status, 302)
+  assert.equal((await f.fieldPost(fourthFlow, {confirmation: fourthArmory}, {Origin: host, ...fourth.headers})).status, 403)
+  assert.equal((await f.fieldPost(fourthFlow, {link: '1'}, {Origin: host, ...linked})).status, 403)
+}, connectVars))
+
+await test('connect creation has client, browser, network and global budgets, and Glama is excluded', () => runtime(async f => {
+  const registry = await f.registry()
+  const client = await (await f.register(callbacks[0])).json()
+  const flow = f.flow(client)
+  const request = await startConnect(f, flow)
+  const address = '192.0.2.35'
+  const second = label => f.flow(client, callbacks[0], {state: label})
+  const limited = async (path, headers) => {
+    const response = await f.request(path, {headers})
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.getSetCookie().length, 1)
+    assert.doesNotMatch(await response.text(), /#request=/)
+  }
+  await registry.seedConnectLimit('browser:' + sha(request.headers.Cookie.split('=')[1]), 12)
+  await limited(second('browser'), request.headers)
+  await registry.seedConnectLimit('net:' + await mac(options.bindings.CLOUD_SIGNING_KEY, 'rate:' + address), 20)
+  await limited(second('network'), {'CF-Connecting-IP': address})
+  await registry.seedConnectLimit('client:' + client.client_id, 8)
+  await limited(second('client'), {'CF-Connecting-IP': '192.0.2.36'})
+  assert.equal((await startConnect(f, flow, request.headers)).id, request.id, 'live reuse bypasses issuance quotas')
+  await registry.seedConnectLimit('global', 240)
+  const fresh = await (await f.register(callbacks[1])).json()
+  await limited(f.flow(fresh), {})
+  const redirects = ['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback']
+  const glama = await (await f.register(redirects)).json()
+  for (const redirect of redirects) {
+    const response = await f.request(f.flow(glama, redirect))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('Set-Cookie'), null)
+    assert.doesNotMatch(await response.text(), /47615\/connect/)
+  }
+  assert.equal(await registry.connectCount(), 1)
+}, connectVars))
+
+await test('edge limiter rejects each enabled connect route before Durable Object access', () => runtime(async f => {
+  for (const path of ['/v1/connect/request', '/v1/connect/approve', '/connect/finish']) {
+    const response = await f.fieldPost(path, {}, {Origin: host})
+    assert.equal(response.status, 429)
+    assert.equal((await response.json()).error, 'edge_rate_limit')
+  }
+}, {...connectVars, FIXTURE_BLOCK_CONNECT: '1'}))
 
 await test('browser links expire from their original creation time', () => runtime(async f => {
   const owner = await f.signUp()
@@ -1640,7 +2072,7 @@ await test('consent page says where the code comes from, in Chinese for zh brows
   const english = await (await f.request(f.flow(client))).text()
   assert.match(english, /<html lang="en">/)
   assert.match(english, /<strong>ForeverLink Pairing<\/strong> from its desktop shortcut/)
-  assert.doesNotMatch(english, /http:\/\/127\.0\.0\.1:47615/)
+  assert.doesNotMatch(english, /47615\/connect/)
   assert.match(english, /One code connects up to 6 apps for 30 minutes/)
   assert.doesNotMatch(english, /--pair/)
   const zh = {'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'}

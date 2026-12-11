@@ -7,8 +7,8 @@ import {iconPath, iconResponse} from '../server/icons.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
-import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, credential, digest, empty, fail,
-  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairTTL, pairUses, parsePair, random,
+import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
+  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
@@ -255,6 +255,7 @@ const strings = {
     safe: 'It can’t change your character or play the game.',
     character: label => `Character: <strong>${label}</strong>`, expires: time => `Code expires at ${time} UTC`,
     code: 'Pairing code',
+    approveHere: 'Approve on this computer', otherDevice: 'AI on another device?',
     hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
@@ -279,16 +280,17 @@ const strings = {
     safe: '它不能修改你的角色，也不能代你玩游戏。',
     character: label => `角色：<strong>${label}</strong>`, expires: time => `配对码将于 UTC ${time} 过期`,
     code: '配对码',
+    approveHere: '在这台电脑上批准', otherDevice: 'AI 在另一台设备上？',
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
-    armoryLevel: (level, job) => {
+    armoryLevel: (level, job, separator = ' ') => {
       const classes = new Map([
         ['Warrior', '战士'], ['Paladin', '圣骑士'], ['Hunter', '猎人'], ['Rogue', '潜行者'],
         ['Priest', '牧师'], ['Shaman', '萨满祭司'], ['Mage', '法师'], ['Warlock', '术士'], ['Druid', '德鲁伊'],
         ['Death Knight', '死亡骑士'], ['Monk', '武僧'], ['Demon Hunter', '恶魔猎手'], ['Evoker', '唤魔师'],
       ])
-      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(' ')
+      return [`${level} 级`, classes.get(job) ?? job].filter(Boolean).join(separator)
     },
     saveReceived: '已收到你的首次存档。',
     waitingForSave: '正在等待首次保存。', other: '使用其他角色', unlink: '取消关联此浏览器',
@@ -345,7 +347,7 @@ function codeFields(t, entry, autofocus) {
     <p class="hint" id="pair-hint">${t.hint}</p>`
 }
 
-function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked, challenge) {
+function consent(lang, redirect, message = '', status = 200, headers, confirmation, entry, linked, challenge, local) {
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
   if (linked && !confirmation && !entry) {
@@ -372,14 +374,22 @@ function consent(lang, redirect, message = '', status = 200, headers, confirmati
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
-  <form class="decide" method="post">
+  ${local ? `<div class="actions">
+    <a class="primary" style="display:grid;place-items:center;min-height:48px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none"
+      rel="noreferrer" href="${pairPage}connect#request=${local.id}&amp;handoff=${local.handoff}">${t.approveHere}</a>
+    <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
+  </div>
+  <details class="other"><summary>${t.otherDevice}</summary><form class="decide" method="post">
+    ${codeFields(t, entry, false)}
+    <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
+  </form></details>` : `<form class="decide" method="post">
     ${confirmation ? (confirmation.ticket === null ? '<input type="hidden" name="link" value="1">'
       : `<input type="hidden" name="confirmation" value="${confirmation.ticket}">`) : codeFields(t, entry, true)}
     <div class="actions">
       <button class="primary" type="submit">${confirmation ? t.allow : t.next}</button>
       <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
     </div>
-  </form>
+  </form>`}
   ${confirmation?.ticket === null ? `<details class="other">
     <summary>${t.other}</summary>
     <form class="decide" method="post">
@@ -417,6 +427,128 @@ function authorizationResponse(origin, redirect, state, name, value, headers) {
   return empty(302, {...headers, Location: callback.href, 'Referrer-Policy': 'no-referrer'})
 }
 
+const connectCookie = '__Host-flk_connect'
+const landingCookie = '__Host-flk_connect_landing'
+const companionOrigin = new URL(pairPage).origin
+const connectSecret = /^[\w-]{43}$/
+const connectGone = () => fail(404, 'connect_unavailable', 'Start a new connection from your assistant.')
+const connectEnabled = env => env.CONNECT_LOCAL === '1'
+
+function readConnectCookie(req, name) {
+  const raw = (req.headers.get('Cookie') ?? '').split(/;\s*/).find(part => part.startsWith(name + '='))
+  const value = raw?.slice(name.length + 1)
+  return connectSecret.test(value ?? '') ? value : null
+}
+
+const writeConnectCookie = (name, value, sameSite) =>
+  `${name}=${value}; Path=/; Max-Age=${connectTTL / 1000}; Secure; HttpOnly; SameSite=${sameSite}`
+
+function displayText(value, max) {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cf}]/u.test(value)) return null
+  const text = value.trim().normalize('NFC')
+  return text && text.length <= max ? text : null
+}
+
+async function companionConnect(req, env, url) {
+  const token = await ownerToken(req, env)
+  if (!token) return uploadDenied()
+  const {request_id: id, handoff, character_name: character, wow_account: folder} = await bodyFields(req, 'application/json')
+  if (!validId(id) || typeof handoff !== 'string' || !connectSecret.test(handoff)) return fail(400, 'invalid_request', 'A connection request and handoff proof are required.')
+  const account = accountStub(env, token.account)
+  const owner = await account.connectOwner(token.hash)
+  if (!owner) return uploadDenied()
+  const control = registry(env)
+  if (url.pathname === '/v1/connect/request') {
+    const summary = await control.connectSummary(id, url.origin, handoff)
+    return summary ? json(200, summary) : connectGone()
+  }
+  const name = displayText(character, 48), wowAccount = displayText(folder, 80)
+  if (!name || !wowAccount || /[/\\]/.test(wowAccount)) {
+    return fail(400, 'invalid_request', 'The approved character name and WoW account label are required.')
+  }
+  const claim = await control.claimConnect(id, url.origin, handoff, token.account, owner.generation, signingKeys(env)[0].id)
+  if (claim.status === 'gone') return connectGone()
+  if (claim.status !== 'ok') return fail(409, 'connect_claimed', 'Start a new connection from your assistant.')
+  const result = await account.prepareConnect(id, token.hash, owner.generation, claim, {name, wowAccount})
+  if (result !== 'ok') {
+    await control.releaseConnect(id, claim.version)
+    if (result === 'denied') return uploadDenied()
+    if (result === 'snapshot_required' || result === 'character_mismatch') {
+      return fail(409, result, 'Upload a snapshot of the approved character before continuing.')
+    }
+    if (result === 'superseded') return fail(409, 'connect_retry', 'Retry the approval.')
+    return connectGone()
+  }
+  const receipt = await control.confirmConnect(id, url.origin, claim.version)
+  return receipt ? json(200, {receipt}) : fail(409, 'connect_retry', 'Retry the approval or start a new connection.')
+}
+
+function connectConfirmation(req, flow, identity, id, receipt, csrf) {
+  const t = strings[language(req)]
+  const zh = t.lang === 'zh-CN'
+  const title = t.title(t.provider(redirects.get(flow.redirect)))
+  const label = identity.level ? (zh ? t.armoryLevel(identity.level, identity.job, ' · ')
+    : [`Level ${identity.level}`, identity.job].filter(Boolean).join(' '))
+    : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
+  const host = new URL(flow.redirect).host
+  return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<style>
+.account-summary { padding: 13px 15px; border-radius: 12px;
+  border: 1px solid rgba(231,194,124,.23); background: rgba(0,0,0,.16); }
+.account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
+.account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
+</style>
+<main class="consent"><h1>${title}</h1>
+<p class="dest">${t.dest(escapeHtml(host))}</p>
+<div class="account-summary">
+<strong class="account-name">${escapeHtml(identity.name)} · ${escapeHtml(label)}</strong>
+<span class="account-details">${escapeHtml(identity.wowAccount)}</span>
+</div>
+<form class="actions" method="post" action="/connect/finish">
+<input type="hidden" name="request" value="${id}">
+<input type="hidden" name="receipt" value="${receipt}">
+<input type="hidden" name="csrf" value="${csrf}">
+<button class="primary" name="decision" value="connect" type="submit">${zh ? '连接' : 'Connect'}</button>
+<button class="quiet" name="decision" value="cancel" type="submit">${t.cancel}</button>
+</form></main></html>`,
+  flow.redirect, 200, {'Referrer-Policy': 'origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
+}
+
+async function connectFinish(req, env, url) {
+  const origin = req.headers.get('Origin')
+  const local = origin === companionOrigin
+  if ((!local && origin !== url.origin) || url.search) return empty(403)
+  const cookie = readConnectCookie(req, local ? landingCookie : connectCookie)
+  if (!cookie) return empty(403)
+  const {request: id, receipt, csrf, decision} = await form(req)
+  if (!validId(id) || !connectSecret.test(receipt ?? '')) return empty(403)
+  const control = registry(env)
+  if (local) {
+    if (csrf || decision) return empty(403)
+    const pending = await control.finishConnect(id, url.origin, await digest(cookie), receipt)
+    if (!pending) return empty(403)
+    const identity = await accountStub(env, pending.account).connectDetails(id, pending.generation, pending.version)
+    if (!identity) return empty(403)
+    const proof = await sign(env, JSON.stringify(['connect-finish', url.origin, id, receipt, cookie]))
+    return connectConfirmation(req, pending.flow, identity, id, receipt, proof)
+  }
+  if (!csrf || !['connect', 'cancel'].includes(decision)) return empty(403)
+  const landing = await digest('connect-landing:' + cookie)
+  if (!await verifySignature(env, JSON.stringify(['connect-finish', url.origin, id, receipt, landing]), csrf)) return empty(403)
+  const pending = await control.finishConnect(id, url.origin, await digest(cookie), receipt, decision)
+  if (!pending) return empty(403)
+  const {flow, account, generation, version, keyId} = pending
+  if (decision === 'cancel') return authorizationResponse(flow.origin, flow.redirect, flow.state, 'error', 'access_denied')
+  if (!signingKeys(env).some(key => key.id === keyId)) return empty(403)
+  const code = await credential(env, 'c', account, id, await digest(receipt), keyId)
+  const result = await accountStub(env, account).finishConnect(id, generation, version, code.hash, keyId)
+  if (result === 'limit') return fail(409, 'connection_limit', 'Disconnect an existing connection before continuing.')
+  if (result !== 'ok') return empty(403)
+  return authorizationResponse(flow.origin, flow.redirect, flow.state, 'code', code.value)
+}
+
 async function authorize(req, env, url) {
   const post = req.method === 'POST'
   if (post && req.headers.get('Origin') !== url.origin) return empty(403)
@@ -439,12 +571,42 @@ async function authorize(req, env, url) {
   const show = (message, status, headers, confirmation, entry) =>
     consent(lang, redirect, message, status, headers, confirmation, entry, confirmation ? undefined : linked,
       reviewerOnly ? undefined : challengeKey(env))
-  if (!post) return show()
-  const input = await form(req)
-  if (input.decision === 'cancel') return authorizationResponse(url.origin, redirect, state, 'error', 'access_denied')
   const flow = {client: id, redirect, challenge, origin: url.origin}
+  const local = connectEnabled(env) && !reviewerOnly
+  const control = registry(env)
+  const tuple = {...flow, state, resource: query.get('resource')}
+  const transactionId = browser => digest(JSON.stringify([browser, {...tuple, resource: url.origin + '/mcp'}]))
+  if (!post) {
+    if (!local) return show()
+    const nonce = readConnectCookie(req, connectCookie) ?? random()
+    const browser = await digest(nonce)
+    const landing = await digest('connect-landing:' + nonce)
+    const request = linked ? undefined : await control.createConnect(await transactionId(browser), tuple,
+      redirects.get(redirect), browser, await digest(landing), await rateKey(req, env))
+    const response = consent(lang, redirect, '', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
+      undefined, undefined, linked, challengeKey(env), request)
+    if (request) response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
+    return response
+  }
+  const input = await form(req)
+  const nonce = local ? readConnectCookie(req, connectCookie) : null
+  const browserProof = nonce ? await digest(nonce) : null
+  const transaction = browserProof ? await transactionId(browserProof) : null
+  const issue = async (operation, cancel = false) => {
+    if (!transaction) return local ? 'closed' : operation()
+    const attempt = await control.beginLegacyConnect(transaction, tuple, browserProof, cancel)
+    if (!attempt) return 'closed'
+    const result = await operation()
+    if (result !== 'ok') await control.releaseLegacyConnect(transaction, attempt)
+    return result
+  }
+  if (input.decision === 'cancel') {
+    const result = await issue(() => 'ok', true)
+    return result === 'ok' ? authorizationResponse(url.origin, redirect, state, 'error', 'access_denied') : empty(403)
+  }
   if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return consent(lang, redirect, invalidPairMessage, 403)
   if (input.unlink === '1') {
+    if (local && !transaction) return empty(403)
     if (linked) await accountStub(env, linked.account).unlink(linked.id)
     return consent(lang, redirect, '', 200, {'Set-Cookie': clearBrowser})
   }
@@ -452,20 +614,23 @@ async function authorize(req, env, url) {
     if (!linked) return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
     const grant = random(16)
     const code = await credential(env, 'c', linked.account, grant)
-    const outcome = await accountStub(env, linked.account).linkAuthorize(linked.id, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+    const outcome = await issue(() => accountStub(env, linked.account).linkAuthorize(linked.id, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL}))
+    if (outcome === 'closed') return empty(403)
     if (outcome === 'limit') return show('This account has too many connections. Disconnect an existing connection first.', 429)
     if (outcome !== 'ok') return consent(lang, redirect, 'This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
     return authorizationResponse(url.origin, redirect, state, 'code', code.value)
   }
 
-  const ticketMessage = hash => JSON.stringify(['confirm', url.href, hash])
+  // Reviewer confirmations keep their original OAuth URL binding and never claim a player transaction.
+  const ticketMessage = (hash, isReview) => JSON.stringify(['confirm', isReview ? url.href : transaction ?? url.href, hash])
   const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
-  const control = registry(env)
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) {
-    return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, redirect, input)
+    if (local && !transaction) return empty(403)
+    return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, redirect, input, transaction)
   }
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
-    return reviewerOnly ? invalidPair() : armoryConfirm(req, env, url, redirect, state, input.confirmation, flow)
+    if (local && !transaction) return empty(403)
+    return reviewerOnly ? invalidPair() : armoryConfirm(req, env, url, redirect, state, input.confirmation, flow, issue, transaction)
   }
   const review = reviewAccess(env)
   if (!Object.hasOwn(input, 'confirmation')) {
@@ -473,6 +638,7 @@ async function authorize(req, env, url) {
     const hashes = value ? await pairProofs(env, value) : []
     const hash = hashes[0]
     const isReview = Boolean(review && value && sameSecret(value, review.code))
+    if (local && !transaction && !isReview) return empty(403)
     const outcome = await control.probePair(await rateKey(req, env), hashes, isReview)
     if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
     if ((!outcome.account && !outcome.review) || (reviewerOnly && !outcome.review)) return invalidPair()
@@ -481,15 +647,16 @@ async function authorize(req, env, url) {
       : await accountStub(env, outcome.account).pairDetails(outcome.hash)
     if (!details) return invalidPair()
     const confirmedHash = outcome.hash ?? hash
-    const signature = await sign(env, ticketMessage(confirmedHash))
+    const signature = await sign(env, ticketMessage(confirmedHash, Boolean(outcome.review)))
     return consent(lang, redirect, '', 200, undefined, {...details, ticket: confirmedHash + '.' + signature})
   }
   const proof = /^([\w-]{43})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(input.confirmation)
-  if (!proof || !await verifySignature(env, ticketMessage(proof[1]), proof[2])) return invalidPair()
-  const hash = proof[1]
+  if (!proof) return invalidPair()
+  const [, hash, signature] = proof
   // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
   const isReview = Boolean(review && (await pairProofs(env, review.code)).some(candidate => sameSecret(hash, candidate)))
-  if (reviewerOnly && !isReview) return invalidPair()
+  if ((reviewerOnly && !isReview) || (local && !transaction && !isReview) ||
+      !await verifySignature(env, ticketMessage(hash, isReview), signature)) return invalidPair()
   const account = isReview ? review.account : await control.pairAccount(hash)
   if (!account) return invalidPair()
   const grant = random(16)
@@ -499,7 +666,8 @@ async function authorize(req, env, url) {
   const browser = isReview ? null : random(16)
   const outcome = isReview
     ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
-    : await accountStub(env, account).authorize(hash, grant, code.hash, pending, browser)
+    : await issue(() => accountStub(env, account).authorize(hash, grant, code.hash, pending, browser))
+  if (outcome === 'closed') return empty(403)
   if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return consent(lang, redirect, usedPairMessage, 403)
   return authorizationResponse(url.origin, redirect, state, 'code', code.value,
@@ -508,7 +676,7 @@ async function authorize(req, env, url) {
 
 // Armory-only sign-in: look the character up, confirm it, then create an account that holds only that Armory link.
 const armoryTicket = /^([\w-]{22})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/
-const armoryTicketMessage = (url, account) => JSON.stringify(['armory', url.href, account])
+const armoryTicketMessage = (url, account, transaction) => JSON.stringify(['armory', transaction ?? url.href, account])
 
 const challengeKey = env => /^[A-Za-z0-9_-]{10,64}$/.test(env.CLOUD_TURNSTILE_SITE_KEY ?? '') &&
   env.CLOUD_TURNSTILE_SECRET ? env.CLOUD_TURNSTILE_SITE_KEY : undefined
@@ -525,7 +693,7 @@ async function humanEnrollment(env, url, token) {
   } catch { return false }
 }
 
-async function armoryLookup(req, env, url, redirect, input) {
+async function armoryLookup(req, env, url, redirect, input, transaction) {
   if (env.CLOUD_SYNTHETIC_ONLY === '1') return empty(403)
   const lang = language(req)
   const challenge = challengeKey(env)
@@ -548,22 +716,23 @@ async function armoryLookup(req, env, url, redirect, input) {
   }
   const {level, class: job} = result.data
   const label = [armoryName(link), strings[lang].armoryLevel(level, job)].join(', ')
-  const ticket = account + '.' + await sign(env, armoryTicketMessage(url, account))
+  const ticket = account + '.' + await sign(env, armoryTicketMessage(url, account, transaction))
   return consent(lang, redirect, '', 200, undefined, {label, ticket})
 }
 
-async function armoryConfirm(req, env, url, redirect, state, ticket, flow) {
+async function armoryConfirm(req, env, url, redirect, state, ticket, flow, issue, transaction) {
   const lang = language(req)
   const invalid = () => consent(lang, redirect, 'That confirmation has expired. Enter the character again.', 403)
   const [, account, signature] = armoryTicket.exec(ticket)
-  if (!await verifySignature(env, armoryTicketMessage(url, account), signature)) return invalid()
+  if (!await verifySignature(env, armoryTicketMessage(url, account, transaction), signature)) return invalid()
   if (env.CLOUD_ENROLLMENT_PAUSED === '1') return consent(lang, redirect,
     'New Armory enrollment is temporarily limited. Try again after the indicated time.', 429, {'Retry-After': '300'})
   const receipt = account + '.' + random()
   const proof = await digest(receipt)
   const grant = random(16)
   const code = await credential(env, 'c', account, grant)
-  const outcome = await accountStub(env, account).armorySignup(proof, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL})
+  const outcome = await issue(() => accountStub(env, account).armorySignup(proof, grant, code.hash, {...flow, codeUntil: Date.now() + codeTTL}))
+  if (outcome === 'closed') return empty(403)
   if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return invalid()
   const authorization = authorizationResponse(url.origin, redirect, state, 'code', code.value)
@@ -741,6 +910,8 @@ const secure = {
 }
 const metricRoutes = new Set(['/healthz', '/readyz', '/mcp', '/v1/accounts', '/register', '/authorize',
   '/token', '/revoke', '/link', '/manage', '/v1/accounts/me', '/v1/accounts/me/recover', '/live/socket', ...uploads.keys()])
+const connectRoutes = new Set(['/connect/finish', '/v1/connect/request', '/v1/connect/approve'])
+for (const route of connectRoutes) metricRoutes.add(route)
 const quotaReasons = new Set(['daily_request_quota', 'daily_upload_bytes', 'global_daily_requests', 'global_daily_bytes',
   'live_interval', 'signup_limit', 'registration_limit', 'uploads_paused', 'cloud_paused', 'edge_rate_limit'])
 const version = env => /^[\w.-]{1,64}$/.test(env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION ?? '')
@@ -760,8 +931,8 @@ async function ready(env) {
 
 const enrollmentRoutes = new Set(['/v1/accounts', '/register', '/authorize', '/link', '/v1/accounts/me/recover'])
 async function edgeAllow(req, env, path) {
-  if (!enrollmentRoutes.has(path)) return true
-  const binding = path === '/register' ? env.REGISTRATION_RATE : env.ENROLLMENT_RATE
+  if (!enrollmentRoutes.has(path) && !connectRoutes.has(path)) return true
+  const binding = connectRoutes.has(path) ? env.CONNECT_RATE : path === '/register' ? env.REGISTRATION_RATE : env.ENROLLMENT_RATE
   if (!binding) return true
   const network = clientNetwork(req.headers.get('CF-Connecting-IP'))
   const key = env.CLOUD_RATE_KEY || env.CLOUD_SIGNING_KEY ? await rateKey(req, env) : await digest(network)
@@ -831,12 +1002,14 @@ async function route(req, env) {
     if (path === '/v1/accounts/me/revoke-connections' && req.method === 'POST') return await revokeConnections(req, env)
     if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
     if (env.CLOUD_ENABLED !== '1') return fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
+    if (connectRoutes.has(path) && (!connectEnabled(env) || req.method !== 'POST')) return empty(404)
     if (!await edgeAllow(req, env, path)) return rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
     if (req.method === 'GET') {
       const document = metadata(path, url.origin)
       if (document) return document
     }
     if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url)
+    if (connectRoutes.has(path)) return path === '/connect/finish' ? await connectFinish(req, env, url) : await companionConnect(req, env, url)
     if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
     if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
     if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)

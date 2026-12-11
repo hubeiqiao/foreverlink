@@ -20,18 +20,22 @@ PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
 
 
-def cloud_request(origin, path, method, token=None, *, idempotency_key=None):
+def cloud_request(origin, path, method, token=None, *, idempotency_key=None, body=None, expected_status=None):
     headers = {'User-Agent': 'ForeverLink/1.0', 'Accept': 'application/json'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     if idempotency_key:
         headers['Idempotency-Key'] = idempotency_key
-    request = urllib.request.Request(origin + path, headers=headers, method=method)
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+        body = json.dumps(body, separators=(',', ':')).encode()
+    request = urllib.request.Request(origin + path, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(request, timeout=20) as response:
         if response.status == 204 and (method == 'DELETE' or path == '/v1/accounts/me/revoke-connections'):
             return None
-        expected = 201 if method == 'POST' and path not in ('/v1/accounts/me/rotate', '/v1/accounts/me/recover') else 200
+        expected = expected_status or (201 if method == 'POST' and path not in (
+            '/v1/accounts/me/rotate', '/v1/accounts/me/recover') else 200)
         if method in ('GET', 'POST') and response.status == expected:
             data = json.loads(response.read(4096))
             if isinstance(data, dict):
@@ -73,10 +77,14 @@ def cloud_token_reader(path, fallback):
     return fallback
 
 
+def valid_renewed_token(expected, replacement):
+    return (isinstance(replacement, str) and
+            re.fullmatch(r'u\.[\w-]{22}\.-\.[\w-]{43}\.[\w-]{1,24}\.[\w-]{43}', replacement, re.ASCII) is not None and
+            expected.split('.')[1:2] == replacement.split('.')[1:2])
+
+
 def store_renewed_token(path, expected, replacement):
-    if not replacement or not re.fullmatch(r'u\.[\w-]{22}\.-\.[\w-]{43}\.[\w-]{1,24}\.[\w-]{43}', replacement, re.ASCII):
-        return
-    if expected.split('.')[1:2] != replacement.split('.')[1:2]:
+    if not valid_renewed_token(expected, replacement):
         return
     with file_lock(path.with_name(path.name + '.lock')):
         data = read_json(path)

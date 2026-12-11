@@ -123,6 +123,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       {name: 'UPLOAD_RATE', namespace_id: staging ? '41008' : '41005', simple: {limit: 20, period: 60}},
       {name: 'MCP_RATE', namespace_id: staging ? '41009' : '41006', simple: {limit: 60, period: 60}},
       {name: 'SOCKET_RATE', namespace_id: staging ? '41010' : '41007', simple: {limit: 10, period: 60}},
+      {name: 'CONNECT_RATE', namespace_id: staging ? '41012' : '41011', simple: {limit: 30, period: 60}},
     ],
     secrets: {required: ['CLOUD_SIGNING_KEY', ...(staging ? ['CLOUD_STAGING_KEY'] : [])]},
     rules: [{type: 'Text', globs: ['**/*.html']}],
@@ -139,7 +140,7 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       CLOUD_GLOBAL_DAILY_UPLOADS: String(globalRequestLimit(env, 'upload')),
       CLOUD_GLOBAL_DAILY_STATUS: String(globalRequestLimit(env, 'status')),
       CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),
-      ...Object.fromEntries(['CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
+      ...Object.fromEntries(['CONNECT_LOCAL', 'CLOUD_UPLOADS_PAUSED', 'CLOUD_LIVE_MODE', 'CLOUD_OWNER_RECOVERY', 'CLOUD_OPENAI_CHALLENGE', 'CLOUD_SIGNING_KEY_ID',
         'CLOUD_PREVIOUS_SIGNING_KEY_ID', 'CLOUD_PREVIOUS_SIGNING_KEY_UNTIL', 'CLOUD_SIGNUP_DAILY', 'CLOUD_ARMORY_DAILY',
         'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
         .filter(key => env[key] !== undefined).map(key => [key, env[key]])),

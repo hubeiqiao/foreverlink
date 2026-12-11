@@ -146,18 +146,20 @@ def send_upload(open_request, request, timeout, *, attempts=1, on_success=None, 
             time.sleep(delay)
 
 
-def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1, gzip_marker=None, pause=None, renew=None):
+def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1, gzip_marker=None,
+            pause=None, renew=None, force=False):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
     with file_lock(state.with_name(state.name + '.lock')):
-        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause, renew)
+        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause, renew, force)
 
 
-def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker=None, pause=None, renew=None):
+def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker=None, pause=None, renew=None,
+                   force=False):
     started = time.time_ns() // 1_000_000
     doc = build()
     digest = hashlib.sha256(json.dumps([origin, path, doc], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    if state.exists() and state.read_text() == digest:
+    if not force and state.exists() and state.read_text() == digest:
         return False
     token = get_token()
     if not token or len(token) < 32:
@@ -227,30 +229,36 @@ def upload_token(origin, configured=None):
     raise ValueError('Set write_token in the private Forever configuration.')
 
 
-def refresh(config, player, *, attempts=1, manual=False):
+def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, renew_token=None):
     if config.cloud and not config.write_token:
         raise ValueError('Finish ForeverLink Cloud registration in the pairing guide.')
     target = config.state_dir
     def waiting():
         print("Waiting for the companion's snapshot refresh…", file=sys.stderr, flush=True)
 
-    with file_lock(target / 'snapshot.lock', timeout=SNAPSHOT_LOCK_TIMEOUT if manual else None,
+    # Connect already holds the settings lock. A background refresh can need it to save a rotated bearer.
+    with file_lock(target / 'snapshot.lock', wait=renew_token is None, timeout=SNAPSHOT_LOCK_TIMEOUT if manual else None,
                    on_wait=waiting if manual else None) as acquired:
         if not acquired:
+            if renew_token:
+                raise ValueError('The companion is already refreshing its snapshot. Try again shortly.')
             raise ValueError(f'Timed out after {SNAPSHOT_LOCK_TIMEOUT:g}s waiting for snapshot.lock. Try again shortly.')
         doc = snapshot(config, player)
-        catalog = questdb.build(addons=config.game / 'Interface/AddOns')
-        if questdb.cbor2 is None:
-            previous_catalog = read_json(target / 'catalog.json')
-            if previous_catalog and previous_catalog.get('quests'):
-                # A refresh without CBOR can update independent catalogs without erasing quest data.
-                catalog = {**{k: v for k, v in previous_catalog.items() if k != 'gear'}, **{k: v for k, v in (catalog or {}).items() if k == 'names'}}
-        for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
-            path = target / filename
-            if data is None:
-                path.unlink(missing_ok=True)
-            elif read_json(path) != json.loads(json.dumps(data)):
-                write_json(path, data)
+        catalog = None
+        # Connect only needs an acknowledged snapshot. The active companion owns the local state and catalog.
+        if not force_snapshot:
+            catalog = questdb.build(addons=config.game / 'Interface/AddOns')
+            if questdb.cbor2 is None:
+                previous_catalog = read_json(target / 'catalog.json')
+                if previous_catalog and previous_catalog.get('quests'):
+                    # A refresh without CBOR can update independent catalogs without erasing quest data.
+                    catalog = {**{k: v for k, v in previous_catalog.items() if k != 'gear'}, **{k: v for k, v in (catalog or {}).items() if k == 'names'}}
+            for filename, data in [('latest.json', doc), ('catalog.json', catalog)]:
+                path = target / filename
+                if data is None:
+                    path.unlink(missing_ok=True)
+                elif read_json(path) != json.loads(json.dumps(data)):
+                    write_json(path, data)
         if config.origin:
             token, renew = cloud_credential(config) if config.cloud else (lambda: upload_token(config.origin, config.write_token), None)
             opener = urllib.request.build_opener(NoRedirect)
@@ -263,7 +271,8 @@ def refresh(config, player, *, attempts=1, manual=False):
                 if manual:
                     raise ValueError(resume_message(time.time() + wait))
                 return
-            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts, renew=renew, **cloud)
+            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts,
+                    renew=renew_token or renew, force=force_snapshot, **cloud)
             if catalog:
                 publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
                         '/questdb', lambda: catalog, attempts=attempts, renew=renew, **cloud)

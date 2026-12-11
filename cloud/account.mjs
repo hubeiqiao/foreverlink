@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, normalizeUpload} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, day, decodeUpload, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
@@ -228,7 +228,8 @@ export class CloudAccount extends DurableObject {
   }
 
   #clearConnections() {
-    for (const prefix of ['offer:', 'link:', 'grant:']) {
+    this.#kv.put('connect-generation', random(16))
+    for (const prefix of ['offer:', 'link:', 'grant:', 'connect-pending:']) {
       for (const [key] of this.#kv.list({prefix})) this.#kv.delete(key)
     }
   }
@@ -250,7 +251,7 @@ export class CloudAccount extends DurableObject {
         else if (pending) await this.#erase()
         return
       }
-      const expires = deadline(account)
+      const expires = Math.min(deadline(account), this.#pruneConnect(Date.now()))
       if (expires > Date.now()) await this.ctx.storage.setAlarm(expires)
       else await this.#erase()
     })
@@ -374,6 +375,82 @@ export class CloudAccount extends DurableObject {
     this.#kv.delete('link:' + id)
   }
 
+  connectOwner(upload) {
+    const account = this.#account()
+    // The old upload bearer can recover a lost renewal response elsewhere. Connect requires the current one.
+    return upload && account?.upload === upload
+      ? {generation: this.#kv.get('connect-generation') ?? null} : null
+  }
+
+  #pruneConnect(now) {
+    let next = Infinity
+    for (const [key, pending] of this.#kv.list({prefix: 'connect-pending:'})) {
+      if (pending.expires <= now) this.#kv.delete(key)
+      else next = Math.min(next, pending.expires)
+    }
+    return next
+  }
+
+  prepareConnect(id, upload, generation, claim, selected) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const owner = this.connectOwner(upload)
+      if (!owner || owner.generation !== generation) return 'denied'
+      const now = Date.now()
+      if (claim.expires <= now || reviewOnly(claim.flow.redirect)) return 'invalid'
+      this.#pruneConnect(now)
+      const key = 'connect-pending:' + id
+      const existing = this.#kv.get(key)
+      if (existing?.version > claim.version) return 'superseded'
+      if (existing?.version === claim.version) {
+        return existing.identity.name === selected.name && existing.identity.wowAccount === selected.wowAccount ? 'ok' : 'invalid'
+      }
+      if (claim.approved || this.#kv.get('grant:' + id)) return 'invalid'
+      const snapshot = await this.#live().document('snapshot')
+      if (!snapshot) return 'snapshot_required'
+      const character = snapshot.characters.find(entry => typeof entry?.name === 'string' && entry.name.normalize('NFC') === selected.name)
+      if (!character) return 'character_mismatch'
+      const {client, redirect, challenge, origin} = claim.flow
+      const {level, job} = character
+      const identity = {...selected, level: Number.isInteger(level) && level > 0 && level <= 255 ? level : null,
+        job: typeof job === 'string' && /^[a-z ]{1,24}$/i.test(job)
+          ? job.toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase()) : null}
+      this.#kv.put(key, {client, redirect, challenge, origin, generation, version: claim.version, expires: claim.expires, identity})
+      const alarm = await this.ctx.storage.getAlarm()
+      if (alarm === null || claim.expires < alarm) await this.ctx.storage.setAlarm(claim.expires)
+      return 'ok'
+    })
+  }
+
+  #pendingConnect(id, generation, version) {
+    const pending = this.#kv.get('connect-pending:' + id)
+    return this.#account() && (this.#kv.get('connect-generation') ?? null) === generation &&
+      pending?.generation === generation && pending.version === version && pending.expires > Date.now() ? pending : null
+  }
+
+  connectDetails(id, generation, version) {
+    const pending = this.#pendingConnect(id, generation, version)
+    return pending?.identity ?? null
+  }
+
+  finishConnect(id, generation, version, code, keyId) {
+    const pending = this.#pendingConnect(id, generation, version)
+    if (!pending || !signingKeys(this.env).some(key => key.id === keyId)) return 'invalid'
+    const key = 'grant:' + id
+    const now = Date.now()
+    const existing = this.#kv.get(key)
+    // A lost response can be replayed through the same browser until exchange or expiry.
+    if (pending.issued) return existing?.code === code && existing.codeUntil > now ? 'ok' : 'invalid'
+    if (existing || reviewOnly(pending.redirect)) return 'invalid'
+    if (this.#activeGrants(now) >= 16) return 'limit'
+    const {client, redirect, challenge, origin} = pending
+    const codeUntil = Math.min(pending.expires, now + codeTTL)
+    this.ctx.storage.transactionSync(() => {
+      this.#kv.put(key, {client, redirect, challenge, origin, code, codeUntil, connect: true})
+      this.#kv.put('connect-pending:' + id, {...pending, issued: true, expires: codeUntil})
+    })
+    return 'ok'
+  }
+
   // Each connection uses up one of the code's uses. The last one clears the code.
   // A successful code connection also links the browser it came from, when given a link id.
   authorize(pair, id, code, flow, link) {
@@ -431,6 +508,7 @@ export class CloudAccount extends DurableObject {
     const grant = this.#kv.get(key)
     const now = Date.now()
     if (grant?.client !== proof.client || !issuedBy(grant, proof.origin)) return null
+    if (reviewOnly(grant.redirect) && !grant.review) return null
     if (proof.kind === 'c') {
       if (grant.redirect !== proof.redirect || grant.challenge !== proof.challenge) return null
       if (grant.usedCode === proof.hash) {
@@ -438,6 +516,7 @@ export class CloudAccount extends DurableObject {
         return null
       }
       if (grant.code !== proof.hash || grant.codeUntil <= now) return null
+      if (grant.connect) this.#kv.delete('connect-pending:' + id)
       if (account.pairedAt == null) this.#kv.put('account', {...account, pairedAt: now})
     } else {
       if (!(grant.refreshUntil > now)) return null

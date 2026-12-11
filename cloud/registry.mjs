@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers'
-import {clientTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, unusedClientTTL} from './protocol.mjs'
+import {clientTTL, connectTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, random, reviewOnly, sameSecret, signingKeys, unusedClientTTL} from './protocol.mjs'
 import {referenceRegion, refreshReferencePrices} from '../server/reference-prices.mjs'
 
 const minute = 60_000
@@ -18,6 +18,14 @@ export class CloudRegistry extends DurableObject {
     sql.exec('CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, expires INTEGER NOT NULL, value ANY NOT NULL, account TEXT) STRICT')
     sql.exec('CREATE INDEX IF NOT EXISTS records_expiry ON records (expires)')
     sql.exec('CREATE INDEX IF NOT EXISTS records_account ON records (account) WHERE account IS NOT NULL')
+    sql.exec(`CREATE TABLE IF NOT EXISTS connect_transactions (
+      id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL UNIQUE, flow TEXT NOT NULL, browser TEXT NOT NULL,
+      landing TEXT, handoff TEXT, provider TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+      retain_until INTEGER NOT NULL, account TEXT, generation TEXT, receipt TEXT, signing_key TEXT,
+      claim_version INTEGER NOT NULL DEFAULT 0, approved INTEGER NOT NULL DEFAULT 0,
+      outcome TEXT, legacy_attempt TEXT) STRICT`)
+    sql.exec('CREATE INDEX IF NOT EXISTS connect_retention ON connect_transactions (retain_until)')
+    sql.exec('CREATE TABLE IF NOT EXISTS connect_limits (key TEXT PRIMARY KEY, period INTEGER NOT NULL, count INTEGER NOT NULL) STRICT')
   }
 
   limit(kind, address, human = false) {
@@ -114,6 +122,126 @@ export class CloudRegistry extends DurableObject {
     return row ? {...JSON.parse(row.value), expires: row.expires} : null
   }
 
+  createConnect(transaction, flow, provider, browser, landing, address) {
+    const now = Date.now()
+    const period = bucket(now, minute)
+    const rules = [['global', 240], ['net:' + address, 20], ['browser:' + browser, 12], ['client:' + flow.client, 8]]
+    const {sql} = this.ctx.storage
+    return this.ctx.storage.transactionSync(() => {
+      this.#pruneConnect(now, 16)
+      const existing = this.#transaction(transaction, now)
+      if (existing) return !existing.outcome && existing.expires > now ? {id: existing.id, handoff: existing.handoff} : null
+      sql.exec('DELETE FROM connect_limits WHERE period < ?', period)
+      const count = key => sql.exec('SELECT count FROM connect_limits WHERE key = ?', key).toArray()[0]?.count ?? 0
+      if (rules.some(([key, max]) => count(key) >= max)) return null
+      for (const [key] of rules) sql.exec(`INSERT INTO connect_limits VALUES (?, ?, 1)
+        ON CONFLICT(key) DO UPDATE SET count = count + 1`, key, period)
+      const id = random(16), handoff = random()
+      sql.exec(`INSERT INTO connect_transactions (id, transaction_id, flow, browser, landing, handoff, provider, created, expires, retain_until)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, transaction, JSON.stringify(flow), browser, landing, handoff, provider,
+        now, now + connectTTL, now + connectTTL)
+      return {id, handoff}
+    })
+  }
+
+  #transaction(transaction, now) {
+    const {sql} = this.ctx.storage
+    sql.exec('DELETE FROM connect_transactions WHERE transaction_id = ? AND retain_until <= ?', transaction, now)
+    return sql.exec('SELECT * FROM connect_transactions WHERE transaction_id = ?', transaction).toArray()[0]
+  }
+
+  #connect(id, origin) {
+    const row = this.ctx.storage.sql.exec('SELECT * FROM connect_transactions WHERE id = ? AND expires > ?', id, Date.now()).toArray()[0]
+    if (!row?.handoff) return null
+    const flow = JSON.parse(row.flow)
+    return flow.origin === origin && !reviewOnly(flow.redirect) ? {...row, flow} : null
+  }
+
+  connectSummary(id, origin, handoff) {
+    const row = this.#connect(id, origin)
+    return row && !row.outcome && sameSecret(row.handoff, handoff)
+      ? {provider_name: row.provider, created_at: new Date(row.created).toISOString(), expires_at: new Date(row.expires).toISOString()} : null
+  }
+
+  claimConnect(id, origin, handoff, account, generation, signingKey) {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.#connect(id, origin)
+      if (!row || row.outcome || !sameSecret(row.handoff, handoff)) return {status: 'gone'}
+      if (row.account !== null && (row.account !== account || row.generation !== generation)) return {status: 'conflict'}
+      let version = row.claim_version
+      if (!row.approved) {
+        version++
+        this.ctx.storage.sql.exec(`UPDATE connect_transactions SET account = ?, generation = ?, receipt = ?,
+          signing_key = ?, claim_version = ? WHERE id = ?`, account, generation, random(), signingKey, version, id)
+      }
+      return {status: 'ok', flow: row.flow, expires: row.expires, approved: Boolean(row.approved), version}
+    })
+  }
+
+  releaseConnect(id, version) {
+    this.ctx.storage.sql.exec(`UPDATE connect_transactions SET account = NULL, generation = NULL, receipt = NULL, signing_key = NULL
+      WHERE id = ? AND claim_version = ? AND approved = 0 AND outcome IS NULL`, id, version)
+  }
+
+  confirmConnect(id, origin, version) {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.#connect(id, origin)
+      if (!row || row.outcome || !row.account || row.claim_version !== version) return null
+      this.ctx.storage.sql.exec('UPDATE connect_transactions SET approved = 1 WHERE id = ?', id)
+      return row.receipt
+    })
+  }
+
+  finishConnect(id, origin, proof, receipt, decision = null) {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.#connect(id, origin)
+      if (!row?.approved || (row.outcome && row.outcome !== 'connect') ||
+          !sameSecret(decision ? row.browser : row.landing, proof) || !sameSecret(row.receipt, receipt) ||
+          !signingKeys(this.env).some(key => key.id === row.signing_key)) return null
+      if (decision === 'cancel' && row.outcome) return null
+      if (decision && !row.outcome) {
+        this.ctx.storage.sql.exec('UPDATE connect_transactions SET outcome = ?, retain_until = ? WHERE id = ?',
+          decision === 'cancel' ? 'cancelled' : 'connect', Date.now() + pairTTL, id)
+        if (decision === 'cancel') this.#clearConnectProofs(row.id)
+      }
+      return {flow: row.flow, account: row.account, generation: row.generation, version: row.claim_version, keyId: row.signing_key}
+    })
+  }
+
+  beginLegacyConnect(transaction, flow, browser, cancel) {
+    const {sql} = this.ctx.storage
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now()
+      this.#pruneConnect(now, 16)
+      const row = this.#transaction(transaction, now)
+      if (row?.outcome) return null
+      const attempt = random(16)
+      const outcome = cancel ? 'cancelled' : 'legacy'
+      if (row) sql.exec('UPDATE connect_transactions SET outcome = ?, legacy_attempt = ?, retain_until = ? WHERE id = ?',
+        outcome, attempt, now + pairTTL, row.id)
+      else sql.exec(`INSERT INTO connect_transactions (id, transaction_id, flow, browser, created, expires, retain_until, outcome, legacy_attempt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      random(16), transaction, JSON.stringify(flow), browser, now, now + connectTTL, now + pairTTL, outcome, attempt)
+      if (row && cancel) this.#clearConnectProofs(row.id)
+      return attempt
+    })
+  }
+
+  releaseLegacyConnect(transaction, attempt) {
+    this.ctx.storage.sql.exec(`UPDATE connect_transactions SET outcome = NULL, legacy_attempt = NULL, retain_until = expires
+      WHERE transaction_id = ? AND outcome = 'legacy' AND legacy_attempt = ?`, transaction, attempt)
+  }
+
+  #clearConnectProofs(id) {
+    this.ctx.storage.sql.exec('UPDATE connect_transactions SET handoff = NULL, landing = NULL, receipt = NULL WHERE id = ?', id)
+  }
+
+  #pruneConnect(now, limit) {
+    const {sql} = this.ctx.storage
+    return sql.exec(`DELETE FROM connect_transactions WHERE id IN
+      (SELECT id FROM connect_transactions WHERE retain_until <= ? ORDER BY retain_until LIMIT ?)`, now, limit).rowsWritten
+  }
+
   setPair(account, hash, expires) {
     return this.ctx.storage.transactionSync(() => {
       const {sql} = this.ctx.storage
@@ -168,9 +296,13 @@ export class CloudRegistry extends DurableObject {
   cleanup() {
     const now = Date.now()
     const {sql} = this.ctx.storage
+    sql.exec('DELETE FROM connect_limits WHERE period < ?', bucket(now, minute))
     for (let i = 0; i < 10; i++) {
       const result = sql.exec('DELETE FROM records WHERE key IN (SELECT key FROM records WHERE expires <= ? ORDER BY expires LIMIT 1000)', now)
       if (result.rowsWritten < 1000) break
+    }
+    for (let i = 0; i < 10; i++) {
+      if (this.#pruneConnect(now, 1000) < 1000) break
     }
   }
 }

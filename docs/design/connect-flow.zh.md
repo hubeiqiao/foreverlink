@@ -61,7 +61,7 @@ ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/downlo
 
 1. 第一次：创建云端账号，首次上传。
 2. 把这次 AI 授权绑定到这个账号。
-3. 浏览器回到 AI。
+3. 浏览器显示已批准的角色、魔兽账号和 AI 回调地址。点「连接」后回到 AI。
 
 之后 AI 里第一句话建议问：「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」
 
@@ -75,32 +75,20 @@ ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/downlo
 
 授权页 `/authorize`（没有可用授权时）创建一个**连接请求**：
 
-- 内容：OAuth 参数（client、redirect、code_challenge、state）、AI 名称、过期时间（5 分钟）、一次性。
-- 随机 ID：同机深链用，至少 128 位。
-- 短码：跨设备用，8 位，去掉易混字符，限速，最多试 5 次。
-- 一个只在发起这次授权的浏览器里的 cookie：`connect_nonce`，HttpOnly、SameSite=Lax、10 分钟。
+- 内容：已验证的 OAuth 参数（client、精确 redirect、code_challenge、state、resource、issuer）、AI 名称、过期时间（10 分钟）、一次性。
+- 随机 ID：至少 128 位。同一浏览器的同一 OAuth 事务复用有效请求。
+- 反向短码留到第二版（§3.3）。
+- 发起授权的浏览器持有 `__Host-flk_connect` cookie，Secure、HttpOnly、SameSite=Lax、10 分钟，用于最终确认。`__Host-flk_connect_landing` 同样是限时、仅当前主机的 Secure、HttpOnly cookie，使用 SameSite=None 验证来自本机小助手的跨站表单。
 
 ### 3.2 同机批准（深链）
 
-1. 授权页按钮链到 `http://127.0.0.1:47615/connect?request=<id>`。这是顶层跳转，不受跨域和私有网络访问限制。
-2. 本机 ForeverLink 页面用小助手的上传凭证向云端取请求详情（AI 名称、过期时间），显示确认框。
-3. 点「允许并连接」（同源 POST，沿用现有校验）：
-   - 小助手先确保账号存在并完成首次上传；
-   - 再用上传凭证调用云端 `approveConnect(request_id)`。
-4. 本机页面把浏览器 303 到云端 `/connect/finish?request=<id>`。
-5. 云端检查四件事：
-   - `connect_nonce` cookie 和请求匹配；
-   - 请求已被批准，并且没过期；
-   - 请求还没被用过；
-   - **一次性批准回执**：本机批准后只交给提交批准的那个浏览器，和请求、账号、发起浏览器绑定。只有 cookie 不够，因为发起者自己也有 cookie。
+1. 授权页链接到 `http://127.0.0.1:47615/connect#request=<id>&handoff=<proof>`。小助手页面读取片段后立即用 `history.replaceState` 清除，再把两项交给同源、受会话保护的处理程序。
+2. 小助手用当前上传凭证和两项交接字段以 JSON POST 调用 `/v1/connect/request`，读取 AI 名称、发起时间和过期时间。新安装先创建空账号来获取凭证。
+3. 玩家确认后，小助手上传所选账号的快照，等 `PUT /snapshot` 返回 204，再用当前上传凭证 POST `/v1/connect/approve`，提交 `request_id`、`handoff`、快照中的 `character_name` 和玩家看到的 `wow_account` 标签。
+4. 小助手在本机结果页显示「允许并连接」表单。玩家点击后，浏览器将 `request` 和 `receipt` 放在表单正文 POST 到云端 `/connect/finish`。云端核对本机来源和发起浏览器的交接 cookie，再显示角色名、无服务器后缀的等级职业标签、魔兽账号和 AI 回调主机。
+5. 玩家在云端点「连接」或「取消」。表单以同源 POST 提交决策、CSRF 凭证和回执。服务端校验发起浏览器、签名密钥有效期、账号撤销状态及请求有效期。「连接」时才占用连接名额。同一次成功签发可重试并返回同一授权码，直到换 token 或过期。
 
-   都满足才签发 authorization code，回跳到 AI。落地页的 GET 不消耗回执，用同源、带 CSRF 校验的 POST 兑现。
-
-**防钓鱼：** 完成只能发生在发起授权的那个浏览器里。
-
-- 别人发给玩家一个 `127.0.0.1/connect?request=…` 链接，玩家点了「允许」，也只能在玩家自己的浏览器里完成。
-- 但玩家的浏览器没有攻击者那次请求的 cookie，完成会失败。
-- 云端不提供「轮询完成」接口给同机流程。
+**防钓鱼：** 发起浏览器才能打开云端确认页和最终连接。即使玩家打开别人转发的本机链接并批准，发起者也需要这次回执并显式确认页面显示的角色和账号。同机流程没有轮询接口。浏览器地址和诊断日志中均不应出现回执。
 
 ### 3.3 跨设备批准（短码，第二版再做）
 
@@ -161,7 +149,7 @@ ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/downlo
 ## 5. 实施顺序
 
 1. **云端：**
-   - 连接请求、同机完成、短码批准；
+   - 连接请求、同机完成，跨设备沿用原配对码；
    - 新授权页。
    - 先上 staging，旧流程保留。
 2. **小助手：**
@@ -191,3 +179,9 @@ ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/downlo
 
 1. 不放开任意网页 AI 回调，只按名字加（2026-12-10）。
 2. 不买签名证书（2026-12-10）。Windows 继续用「更多信息 → 仍要运行」，Mac 继续用一行命令；安装页把这一步讲清楚。
+
+## 实现状态
+
+云端第 1 步及安全评审修正已实现于 `codex/flk-connect-cloud`。`CONNECT_LOCAL` 默认关闭，保留主分支授权页；配套小助手就绪后在 Cloud Worker 设置 `CONNECT_LOCAL=1`。Glama 仍只走审核员授权，签发及换 token 均检查审核员限制。
+
+小助手第 2 步已实现于 `codex/flk-connect-companion`。本机页面清除 URL 片段，通过同源 POST 将交接凭证绑定到桌面快捷方式建立的会话。有多个魔兽账号文件夹时，玩家必须选择其一。小助手首次创建空账号，读取摘要，玩家确认后上传快照并等待 204，再发起批准。玩家从本机结果页提交回执，在云端点「连接」。配对码、已关联浏览器和英雄榜与同机批准共享授权事务结果。待确认的批准有短期有效期，确认连接时才占授权名额。接口字段、来源要求和错误码见[云端文档](../DIRECTORY.md#same-pc-api-for-the-companion)。

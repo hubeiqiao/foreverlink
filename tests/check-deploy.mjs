@@ -49,6 +49,8 @@ assert.deepEqual(cloud.secrets.required, ['CLOUD_SIGNING_KEY'])
 assert.deepEqual(cloud.migrations[0].new_sqlite_classes, ['CloudAccount', 'CloudRegistry'])
 assert.equal(cloud.vars.CLOUD_ORIGIN, 'https://cloud.example.org')
 assert.equal(cloud.vars.CLOUD_ENABLED, '1')
+assert.equal(cloud.vars.CONNECT_LOCAL, undefined)
+assert.equal(cloud.ratelimits.find(binding => binding.name === 'CONNECT_RATE').simple.limit, 30)
 assert.equal(cloud.observability.logs.invocation_logs, false)
 assert.equal(cloud.observability.logs.enabled, true)
 assert.equal(cloud.vars.CLOUD_DAILY_UPLOADS, '360')
@@ -110,10 +112,11 @@ assert.equal(resolveAccountId({accounts: []}, accountId), accountId)
 console.log('Deploy setup checks passed.')
 
 const staging = JSON.parse(renderCloudConfig(accountId, {
-  CLOUD_ENABLED: '1', FOREVERLINK_STAGING_ORIGIN: 'https://staging.example.org',
+  CLOUD_ENABLED: '1', CONNECT_LOCAL: '1', FOREVERLINK_STAGING_ORIGIN: 'https://staging.example.org',
 }, true))
 assert.equal(staging.name, 'foreverlink-cloud-staging')
 assert.equal(staging.vars.CLOUD_SYNTHETIC_ONLY, '1')
+assert.equal(staging.vars.CONNECT_LOCAL, '1')
 assert.equal(staging.vars.CLOUD_LEGACY_ORIGINS, undefined)
 assert.notEqual(staging.ratelimits[0].namespace_id, hosted.ratelimits[0].namespace_id)
 assert.throws(() => renderCloudConfig(accountId, {CLOUD_ENABLED: '1', FOREVERLINK_STAGING_ORIGIN: hosted.vars.CLOUD_ORIGIN}, true), /dedicated/)
