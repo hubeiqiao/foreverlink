@@ -128,8 +128,8 @@ for (const [prefix, lang, win, mac, copy] of [
 }
 const demoIds = ['gold', 'fight', 'ready', 'auction']
 for (const [home, guidePath, labels, question, answer, count, topics, lead, goldFirst, gameTitle, headings] of [
-  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Start with Thorium Tubes.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
-  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '先做瑟银管。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
+  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Elixir of the Mongoose.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
+  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '做猫鼬药剂。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -145,8 +145,14 @@ for (const [home, guidePath, labels, question, answer, count, topics, lead, gold
   const gold = hero.split('id="demo-panel-gold">')[1].split('</ul>')[0]
   assert.ok(gold.includes(`<div class="bubble">${question}</div>`))
   assert.ok(gold.includes(`<p class="ans"><strong>${answer}</strong>`))
-  assert.match(gold, /Demohunter/)
-  assert.equal((gold.match(/<li>/g) ?? []).length, 2)
+  assert.ok(hero.includes(`<span class="sample">${home === en ? 'Sample data' : '演示数据'} · Demohunter</span>`))
+  const goldEvidence = home === en
+    ? ['Alchemy 300, know the recipe', 'herbs for 8 in your bank', '1g 20s each', '70s profit per craft',
+      'You sold about 20 there in the last 24 hours', 'Post 8 today', '~20 sold · 6 listed', '~5g 60s']
+    : ['炼金术 300，已经学会配方', '银行里的草药够做 8 瓶', '每瓶约 1 金 20 银', '每瓶约赚 70 银',
+      '你过去 24 小时在这里卖了约 20 瓶', '今天挂 8 瓶正好', '约 20 瓶 · 在售 6 瓶', '约 5 金 60 银']
+  for (const evidence of goldEvidence) assert.ok(gold.includes(evidence), evidence)
+  assert.equal((gold.match(/<li>/g) ?? []).length, 3)
   const fight = hero.split('id="demo-panel-fight">')[1].split('</ul>')[0]
   assert.match(fight, /Flame Breath|烈焰吐息/)
   assert.match(fight, /<b class="">568<\/b>/)
@@ -197,14 +203,14 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, plan, r
   {
     lang: 'en', home: en, guide: guideEn, homePath: '/',
     first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
-    craft: 'What should I craft for gold at today’s prices?',
+    craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     armory: 'Which of my gear has no enchant?', features: 'gear, talents, stats and professions',
     plan: /paid plan/g, restart: 'If WoW is open, quit and reopen it.',
   },
   {
     lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
     first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
-    craft: '按我的专业和图纸，现在做什么最赚金币？',
+    craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     armory: '我哪几件装备没附魔？', features: '装备、天赋、属性和专业技能',
     plan: /ChatGPT 网页版需要付费套餐/g, restart: '如果游戏开着，请完全退出再重新打开。',
   },
