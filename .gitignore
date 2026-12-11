@@ -44,6 +44,10 @@ last-upload*
 !demo/character.json
 !/plugins/foreverlink/plugin.json
 !/plugins/foreverlink/mcp.json
+!/integrations/plugin/plugin.json
+!/integrations/plugin/mcp.json
+!/integrations/plugin/.mcp.json
+!/integrations/plugin/.claude-plugin/plugin.json
 !/server.json
 dist/
 

@@ -267,10 +267,12 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['stats'].get('itemHitPercent'), 1 if scenario == 'basic' else None)
                 self.assertNotIn('meleeCrit', data['stats'])
                 expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411', 'displayName': 'Neck'}
+                ring = {'name': 'Item19325', 'displayName': 'Ring'}
                 if scenario == 'basic':
-                    expected['enchantText'] = '+7 Fixture Agility'
+                    expected.update(enchantText='+7 Fixture Agility', itemLevel=63)
+                    ring['itemLevel'] = 60  # read again once the client cached the item
                 self.assertEqual(data['equip']['items'][0], [2, 15411, expected])
-                self.assertEqual(data['equip']['items'][1], [11, 19325, {'name': 'Item19325', 'displayName': 'Ring'}])
+                self.assertEqual(data['equip']['items'][1], [11, 19325, ring])
                 self.assertEqual(data['repair'], {'copper': 250, 'missing': 5})
                 # The harness dismisses the pet last: the section keeps the summoned pet as lastSeen.
                 self.assertIs(data['pet']['present'], False)
@@ -352,6 +354,33 @@ class LiveTest(unittest.TestCase):
                              check=True, capture_output=True, text=True).stdout
         self.assertEqual(json.loads(out)['characters']['id-Hunterx']['sections']['mail']['data'], mail)
         self.assertNotIn('Private', out)
+
+    def test_item_level_survives_both_allowlists(self):
+        st = self.state_from(as_general_log(addon_lines('basic')))
+        section = st.data['characters']['id-Hunterx']['sections']['equip']
+        rows = section['data']['items']
+        # A tampered capture: levels that are not positive numbers are dropped on both sides.
+        rows[0][2]['itemLevel'] = 'PrivateLevel'
+        rows[1][2]['itemLevel'] = 0
+        rows[2][2]['itemLevel'] = 25.5
+        upload = live.project_upload(st.snapshot(include_market=False))
+        equip = upload['characters']['id-Hunterx']['sections']['equip']['data']
+        self.assertEqual([row[2].get('itemLevel') for row in equip['items']], [None, None, 25.5])
+        self.assertNotIn('Private', json.dumps(upload))
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        sent = self.state_from(as_general_log(addon_lines('basic'))).data['characters']['id-Hunterx']['sections']['equip']
+        self.assertEqual([row[2].get('itemLevel') for row in sent['data']['items']], [63, 60, 25])
+        script = ("import {projectLive} from './server/live-schema.mjs';import fs from 'node:fs';"
+                  "process.stdout.write(JSON.stringify(projectLive(JSON.parse(fs.readFileSync(0, 'utf8')))))")
+        for raw, levels in ((sent, [63, 60, 25]), (section, [None, None, 25.5])):
+            both = {**upload, 'characters': {'id-Hunterx': {'sections': {'equip': raw}}}}
+            out = subprocess.run([node, '--input-type=module', '-e', script], input=json.dumps(both), cwd=ROOT,
+                                 check=True, capture_output=True, text=True).stdout
+            items = json.loads(out)['characters']['id-Hunterx']['sections']['equip']['data']['items']
+            self.assertEqual([row[2].get('itemLevel') for row in items], levels)
+            self.assertNotIn('Private', out)
 
     def test_mailbox_ingest_keeps_stock_only_and_survives_restart(self):
         now = 1796400010

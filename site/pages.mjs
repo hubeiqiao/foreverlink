@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {claudeFallback, claudeSteps, copyUrl, copyValue, firstQuestion, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -135,24 +135,28 @@ const en = {
     ['addon', 'With the addon', 'Your whole character, near-live', [
       ['inv_gizmo_02', 'Install the helper', `Windows: download and double-click <a href="/download/windows">ForeverLinkSetup.exe</a>. Mac: paste ${copyValue('en', 'mac', macCommand)} in Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.`],
       ['inv_misc_rune_01', 'Approve in your browser', `If your character is missing, log in to WoW and type <code>/reload</code>. Click <strong>Approve and link this browser</strong>, then <strong>Confirm link</strong>. If your AI is in a different web browser, choose <strong>AI in a different web browser? Copy link</strong> before confirming and open it there. The in-game guide walks you through the rest. Addon only: <a href="${ADDON.curseforge}">CurseForge</a>, <a href="${ADDON.wago}">Wago</a>.`],
-      ['spell_holy_mindvision', 'Connect', `Add the server below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
+      ['spell_holy_mindvision', 'Connect', `Add ForeverLink to your assistant below, then <strong>Allow read access</strong>. Ask ${firstQuestion.en}`],
     ], ['Gear', 'Bags and bank', 'Quests', 'Gold', 'Auctions', 'Encounters']],
     ['armory', 'Armory, no install', 'Public profile, after you log out', [
-      ['spell_holy_mindvision', 'Add the server', 'Paste the server URL into your assistant below'],
+      ['spell_holy_mindvision', 'Add ForeverLink', 'Add it to your assistant below'],
       ['inv_misc_spyglass_02', 'Choose the Armory', '<strong>No addon? Use your Armory character</strong>'],
       ['inv_misc_book_11', 'Find your character', 'Name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”'],
     ], ['Gear', 'Talents', 'Stats', 'Professions']],
   ],
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
-  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, add ForeverLink as a custom MCP server.'},
+  status: {chatgpt: '<b>Official ChatGPT app in review.</b> Until it’s listed, upload the ForeverLink plugin.'},
+  fallback: {
+    chatgpt: 'No upload option? Use <strong>Add custom MCP server</strong> with the server URL and <strong>OAuth</strong>.',
+    claude: claudeFallback('en', MCP_URL),
+  },
   apps: {
     chatgpt: [
-      '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Your plan must allow custom MCP servers.',
-      `Name ${copyValue('en', 'name', 'ForeverLink')}, paste the server URL, choose <strong>OAuth</strong>. Create it, then <strong>Install</strong> and <strong>Connect</strong>.`,
-      '<strong>Allow read access</strong>, then type <code>@ForeverLink</code> in a new chat.',
+      '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>.',
+      '<strong>Install</strong>, <strong>Connect</strong>, then <strong>Allow read access</strong>.',
+      'Type <code>@ForeverLink</code> in a new chat.',
     ],
-    claude: claudeSteps('en', MCP_URL),
+    claude: claudeSteps('en'),
     ...remoteAssistantSteps.en,
     workbuddy: [
       '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
@@ -177,7 +181,7 @@ const en = {
   },
   authTitle: 'One click to allow',
   auth: {
-    add: 'Add the server', consent: 'Confirm your character', ask: 'Ask',
+    add: 'Upload the plugin', consent: 'Confirm your character', ask: 'Ask',
     page: 'Connect ForeverLink to ChatGPT', scope: 'Allow ChatGPT to read your WoW Forever character’s gear, inventory, quests, professions, auctions and gameplay activity.',
     safe: 'It can’t change your character or play the game.', character: 'Character', allow: 'Allow read access', cancel: 'Cancel',
     who: 'Demohunter', whoLine: 'Level 60 Hunter', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness', answer: 'Almost. Your fire resistance is the gap.',
@@ -255,24 +259,28 @@ const zh = {
     ['addon', '装插件', '完整角色，近实时', [
       ['inv_gizmo_02', '安装助手', `Windows：下载并双击 <a href="/download/windows">ForeverLinkSetup.exe</a>。Mac：在「终端」粘贴 ${copyValue('zh', 'mac', macCommand)} 并回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。`],
       ['inv_misc_rune_01', '在浏览器里批准', '如果页面还没显示角色，请登录游戏并输入 <code>/reload</code>。点<strong>批准并关联此浏览器</strong>，再点<strong>确认关联</strong>。如果 AI 在另一个网页浏览器里，请在确认前点<strong>AI 在另一个浏览器的网页里？复制链接</strong>，到那个浏览器打开并确认。游戏内的图文教程会带你完成后续步骤。'],
-      ['spell_holy_mindvision', '连接', `在下面添加服务器，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
+      ['spell_holy_mindvision', '连接', `在下面把 ForeverLink 加进 AI，点<strong>允许读取</strong>。试着问${firstQuestion.zh}`],
     ], ['装备', '背包和银行', '任务', '金币', '拍卖行', '首领战']],
     ['armory', '英雄榜，免安装', '公开资料，下线后更新', [
-      ['spell_holy_mindvision', '添加服务器', '把下面的服务器地址贴进 AI 助手'],
+      ['spell_holy_mindvision', '添加 ForeverLink', '在下面把它加进 AI 助手'],
       ['inv_misc_spyglass_02', '选英雄榜', '<strong>没装插件？使用英雄榜角色</strong>'],
       ['inv_misc_book_11', '找到角色', '输入名字和姓氏，再点 <strong>允许读取</strong>。试着问「我哪几件装备没附魔？」'],
     ], ['装备', '天赋', '属性', '专业技能']],
   ],
   urlLabel: '服务器地址',
   open: name => `打开 ${name}`,
-  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先按下面的步骤手动添加。'},
+  status: {chatgpt: '<b>ChatGPT 官方插件审核中。</b>上架前，先上传 ForeverLink 插件包。'},
+  fallback: {
+    chatgpt: '没有上传选项？改用 <strong>Add custom MCP server</strong>，填服务器地址，认证选 <strong>OAuth</strong>。',
+    claude: claudeFallback('zh', MCP_URL),
+  },
   apps: {
     chatgpt: [
-      '<strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。套餐需允许自定义 MCP 服务器。',
-      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，粘贴服务器地址，认证选 <strong>OAuth</strong>。创建后点 <strong>Install</strong> 和 <strong>Connect</strong>。`,
-      '点 <strong>允许读取</strong>，新开对话输入 <code>@ForeverLink</code>。',
+      '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>。',
+      '点 <strong>Install</strong>、<strong>Connect</strong>，再点 <strong>允许读取</strong>。',
+      '新开对话输入 <code>@ForeverLink</code>。',
     ],
-    claude: claudeSteps('zh', MCP_URL),
+    claude: claudeSteps('zh'),
     ...remoteAssistantSteps.zh,
     workbuddy: [
       '「专家·技能·连接器」→「自定义连接器」→「添加 MCP」，粘贴后「保存」：' + copyValue('zh', 'json', workbuddyConfig, 'pre'),
@@ -297,7 +305,7 @@ const zh = {
   },
   authTitle: '点一下就授权',
   auth: {
-    add: '添加服务器', consent: '确认是你的角色', ask: '直接开问',
+    add: '上传插件包', consent: '确认是你的角色', ask: '直接开问',
     page: '将 ForeverLink 连接到 ChatGPT', scope: '允许 ChatGPT 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。',
     safe: '它不能修改你的角色，也不能代你玩游戏。', character: '角色', allow: '允许读取', cancel: '取消',
     who: 'Demohunter', whoLine: '60 级猎人', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备', answer: '差一点，火焰抗性是短板。',
@@ -474,7 +482,7 @@ export function home(t, source = 'addon') {
       ${setupApps.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
       <div class="tablist">${setupApps.map(id => `<label for="app-${id}">${LOGOS[id] ?? ''}${t.appNames[id]}</label>`).join('')}</div>
       <div class="panels">${setupApps.map(id => `
-        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}${steps(t.apps[id])}<aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
+        <div class="panel p-${id}">${t.status[id] ? `<p class="status">${t.status[id]}</p>` : ''}<div>${steps(t.apps[id])}${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}</div><aside><a class="btn ghost" href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.open(t.appNames[id])} ↗</a></aside></div>`).join('')}
       </div>
     </div>
     <p class="note">${otherAssistants[lang]}</p>
@@ -483,7 +491,7 @@ export function home(t, source = 'addon') {
   <h3 class="minihead reveal">${t.authTitle}</h3>
   <div class="auth reveal">
     <figure class="win w1"><figcaption>${t.auth.add}</figcaption>
-      <div class="pane"><span class="crumb">Plugins › Add custom MCP server</span><div class="field"><small>Name</small><span>ForeverLink</span></div><div class="field"><small>MCP Server URL</small><span class="type">${MCP_URL}</span></div><div class="field"><small>Authentication</small><span>OAuth</span></div><span class="fake-btn">Create</span></div></figure>
+      <div class="pane"><span class="crumb">Plugins › Upload plugin archive</span><div class="field"><small>File</small><span class="type">ForeverLink-plugin.zip</span></div><span class="fake-btn">Upload</span></div></figure>
     <figure class="win w2"><figcaption>${t.auth.consent}</figcaption>
       <div class="pane"><div class="addr">mcp.wowforeverlink.com</div><img class="logo" src="${ICON}" alt="" width="36" height="36"><strong class="ptitle">${t.auth.page}</strong><p class="scope">${t.auth.scope}</p>
         <div class="char">${tile('classicon_hunter', 'sm')}<span><small>${t.auth.character}</small><b>${t.auth.who}</b> · ${t.auth.whoLine}</span></div>
@@ -567,14 +575,14 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 1. Get the helper from ${SITE}. On Windows, download ForeverLinkSetup.exe at ${SITE}/download/windows. On Mac, open Terminal.
 2. Double-click ForeverLinkSetup.exe on Windows. On Mac, paste \`curl -fsSL ${SITE}/mac | bash\` into Terminal and press Return. Setup installs the helper and addon, then opens ForeverLink Pairing.
 3. If your character is missing, log in to WoW and type /reload. Click Approve and link this browser, then Confirm link. For another web browser, choose AI in a different web browser? Copy link before confirming and open it there.
-4. Add ${MCP_URL} as a custom MCP server in your assistant and connect with OAuth.
+4. In ChatGPT or Claude, upload the plugin from ${SITE}/download/plugin. In other assistants, or without an upload option, add ${MCP_URL} as a custom MCP server and connect with OAuth.
 5. Click Allow read access and ask your assistant about your character.
 
 Type /flk guide in WoW chat to reopen the in-game guide. If you closed the pairing page, double-click ForeverLink Pairing on your desktop.
 
 ## Connect an assistant
 
-${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}`).join('\n\n')}
+${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
 
 ${otherAssistants.en}
 

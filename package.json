@@ -20,6 +20,7 @@
     "health": "node server/local-mcp.mjs --health",
     "deploy": "node server/deploy.mjs",
     "plugin": "node scripts/build-plugin.mjs",
+    "ai-plugin": "node tools/build-plugin.mjs",
     "review-account": "node scripts/review-account.mjs",
     "site": "node server/deploy.mjs --site"
   }

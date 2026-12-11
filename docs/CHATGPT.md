@@ -2,7 +2,7 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-Use ChatGPT on the web with a plan or workspace that allows custom MCP servers. ForeverLink Cloud setup requires no Node.js or Python.
+Use ChatGPT on the web with a plan or workspace that allows uploading plugins or adding custom MCP servers. ForeverLink Cloud setup requires no Node.js or Python.
 
 ## ForeverLink Cloud (easiest)
 
@@ -10,7 +10,7 @@ ForeverLink Cloud is run by the ForeverLink author. Your character data is store
 
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
 2. Log in to WoW and type `/reload`. On the **ForeverLink Pairing** page that setup opens, check your character, click **Approve and link this browser**, then **Confirm link**. If ChatGPT is in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm. To reopen the page, double-click **ForeverLink Pairing** on your desktop.
-3. [Add the custom connector](#add-foreverlink-to-chatgpt) using `https://mcp.wowforeverlink.com/mcp` and select **Allow read access** on the ForeverLink page.
+3. [Add ForeverLink to ChatGPT](#add-foreverlink-to-chatgpt) and select **Allow read access** on the ForeverLink page.
 4. [Check the connection](#check-the-connection) in a new chat.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
@@ -34,27 +34,20 @@ https://foreverlink.<your-subdomain>.workers.dev/mcp
 
 It also writes `write_token` and `owner_token` to your private `forever.config.json`. Keep both out of chats, screenshots and Git. With more than one Cloudflare account, add `-- --account-id <id>`.
 
-Log into your character and run `/reload`. When ready to send data to your Worker, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install`. Use the URL printed by deployment to add the connector below.
+Log into your character and run `/reload`. When ready to send data to your Worker, run `python3 companion/companion.py --once`. After the first upload succeeds, run `python3 companion/launch_agent.py --install`. Add the connector with the URL printed by deployment, using the custom MCP server path below; the plugin file connects to ForeverLink Cloud only.
 
 If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_platform_oauth_redirect`, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and run `npm run deploy -- --self-host` again.
 
 ## Add ForeverLink to ChatGPT
 
-1. Open **Plugins** or **Apps** in ChatGPT on the web. [ChatGPT Plugins](https://chatgpt.com/plugins)
-2. Select **Add** → **Add custom MCP server**.
-3. Fill in the form:
+1. Download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin).
+2. In [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add** → **Upload plugin archive** and choose the file.
+3. Select **Install** if offered, then **Connect**.
+4. Confirm the consent page is on `mcp.wowforeverlink.com`, check your character, and select **Allow read access**. If this browser is unlinked, open the **ForeverLink Pairing** desktop shortcut and follow the browser-linking steps above.
 
-   | Field | Value |
-   | --- | --- |
-   | Icon | [`docs/assets/chatgpt-icon.png`](assets/chatgpt-icon.png) (256 px, under 10 KB) |
-   | Name | `ForeverLink` |
-   | Description | `Read-only access to your WoW Forever character: quests, gear, raid readiness, auctions, crafting profit and gold.` |
-   | Connection | **Server URL**, then the hosted or self-hosted `/mcp` URL above |
-   | Authentication | **OAuth** (leave the advanced OAuth settings alone; the Worker supports dynamic client registration) |
+The plugin also adds skills for personal fight reviews, auction house plans and raid readiness.
 
-4. Read the risk notice, tick **I understand and want to continue**, and create the server.
-5. Open the new connector, review the tools and select **Install** if offered. Choose **Connect**.
-6. For ForeverLink Cloud, confirm the consent page is on `mcp.wowforeverlink.com`, check your character, and select **Allow read access**. If this browser is unlinked, open the **ForeverLink Pairing** desktop shortcut and follow the browser-linking steps above. For a self-hosted Worker, check your own `workers.dev` hostname, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
+No upload option, or a self-hosted Worker? Select **Add** → **Add custom MCP server**, name it `ForeverLink`, enter the `/mcp` URL, choose **OAuth** and leave the advanced OAuth settings alone. For a self-hosted Worker, check your own `workers.dev` hostname on the consent page, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
 
 ## Check the connection
 

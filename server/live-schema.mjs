@@ -40,8 +40,10 @@ const itemKey = key => /^\d{1,16}$/.test(key)
 const eventKey = value => typeof value === 'string' && /^[\w:.-]{1,96}$/.test(value) ? value : undefined
 const house = oneOf('faction', 'neutral')
 const source = oneOf('general.log', 'general.log:console', 'combatlog', 'savedvariables')
+const positiveNumber = value => Number.isFinite(value) && value > 0 ? value : undefined
 const equipDetail = shape({cur: number, max: number, enchant: number, enchantUnknown: boolean,
-  enchantText: text, suffixID: number, name: text, displayName: text, equipLoc: text, subclass: number})
+  enchantText: text, suffixID: number, name: text, displayName: text, equipLoc: text, subclass: number,
+  itemLevel: positiveNumber})
 const equipment = shape({items: list(tuple(2, number, number, equipDetail))})
 const stack = tuple(2, number, number)
 const attackPower = shape({base: number, pos: number, neg: number})

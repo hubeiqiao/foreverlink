@@ -46,7 +46,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
 2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens **ForeverLink Pairing**.
 3. If the page is waiting for your character, log in to WoW and type `/reload`. Check your character, click **Approve and link this browser**, then **Confirm link**. If your AI runs in a different web browser, choose **AI in a different web browser? Copy link** before confirming and open the link there to confirm.
-4. Add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server in ChatGPT, Claude, Gemini, Grok, Kimi, Doubao, Qwen Work, or WorkBuddy. Select OAuth and connect.
+4. In ChatGPT or Claude, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) on the Plugins page and connect. In Gemini, Grok, Kimi, Doubao, Qwen Work or WorkBuddy, or without an upload option, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth.
 5. Click **Allow read access** on the ForeverLink page, then ask in your AI app. In a new ChatGPT chat, select `@ForeverLink` first.
 
 See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide. If you closed the pairing page, double-click **ForeverLink Pairing** on your desktop.
@@ -54,7 +54,7 @@ See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](d
 ### Other ways to try it
 
 - **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves Demohunter, a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
-- **Armory only:** Add the same custom OAuth connector and choose **No addon? Use your Armory character** on the consent page. [Armory setup](#without-the-addon-the-armory)
+- **Armory only:** Add ForeverLink the same way and choose **No addon? Use your Armory character** on the consent page. [Armory setup](#without-the-addon-the-armory)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
@@ -137,7 +137,7 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, approve your account in ForeverLink Pairing, and connect again. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) or add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, approve your account in ForeverLink Pairing, and connect again. The companion brings its own account, so link the Armory character there too.
 
 ## Developers and self-hosting
 

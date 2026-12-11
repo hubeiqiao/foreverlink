@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
+import { projectLive } from '../server/live-schema.mjs'
 import { assembleState, callTool, instructions } from '../server/mcp-core.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 
@@ -228,6 +229,25 @@ test('Enchant effects come from the effect table, never from the enchant name', 
 test('The enchant no-inference rule lives in the server instructions, not in tool descriptions', () => {
   assert.match(instructions, /never infer a stat amount from the enchant name/)
   for (const tool of tools) assert.doesNotMatch(tool.description, /never|always|infer|Start with/i, tool.name)
+})
+
+test('Live item levels fill the card and loadout without a gear catalog', () => {
+  const id = 'aaaa1111-h', at = 1796450000
+  // The upload a packaged companion sends: addon item levels, no gear catalog. Invalid levels are dropped.
+  const state = projectLive({characters: {[id]: {sections: {equip: {source: 'general.log', eventTime: at, data: {items: [
+    [1, 900, {name: 'Fixture Helm', itemLevel: 63}], [2, 901, {name: 'Fixture Neck', itemLevel: 60}],
+    [3, 902, {name: 'Fixture Shoulders'}], [5, 904, {name: 'Fixture Chest', itemLevel: 0}],
+    [6, 905, {name: 'Fixture Belt', itemLevel: '62'}], [19, 903, {name: 'Fixture Tabard', itemLevel: 1}],
+  ]}}}}}})
+  const input = assembleState({characters: [{id, job: 'HUNTER', level: 60}]}, state,
+    {source: 'test', quests: {}, npcs: {}, objects: {}, items: {}})
+  assert.equal(input.gear, undefined)
+  for (const [tool, args] of [['character', {view: 'detail'}], ['readiness', {view: 'loadout'}]]) {
+    const result = callTool(resolveTool(tool, args), args, input, at + 1).structuredContent
+    assert.equal(result.card.itemLevel, 61.5, tool)
+    assert.deepEqual(result.card.equipment.slice(0, 3).map(row => row.itemLevel), [63, 60, null])
+    assert.deepEqual(result.equipment.map(row => row.itemLevel), [63, 60, undefined, undefined, undefined, 1])
+  }
 })
 
 test('A full equipment response retains all physical slots when upgrade lists hit the response budget', () => {

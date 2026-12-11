@@ -273,6 +273,7 @@ ${srcRules}
 .panels { margin-top: 14px; }
 .panel { display: none; grid-template-columns: 1fr auto; gap: 20px 32px; align-items: start; padding: 28px; }
 .panel aside { display: grid; gap: 12px; align-content: start; }
+.fallback { margin-top: 12px; font-size: .875rem; color: var(--soft); }
 .status { grid-column: 1 / -1; position: relative; padding: 12px 14px 12px 34px; border-radius: 14px; background: var(--gold-dim); box-shadow: inset 0 0 0 1px rgba(231,194,124,.22); font-size: .875rem; color: var(--soft); }
 .status::before { content: ""; position: absolute; left: 14px; top: 1.15em; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 4px rgba(231,194,124,.18); }
 .status b { color: var(--gold-hi); font-weight: 600; }

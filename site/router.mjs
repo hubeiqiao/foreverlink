@@ -104,6 +104,10 @@ const assetTypes = {
   'ForeverLinkSetup-macos': 'application/octet-stream',
   'SHA256SUMS.txt': 'text/plain; charset=utf-8',
 }
+// Releases before the AI plugin lack it; a release stays eligible for the helpers and serves the plugin only when its entry checks out.
+const optionalAssets = {'ForeverLink-plugin.zip': 'application/zip'}
+const assetRoutes = {'/download/windows': 'ForeverLinkSetup.exe', '/download/mac': 'ForeverLinkSetup-macos',
+  '/download/sha256sums': 'SHA256SUMS.txt', '/download/plugin': 'ForeverLink-plugin.zip'}
 const cacheSuccess = seconds => ({cacheEverything: true, cacheTtlByStatus: {'200': seconds, '201-599': -1}})
 
 async function upstreamFile(upstream, url, seconds, headers, method = 'GET') {
@@ -143,13 +147,15 @@ async function manifestsFor(upstream) {
       const file = await upstreamFile(upstream, tagAsset(tag, manifestName), 60)
       const doc = await file?.json().catch(() => null)
       if (doc?.tag !== tag || doc.version !== 1 || !isRecord(doc.assets)) continue
-      const names = Object.keys(assetTypes)
-      if (names.every(name => {
+      const published = name => {
         const entry = doc.assets[name]
-        const published = assets.find(asset => asset.name === name && asset.state === 'uploaded')
+        const asset = assets.find(asset => asset.name === name && asset.state === 'uploaded')
         return entry && Number.isSafeInteger(entry.size) && entry.size > 0 && /^[a-f0-9]{64}$/.test(entry.sha256 ?? '') &&
-          published?.size === entry.size && published.digest === 'sha256:' + entry.sha256
-      })) next.push(doc)
+          asset?.size === entry.size && asset.digest === 'sha256:' + entry.sha256
+      }
+      if (!Object.keys(assetTypes).every(published)) continue
+      for (const name of Object.keys(optionalAssets)) if (Object.hasOwn(doc.assets, name) && !published(name)) delete doc.assets[name]
+      next.push(doc)
     }
     state.checked = Date.now()
     if (next.length) state.manifests = next
@@ -168,9 +174,9 @@ async function download(request, upstream, path, requestedTag) {
     return candidates.length ? respond(request, candidates[0].tag + '\n', 200, 'text/plain; charset=utf-8',
       {'Cache-Control': 'public, max-age=60'}) : unavailable(request)
   }
-  const name = path.endsWith('/windows') ? 'ForeverLinkSetup.exe'
-    : path.endsWith('/mac') ? 'ForeverLinkSetup-macos' : 'SHA256SUMS.txt'
+  const name = assetRoutes[path]
   for (const {tag, assets} of candidates) {
+    if (!Object.hasOwn(assets, name)) continue
     const {size, sha256} = assets[name]
     const file = await upstreamFile(upstream, tagAsset(tag, name), 31536000, undefined, request.method)
     if (!file) continue
@@ -178,7 +184,7 @@ async function download(request, upstream, path, requestedTag) {
       await file.body?.cancel()
       continue
     }
-    return respond(request, file.body, 200, assetTypes[name], releaseHeaders(tag, name, size, sha256, requestedTag))
+    return respond(request, file.body, 200, assetTypes[name] ?? optionalAssets[name], releaseHeaders(tag, name, size, sha256, requestedTag))
   }
   return unavailable(request)
 }
@@ -291,7 +297,7 @@ export function handle(request, assets = {}) {
   if (path === '/go') {
     return redirect(SITE + guidePath(request.headers.get('Accept-Language') || ''), 302, {Vary: 'Accept-Language'})
   }
-  if (['/download/windows', '/download/mac', '/download/latest', '/download/sha256sums'].includes(path)) {
+  if (path === '/download/latest' || Object.hasOwn(assetRoutes, path)) {
     return download(request, assets.upstream || fetch, path, url.searchParams.get('tag'))
   }
   if (path === '/mac') return respond(request, macSetup, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})

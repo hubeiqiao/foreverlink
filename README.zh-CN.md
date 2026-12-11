@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
 2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好助手和插件，并打开「ForeverLink 配对」页。
 3. 如果页面还没显示角色，请登录游戏并输入 `/reload`。在配对页核对角色，点 **批准并关联此浏览器**，再点 **确认关联**。如果 AI 用的是另一个网页浏览器，请在确认前点 **AI 在另一个浏览器的网页里？复制链接**，到那个浏览器打开链接并确认。
-4. 在 ChatGPT、Claude、豆包、千问办公、Kimi 工作或 WorkBuddy 中添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，选择 OAuth 并连接。
+4. 从官网下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。在 ChatGPT 网页版打开 **Plugins → Add → Upload plugin archive**，选中 ZIP 后点 **Install → Connect**。在 Claude 打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。没有上传选项时，或使用其他支持远程 MCP 的应用时，添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，使用 OAuth 登录。
 5. 在 ForeverLink 授权页点 **允许读取**，然后回到 AI 提问。在 ChatGPT 的新对话里，先选 `@ForeverLink`。
 
 查看[网页图文教程](https://wowforeverlink.com/zh/guide)、[Windows 设置](docs/WINDOWS.md)、[macOS 设置](docs/MACOS.md)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。如果关掉了配对页，双击桌面上的 **ForeverLink Pairing** 快捷方式。
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 ### 其他体验方式
 
 - **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供虚构的 60 级猎人 Demohunter（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
-- **只用英雄榜：** 添加同一个 OAuth 连接器，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
+- **只用英雄榜：** 用同样的方式添加 ForeverLink，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
@@ -85,7 +85,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | 模式 | 客户端 | 助手把数据发到哪里 |
 | --- | --- | --- |
 | **本地（stdio）** | Claude Desktop、Claude Code、Codex、Gemini CLI、Cursor 等 stdio MCP 客户端 | 你电脑上的客户端进程。不需要服务器，也不需要 Cloudflare 账号。 |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT、Claude、Kimi 工作、豆包、千问办公和 WorkBuddy | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时在「ForeverLink 配对」页批准并关联浏览器。也可以只用英雄榜角色。 |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT、Claude、Gemini、Grok、Perplexity、Le Chat、Kimi 工作、豆包、千问办公和 WorkBuddy | ForeverLink 托管的 Worker，每位玩家有独立的账号存储。设置时在「ForeverLink 配对」页批准并关联浏览器。也可以只用英雄榜角色。 |
 | **自托管（HTTPS + OAuth）** | ChatGPT 和兼容的远程 MCP 客户端 | 你自己 Cloudflare 账号里的 Worker 和存储。用 Workers 免费版时只需要一个 SQLite Durable Object 和一个 KV 命名空间。 |
 
 | 工具 | 视图 |
@@ -135,7 +135,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 里把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，在「ForeverLink 配对」页批准并关联浏览器，再重新连接。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 或 Claude 上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**，或把 `https://mcp.wowforeverlink.com/mcp` 添加为 OAuth 自定义连接器。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装助手，在「ForeverLink 配对」页批准并关联浏览器，再重新连接。助手会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 开发者与自托管
 
@@ -144,7 +144,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 **从源码设置 ForeverLink Cloud**
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在「ForeverLink 配对」页批准账号、确认关联，再在 ChatGPT 把 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器。请让我点击「允许读取」，然后测试连接。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在「ForeverLink 配对」页批准账号、确认关联，然后下载 https://wowforeverlink.com/download/plugin，在 ChatGPT 上传 ZIP 并连接。没有上传选项时，把 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器。请让我点击「允许读取」，然后测试连接。请用中文回复。
 ```
 
 **用自己的 Cloudflare 账号**
@@ -224,6 +224,13 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 也可以运行 `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/server/local-mcp.mjs"`，然后用 `codex mcp list` 检查。[Codex MCP 文档](https://developers.openai.com/codex/mcp)
 
 不管用哪个客户端，都让它调用 `character` 并传入 `view: "sources"`，报告找到了哪些数据来源。如果装了自启动，stdio 服务器可以直接读取它的状态，不会再启动第二个助手。在服务器参数里加上 `--no-companion` 可以显式这样做。
+
+### 其他 MCP 应用
+
+- **Gemini 网页版**：在 gemini.google.com 打开 **Settings → Connected Apps → Custom apps → Add a custom app**，粘贴 `https://mcp.wowforeverlink.com/mcp`。自定义应用仅在美国提供，要求年满 18 岁并使用个人 Google 账号。
+- **Grok（付费套餐）**：在 grok.com/connectors 选择 **New Connector → Custom**，粘贴 `https://mcp.wowforeverlink.com/mcp`。
+- **Perplexity（Pro）**：打开 **Settings → Connectors → + Custom connector → Remote**，粘贴 `https://mcp.wowforeverlink.com/mcp`。
+- **Le Chat**：打开 **Connectors → + Add Connector → Custom MCP Connector**，粘贴 `https://mcp.wowforeverlink.com/mcp`。
 
 ### 国服与国内 AI 应用
 

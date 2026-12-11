@@ -31,9 +31,11 @@ export async function verifySiteDownloads(upstream = fetch) {
     const tag = (await latest.text()).trim()
     const assets = await Promise.all(['windows', 'mac', 'sha256sums'].map(
       asset => request('/download/' + asset + '?tag=' + encodeURIComponent(tag), 'HEAD')))
-    if (assets.every(response => response.ok && response.headers.get('X-ForeverLink-Release') === tag)) return tag
+    // The guide's AI plugin download may come from an earlier verified release than the helpers.
+    const plugin = await request('/download/plugin', 'HEAD')
+    if (assets.every(response => response.ok && response.headers.get('X-ForeverLink-Release') === tag) && plugin.ok) return tag
   }
-  throw new DeployError('Publish a complete immutable helper release and verify its manifest before deploying the site.')
+  throw new DeployError('Publish a complete immutable helper release, including ForeverLink-plugin.zip, and verify its manifest before deploying the site.')
 }
 
 const usage = 'Use npm run deploy -- with exactly one of --cloud, --staging, --demo, --site or --self-host. Add --dry-run for a local build.'

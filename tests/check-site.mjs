@@ -149,14 +149,14 @@ const prompt = {
   zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
 }
 const homeValues = [
-  ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'],
+  ['mac', mac], ['url', MCP_URL],
   ['json', config], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.en],
 ]
 for (const [path, html, lang, expected] of [
   ['/', en, 'en', homeValues],
-  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink'], ['json', config]]],
-  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink']]],
-  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['name', 'ForeverLink']]],
+  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh], ['json', config]]],
+  ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL]]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt.zh]]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
   assert.deepEqual(controls.map(([, kind, , value]) => [kind, value]), expected, path)
@@ -257,6 +257,10 @@ const pictureGuides = [
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
+for (const home of [en, zh]) {
+  assert.equal((home.match(/<a href="\/download\/plugin">/g) ?? []).length, 2, 'ChatGPT and Claude steps download the plugin')
+  assert.equal((home.match(/<p class="fallback">/g) ?? []).length, 2, 'one fallback line each for ChatGPT and Claude')
+}
 for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, disclaimer} of pictureGuides) {
   assert.ok(html.includes(`<html lang="${tag}">`), path)
   assert.ok(html.includes(`<link rel="canonical" href="https://wowforeverlink.com${path}">`), path)
@@ -284,6 +288,8 @@ for (const {html, lang, tag, home, path, other, apps, headings, macHeadings, dis
   assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
+  assert.ok(html.includes('<a class="btn gold" href="/download/plugin">'), 'AI plugin download')
+  assert.ok(html.includes('Upload plugin archive') && html.includes('Add custom MCP server'), 'plugin upload first, custom MCP server as the fallback')
   assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
   assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
 }
@@ -512,7 +518,7 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
 // Immutable helper selection ignores releases that are incomplete, mutable or disagree with the manifest.
 {
   const proxy = (path, upstream, init) => handle(new Request(`https://wowforeverlink.com/download/${path}`, init), {upstream})
-  const names = {'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum'}
+  const names = {'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum', 'ForeverLink-plugin.zip': 'PK'}
   const manifest = {version: 1, tag: 'v1.2.3', assets: Object.fromEntries(Object.entries(names)
     .map(([name, body]) => [name, {size: body.length, sha256: 'a'.repeat(64)}]))}
   const good = {tag_name: manifest.tag, immutable: true, assets: [
@@ -545,7 +551,11 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(await mac.text(), 'Mach-O')
   assert.equal(await (await proxy('sha256sums?tag=v1.2.3', upstream)).text(), 'checksum')
   assert.equal(await (await proxy('mac?tag=v1.2.3', upstream, {method: 'HEAD'})).text(), '')
-  assert.equal(calls.length, 6)
+  const plugin = await proxy('plugin', upstream)
+  assert.equal(plugin.headers.get('Content-Type'), 'application/zip')
+  assert.equal(plugin.headers.get('Content-Disposition'), 'attachment; filename="ForeverLink-plugin.zip"')
+  assert.equal(await plugin.text(), 'PK')
+  assert.equal(calls.length, 7)
   assert.equal(await verifySiteDownloads(upstream), 'v1.2.3')
   assert.equal((await proxy('mac?tag=v1%2F..', upstream)).status, 400)
   binaryFailure = true
@@ -557,6 +567,30 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
     assert.match(await response.text(), /Verified download unavailable.*\n已验证的下载暂不可用/)
   }
   assert.equal((await proxy('windows', async () => new Response(null, {status: 503}))).status, 503)
+
+  // A release without the plugin, or with a plugin entry that disagrees with GitHub, still serves the helpers,
+  // and the plugin comes from the newest release whose entry checks out.
+  const releaseFor = (tag, plugin) => {
+    const assets = Object.fromEntries(Object.entries(manifest.assets).filter(([name]) => plugin || name !== 'ForeverLink-plugin.zip'))
+    return {doc: {...manifest, tag, assets}, release: {tag_name: tag, immutable: true, assets: [{name: 'helper-manifest.json', size: 500},
+      ...Object.entries(assets).map(([name, meta]) => ({name, state: 'uploaded', size: meta.size,
+        digest: 'sha256:' + (plugin === 'bad' && name === 'ForeverLink-plugin.zip' ? 'b' : 'a').repeat(64)}))]}}
+  }
+  for (const [newest, older, pluginTag] of [[false, true, 'v1.2.3'], ['bad', true, 'v1.2.3'], [false, false, null]]) {
+    const releases = [releaseFor('v1.2.4', newest), releaseFor('v1.2.3', older)]
+    const mixed = async url => {
+      if (new URL(url).hostname === 'api.github.com') return Response.json(releases.map(r => r.release))
+      const [tag, file] = url.split('/').slice(-2)
+      if (file === 'helper-manifest.json') return Response.json(releases.find(r => r.doc.tag === tag).doc)
+      return new Response(names[file], {headers: {'Content-Length': String(names[file].length)}})
+    }
+    assert.equal((await proxy('windows', mixed)).headers.get('X-ForeverLink-Release'), 'v1.2.4')
+    const zip = await proxy('plugin', mixed)
+    assert.equal(zip.status, pluginTag ? 200 : 503)
+    assert.equal(zip.headers.get('X-ForeverLink-Release'), pluginTag)
+    if (pluginTag) assert.equal(await verifySiteDownloads(mixed), 'v1.2.4')
+    else await assert.rejects(verifySiteDownloads(mixed), /ForeverLink-plugin\.zip/)
+  }
 }
 
 for (const url of ['https://www.wowforeverlink.com/', 'https://wowforeverlink.com/go', 'https://wowforeverlink.com/support']) {

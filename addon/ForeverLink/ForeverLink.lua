@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.12"
+local VERSION = "0.4.13"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -859,10 +859,28 @@ local function enchantTooltipText(slot, link)
   return result
 end
 
+-- A usable item level: a positive plain number. Secret values fail the comparison and are skipped.
+local function positiveLevel(value)
+  if type(value) ~= "number" then return end
+  if issecretvalue and api(issecretvalue, value) then return end
+  local ok, good = pcall(function() return value > 0 and value < 10000 end)
+  if ok and good then return value end
+end
+
+local DetailedItemLevel = (C_Item and C_Item.GetDetailedItemLevelInfo) or GetDetailedItemLevelInfo
+
+-- Prefer the effective level of this exact item; fall back to the base level GetItemInfo reports.
+-- Nil while the client has not cached the item yet.
+local function equippedItemLevel(item)
+  return positiveLevel((api(DetailedItemLevel, item))) or positiveLevel((select(4, api(ItemInfo, item))))
+end
+
+local equipLevelsMissing, equipRetrying
+
 -- Equipped items by inventory slot (1 head .. 19 tabard); empty slots are left out.
 local function collectEquip(durabilityOnly)
   if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
-  local out = {}
+  local out, missing = {}, false
   for slot = 1, 19 do
     local link = api(GetInventoryItemLink, "player", slot)
     local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
@@ -887,10 +905,13 @@ local function collectEquip(durabilityOnly)
         detail.name = type(name) == "string" and name or detail.displayName
         if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
         if slot == 18 and classID == 2 then detail.subclass = subclassID end
+        detail.itemLevel = equippedItemLevel(link or id)
+        if not detail.itemLevel then missing = true end
       end
       out[#out + 1] = { slot, id, next(detail) and detail or nil }
     end
   end
+  if not durabilityOnly then equipLevelsMissing = missing end
   return { items = out }
 end
 
@@ -1789,6 +1810,11 @@ local function run(kind)
     return
   end
   emit(kind, data, kind == "repair")
+  -- Item info loads on demand: read the equipment once more after the client has cached it.
+  if kind == "equip" and equipLevelsMissing and not equipRetrying and C_Timer and C_Timer.After then
+    equipRetrying = true
+    C_Timer.After(3, function() run("equip"); equipRetrying = nil end)
+  end
 end
 
 -- Coalesce bursts of events into one read per kind.
@@ -1860,7 +1886,8 @@ local function capabilities()
     "ConsoleEcho", "C_Log.LogMessage", "LoggingChat", "LoggingCombat", "issecretvalue", "Auctionator.API.v1.GetAuctionPriceByItemID",
     "UnitRangedAttackPower", "UnitAttackPower", "GetRangedCritChance", "GetCritChance", "GetHitModifier",
     "UnitRangedDamage", "UnitAttackSpeed", "UnitStat", "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax", "UnitManaMax",
-    "GetCombatRatingBonus", "GetInventoryItemLink", "GetInventoryItemDurability", "GetRepairAllCost",
+    "GetCombatRatingBonus", "GetInventoryItemLink", "C_Item.GetDetailedItemLevelInfo", "GetDetailedItemLevelInfo",
+    "C_Item.GetItemInfo", "GetItemInfo", "GetInventoryItemDurability", "GetRepairAllCost",
     "UnitCreatureFamily", "GetPetHappiness", "GetPetLoyalty", "GetPetTalentPoints", "GetPetTrainingPoints",
     "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetTrainingPoints",
     "HasPetSpells", "GetSpellBookItemName", "C_SpellBook.HasPetSpells", "Enum.SpellBookSpellBank.Pet", "C_Spell.GetSpellSubtext",

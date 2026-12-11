@@ -77,7 +77,8 @@ PRICES = fields(strings='source', market=choice('faction', 'neutral', 'saved', '
 SCAN = fields(numbers='at', market=choice('faction', 'neutral'),
               items=[(NUM, NUM, NUM, NUM, NUM, [PAIR])], ref=[(NUM, NUM, NUM)])
 EQUIP_DETAIL = fields(numbers='cur max enchant suffixID subclass', strings='enchantText displayName name equipLoc',
-                      flags='enchantUnknown')
+                      flags='enchantUnknown',
+                      itemLevel=lambda v: v if type(v) in (int, float) and math.isfinite(v) and v > 0 else DROP)
 def equipment_row(value):
     schema = PAIR if isinstance(value, list) and len(value) == 2 else (*PAIR, EQUIP_DETAIL)
     return project(value, schema)
