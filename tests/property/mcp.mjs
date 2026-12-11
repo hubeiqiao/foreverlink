@@ -137,6 +137,17 @@ test('lossless_currency preserves exact signed copper and rejects stale/future e
   }
 })
 
+test('a final heartbeat with the game closed reads game_closed at any age; a stale running one reads offline', () => {
+  const random = rng(45)
+  for (let i = 0; i < 40; i++) {
+    const f = sample(i), c = f.live.characters[f.id]
+    const at = NOW - 151 - random(30 * 86400)
+    assert.equal(feedStatus({...f.live, heartbeat: {at, gameRunning: false}}, c, NOW).status, 'game_closed')
+    assert.equal(feedStatus({...f.live, heartbeat: {at, gameRunning: true}}, c, NOW).status, 'companion_offline')
+    assert.equal(feedStatus({...f.live, heartbeat: {at}}, c, NOW).status, 'companion_offline')
+  }
+})
+
 test('freshness_by_instant compares fractional times across day and offset boundaries', () => {
   for (let i = 1; i < 40; i++) {
     const old = new Date(Date.UTC(2025, 11, 31, 23, 59, 59, i)).toISOString()

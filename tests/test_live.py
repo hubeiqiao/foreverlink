@@ -142,6 +142,39 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(resumed.history)
         self.assertEqual(actual['characters']['id-Hunterx']['sections']['bank']['data']['items'], [[2589, 40]])
 
+    def test_a_new_companion_rereads_the_combat_log_parsed_by_an_older_one(self):
+        # An update mid-session resumed parser state past fights an older companion had parsed without the
+        # group breakdown. The new version reads the newest combat log again and rebuilds those encounters.
+        now = 1796400300
+        at = now - 60
+        game = self.dir / 'upgrade'
+        logs = game / 'Logs'
+        logs.mkdir(parents=True)
+        (logs / 'General.log').write_text(as_general_log([
+            f'FLK1 live 1 player 1/1 {at} {{"name":"Hunterx","zone":"Keep","instance":{{"name":"Keep","type":"raid"}}}}',
+            f'FLK1 live 2 combatIdentity 1/1 {at} {{"player":"Player-1-1","instance":"Keep"}}',
+        ]))
+
+        def line(offset, payload):
+            return time.strftime('%m/%d/%Y %H:%M:%S.000', time.localtime(at + offset)) + f'  {payload}\n'
+
+        hit = 'SPELL_DAMAGE,{src},"{name}",{flags},0x0,Creature-0-1-1-1-9-1,"Boss",0x10a48,0x0,75,"Shot",1,{amount},0,1,0,0,0,nil,nil,nil'
+        (logs / 'WoWCombatLog.txt').write_text(
+            line(5, 'ENCOUNTER_START,9,"Boss",9,20')
+            + line(6, hit.format(src='Player-1-1', name='Hunterx', flags='0x511', amount=100))
+            + line(7, hit.format(src='Player-1-2', name='Mate', flags='0x514', amount=300))
+            + line(20, 'ENCOUNTER_END,9,"Boss",9,20,0'))
+        with patch.object(live, 'COMPANION_VERSION', '0.0.1'), patch('raid_history.summarize', return_value=None):
+            _, older, _ = self.capture(game, now)
+        self.assertNotIn('raid', older['combat']['encounters'][0])
+        _, newer, _ = self.capture(game, now)
+        [encounter] = newer['combat']['encounters']
+        self.assertEqual(encounter['key'], older['combat']['encounters'][0]['key'])
+        self.assertEqual([p['name'] for p in encounter['raid']['players']], ['Mate', 'Hunterx'])
+        # The same version resumes where it stopped.
+        _, again, _ = self.capture(game, now)
+        self.assertEqual(again['combat'], newer['combat'])
+
     def test_chat_file_is_ignored_and_probes_stay_out_of_live_state(self):
         now = 1796400300
         (self.dir / 'Logs').mkdir()

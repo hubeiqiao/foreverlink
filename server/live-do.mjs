@@ -17,6 +17,9 @@ const secondsPerDay = 86_400
 const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
+// The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
+// fractional log-line time, so the dot is part of the shape.
+const HISTORY_KEY = /^[\w:.-]{1,96}$/
 const farmFields = {location: ['zone', 'mapID', 'instance', 'instanceID'], loot: ['id', 'count', 'name', 'instance', 'vendor', 'bind'],
   timeline: [], moneyLoot: ['copper'], encounter: ['instance'], death: [], equip: ['items'], repair: ['copper', 'missing']}
 const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.eventTime, ...(e.recent ? {recent: e.recent} : {}),
@@ -322,18 +325,26 @@ export class LiveState extends DurableObject {
       let historyReceived = false
       const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
       for (const spec of histories) delete doc[spec.field]
+      const accepted = {}
       for (const spec of histories) {
         const history = received[spec.source ?? spec.field]
+        const rows = history?.[spec.rows]
+        const owned = typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
         if (spec.source) {
-          // A derived table: its rows were counted (and any exclusion reported) with the source history.
-          if (Array.isArray(history?.[spec.rows]) && typeof history.id === 'string' && /^[\w-]{1,64}$/.test(history.id) &&
-              Object.hasOwn(doc.characters, history.id)) this.#appendHistory(spec, history.id, history[spec.rows])
+          // A derived table (the group breakdown inside each combat encounter). Rows its source already excluded
+          // were counted there; a derived row rejected on its own is counted here, so nothing is dropped silently.
+          if (Array.isArray(rows) && owned) {
+            excluded += this.#appendHistory(spec, history.id, rows.filter(e => accepted[spec.source]?.has(e?.key))).excluded
+          }
           continue
         }
-        if (Array.isArray(history?.[spec.rows]) && history[spec.rows].length) {
+        if (Array.isArray(rows) && rows.length) {
           historyReceived = true
-          excluded += typeof history.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
-            ? this.#appendHistory(spec, history.id, history[spec.rows]) : history[spec.rows].length
+          if (owned) {
+            const result = this.#appendHistory(spec, history.id, rows)
+            excluded += result.excluded
+            accepted[spec.field] = result.accepted
+          } else excluded += rows.length
         }
       }
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
@@ -365,20 +376,22 @@ export class LiveState extends DurableObject {
     const now = Date.now() / 1000
     const cutoff = now - FARM_DAYS * 86400
     let excluded = 0
+    const accepted = new Set()
     for (const e of events) {
       if (!Number.isFinite(e?.eventTime) || e.eventTime < cutoff || e.eventTime > now + 60
-          || typeof e.key !== 'string' || !/^[\w:-]{1,80}$/.test(e.key)) { excluded++; continue }
+          || typeof e.key !== 'string' || !HISTORY_KEY.test(e.key)) { excluded++; continue }
       const record = pack(e)
       if (record === undefined) continue
       if (!record) { excluded++; continue }
       const json = JSON.stringify(record)
       if (utf8.encode(json).length > bytes) { excluded++; continue }
+      accepted.add(e.key)
       sql.exec(`INSERT OR IGNORE INTO ${table} (owner, key, at, json) VALUES (?, ?, ?, ?)`, id, e.key, e.eventTime, json)
     }
     sql.exec(`DELETE FROM ${table} WHERE at < ?`, cutoff)
     sql.exec(`DELETE FROM ${table} WHERE rowid IN
       (SELECT rowid FROM ${table} ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)`, limit)
-    return excluded
+    return {excluded, accepted}
   }
 
   #getHistory({table, rows}, id) {
