@@ -48,7 +48,7 @@ The same cases are in [plugins/foreverlink/plugin.json](../plugins/foreverlink/p
 
 ## Reviewer access
 
-The operator sets a reusable reviewer code on the Worker (`CLOUD_REVIEW_CODE`) that links only the dedicated synthetic account (`CLOUD_REVIEW_ACCOUNT`). It is entered on the normal consent page, is not consumed and does not expire, so asynchronous reviews and later scans work without a fresh code. Wrong codes still count toward the pairing rate limit. Never put the code in the plugin ZIP, the repository or a public listing; enter it only in each portal's private reviewer fields.
+The operator sets a reusable reviewer code on the Worker (`CLOUD_REVIEW_CODE`) that links only the dedicated synthetic account (`CLOUD_REVIEW_ACCOUNT`). It is entered on the normal consent page, is not consumed and does not expire, so asynchronous reviews and later scans work without a fresh code. Wrong codes still count toward the pairing rate limit. An optional second code (`CLOUD_REVIEW_CODE_2`) reaches the same account, so another directory can get its own code without rotating one already handed to a reviewer. Never put the code in the plugin ZIP, the repository or a public listing; enter it only in each portal's private reviewer fields.
 
 Set up the account once:
 

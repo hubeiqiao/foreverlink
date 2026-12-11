@@ -250,13 +250,15 @@ export function sameSecret(a, b) {
   return difference === 0
 }
 
-// The operator's reviewer access: a reusable pairing code that only ever grants one configured account.
-// It is active only when both values are set and well formed.
+// The operator's reviewer access: reusable pairing codes that only ever grant one configured account.
+// CLOUD_REVIEW_CODE_2 lets a second directory get its own code without rotating the first.
+// It is active only when the account and at least one code are set and well formed.
 export function reviewAccess(env) {
-  const code = typeof env.CLOUD_REVIEW_CODE === 'string' && pairingPattern.test(env.CLOUD_REVIEW_CODE) ? env.CLOUD_REVIEW_CODE : null
+  const codes = [env.CLOUD_REVIEW_CODE, env.CLOUD_REVIEW_CODE_2]
+    .filter(code => typeof code === 'string' && pairingPattern.test(code))
   const account = typeof env.CLOUD_REVIEW_ACCOUNT === 'string' && /^[\w-]{22}$/.test(env.CLOUD_REVIEW_ACCOUNT)
     ? env.CLOUD_REVIEW_ACCOUNT : null
-  return code && account ? {code, account} : null
+  return codes.length && account ? {codes, account} : null
 }
 
 export const parsePair = value => typeof value === 'string' && pairingPattern.test(value.trim().toUpperCase())
