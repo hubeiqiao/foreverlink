@@ -1,5 +1,10 @@
 // Shared look for every HTML page the Cloud Worker serves. Inline <style> only:
 // the page CSP allows 'unsafe-inline' styles and same-origin images, nothing remote.
+const headingCss = `
+:is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.heading-phrase { display: inline-block; max-inline-size: 100%; }
+`
+
 const css = `
 :root {
   color-scheme: dark;
@@ -33,9 +38,9 @@ main {
 main.consent { max-width: 28rem; }
 h1 {
   margin: 0 0 12px; font: 600 1.625rem/1.2 Georgia, "Times New Roman", serif;
-  letter-spacing: -.005em; text-wrap: balance;
+  letter-spacing: -.005em;
 }
-h2 { margin: 28px 0 6px; font-size: 1.0625rem; line-height: 1.35; color: var(--gold); text-wrap: balance; }
+h2 { margin: 28px 0 6px; font-size: 1.0625rem; line-height: 1.35; color: var(--gold); }
 p { margin: 0 0 14px; color: var(--soft); text-wrap: pretty; }
 p:last-child { margin-bottom: 0; }
 strong { color: var(--ink); font-weight: 600; }
@@ -148,6 +153,7 @@ const footer = '<footer><a href="/support">Support</a><a href="/privacy">Privacy
 const footerZh = '<footer><a href="/zh/support">帮助</a><a href="https://wowforeverlink.com/zh/privacy">隐私政策</a><a href="/zh/terms">服务条款</a></footer>'
 
 export const themed = html => html
+  .replace('</title>', `$&\n<style>${headingCss}</style>`)
   .replace('<link rel="icon" href="/favicon.png" type="image/png">',
     `$&\n<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n<style>${css}</style>`)
   .replace(/<main\b[^>]*>/, m => `<body>\n${brand}\n${m}`)

@@ -200,6 +200,7 @@ body { margin: 0; min-height: 100vh; display: flex; justify-content: center; ali
 main { width: 100%; max-width: 26rem; padding: 32px; border-radius: 22px; text-align: center;
   background: linear-gradient(180deg, #201c16, #1b1813);
   box-shadow: 0 0 0 1px rgba(232,204,150,.10), 0 12px 32px rgba(0,0,0,.35); }
+:is(h1, h2, h3, h4, h5, h6, legend) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
 h1 { margin: 0 0 12px; font: 600 1.5rem/1.2 Georgia, "Times New Roman", serif; color: #e7c27c; }
 p { margin: 0 0 14px; color: #b5aa96; }
 p:last-child { margin-bottom: 0; }

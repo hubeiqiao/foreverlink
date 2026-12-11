@@ -690,11 +690,11 @@ await test('published Grok and mixed Cursor callbacks complete OAuth and retain 
       const flow = f.flow(client, redirect)
       const page = await f.request(flow)
       assert.equal(page.status, 200)
-      assert.match(await page.text(), new RegExp(`<h1>Connect ForeverLink to ${provider}</h1>`))
+      assert.match(await page.text(), new RegExp(`<title>Connect ForeverLink to ${provider}</title>`))
       const preview = await f.preview(flow, pairing)
       assert.equal(preview.status, 200)
       const html = await preview.text()
-      assert.match(html, new RegExp(`<h1>Connect ForeverLink to ${provider}</h1>`))
+      assert.match(html, new RegExp(`<title>Connect ForeverLink to ${provider}</title>`))
       const ticket = html.match(/name="confirmation" value="([^"]+)"/)?.[1]
       assert.ok(ticket)
       const approved = await f.confirm(flow, ticket)
@@ -1695,8 +1695,36 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
       const screenshotDir = process.env.FOREVERLINK_CONNECT_SCREENSHOTS
       const cloudPosts = []
       let callback
-      const newPage = async locale => {
-        const context = await browser.newContext({locale, viewport: {width: 375, height: 667}})
+      const checkHeadings = async (page, surface, locale, width, screenshot = true) => {
+        await page.evaluate(() => document.fonts.ready)
+        const findings = await page.locator('main :is(h1, h2, h3, h4, h5, h6, legend)').evaluateAll(headings => {
+          const issues = []
+          if (!headings.length) issues.push('no headings')
+          for (const heading of headings) {
+            const style = getComputedStyle(heading)
+            if (style.textWrapStyle !== 'balance' || style.wordBreak !== 'keep-all') issues.push('heading wrap styles')
+            const bounds = heading.getBoundingClientRect()
+            const range = document.createRange()
+            range.selectNodeContents(heading)
+            if ([...range.getClientRects()].some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)) {
+              issues.push('heading text overflows')
+            }
+            for (const phrase of heading.querySelectorAll('.heading-phrase')) {
+              range.selectNodeContents(phrase)
+              const lines = new Set([...range.getClientRects()].map(rect => Math.round(rect.top)))
+              if (lines.size !== 1) issues.push('phrase wraps across lines')
+            }
+          }
+          if (document.documentElement.scrollWidth > innerWidth) issues.push('horizontal page overflow')
+          return issues
+        })
+        const name = `${surface}-${locale.slice(0, 2)}-${width}`
+        assert.deepEqual(findings, [], name)
+        if (screenshotDir && screenshot) await page.screenshot({path: join(screenshotDir, name + '.png'),
+          fullPage: surface === 'cloud-support'})
+      }
+      const newPage = async (locale, width) => {
+        const context = await browser.newContext({locale, viewport: {width, height: width === 375 ? 667 : 900}})
         assert.equal((await context.cookies()).length, 0, 'fresh browser context has no cookies')
         const page = await context.newPage()
         page.setDefaultTimeout(10_000)
@@ -1725,76 +1753,114 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
         return {context, page}
       }
 
-      const {context, page} = await newPage('en-US')
-      if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'legacy-consent-en-375.png')})
-      const pairBox = await page.getByRole('textbox', {name: 'Pairing code'}).boundingBox()
-      const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')}).getByRole('button', {name: 'Continue', exact: true}).boundingBox()
-      assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667,
-        `pairing fallback bottom at ${Math.ceil(continueBox.y + continueBox.height)} px`)
-      await page.getByRole('link', {name: 'Approve on this computer'}).click()
-      const approve = page.getByRole('button', {name: 'Allow and connect'})
-      await approve.waitFor()
-      assert.equal(new URL(page.url()).origin, helperOrigin)
-      assert.equal(new URL(page.url()).hash, '', 'fragment cleared before review')
-      assert.equal(await page.getByText('Fixturehunter · Level 60 · Hunter').count(), 1)
-      assert.equal((await context.cookies(helperOrigin + '/')).length, 0, 'no pairing-page cookies')
-      assert.deepEqual((await context.cookies(helperOrigin + '/connect/review')).map(({name, path, sameSite, httpOnly}) =>
-        [name, path, sameSite, httpOnly]), [['ForeverLinkConnect', '/connect', 'Strict', true]])
-      assert.deepEqual(uploads, [['POST', '/v1/accounts', 201], ['POST', '/v1/connect/request', 200]])
-      assert.deepEqual(cloudPosts, [])
-      if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'connect-review-en.png')})
-      await approve.click()
-      const finish = page.getByRole('button', {name: 'Connect', exact: true})
-      await finish.waitFor()
-      assert.equal(new URL(page.url()).origin, issuer)
-      assert.equal(new URL(page.url()).pathname, '/connect/finish')
-      assert.equal(new URL(page.url()).search, '', 'receipt stays out of the Cloud finish URL')
-      assert.equal(await page.getByText('FixtureAccount', {exact: true}).count(), 1)
-      assert.deepEqual(uploads.slice(2), [
-        ['POST', '/v1/connect/request', 200], ['PUT', '/snapshot', 204], ['POST', '/v1/connect/approve', 200],
-      ])
-      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200]])
-      await Promise.all([
-        page.waitForResponse(response => response.url() === issuer + '/connect/finish'),
-        finish.click(),
-      ])
-      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
-      await page.getByText('Fixture callback').waitFor()
-      const redirect = new URL(callback.headers.get('Location'))
-      assert.ok(redirect.href.startsWith(callbacks[0] + '?'), 'registered callback')
-      assert.equal(redirect.searchParams.get('iss'), issuer)
-      const code = redirect.searchParams.get('code')
-      assert.ok(code, 'Cloud finish issued a callback code')
-      const exchange = origin => f.at(origin, '/token', {method: 'POST', body: new URLSearchParams({
-        client_id: client.client_id, redirect_uri: callbacks[0], code_verifier: verifier,
-        grant_type: 'authorization_code', code,
-      })})
-      assert.equal((await exchange(helperCloud)).status, 401)
-      assert.equal((await exchange(issuer)).status, 200)
-      await context.close()
-
-      for (const [locale, label, expired, restart, filename] of [
-        ['en-US', 'Approve on this computer', 'This request expired.', 'Go back to your AI app and click Connect again.', 'connect-expired-en.png'],
-        ['zh-CN', '在这台电脑上批准', '此请求已过期。', '回到 AI 应用重新点连接。', 'connect-expired-zh.png'],
+      for (const [locale, label, pairingLabel, continueLabel, allowLabel, finishLabel, expired, restart] of [
+        ['en-US', 'Approve on this computer', 'Pairing code', 'Continue', 'Allow and connect', 'Connect',
+          'This request expired.', 'Go back to your AI app and click Connect again.'],
+        ['zh-CN', '在这台电脑上批准', '配对码', '继续', '允许并连接', '连接', '此请求已过期。', '回到 AI 应用重新点连接。'],
       ]) {
-        const {context, page} = await newPage(locale)
-        if (locale === 'zh-CN') {
-          if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'legacy-consent-zh-375.png')})
-          const pairBox = await page.getByRole('textbox', {name: '配对码'}).boundingBox()
-          const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')}).getByRole('button', {name: '继续', exact: true}).boundingBox()
-          assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667,
-            `Chinese pairing fallback bottom at ${Math.ceil(continueBox.y + continueBox.height)} px`)
+        const zh = locale === 'zh-CN'
+        for (const width of [375, 1440]) {
+          const scope = `${locale} ${width}px`
+          const {context, page} = await newPage(locale, width)
+          const consentHeading = () => page.getByRole('heading', {
+            name: zh ? '将 ForeverLink 连接到 ChatGPT' : 'Connect ForeverLink to ChatGPT',
+          })
+          await consentHeading().waitFor()
+          await checkHeadings(page, 'legacy-consent', locale, width)
+          const destination = await consentHeading().locator('.heading-phrase').last().textContent()
+          assert.equal(destination, zh ? '连接到 ChatGPT' : 'to ChatGPT', scope)
+          if (width === 375) {
+            const pairBox = await page.getByRole('textbox', {name: pairingLabel}).boundingBox()
+            const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')})
+              .getByRole('button', {name: continueLabel, exact: true}).boundingBox()
+            assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667, scope)
+          }
+          const uploadStart = uploads.length
+          const postStart = cloudPosts.length
+          await page.getByRole('link', {name: label}).click()
+          const approve = page.getByRole('button', {name: allowLabel})
+          await approve.waitFor()
+          assert.equal(new URL(page.url()).origin, helperOrigin)
+          assert.equal(new URL(page.url()).hash, '', 'fragment cleared before review')
+          assert.equal(await page.getByText(zh ? 'Fixturehunter · 60 级 · 猎人' : 'Fixturehunter · Level 60 · Hunter').count(), 1)
+          assert.equal((await context.cookies(helperOrigin + '/')).length, 0, 'no pairing-page cookies')
+          assert.deepEqual((await context.cookies(helperOrigin + '/connect/review')).map(({name, path, sameSite, httpOnly}) =>
+            [name, path, sameSite, httpOnly]), [['ForeverLinkConnect', '/connect', 'Strict', true]])
+          assert.deepEqual(uploads.slice(uploadStart), [
+            ...(uploadStart === 0 ? [['POST', '/v1/accounts', 201]] : []), ['POST', '/v1/connect/request', 200],
+          ])
+          assert.equal(cloudPosts.length, postStart)
+          await checkHeadings(page, 'helper-review', locale, width)
+          const approveStart = uploads.length
+          let returningHtml
+          await page.route(page.url(), async route => {
+            const response = await route.fetch({maxRedirects: 0})
+            returningHtml = await response.body()
+            await route.fulfill({response})
+          }, {times: 1})
+          await approve.click()
+          const finish = page.getByRole('button', {name: finishLabel, exact: true})
+          await finish.waitFor()
+          assert.equal(new URL(page.url()).origin, issuer)
+          assert.equal(new URL(page.url()).pathname, '/connect/finish')
+          assert.equal(new URL(page.url()).search, '', 'receipt stays out of the Cloud finish URL')
+          assert.equal(await page.getByText('FixtureAccount', {exact: true}).count(), 1)
+          assert.deepEqual(uploads.slice(approveStart), [
+            ['POST', '/v1/connect/request', 200], ['PUT', '/snapshot', 204], ['POST', '/v1/connect/approve', 200],
+          ])
+          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200]])
+          await checkHeadings(page, 'cloud-finish', locale, width)
+          // Inspect the actual helper response with its auto-submit script blocked in a separate fixture tab.
+          const returning = await context.newPage()
+          const returningUrl = helperOrigin + '/__fixture_returning'
+          await returning.route(returningUrl, route => route.fulfill({contentType: 'text/html; charset=utf-8', body: returningHtml,
+            headers: {'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"}}))
+          await returning.goto(returningUrl)
+          await checkHeadings(returning, 'helper-returning', locale, width)
+          await returning.close()
+          await Promise.all([
+            page.waitForResponse(response => response.url() === issuer + '/connect/finish'),
+            finish.click(),
+          ])
+          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
+          await page.getByText('Fixture callback').waitFor()
+          const redirect = new URL(callback.headers.get('Location'))
+          assert.ok(redirect.href.startsWith(callbacks[0] + '?'), 'registered callback')
+          assert.equal(redirect.searchParams.get('iss'), issuer)
+          const code = redirect.searchParams.get('code')
+          assert.ok(code, 'Cloud finish issued a callback code')
+          const exchange = origin => f.at(origin, '/token', {method: 'POST', body: new URLSearchParams({
+            client_id: client.client_id, redirect_uri: callbacks[0], code_verifier: verifier,
+            grant_type: 'authorization_code', code,
+          })})
+          assert.equal((await exchange(helperCloud)).status, 401)
+          assert.equal((await exchange(issuer)).status, 200)
+
+          await page.goto(issuer + (zh ? '/zh/support' : '/support'))
+          await checkHeadings(page, 'cloud-support', locale, width)
+          const error = await page.goto(issuer + '/authorize')
+          assert.equal(error.status(), 400)
+          await checkHeadings(page, 'cloud-error', locale, width)
+          for (const path of ['/manage', zh ? '/zh/terms' : '/terms', '/link', ...(zh ? [] : ['/privacy'])]) {
+            await page.goto(issuer + path)
+            await checkHeadings(page, 'cloud' + path.replaceAll('/', '-'), locale, width, false)
+          }
+          await page.goto(helperOrigin + '/')
+          await checkHeadings(page, 'helper-pairing', locale, width)
+
+          const expiring = f.flow(client, callbacks[0], {resource: issuer + '/mcp', state: 'expiring-' + scope})
+          await page.goto(issuer + expiring)
+          const link = page.getByRole('link', {name: label})
+          const fragment = new URL(await link.getAttribute('href')).hash
+          const id = new URLSearchParams(fragment.slice(1)).get('request')
+          await (await f.registry()).expireConnect(id)
+          await link.click()
+          await page.getByRole('status').filter({hasText: expired}).waitFor()
+          assert.equal(await page.getByText(restart, {exact: true}).count(), 1)
+          assert.equal(await page.locator('main button, main a').count(), 0)
+          await checkHeadings(page, 'helper-expired', locale, width)
+          await context.close()
         }
-        const link = page.getByRole('link', {name: label})
-        const fragment = new URL(await link.getAttribute('href')).hash
-        const id = new URLSearchParams(fragment.slice(1)).get('request')
-        await (await f.registry()).expireConnect(id)
-        await link.click()
-        await page.getByRole('status').filter({hasText: expired}).waitFor()
-        assert.equal(await page.getByText(restart, {exact: true}).count(), 1)
-        assert.equal(await page.locator('main button, main a').count(), 0)
-        if (screenshotDir) await page.screenshot({path: join(screenshotDir, filename)})
-        await context.close()
       }
     }, {...connectVars, CLOUD_ORIGIN: helperCloud, CLOUD_LEGACY_ORIGINS: issuer}, {modules})
   } finally {
@@ -1815,7 +1881,7 @@ await test('companion handoff labels a Grok loopback callback with the registere
   const client = await registration.json()
   const redirect = grokPublishedCallbacks[2]
   const request = await startConnect(f, f.flow(client, redirect))
-  assert.match(request.html, /<h1>Connect ForeverLink to Grok<\/h1>/)
+  assert.match(request.html, /<h1><span class="heading-phrase">Connect ForeverLink<\/span> <span class="heading-phrase">to Grok<\/span><\/h1>/)
   const owner = await f.signUp()
   const summary = await connectSummary(f, request, owner)
   assert.equal(summary.status, 200)
@@ -1827,7 +1893,7 @@ await test('companion handoff labels a Grok loopback callback with the registere
   const response = await connectLanding(f, request, receipt)
   assert.equal(response.status, 200)
   const landing = await response.text()
-  assert.match(landing, /<h1>Connect ForeverLink to Grok<\/h1>/)
+  assert.match(landing, /<h1><span class="heading-phrase">Connect ForeverLink<\/span> <span class="heading-phrase">to Grok<\/span><\/h1>/)
   assert.match(landing, /<strong class="pill">localhost:8787<\/strong>/)
   const finished = await finishPost(f, finishFields(request.id, receipt, landing), request.headers)
   const code = await f.callbackCode(finished)

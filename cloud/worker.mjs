@@ -248,7 +248,7 @@ function language(req) {
 const strings = {
   en: {
     lang: 'en', provider: name => name,
-    title: provider => `Connect ForeverLink to ${provider}`,
+    title: provider => ['Connect ForeverLink', `to ${provider}`],
     dest: host => `After you allow access, you’ll return to <strong class="pill">${host}</strong>`,
     scope: provider => `Allow ${provider} to read your WoW Forever character’s gear, bags, quests, professions, auctions and game activity.`,
     safe: 'It can’t change your character or play the game.',
@@ -280,7 +280,7 @@ const strings = {
   },
   zh: {
     lang: 'zh-CN', provider: name => name === 'a desktop app' ? '桌面应用' : name,
-    title: provider => `将 ForeverLink 连接到 ${provider}`,
+    title: provider => ['将 ForeverLink', `连接到 ${provider}`],
     dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
     scope: provider => `允许 ${provider} 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。`,
     safe: '它不能修改你的角色，也不能代你玩游戏。',
@@ -360,6 +360,8 @@ function codeFields(t, entry, autofocus, fallback = false) {
     <input class="code" id="pair" name="pair" type="text" required${entry || !autofocus ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false"${fallback ? ` aria-label="${t.code}"` : ''} aria-describedby="pair-hint">${description}`
 }
 
+const connectHeading = phrases => phrases.map(phrase => `<span class="heading-phrase">${escapeHtml(phrase)}</span>`).join(' ')
+
 function consent(lang, redirect, providerName, message = '', status = 200, headers, confirmation, entry, linked, challenge, local) {
   const t = strings[lang] ?? strings.en
   // A linked browser sees its character and one Allow button. Codes and the Armory stay one click away.
@@ -368,6 +370,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
   }
   message = t.messages[message] ?? message
   const provider = t.provider(providerName)
+  const title = t.title(provider)
   const reviewerOnly = reviewOnly(redirect)
   const detail = confirmation && (confirmation.label
     ? t.character(escapeHtml(confirmation.label))
@@ -378,10 +381,10 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
 <html lang="${t.lang}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${t.title(provider)}</title>
+<title>${escapeHtml(title.join(' '))}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
 <main class="consent${local ? ' local-consent' : ''}">
-  <h1>${t.title(provider)}</h1>
+  <h1>${connectHeading(title)}</h1>
   <p class="dest">${t.dest(host)}</p>
   <p class="scope">${t.scope(provider)}</p>
   <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${t.safe}</span></p>
@@ -520,7 +523,7 @@ function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf)
     : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
   const host = new URL(flow.redirect).host
   return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title.join(' '))}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
 <style>
 .account-summary { padding: 13px 15px; border-radius: 12px;
@@ -528,7 +531,7 @@ function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf)
 .account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
 .account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
 </style>
-<main class="consent"><h1>${title}</h1>
+<main class="consent"><h1>${connectHeading(title)}</h1>
 <p class="dest">${t.dest(escapeHtml(host))}</p>
 <div class="account-summary">
 <strong class="account-name">${escapeHtml(identity.name)} · ${escapeHtml(label)}</strong>
