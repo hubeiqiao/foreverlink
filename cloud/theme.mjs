@@ -79,6 +79,8 @@ label { display: block; margin-bottom: 8px; font-weight: 600; color: var(--ink);
 }
 .code:focus { outline: none; box-shadow: inset 0 0 0 1px var(--gold-edge), 0 0 0 4px var(--gold-dim), inset 0 2px 6px rgba(0,0,0,.45); }
 .hint { margin: 8px 0 0; font-size: .875rem; }
+.local-consent .approve-hint { margin-bottom: 8px; }
+.local-consent .decide { margin-top: 12px; }
 details.other { margin-top: 28px; padding-top: 20px; box-shadow: 0 -1px 0 var(--hair); }
 details.other summary { cursor: pointer; color: var(--soft); font-size: .9375rem; }
 details.other form.armory { margin-top: 20px; padding-top: 0; box-shadow: none; }
@@ -129,6 +131,13 @@ footer a:hover { color: var(--gold); }
   :root { --pad: 22px; --r-card: 18px; --r-inner: 10px; }
   body { padding-top: 20px; }
   h1 { font-size: 1.4375rem; }
+  .brand:has(+ .local-consent) { margin-bottom: 12px; }
+  .brand:has(+ .local-consent) img { width: 32px; height: 32px; }
+  main.local-consent { padding: 16px; }
+  .local-consent .dest, .local-consent .scope, .local-consent .safe { margin-bottom: 8px; line-height: 1.45; }
+  .local-consent .actions { margin-top: 12px; }
+  .local-consent .decide .actions { flex-direction: row; margin-top: 8px; }
+  .local-consent .code { min-height: 52px; }
   .code { font-size: 1.5rem; letter-spacing: .32em; padding-left: calc(12px + .32em); }
 }
 @media (prefers-reduced-motion: reduce) { button, .code, .name, .region span { transition: none; } button:active { scale: none; } }

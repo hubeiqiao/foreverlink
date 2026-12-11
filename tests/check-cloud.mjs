@@ -950,7 +950,7 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       await page.getByRole('button', {name: 'Confirm link'}).click()
       assert.deepEqual(posts.at(-1), [host, 200])
       assert.equal(await page.getByRole('heading', {name: 'This browser is linked'}).count(), 1)
-      assert.match(await page.locator('main').textContent(), /Back in WoW, click Next in the guide.*Character: Fixture Beta/s)
+      assert.match(await page.locator('main').textContent(), /Go back to your AI app and click Connect.*Character: Fixture Beta/s)
 
     } finally { await browser.close() }
   })
@@ -1229,9 +1229,7 @@ await test('only tool calls spend questions and protocol has its own daily limit
   assert.ok(retry > 0 && retry <= 86400)
   const quota = await questionCapped.json()
   assert.equal(quota.error, 'daily_request_quota')
-  assert.ok(quota.error_description.includes('ForeverLink daily question limit'))
-  assert.ok(quota.error_description.includes(`midnight UTC (in about ${Math.ceil(retry / 3600)} hour`))
-  assert.ok(quota.error_description.includes('Protocol setup uses a separate allowance from questions.'))
+  assert.match(quota.error_description, new RegExp(`^You've used today's ForeverLink questions\\. They reset in about ${Math.ceil(retry / 3600)} hours?\\.$`))
 
   assert.equal((await mcp('ping')).status, 200)
   const protocolCapped = await mcp('ping')
@@ -1293,7 +1291,7 @@ await test('exempt and regular accounts share each service-wide MCP budget', () 
   assert.ok(Number(questionCapped.headers.get('Retry-After')) > 0)
   const questionQuota = await questionCapped.json()
   assert.equal(questionQuota.error, 'global_daily_requests')
-  assert.match(questionQuota.error_description, /ForeverLink daily service-wide question limit/)
+  assert.match(questionQuota.error_description, /^ForeverLink is busy for today\. Try again in about \d+ hours?\.$/)
 }, {...exemptVars, CLOUD_GLOBAL_DAILY_QUESTIONS: '1', CLOUD_GLOBAL_DAILY_PROTOCOL: '1', CLOUD_GLOBAL_DAILY_UPLOADS: '1'}))
 
 await test('global byte budget is shared across accounts', async () => {
@@ -1404,7 +1402,7 @@ await test('consent previews the escaped owner label or expiry before access is 
   assert.equal((await f.confirm(flow, ticket)).status, 302)
   const fallback = await f.preview(flow, await f.pair(b))
   assert.equal(fallback.status, 200)
-  assert.match(await fallback.text(), /Code expires.*UTC/)
+  assert.match(await fallback.text(), /Code works for \d+ more minutes?/)
 }))
 
 await test('each account links and caches its own Armory character', async () => {
@@ -1632,7 +1630,7 @@ const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.m
 const finishPost = (f, fields, headers, origin = host, decision = 'connect') =>
   f.fieldPost('/connect/finish', {...fields, decision}, {Origin: origin, ...headers})
 
-await test('fresh Chrome connects through the local helper and Cloud finish without the desktop shortcut', async t => {
+await test('fresh Chrome connects from the legacy issuer through the canonical helper', async t => {
   const require = createRequire(import.meta.url)
   let chromium
   try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
@@ -1644,6 +1642,8 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
     '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(file => file && existsSync(file))
   if (!executablePath) return t.skip('Chrome or Chromium is unavailable')
 
+  const helperCloud = 'https://mcp.wowforeverlink.com'
+  const issuer = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
   const temporary = await mkdtemp(join(tmpdir(), 'flk-connect-browser-'))
   const uploads = []
   let cloudRequest
@@ -1665,7 +1665,7 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
   try {
     bridge.listen(0, '127.0.0.1')
     await once(bridge, 'listening')
-    helper = spawn('python3', ['-m', 'tests.connect_browser_helper', temporary, host,
+    helper = spawn('python3', ['-m', 'tests.connect_browser_helper', temporary, helperCloud,
       'http://127.0.0.1:' + bridge.address().port], {cwd: project, env: {...process.env, FOREVER_WOW_DIR: ''}})
     exited = once(helper, 'close')
     const port = await Promise.race([
@@ -1683,14 +1683,20 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
 
     browser = await chromium.launch({executablePath, headless: true})
     await runtime(async f => {
-      cloudRequest = f.request
-      const client = await (await f.register(callbacks[0])).json()
-      const flow = f.flow(client)
+      cloudRequest = (path, init) => f.at(helperCloud, path, init)
+      const registration = await f.at(issuer, '/register', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({redirect_uris: [callbacks[0]], token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code', 'refresh_token']}),
+      })
+      assert.equal(registration.status, 201)
+      const client = await registration.json()
+      const flow = f.flow(client, callbacks[0], {resource: issuer + '/mcp'})
       const screenshotDir = process.env.FOREVERLINK_CONNECT_SCREENSHOTS
       const cloudPosts = []
       let callback
       const newPage = async locale => {
-        const context = await browser.newContext({locale})
+        const context = await browser.newContext({locale, viewport: {width: 375, height: 667}})
         assert.equal((await context.cookies()).length, 0, 'fresh browser context has no cookies')
         const page = await context.newPage()
         page.setDefaultTimeout(10_000)
@@ -1698,9 +1704,9 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
           const request = route.request()
           const url = new URL(request.url())
           if (url.origin === helperOrigin) return route.continue()
-          if (url.origin !== host) return route.abort()
+          if (url.origin !== issuer) return route.abort()
           const headers = await request.allHeaders()
-          const response = await f.request(url.pathname + url.search, {
+          const response = await f.at(issuer, url.pathname + url.search, {
             method: request.method(), headers, body: request.postDataBuffer() ?? undefined,
           })
           if (request.method() === 'POST') {
@@ -1715,11 +1721,16 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
           if (outgoing['set-cookie']) outgoing['set-cookie'] = response.headers.getSetCookie().join('\n')
           await route.fulfill({status: response.status, headers: outgoing, body: Buffer.from(await response.arrayBuffer())})
         })
-        await page.goto(host + flow)
+        await page.goto(issuer + flow)
         return {context, page}
       }
 
       const {context, page} = await newPage('en-US')
+      if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'legacy-consent-en-375.png')})
+      const pairBox = await page.getByRole('textbox', {name: 'Pairing code'}).boundingBox()
+      const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')}).getByRole('button', {name: 'Continue', exact: true}).boundingBox()
+      assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667,
+        `pairing fallback bottom at ${Math.ceil(continueBox.y + continueBox.height)} px`)
       await page.getByRole('link', {name: 'Approve on this computer'}).click()
       const approve = page.getByRole('button', {name: 'Allow and connect'})
       await approve.waitFor()
@@ -1735,6 +1746,7 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
       await approve.click()
       const finish = page.getByRole('button', {name: 'Connect', exact: true})
       await finish.waitFor()
+      assert.equal(new URL(page.url()).origin, issuer)
       assert.equal(new URL(page.url()).pathname, '/connect/finish')
       assert.equal(new URL(page.url()).search, '', 'receipt stays out of the Cloud finish URL')
       assert.equal(await page.getByText('FixtureAccount', {exact: true}).count(), 1)
@@ -1743,15 +1755,22 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
       ])
       assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200]])
       await Promise.all([
-        page.waitForResponse(response => response.url() === host + '/connect/finish'),
+        page.waitForResponse(response => response.url() === issuer + '/connect/finish'),
         finish.click(),
       ])
-      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200], [host, '/connect/finish', 302]])
+      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
       await page.getByText('Fixture callback').waitFor()
-      assert.ok(new URL(callback.headers.get('Location')).href.startsWith(callbacks[0] + '?'), 'registered callback')
-      const code = await f.callbackCode(callback)
+      const redirect = new URL(callback.headers.get('Location'))
+      assert.ok(redirect.href.startsWith(callbacks[0] + '?'), 'registered callback')
+      assert.equal(redirect.searchParams.get('iss'), issuer)
+      const code = redirect.searchParams.get('code')
       assert.ok(code, 'Cloud finish issued a callback code')
-      assert.equal((await f.exchange(client, code)).status, 200)
+      const exchange = origin => f.at(origin, '/token', {method: 'POST', body: new URLSearchParams({
+        client_id: client.client_id, redirect_uri: callbacks[0], code_verifier: verifier,
+        grant_type: 'authorization_code', code,
+      })})
+      assert.equal((await exchange(helperCloud)).status, 401)
+      assert.equal((await exchange(issuer)).status, 200)
       await context.close()
 
       for (const [locale, label, expired, restart, filename] of [
@@ -1759,6 +1778,13 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
         ['zh-CN', '在这台电脑上批准', '此请求已过期。', '回到 AI 应用重新点连接。', 'connect-expired-zh.png'],
       ]) {
         const {context, page} = await newPage(locale)
+        if (locale === 'zh-CN') {
+          if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'legacy-consent-zh-375.png')})
+          const pairBox = await page.getByRole('textbox', {name: '配对码'}).boundingBox()
+          const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')}).getByRole('button', {name: '继续', exact: true}).boundingBox()
+          assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667,
+            `Chinese pairing fallback bottom at ${Math.ceil(continueBox.y + continueBox.height)} px`)
+        }
         const link = page.getByRole('link', {name: label})
         const fragment = new URL(await link.getAttribute('href')).hash
         const id = new URLSearchParams(fragment.slice(1)).get('request')
@@ -1770,7 +1796,7 @@ await test('fresh Chrome connects through the local helper and Cloud finish with
         if (screenshotDir) await page.screenshot({path: join(screenshotDir, filename)})
         await context.close()
       }
-    }, connectVars, {modules})
+    }, {...connectVars, CLOUD_ORIGIN: helperCloud, CLOUD_LEGACY_ORIGINS: issuer}, {modules})
   } finally {
     try { await browser?.close() }
     finally {
@@ -1809,15 +1835,16 @@ await test('companion handoff labels a Grok loopback callback with the registere
   assert.equal((await f.exchange(client, code, {redirect_uri: redirect})).status, 200)
 }, connectVars))
 
-await test('same-PC gate defaults off and serves the main consent page byte for byte', () => runtime(async f => {
+await test('same-PC gate defaults off and serves pairing consent', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()
-  // Captured from main (72c31ed) with the same synthetic ChatGPT callback.
-  for (const [lang, baseline] of [['en', 'W-WNAl_u3xuKLr-D7CkfDC3gHDgyY9rCxF5NcTUoG8g'], ['zh-CN', 'UKXu-1Yaryyccgxf_KMyS7fTDc_C2CEytaGXfM4GqrQ']]) {
+  for (const lang of ['en', 'zh-CN']) {
     const legacy = await f.request(f.flow(client), {headers: {'Accept-Language': lang}})
     assert.equal(legacy.status, 200)
     assert.equal(legacy.headers.get('Set-Cookie'), null)
     assert.equal(legacy.headers.get('Referrer-Policy'), 'same-origin')
-    assert.equal(sha(await legacy.text()), baseline)
+    const html = await legacy.text()
+    assert.match(html, /<label for="pair">/)
+    assert.doesNotMatch(html, /local-consent"|handoff=/)
   }
   for (const path of ['/v1/connect/request', '/v1/connect/approve', '/connect/finish']) {
     assert.equal((await f.fieldPost(path, {}, {Origin: host})).status, 404)
@@ -1830,10 +1857,10 @@ await test('verified companion handoff previews without a snapshot and connects 
   const request = await startConnect(f, f.flow(client))
   const zh = await startConnect(f, f.flow(client), {...request.headers, 'Accept-Language': 'zh-CN'})
   for (const [html, approve, hint, next, armory] of [
-    [request.html, 'Approve on this computer', 'Nothing happened\\? Open .*ForeverLink Pairing.* on your computer and paste its pairing code here', 'Continue', 'No addon\\? Use your Armory character'],
-    [zh.html, '在这台电脑上批准', '没反应？打开电脑上的 .*ForeverLink 配对.*，粘贴配对码', '继续', '没装插件？使用英雄榜角色'],
+    [request.html, 'Approve on this computer', 'Approval didn’t work.*ForeverLink Pairing.*click Get pairing code', 'Continue', 'No addon\\? Use your Armory character'],
+    [zh.html, '在这台电脑上批准', '批准没成功.*ForeverLink Pairing.*获取配对码', '继续', '没装插件？使用英雄榜角色'],
   ]) {
-    assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<form[^>]*>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
+    assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<p class="hint approve-hint">[^]*?</p>\\s*<form[^>]*>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
     assert.doesNotMatch(html, /<details\b|<label for="pair"/)
   }
   const owner = await f.signUp()
@@ -1924,6 +1951,37 @@ await test('body-only landing refuses other browsers and issuers, and the origin
   assert.equal((await connectLanding(f, initiator, receipt)).status, 403)
 }, {...connectVars, CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example'}))
 
+await test('an unrelated origin cannot look up or approve a connect request', () => runtime(async f => {
+  const unrelated = 'https://unrelated.fixture.example'
+  const client = await (await f.register(callbacks[0])).json()
+  const request = await startConnect(f, f.flow(client))
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  const fields = {request_id: request.id, handoff: request.handoff, ...selectedFixture}
+  for (const path of ['/v1/connect/request', '/v1/connect/approve']) {
+    const response = await f.at(unrelated, path, {method: 'POST', headers: {
+      ...auth(owner.upload_token), 'Content-Type': 'application/json',
+    }, body: JSON.stringify(fields)})
+    assert.equal(response.status, 404)
+  }
+  const registry = await f.registry()
+  assert.equal(await registry.connectSummary(request.id, unrelated, request.handoff), null)
+  const record = await registry.connectRecord(request.id)
+  assert.equal(record.account, null)
+  assert.equal(record.receipt, null)
+}, {...connectVars, CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example'}))
+
+await test('expired browser consent and local finish render localized recovery pages', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const expired = await f.fieldPost(f.flow(client), {decision: 'cancel'}, {Origin: host})
+  assert.equal(expired.status, 403)
+  assert.match(expired.headers.get('Content-Type'), /^text\/html/)
+  assert.match(await expired.text(), /This sign-in expired[\s\S]*Go back to your AI app and click Connect again\./)
+  const missingCookie = await f.fieldPost('/connect/finish', {}, {Origin: loopbackOrigin, 'Accept-Language': 'zh-CN'})
+  assert.equal(missingCookie.status, 403)
+  assert.match(await missingCookie.text(), /授权已过期[\s\S]*请回到 AI 应用，重新点「连接」。/)
+}, connectVars))
+
 await test('one browser reuses each transaction and concurrent approvals choose one current owner', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()
   const other = await (await f.register(callbacks[1])).json()
@@ -1979,7 +2037,7 @@ await test('pending approval leaves the grant slot free and final limit errors a
   const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
   const limited = await finishPost(f, fields, request.headers)
   assert.equal(limited.status, 409)
-  assert.equal((await limited.json()).error, 'connection_limit')
+  assert.match(await limited.text(), /This account already has 16 connected apps[\s\S]*Remove ForeverLink from an app you no longer use/)
   await account.clearConnectFixtureGrant(0)
   assert.equal((await finishPost(f, fields, request.headers)).status, 302)
 }, connectVars))
@@ -2124,7 +2182,11 @@ await test('edge limiter rejects each enabled connect route before Durable Objec
   for (const path of ['/v1/connect/request', '/v1/connect/approve', '/connect/finish']) {
     const response = await f.fieldPost(path, {}, {Origin: host})
     assert.equal(response.status, 429)
-    assert.equal((await response.json()).error, 'edge_rate_limit')
+    if (path === '/connect/finish') {
+      assert.match(await response.text(), /Too many tries[\s\S]*Wait a minute, then click Connect again/)
+    } else {
+      assert.equal((await response.json()).error, 'edge_rate_limit')
+    }
   }
 }, {...connectVars, FIXTURE_BLOCK_CONNECT: '1'}))
 
@@ -2193,7 +2255,7 @@ await test('an unused companion account can link and answer tools before its fir
   assert.match(await preview.text(), /Waiting for your first save/)
   const confirmed = await confirmBrowser(f, url)
   assert.equal(confirmed.status, 200)
-  assert.match(await confirmed.text(), /Back in WoW, click Next in the guide/)
+  assert.match(await confirmed.text(), /Go back to your AI app and click Connect/)
   const cookie = {Cookie: confirmed.headers.get('Set-Cookie').split(';')[0]}
   const consent = await f.request(flow, {headers: {...cookie, 'Accept-Language': 'zh-CN'}})
   const consentPage = await consent.text()
@@ -2325,7 +2387,7 @@ await test('a linked browser connects with one Allow and no code', () => runtime
   assert.match(setCookie, /^__Host-flk_link=[\w-]{22}\.[\w-]{22}\.[\w-]{1,24}\.[\w-]{43}; Path=\/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax$/)
   const linkedPage = await linked.text()
   assert.match(linkedPage, /此浏览器已关联/)
-  assert.match(linkedPage, /回游戏点教程的「下一步」，或在 AI 里添加 https:\/\/mcp\.wowforeverlink\.com\/mcp 并点「允许读取」。/)
+  assert.match(linkedPage, /请回到 AI 应用点「连接」。/)
   assert.match(linkedPage, /Fixture&lt;A&gt;/)
   assert.equal((await f.request(linkUrl.slice(host.length))).status, 403, 'a link URL works once')
   const cookie = {Cookie: 'other=1; ' + setCookie.split(';')[0]}

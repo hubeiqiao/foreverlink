@@ -37,7 +37,8 @@ from cloud_client import (
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
+    DEFAULT_CLOUD_ORIGIN, NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config,
+    save_account_settings,
 )
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, refresh, upload_status
@@ -55,6 +56,7 @@ APPROVAL_STATUS = '/?approval=1'
 CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
 CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
+CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, 'https://foreverlink-cloud.hubeiqiao.workers.dev'}
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
 CONNECT_FINISH_HASH = b64encode(hashlib.sha256(CONNECT_FINISH_SCRIPT.encode()).digest()).decode('ascii')
@@ -83,7 +85,7 @@ TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
         'connect_intro': 'Now add ForeverLink in your AI app and click Connect. On the consent page, choose Approve on this computer.',
-        'code_intro': 'If nothing happens or your AI is on another device, get a pairing code below.',
+        'code_intro': 'If approval didn’t work or your AI is on another device, get a pairing code below.',
         'approving': 'Approving…',
         'character': '{name} · Level {level} · {job}',
         'unknown': 'Unknown',
@@ -101,19 +103,19 @@ TEXT = {
         'connected': lambda count: f'Connected apps: {count}',
         'busy': lambda minutes: f'Too many new codes this hour. Try again in {minutes} minute{"s" if minutes != 1 else ""}.',
         'offline': 'ForeverLink Cloud can’t be reached. Check your internet connection and try again.',
-        'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Download and run ForeverLink Setup from wowforeverlink.com.',
+        'setup': 'Your ForeverLink setup expired or isn’t finished. Run ForeverLink Setup again from wowforeverlink.com.',
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
         'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
         'waiting': 'After logging in, type /reload to save your character. This page updates by itself.',
         'checking': 'Checking for a save…',
-        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing.',
+        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing on your desktop.',
     },
     'zh': {
-        'lang': 'zh-CN', 'title': 'ForeverLink 配对',
+        'lang': 'zh-CN', 'title': 'ForeverLink 配对页',
         'connect_intro': '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
-        'code_intro': '如果点击后没反应，或 AI 在另一台设备上，请在下方获取配对码。',
+        'code_intro': '如果批准没成功，或 AI 在另一台设备上，请在下方获取配对码。',
         'approving': '正在批准…',
         'character': '{name} · {level} 级 · {job}',
         'unknown': '未知',
@@ -131,14 +133,14 @@ TEXT = {
         'connected': lambda count: f'已连接的应用：{count}',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
-        'setup': '这台电脑还没有设置 ForeverLink Cloud。请到 wowforeverlink.com/zh 下载并运行 ForeverLink 安装程序。',
+        'setup': 'ForeverLink 设置已过期或尚未完成。请到 wowforeverlink.com/zh 重新运行 ForeverLink 安装程序。',
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
         'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
         'waiting': '登录角色后输入 /reload 保存角色信息，这里会自动更新。',
         'checking': '正在检查存档…',
-        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击 ForeverLink Pairing。',
+        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink Pairing。',
     },
 }
 
@@ -601,9 +603,13 @@ def complete_connect(path, data, config, account, player, scope, request):
     receipt = result.get('receipt')
     if not isinstance(receipt, str) or not CONNECT_SECRET.fullmatch(receipt):
         raise ValueError('Invalid connection receipt.')
+    finish_origin = result.get('finish_origin', config.origin)
+    if not isinstance(finish_origin, str) or (finish_origin != config.origin and
+            not {finish_origin, config.origin} <= CONNECT_ISSUERS):
+        raise ValueError('Invalid connection finish origin.')
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account)
-    return receipt, provider
+    return receipt, provider, finish_origin
 
 
 def retire_previous_account(path, data, scope):
@@ -1097,19 +1103,20 @@ class Handler(BaseHTTPRequestHandler):
                     raise NoCharacterSave
                 if player.id != character:
                     return self.connect_message(409, copy['changed'], retry=True)
-                receipt, provider = complete_connect(self.server.config, data, config, account, player, scope, request)
+                receipt, provider, finish_origin = complete_connect(
+                    self.server.config, data, config, account, player, scope, request)
                 self.server.connected[request.request_id] = request.expires
                 request.handoff = ''
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             return self.connect_error(error, t, copy)
         label = copy['desktop_app'] if provider == DESKTOP_PROVIDER else provider
         return self.connect_page(200, t, copy['returning'].format(provider=label), f"""<form id="connect-finish" method="post" target="_top"
-action="{escape(config.origin)}/connect/finish">
+action="{escape(finish_origin)}/connect/finish">
 <input type="hidden" name="request" value="{request.request_id}">
 <input type="hidden" name="receipt" value="{receipt}">
 <noscript><button class="primary" type="submit">{escape(copy['continue'])}</button></noscript>
 </form>
-<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=config.origin, script_hash=CONNECT_FINISH_HASH)
+<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=finish_origin, script_hash=CONNECT_FINISH_HASH)
 
     def approve(self, session, t):
         try:
@@ -1211,7 +1218,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
         if sys.platform == 'darwin' and mac_port_in_use(port):
             return report_port_busy(port, report_errors)
         if report_errors:
-            print('ForeverLink Pairing is not running yet. The companion starts it at sign-in.', file=sys.stderr)
+            print('ForeverLink Pairing is not running yet. The helper starts it at sign-in.', file=sys.stderr)
         return 1
     try:
         server = PairingServer(config, port)

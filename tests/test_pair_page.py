@@ -874,7 +874,7 @@ class PairingPageTests(Settings):
         self.assertIn('无法连接 ForeverLink Cloud', page)
         self.settings.write_text(json.dumps({'mode': 'local'}))
         _, page = self.call('GET', '/')
-        self.assertIn('Download and run ForeverLink Setup from wowforeverlink.com', page)
+        self.assertIn('Run ForeverLink Setup again from wowforeverlink.com', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
         self.authorize()

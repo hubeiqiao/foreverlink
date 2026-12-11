@@ -225,11 +225,10 @@ class GuideTest(unittest.TestCase):
                             app = page.rsplit('-', 1)[0]
                             if app in plugin_tabs:
                                 self.assertEqual(copy, url)
-                                primary, fallback = body.split('\n')
-                                self.assertIn('wowforeverlink.com/download/plugin', primary)
-                                self.assertIn(plugin_tabs[app], primary)
-                                self.assertIn('Connect', primary)
-                                self.assertIn('无法上传？' if lang == 'zh' else 'No upload?', fallback)
+                                self.assertIn('wowforeverlink.com/download/plugin', body)
+                                self.assertIn(plugin_tabs[app], body)
+                                self.assertIn('No upload? Customize → Connectors → Add custom connector.', body)
+                                self.assertIn('Paste the URL below, then Connect.', body)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
                             limit = 3 if copy else 4

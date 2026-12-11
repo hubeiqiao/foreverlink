@@ -355,7 +355,7 @@ class InstallerTest(unittest.TestCase):
             else:
                 self.assertNotIn('cloud_identities', settings)
         else:
-            open_guide.assert_called_once_with(config, None)
+            open_guide.assert_called_once_with(config, 'https://wowforeverlink.com/#connect')
             config_data = load_config(config)
             self.assertEqual((config_data.game, config_data.account, config_data.write_token), (game, account, TOKEN))
             self.assertNotIn('account_pending', settings)
@@ -494,7 +494,7 @@ class InstallerTest(unittest.TestCase):
         hint = '完全退出再重新启动' if language == 'zh-CN' else 'quit it completely and reopen it'
         self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)
-        self.assertIn('ForeverLink Pairing', t['shortcut'])
+        self.assertIn('ForeverLink Pairing', t['config'] + t['shortcut'])
 
     def test_tasklist_filters_for_the_three_wow_images(self):
         images = ('Wow.exe', 'WowClassic.exe', 'WowForever.exe')

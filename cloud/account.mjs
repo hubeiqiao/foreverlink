@@ -21,11 +21,12 @@ const liveFresh = 5_000
 const recentQuestion = 15 * 60_000
 const batchSize = {read: 8, protocol: 8, upload: 4, status: 12}
 const accountRequestLimit = {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 120}
-const mcpQuotaLabel = {read: 'question', protocol: 'protocol request'}
-function mcpQuotaMessage(limit, seconds) {
+function mcpQuotaMessage(lane, seconds, shared = false) {
   const hours = Math.ceil(seconds / 3600)
-  return `${limit} reached. It resets at midnight UTC (in about ${hours} ${hours === 1 ? 'hour' : 'hours'}). ` +
-    'Protocol setup uses a separate allowance from questions.'
+  const wait = `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  if (lane === 'read') return shared ? `ForeverLink is busy for today. Try again in ${wait}.`
+    : `You've used today's ForeverLink questions. They reset in ${wait}.`
+  return `ForeverLink daily ${shared ? 'service-wide ' : ''}protocol request limit reached. Try again in ${wait}.`
 }
 const uploadFreshnessInterval = 60 * 60_000
 const fallbackInterval = (env, usage) => env.CLOUD_LIVE_MODE === 'polling' || Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
@@ -651,9 +652,9 @@ export class CloudAccount extends DurableObject {
     const elevated = this.#exempt && (lane === 'read' || lane === 'upload')
     const limit = Math.max(accountRequestLimit[lane](this.env), elevated ? 5_000 : 0)
     const remaining = limit - (usage[lane] ?? 0)
-    const label = mcpQuotaLabel[lane]
+    const mcpLane = lane === 'read' || lane === 'protocol'
     if (remaining < 1) {
-      const message = label ? mcpQuotaMessage(`ForeverLink daily ${label} limit`, reset)
+      const message = mcpLane ? mcpQuotaMessage(lane, reset)
         : 'Daily request quota reached. It resets at midnight UTC.'
       return rateLimited('daily_request_quota', message, reset)
     }
@@ -668,7 +669,7 @@ export class CloudAccount extends DurableObject {
       const target = needed ? Math.max(needed, 512 << 10) : 0
       const budget = await registry(this.env).reserveData(lane, wanted, needed, target)
       if (budget.error) {
-        const message = label ? mcpQuotaMessage(`ForeverLink daily service-wide ${label} limit`, budget.retry)
+        const message = mcpLane ? mcpQuotaMessage(lane, budget.retry, true)
           : 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.'
         return fail(503, budget.error, message, {'Retry-After': String(budget.retry)})
       }

@@ -36,8 +36,8 @@ const page = async path => {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
-    const isHome = ['/', '/zh', '/index.html'].includes(pathname)
-    assert.equal(scripts.length, isHome ? 2 : 1, path)
+    const hasPlatformScript = ['/', '/zh', '/index.html', '/guide', '/zh/guide'].includes(pathname)
+    assert.equal(scripts.length, hasPlatformScript ? 2 : 1, path)
     const hashes = scripts.map(([attributes, script]) => {
       assert.equal(attributes, '', path)
       return "'sha256-" + createHash('sha256').update(script).digest('base64') + "'"
@@ -110,7 +110,9 @@ const sharedScripts = executableScripts(en)
 assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
 assert.deepEqual(executableScripts(zh), sharedScripts)
-for (const html of [guideEn, guideZh, downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const html of [downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+assert.deepEqual(executableScripts(guideEn), executableScripts(guideZh))
+assert.ok(executableScripts(guideEn)[1][1].includes("getElementById('os-mac').checked = true"))
 for (const [prefix, lang, win, mac, copy] of [
   ['', 'en', downloadWinEn, downloadMacEn, ['Download didn’t start? Try again', 'More info', 'Run anyway', 'Return']],
   ['/zh', 'zh', downloadWinZh, downloadMacZh, ['下载没开始？点此重试', '更多信息', '仍要运行', '回车']],
@@ -120,7 +122,7 @@ for (const [prefix, lang, win, mac, copy] of [
   assert.ok(win.includes(`/guide/install-${lang}.webp`), lang)
   for (const label of copy.slice(1, 3)) assert.ok(win.includes(label), lang)
   assert.doesNotMatch(mac, /http-equiv="refresh"/, lang)
-  assert.ok(mac.includes(`<strong>${copy[3]}</strong>`), lang)
+  assert.ok(mac.includes(copy[3]), lang)
   for (const html of [win, mac]) {
     assert.ok(html.includes(`class="btn gold choose-ai" href="${prefix || '/'}#connect"`), lang)
     assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
@@ -128,8 +130,8 @@ for (const [prefix, lang, win, mac, copy] of [
 }
 const demoIds = ['gold', 'fight', 'ready', 'auction']
 for (const [home, guidePath, labels, question, answer, count, topics, lead, goldFirst, gameTitle, headings] of [
-  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Elixir of the Mongoose.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
-  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '做猫鼬药剂。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
+  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Elixir of the Mongoose.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude, Gemini or Grok/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
+  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '做猫鼬药剂。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi 工作、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -205,14 +207,14 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, restart
     first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
     craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     armory: 'Which of my gear has no enchant?', features: 'gear, talents, stats and professions',
-    restart: 'If WoW is open, quit and reopen it.',
+    restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
   },
   {
     lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
     first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
     craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     armory: '我哪几件装备没附魔？', features: '装备、天赋、属性和专业技能',
-    restart: '如果游戏开着，请完全退出再重新打开。',
+    restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
   },
 ]) {
   const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
@@ -229,7 +231,7 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, restart
   assert.ok(connect.indexOf('id="start"') > connect.indexOf('class="block approval"'), 'the Armory comes after the main flow')
   const ask = guide.match(/<section class="guide-step" id="guide-ask">([\s\S]*?)<\/section>/)[1]
   assert.ok(ask.indexOf(`<li>${first}</li>`) >= 0 && ask.indexOf(first) < ask.indexOf(`<li>${craft}</li>`), lang)
-  for (const pic of ['install', 'mac2']) {
+  for (const pic of ['install', 'mac1']) {
     const illustration = guide.match(new RegExp(`<img src="/guide/${pic}-${lang}\\.webp"[^>]*>`))[0]
     const copy = guide.split(illustration)[0].split('<div class="block-text">').at(-1)
     assert.ok(copy.includes(`<p class="block-note">${restart}</p>`), pic)
@@ -398,6 +400,10 @@ async function checkSetupInChrome() {
           assert.equal(await panels.getAttribute('id'), `demo-panel-${id}`, path)
           assert.ok(await panels.evaluate(panel => panel.scrollWidth <= panel.clientWidth), path)
         }
+        if (width === 375) {
+          assert.ok(await homepage.locator('.top .nav-guide').isVisible(), path)
+          assert.equal(await homepage.locator('.top nav a[href$="#hosting"]').isVisible(), false, path)
+        }
         await homepage.locator('#demo-gold').press('ArrowRight')
         assert.ok(await homepage.locator('#demo-panel-fight').isVisible(), path)
         if (os === 'windows') {
@@ -427,6 +433,8 @@ async function checkSetupInChrome() {
           await next.locator('.copy-button').click()
           assert.equal(await homepage.evaluate(() => window.copied), mac, path)
           assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
+          await homepage.goto(origin + guidePath)
+          assert.ok(await homepage.locator('#os-mac').isChecked(), path)
         } else {
           await cta.click()
           assert.equal(homepage.url(), origin + guidePath)
@@ -579,7 +587,7 @@ const pictureGuides = [
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
     apps: ['doubao', 'kimi'],
-    headings: ['安装助手', '豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问'],
+    headings: ['安装 ForeverLink 客户端', '豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
@@ -589,9 +597,11 @@ for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
     const steps = panel.match(/<ol class="steps">(.*?)<\/ol>/s)[1]
     assert.match(panel, new RegExp(`<div class="url">.*?<code tabindex="0">${MCP_URL}</code>.*?class="copy-button"`, 's'))
     assert.match(steps, /Plugins.*Add.*Add custom MCP server.*OAuth.*Connect/s)
-    assert.match(steps, lang === 'en' ? /paid ChatGPT plan/ : /需要付费套餐/)
+    const note = panel.indexOf(lang === 'en' ? 'Needs a paid ChatGPT plan.' : '需要 ChatGPT 付费账号。')
+    assert.ok(note >= 0 && note < panel.indexOf('<ol class="steps">'))
+    assert.doesNotMatch(steps, /Name it <strong>ForeverLink|名称填 <strong>ForeverLink|@ForeverLink/)
     assert.doesNotMatch(steps, /upload|archive|ForeverLink-plugin|上传/i)
-    const desktop = panel.match(/<p class="fallback">(.*?)<\/p>/s)[1]
+    const desktop = [...panel.matchAll(/<p class="fallback">(.*?)<\/p>/gs)].at(-1)[1]
     assert.equal(desktop, lang === 'en'
       ? 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.'
       : '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。')
@@ -604,9 +614,9 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   assert.ok(html.includes(`<a href="${other}" hreflang=`), 'switch to the other picture guide')
   assert.ok(html.includes(`href="${home}#connect"`), 'use the localized home setup for other assistants')
   const homeHtml = home === '/' ? en : zh
-  assert.ok(homeHtml.includes(`<a class="hide" href="${path}"`), 'home desktop nav links to the picture guide')
+  assert.ok(homeHtml.includes(`<a class="nav-guide" href="${path}"`), 'home desktop nav links to the picture guide')
   const images = html.match(/<img src="\/guide\/[^>]*>/g) ?? []
-  const imageIds = ['install', 'mac2', ...apps, 'ask']
+  const imageIds = ['install', 'mac1', ...apps, 'ask']
   assert.equal(images.length, imageIds.length, path)
   for (const id of imageIds) {
     const src = `/guide/${id}-${lang}.webp`
@@ -820,8 +830,8 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 }
 
 for (const [lang, home, guide, [approve, allow, finish, summary, fallback]] of [
-  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', '<span class="fake-btn">Connect</span>', 'Button did nothing?', 'click <strong>Continue</strong>, then <strong>Allow read access</strong>']],
-  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '<span class="fake-btn">连接</span>', '点了没反应？', '点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>']],
+  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', '<span class="fake-btn">Connect</span>', 'Approval didn’t work?', 'click <strong>Continue</strong>, then <strong>Allow read access</strong>']],
+  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '<span class="fake-btn">连接</span>', '批准没成功？', '点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>']],
 ]) {
   for (const html of [home, guide]) {
     const screens = html.match(/<ol class="screens">([\s\S]*?)<\/ol>/)[1]
