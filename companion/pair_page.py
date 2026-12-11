@@ -1143,12 +1143,12 @@ def report_port_busy(port, report_errors):
     return PORT_BUSY
 
 
-def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True):
-    """Open ForeverLink Pairing in the browser. Without a running companion, serve it here for half an hour."""
+def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True, destination=None):
+    """Open the setup destination once Pairing is reachable, defaulting to the local page."""
     deadline = time.monotonic() + wait
     while True:
         if url := launch_url(config, port):
-            return 0 if webbrowser.open(url) else 1
+            return 0 if webbrowser.open(destination or url) else 1
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -1170,7 +1170,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
     worker.start()
     try:
         url = launch_url(config, server.port)
-        if not url or not webbrowser.open(url):
+        if not url or not webbrowser.open(destination or url):
             return 1
         print('ForeverLink Pairing is open. Leave this window open while pairing.')
         worker.join(linger)

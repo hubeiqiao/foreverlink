@@ -6,12 +6,12 @@ import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
 const rendered = new Map()
-const render = (path, selection, version) => {
+const render = (path, selection) => {
   const key = selection ? path + '?' + selection : path
   const cached = rendered.get(key)
-  if (cached && cached.version === version) return cached.body
-  const body = html[path](selection, version)
-  rendered.set(key, {body, version})
+  if (cached) return cached
+  const body = html[path](selection)
+  rendered.set(key, body)
   return body
 }
 const isHome = path => path === '/' || path === '/zh'
@@ -37,14 +37,14 @@ async function scriptHash(script) {
 }
 
 let pageScriptHashes
-async function pageResponse(request, path, selection, version) {
+async function pageResponse(request, path, selection) {
   const headers = {'Cache-Control': 'public, max-age=300'}
   if (Object.hasOwn(pages, path)) {
     pageScriptHashes ??= Promise.all([copyScript, downloadScript].map(scriptHash))
     const [copyHash, downloadHash] = await pageScriptHashes
     headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${copyHash}${isHome(path) ? ' ' + downloadHash : ''}`
   }
-  return respond(request, render(path, selection, version), 200, 'text/html; charset=utf-8', headers)
+  return respond(request, render(path, selection), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -132,13 +132,6 @@ const isRecord = value => value != null && typeof value === 'object' && !Array.i
 const manifestName = 'helper-manifest.json'
 const tagAsset = (tag, name) => `${releases}/download/${tag}/${name}`
 const manifests = new WeakMap()
-
-// Reuse the verified version behind /download/latest when warm. A homepage visit needs no GitHub request.
-function cachedDownloadVersion(upstream) {
-  const state = manifests.get(upstream)
-  const tag = state?.manifests[0]?.tag
-  if (tag && Date.now() - state.checked < 60_000 && /^v\d+\.\d+\.\d+$/.test(tag)) return tag
-}
 
 async function manifestsFor(upstream) {
   const now = Date.now()
@@ -295,7 +288,7 @@ export function handle(request, assets = {}) {
   if (path in html) {
     if (isHome(path)) {
       const source = url.searchParams.get('source') === 'armory' ? 'armory' : undefined
-      return pageResponse(request, path, source, cachedDownloadVersion(assets.upstream || fetch))
+      return pageResponse(request, path, source)
     }
     const macGuide = (path === '/guide' || path === '/zh/guide') && url.searchParams.get('os') === 'mac'
     return pageResponse(request, path, macGuide ? 'mac' : undefined)

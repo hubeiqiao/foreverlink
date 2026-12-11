@@ -75,6 +75,7 @@ for (const button of document.querySelectorAll('.copy-button')) {
       if (!copySelection(value)) return
     }
     label.textContent = button.dataset.copied
+    button.dispatchEvent(new Event('copied', {bubbles: true}))
     clearTimeout(reset)
     reset = setTimeout(() => { label.textContent = idle }, 1500)
   })
@@ -83,16 +84,60 @@ for (const button of document.querySelectorAll('.copy-button')) {
 `
 
 export const downloadScript = `
-const platform = navigator.userAgentData?.platform || navigator.platform
-const os = /^win/i.test(platform) ? 'windows'
-  : /^mac/i.test(platform) && navigator.maxTouchPoints < 2 ? 'mac' : null
-if (os) {
-  const primary = document.querySelector('.download-primary')
-  const link = document.querySelector('.download-links [data-os="' + os + '"]')
-  primary.href = link.href
-  primary.firstElementChild.textContent = link.dataset.download
-  link.hidden = true
+const actions = document.querySelector('.hero-actions')
+const start = actions.querySelector('.download-start')
+const primary = actions.querySelector('.download-primary')
+const alternatives = [...actions.querySelectorAll('[data-download-os]')]
+const windowsNext = actions.querySelector('.windows-next')
+const macCommand = actions.querySelector('.mac-command')
+const macNext = actions.querySelector('.mac-next')
+const macHint = actions.querySelector('.mac-hint')
+
+function selectOS(os) {
+  actions.dataset.os = os
+  primary.href = alternatives.find(link => link.dataset.downloadOs === os).href
+  primary.replaceChildren(actions.querySelector('template[data-os="' + os + '"]').content.cloneNode(true))
+  for (const link of alternatives) link.hidden = link.dataset.downloadOs === os
+  actions.querySelector('.download-links').hidden = false
+  actions.querySelector('.download-note').hidden = true
+  if (os === 'mac') {
+    primary.setAttribute('aria-controls', macCommand.id)
+    primary.setAttribute('aria-expanded', String(!macCommand.hidden))
+  } else {
+    primary.removeAttribute('aria-controls')
+    primary.removeAttribute('aria-expanded')
+  }
 }
+
+function handleDownload(event, os) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (os === 'mac') {
+    event.preventDefault()
+    if (actions.dataset.os !== os) selectOS(os)
+    macCommand.hidden = false
+    primary.setAttribute('aria-expanded', 'true')
+    macCommand.querySelector('.copy-button').focus({preventScroll: true})
+  } else if (os === 'windows') {
+    if (actions.dataset.os !== os) selectOS(os)
+    macCommand.hidden = true
+    actions.dataset.downloaded = ''
+    start.inert = true
+    windowsNext.inert = false
+    windowsNext.querySelector('h2').focus({preventScroll: true})
+  }
+}
+
+primary.addEventListener('click', event => handleDownload(event, actions.dataset.os))
+for (const link of alternatives) link.addEventListener('click', event => handleDownload(event, link.dataset.downloadOs))
+macCommand.addEventListener('copied', () => {
+  macHint.textContent = macHint.dataset.next
+  macNext.hidden = false
+})
+
+const platform = navigator.userAgentData?.platform || navigator.platform
+const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+if (!mobile && /^win/i.test(platform)) selectOS('windows')
+else if (!mobile && /^mac/i.test(platform) && navigator.maxTouchPoints < 2) selectOS('mac')
 `
 
 // Supported addons (README "Addons"). [icon, name, link, unlocks en, unlocks zh, tier]
@@ -118,7 +163,7 @@ const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
   description: `Ask ${englishAssistants} about your WoW Forever character’s gear, bags, gold, quests and raid prep. Read-only, near-live and free.`,
-  nav: [['/guide', 'Guide'], ['#hosting', 'Hosting'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
+  nav: [['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
@@ -142,8 +187,17 @@ const en = {
     ],
   },
   feats: [['Boss fight reviews', 'Your own and your group’s boss fights from the last 14 days.'], ['Read-only', 'It can’t change your character or play the game.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.']],
-  download: {label: 'Download', windows: 'Download for Windows', mac: 'Download for Mac', guide: 'Setup guide', hosting: 'Hosting options'},
-  check: ['Free', 'Open source'],
+  download: {
+    guide: 'Setup guide', windows: 'Download for Windows', mac: 'Download for macOS',
+    alternate: {windows: 'Windows instead?', mac: 'macOS instead?'},
+    note: 'Install on the Windows PC or Mac you play on.',
+    open: 'Open ForeverLinkSetup.exe',
+    smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
+    smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
+    paste: 'Paste in Terminal', pasteNext: 'Paste in Terminal and press Return.',
+    restart: 'After setup, fully quit and reopen WoW.',
+    choose: 'Choose your AI', again: 'Download again',
+  },
   appNames: englishAppNames,
   answersTitle: 'Ask anything about your character',
   answers: [
@@ -235,7 +289,7 @@ const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
   description: '让 ChatGPT、Claude、WorkBuddy、豆包、千问办公、Kimi 工作直接读懂你的《魔兽世界：无限》角色：装备、背包、金币、任务、团本准备。只读，近实时，免费。',
-  nav: [['/zh/guide', '教程'], ['#hosting', '部署方式'], ['#addons', '插件'], ['#faq', '问答']],
+  nav: [['/zh/guide', '教程'], ['#hosting', '自部署'], ['#addons', '插件'], ['#faq', '问答']],
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
@@ -259,8 +313,17 @@ const zh = {
     ],
   },
   feats: [['首领战复盘', '查看近 14 天的个人和团队战斗记录。'], ['只读', '不会改动角色，也不会替你操作。'], ['近实时', '你一问，AI 就去查最新数据。'], ['你的角色', '装备、背包、任务、金币和拍卖。']],
-  download: {label: '下载', windows: '下载 Windows 版', mac: '下载 Mac 版', guide: '安装教程', hosting: '部署方式'},
-  check: ['免费', '开源'],
+  download: {
+    guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '下载 macOS 版',
+    alternate: {windows: '用 Windows？', mac: '用 Mac？'},
+    note: '请在玩游戏的 Windows 电脑或 Mac 上安装。',
+    open: '打开 ForeverLinkSetup.exe',
+    smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
+    smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
+    paste: '粘贴到「终端」运行', pasteNext: '粘贴到「终端」，然后按回车。',
+    restart: '装好后完全退出游戏，再重新打开。',
+    choose: '选择你的 AI', again: '重新下载',
+  },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
   answers: [
@@ -424,7 +487,7 @@ ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="${t.path}"><img src="${ICON}" alt="" width="26" height="26">ForeverLink</a>
-  <nav>${t.nav.map(([href, label]) => `<a class="hide" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>${t.navCta ? `<a class="pill" href="${t.path}#connect">${t.navCta}</a>` : ''}</nav>
+  <nav>${t.nav.map(([href, label]) => `<a class="${href === '#hosting' ? 'nav-hosting' : 'hide'}" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>${t.navCta ? `<a class="pill" href="${t.path}#connect">${t.navCta}</a>` : ''}</nav>
 </div></header>
 ${body}
 <footer><div class="wrap">
@@ -490,7 +553,47 @@ function hosting(t, lang) {
 </div></section>`
 }
 
-export function home(t, source = 'addon', version) {
+const windowsGlyph = svgLogo('M2 2h9.4v9.4H2zM12.6 2H22v9.4h-9.4zM2 12.6h9.4V22H2zM12.6 12.6H22V22h-9.4z')
+const macGlyph = svgLogo('M17.05 12.3c.03-2.07 1.69-3.08 1.77-3.13-.97-1.42-2.47-1.61-3-1.63-1.26-.13-2.47.75-3.11.75-.65 0-1.64-.74-2.7-.71-1.36.02-2.63.8-3.33 2.01-1.44 2.5-.37 6.18 1.03 8.21.7 1 1.52 2.12 2.59 2.08 1.05-.04 1.45-.68 2.72-.68 1.26 0 1.62.68 2.73.65 1.13-.02 1.85-1.02 2.54-2.03.8-1.16 1.13-2.3 1.15-2.36-.03-.01-2.36-.9-2.39-3.16zM15 6.2c.58-.7.97-1.67.86-2.65-.84.04-1.88.57-2.5 1.26-.54.6-1.02 1.57-.89 2.5.96.07 1.95-.48 2.53-1.11z')
+const lineGlyph = path => `<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`
+const guideGlyph = lineGlyph('M12 6v14m0-14C9 4 6 3.5 3 5v14c3-1.5 6-1 9 1m0-14c3-2 6-2.5 9-1v14c-3-1.5-6-1-9 1')
+const setupGlyphs = [
+  lineGlyph('M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5'),
+  lineGlyph('M10 7H6a5 5 0 0 0 0 10h4m4-10h4a5 5 0 0 1 0 10h-4m-6-5h8'),
+  lineGlyph('M12 22s8-3 8-10V6l-8-3-8 3v6c0 7 8 10 8 10zm-3-10 2 2 4-4'),
+]
+
+function heroActions(download, guide, lang) {
+  const choose = style => `<a class="btn ${style} choose-ai" href="#connect">${download.choose}<span class="arrow" aria-hidden="true">→</span></a>`
+  return `<div class="hero-actions">
+    <div class="download-start">
+      <a class="btn gold download-primary" href="${guide}">${guideGlyph}<span>${download.guide}</span></a>
+      <div class="mac-command" id="hero-mac" hidden>
+        ${copyValue(lang, 'mac', macCommand, 'scroll-pre')}
+        <p class="mac-hint" data-next="${download.pasteNext}">${download.paste}</p>
+        <div class="mac-next" hidden><p>${download.restart}</p>${choose('ghost')}</div>
+      </div>
+      <p class="download-note">${download.note}</p>
+      <div class="download-links" hidden>
+        <a href="/download/windows" data-download-os="windows" hidden>${download.alternate.windows}</a>
+        <a href="${guide}?os=mac#install" data-download-os="mac" hidden>${download.alternate.mac}</a>
+        <a href="${guide}">${download.guideLink ?? download.guide} <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <div class="windows-next" inert>
+      <h2 tabindex="-1">${download.open}</h2>
+      <div class="windows-instructions">
+        <div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${download.smartScreenAlt}" loading="lazy"></div>
+        <div><p>${download.smartScreen}</p><p>${download.restart}</p></div>
+      </div>
+      <div class="windows-actions">${choose('gold')}<a href="/download/windows">${download.again}</a></div>
+    </div>
+    <template data-os="windows">${windowsGlyph}<span>${download.windows}</span></template>
+    <template data-os="mac">${macGlyph}<span>${download.mac}</span></template>
+  </div>`
+}
+
+export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const setupApps = lang === 'en' ? englishAppIds : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
   const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
@@ -501,17 +604,7 @@ export function home(t, source = 'addon', version) {
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
   <p class="sub">${t.lead}</p>
-  <div class="cta">
-    <a class="btn gold download-primary" href="#connect"><span>${download.label}</span><span class="arrow" aria-hidden="true">↓</span></a>
-    <div class="download-links">
-      <a href="/download/windows" data-os="windows" data-download="${download.windows}">Windows</a>
-      <a href="${guidePath}?os=mac#install" data-os="mac" data-download="${download.mac}">macOS</a>
-      <a href="${guidePath}">${download.guide}</a>
-      <a href="#hosting">${download.hosting}</a>
-    </div>
-  </div>
-  <ol class="quick-start">${t.quickStart.map((step, i) => `<li>${i ? '<span class="flow-arrow" aria-hidden="true">→</span>' : ''}${step}</li>`).join('')}</ol>
-  <ul class="check">${t.check.map(c => `<li>${c}</li>`).join('')}${version ? `<li>${version}</li>` : ''}</ul>
+  ${heroActions(download, guidePath, lang)}
   <div class="stage">
     <div class="sheet">
       <div class="who">${tile('classicon_hunter')}<div><b>Demohunter</b><span>${stage.line}</span></div></div>
@@ -540,6 +633,7 @@ export function home(t, source = 'addon', version) {
 
 <section id="connect"><div class="wrap">
   <h2 class="head reveal">${t.connectTitle}</h2>
+  <ol class="connect-steps">${t.quickStart.map((step, i) => `<li>${i ? '<span class="flow-arrow" aria-hidden="true">→</span>' : ''}<div>${setupGlyphs[i]}<span>${step}</span></div></li>`).join('')}</ol>
   <div class="source reveal" id="start">
     <input class="sr" type="radio" name="src" id="src-addon"${source === 'addon' ? ' checked' : ''}>
     <input class="sr" type="radio" name="src" id="src-armory"${source === 'armory' ? ' checked' : ''}>
@@ -679,8 +773,8 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 export const content = {en, zh}
 export const pages = {
-  '/': (source, version) => home(en, source, version),
-  '/zh': (source, version) => home(zh, source, version),
+  '/': source => home(en, source),
+  '/zh': source => home(zh, source),
   '/guide': os => guide(en, zh.guideLink[0], os),
   '/zh/guide': os => guide(zh, en.guideLink[0], os),
 }
