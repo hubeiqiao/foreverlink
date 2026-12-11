@@ -82,6 +82,19 @@ for (const button of document.querySelectorAll('.copy-button')) {
 }
 `
 
+export const downloadScript = `
+const platform = navigator.userAgentData?.platform || navigator.platform
+const os = /^win/i.test(platform) ? 'windows'
+  : /^mac/i.test(platform) && navigator.maxTouchPoints < 2 ? 'mac' : null
+if (os) {
+  const primary = document.querySelector('.download-primary')
+  const link = document.querySelector('.download-links [data-os="' + os + '"]')
+  primary.href = link.href
+  primary.firstElementChild.textContent = link.dataset.download
+  link.hidden = true
+}
+`
+
 // Supported addons (README "Addons"). [icon, name, link, unlocks en, unlocks zh, tier]
 const addons = [
   ['inv_misc_book_09', 'Questie', CF + 'questie', 'Quest chains, prerequisites and givers', '任务链、前置任务和任务发布人', 'rec'],
@@ -110,14 +123,26 @@ const en = {
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
   stage: {
-    line: 'Level 60 Hunter', sync: 'Synced 28 s ago', question: 'Am I ready for Onyxia’s Lair?', tool: 'ForeverLink · readiness · read-only',
-    answer: 'Almost. You’re attuned and the Drakefire Amulet is in your bags. Fix fire resistance first.',
-    rows: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']],
+    line: 'Level 60 Hunter', sync: 'Synced 28 s ago', sample: 'Sample data', topics: 'Example questions',
+    demos: [
+      ['fight', 'My fight', 'How did my last boss fight go?', 'combat · encounters',
+        '<strong>Onyxia defeated in 3:42.</strong> Next pull, stay on her flank to avoid Flame Breath and keep shooting through the final stretch.',
+        [['ability_marksmanship', 'Personal DPS', '568', ''], ['ability_hunter_quickshot', 'Cast uptime', '74%', ''], ['spell_fire_fire', '1 death at 2:58', 'Flame Breath', 'fix']]],
+      ['raid', 'Raid', 'How did my raid do on the last boss?', 'combat · group',
+        '<strong>Onyxia defeated in 3:42 at 5,280 raid DPS.</strong> Demohunter died to Flame Breath at 2:58. Tankmate died to a melee hit at 3:33. Ask for an anonymous review to share.',
+        [['spell_frost_frostbolt02', 'Top damage', 'Frostcaster · 812 DPS', ''], ['spell_holy_heal', 'Top healing', 'Healbot · 604 HPS', '']]],
+      ['ready', 'Readiness', 'Am I ready for Onyxia’s Lair?', 'readiness · raid',
+        '<strong>You can enter.</strong> Improve your fire resistance before the pull.',
+        [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']]],
+      ['auction', 'Auctions', 'What should I list at the auction house?', 'economy · listings',
+        '<strong>Start with Heavy Leather.</strong> Your last four stacks sold within a day. Check tomorrow before listing more.',
+        [['inv_misc_leatherscrap_07', 'Post now', '5 stacks of 20', ''], ['inv_misc_coin_02', 'Ask per stack', '2 gold', '']]],
+    ],
   },
-  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Any MCP assistant', 'Connect with remote MCP and OAuth.']],
+  feats: [['Boss fight reviews', 'Your own and your group’s boss fights from the last 14 days.'], ['Read-only', 'It can’t change your character or play the game.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.']],
   filmTitle: 'Watch it read a real character',
-  cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
-  check: ['Free', 'Open source', 'No email or password'],
+  download: {label: 'Download', windows: 'Download for Windows', mac: 'Download for Mac', guide: 'Setup guide'},
+  check: ['Free', 'Open source'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
   appNames: englishAppNames,
   answersTitle: 'Ask anything about your character',
@@ -214,14 +239,26 @@ const zh = {
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
   stage: {
-    line: '60 级猎人', sync: '28 秒前同步', question: '我能去奥妮克希亚的巢穴了吗？', tool: 'ForeverLink · 团本准备 · 只读',
-    answer: '差一点。你已经开门，龙火护符也在背包里，先把火焰抗性补上。',
-    rows: [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_misc_key_03', '进本资格', '已完成', ''], ['inv_jewelry_amulet_03', '龙火护符', '在背包', '']],
+    line: '60 级猎人', sync: '28 秒前同步', sample: '演示数据', topics: '示例问题',
+    demos: [
+      ['fight', '个人复盘', '我上一场首领战打得怎么样？', 'combat · encounters',
+        '<strong>用时 3 分 42 秒，击败奥妮克希亚。</strong> 下次站在龙的侧面躲开烈焰吐息，最后阶段也能继续输出。',
+        [['ability_marksmanship', '个人秒伤', '568', ''], ['ability_hunter_quickshot', '输出活跃时间', '74%', ''], ['spell_fire_fire', '2:58 阵亡', '烈焰吐息', 'fix']]],
+      ['raid', '团队复盘', '上一个首领我们团打得怎么样？', 'combat · group',
+        '<strong>我们用 3 分 42 秒击败奥妮克希亚，团队秒伤 5,280。</strong> Demohunter 在 2:58 死于烈焰吐息，Tankmate 在 3:33 被近战攻击击倒。想发给别人，可以请 AI 匿名整理。',
+        [['spell_frost_frostbolt02', '输出最高', 'Frostcaster · 812 秒伤', ''], ['spell_holy_heal', '治疗最高', 'Healbot · 604 秒疗', '']]],
+      ['ready', '团本准备', '我能去奥妮克希亚的巢穴了吗？', 'readiness · raid',
+        '<strong>已经可以进本。</strong> 开打前先补一点火抗。',
+        [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_misc_key_03', '进本资格', '已完成', ''], ['inv_jewelry_amulet_03', '龙火护符', '在背包', '']]],
+      ['auction', '拍卖行', '现在挂什么到拍卖行比较好？', 'economy · listings',
+        '<strong>先挂重皮。</strong> 你上次挂的四组一天内就卖完了。明天看看卖了多少，再决定要不要补货。',
+        [['inv_misc_leatherscrap_07', '建议先挂', '5 组，每组 20 张', ''], ['inv_misc_coin_02', '每组挂价', '2 金', '']]],
+    ],
   },
-  feats: [['只读', '8 个工具，改不了角色'], ['近实时', 'AI 提问时现拉最新数据'], ['你自己的角色', '装备、背包、任务、金币、拍卖'], ['支持 MCP 就能用', 'ChatGPT、Claude、豆包、Kimi 等']],
+  feats: [['首领战复盘', '查看近 14 天的个人和团队战斗记录。'], ['只读', '不会改动角色，也不会替你操作。'], ['近实时', '你一问，AI 就去查最新数据。'], ['你的角色', '装备、背包、任务、金币和拍卖。']],
   filmTitle: '看它读一个真实角色',
-  cta: [['#connect', '连接 AI 助手'], [REPO, 'GitHub']],
-  check: ['免费', '开源', '不用邮箱和密码'],
+  download: {label: '下载', windows: '下载 Windows 版', mac: '下载 Mac 版', guide: '安装教程'},
+  check: ['免费', '开源'],
   film: 'zh', filmLabel: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色', filmName: 'ForeverLink：让 ChatGPT 读懂你的《魔兽世界：无限》角色',
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
@@ -348,7 +385,7 @@ const ld = t => {
   return JSON.stringify({'@context': 'https://schema.org', '@graph': graph}).replaceAll('<', '\\u003c')
 }
 
-export function page(t, body, {path, alternates = true, copy = false} = {}) {
+export function page(t, body, {path, alternates = true, copy = false, download = false} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
   const zhPath = t.lang === 'en' ? t.other.path : path
   return `<!doctype html>
@@ -397,7 +434,7 @@ ${body}
   <a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama" height="20" loading="lazy"></a>
   <p>${t.footer}</p>
 </div></footer>
-${copy ? `<script>${copyScript}</script>\n` : ''}</body>
+${copy ? `<script>${copyScript}</script>\n` : ''}${download ? `<script>${downloadScript}</script>\n` : ''}</body>
 </html>
 `
 }
@@ -406,32 +443,49 @@ const steps = list => `<ol>${list.map(item => `<li>${item}</li>`).join('')}</ol>
 const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
-export function home(t, source = 'addon') {
+export function home(t, source = 'addon', version) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const setupApps = lang === 'en' ? englishAppIds : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
   const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
   const filmApps = lang === 'en' ? englishAppIds : Object.keys(LOGOS)
+  const guidePath = t.guideLink[0]
+  const {download, stage} = t
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
-  <div class="cta">${t.cta.map(([href, label], i) => `<a class="btn ${i ? 'ghost' : 'gold'}" href="${href}">${label}${i ? '' : ' <span class="arrow">→</span>'}</a>`).join('')}</div>
+  <div class="cta">
+    <a class="btn gold download-primary" href="#connect"><span>${download.label}</span><span class="arrow" aria-hidden="true">↓</span></a>
+    <div class="download-links">
+      <a href="/download/windows" data-os="windows" data-download="${download.windows}">Windows</a>
+      <a href="${guidePath}?os=mac#install" data-os="mac" data-download="${download.mac}">macOS</a>
+      <a href="${guidePath}">${download.guide}</a>
+    </div>
+  </div>
+  <ul class="check">${t.check.map(c => `<li>${c}</li>`).join('')}${version ? `<li>${version}</li>` : ''}</ul>
   <div class="stage">
     <div class="sheet">
-      <div class="who">${tile('classicon_hunter')}<div><b>${t.auth.who}</b><span>${t.stage.line}</span></div></div>
+      <div class="who">${tile('classicon_hunter')}<div><b>${t.auth.who}</b><span>${stage.line}</span></div></div>
       <ul class="slots">${SLOTS.map((icon, i) => `<li style="--i:${i}">${tile(icon, 'lg')}</li>`).join('')}</ul>
-      <p class="sync"><i></i>${t.stage.sync}</p>
+      <p class="sync"><i></i>${stage.sync}</p>
     </div>
     <div class="beam" aria-hidden="true"><i></i></div>
     <div class="chat pane">
-      <div class="chat-top"><span class="rot">${heroApps.map(id => `<span>${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div>
-      <div class="bubble"><span class="typed">${t.stage.question}</span></div>
-      <div class="chip"><i>✓</i>${t.stage.tool}</div>
-      <p class="ans">${t.stage.answer}</p>
-      <ul class="mini">${t.stage.rows.map(([icon, label, v, k], i) => `<li style="--i:${i}">${tile(icon, 'sm')}<span>${label}</span><b class="${k}">${v}</b></li>`).join('')}</ul>
+      <div class="chat-top"><div class="chat-assistant" aria-hidden="true"><span class="rot">${heroApps.map(id => `<span>${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div><span class="sample">${stage.sample}</span></div>
+      <div class="demos" role="group" aria-label="${stage.topics}">
+        ${stage.demos.map(([id], i) => `<input class="sr" type="radio" name="demo" id="demo-${id}" aria-controls="demo-panel-${id}"${i ? '' : ' checked'}>`).join('')}
+        <div class="tablist">${stage.demos.map(([id, label]) => `<label for="demo-${id}">${label}</label>`).join('')}</div>
+        <div class="panels">${stage.demos.map(([id, , question, tool, answer, rows]) => `
+          <div class="demo p-${id}" id="demo-panel-${id}">
+            <div class="bubble">${question}</div>
+            <code class="chip">${tool}</code>
+            <p class="ans">${answer}</p>
+            <ul class="mini">${rows.map(([icon, label, value, tone]) => `<li>${tile(icon, 'sm')}<span>${label}</span><b class="${tone}">${value}</b></li>`).join('')}</ul>
+          </div>`).join('')}
+        </div>
+      </div>
     </div>
     <ul class="feats">${t.feats.map(([b, d]) => `<li><b>${b}</b><span>${d}</span></li>`).join('')}</ul>
   </div>
-  <ul class="check">${t.check.map(c => `<li>${c}</li>`).join('')}</ul>
 </div><div class="embers" aria-hidden="true">${'<i></i>'.repeat(14)}</div></section>
 
 <section id="film"><div class="wrap">
@@ -515,13 +569,13 @@ export function home(t, source = 'addon') {
   <p class="note">${feedback[t.lang === 'en' ? 'en' : 'zh']}</p>
 </div></section>
 </main>`
-  return page(t, body, {path: t.path, copy: true})
+  return page(t, body, {path: t.path, copy: true, download: true})
 }
 
-function guide(t, otherPath) {
+function guide(t, otherPath, os) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage, logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage, logos: LOGOS, feedback: feedback[lang], os})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -582,10 +636,10 @@ ${t.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 
 export const content = {en, zh}
 export const pages = {
-  '/': source => home(en, source),
-  '/zh': source => home(zh, source),
-  '/guide': () => guide(en, zh.guideLink[0]),
-  '/zh/guide': () => guide(zh, en.guideLink[0]),
+  '/': (source, version) => home(en, source, version),
+  '/zh': (source, version) => home(zh, source, version),
+  '/guide': os => guide(en, zh.guideLink[0], os),
+  '/zh/guide': os => guide(zh, en.guideLink[0], os),
 }
 
 export {REPO}

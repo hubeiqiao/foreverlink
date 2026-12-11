@@ -11,6 +11,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL} from '../site/pages.mjs'
+import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
@@ -31,11 +32,14 @@ const page = async path => {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
-    assert.equal(scripts.length, 1, path)
-    const [[attributes, script]] = scripts
-    assert.equal(attributes, '', path)
-    const hash = createHash('sha256').update(script).digest('base64')
-    assert.deepEqual(scriptDirectives, [`script-src 'sha256-${hash}'`], path)
+    const pathname = new URL(path, 'https://wowforeverlink.com').pathname
+    const isGuide = ['/guide', '/zh/guide'].includes(pathname.replace(/\/$/, ''))
+    assert.equal(scripts.length, isGuide ? 1 : 2, path)
+    const hashes = scripts.map(([attributes, script]) => {
+      assert.equal(attributes, '', path)
+      return "'sha256-" + createHash('sha256').update(script).digest('base64') + "'"
+    })
+    assert.deepEqual(scriptDirectives, [`script-src ${hashes.join(' ')}`], path)
   }
   return html
 }
@@ -90,7 +94,30 @@ assert.equal(await page('/index.html'), en)
 const sharedScripts = executableScripts(en)
 assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
-for (const html of [zh, guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts)
+assert.deepEqual(executableScripts(zh), sharedScripts)
+for (const html of [guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const [home, guidePath, answer, feature, count] of [
+  [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`],
+  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`],
+]) {
+  const hero = home.split('<section class="hero">')[1].split('</section>')[0]
+  assert.ok(hero.includes('class="btn gold download-primary" href="#connect"'))
+  assert.ok(hero.includes('href="/download/windows" data-os="windows"'))
+  assert.ok(hero.includes(`href="${guidePath}?os=mac#install" data-os="mac"`))
+  assert.ok(hero.includes(`href="${guidePath}">`))
+  assert.doesNotMatch(hero, /github\.com/)
+  assert.match(hero, /id="demo-fight"[^>]* checked>/)
+  assert.ok(hero.includes(`<p class="ans"><strong>${answer}</strong>`))
+  assert.ok(hero.includes(`<li><b>${feature}</b>`))
+  for (const label of ['combat · encounters', 'combat · group', 'readiness · raid', 'economy · listings']) {
+    assert.ok(hero.includes(label), label)
+  }
+  assert.ok(home.includes(count), count)
+  const macGuide = await page(guidePath + '?os=mac#install')
+  assert.match(macGuide, /id="install"/)
+  assert.match(macGuide, /id="os-mac" checked>/)
+  assert.match(macGuide, /curl -fsSL https:\/\/wowforeverlink\.com\/mac \| bash/)
+}
 const feedback = {
   en: 'Questions or bugs? Open an issue on <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> or message <a href="https://x.com/hubeiqiao">@hubeiqiao on X</a>.',
   zh: '有问题欢迎反馈：在 <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> 提 issue，或在 <a href="https://x.com/hubeiqiao">X 上找 @hubeiqiao</a>。',
@@ -191,15 +218,71 @@ async function checkMobileSetupInChrome() {
   }
   const browser = await chromium.launch({executablePath, headless: true})
   try {
-    const rendered = await browser.newPage({viewport: {width: 375, height: 820}, isMobile: true})
     const origin = 'https://wowforeverlink.com'
-    await rendered.route('**/*', async route => {
-      const url = new URL(route.request().url())
-      if (url.origin !== origin) return route.abort()
-      const response = await get(url.pathname + url.search)
-      await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer())})
-    })
+    const sitePage = async options => {
+      const context = await browser.newContext(options)
+      const page = await context.newPage()
+      await page.route('**/*', async route => {
+        const url = new URL(route.request().url())
+        if (url.origin !== origin) return route.abort()
+        const response = await get(url.pathname + url.search)
+        await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers),
+          body: Buffer.from(await response.arrayBuffer())})
+      })
+      return page
+    }
+    for (const {width, platform, touch, os, javaScriptEnabled = true, reducedMotion = 'no-preference'} of [
+      {width: 1440, platform: 'Windows', touch: 0, os: 'windows'},
+      {width: 1440, platform: 'MacIntel', touch: 0, os: 'mac'},
+      {width: 375, platform: 'MacIntel', touch: 5},
+      {width: 375, javaScriptEnabled: false, reducedMotion: 'reduce'},
+    ]) {
+      const homepage = await sitePage({viewport: {width, height: 900}, isMobile: width === 375, javaScriptEnabled, reducedMotion})
+      if (javaScriptEnabled) await homepage.addInitScript(({platform, touch, os}) => {
+        // Windows exercises User-Agent Client Hints, while Mac and iPad use the legacy platform.
+        Object.defineProperty(navigator, 'userAgentData', {value: os === 'windows' ? {platform} : undefined})
+        Object.defineProperty(navigator, 'platform', {value: os === 'windows' ? 'Linux' : platform})
+        Object.defineProperty(navigator, 'maxTouchPoints', {value: touch})
+      }, {platform, touch, os})
+      for (const [path, guidePath, labels] of [
+        ['/', '/guide', ['Download', 'Download for Windows', 'Download for Mac']],
+        ['/zh', '/zh/guide', ['下载', '下载 Windows 版', '下载 Mac 版']],
+      ]) {
+        await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
+        const cta = homepage.locator('.download-primary')
+        assert.equal(await cta.textContent(), labels[os === 'windows' ? 1 : os === 'mac' ? 2 : 0] + '↓', path)
+        const href = os === 'windows' ? '/download/windows' : os === 'mac' ? guidePath + '?os=mac#install' : '#connect'
+        assert.equal(await cta.evaluate(link => link.href), new URL(href, origin + path).href, path)
+        for (const platform of ['windows', 'mac']) {
+          assert.equal(await homepage.locator(`.download-links [data-os="${platform}"]`).isVisible(), platform !== os, path)
+        }
+        const answer = homepage.locator('#demo-panel-fight .ans')
+        assert.ok(await answer.isVisible(), path)
+        assert.ok(await answer.evaluate(el => {
+          const style = getComputedStyle(el)
+          return style.animationName === 'none' && style.opacity === '1' &&
+            getComputedStyle(el.closest('.stage')).animationName === 'none' &&
+            getComputedStyle(el.closest('.stage')).opacity === '1'
+        }), path)
+        assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
+        for (const id of ['raid', 'ready', 'auction', 'fight']) {
+          await homepage.locator(`label[for="demo-${id}"]`).click()
+          const panels = homepage.locator('.demo:visible')
+          assert.equal(await panels.count(), 1, path)
+          assert.equal(await panels.getAttribute('id'), `demo-panel-${id}`, path)
+          assert.ok(await panels.evaluate(panel => panel.scrollWidth <= panel.clientWidth), path)
+        }
+        await homepage.locator('#demo-fight').press('ArrowRight')
+        assert.ok(await homepage.locator('#demo-panel-raid').isVisible(), path)
+        if (os === 'mac') {
+          await cta.click()
+          assert.equal(homepage.url(), origin + guidePath + '?os=mac#install')
+          assert.ok(await homepage.locator('.p-mac .guide-code').isVisible(), path)
+        }
+      }
+      await homepage.context().close()
+    }
+    const rendered = await sitePage({viewport: {width: 375, height: 820}, isMobile: true})
     for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
       await rendered.goto(origin + path)
       assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
@@ -242,7 +325,7 @@ async function checkMobileSetupInChrome() {
       await rendered.locator('label[for="src-addon"]').click()
       assert.ok(await rendered.locator('.r-addon').isVisible(), home)
     }
-    console.log('site browser ok: copy controls, assistant tabs, and guide-to-Armory links at 375 px')
+    console.log('site browser ok: localized downloads and demo tabs at 375/1440 px, no-JS reduced motion, setup tabs and Armory links')
   } finally {
     await browser.close()
   }
@@ -331,8 +414,8 @@ for (const [language, path] of [
 assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
-assert.match(en, /<ul class="feats"><li><b>Read-only<\/b>.*<li><b>Near-live<\/b>/s)
-assert.match(zh, /<ul class="feats"><li><b>只读<\/b>.*<li><b>近实时<\/b>/s)
+assert.match(en, /<ul class="feats"><li><b>Boss fight reviews<\/b>.*?<li><b>Read-only<\/b>.*?<li><b>Near-live<\/b>/s)
+assert.match(zh, /<ul class="feats"><li><b>首领战复盘<\/b>.*?<li><b>只读<\/b>.*?<li><b>近实时<\/b>/s)
 assert.doesNotMatch(en, /read-only and live|>live</i, 'say near-live, not live')
 assert.match(en, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
 assert.match(zh, /<h1>.*<span class="wf">魔兽世界：无限<\/span>.*<\/h1>/s)
@@ -545,9 +628,13 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
     const body = names[url.split('/').at(-1)]
     return binaryFailure ? new Response(null, {status: 503}) : new Response(body, {headers: {'Content-Length': String(body.length)}})
   }
+  const withReleaseCache = path => handle(new Request(`https://wowforeverlink.com${path}`), {upstream})
+  assert.doesNotMatch(await (await withReleaseCache('/')).text(), /<li>v1\.2\.3<\/li>/)
+  assert.equal(calls.length, 0, 'a cold homepage does not request release data')
   const latest = await proxy('latest', upstream)
   assert.equal(await latest.text(), 'v1.2.3\n')
   assert.equal(latest.headers.get('Cache-Control'), 'public, max-age=60')
+  for (const path of ['/', '/zh']) assert.match(await (await withReleaseCache(path)).text(), /<li>v1\.2\.3<\/li>/)
   const windows = await proxy('windows', upstream)
   assert.equal(windows.headers.get('X-ForeverLink-Release'), 'v1.2.3')
   assert.equal(await windows.text(), 'MZ')
