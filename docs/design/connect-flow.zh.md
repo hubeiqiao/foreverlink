@@ -82,7 +82,7 @@ ChatGPT 和 Claude 先从 [ForeverLink 官网](https://wowforeverlink.com/downlo
 
 ### 3.2 同机批准（深链）
 
-1. 授权页链接到 `http://127.0.0.1:47615/connect#request=<id>&handoff=<proof>`。小助手页面读取片段后立即用 `history.replaceState` 清除，再把两项交给同源、受会话保护的处理程序。
+1. 授权页链接到 `http://127.0.0.1:47615/?connect#request=<id>&handoff=<proof>`。本机入口发放有效期 10 分钟的 `HttpOnly`、`SameSite=Strict` cookie，路径为 `/connect`，仅用于此次连接。小助手页面读取片段后立即用 `history.replaceState` 清除，再将两项和本次页面的 CSRF 凭证提交到同源的 `/connect/start`。此会话无法获取配对码。配对码页面仍需从桌面快捷方式打开。
 2. 小助手用当前上传凭证和两项交接字段以 JSON POST 调用 `/v1/connect/request`，读取 AI 名称、发起时间和过期时间。新安装先创建空账号来获取凭证。
 3. 玩家确认后，小助手上传所选账号的快照，等 `PUT /snapshot` 返回 204，再用当前上传凭证 POST `/v1/connect/approve`，提交 `request_id`、`handoff`、快照中的 `character_name` 和玩家看到的 `wow_account` 标签。
 4. 本机批准成功后，结果页自动将 `request` 和 `receipt` 放在表单正文 POST 到云端 `/connect/finish`。禁用 JavaScript 时可点「继续」。云端核对本机来源和发起浏览器的交接 cookie，再显示角色名、无服务器后缀的等级职业标签、魔兽账号和 AI 回调主机。

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import {execFile, spawnSync} from 'node:child_process'
+import {execFile, spawn, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
+import {once} from 'node:events'
 import {existsSync} from 'node:fs'
 import {mkdtemp, readdir, readFile, rm, stat} from 'node:fs/promises'
+import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {promisify} from 'node:util'
 import {gzipSync} from 'node:zlib'
@@ -1629,6 +1631,157 @@ const connectLanding = (f, request, receipt, headers = request.landing) =>
 const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
 const finishPost = (f, fields, headers, origin = host, decision = 'connect') =>
   f.fieldPost('/connect/finish', {...fields, decision}, {Origin: origin, ...headers})
+
+await test('fresh Chrome connects through the local helper and Cloud finish without the desktop shortcut', async t => {
+  const require = createRequire(import.meta.url)
+  let chromium
+  try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
+  catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND' || process.env.FOREVERLINK_PLAYWRIGHT) throw error
+    return t.skip('Playwright is unavailable')
+  }
+  const executablePath = [process.env.FOREVERLINK_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(file => file && existsSync(file))
+  if (!executablePath) return t.skip('Chrome or Chromium is unavailable')
+
+  const temporary = await mkdtemp(join(tmpdir(), 'flk-connect-browser-'))
+  const uploads = []
+  let cloudRequest
+  // The helper uses its normal request/response handling, but the fixture forwards HTTPS Cloud calls to Miniflare.
+  const bridge = createServer(async (req, res) => {
+    try {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const {host: _, connection, ...headers} = req.headers
+      const response = await cloudRequest(req.url, {method: req.method, headers, body: Buffer.concat(chunks)})
+      uploads.push([req.method, req.url, response.status])
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      res.end(Buffer.from(await response.arrayBuffer()))
+    } catch {
+      res.writeHead(502).end()
+    }
+  })
+  let helper, exited, browser
+  try {
+    bridge.listen(0, '127.0.0.1')
+    await once(bridge, 'listening')
+    helper = spawn('python3', ['-m', 'tests.connect_browser_helper', temporary, host,
+      'http://127.0.0.1:' + bridge.address().port], {cwd: project, env: {...process.env, FOREVER_WOW_DIR: ''}})
+    exited = once(helper, 'close')
+    const port = await Promise.race([
+      once(helper.stdout, 'data').then(([data]) => Number(data.toString().trim())),
+      exited.then(() => { throw new Error('The disposable helper exited before providing a port') }),
+    ])
+    assert.ok(Number.isInteger(port) && port > 0, 'disposable helper port')
+    const helperOrigin = 'http://127.0.0.1:' + port
+    // The installed helper may own port 47615. Point the local Worker fixture at the disposable listener.
+    const workerPath = resolve(folder, 'worker.js')
+    const worker = await readFile(workerPath, 'utf8')
+    assert.ok(worker.includes(loopbackOrigin + '/'))
+    const modules = options.modules.map(module => module.path === workerPath
+      ? {...module, contents: worker.replaceAll(loopbackOrigin + '/', helperOrigin + '/')} : module)
+
+    browser = await chromium.launch({executablePath, headless: true})
+    await runtime(async f => {
+      cloudRequest = f.request
+      const client = await (await f.register(callbacks[0])).json()
+      const flow = f.flow(client)
+      const screenshotDir = process.env.FOREVERLINK_CONNECT_SCREENSHOTS
+      const cloudPosts = []
+      let callback
+      const newPage = async locale => {
+        const context = await browser.newContext({locale})
+        assert.equal((await context.cookies()).length, 0, 'fresh browser context has no cookies')
+        const page = await context.newPage()
+        page.setDefaultTimeout(10_000)
+        await page.route('**/*', async route => {
+          const request = route.request()
+          const url = new URL(request.url())
+          if (url.origin === helperOrigin) return route.continue()
+          if (url.origin !== host) return route.abort()
+          const headers = await request.allHeaders()
+          const response = await f.request(url.pathname + url.search, {
+            method: request.method(), headers, body: request.postDataBuffer() ?? undefined,
+          })
+          if (request.method() === 'POST') {
+            cloudPosts.push([headers.origin, url.pathname, response.status])
+            if (response.status === 302) {
+              // Record the real Cloud redirect without sending the fixture code to an external host.
+              callback = response
+              return route.fulfill({status: 200, body: 'Fixture callback'})
+            }
+          }
+          const outgoing = Object.fromEntries(response.headers)
+          if (outgoing['set-cookie']) outgoing['set-cookie'] = response.headers.getSetCookie().join('\n')
+          await route.fulfill({status: response.status, headers: outgoing, body: Buffer.from(await response.arrayBuffer())})
+        })
+        await page.goto(host + flow)
+        return {context, page}
+      }
+
+      const {context, page} = await newPage('en-US')
+      await page.getByRole('link', {name: 'Approve on this computer'}).click()
+      const approve = page.getByRole('button', {name: 'Allow and connect'})
+      await approve.waitFor()
+      assert.equal(new URL(page.url()).origin, helperOrigin)
+      assert.equal(new URL(page.url()).hash, '', 'fragment cleared before review')
+      assert.equal(await page.getByText('Fixturehunter · Level 60 · Hunter').count(), 1)
+      assert.equal((await context.cookies(helperOrigin + '/')).length, 0, 'no pairing-page cookies')
+      assert.deepEqual((await context.cookies(helperOrigin + '/connect/review')).map(({name, path, sameSite, httpOnly}) =>
+        [name, path, sameSite, httpOnly]), [['ForeverLinkConnect', '/connect', 'Strict', true]])
+      assert.deepEqual(uploads, [['POST', '/v1/accounts', 201], ['POST', '/v1/connect/request', 200]])
+      assert.deepEqual(cloudPosts, [])
+      if (screenshotDir) await page.screenshot({path: join(screenshotDir, 'connect-review-en.png')})
+      await approve.click()
+      const finish = page.getByRole('button', {name: 'Connect', exact: true})
+      await finish.waitFor()
+      assert.equal(new URL(page.url()).pathname, '/connect/finish')
+      assert.equal(new URL(page.url()).search, '', 'receipt stays out of the Cloud finish URL')
+      assert.equal(await page.getByText('FixtureAccount', {exact: true}).count(), 1)
+      assert.deepEqual(uploads.slice(2), [
+        ['POST', '/v1/connect/request', 200], ['PUT', '/snapshot', 204], ['POST', '/v1/connect/approve', 200],
+      ])
+      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200]])
+      await Promise.all([
+        page.waitForResponse(response => response.url() === host + '/connect/finish'),
+        finish.click(),
+      ])
+      assert.deepEqual(cloudPosts, [[helperOrigin, '/connect/finish', 200], [host, '/connect/finish', 302]])
+      await page.getByText('Fixture callback').waitFor()
+      assert.ok(new URL(callback.headers.get('Location')).href.startsWith(callbacks[0] + '?'), 'registered callback')
+      const code = await f.callbackCode(callback)
+      assert.ok(code, 'Cloud finish issued a callback code')
+      assert.equal((await f.exchange(client, code)).status, 200)
+      await context.close()
+
+      for (const [locale, label, expired, restart, filename] of [
+        ['en-US', 'Approve on this computer', 'This request expired.', 'Go back to your AI app and click Connect again.', 'connect-expired-en.png'],
+        ['zh-CN', '在这台电脑上批准', '此请求已过期。', '回到 AI 应用重新点连接。', 'connect-expired-zh.png'],
+      ]) {
+        const {context, page} = await newPage(locale)
+        const link = page.getByRole('link', {name: label})
+        const fragment = new URL(await link.getAttribute('href')).hash
+        const id = new URLSearchParams(fragment.slice(1)).get('request')
+        await (await f.registry()).expireConnect(id)
+        await link.click()
+        await page.getByRole('status').filter({hasText: expired}).waitFor()
+        assert.equal(await page.getByText(restart, {exact: true}).count(), 1)
+        assert.equal(await page.locator('main button, main a').count(), 0)
+        if (screenshotDir) await page.screenshot({path: join(screenshotDir, filename)})
+        await context.close()
+      }
+    }, connectVars, {modules})
+  } finally {
+    try { await browser?.close() }
+    finally {
+      helper?.stdin.end()
+      await exited
+      bridge.closeAllConnections()
+      await new Promise(resolve => bridge.close(resolve))
+      await rm(temporary, {recursive: true, force: true})
+    }
+  }
+})
 
 await test('companion handoff labels a Grok loopback callback with the registered provider', () => runtime(async f => {
   const registration = await f.register(grokPublishedCallbacks)
