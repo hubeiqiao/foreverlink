@@ -60,6 +60,8 @@ def main():
     parser.add_argument('--open-only', action='store_true', help=argparse.SUPPRESS)
     cloud.add_argument('--rotate-cloud-token', action='store_const', const='rotate', dest='cloud_action',
                        help='Replace the ForeverLink Cloud upload token')
+    cloud.add_argument('--cloud-account-id', action='store_const', const='account-id', dest='cloud_action',
+                       help='Read the ForeverLink Cloud account ID from the private local settings')
     cloud.add_argument('--recover-cloud-account', action='store_const', const='recover', dest='cloud_action',
                        help='Recover the existing Cloud account during an owner-enabled recovery window')
     cloud.add_argument('--delete-cloud-account', action='store_const', const='delete', dest='cloud_action',

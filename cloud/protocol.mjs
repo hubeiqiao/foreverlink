@@ -123,13 +123,19 @@ export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 
 export const idleLiveInterval = 600
 export const socketLiveLimit = (1 << 20) - 1
 export const questionLimit = env => integer(env.CLOUD_DAILY_QUESTIONS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 240)
+export const protocolLimit = env => integer(env.CLOUD_DAILY_PROTOCOL, 1, 100_000, 2_000)
 export const uploadLimit = env => integer(env.CLOUD_DAILY_UPLOADS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 360)
 export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 2 ** 30, 16 << 20)
 export const globalRequestLimit = (env, lane) => integer(
   {upload: env.CLOUD_GLOBAL_DAILY_UPLOADS ?? env.CLOUD_GLOBAL_DAILY_REQUESTS,
-    read: env.CLOUD_GLOBAL_DAILY_QUESTIONS, status: env.CLOUD_GLOBAL_DAILY_STATUS}[lane],
-  1, 100_000_000, {upload: 12_000, read: 36_000, status: 12_000}[lane])
+    read: env.CLOUD_GLOBAL_DAILY_QUESTIONS, protocol: env.CLOUD_GLOBAL_DAILY_PROTOCOL, status: env.CLOUD_GLOBAL_DAILY_STATUS}[lane],
+  1, 100_000_000, {upload: 12_000, read: 36_000, protocol: 12_000, status: 12_000}[lane])
 export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 2 * 2 ** 30)
+
+export function exemptAccounts(env) {
+  const value = env.CLOUD_EXEMPT_ACCOUNTS
+  return typeof value === 'string' ? value.split(',').map(id => id.trim()).filter(id => /^[\w-]{22}$/.test(id)) : []
+}
 
 export function integer(value, min, max, fallback) {
   const n = Number(value)

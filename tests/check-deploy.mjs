@@ -54,15 +54,23 @@ assert.equal(cloud.ratelimits.find(binding => binding.name === 'CONNECT_RATE').s
 assert.equal(cloud.observability.logs.invocation_logs, false)
 assert.equal(cloud.observability.logs.enabled, true)
 assert.equal(cloud.vars.CLOUD_DAILY_UPLOADS, '360')
+assert.equal(cloud.vars.CLOUD_DAILY_PROTOCOL, '2000')
 assert.equal(cloud.limits, undefined)
 assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_UPLOADS, '12000')
+assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_PROTOCOL, '12000')
 const budget = JSON.parse(renderCloudConfig(undefined, {
   CLOUD_ENABLED: '0',
+  CLOUD_DAILY_PROTOCOL: '1000',
+  CLOUD_GLOBAL_DAILY_PROTOCOL: '8000',
   CLOUD_GLOBAL_DAILY_REQUESTS: '20000',
   CLOUD_GLOBAL_DAILY_BYTES: '1073741824',
+  CLOUD_EXEMPT_ACCOUNTS: 'synthetic-account-config-input',
 })).vars
 assert.equal(budget.CLOUD_GLOBAL_DAILY_UPLOADS, '20000')
+assert.equal(budget.CLOUD_DAILY_PROTOCOL, '1000')
+assert.equal(budget.CLOUD_GLOBAL_DAILY_PROTOCOL, '8000')
 assert.equal(budget.CLOUD_GLOBAL_DAILY_BYTES, '1073741824')
+assert.equal(budget.CLOUD_EXEMPT_ACCOUNTS, undefined)
 assert.throws(() => renderCloudConfig(undefined, {}), /CLOUD_ENABLED explicitly/)
 // The default Cloud deploy serves the custom domain and keeps the original workers.dev host for existing connections.
 const hosted = JSON.parse(renderCloudConfig(undefined, {CLOUD_ENABLED: '1'}))

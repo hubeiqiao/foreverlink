@@ -1,8 +1,8 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, normalizeUpload} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
-  pairUses, pairWindow, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
+import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+  pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
 const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
@@ -19,7 +19,14 @@ const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 const liveFresh = 5_000
 const recentQuestion = 15 * 60_000
-const batchSize = {read: 8, upload: 4, status: 12}
+const batchSize = {read: 8, protocol: 8, upload: 4, status: 12}
+const accountRequestLimit = {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 120}
+const mcpQuotaLabel = {read: 'question', protocol: 'protocol request'}
+function mcpQuotaMessage(limit, seconds) {
+  const hours = Math.ceil(seconds / 3600)
+  return `${limit} reached. It resets at midnight UTC (in about ${hours} ${hours === 1 ? 'hour' : 'hours'}). ` +
+    'Protocol setup uses a separate allowance from questions.'
+}
 const uploadFreshnessInterval = 60 * 60_000
 const fallbackInterval = (env, usage) => env.CLOUD_LIVE_MODE === 'polling' || Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
   ? liveInterval(env) : idleLiveInterval
@@ -78,10 +85,13 @@ function mcpResponse(message, origin, call, noteResult) {
 export class CloudAccount extends DurableObject {
   #state
   #pull
+  #exempt
 
   constructor(ctx, env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+    // Compare IDs so a hibernating socket gets the same allowance even without a caller supplying the name.
+    this.#exempt = exemptAccounts(env).some(id => ctx.id.equals(env.ACCOUNTS.idFromName(id)))
   }
 
   ready() { return this.#kv.get('account') === undefined }
@@ -638,12 +648,16 @@ export class CloudAccount extends DurableObject {
 
   async #admit(lane, bytes, usage = this.#usage(), question = false) {
     const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
-    const limit = lane === 'status' ? 120 : lane === 'read' ? questionLimit(this.env) : uploadLimit(this.env)
+    const elevated = this.#exempt && (lane === 'read' || lane === 'upload')
+    const limit = Math.max(accountRequestLimit[lane](this.env), elevated ? 5_000 : 0)
     const remaining = limit - (usage[lane] ?? 0)
+    const label = mcpQuotaLabel[lane]
     if (remaining < 1) {
-      return rateLimited('daily_request_quota', 'Daily request quota reached. It resets at midnight UTC.', reset)
+      const message = label ? mcpQuotaMessage(`ForeverLink daily ${label} limit`, reset)
+        : 'Daily request quota reached. It resets at midnight UTC.'
+      return rateLimited('daily_request_quota', message, reset)
     }
-    if (lane === 'upload' && usage.bytes + bytes > byteLimit(this.env)) {
+    if (lane === 'upload' && usage.bytes + bytes > Math.max(byteLimit(this.env), elevated ? 256 << 20 : 0)) {
       return rateLimited('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.', reset)
     }
     const leases = usage.leases ??= {}
@@ -653,8 +667,11 @@ export class CloudAccount extends DurableObject {
       const needed = Math.max(0, bytes - lease.bytes)
       const target = needed ? Math.max(needed, 512 << 10) : 0
       const budget = await registry(this.env).reserveData(lane, wanted, needed, target)
-      if (budget.error) return fail(503, budget.error, 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.',
-        {'Retry-After': String(budget.retry)})
+      if (budget.error) {
+        const message = label ? mcpQuotaMessage(`ForeverLink daily service-wide ${label} limit`, budget.retry)
+          : 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.'
+        return fail(503, budget.error, message, {'Retry-After': String(budget.retry)})
+      }
       if (usage.day !== budget.day) return this.#admit(lane, bytes, this.#usage(), question)
       lease.requests += budget.requests
       lease.bytes += budget.bytes
@@ -772,7 +789,7 @@ export class CloudAccount extends DurableObject {
     catch (error) { return empty(error instanceof InputError ? error.status : 400) }
     const call = message?.method === 'tools/call'
     const connected = call && this.env.CLOUD_LIVE_MODE !== 'polling' && this.ctx.getWebSockets().some(socket => socket.readyState === WebSocket.OPEN)
-    const limited = await this.ctx.blockConcurrencyWhile(() => this.#admit('read', 0, this.#usage(), call && !connected))
+    const limited = await this.ctx.blockConcurrencyWhile(() => this.#admit(call ? 'read' : 'protocol', 0, this.#usage(), call && !connected))
     if (limited) return limited
     const adapter = this.#adapter(async name => {
       if (!account.armory && name !== 'armory' && name !== 'official_news') await this.#freshLive()

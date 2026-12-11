@@ -6,7 +6,7 @@ import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
 import {handle as siteRequest} from '../site/router.mjs'
-import {byteLimit, globalByteLimit, globalRequestLimit, integer, liveInterval, questionLimit, uploadLimit} from '../cloud/protocol.mjs'
+import {byteLimit, globalByteLimit, globalRequestLimit, integer, liveInterval, protocolLimit, questionLimit, uploadLimit} from '../cloud/protocol.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const configFile = join(root, 'forever.config.json')
@@ -134,9 +134,11 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
       ...(staging ? {CLOUD_SYNTHETIC_ONLY: '1'} : {}),
       CLOUD_LIVE_INTERVAL_SECONDS: String(liveInterval(env)),
       CLOUD_DAILY_QUESTIONS: String(questionLimit(env)),
+      CLOUD_DAILY_PROTOCOL: String(protocolLimit(env)),
       CLOUD_DAILY_UPLOADS: String(uploadLimit(env)),
       CLOUD_DAILY_BYTES: String(byteLimit(env)),
       CLOUD_GLOBAL_DAILY_QUESTIONS: String(globalRequestLimit(env, 'read')),
+      CLOUD_GLOBAL_DAILY_PROTOCOL: String(globalRequestLimit(env, 'protocol')),
       CLOUD_GLOBAL_DAILY_UPLOADS: String(globalRequestLimit(env, 'upload')),
       CLOUD_GLOBAL_DAILY_STATUS: String(globalRequestLimit(env, 'status')),
       CLOUD_GLOBAL_DAILY_BYTES: String(globalByteLimit(env)),

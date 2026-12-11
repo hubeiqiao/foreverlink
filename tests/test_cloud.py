@@ -86,6 +86,27 @@ class CloudCompanionTests(unittest.TestCase):
         self.assertIn('HTTP 503', errors.getvalue())
         self.assertNotIn('untrusted-fixture-detail', errors.getvalue())
 
+    def test_account_id_cli_reads_only_the_id_from_current_or_legacy_settings(self):
+        account = 'a' * 22
+        signature = 's' * 43
+        for version in ('v1.', ''):
+            token = f"u.{account}.-.{'n' * 43}.{version}{signature}"
+            saved = json.dumps({'cloud_token': token})
+            self.settings.write_text(saved)
+            output = io.StringIO()
+            with patch('sys.argv', ['companion.py', '--config', str(self.settings), '--cloud-account-id']), \
+                    patch('cloud_client.cloud_request') as remote, redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            remote.assert_not_called()
+            self.assertTrue(output.getvalue() == account + '\n', 'stdout contains only the account ID')
+            self.assertTrue(self.settings.read_text() == saved, 'settings were read without modifying them')
+        self.settings.write_text(json.dumps({'cloud_token': TOKEN}))
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(cloud_command(self.settings, 'account-id'), 1)
+        self.assertEqual(output.getvalue(), '')
+        self.assertTrue(TOKEN not in errors.getvalue(), 'errors omit the saved credential')
+
     def test_rotation_cli_recovers_a_lost_response_without_exposing_a_token(self):
         self.settings.write_text(json.dumps({'mode': 'cloud', 'cloud_token': TOKEN}))
         next_token = 'synthetic-upload-replacement-'.ljust(64, 's')
