@@ -95,8 +95,13 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 .nw { white-space: nowrap; }
 .sub { margin: 22px auto 0; max-width: 46rem; font-size: clamp(1.0625rem, 1.6vw, 1.25rem); color: var(--soft); animation: rise .8s var(--out) .24s both; text-wrap: balance; }
 .sub b, .sub .nw { color: var(--gold-hi); font-weight: 600; white-space: nowrap; }
-.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 26px; animation: rise .8s var(--out) .34s both; }
-.check { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 0; margin: 20px 0 0; padding: 0; list-style: none; font-size: .875rem; color: var(--mute); animation: rise .8s var(--out) .42s both; }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 22px; margin-top: 26px; }
+.cta .arrow { font-size: 1.125rem; }
+.cta .btn:hover .arrow { translate: 0 2px; }
+.download-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px; }
+.download-links a { padding: 9px 2px; color: var(--gold-hi); font-size: .875rem; text-decoration: underline; text-decoration-color: var(--frame); text-underline-offset: .25em; }
+.download-links a:hover { text-decoration-color: currentColor; }
+.check { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 0; margin: 10px 0 0; padding: 0; list-style: none; font-size: .8125rem; color: var(--soft); }
 .check li + li::before { content: "·"; margin: 0 10px; color: var(--frame); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 26px; border-radius: 999px;
   font: 600 1rem/1 var(--sans); transition-property: scale, filter, background-color, color, box-shadow; transition-duration: .15s; transition-timing-function: var(--ease); }
@@ -108,18 +113,15 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 .btn.ghost:hover { color: var(--ink); background: rgba(255,240,210,.11); }
 .btn:active { scale: .96; }
 
-/* Hero stage: the product, running. The character sheet syncs, the assistant reads it and answers, on a 12 s loop.
-   Every element's resting state is the finished frame, so reduced motion shows the full answer. */
-@keyframes type { 0%, 4% { clip-path: inset(0 100% 0 0); } 16%, 100% { clip-path: inset(0 0 0 0); } }
+/* Hero stage: the example conversation is visible throughout the decorative motion. */
 @keyframes scan { 0%, 100% { box-shadow: 0 0 0 0 rgba(231,194,124,0); scale: 1; } 50% { box-shadow: 0 0 0 3px rgba(248,224,164,.9), 0 0 22px 4px rgba(231,194,124,.7); scale: 1.06; } }
 @keyframes beam { 0%, 22% { left: 0; opacity: 0; } 26% { opacity: 1; } 40% { left: 100%; opacity: 1; } 42%, 100% { left: 100%; opacity: 0; } }
-@keyframes show { 0%, var(--at) { opacity: 0; translate: 0 6px; scale: .98; } calc(var(--at) + 6%), 92% { opacity: 1; translate: 0 0; scale: 1; } 100% { opacity: 0; } }
 @keyframes rot { 0%, 22% { translate: 0 0; } 25%, 47% { translate: 0 -25%; } 50%, 72% { translate: 0 -50%; } 75%, 97% { translate: 0 -75%; } 100% { translate: 0 0; } }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(159,211,154,.6); } 100% { box-shadow: 0 0 0 8px rgba(159,211,154,0); } }
-.stage { position: relative; width: min(66rem, 100%); margin-top: 40px; display: grid; grid-template-columns: 19rem 5rem 1fr; grid-template-areas: "sheet beam chat" "feats feats feats";
+.stage { position: relative; width: min(66rem, 100%); margin-top: 28px; display: grid; grid-template-columns: 19rem 4rem minmax(0, 1fr); grid-template-areas: "sheet beam chat" "feats feats feats";
   align-items: center; text-align: left; border-radius: 26px; padding: 26px 26px 0; background: linear-gradient(180deg, rgba(28,23,17,.88), rgba(12,10,8,.94));
   box-shadow: 0 0 0 1px rgba(231,194,124,.32), inset 0 1px 0 rgba(255,240,210,.06), 0 50px 120px -30px rgba(0,0,0,.95), 0 0 160px -50px rgba(231,194,124,.45);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); animation: pop 1s var(--out) .4s both; }
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .sheet { grid-area: sheet; display: grid; gap: 16px; padding: 18px; border-radius: 16px; background: radial-gradient(ellipse at 50% 0%, rgba(231,194,124,.1), transparent 70%), #0d0b09; box-shadow: inset 0 0 0 1px rgba(231,194,124,.3), inset 0 0 0 4px #0d0b09, inset 0 0 0 5px rgba(231,194,124,.12); }
 .who { display: flex; align-items: center; gap: 12px; }
 .who b { display: block; font: 700 1.0625rem/1.2 "Cinzel", Georgia, serif; color: var(--gold-hi); letter-spacing: .02em; }
@@ -131,20 +133,28 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 .sync i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: pulse 1.6s ease-out infinite; }
 .beam { grid-area: beam; position: relative; height: 2px; margin: 0 6px; background: repeating-linear-gradient(90deg, rgba(231,194,124,.55) 0 6px, transparent 6px 12px); }
 .beam i { position: absolute; top: -4px; left: 100%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #fff1c9; box-shadow: 0 0 0 4px rgba(231,194,124,.25), 0 0 18px 4px rgba(255,200,110,.75); animation: beam 12s linear infinite; }
-.chat { grid-area: chat; gap: 12px; padding: 18px 20px 20px; font-size: .9375rem; min-height: 0; }
-.chat-top { height: 26px; overflow: hidden; padding-bottom: 6px; box-shadow: 0 1px 0 #e7e0d5; margin-bottom: 2px; }
+.chat { grid-area: chat; gap: 10px; padding: 16px 20px 18px; font-size: .9375rem; }
+.chat-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; box-shadow: 0 1px 0 #e7e0d5; }
+.chat-assistant { height: 26px; overflow: hidden; }
+.sample { color: #66594a; font-size: .75rem; }
 .rot { display: grid; animation: rot 12s var(--ease) infinite; }
 .rot span { display: flex; align-items: center; gap: 8px; height: 26px; font-weight: 600; font-size: .875rem; color: #231d14; }
 .rot .logo-svg, .rot .logo-img { width: 18px; height: 18px; }
-.chat .bubble { max-width: 85%; font-size: .9375rem; padding: 10px 14px; }
-.typed { display: inline-block; animation: type 12s steps(24) infinite; }
-.chat .chip { --at: 38%; animation: show 12s var(--out) infinite; font-size: .75rem; }
-.chat .chip i { animation: none; }
-.chat .ans { --at: 44%; animation: show 12s var(--out) infinite; font-size: .9375rem; line-height: 1.55; }
-.chat .mini { animation: none; }
-.chat .mini li { --at: calc(50% + var(--i) * 4%); animation: show 12s var(--out) infinite; }
+.demos .tablist { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; padding: 4px; gap: 4px; border-radius: 12px; background: #eae3d8; }
+.demos .tablist label { min-height: 38px; padding: 0 4px; border-radius: 8px; color: #625445; font-size: .8125rem; }
+.demos .tablist label:hover { color: #231d14; background: #f6f3ee; }
+.demos .panels { margin-top: 12px; }
+.demo { display: none; gap: 8px; }
+${tabRules('demo', ['fight', 'raid', 'ready', 'auction'])}
+.chat .bubble { max-width: 100%; font-size: .9375rem; padding: 8px 12px; background: #e9e2d7; }
+.chat .chip { box-shadow: none; padding: 0; color: #685748; background: transparent; font-size: .6875rem; }
+.chat .ans { animation: none; font-size: .9375rem; line-height: 1.55; }
+.chat .mini { animation: none; font-size: .8125rem; gap: 4px; }
+.chat .mini li { background: #fff; }
+.chat .mini b { color: #393026; text-align: right; }
+.chat .mini b.fix { color: #a63724; }
 .feats { grid-area: feats; display: grid; grid-template-columns: repeat(4, 1fr); margin: 26px -26px 0; padding: 0; list-style: none; box-shadow: 0 -1px 0 rgba(231,194,124,.18); }
-.feats li { display: grid; gap: 4px; padding: 18px 22px 20px; }
+.feats li { display: grid; align-content: start; gap: 4px; padding: 18px 22px 20px; }
 .feats li + li { box-shadow: -1px 0 0 rgba(231,194,124,.12); }
 .feats b { font-size: 1rem; color: var(--gold-hi); font-weight: 650; }
 .feats span { font-size: .8125rem; line-height: 1.5; color: var(--soft); }
@@ -435,7 +445,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } .embers { display: none; } }
 @media (max-width: 1199px) { .drift { display: none; } }
 @media (max-width: 960px) {
-  .stage { grid-template-columns: 1fr; grid-template-areas: "sheet" "beam" "chat" "feats"; padding: 16px 16px 0; border-radius: 22px; }
+  .stage { grid-template-columns: minmax(0, 1fr); grid-template-areas: "sheet" "beam" "chat" "feats"; padding: 16px 16px 0; border-radius: 22px; }
   .beam { justify-self: center; width: 2px; height: 22px; margin: 6px 0; background: repeating-linear-gradient(180deg, rgba(231,194,124,.55) 0 5px, transparent 5px 10px); }
   .beam i { display: none; }
   .sheet { grid-template-columns: auto 1fr; align-items: center; gap: 12px 16px; }
@@ -470,20 +480,20 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .guide .tablist label { padding-inline: 8px; }
   .guide-step { padding-top: 22px; margin-top: 26px; }
   .hero { padding-top: 32px; }
-  .sheet { padding: 14px; }
-  .sheet .slots { gap: 4px; }
-  .slots .tile.lg { width: 31px; height: 31px; padding: 2px; border-radius: 7px; }
-  .slots .tile.lg span { width: 27px; height: 27px; border-radius: 5px; }
-  .slots .tile.lg img { width: 29px; height: 29px; inset: -1px; }
+  .stage { grid-template-areas: "sheet" "chat" "feats"; margin-top: 20px; }
+  .sheet { padding: 10px; gap: 8px; margin-bottom: 10px; }
+  .sheet .slots, .beam { display: none; }
+  .sheet .sync { margin: 0; white-space: nowrap; }
   .who b { font-size: .9375rem; }
   .chat { padding: 14px 14px 16px; }
   .chat .bubble, .chat .ans { font-size: .875rem; }
+  .demos .tablist label { font-size: .75rem; }
   .feats li { padding: 14px 14px 16px; }
   .feats b { font-size: .9375rem; }
   .feats span { font-size: .75rem; }
   .sub { margin-top: 16px; font-size: 1rem; }
-  .cta { margin-top: 24px; width: 100%; flex-wrap: nowrap; gap: 10px; }
-  .cta .btn.gold { flex: 1; }
+  .cta { margin-top: 20px; flex-direction: column; gap: 0; }
+  .check { margin-top: 0; }
   .btn { min-height: 48px; padding: 0 18px; }
   .film { margin-top: 28px; width: calc(100% + 16px); }
   .screen { border-radius: 12px; }

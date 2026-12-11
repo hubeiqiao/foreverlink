@@ -1,16 +1,20 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, copyScript} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, copyScript, downloadScript} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
 const rendered = new Map()
-const render = (path, source) => {
-  const key = source ? path + '?source=' + source : path
-  if (!rendered.has(key)) rendered.set(key, html[path](source))
-  return rendered.get(key)
+const render = (path, selection, version) => {
+  const key = selection ? path + '?' + selection : path
+  const cached = rendered.get(key)
+  if (cached && cached.version === version) return cached.body
+  const body = html[path](selection, version)
+  rendered.set(key, {body, version})
+  return body
 }
+const isHome = path => path === '/' || path === '/zh'
 
 // Paths that live on the Cloud host. The MCP and OAuth paths are not here on purpose.
 const cloudPages = new Set(['/privacy', '/terms', '/support', '/zh/terms', '/zh/support', '/icon.png', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png'])
@@ -27,18 +31,20 @@ function respond(request, body, status, type, extra = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {status, headers: {'Content-Type': type, ...security, ...extra}})
 }
 
-let copyPageCsp
-async function pageResponse(request, path, source) {
+async function scriptHash(script) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script))
+  return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) + "'"
+}
+
+let pageScriptHashes
+async function pageResponse(request, path, selection, version) {
   const headers = {'Cache-Control': 'public, max-age=300'}
   if (Object.hasOwn(pages, path)) {
-    if (!copyPageCsp) {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(copyScript))
-      const hash = btoa(String.fromCharCode(...new Uint8Array(digest)))
-      copyPageCsp = `${security['Content-Security-Policy']}; script-src 'sha256-${hash}'`
-    }
-    headers['Content-Security-Policy'] = copyPageCsp
+    pageScriptHashes ??= Promise.all([copyScript, downloadScript].map(scriptHash))
+    const [copyHash, downloadHash] = await pageScriptHashes
+    headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${copyHash}${isHome(path) ? ' ' + downloadHash : ''}`
   }
-  return respond(request, render(path, source), 200, 'text/html; charset=utf-8', headers)
+  return respond(request, render(path, selection, version), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -126,6 +132,13 @@ const isRecord = value => value != null && typeof value === 'object' && !Array.i
 const manifestName = 'helper-manifest.json'
 const tagAsset = (tag, name) => `${releases}/download/${tag}/${name}`
 const manifests = new WeakMap()
+
+// Reuse the verified version behind /download/latest when warm. A homepage visit needs no GitHub request.
+function cachedDownloadVersion(upstream) {
+  const state = manifests.get(upstream)
+  const tag = state?.manifests[0]?.tag
+  if (tag && Date.now() - state.checked < 60_000 && /^v\d+\.\d+\.\d+$/.test(tag)) return tag
+}
 
 async function manifestsFor(upstream) {
   const now = Date.now()
@@ -280,8 +293,12 @@ export function handle(request, assets = {}) {
     return media(request, assets.files, path, assets)
   }
   if (path in html) {
-    const source = (path === '/' || path === '/zh') && url.searchParams.get('source') === 'armory' ? 'armory' : undefined
-    return pageResponse(request, path, source)
+    if (isHome(path)) {
+      const source = url.searchParams.get('source') === 'armory' ? 'armory' : undefined
+      return pageResponse(request, path, source, cachedDownloadVersion(assets.upstream || fetch))
+    }
+    const macGuide = (path === '/guide' || path === '/zh/guide') && url.searchParams.get('os') === 'mac'
+    return pageResponse(request, path, macGuide ? 'mac' : undefined)
   }
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})

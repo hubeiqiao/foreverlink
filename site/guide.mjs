@@ -177,10 +177,10 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
+export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback, os = 'windows'}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
-  const os = {windows: 'Windows', mac: 'Mac'}
+  const platforms = {windows: 'Windows', mac: 'Mac'}
   const appPictures = {
     ...g.apps,
     claude: [
@@ -189,7 +189,7 @@ export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
     ],
   }
   const apps = [...Object.keys(appPictures), ...Object.keys(remoteAssistantSteps[lang])]
-  const inputs = (group, ids) => ids.map((id, i) => `<input class="sr" type="radio" name="${group}" id="${group}-${id}"${i ? '' : ' checked'}>`).join('')
+  const inputs = (group, ids, selected = ids[0]) => ids.map(id => `<input class="sr" type="radio" name="${group}" id="${group}-${id}"${id === selected ? ' checked' : ''}>`).join('')
   const labels = (group, ids, label) => `<div class="tablist">${ids.map(id => `<label for="${group}-${id}">${label(id)}</label>`).join('')}</div>`
   const picture = (id, [alt, copy, after], panel = '', extra = '') => {
     const src = `/guide/${id}-${lang}.webp`
@@ -201,9 +201,9 @@ export function guideBody(t, {mcpUrl, appHref, kimiPrompt, logos, feedback}) {
   const heading = (i, label = g.headings[i]) => `<h2 class="guide-heading"><span>${i + 1}.</span> ${label}</h2>`
   return `<main class="wrap guide">
   <div class="guide-intro"><h1>${g.title}</h1><p>${g.description}</p><p>${g.plan}</p><p>${g.armory}</p></div>
-  <div class="guide-step tabs" role="group" aria-label="${g.os}">
-    ${inputs('os', Object.keys(os))}
-    ${labels('os', Object.keys(os), id => os[id])}
+  <div class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
+    ${inputs('os', Object.keys(platforms), os)}
+    ${labels('os', Object.keys(platforms), id => platforms[id])}
     <div class="panels">
       <div class="guide-choice p-windows">
         <div>
