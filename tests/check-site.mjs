@@ -454,6 +454,26 @@ async function checkSetupInChrome() {
       })
       for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
         await rendered.goto(origin + path)
+        const brokenHeadings = await rendered.evaluate(async () => {
+          await document.fonts.ready
+          const tabs = [...document.querySelectorAll('input[name="app"], input[name="os"]')]
+          const checked = tabs.filter(tab => tab.checked)
+          const broken = new Set()
+          for (const tab of tabs) {
+            tab.checked = true
+            for (const phrase of document.querySelectorAll('.block-title em')) {
+              const lines = phrase.getClientRects()
+              if (!lines.length) continue
+              const column = phrase.closest('.block-text').getBoundingClientRect()
+              if (lines.length > 1 || lines[0].right > column.right + 1) {
+                broken.add(phrase.closest('.block-title').textContent)
+              }
+            }
+          }
+          for (const tab of checked) tab.checked = true
+          return [...broken]
+        })
+        assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: gold heading phrases stay on one line and fit`)
         assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
         await rendered.locator('label[for="app-gemini"]').click()
         const button = rendered.locator('.p-gemini .url .copy-button')
