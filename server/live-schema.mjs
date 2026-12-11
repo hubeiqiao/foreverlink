@@ -215,10 +215,22 @@ const combat = shape({key: eventKey, id: number, encounter: text, difficulty: nu
   split: shape({owner: shape({boss: number, adds: number}), pet: shape({boss: number, adds: number})}),
   rank: nullable(shape({rank: number, players: number, sharePct: number})),
   threat: nullable(shape({maxPct: number, aggroCount: number, samples: number})),
+  raid: shape({
+    players: list(shape({name: text, self: boolean, damage: number, petDamage: number, healing: number, overheal: number,
+      absorbs: number, taken: number, interrupts: number, dispels: number, casts: number, activePct: number,
+      deaths: list(tuple(2, nullable(number), number)), takenBy: list(tuple(3, number, number, number)),
+      interrupted: list(tuple(2, number, number)), avoidable: list(tuple(2, number, number))})),
+    totals: shape({damage: number, healing: number, overheal: number, absorbs: number, deaths: number, unattributedPetDamage: number}),
+    abilities: list(tuple(4, number, number, number, number)),
+    pace: shape({bucketSeconds: number, dps: list(number)}),
+    spells: list(tuple(2, number, text)),
+  }),
 })
 
 // The Durable Object stores each encounter as one row of at most COMBAT_RECORD_BYTES UTF-8 bytes.
 export const COMBAT_RECORD_BYTES = 6144
+// The group breakdown of one encounter is a separate row of at most RAID_RECORD_BYTES UTF-8 bytes.
+export const RAID_RECORD_BYTES = 32768
 const pick = (value, keys) => value && typeof value === 'object' ? Object.fromEntries(keys.filter(k => Object.hasOwn(value, k)).map(k => [k, value[k]])) : null
 export const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 && Array.isArray(e.abilities) ? {
   ...Object.fromEntries(['id', 'encounter', 'difficulty', 'instance', 'start', 'eventTime', 'duration', 'success',
@@ -235,6 +247,31 @@ export const combatRecord = e => Number.isFinite(e.duration) && e.duration > 0 &
   ...(e.rank ? {rank: pick(e.rank, ['rank', 'players', 'sharePct'])} : {}),
   ...(e.threat ? {threat: pick(e.threat, ['maxPct', 'aggroCount', 'samples'])} : {}),
 } : null
+// Caps mirror companion/raid_history.py: 40 members, 3 deaths / damage-taken sources / interrupted spells each,
+// 6 avoidable abilities, 40 pace points and 96 spell names.
+const RAID_PLAYER_FIELDS = ['name', 'self', 'damage', 'petDamage', 'healing', 'overheal', 'absorbs', 'taken', 'interrupts',
+  'dispels', 'casts', 'activePct']
+const clipText = (value, bytes) => typeof value === 'string' ? new TextDecoder().decode(
+  new TextEncoder().encode(value).slice(0, bytes)).replace(/\uFFFD+$/, '') : value
+// The group breakdown is stored apart from the owner's summary; undefined means the encounter has none.
+export const raidRecord = e => {
+  const raid = e?.raid
+  if (!raid || !Array.isArray(raid.players) || !raid.players.length) return undefined
+  if (!(Number.isFinite(e.duration) && e.duration > 0)) return null
+  return {
+    ...Object.fromEntries(['id', 'encounter', 'difficulty', 'instance', 'start', 'eventTime', 'duration', 'success']
+      .map(k => [k, e[k]])),
+    raid: {
+      players: raid.players.slice(0, 40).map(p => ({...pick(p, RAID_PLAYER_FIELDS), name: clipText(typeof p.name === 'string' ? p.name.split('-')[0] : undefined, 36),
+        ...Object.fromEntries([['deaths', 3], ['takenBy', 3], ['interrupted', 3], ['avoidable', 6]]
+          .filter(([k]) => Array.isArray(p[k]) && p[k].length).map(([k, n]) => [k, p[k].slice(0, n)]))})),
+      ...(raid.totals ? {totals: pick(raid.totals, ['damage', 'healing', 'overheal', 'absorbs', 'deaths', 'unattributedPetDamage'])} : {}),
+      abilities: (raid.abilities ?? []).slice(0, 6),
+      ...(raid.pace ? {pace: {bucketSeconds: raid.pace.bucketSeconds, dps: (raid.pace.dps ?? []).slice(0, 40)}} : {}),
+      spells: (raid.spells ?? []).slice(0, 96).map(([id, name]) => [id, clipText(name, 40)]),
+    },
+  }
+}
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const character = shape({

@@ -96,7 +96,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | `economy` | wealth, income, price, history, listings, flips, craft |
 | `activity` | farm, dungeon |
 | `readiness` | raid, loadout |
-| `combat` | encounters |
+| `combat` | encounters, group |
 | `professions` | recipes |
 
 本地化查询名称默认是英文。视图支持时，传入 `lang: "zh"` 可以拿到现有的中文名称。实时名称来自游戏本身，有些插件目录里可能没有英文译名。旧的工具名仍然可用，比如 `whoami` 对应 `character` → `sources`。字段覆盖范围见[能力参考](docs/CAPABILITIES.md)，时间戳、分页和证据格式见[输出约定](docs/PART-D.md)。
@@ -277,7 +277,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 ## 隐私与限制
 
-- 助手在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。读取邮箱时从不保存信件正文、标题或其他玩家的名字。
+- 助手在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。读取邮箱时从不保存信件正文、标题或其他玩家的名字。在小队或团队的首领战中，ForeverLink 会保存你自己队伍成员的名字和战斗数据，只存在你的账号里，保留 14 天，从不公开，也从不包含你队伍以外的玩家。
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
 - ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成首次上传和授权的助手账号在连续 90 天未上传后会被删除。仅使用英雄榜的账号在首次授权后，每次成功调用工具都会延长 90 天保留期。可按[支持页面](https://mcp.wowforeverlink.com/zh/support)删除账号及托管数据。[隐私政策](https://wowforeverlink.com/zh/privacy) · [服务条款](https://mcp.wowforeverlink.com/zh/terms)
 - Cloudflare 模式下，助手会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止助手。想清除远端数据，删除 Worker 的存储和 OAuth KV。

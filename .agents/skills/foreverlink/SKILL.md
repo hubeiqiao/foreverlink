@@ -25,7 +25,7 @@ If there are no ForeverLink tools, go to section 4.
 | Gold, currencies, income, prices, own listings, flips, crafting | `economy` → `wealth`, `income`, `price`, `history`, `listings`, `flips`, `craft` |
 | Farming and dungeon runs | `activity` → `farm`, `dungeon` |
 | Raid readiness, action bars and macros | `readiness` → `raid`, `loadout` |
-| Completed encounters | `combat` → `encounters` |
+| Completed encounters; one boss fight by group member | `combat` → `encounters`, `group` (`anonymous: true` for sharing) |
 | Profession ranks and recipes | `professions` → `recipes` |
 
 Pass `lang: "zh"` for Chinese item and place names where a view supports it.

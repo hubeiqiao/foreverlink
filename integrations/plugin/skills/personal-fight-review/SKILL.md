@@ -41,7 +41,7 @@ WoW Forever is not Classic Era. Its classes, talents, legacy tree, raids and tun
 
 ## Rules
 
-- Review only the player's own character. Other players in the log are never identified; never guess who they are.
+- Review only the player's own character. This review never identifies other players; never guess who they are. For the whole party or raid, use the team-review skill.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, macros that play for the player, memory reading or third-party tools that break the game's rules. Never call WoW Forever a private server.
 - In Chinese, the game is 魔兽世界：无限.

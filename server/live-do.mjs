@@ -7,7 +7,7 @@ import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
 import {newestPriceHistoryDay} from './companion-tools.mjs'
-import {COMBAT_RECORD_BYTES, combatRecord, projectMarket} from './live-schema.mjs'
+import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectMarket, raidRecord} from './live-schema.mjs'
 import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refreshReferencePrices} from './reference-prices.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
@@ -24,6 +24,9 @@ const farmRecord = e => farmKinds.has(e.kind) ? {kind: e.kind, eventTime: e.even
 const histories = [
   {field: 'farm', rows: 'events', table: 'farm_event', limit: 8192, bytes: 768, pack: farmRecord},
   {field: 'combat', rows: 'encounters', table: 'combat_event', limit: 256, bytes: COMBAT_RECORD_BYTES, pack: combatRecord},
+  // The group breakdown arrives inside each combat encounter and is kept apart, keyed by the same encounter key,
+  // so owner-only reads never load it. Same owner, retention window and row count as the combat history.
+  {field: 'raid', source: 'combat', rows: 'encounters', table: 'raid_event', limit: 256, bytes: RAID_RECORD_BYTES, pack: raidRecord},
 ]
 
 // Previous companions sent both documents together on /live.
@@ -108,14 +111,15 @@ export class LiveState extends DurableObject {
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (
         owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL,
         PRIMARY KEY (owner, key))`)
-      const index = table === 'farm_event' ? 'farm_time' : 'combat_time'
+      const index = table.replace(/_event$/, '_time')
       ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${index} ON ${table} (at)`)
     }
     this.#migrateHistory()
   }
   #migrateHistory() {
     const {sql} = this.ctx.storage
-    if (sql.exec("SELECT v FROM live_meta WHERE k = 'schema'").toArray()[0]?.v === '2') return
+    // Schema 3 adds raid_event_daily. Every step is idempotent, so a rerun after a rollback is harmless.
+    if (sql.exec("SELECT v FROM live_meta WHERE k = 'schema'").toArray()[0]?.v === '3') return
     this.ctx.storage.transactionSync(() => {
       for (const {table} of histories) {
         const summary = table + '_daily'
@@ -132,7 +136,7 @@ export class LiveState extends DurableObject {
           UPDATE ${summary} SET count = count - 1 WHERE owner = old.owner AND day = CAST(old.at / 86400 AS INTEGER);
         END`)
       }
-      sql.exec("INSERT OR REPLACE INTO live_meta VALUES ('schema', '2')")
+      sql.exec("INSERT OR REPLACE INTO live_meta VALUES ('schema', '3')")
     })
   }
 
@@ -256,6 +260,7 @@ export class LiveState extends DurableObject {
       news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
+      raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
     })
     return callTool(name, args, input, undefined, this.env.discardIdentifiers)
@@ -315,9 +320,16 @@ export class LiveState extends DurableObject {
       }
       let excluded = 0
       let historyReceived = false
+      const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
+      for (const spec of histories) delete doc[spec.field]
       for (const spec of histories) {
-        const history = doc[spec.field]
-        delete doc[spec.field]
+        const history = received[spec.source ?? spec.field]
+        if (spec.source) {
+          // A derived table: its rows were counted (and any exclusion reported) with the source history.
+          if (Array.isArray(history?.[spec.rows]) && typeof history.id === 'string' && /^[\w-]{1,64}$/.test(history.id) &&
+              Object.hasOwn(doc.characters, history.id)) this.#appendHistory(spec, history.id, history[spec.rows])
+          continue
+        }
         if (Array.isArray(history?.[spec.rows]) && history[spec.rows].length) {
           historyReceived = true
           excluded += typeof history.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
@@ -357,6 +369,7 @@ export class LiveState extends DurableObject {
       if (!Number.isFinite(e?.eventTime) || e.eventTime < cutoff || e.eventTime > now + 60
           || typeof e.key !== 'string' || !/^[\w:-]{1,80}$/.test(e.key)) { excluded++; continue }
       const record = pack(e)
+      if (record === undefined) continue
       if (!record) { excluded++; continue }
       const json = JSON.stringify(record)
       if (utf8.encode(json).length > bytes) { excluded++; continue }
@@ -387,6 +400,20 @@ export class LiveState extends DurableObject {
   getFarm(id = null) { return this.#getHistory(histories[0], id) }
 
   getCombat(id = null) { return this.#getHistory(histories[1], id) }
+
+  // One owner's latest group breakdowns (at most 10), plus the requested encounter key when it is older.
+  getRaid(id = null, key = null) {
+    const {sql} = this.ctx.storage
+    const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
+    id ??= sql.exec('SELECT owner FROM raid_event WHERE at >= ? ORDER BY at DESC LIMIT 1', cutoff).toArray()[0]?.owner ?? null
+    if (!id) return {id: null, encounters: []}
+    const rows = sql.exec('SELECT key, json FROM raid_event WHERE at >= ? AND owner = ? ORDER BY at DESC, rowid DESC LIMIT 10',
+      cutoff, id).toArray()
+    if (typeof key === 'string' && !rows.some(row => row.key === key)) {
+      rows.push(...sql.exec('SELECT key, json FROM raid_event WHERE at >= ? AND owner = ? AND key = ?', cutoff, id, key).toArray())
+    }
+    return {id, encounters: rows.map(row => ({...JSON.parse(row.json), key: row.key}))}
+  }
 
   historyStatus(id = null) {
     const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay

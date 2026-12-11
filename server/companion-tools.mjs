@@ -18,6 +18,9 @@ export const companionTools = [
     {lang, instance: {type: 'string', description: 'A Forever raid name, such as Barrow Deeps, Hyjal Summit or Onyxia.'}}),
   tool('my_combat', 'My encounter performance', 'Read damage, DPS, abilities, deaths, casts and idle time, mana, damage taken, boss versus adds damage, anonymous group rank and addon-reported threat from completed encounters with attributable owner or pet activity.',
     {lang, limit: {type: 'integer', minimum: 1, maximum: 20}, instance: {type: 'string'}}),
+  tool('raid_combat', 'Group encounter breakdown', 'Read one completed boss encounter for every member of the player’s own party or raid: damage, healing and overheal, deaths with the killing ability, damage taken, interrupts, dispels, activity, hits from creature abilities that struck several members, and group pace. Never covers players outside the group.',
+    {lang, encounter: {type: 'string', description: 'Encounter key from the encounters view or otherEncounters. Defaults to the latest.'},
+      anonymous: {type: 'boolean', description: 'Replace member names with Player 1..N by damage, for screenshots and sharing.'}}),
   tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
 ]
 const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. casts: total and perMinute count the player’s successful casts; ' +
@@ -35,6 +38,17 @@ const MANA_NOTES = {
   no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
 }
 const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon 0.4.10 or newer and a game client with UnitDetailedThreatSituation.'
+const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or raid only (from the combat log’s group flags); ' +
+  'players outside the group are never recorded. Times are seconds from the pull. damage excludes overkill; petDamage is the ' +
+  'member’s pets, guardians and totems. healing is effective healing (amount minus overheal); absorbs are shield absorbs credited ' +
+  'to the caster. takenBy rows are [spellId, name, damage, hits] (spellId 0 Melee, -1 environment); deaths rows are ' +
+  '[spellId, name, at] for the last hit before each death (null when unknown); interrupted rows are [spellId, name, count] ' +
+  'for the enemy casts the member interrupted. The group deaths timeline rows are [at, player, spellId, name], first 10 in order. avoidable lists creature abilities that hit at least two members; a member’s ' +
+  'avoidable rows are [spellId, hits] on those abilities, which may or may not be avoidable: judge per ability. activePct uses ' +
+  'the same 2.5 s idle rule as the player’s own casts and counts time after death as idle. pace.dps is group damage per second ' +
+  'in each bucketSeconds window. No class or role is recorded. self marks the player. Players are ordered by damage plus pet damage, ' +
+  '15 per page: pass offset nextOffset for the rest.'
+const RAID_PAGE = 15
 export const companionNames = new Set(companionTools.map(t => t.name))
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -356,7 +370,7 @@ function combat({encounters, args, snapshot, base, db}) {
     ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
-      const {manaReason, ...rest} = r
+      const {manaReason, raid: _raid, ...rest} = r
       return {...rest, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
@@ -368,6 +382,59 @@ function combat({encounters, args, snapshot, base, db}) {
         threat: r.threat ?? null, ...(r.threat ? {} : {threatNote: THREAT_NOTE})}
     }),
   }
+}
+
+function raidView({raid, args, snapshot, base, db}) {
+  const spellNames = {}
+  for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
+  const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
+  const rows = (raid?.encounters ?? []).filter(r => r?.raid && !blockedInstance(r.instance))
+    .sort((a, b) => b.eventTime - a.eventTime)
+  const chosen = typeof args.encounter === 'string' && args.encounter ? rows.find(r => r.key === args.encounter) : rows[0]
+  const others = rows.filter(r => r !== chosen).slice(0, 5).map(r => ({key: r.key, encounter: bossName(r), endedAt: iso(r.eventTime),
+    success: r.success ?? null}))
+  function bossName(r) { return (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter }
+  if (!chosen) {
+    return {...base, status: 'unknown', as_of: null, players: [], otherEncounters: others,
+      reason: args.encounter ? 'No group breakdown with that encounter key in the last 14 days.'
+        : 'No group breakdown yet. It needs a boss encounter in a party or raid, with combat logging on and the companion running.'}
+  }
+  const {raid: section, duration} = chosen
+  const recorded = Object.fromEntries((section.spells ?? []).map(([id, name]) => [id, name]))
+  const spell = id => id === null || id === undefined ? null
+    : (args.lang === 'en' ? english(spellNames[id], db?.names?.spells?.[id]) : spellNames[id]) || recorded[id] || null
+  const rate = amount => Math.round((amount ?? 0) / duration * 10) / 10
+  const ordered = [...section.players].sort((a, b) =>
+    ((b.damage ?? 0) + (b.petDamage ?? 0)) - ((a.damage ?? 0) + (a.petDamage ?? 0)) || (b.healing ?? 0) - (a.healing ?? 0))
+  const anonymous = args.anonymous === true
+  const label = (p, i) => anonymous || !p.name ? `Player ${i + 1}` : p.name
+  const players = ordered.map((p, i) => ({name: label(p, i), ...(p.self ? {self: true} : {}),
+    damage: p.damage ?? 0, dps: rate((p.damage ?? 0) + (p.petDamage ?? 0)), petDamage: p.petDamage ?? 0,
+    healing: p.healing ?? 0, hps: rate(p.healing), overheal: p.overheal ?? 0, absorbs: p.absorbs ?? 0,
+    deaths: (p.deaths ?? []).map(([id, at]) => [id, spell(id), at]),
+    taken: p.taken ?? 0, takenBy: (p.takenBy ?? []).map(([id, damage, hits]) => [id, spell(id), damage, hits]),
+    interrupts: p.interrupts ?? 0, interrupted: (p.interrupted ?? []).map(([id, count]) => [id, spell(id), count]),
+    dispels: p.dispels ?? 0, casts: p.casts ?? 0, activePct: p.activePct ?? null,
+    avoidable: p.avoidable ?? []}))
+  const deaths = players.flatMap(p => p.deaths.map(([id, name, at]) => [at, p.name, id, name]))
+    .sort((a, b) => a[0] - b[0]).slice(0, 10)
+  const totals = section.totals ?? {}
+  const healing = totals.healing ?? 0, overheal = totals.overheal ?? 0
+  const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  const page = players.slice(offset, offset + RAID_PAGE)
+  return {...base, status: 'known', as_of: iso(chosen.eventTime), anonymous,
+    encounter: {key: chosen.key, name: bossName(chosen),
+      instance: args.lang === 'en' ? placeName(db, chosen.instance, chosen.instanceID, 'instances') : chosen.instance,
+      difficulty: chosen.difficulty, success: chosen.success ?? null, endedAt: iso(chosen.eventTime), duration},
+    totals: {players: players.length, damage: totals.damage ?? 0, dps: rate(totals.damage), healing, hps: rate(healing),
+      overheal, overhealPct: healing + overheal ? Math.round(overheal * 1000 / (healing + overheal)) / 10 : 0,
+      absorbs: totals.absorbs ?? 0, deaths: totals.deaths ?? deaths.length, unattributedPetDamage: totals.unattributedPetDamage ?? 0},
+    pace: section.pace ?? null, deaths,
+    avoidable: (section.abilities ?? []).map(([id, damage, hits, members]) => ({spellId: id, spell: spell(id), damage, hits, members})),
+    fieldGuide: RAID_FIELD_GUIDE,
+    players: page, playersShown: [offset, offset + page.length],
+    ...(offset + RAID_PAGE < players.length ? {nextOffset: offset + RAID_PAGE} : {}),
+    otherEncounters: others}
 }
 
 export function companionQuery(snapshot, live, name, args = {}, now = Date.now() / 1000, options = {}) {
@@ -383,5 +450,6 @@ export function companionQuery(snapshot, live, name, args = {}, now = Date.now()
   if (name === 'raid_ready') return raidReady(view)
   if (name === 'pvp_status') return pvp(view)
   if (name === 'my_combat') return combat(view)
+  if (name === 'raid_combat') return raidView(view)
   throw Error('Invalid companion query')
 }

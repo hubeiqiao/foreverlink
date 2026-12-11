@@ -11,6 +11,7 @@ import {cardTool} from './character-card.mjs'
 import {applyArmory, armoryView} from './armory.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {referenceLookup} from './reference-prices.mjs'
+import {raidRecord} from './live-schema.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -62,7 +63,7 @@ const groups = {
   readiness: {question: 'Reads raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
-  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it.', title: 'Combat log', views: {encounters: 'my_combat'}},
+  combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it. The group view breaks one encounter down by member of the player’s own party or raid: damage, healing, deaths, damage taken, interrupts, dispels and shared boss-ability hits, with an anonymous option.', title: 'Combat log', views: {encounters: 'my_combat', group: 'raid_combat'}},
   professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified, and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
@@ -105,7 +106,7 @@ export const needsNews = new Set(['official_news', 'gear_upgrades', 'raid_ready'
 export const needsEquipmentNames = new Set(['gear_upgrades', 'upgrade_per_gold', 'character', 'loadout_audit'])
 const classicViews = new Set(['whoami', 'character', 'summary', 'quest_chain', 'quests', 'attunements',
   'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'loadout_audit', 'pvp_status',
-  'my_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
+  'my_combat', 'raid_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
 
 export function executeTool(name, args, input, now = Date.now() / 1000) {
   const id = args.id ?? input.owner ?? defaultCharacter(input.live, input.snapshot)
@@ -156,12 +157,20 @@ function mailItem({count, daysLeft, kinds, cod}) {
     kind: kind.length === 1 ? kind[0] : kind, ...(cod ? {cod} : {})}
 }
 
+// Local mode keeps the group breakdown inside each retained combat encounter; pack it as the Worker stores it.
+function localRaid(combat) {
+  return {id: combat?.id ?? null, encounters: (combat?.encounters ?? []).map(e => {
+    const row = raidRecord(e)
+    return row ? {...row, key: e.key} : null
+  }).filter(Boolean)}
+}
+
 function queryTool(name, args, input, now, reference = null) {
-  const {snapshot: d, live, db, gear, farm, combat, histories} = input
+  const {snapshot: d, live, db, gear, farm, combat, raid, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
   args = {lang: 'en', ...args, id}
   if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
-    owner: id ?? combat?.id, encounters: combat?.encounters ?? [], histories, db, gear, tools: catalog,
+    owner: id ?? combat?.id, encounters: combat?.encounters ?? [], raid: name === 'raid_combat' ? raid ?? localRaid(combat) : null, histories, db, gear, tools: catalog,
   })
   if (name === 'farm_report') {
     const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)
@@ -244,6 +253,6 @@ function priceNow(d, live, args, now, db, reference) {
 
 export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',
   'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'character', 'talents', 'reputation',
-  'professions', 'craft_plan', 'vendor_flips', 'price', 'price_history', 'loadout_audit', 'my_auctions', 'dungeon_log', 'income', 'my_combat', 'net_worth', 'live_status'].includes(name)
+  'professions', 'craft_plan', 'vendor_flips', 'price', 'price_history', 'loadout_audit', 'my_auctions', 'dungeon_log', 'income', 'my_combat', 'raid_combat', 'net_worth', 'live_status'].includes(name)
 
 export const loadCatalog = name => needsCatalog(name) || name === 'summary' || name === 'pvp_status'

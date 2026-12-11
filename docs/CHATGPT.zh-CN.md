@@ -45,7 +45,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 3. 如果出现 **Install** 就点击它，然后点 **Connect**。
 4. 确认授权页面的域名是 `mcp.wowforeverlink.com`，核对角色，再点 **允许读取**。如果当前浏览器还未关联，请从桌面打开 **ForeverLink Pairing** 快捷方式，按上面的步骤完成关联。
 
-插件包还带有个人战斗复盘、拍卖行计划和团本准备等技能。
+插件包还带有个人战斗复盘、小队或团队复盘、拍卖行计划和团本准备等技能。
 
 没有上传选项，或者用的是自托管 Worker？点 **Add** → **Add custom MCP server**，名称填 `ForeverLink`，填入 `/mcp` 地址，认证选 **OAuth**，高级 OAuth 设置不用改。自托管 Worker 的授权页要确认域名是你自己的 `workers.dev` 地址，把 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，再点 **Allow**。
 
