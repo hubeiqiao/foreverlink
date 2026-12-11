@@ -602,7 +602,7 @@ def copy_program(home, recovery):
 
 
 def copy_payload(home):
-    paths = [EXAMPLE, Path('data/forever_content.json')]
+    paths = [EXAMPLE, Path('data/forever_content.json'), Path('data/helper-release.json')]
     paths.extend(path.relative_to(PAYLOAD) for pattern in ('*.py', '*.lua')
                  for path in (PAYLOAD / 'companion').glob(pattern))
     paths.extend(path.relative_to(PAYLOAD) for path in (PAYLOAD / 'addon' / ADDON).rglob('*') if path.is_file())

@@ -4,6 +4,8 @@
 import {blockedInstance, blockedQuest} from './forever-content.mjs'
 import {byKey, english, englishQuest, englishStanding, factionName, locationNames, placeName, spellName} from './name-catalog.mjs'
 import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
+import {companionReleaseVersion} from './live-schema.mjs'
+import helperRelease from '../data/helper-release.json' with {type: 'json'}
 
 export const AH_CUT = 0.05 // Auctionator's Constants.AfterAHCut = 0.95; not yet confirmed for Forever
 const NEUTRAL_AH_CUT = 0.15 // goblin auction houses (Gadgetzan, Booty Bay, Everlook) in Classic
@@ -118,6 +120,7 @@ function lastAddonRecord(c) {
 export function feedStatus(live, c, now) {
   if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data.'}
   const hb = live.heartbeat
+  const companionVersion = companionReleaseVersion(hb?.companionVersion) ?? null
   const hbAge = age(hb?.at, now)
   const addonAge = age(lastAddonRecord(c), now)
   let status, explain
@@ -136,7 +139,10 @@ export function feedStatus(live, c, now) {
     status = 'live'
     explain = 'Game, addon and companion are all reporting.'
   }
-  return {status, explain, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge, uploadedAt: iso(live.updatedAt)}
+  if (!companionVersion || companionVersion.localeCompare(helperRelease.version, 'en', {numeric: true}) < 0) {
+    explain += ' Suggest downloading the latest ForeverLink helper from https://wowforeverlink.com.'
+  }
+  return {status, explain, companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge, uploadedAt: iso(live.updatedAt)}
 }
 
 function sectionMeta(sec, now) {

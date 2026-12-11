@@ -1,4 +1,5 @@
 import data from './character.json' with {type: 'json'}
+import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import {assembleState, instructions, mergeMarket} from '../server/mcp-core.mjs'
 import {tools} from '../server/tool-query.mjs'
 import {handleMcp} from '../server/worker.mjs'
@@ -6,8 +7,9 @@ import {iconResponse} from '../server/icons.mjs'
 
 const about = 'Uses a synthetic sample character. Install ForeverLink for your own character at https://github.com/hubeiqiao/foreverlink.'
 const securitySchemes = [{type: 'noauth'}]
+const live = {...data.live, heartbeat: {...data.live.heartbeat, companionVersion: helperRelease.version}}
 const demo = {
-  state: assembleState(data.snapshot, mergeMarket(data.live, data.market), data.db, {
+  state: assembleState(data.snapshot, mergeMarket(live, data.market), data.db, {
     demo: true, farm: data.live.farm, combat: data.live.combat, raidPreparation: data.raidPreparation,
   }),
   now: data.now,

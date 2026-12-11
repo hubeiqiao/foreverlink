@@ -450,6 +450,7 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((home / 'companion/gear_export.lua').exists())
         self.assertTrue((home / 'companion/helper_mark.py').is_file())
         self.assertTrue((home / 'data/forever_content.json').is_file())
+        self.assertTrue((home / 'data/helper-release.json').is_file())
         self.assertNotEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
         if version == '99.0.0':
             self.assertEqual((addon / 'ForeverLink.lua').read_text(encoding='utf-8'), 'existing')

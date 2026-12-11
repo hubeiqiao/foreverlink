@@ -9,6 +9,7 @@ payload = [(str(path), 'companion') for pattern in ('*.py', '*.lua') for path in
 payload += [
     (str(root / 'addon' / 'ForeverLink'), 'addon/ForeverLink'),
     (str(root / 'data' / 'forever_content.json'), 'data'),
+    (str(root / 'data' / 'helper-release.json'), 'data'),
     (str(root / 'examples' / 'forever.config.example.json'), 'examples'),
 ]
 

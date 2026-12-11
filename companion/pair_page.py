@@ -798,8 +798,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.trusted_host():
             return self.send(403)
         connect_route = self.path.split('?', 1)[0]
+        # Older helpers can still render their public pairing page at this root URL.
+        if self.path in ('/?connect', '/connect'):
+            return self.connect_landing()
         if connect_route == '/connect':
-            return self.connect_landing() if self.path == '/connect' else self.send(400)
+            return self.send(400)
         if connect_route == '/connect/review':
             return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path == '/ping':
