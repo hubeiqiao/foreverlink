@@ -237,7 +237,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
   const eq = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
-  const noGear = {status: 'unknown', reason: 'Gear data is unavailable. The companion reads it from DungeonsForeverGear when installed.'}
+  const noGear = {status: 'unknown', reason: 'Gear data is unavailable: no equipment is recorded for this character yet. /reload once in game so it is saved.'}
   if (!eq && !gear?.items) return noGear
   if (!eq) return {character: id, status: 'unknown', reason: 'No equipment recorded for this character yet. /reload once so BagBrother or ForeverLink saves it.'}
   const name = itemId => itemName(gear, db, snapshot, snapChar, itemId, lang)
