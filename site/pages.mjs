@@ -44,10 +44,7 @@ const tile = (name, size = '') =>
 const SLOTS = ['inv_helmet_01', 'inv_jewelry_amulet_03', 'inv_shoulder_01', 'inv_misc_cape_05', 'inv_chest_chain_05', 'inv_gauntlets_05', 'inv_boots_05', 'inv_weapon_bow_07']
 const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
-const kimiMessage = {
-  en: `Turn the remote MCP server ${MCP_URL} into a personal plugin. Use the id foreverlink and the display name ForeverLink. The server signs in with standard MCP OAuth, so don't set a token or header. Validate it, then register it in my personal plugin marketplace.`,
-  zh: `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`,
-}
+const kimiMessage = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 export const copyScript = `
 function copySelection(value) {
   const selection = window.getSelection()
@@ -100,10 +97,14 @@ const addons = [
   ['ability_hunter_beasttaming', 'Tamed', CF + 'tamed', 'Hunter pet abilities', '猎人宠物技能', 'opt'],
 ]
 
+const englishAppNames = {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral'}
+const englishAppIds = Object.keys(englishAppNames)
+const englishAssistants = new Intl.ListFormat('en', {type: 'disjunction'}).format(Object.values(englishAppNames))
+
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
-  description: 'Ask ChatGPT, Claude, Kimi, Doubao, Qwen Work or WorkBuddy about your own WoW Forever character: gear, bags, gold, quests and raid prep. Read-only, near-live and free.',
+  description: `Ask ${englishAssistants} about your WoW Forever character’s gear, bags, gold, quests and raid prep. Read-only, near-live and free.`,
   nav: [['/guide', 'Guide'], ['#how', 'How it works'], ['#addons', 'Addons'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
@@ -113,12 +114,12 @@ const en = {
     answer: 'Almost. You’re attuned and the Drakefire Amulet is in your bags. Fix fire resistance first.',
     rows: [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']],
   },
-  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Any MCP assistant', 'ChatGPT, Claude, Doubao, Kimi and more.']],
+  feats: [['Read-only', '8 tools. It can’t change a thing.'], ['Near-live', 'Your AI fetches the latest when you ask.'], ['Your own character', 'Gear, bags, quests, gold, auctions.'], ['Any MCP assistant', 'Connect with remote MCP and OAuth.']],
   filmTitle: 'Watch it read a real character',
   cta: [['#connect', 'Connect your assistant'], [REPO, 'GitHub']],
   check: ['Free', 'Open source', 'No email or password'],
   film: 'en', filmLabel: 'ForeverLink launch film: ChatGPT reads a WoW Forever character', filmName: 'ForeverLink: your WoW Forever character, inside ChatGPT',
-  appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: 'Doubao', qwen: 'Qwen Work', kimi: 'Kimi'},
+  appNames: englishAppNames,
   answersTitle: 'Ask anything about your character',
   answers: [
     ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
@@ -158,26 +159,6 @@ const en = {
     ],
     claude: claudeSteps('en'),
     ...remoteAssistantSteps.en,
-    workbuddy: [
-      '「专家·技能·连接器」 → 「自定义连接器」 → 「添加 MCP」, paste and 「保存」:' + copyValue('en', 'json', workbuddyConfig, 'pre'),
-      '「信任」, then <strong>Allow read access</strong>. A green dot means connected.',
-    ],
-    doubao: [
-      '「插件·技能·伙伴」 → 「添加」 → 「新建自定义连接器」.',
-      `Name ${copyValue('en', 'name', 'ForeverLink')}, HTTP, paste the server URL, 「保存」.`,
-      '「去授权」, then <strong>Allow read access</strong>. Ask in 「工作」 mode.',
-    ],
-    qwen: [
-      '「扩展」 → 「连接器」 → 「添加」 → 「手动填写配置」.',
-      `Streamable HTTP, name ${copyValue('en', 'name', 'foreverlink')}, paste the server URL, 「添加」.`,
-      'Choose <strong>Allow read access</strong> right away: Qwen Work waits only briefly.',
-      'Switch <code>foreverlink</code> on under 「已安装」 → 「自定义」. It starts off.',
-    ],
-    kimi: [
-      'In Kimi Work, start a new task, type <code>/plugin</code> and choose 「创建插件」.',
-      'Send:' + copyValue('en', 'kimi', kimiMessage.en, 'pre'),
-      '「插件」 → 「个人」 → ForeverLink → 「安装」, then <strong>Allow read access</strong>. A <code>127.0.0.1</code> page afterwards is normal.',
-    ],
   },
   authTitle: 'One click to allow',
   auth: {
@@ -211,8 +192,8 @@ const en = {
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
-    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets AI assistants such as ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi read your own WoW Forever character: gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
-    ['Which AI assistants work with it?', `ChatGPT, Claude, WorkBuddy, Doubao, Qwen Work and Kimi connect through the server URL ${MCP_URL}. Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other MCP clients can also run it locally.`],
+    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets an AI assistant read your own WoW Forever character’s gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
+    ['Which AI assistants work with it?', `Connect ${englishAssistants} at ${MCP_URL}. Any other assistant with remote MCP and OAuth support can use the same URL.`],
     ['How fresh is the data?', 'Near-live. With the addon, most changes such as gear, bags, gold and quest progress reach your computer in 1 to 3 seconds, and when your AI asks, ForeverLink Cloud fetches the latest from your computer within a few seconds. If that connection is blocked, it answers with the last upload, says how old it is, while the helper uploads changes at the interval set by the service. Saved data such as completed quests and the gold ledger follows within 5 minutes of /reload or logout. The Armory updates after you log out.'],
     ['Do I need an addon?', 'For bags, quests, gold and near-live data, yes: install the ForeverLink addon and the companion. Without the addon, the Armory gives gear, talents, stats and professions.'],
     ['Why install a program for an addon? Is it safe?', 'Addons cannot reach the internet, so a small helper on your computer passes your character on, the same way WeakAuras Companion, the Raider.IO client and the Warcraft Logs uploader work. It is open source and read-only: it reads the log and SavedVariables files the game writes, never game memory, and never sends keys. Every release publishes SHA-256 checksums and GitHub build provenance, and the Mac command checks the checksum before it runs anything. Windows shows a SmartScreen warning because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
@@ -299,7 +280,7 @@ const zh = {
     ],
     kimi: [
       '在 Kimi 工作新建任务，输入 <code>/plugin</code>，选「创建插件」。',
-      '发送：' + copyValue('zh', 'kimi', kimiMessage.zh, 'pre'),
+      '发送：' + copyValue('zh', 'kimi', kimiMessage, 'pre'),
       '「插件」→「个人」→ ForeverLink →「安装」，再点 <strong>允许读取</strong>。之后跳到 <code>127.0.0.1</code> 是正常的。',
     ],
   },
@@ -403,7 +384,7 @@ ${t.film ? `<meta property="og:video" content="${SITE}/media/film-${t.film}.mp4"
 <meta name="twitter:image" content="${SITE}/hero.jpg">
 <link rel="alternate" type="text/markdown" title="llms.txt" href="${SITE}/llms.txt">
 ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
-<style>${css}</style>
+<style>${css(t.lang === 'en' ? englishAppIds : Object.keys(APPS))}</style>
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -422,13 +403,14 @@ ${copy ? `<script>${copyScript}</script>\n` : ''}</body>
 }
 
 const steps = list => `<ol>${list.map(item => `<li>${item}</li>`).join('')}</ol>`
-const ids = Object.keys(APPS)
 const addonRow = t => ([icon, name, link, unlockEn, unlockZh]) =>
   `<a class="addon" href="${link}" rel="noopener">${tile(icon)}<div><b>${name}</b><p>${t.lang === 'en' ? unlockEn : unlockZh}</p></div><i class="go">↗</i></a>`
 
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
-  const setupApps = lang === 'en' ? ids : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
+  const setupApps = lang === 'en' ? englishAppIds : ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']
+  const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
+  const filmApps = lang === 'en' ? englishAppIds : Object.keys(LOGOS)
   const body = `<main>
 <section class="hero"><div class="drift" aria-hidden="true">${DRIFT.map(icon => `<span>${tile(icon, 'lg')}</span>`).join('')}</div><div class="wrap">
   <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
@@ -441,7 +423,7 @@ export function home(t, source = 'addon') {
     </div>
     <div class="beam" aria-hidden="true"><i></i></div>
     <div class="chat pane">
-      <div class="chat-top"><span class="rot">${['chatgpt', 'claude', 'doubao', 'kimi'].map(id => `<span>${LOGOS[id]}${t.appNames[id]}</span>`).join('')}</span></div>
+      <div class="chat-top"><span class="rot">${heroApps.map(id => `<span>${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div>
       <div class="bubble"><span class="typed">${t.stage.question}</span></div>
       <div class="chip"><i>✓</i>${t.stage.tool}</div>
       <p class="ans">${t.stage.answer}</p>
@@ -455,7 +437,7 @@ export function home(t, source = 'addon') {
 <section id="film"><div class="wrap">
   <h2 class="head reveal">${t.filmTitle}</h2>
   <figure class="film reveal"><div class="screen"><video src="/media/film-${t.film}.mp4" poster="/media/film-${t.film}.jpg" autoplay muted loop playsinline controls preload="metadata" aria-label="${t.filmLabel}"></video></div></figure>
-  <div class="with">${Object.keys(LOGOS).map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id]}${t.appNames[id]}</a>`).join('')}</div>
+  <div class="with">${filmApps.map(id => `<a href="${appHref(id)}" rel="noopener">${LOGOS[id] ?? ''}${t.appNames[id]}</a>`).join('')}</div>
 </div></section>
 
 <section id="answers"><div class="wrap">
@@ -539,7 +521,7 @@ export function home(t, source = 'addon') {
 function guide(t, otherPath) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
-  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage[lang], logos: LOGOS, feedback: feedback[lang]})
+  const body = guideBody(t, {mcpUrl: MCP_URL, appHref, kimiPrompt: kimiMessage, logos: LOGOS, feedback: feedback[lang]})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
@@ -582,7 +564,7 @@ Type /flk guide in WoW chat to reopen the in-game guide. If you closed the pairi
 
 ## Connect an assistant
 
-${Object.keys(APPS).map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
+${englishAppIds.map(id => `### ${t.appNames[id]}${t.status[id] ? `\n\n${plain(t.status[id])}` : ''}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
 
 ${otherAssistants.en}
 
