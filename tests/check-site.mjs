@@ -496,7 +496,7 @@ async function checkSetupInChrome() {
         assert.ok(await appTabs.locator('label').evaluateAll(labels =>
           labels.every(label => label.scrollWidth <= label.clientWidth)), path)
         assert.ok(await rendered.evaluate(() => document.documentElement.scrollWidth) === viewportWidth, path)
-        assert.equal(await rendered.locator('.screens .screen').count(), 3, path)
+        assert.equal(await rendered.locator('.screens .screen').count(), 2, path)
         assert.ok(await rendered.locator('.screens .addr').evaluateAll(addresses =>
           addresses.every(address => {
             const style = getComputedStyle(address)
@@ -835,8 +835,10 @@ for (const [lang, home, guide, [approve, allow, finish, summary, fallback]] of [
 ]) {
   for (const html of [home, guide]) {
     const screens = html.match(/<ol class="screens">([\s\S]*?)<\/ol>/)[1]
-    assert.equal((screens.match(/<li class="screen/g) ?? []).length, 3, lang)
-    assert.ok(screens.indexOf(approve) < screens.indexOf(allow) && screens.indexOf(allow) < screens.indexOf(finish), lang)
+    // Allow and connect is the last click: the Cloud finish page returns to the AI app by itself.
+    assert.equal((screens.match(/<li class="screen/g) ?? []).length, 2, lang)
+    assert.ok(screens.indexOf(approve) < screens.indexOf(allow), lang)
+    assert.ok(!screens.includes(finish), lang)
     assert.ok(html.indexOf('id="app-chatgpt"') < html.indexOf('<ol class="screens">'), lang)
     assert.ok(html.includes(`<details class="more-line"><summary>${summary}</summary>`), lang)
     assert.ok(html.includes(fallback), lang)

@@ -186,10 +186,11 @@ class GuideTest(unittest.TestCase):
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
                     consent = bodies[f'consent-{lang}']
-                    buttons = ('在这台电脑上批准', '允许并连接', '「连接」') if lang == 'zh' else (
-                        'Approve on this computer', 'Allow and connect', '“Connect” on the consent page')
+                    buttons = ('在这台电脑上批准', '允许并连接', '自动回到 AI') if lang == 'zh' else (
+                        'Approve on this computer', 'Allow and connect', 'return to your AI automatically')
                     positions = [consent.index(button) for button in buttons]
                     self.assertEqual(positions, sorted(positions))
+                    self.assertNotRegex(consent, '「连接」|“Connect” on the consent page')
                     self.assertIn('ForeverLink Pairing', bodies[f'approve-{lang}'])
                     intro = bodies[f'intro-{lang}']
                     ask = bodies[f'ask-{lang}']
