@@ -141,10 +141,10 @@ class GuideTest(unittest.TestCase):
                     ask = bodies[f'ask-{lang}']
                     self.assertIn(FIRST_QUESTION[lang], ask)
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
+                    url = 'https://mcp.wowforeverlink.com/mcp'
+                    plugin_tabs = {'chatgpt': 'Plugins → Add → Upload plugin archive'}
                     if lang == 'en':
-                        url, body = next((copy, body) for page, copy, body in pages if page == 'claude-en')
-                        self.assertEqual(url, 'https://mcp.wowforeverlink.com/mcp')
-                        self.assertIn('Open Claude button fills in the form', body)
+                        plugin_tabs['claude'] = 'Customize → Plugins → Add → Upload plugin'
                         self.assertEqual(
                             [(page, copy) for page, copy, _ in pages if page in {'gemini-en', 'grok-en'}],
                             [('gemini-en', url), ('grok-en', url)],
@@ -153,6 +153,14 @@ class GuideTest(unittest.TestCase):
                         self.assertIn('US only, 18+, personal Google account', bodies['gemini-en'])
                     for page, copy, body in pages:
                         with self.subTest(page=page):
+                            app = page.rsplit('-', 1)[0]
+                            if app in plugin_tabs:
+                                self.assertEqual(copy, url)
+                                primary, fallback = body.split('\n')
+                                self.assertIn('wowforeverlink.com/download/plugin', primary)
+                                self.assertIn(plugin_tabs[app], primary)
+                                self.assertIn('Connect', primary)
+                                self.assertIn('无法上传？' if lang == 'zh' else 'No upload?', fallback)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
                             limit = 3 if copy else 4
