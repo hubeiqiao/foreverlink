@@ -199,28 +199,25 @@ for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   assert.ok(lastStep.includes(`<p class="note">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
 }
 
-for (const {lang, home, guide, homePath, first, craft, armory, features, plan, restart} of [
+for (const {lang, home, guide, homePath, first, craft, armory, features, restart} of [
   {
     lang: 'en', home: en, guide: guideEn, homePath: '/',
     first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
     craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     armory: 'Which of my gear has no enchant?', features: 'gear, talents, stats and professions',
-    plan: /paid plan/g, restart: 'If WoW is open, quit and reopen it.',
+    restart: 'If WoW is open, quit and reopen it.',
   },
   {
     lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
     first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
     craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     armory: '我哪几件装备没附魔？', features: '装备、天赋、属性和专业技能',
-    plan: /ChatGPT 网页版需要付费套餐/g, restart: '如果游戏开着，请完全退出再重新打开。',
+    restart: '如果游戏开着，请完全退出再重新打开。',
   },
 ]) {
   const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
   const link = `${homePath}?source=armory#start`
   assert.ok(intro.includes(`href="${link}"`), lang)
-  assert.match(intro, lang === 'en' ? /Claude, Gemini or Grok/ : /豆包或 Claude/)
-  assert.equal((intro.match(plan) ?? []).length, 1, lang)
-  assert.equal((guide.match(plan) ?? []).length, 1, lang)
   const armoryHome = await page(link)
   assert.match(armoryHome, /<details class="more-line" id="start" open>/)
   assert.match(home, /<details class="more-line" id="start">/)
@@ -258,7 +255,7 @@ for (const [lang, home, guide, anchors] of [
     assert.ok(hosting.includes(`copy-${kind}"><pre tabindex="0">${value.replaceAll('&', '&amp;')}</pre>`), kind)
   }
 }
-const remoteUrls = Array(4).fill(['url', MCP_URL])
+const remoteUrls = Array(5).fill(['url', MCP_URL])
 const zhSetupCopies = [['url', MCP_URL], ['name', 'ForeverLink'], ['url', MCP_URL], ['name', 'foreverlink'], ['kimi', null], ...remoteUrls, ['json', config]]
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
@@ -458,8 +455,6 @@ async function checkSetupInChrome() {
       for (const path of ['/', '/zh', '/guide', '/zh/guide']) {
         await rendered.goto(origin + path)
         assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
-        // ChatGPT, first in English, needs no server URL box; Gemini shows one beside its steps.
-        if (path === '/' || path === '/guide') assert.equal(await rendered.locator('.url:visible').count(), 0, path)
         await rendered.locator('label[for="app-gemini"]').click()
         const button = rendered.locator('.p-gemini .url .copy-button')
         assert.ok(await button.isVisible(), path)
@@ -481,7 +476,14 @@ async function checkSetupInChrome() {
             return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
           })), path)
         await rendered.locator('label[for="app-chatgpt"]').click()
-        assert.ok(await rendered.locator('.p-chatgpt').isVisible(), path)
+        const chatgptPanel = rendered.locator('.p-chatgpt')
+        const chatgptCopy = chatgptPanel.locator('.url .copy-button')
+        assert.ok(await chatgptPanel.isVisible(), path)
+        assert.ok(await chatgptCopy.isVisible(), path)
+        assert.ok(await chatgptPanel.locator('.url code').evaluate(code =>
+          code.scrollWidth <= code.clientWidth), path)
+        await chatgptCopy.click()
+        assert.equal(await rendered.evaluate(() => window.copyValue), MCP_URL, path)
         await rendered.locator('label[for="app-claude"]').click()
         const claudePanel = rendered.locator('.p-claude')
         const claudeButton = claudePanel.getByRole('link', {name: /Open Claude|打开 Claude/})
@@ -561,9 +563,20 @@ const pictureGuides = [
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
-for (const home of [en, zh]) {
-  assert.equal((home.match(/<a href="\/download\/plugin">/g) ?? []).length, 2, 'ChatGPT and Claude steps download the plugin')
-  assert.equal((home.match(/<p class="fallback">/g) ?? []).length, 2, 'one fallback line each for ChatGPT and Claude')
+for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
+  for (const html of [home, guide]) {
+    const panel = html.split('<div class="panel p-chatgpt">')[1].split('<div class="panel ')[0]
+    const steps = panel.match(/<ol class="steps">(.*?)<\/ol>/s)[1]
+    assert.match(panel, new RegExp(`<div class="url">.*?<code tabindex="0">${MCP_URL}</code>.*?class="copy-button"`, 's'))
+    assert.match(steps, /Plugins.*Add.*Add custom MCP server.*OAuth.*Connect/s)
+    assert.match(steps, lang === 'en' ? /paid ChatGPT plan/ : /需要付费套餐/)
+    assert.doesNotMatch(steps, /upload|archive|ForeverLink-plugin|上传/i)
+    const desktop = panel.match(/<p class="fallback">(.*?)<\/p>/s)[1]
+    assert.equal(desktop, lang === 'en'
+      ? 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.'
+      : '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。')
+    assert.equal((panel.match(/href="\/download\/plugin"/g) ?? []).length, 1)
+  }
 }
 for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of pictureGuides) {
   assert.ok(html.includes(`<html lang="${tag}">`), path)
@@ -592,7 +605,6 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
   assert.ok(html.includes('<a href="/download/plugin">'), 'AI plugin download')
   assert.match(html, /<details class="more-line"><summary>(?:Stuck\?|卡住了？)<\/summary>/, path)
-  assert.ok(html.includes('Upload plugin archive') && html.includes('Add custom MCP server'), 'plugin upload first, custom MCP server as the fallback')
   assert.ok(html.includes('<code>/flk guide</code>'), 'reopen the in-game guide')
   assert.ok(html.match(/<footer>[\s\S]*<\/footer>/)?.[0].includes(disclaimer), path)
 }
@@ -674,7 +686,7 @@ assert.match(en, /Allow read access/)
 assert.match(zh, /允许读取/)
 assert.match(zh, /「工作」模式/)
 for (const html of [en, zh]) {
-  for (const app of ['https://chatgpt.com', ...(html === zh ? ['https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download'] : [])]) {
+  for (const app of ['https://chatgpt.com/plugins', ...(html === zh ? ['https://www.workbuddy.cn/', 'https://www.doubao.com/download/desktop', 'https://qwenwork.cn/', 'https://www.kimi.com/products/download'] : [])]) {
     assert.ok(html.includes(`href="${app}"`), app)
   }
 }
@@ -714,6 +726,9 @@ assert.match(await (await get('/robots.txt')).text(), /User-agent: GPTBot\nAllow
 const llmsTxt = await get('/llms.txt')
 assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
 const llmsBody = await llmsTxt.text()
+const chatgptLlms = llmsBody.split('### ChatGPT')[1].split('### Claude')[0]
+assert.match(chatgptLlms, /Plugins → Add → Add custom MCP server.*OAuth.*Connect.*Using the ChatGPT desktop app/s)
+assert.match(chatgptLlms, /ForeverLink-plugin\.zip \(https:\/\/wowforeverlink\.com\/download\/plugin\)/)
 assert.match(llmsBody, /### Claude[\s\S]*### Gemini[\s\S]*### Grok[\s\S]*### Perplexity[\s\S]*### Le Chat by Mistral/)
 for (const [, , , menus] of remoteApps) assert.ok(llmsBody.includes(menus))
 assert.ok(llmsBody.includes(geminiEligibility))

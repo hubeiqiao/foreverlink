@@ -30,7 +30,7 @@ local TEXT = {
         { id = "kimi", name = "Kimi 工作", copy = KIMI,
           body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。打开授权页后按下一步操作。" },
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "下载 wowforeverlink.com/download/plugin。网页版（付费）：Plugins → Add → Upload plugin archive，再点 Install → Connect。\n无法上传？按上图添加 OAuth 自定义连接器。" },
+          body = "网页版（付费）：Plugins → Add → Add custom MCP server。粘贴地址，选 OAuth，点 Create。如有 Install 就点击，再点 Connect。\n用桌面版？可上传 wowforeverlink.com/download/plugin 的 ZIP。" },
       } },
       { id = "consent", head = "第 4 步：批准连接",
         body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。在授权页点「在这台电脑上批准」，核对角色和魔兽账号后，在本机页面点「允许并连接」。回到授权页点「连接」，再回 AI。" },
@@ -56,7 +56,7 @@ local TEXT = {
         body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, fully quit and reopen WoW to continue at step 3." },
       { head = "Step 3: add ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "Get the ZIP at wowforeverlink.com/download/plugin. Web (paid): Plugins → Add → Upload plugin archive → Install → Connect.\nNo upload? Use the OAuth connector shown above." },
+          body = "Web (paid): Plugins → Add → Add custom MCP server. Paste URL, choose OAuth, Create, Install if asked, then Connect.\nDesktop app? Upload ZIP: wowforeverlink.com/download/plugin" },
         { id = "claude", name = "Claude", copy = MCP,
           body = "Get the ZIP at wowforeverlink.com/download/plugin. Customize → Plugins → Add → Upload plugin, then Connect in ForeverLink.\nNo upload? The site’s Open Claude link opens the form above." },
         { id = "gemini", name = "Gemini", copy = MCP,

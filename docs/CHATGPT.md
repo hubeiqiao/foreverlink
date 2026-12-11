@@ -2,7 +2,7 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-Use ChatGPT on the web with a plan or workspace that allows uploading plugins or adding custom MCP servers. ForeverLink Cloud setup requires no Node.js or Python.
+ChatGPT web setup requires a paid plan. ForeverLink Cloud setup requires no Node.js or Python.
 
 ## ForeverLink Cloud (easiest)
 
@@ -43,14 +43,14 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 
 ## Add ForeverLink to ChatGPT
 
-1. Download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin).
-2. In [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add** → **Upload plugin archive** and choose the file.
-3. Select **Install** if offered, then **Connect**.
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add** → **Add custom MCP server**.
+2. Name it `ForeverLink`, paste `https://mcp.wowforeverlink.com/mcp`, and select **OAuth**. Leave the advanced OAuth settings at their defaults.
+3. Select **Create**, then **Install** if prompted. Select **Connect**.
 4. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
 
-The plugin also adds skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness.
+Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
 
-No upload option, or a self-hosted Worker? Select **Add** → **Add custom MCP server**, name it `ForeverLink`, enter the `/mcp` URL, choose **OAuth** and leave the advanced OAuth settings alone. For a self-hosted Worker, check your own `workers.dev` hostname on the consent page, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
+For a self-hosted Worker, use its printed `/mcp` URL in step 2. Check your own `workers.dev` hostname on the consent page, enter `owner_token` from `forever.config.json` in **Owner access key**, and select **Allow**.
 
 ## Check the connection
 
