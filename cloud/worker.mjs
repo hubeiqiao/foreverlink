@@ -1034,6 +1034,10 @@ async function route(req, env) {
     if (path === '/.well-known/openai-apps-challenge' && env.CLOUD_OPENAI_CHALLENGE) {
       return new Response(env.CLOUD_OPENAI_CHALLENGE, {headers: {...noStore, 'Content-Type': 'text/plain'}})
     }
+    // Muse (Meta) proves host control by fetching /.well-known/muse-challenge/<token> and expecting muse-challenge=<token>.
+    if (/^[0-9a-f]{64}$/.test(env.CLOUD_MUSE_CHALLENGE ?? '') && path === '/.well-known/muse-challenge/' + env.CLOUD_MUSE_CHALLENGE) {
+      return new Response('muse-challenge=' + env.CLOUD_MUSE_CHALLENGE, {headers: {...noStore, 'Content-Type': 'text/plain'}})
+    }
   }
   const browserSignIn = path === '/authorize' || (path === '/connect/finish' && req.method === 'POST')
   try {
