@@ -126,9 +126,10 @@ for (const [prefix, lang, win, mac, copy] of [
     assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
   }
 }
-for (const [home, guidePath, answer, count, topics, lead, gameTitle, headings] of [
-  [en, '/guide', 'Onyxia defeated in 3:42.', `All ${tools.length} tools are read-only`, ['boss fight review', 'raid review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
-  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', `${tools.length} 个工具全部只读`, ['首领战复盘', '团队复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
+const demoIds = ['gold', 'fight', 'ready', 'auction']
+for (const [home, guidePath, labels, question, answer, count, topics, lead, goldFirst, gameTitle, headings] of [
+  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Start with Thorium Tubes.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
+  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '先做瑟银管。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -138,12 +139,26 @@ for (const [home, guidePath, answer, count, topics, lead, gameTitle, headings] o
   assert.doesNotMatch(hero, /windows-next|mac-command|hero-mac|data-downloaded|ForeverLinkSetup\.exe|\/guide\/install-/)
   assert.doesNotMatch(hero, /href="#hosting"|class="(?:quick-start|connect-steps|check)"/)
   assert.doesNotMatch(hero, /github\.com/)
-  assert.match(hero, /id="demo-fight"[^>]* checked>/)
-  assert.ok(hero.includes(`<p class="ans"><strong>${answer}</strong>`))
+  assert.deepEqual([...hero.matchAll(/<label for="demo-([a-z]+)">([^<]+)<\/label>/g)]
+    .map(([, id, label]) => [id, label]), demoIds.map((id, i) => [id, labels[i]]))
+  assert.match(hero, /id="demo-gold"[^>]* checked>/)
+  const gold = hero.split('id="demo-panel-gold">')[1].split('</ul>')[0]
+  assert.ok(gold.includes(`<div class="bubble">${question}</div>`))
+  assert.ok(gold.includes(`<p class="ans"><strong>${answer}</strong>`))
+  assert.match(gold, /Demohunter/)
+  assert.equal((gold.match(/<li>/g) ?? []).length, 2)
+  const fight = hero.split('id="demo-panel-fight">')[1].split('</ul>')[0]
+  assert.match(fight, /Flame Breath|烈焰吐息/)
+  assert.match(fight, /<b class="">568<\/b>/)
+  assert.doesNotMatch(hero, /3:42|3 分 42 秒|2:58|74%/)
   assert.doesNotMatch(hero, /class="(?:feats|sheet|beam|drift|embers)"/)
   const lang = home === en ? 'en' : 'zh'
   const intro = hero.match(/<p class="sub">(.*?)<\/p>/)[1]
   assert.match(intro, lead)
+  assert.ok(intro.includes(goldFirst), lang)
+  const description = home.match(/<meta name="description" content="([^"]+)">/)[1]
+  assert.ok(description.includes(goldFirst), lang)
+  assert.ok(home.includes(`<meta property="og:description" content="${description}">`), lang)
   assert.ok(intro.includes(`<span class="game-title">${gameTitle}</span>`), lang)
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
   assert.doesNotMatch(connect, /connect-steps/, lang)
@@ -348,7 +363,7 @@ async function checkSetupInChrome() {
           }
           await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
         }
-        const answer = homepage.locator('#demo-panel-fight .ans')
+        const answer = homepage.locator('#demo-panel-gold .ans')
         assert.ok(await answer.isVisible(), path)
         if (reducedMotion !== 'reduce') {
           assert.ok(await homepage.locator('.rot').evaluate(el => {
@@ -373,15 +388,15 @@ async function checkSetupInChrome() {
             getComputedStyle(el.closest('.chat')).opacity === '1'
         }), path)
         assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
-        for (const id of ['raid', 'ready', 'auction', 'fight']) {
+        for (const id of ['fight', 'ready', 'auction', 'gold']) {
           await homepage.locator(`label[for="demo-${id}"]`).click()
           const panels = homepage.locator('.demo:visible')
           assert.equal(await panels.count(), 1, path)
           assert.equal(await panels.getAttribute('id'), `demo-panel-${id}`, path)
           assert.ok(await panels.evaluate(panel => panel.scrollWidth <= panel.clientWidth), path)
         }
-        await homepage.locator('#demo-fight').press('ArrowRight')
-        assert.ok(await homepage.locator('#demo-panel-raid').isVisible(), path)
+        await homepage.locator('#demo-gold').press('ArrowRight')
+        assert.ok(await homepage.locator('#demo-panel-fight').isVisible(), path)
         if (os === 'windows') {
           const [download] = await Promise.all([homepage.waitForEvent('download'), cta.click()])
           assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
