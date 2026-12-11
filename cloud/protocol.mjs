@@ -23,6 +23,8 @@ export const pairPage = 'http://127.0.0.1:47615/'
 export const connectTTL = 10 * 60_000
 export const codeTTL = 2 * 60_000
 export const accessTTL = 15 * 60_000
+// Meta AI (Muse) refuses access tokens that last under an hour, so only its callbacks get one.
+export const accessLifetime = redirect => redirectProvider(redirect) === 'Meta AI' ? 60 * 60_000 : accessTTL
 export const refreshTTL = 90 * day
 export const refreshRetryTTL = 10_000
 export const clientTTL = 365 * day

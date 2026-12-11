@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, normalizeUpload} from '../server/worker.mjs'
-import {accessTTL, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+import {accessLifetime, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
@@ -542,7 +542,7 @@ export class CloudAccount extends DurableObject {
         return null
       }
     }
-    const accessUntil = now + accessTTL
+    const accessUntil = now + accessLifetime(grant.redirect)
     this.#kv.put(key, {client: grant.client, redirect: grant.redirect, challenge: grant.challenge, origin: grant.origin ?? proof.origin,
       ...(grant.review ? {review: true} : {}),
       usedCode: grant.usedCode ?? grant.code, access: next.access, refresh: next.refresh,
