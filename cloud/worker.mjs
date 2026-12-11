@@ -582,11 +582,10 @@ async function authorize(req, env, url) {
   }
   const input = await form(req)
   const nonce = local ? readConnectCookie(req, connectCookie) : null
-  if (local && !nonce) return empty(403)
   const browserProof = nonce ? await digest(nonce) : null
   const transaction = browserProof ? await transactionId(browserProof) : null
   const issue = async (operation, cancel = false) => {
-    if (!transaction) return operation()
+    if (!transaction) return local ? 'closed' : operation()
     const attempt = await control.beginLegacyConnect(transaction, tuple, browserProof, cancel)
     if (!attempt) return 'closed'
     const result = await operation()
@@ -599,6 +598,7 @@ async function authorize(req, env, url) {
   }
   if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return consent(lang, redirect, invalidPairMessage, 403)
   if (input.unlink === '1') {
+    if (local && !transaction) return empty(403)
     if (linked) await accountStub(env, linked.account).unlink(linked.id)
     return consent(lang, redirect, '', 200, {'Set-Cookie': clearBrowser})
   }
@@ -613,12 +613,15 @@ async function authorize(req, env, url) {
     return authorizationResponse(url.origin, redirect, state, 'code', code.value)
   }
 
-  const ticketMessage = hash => JSON.stringify(['confirm', transaction ?? url.href, hash])
+  // Reviewer confirmations keep their original OAuth URL binding and never claim a player transaction.
+  const ticketMessage = (hash, isReview) => JSON.stringify(['confirm', isReview ? url.href : transaction ?? url.href, hash])
   const invalidPair = () => consent(lang, redirect, invalidPairMessage, 403)
   if (Object.hasOwn(input, 'armory') && !Object.hasOwn(input, 'confirmation')) {
+    if (local && !transaction) return empty(403)
     return reviewerOnly ? invalidPair() : armoryLookup(req, env, url, redirect, input, transaction)
   }
   if (typeof input.confirmation === 'string' && armoryTicket.test(input.confirmation)) {
+    if (local && !transaction) return empty(403)
     return reviewerOnly ? invalidPair() : armoryConfirm(req, env, url, redirect, state, input.confirmation, flow, issue, transaction)
   }
   const review = reviewAccess(env)
@@ -627,6 +630,7 @@ async function authorize(req, env, url) {
     const hashes = value ? await pairProofs(env, value) : []
     const hash = hashes[0]
     const isReview = Boolean(review && value && sameSecret(value, review.code))
+    if (local && !transaction && !isReview) return empty(403)
     const outcome = await control.probePair(await rateKey(req, env), hashes, isReview)
     if (outcome.retry) return consent(lang, redirect, 'Too many attempts. Try again in a minute.', 429, {'Retry-After': String(outcome.retry)})
     if ((!outcome.account && !outcome.review) || (reviewerOnly && !outcome.review)) return invalidPair()
@@ -635,15 +639,16 @@ async function authorize(req, env, url) {
       : await accountStub(env, outcome.account).pairDetails(outcome.hash)
     if (!details) return invalidPair()
     const confirmedHash = outcome.hash ?? hash
-    const signature = await sign(env, ticketMessage(confirmedHash))
+    const signature = await sign(env, ticketMessage(confirmedHash, Boolean(outcome.review)))
     return consent(lang, redirect, '', 200, undefined, {...details, ticket: confirmedHash + '.' + signature})
   }
   const proof = /^([\w-]{43})\.((?:[\w-]{1,24}\.)?[\w-]{43})$/.exec(input.confirmation)
-  if (!proof || !await verifySignature(env, ticketMessage(proof[1]), proof[2])) return invalidPair()
-  const hash = proof[1]
+  if (!proof) return invalidPair()
+  const [, hash, signature] = proof
   // The reviewer ticket carries the hash of the configured code, so it only ever reaches the configured account.
   const isReview = Boolean(review && (await pairProofs(env, review.code)).some(candidate => sameSecret(hash, candidate)))
-  if (reviewerOnly && !isReview) return invalidPair()
+  if ((reviewerOnly && !isReview) || (local && !transaction && !isReview) ||
+      !await verifySignature(env, ticketMessage(hash, isReview), signature)) return invalidPair()
   const account = isReview ? review.account : await control.pairAccount(hash)
   if (!account) return invalidPair()
   const grant = random(16)
@@ -651,9 +656,9 @@ async function authorize(req, env, url) {
   const pending = {...flow, codeUntil: Date.now() + codeTTL}
   // A player's own code also links this browser, so the next app connects without one. Reviewer codes never link.
   const browser = isReview ? null : random(16)
-  const outcome = await issue(() => isReview
-    ? accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
-    : accountStub(env, account).authorize(hash, grant, code.hash, pending, browser))
+  const outcome = isReview
+    ? await accountStub(env, account).reviewAuthorize(grant, code.hash, pending)
+    : await issue(() => accountStub(env, account).authorize(hash, grant, code.hash, pending, browser))
   if (outcome === 'closed') return empty(403)
   if (outcome === 'limit') return consent(lang, redirect, 'This account has too many connections. Disconnect an existing connection first.', 429)
   if (outcome !== 'ok') return consent(lang, redirect, usedPairMessage, 403)

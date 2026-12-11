@@ -951,6 +951,61 @@ async function seedReviewAccount(f) {
   }
 }
 
+for (const [provider, redirectUris] of [
+  ['ChatGPT', [callbacks[0], 'https://chatgpt.com/connector/oauth/reviewer-fixture']],
+  ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
+  ['Glama', ['https://glama.ai/api/mcp/oauth/callback', 'https://glama.ai/api/app/mcp/oauth/callback']],
+]) {
+  for (const enabled of [false, true]) {
+    await test(`reviewer code E2E: ${provider} reads Demohunter with CONNECT_LOCAL ${enabled ? 'on' : 'off'}`, () => runtime(async f => {
+      await seedReviewAccount(f)
+      const client = await (await f.register(redirectUris)).json()
+      const registry = await f.registry()
+      for (const redirect of redirectUris) {
+        const flow = f.flow(client, redirect)
+        const consent = await f.request(flow)
+        assert.equal(consent.status, 200)
+        assert.match(await consent.text(), /name="pair"/)
+        const cookies = consent.headers.getSetCookie()
+        const attempts = [{}]
+        if (enabled && provider !== 'Glama') {
+          const browser = {Cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ')}
+          const cancelled = await f.fieldPost(flow, {decision: 'cancel'}, {Origin: host, ...browser})
+          const callback = cancelled.headers.get('Location') ??
+            (await cancelled.text()).match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+          assert.equal(new URL(callback).searchParams.get('error'), 'access_denied')
+          attempts.push(browser)
+        } else {
+          assert.deepEqual(cookies, [])
+        }
+        const requests = await registry.connectCount()
+        for (const headers of attempts) {
+          const preview = await f.preview(flow, reviewCode, headers)
+          assert.equal(preview.status, 200)
+          assert.equal(preview.headers.get('Set-Cookie'), null)
+          const html = await preview.text()
+          assert.match(html, /Demohunter/)
+          assert.doesNotMatch(html, /\/connect\/finish|name="(?:armory|link|request|receipt)"/)
+          const ticket = html.match(/name="confirmation" value="([^"]+)"/)?.[1]
+          assert.ok(ticket)
+          const authorized = await f.fieldPost(flow, {confirmation: ticket}, {Origin: host, ...headers})
+          assert.equal(authorized.headers.get('Set-Cookie'), null)
+          const code = await f.callbackCode(authorized)
+          assert.equal(code.split('.')[1], reviewAccountId)
+          const exchanged = await f.exchange(client, code, {redirect_uri: redirect})
+          assert.equal(exchanged.status, 200)
+          const {access_token} = await exchanged.json()
+          const response = await f.mcp(access_token, 'tools/call', {name: 'character', arguments: {view: 'detail', section: 'name'}})
+          assert.equal(response.status, 200)
+          const {id, name} = (await response.json()).result.structuredContent
+          assert.deepEqual({id, name}, {id: 'demo-hunter', name: 'Demohunter'})
+        }
+        assert.equal(await registry.connectCount(), requests)
+      }
+    }, {...reviewVars, CONNECT_LOCAL: enabled ? '1' : '0'}))
+  }
+}
+
 await test('reviewer code grants only the configured account, repeatedly, without being consumed', () => runtime(async f => {
   await seedReviewAccount(f)
   const other = await f.signUp()
