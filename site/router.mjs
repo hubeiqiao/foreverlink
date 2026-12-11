@@ -1,7 +1,7 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
-import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, copyScript, downloadScript} from './pages.mjs'
+import {pages, llms, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -36,13 +36,16 @@ async function scriptHash(script) {
   return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) + "'"
 }
 
-let pageScriptHashes
+const pageScriptHashes = new Map()
 async function pageResponse(request, path, selection) {
   const headers = {'Cache-Control': 'public, max-age=300'}
-  if (Object.hasOwn(pages, path)) {
-    pageScriptHashes ??= Promise.all([copyScript, downloadScript].map(scriptHash))
-    const [copyHash, downloadHash] = await pageScriptHashes
-    headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${copyHash}${isHome(path) ? ' ' + downloadHash : ''}`
+  const scripts = scriptsFor(path)
+  if (scripts.length) {
+    const hashes = await Promise.all(scripts.map(script => {
+      if (!pageScriptHashes.has(script)) pageScriptHashes.set(script, scriptHash(script))
+      return pageScriptHashes.get(script)
+    }))
+    headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${hashes.join(' ')}`
   }
   return respond(request, render(path, selection), 200, 'text/html; charset=utf-8', headers)
 }
@@ -319,9 +322,11 @@ export function handle(request, assets = {}) {
   }
   if (path === '/llms.txt') return respond(request, llms(), 200, 'text/markdown; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})
   if (path === '/sitemap.xml') {
-    const homeAlt = sitemapAlternates('/', '/zh')
-    const guideAlt = sitemapAlternates('/guide', '/zh/guide')
-    const urls = [['/', homeAlt], ['/zh', homeAlt], ['/guide', guideAlt], ['/zh/guide', guideAlt], ['/zh/privacy', '']]
+    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], ...Object.values(DOWNLOAD_START).map(path => [path, '/zh' + path])]
+    const urls = [...pairs.flatMap(([en, zh]) => {
+      const alternates = sitemapAlternates(en, zh)
+      return [[en, alternates], [zh, alternates]]
+    }), ['/zh/privacy', '']]
       .map(([p, links]) => `<url><loc>${SITE}${p}</loc>${links}</url>`).join('')
     return respond(request, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`,
       200, 'application/xml; charset=utf-8', {'Cache-Control': 'public, max-age=3600'})

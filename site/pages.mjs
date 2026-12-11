@@ -5,6 +5,7 @@ import {approvalFlow, claudeFallback, claudeSteps, copyUrl, copyValue, guideBody
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
 export const MCP_URL = CLOUD + '/mcp'
+export const DOWNLOAD_START = {windows: '/download/windows/start', mac: '/download/mac/start'}
 // Game icons come from Wowhead's icon CDN, as in the README diagrams; they are not stored in this repository.
 export const ICON_CDN = 'https://wow.zamimg.com'
 const ICON = CLOUD + '/icon.png'
@@ -45,7 +46,7 @@ const SLOTS = ['inv_helmet_01', 'inv_jewelry_amulet_03', 'inv_shoulder_01', 'inv
 const DRIFT = ['inv_misc_head_dragon_01', 'inv_jewelry_talisman_11', 'inv_misc_coin_01', 'ability_hunter_beasttaming', 'inv_chest_plate04', 'inv_ammo_arrow_02', 'spell_fire_firearmor', 'inv_misc_bag_08', 'inv_scroll_03', 'trade_engraving']
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const kimiMessage = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
-export const copyScript = `
+const copyScript = `
 function copySelection(value) {
   const selection = window.getSelection()
   const previous = Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
@@ -75,7 +76,6 @@ for (const button of document.querySelectorAll('.copy-button')) {
       if (!copySelection(value)) return
     }
     label.textContent = button.dataset.copied
-    button.dispatchEvent(new Event('copied', {bubbles: true}))
     clearTimeout(reset)
     reset = setTimeout(() => { label.textContent = idle }, 1500)
   })
@@ -83,62 +83,30 @@ for (const button of document.querySelectorAll('.copy-button')) {
 }
 `
 
-export const downloadScript = `
+const platformScript = `
 const actions = document.querySelector('.hero-actions')
-const start = actions.querySelector('.download-start')
 const primary = actions.querySelector('.download-primary')
 const alternatives = [...actions.querySelectorAll('[data-download-os]')]
-const windowsNext = actions.querySelector('.windows-next')
-const macCommand = actions.querySelector('.mac-command')
-const macNext = actions.querySelector('.mac-next')
-const macHint = actions.querySelector('.mac-hint')
 
 function selectOS(os) {
-  actions.dataset.os = os
   primary.href = alternatives.find(link => link.dataset.downloadOs === os).href
   primary.replaceChildren(actions.querySelector('template[data-os="' + os + '"]').content.cloneNode(true))
   for (const link of alternatives) link.hidden = link.dataset.downloadOs === os
   actions.querySelector('.download-links').hidden = false
   actions.querySelector('.download-note').hidden = true
-  if (os === 'mac') {
-    primary.setAttribute('aria-controls', macCommand.id)
-    primary.setAttribute('aria-expanded', String(!macCommand.hidden))
-  } else {
-    primary.removeAttribute('aria-controls')
-    primary.removeAttribute('aria-expanded')
-  }
 }
-
-function handleDownload(event, os) {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-  if (os === 'mac') {
-    event.preventDefault()
-    if (actions.dataset.os !== os) selectOS(os)
-    macCommand.hidden = false
-    primary.setAttribute('aria-expanded', 'true')
-    macCommand.querySelector('.copy-button').focus({preventScroll: true})
-  } else if (os === 'windows') {
-    if (actions.dataset.os !== os) selectOS(os)
-    macCommand.hidden = true
-    actions.dataset.downloaded = ''
-    start.inert = true
-    windowsNext.inert = false
-    windowsNext.querySelector('h2').focus({preventScroll: true})
-  }
-}
-
-primary.addEventListener('click', event => handleDownload(event, actions.dataset.os))
-for (const link of alternatives) link.addEventListener('click', event => handleDownload(event, link.dataset.downloadOs))
-macCommand.addEventListener('copied', () => {
-  macHint.textContent = macHint.dataset.next
-  macNext.hidden = false
-})
 
 const platform = navigator.userAgentData?.platform || navigator.platform
 const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 if (!mobile && /^win/i.test(platform)) selectOS('windows')
 else if (!mobile && /^mac/i.test(platform) && navigator.maxTouchPoints < 2) selectOS('mac')
 `
+
+export function scriptsFor(path) {
+  if (path === '/' || path === '/zh') return [copyScript, platformScript]
+  if (['/guide', '/zh/guide', DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac].includes(path)) return [copyScript]
+  return []
+}
 
 // Supported addons (README "Addons"). [icon, name, link, unlocks en, unlocks zh, tier]
 const addons = [
@@ -190,12 +158,14 @@ const en = {
     guide: 'Setup guide', windows: 'Download for Windows', mac: 'Download for macOS',
     alternate: {windows: 'Windows instead?', mac: 'macOS instead?'},
     note: 'Install on the Windows PC or Mac you play on.',
-    open: 'Open ForeverLinkSetup.exe',
+    title: {windows: 'Install ForeverLink on Windows', mac: 'Install ForeverLink on macOS'},
+    open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
-    paste: 'Paste in Terminal', pasteNext: 'Paste in Terminal and press Return.',
+    paste: 'Paste this command into Terminal and press <strong>Return</strong>.',
     restart: 'After setup, fully quit and reopen WoW.',
-    choose: 'Choose your AI', again: 'Download again',
+    next: 'Setup opens the AI choice automatically.',
+    choose: 'Choose your AI', retry: 'Download didn’t start? Try again',
   },
   appNames: englishAppNames,
   answersTitle: 'Ask anything about your character',
@@ -315,12 +285,14 @@ const zh = {
     guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '下载 macOS 版',
     alternate: {windows: '用 Windows？', mac: '用 Mac？'},
     note: '请在玩游戏的 Windows 电脑或 Mac 上安装。',
-    open: '打开 ForeverLinkSetup.exe',
+    title: {windows: '在 Windows 上安装 ForeverLink', mac: '在 macOS 上安装 ForeverLink'},
+    open: '在下载文件夹中打开 <strong>ForeverLinkSetup.exe</strong>。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
-    paste: '粘贴到「终端」运行', pasteNext: '粘贴到「终端」，然后按回车。',
+    paste: '把这行命令粘贴到「终端」，然后按<strong>回车</strong>。',
     restart: '装好后完全退出游戏，再重新打开。',
-    choose: '选择你的 AI', again: '重新下载',
+    next: '安装程序会自动打开 AI 助手选择页面。',
+    choose: '选择你的 AI', retry: '下载没开始？点此重试',
   },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answersTitle: '关于你的角色，直接问',
@@ -444,7 +416,7 @@ const ld = t => {
   return JSON.stringify({'@context': 'https://schema.org', '@graph': graph}).replaceAll('<', '\\u003c')
 }
 
-export function page(t, body, {path, alternates = true, copy = false, download = false} = {}) {
+export function page(t, body, {path, alternates = true, refreshDownload = false} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
   const zhPath = t.lang === 'en' ? t.other.path : path
   return `<!doctype html>
@@ -452,7 +424,7 @@ export function page(t, body, {path, alternates = true, copy = false, download =
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${t.title}</title>
+${refreshDownload ? '<meta http-equiv="refresh" content="1; url=/download/windows">\n' : ''}<title>${t.title}</title>
 <meta name="description" content="${t.description}">
 <meta name="theme-color" content="#0c0a08">
 <link rel="canonical" href="${SITE}${path}">
@@ -493,7 +465,7 @@ ${body}
   <a class="glama" href="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink"><img src="https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink/badges/score.svg" alt="ForeverLink MCP connector on Glama" height="20" loading="lazy"></a>
   <p>${t.footer}</p>
 </div></footer>
-${copy ? `<script>${copyScript}</script>\n` : ''}${download ? `<script>${downloadScript}</script>\n` : ''}</body>
+${scriptsFor(path).map(script => `<script>${script}</script>\n`).join('')}</body>
 </html>
 `
 }
@@ -557,33 +529,47 @@ const lineGlyph = path => `<svg class="logo-svg" viewBox="0 0 24 24" width="20" 
 const guideGlyph = lineGlyph('M12 6v14m0-14C9 4 6 3.5 3 5v14c3-1.5 6-1 9 1m0-14c3-2 6-2.5 9-1v14c-3-1.5-6-1-9 1')
 
 function heroActions(download, guide, lang) {
-  const choose = style => `<a class="btn ${style} choose-ai" href="#connect">${download.choose}<span class="arrow" aria-hidden="true">→</span></a>`
+  const prefix = lang === 'zh' ? '/zh' : ''
   return `<div class="hero-actions">
-    <div class="download-start">
-      <a class="btn gold download-primary" href="${guide}">${guideGlyph}<span>${download.guide}</span></a>
-      <div class="mac-command" id="hero-mac" hidden>
-        ${copyValue(lang, 'mac', macCommand, 'scroll-pre')}
-        <p class="mac-hint" data-next="${download.pasteNext}">${download.paste}</p>
-        <div class="mac-next" hidden><p>${download.restart}</p>${choose('ghost')}</div>
-      </div>
-      <p class="download-note">${download.note}</p>
-      <div class="download-links" hidden>
-        <a href="/download/windows" data-download-os="windows" hidden>${download.alternate.windows}</a>
-        <a href="${guide}?os=mac#install" data-download-os="mac" hidden>${download.alternate.mac}</a>
-        <a href="${guide}">${download.guideLink ?? download.guide} <span aria-hidden="true">→</span></a>
-      </div>
-    </div>
-    <div class="windows-next" inert>
-      <h2 tabindex="-1">${download.open}</h2>
-      <div class="windows-instructions">
-        <div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${download.smartScreenAlt}" loading="lazy"></div>
-        <div><p>${download.smartScreen}</p><p>${download.restart}</p></div>
-      </div>
-      <div class="windows-actions">${choose('gold')}<a href="/download/windows">${download.again}</a></div>
+    <a class="btn gold download-primary" href="${guide}">${guideGlyph}<span>${download.guide}</span></a>
+    <p class="download-note">${download.note}</p>
+    <div class="download-links" hidden>
+      <a href="${prefix}${DOWNLOAD_START.windows}" data-download-os="windows" hidden>${download.alternate.windows}</a>
+      <a href="${prefix}${DOWNLOAD_START.mac}" data-download-os="mac" hidden>${download.alternate.mac}</a>
+      <a href="${guide}">${download.guideLink ?? download.guide} <span aria-hidden="true">→</span></a>
     </div>
     <template data-os="windows">${windowsGlyph}<span>${download.windows}</span></template>
     <template data-os="mac">${macGlyph}<span>${download.mac}</span></template>
   </div>`
+}
+
+function downloadPage(t, os) {
+  const lang = t.lang === 'en' ? 'en' : 'zh'
+  const {download} = t
+  const route = DOWNLOAD_START[os]
+  const path = lang === 'en' ? route : '/zh' + route
+  const windows = os === 'windows'
+  const title = download.title[os]
+  const body = `<main class="wrap download-page">
+  <header>
+    <h1>${title}</h1>
+    ${windows ? `<a class="download-retry" href="/download/windows" download>${download.retry}</a>` : ''}
+  </header>
+  <div class="download-instructions">
+    <p>${windows ? download.open : download.paste}</p>
+    ${windows ? `<div class="download-warning">
+      <p>${download.smartScreen}</p>
+      <div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${download.smartScreenAlt}"></div>
+    </div>` : copyValue(lang, 'mac', macCommand, 'scroll-pre')}
+    <p>${download.restart}</p>
+    <div class="download-finish">
+      <p>${download.next}</p>
+      <a class="btn gold choose-ai" href="${t.path}#connect">${download.choose}<span class="arrow" aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</main>`
+  const other = {...t.other, path: lang === 'en' ? '/zh' + route : route}
+  return page({...t, title, description: t.description, other, faq: null}, body, {path, refreshDownload: windows})
 }
 
 export function home(t, source = 'addon') {
@@ -700,7 +686,7 @@ ${hosting(t, lang)}
   <p class="note">${feedback[t.lang === 'en' ? 'en' : 'zh']}</p>
 </div></section>
 </main>`
-  return page(t, body, {path: t.path, copy: true, download: true})
+  return page(t, body, {path: t.path})
 }
 
 function guide(t, otherPath, os) {
@@ -710,7 +696,7 @@ function guide(t, otherPath, os) {
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
-  }, body, {path: t.guideLink[0], copy: true})
+  }, body, {path: t.guideLink[0]})
 }
 
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
@@ -769,6 +755,10 @@ export const pages = {
   '/zh': source => home(zh, source),
   '/guide': os => guide(en, zh.guideLink[0], os),
   '/zh/guide': os => guide(zh, en.guideLink[0], os),
+  [DOWNLOAD_START.windows]: () => downloadPage(en, 'windows'),
+  ['/zh' + DOWNLOAD_START.windows]: () => downloadPage(zh, 'windows'),
+  [DOWNLOAD_START.mac]: () => downloadPage(en, 'mac'),
+  ['/zh' + DOWNLOAD_START.mac]: () => downloadPage(zh, 'mac'),
 }
 
 export {REPO}

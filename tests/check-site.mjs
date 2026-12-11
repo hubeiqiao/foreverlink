@@ -18,6 +18,8 @@ const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.u
 const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font})
 const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
   .map(([, attributes, script]) => [attributes, script])
+const windowsStart = '/download/windows/start'
+const macStart = '/download/mac/start'
 const page = async path => {
   const response = await get(path)
   assert.equal(response.status, 200, path)
@@ -29,13 +31,13 @@ const page = async path => {
   assert.ok(csp.split('; ').includes("script-src-attr 'none'"), path)
   const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src '))
   const scripts = executableScripts(html)
-  if (path === '/zh/privacy') {
+  const pathname = new URL(path, 'https://wowforeverlink.com').pathname.replace(/\/$/, '') || '/'
+  if (['/zh/privacy', windowsStart, '/zh' + windowsStart].includes(pathname)) {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
-    const pathname = new URL(path, 'https://wowforeverlink.com').pathname
-    const isGuide = ['/guide', '/zh/guide'].includes(pathname.replace(/\/$/, ''))
-    assert.equal(scripts.length, isGuide ? 1 : 2, path)
+    const isHome = ['/', '/zh', '/index.html'].includes(pathname)
+    assert.equal(scripts.length, isHome ? 2 : 1, path)
     const hashes = scripts.map(([attributes, script]) => {
       assert.equal(attributes, '', path)
       return "'sha256-" + createHash('sha256').update(script).digest('base64') + "'"
@@ -50,6 +52,10 @@ const zh = await page('/zh')
 const privacy = await page('/zh/privacy')
 const guideEn = await page('/guide')
 const guideZh = await page('/zh/guide')
+const downloadWinEn = await page(windowsStart)
+const downloadWinZh = await page('/zh' + windowsStart)
+const downloadMacEn = await page(macStart)
+const downloadMacZh = await page('/zh' + macStart)
 const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
 for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
@@ -101,15 +107,32 @@ const sharedScripts = executableScripts(en)
 assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
 assert.deepEqual(executableScripts(zh), sharedScripts)
-for (const html of [guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const html of [guideEn, guideZh, downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const [prefix, lang, win, mac, copy] of [
+  ['', 'en', downloadWinEn, downloadMacEn, ['Download didn’t start? Try again', 'More info', 'Run anyway', 'Return']],
+  ['/zh', 'zh', downloadWinZh, downloadMacZh, ['下载没开始？点此重试', '更多信息', '仍要运行', '回车']],
+]) {
+  assert.ok(win.includes('<meta http-equiv="refresh" content="1; url=/download/windows">'), lang)
+  assert.ok(win.includes(`class="download-retry" href="/download/windows" download>${copy[0]}</a>`), lang)
+  assert.ok(win.includes(`/guide/install-${lang}.webp`), lang)
+  for (const label of copy.slice(1, 3)) assert.ok(win.includes(label), lang)
+  assert.doesNotMatch(mac, /http-equiv="refresh"/, lang)
+  assert.ok(mac.includes(`<strong>${copy[3]}</strong>`), lang)
+  for (const html of [win, mac]) {
+    assert.ok(html.includes(`class="btn gold choose-ai" href="${prefix || '/'}#connect"`), lang)
+    assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
+  }
+}
 for (const [home, guidePath, answer, feature, count, topics, lead, gameTitle, headings] of [
   [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`, ['boss fight review', 'raid review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'WoW Forever', ['Install the helper', 'Add ForeverLink to your AI', 'Approve on your computer']],
   [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`, ['首领战复盘', '团队复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '《魔兽世界：无限》', ['安装助手', '在 AI 里添加 ForeverLink', '在玩游戏的电脑上批准']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
+  const prefix = home === en ? '' : '/zh'
   assert.ok(hero.includes(`class="btn gold download-primary" href="${guidePath}"`))
-  assert.ok(hero.includes('href="/download/windows" data-download-os="windows" hidden'))
-  assert.ok(hero.includes(`href="${guidePath}?os=mac#install" data-download-os="mac" hidden`))
+  assert.ok(hero.includes(`href="${prefix}${windowsStart}" data-download-os="windows" hidden`))
+  assert.ok(hero.includes(`href="${prefix}${macStart}" data-download-os="mac" hidden`))
+  assert.doesNotMatch(hero, /windows-next|mac-command|hero-mac|data-downloaded|ForeverLinkSetup\.exe|\/guide\/install-/)
   assert.doesNotMatch(hero, /href="#hosting"|class="(?:quick-start|connect-steps|check)"/)
   assert.doesNotMatch(hero, /github\.com/)
   assert.match(hero, /id="demo-fight"[^>]* checked>/)
@@ -217,10 +240,12 @@ for (const [lang, home, guide, anchors] of [
 }
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', [['mac', mac], ['mac', mac], ['url', MCP_URL], ...hostingSnippets]],
-  ['/zh', zh, 'zh', [['mac', mac], ['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config], ...hostingSnippets]],
+  ['/', en, 'en', [['mac', mac], ['url', MCP_URL], ...hostingSnippets]],
+  ['/zh', zh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config], ...hostingSnippets]],
   ['/guide', guideEn, 'en', [['mac', mac], ['url', MCP_URL]]],
   ['/zh/guide', guideZh, 'zh', [['mac', mac], ['url', MCP_URL], ['name', 'ForeverLink'], ['name', 'foreverlink'], ['kimi', prompt], ['json', config]]],
+  [macStart, downloadMacEn, 'en', [['mac', mac]]],
+  ['/zh' + macStart, downloadMacZh, 'zh', [['mac', mac]]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
   assert.deepEqual(controls.map(([, kind, , value]) => [kind, value.replaceAll('&amp;', '&')]), expected, path)
@@ -295,13 +320,14 @@ async function checkSetupInChrome() {
         ['/zh', '/zh/guide', ['查看安装教程', '下载 Windows 版', '下载 macOS 版']],
       ]) {
         await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
+        const prefix = path === '/' ? '' : path
         assert.ok(await homepage.locator('.hero .game-title').evaluate(title => {
           return getComputedStyle(title).whiteSpace === 'nowrap' && title.getClientRects().length === 1 &&
             getComputedStyle(title.parentElement).textWrapStyle === 'balance'
         }), `${path} ${width}`)
         const cta = homepage.locator('.download-primary')
         assert.equal(await cta.textContent(), labels[os === 'windows' ? 1 : os === 'mac' ? 2 : 0], path)
-        const href = os === 'windows' ? '/download/windows' : os === 'mac' ? guidePath + '?os=mac#install' : guidePath
+        const href = os ? prefix + (os === 'windows' ? windowsStart : macStart) : guidePath
         assert.equal(await cta.evaluate(link => link.href), new URL(href, origin + path).href, path)
         assert.equal(await cta.locator('svg').count(), 1, path)
         if (width === 375) assert.equal((await cta.boundingBox()).width, (await homepage.locator('.hero-actions').boundingBox()).width)
@@ -313,13 +339,13 @@ async function checkSetupInChrome() {
           const alternate = homepage.locator('[data-download-os]:visible')
           if (os === 'windows') {
             await alternate.click()
-            assert.ok(await homepage.locator('#hero-mac').isVisible(), path)
+            assert.equal(homepage.url(), origin + prefix + macStart)
           } else {
             const [download] = await Promise.all([homepage.waitForEvent('download'), alternate.click()])
             assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
-            assert.ok(await homepage.locator('.windows-next').isVisible(), path)
+            assert.equal(homepage.url(), origin + prefix + windowsStart)
           }
-          await homepage.reload({waitUntil: 'domcontentloaded'})
+          await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
         }
         const answer = homepage.locator('#demo-panel-fight .ans')
         assert.ok(await answer.isVisible(), path)
@@ -356,24 +382,21 @@ async function checkSetupInChrome() {
         await homepage.locator('#demo-fight').press('ArrowRight')
         assert.ok(await homepage.locator('#demo-panel-raid').isVisible(), path)
         if (os === 'windows') {
-          const stage = homepage.locator('.stage')
-          const top = await stage.evaluate(el => el.getBoundingClientRect().top + scrollY)
           const [download] = await Promise.all([homepage.waitForEvent('download'), cta.click()])
           assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
-          assert.equal(await cta.isVisible(), false, path)
-          const next = homepage.locator('.windows-next')
-          assert.ok(await next.isVisible(), path)
+          assert.equal(homepage.url(), origin + prefix + windowsStart)
+          const next = homepage.locator('.download-page')
           assert.equal(await next.locator('img').getAttribute('src'), `/guide/install-${path === '/' ? 'en' : 'zh'}.webp`, path)
-          assert.equal(await next.locator('.choose-ai').getAttribute('href'), '#connect', path)
-          assert.ok(Math.abs(await stage.evaluate(el => el.getBoundingClientRect().top + scrollY) - top) < 0.5, path)
-          const [retry] = await Promise.all([homepage.waitForEvent('download'), next.locator('a[href="/download/windows"]').click()])
+          assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
+          const image = await next.locator('.smartscreen-art').boundingBox()
+          assert.ok(image.width >= (width === 375 ? 300 : 500), path)
+          const [retry] = await Promise.all([homepage.waitForEvent('download'), next.locator('.download-retry').click()])
           assert.equal(retry.suggestedFilename(), 'ForeverLinkSetup.exe')
         } else if (os === 'mac') {
-          assert.equal(await homepage.locator('#hero-mac').isVisible(), false, path)
           await cta.click()
-          assert.equal(homepage.url(), origin + path)
-          assert.equal(await cta.getAttribute('aria-expanded'), 'true')
-          const command = homepage.locator('#hero-mac pre')
+          assert.equal(homepage.url(), origin + prefix + macStart)
+          const next = homepage.locator('.download-page')
+          const command = next.locator('pre')
           assert.ok(await command.isVisible(), path)
           assert.equal(await command.textContent(), mac, path)
           assert.ok(await command.evaluate(el => {
@@ -382,12 +405,9 @@ async function checkSetupInChrome() {
             return style.whiteSpace === 'pre' && style.overflowX === 'auto' &&
               (el.scrollWidth === el.clientWidth || el.scrollLeft > 0)
           }), path)
-          const next = homepage.locator('.mac-next')
-          assert.equal(await next.isVisible(), false, path)
-          await homepage.locator('#hero-mac .copy-button').click()
+          await next.locator('.copy-button').click()
           assert.equal(await homepage.evaluate(() => window.copied), mac, path)
-          assert.ok(await next.isVisible(), path)
-          assert.equal(await next.locator('.choose-ai').getAttribute('href'), '#connect', path)
+          assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
         } else {
           await cta.click()
           assert.equal(homepage.url(), origin + guidePath)
@@ -395,6 +415,12 @@ async function checkSetupInChrome() {
             const [download] = await Promise.all([homepage.waitForEvent('download'),
               homepage.locator('.p-windows a[href="/download/windows"]').click()])
             assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
+            const [automatic] = await Promise.all([homepage.waitForEvent('download'), homepage.goto(origin + prefix + windowsStart)])
+            assert.equal(automatic.suggestedFilename(), 'ForeverLinkSetup.exe')
+            assert.equal(homepage.url(), origin + prefix + windowsStart)
+            assert.ok(await homepage.locator('.download-retry').isVisible(), path)
+            await homepage.goto(origin + prefix + macStart)
+            assert.equal(await homepage.locator('.download-page pre').textContent(), mac, path)
           }
         }
       }
@@ -488,7 +514,7 @@ async function checkSetupInChrome() {
       }
       await rendered.context().close()
     }
-    console.log('site browser ok: bilingual 375/1440 px download and follow-up states, no-JS guide, demos, setup tabs and hosting commands')
+    console.log('site browser ok: bilingual 375/1440 px platform links, installer pages and no-JS downloads, demos, setup and hosting')
   } finally {
     await browser.close()
   }
@@ -691,6 +717,13 @@ for (const {path} of pictureGuides) {
   assert.ok(item, url)
   for (const [lang, alternate] of [['en', '/guide'], ['zh-CN', '/zh/guide'], ['x-default', '/guide']]) {
     assert.ok(item.includes(`hreflang="${lang}" href="https://wowforeverlink.com${alternate}"`), `${path} ${lang}`)
+  }
+}
+for (const base of [windowsStart, macStart]) {
+  for (const variant of [base, '/zh' + base]) {
+    const item = sitemap.split('<url>').find(entry => entry.startsWith(`<loc>https://wowforeverlink.com${variant}</loc>`))
+    assert.ok(item?.includes(`hreflang="en" href="https://wowforeverlink.com${base}"`), variant)
+    assert.ok(item.includes(`hreflang="zh-CN" href="https://wowforeverlink.com/zh${base}"`), variant)
   }
 }
 

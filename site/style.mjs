@@ -94,33 +94,25 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 :lang(zh) h1 .wf { font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif; letter-spacing: .04em; }
 .sub { margin: 22px auto 0; max-width: 46rem; font-size: clamp(1.0625rem, 1.6vw, 1.25rem); color: var(--soft); animation: rise .8s var(--out) .24s both; text-wrap: balance; }
 .sub .game-title { white-space: nowrap; }
-.hero-actions { display: grid; width: min(100%, 34rem); margin-top: 24px; }
+.hero-actions { display: grid; justify-items: center; gap: 4px; width: min(100%, 34rem); margin-top: 24px; }
 .hero-actions [hidden] { display: none; }
-.download-start, .windows-next { grid-area: 1 / 1; min-width: 0; align-self: center; }
-.download-start { display: grid; justify-items: center; gap: 4px; opacity: 1; transition: opacity .18s var(--ease); }
 .download-note { margin-top: 6px; font-size: .8125rem; }
 .download-links { display: flex; justify-content: center; gap: 0 16px; }
-.download-links a, .windows-actions > a:not(.btn) { display: inline-flex; align-items: center; gap: 4px; min-width: var(--hit); min-height: var(--hit); padding-inline: 4px; color: var(--soft); font-size: .875rem; transition: color .15s, scale .15s; }
-.download-links a:hover, .windows-actions > a:not(.btn):hover { color: var(--gold-hi); text-decoration: underline; text-underline-offset: .2em; }
-.download-links a:active, .windows-actions > a:not(.btn):active { scale: .96; }
-.windows-next, .mac-command { padding: 12px; border-radius: 22px; background: var(--raise); box-shadow: var(--lift); }
-.windows-next { display: none; gap: 6px; text-align: left; visibility: hidden; opacity: 0; translate: 0 4px; transition: opacity .18s var(--ease), translate .18s var(--ease); }
-.hero-actions[data-os="windows"] .windows-next { display: grid; }
-.hero-actions[data-downloaded] .download-start { visibility: hidden; opacity: 0; }
-.hero-actions[data-downloaded] .windows-next { visibility: visible; opacity: 1; translate: 0; }
-.windows-next h2 { font-size: 1.0625rem; letter-spacing: 0; }
-.windows-instructions { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 10px; align-items: center; }
-.smartscreen-art { aspect-ratio: 4 / 3; overflow: hidden; border-radius: 10px; outline: 1px solid oklch(1 0 0 / .1); outline-offset: -1px; }
+.download-links a, .download-retry { display: inline-flex; align-items: center; gap: 4px; min-width: var(--hit); min-height: var(--hit); padding-inline: 4px; color: var(--soft); font-size: .875rem; transition: color .15s, scale .15s; }
+.download-links a:hover, .download-retry:hover { color: var(--gold-hi); text-decoration: underline; text-underline-offset: .2em; }
+.download-links a:active, .download-retry:active { scale: .96; }
+
+/* Installer handoff pages */
+.download-page { max-width: 49rem; padding-top: clamp(40px, 6vw, 84px); }
+.download-page h1 { display: block; font-size: clamp(1.875rem, 4vw, 3rem); text-wrap: balance; }
+.download-retry { margin-top: 8px; padding-inline: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .24em; }
+.download-instructions { display: grid; gap: 20px; margin-top: 24px; font-size: clamp(1rem, 1.5vw, 1.125rem); }
+.download-warning { display: grid; gap: 10px; }
+.smartscreen-art { width: min(100%, 35rem); aspect-ratio: 4 / 3; overflow: hidden; border-radius: 14px; outline: 1px solid oklch(1 0 0 / .1); outline-offset: -1px; }
 .smartscreen-art img { display: block; width: 154%; height: auto; }
-.windows-instructions p, .mac-next p { font-size: .8125rem; line-height: 1.5; }
-.windows-instructions p + p { margin-top: 4px; }
-.windows-actions, .mac-next { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.hero-actions .choose-ai { min-height: var(--hit); padding: 0 14px; border-radius: 10px; font-size: .875rem; }
-.mac-command { display: grid; gap: 6px; width: 100%; margin-top: 8px; text-align: left; }
-.mac-command .copy-value { min-width: 0; padding: 2px 4px 2px 8px; }
-.mac-command pre { white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; font-size: .8125rem; }
-.mac-hint { font-size: .8125rem; }
-.mac-next { justify-content: space-between; }
+.download-page .copy-value { align-items: center; padding: 8px 12px; }
+.download-page .copy-value > pre { white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
+.download-finish { display: grid; justify-items: start; gap: 12px; padding-top: 16px; border-top: 1px solid var(--hair); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 26px; border-radius: 999px;
   font: 600 1rem/1 var(--sans); transition-property: scale, filter, background-color, color, box-shadow; transition-duration: .15s; transition-timing-function: var(--ease); }
 .btn.gold { color: #1d1408; background: linear-gradient(180deg, var(--gold-hi), var(--gold) 55%, var(--gold-lo)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6), 0 0 0 1px rgba(60,40,10,.9), 0 12px 32px -8px rgba(231,194,124,.5); }
@@ -490,13 +482,9 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .sub { margin-top: 16px; font-size: 1rem; }
   .hero-actions { margin-top: 18px; }
   .hero-actions .download-primary { width: 100%; }
-  .windows-instructions { grid-template-columns: 6rem minmax(0, 1fr); }
-  .mac-command { grid-template-columns: minmax(0, 1fr) auto; }
-  .mac-command .copy-value { display: contents; }
-  .mac-command .copy-value > pre { grid-column: 1 / -1; padding: 8px; border-radius: 10px; background: var(--well); font-size: .75rem; }
-  .mac-command .copy-button { grid-area: 2 / 2; }
-  .mac-hint { grid-area: 2 / 1; align-self: center; }
-  .mac-next { grid-column: 1 / -1; }
+  .download-page { padding-top: 36px; }
+  .download-page .copy-value { display: grid; }
+  .download-page .copy-button { justify-self: end; }
   .btn { min-height: 48px; padding: 0 18px; }
   section { padding-top: 72px; }
   h2.head, .head { margin-bottom: 24px; }
