@@ -1,7 +1,9 @@
 """ForeverLink Pairing: code reuse, the local page's host and origin checks, and the desktop shortcut."""
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+import hashlib
 import http.client
 import io
 import json
@@ -44,6 +46,7 @@ class FakeConnectCloud:
         self.enrollments = 0
         self.enrollment_token = TOKEN + '1'
         self.renewed_token = None
+        self.provider = 'ChatGPT'
 
     def opener(self, *handlers):
         real = build_opener(*handlers)
@@ -73,7 +76,7 @@ class FakeConnectCloud:
             if self.expired:
                 raise HTTPError(request.full_url, 404, 'fixture expired', {}, None)
             now = datetime.now(timezone.utc)
-            status, result = 200, {'provider_name': 'ChatGPT',
+            status, result = 200, {'provider_name': self.provider,
                                   'created_at': now.isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                                   'expires_at': (now + timedelta(minutes=10)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
         elif path == '/snapshot' and method == 'PUT':
@@ -296,10 +299,20 @@ class PairingPageTests(Settings):
         self.assertIsNone(response.getheader('Location'))
         self.assertEqual(response.getheader('Referrer-Policy'), 'origin')
         self.assertEqual(response.getheader('Cache-Control'), 'no-store')
-        self.assertIn(cloud.origin, response.getheader('Content-Security-Policy'))
-        self.assertIn(f'<form method="post" target="_top"\naction="{cloud.origin}/connect/finish">', result)
+        csp = response.getheader('Content-Security-Policy')
+        self.assertIn(f"form-action 'self' {cloud.origin}; frame-ancestors 'none'; base-uri 'none'", csp)
+        self.assertIn('<h1>Returning to ChatGPT…</h1>', result)
+        self.assertIn(f'<form id="connect-finish" method="post" target="_top"\naction="{cloud.origin}/connect/finish">', result)
         self.assertEqual(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]+)">', result),
                          [('request', REQUEST_ID), ('receipt', RECEIPT)])
+        script, = re.findall(r'<script>([^<]+)</script>', result)
+        self.assertEqual(script, "document.getElementById('connect-finish').requestSubmit();")
+        digest = b64encode(hashlib.sha256(script.encode()).digest()).decode('ascii')
+        self.assertIn(f"script-src 'sha256-{digest}';", csp)
+        self.assertIn('<noscript><button class="primary" type="submit">Continue</button></noscript>', result)
+        self.assertNotIn('<button', re.sub(r'<noscript>.*?</noscript>', '', result, flags=re.S))
+        self.assertNotIn('Allow and connect', result)
+        self.assertNotIn('Cancel', result)
         self.assertNotIn(HANDOFF, result)
         self.assertEqual(cloud.calls[-1], ('POST', '/v1/connect/approve', 'Bearer ' + TOKEN + '1',
                                           {'request_id': REQUEST_ID, 'handoff': HANDOFF,
@@ -309,6 +322,21 @@ class PairingPageTests(Settings):
         self.assertEqual(sum(row[1] == '/v1/connect/approve' for row in cloud.calls), 1)
         config, player = first_player(load_config(self.settings))
         self.assertEqual((config.account, config.write_token, player.name), ('FixtureA', TOKEN + '1', 'Demohunter'))
+
+    def test_connect_names_the_unnamed_desktop_app_in_both_languages(self):
+        game = self.prepare_approval()
+        cloud = self.connect_fixture()
+        cloud.provider = 'a desktop app'
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        self.connect_path = self.start_connect()
+        for language, title in (('en', 'A desktop app wants to connect'), ('zh-CN', '桌面应用想连接')):
+            response, page = self.call('GET', self.connect_path, {'Accept-Language': language})
+            self.assertEqual(response.status, 200)
+            self.assertIn(f'<h1>{title}</h1>', page)
+        response, result = self.connect_post(self.connect_body(page), headers={'Accept-Language': 'zh-CN'})
+        self.assertEqual(response.status, 200)
+        self.assertIn('<h1>正在返回 桌面应用…</h1>', result)
+        self.assertIn('<noscript><button class="primary" type="submit">继续</button></noscript>', result)
 
     def test_connect_missing_session_and_strict_request_path(self):
         cloud = self.connect_fixture()
