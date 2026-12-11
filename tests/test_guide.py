@@ -70,6 +70,18 @@ def body_lines(body):
     return count
 
 
+class ConnectionCopyTest(unittest.TestCase):
+    def test_current_user_docs_and_guide_use_the_new_flow(self):
+        old = ('approve and link this browser|confirm link|ai in a different web browser[?] copy link|'
+               '批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接')
+        result = subprocess.run(
+            ['git', 'grep', '-nEi', old, '--', '*.md', '*.html', 'addon/ForeverLink/Guide.lua',
+             ':!site/**', ':!docs/design/connect-flow.zh.md', ':!CHANGELOG*'],
+            cwd=ROOT, capture_output=True, encoding='utf-8',
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
 class GlyphTest(unittest.TestCase):
     def test_addon_string_literals_use_supported_glyphs(self):
         errors = []
@@ -137,7 +149,7 @@ class GuideTest(unittest.TestCase):
             for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
                 with self.subTest(locale=locale, state=state):
                     output = run(locale, state)
-                    generic = 'Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.'
+                    generic = 'Other assistants with remote MCP and OAuth: add the server URL and connect.'
                     self.assertEqual(output.count(generic), 1 if lang == 'en' else 0)
                     if lang == 'en':
                         self.assertNotRegex(output, r'(?i)Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy')
@@ -145,6 +157,14 @@ class GuideTest(unittest.TestCase):
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
                     bodies = {page: body for page, _, body in pages}
+                    ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
+                    self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
+                    consent = bodies[f'consent-{lang}']
+                    buttons = ('在这台电脑上批准', '允许并连接', '「连接」') if lang == 'zh' else (
+                        'Approve on this computer', 'Allow and connect', '“Connect” on the consent page')
+                    positions = [consent.index(button) for button in buttons]
+                    self.assertEqual(positions, sorted(positions))
+                    self.assertIn('ForeverLink Pairing', bodies[f'approve-{lang}'])
                     intro = bodies[f'intro-{lang}']
                     ask = bodies[f'ask-{lang}']
                     self.assertIn(FIRST_QUESTION[lang], ask)

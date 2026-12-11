@@ -22,20 +22,20 @@ local TEXT = {
         body = "插件不能联网，要靠免费开源的小助手。按 Ctrl+C 复制下面的地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
         body = "只用官网或 GitHub 的文件。双击后若出现 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。「ForeverLink 配对」页打开后，完全退出并重开魔兽世界，从第 3 步继续。" },
-      { id = "approve", head = "第 3 步：在浏览器里批准",
-        body = "在「ForeverLink 配对」页核对角色，点「批准并关联此浏览器」，再点「确认关联」，回游戏点「下一步」。豆包、千问、Kimi 电脑版用这个浏览器就行；AI 在另一个浏览器的网页里，才在确认前点「AI 在另一个浏览器的网页里？复制链接」。网页关了，双击桌面的 ForeverLink Pairing。" },
-      { head = "第 4 步：在 AI 里添加 ForeverLink", tabs = {
+      { head = "第 3 步：在 AI 里添加", tabs = {
         { id = "doubao", name = "豆包", copy = MCP,
           body = "打开豆包电脑版（手机和网页版没有这个菜单）：插件·技能·伙伴 → 添加 → 新建自定义连接器。名称填 ForeverLink，类型下拉选 HTTP，把下面的地址粘贴进去，点「保存」，再在列表里点「去授权」。" },
         { id = "qwen", name = "千问办公", copy = MCP,
-          body = "打开千问办公电脑版：扩展 → 连接器 → 添加 → 手动填写配置。类型选 Streamable HTTP，名称填 foreverlink，URL 粘贴下面的地址，点「添加」。弹出网页立刻点「允许读取」，再到「已安装 → 自定义」打开开关。" },
+          body = "打开千问办公电脑版：扩展 → 连接器 → 添加 → 手动填写配置。类型选 Streamable HTTP，名称填 foreverlink，URL 粘贴下面的地址，点「添加」。按下一步完成授权，再到「已安装 → 自定义」打开开关。" },
         { id = "kimi", name = "Kimi 工作", copy = KIMI,
-          body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。之后跳到 127.0.0.1 开头的网页是正常的。" },
+          body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。打开授权页后按下一步操作。" },
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "下载 wowforeverlink.com/download/plugin。网页版（付费）：Plugins → Add → Upload plugin archive，再点 Install → Connect。\n无法上传？按上图添加 OAuth 自定义连接器。" },
       } },
-      { id = "consent", head = "第 5 步：点「允许读取」",
-        body = "授权时浏览器会打开 ForeverLink 网页。游戏是全屏的话按 Alt+Tab 切出去看。确认上面是你的角色，点「允许读取」，然后回到 AI。同一个魔兽账号下的小号也一起授权了：AI 看的是你最近登录的角色，想问哪个就先登录哪个。" },
+      { id = "consent", head = "第 4 步：批准连接",
+        body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。在授权页点「在这台电脑上批准」，核对角色和魔兽账号后，在本机页面点「允许并连接」。回到授权页点「连接」，再回 AI。" },
+      { id = "approve", head = "没反应？用配对码",
+        body = "助手版本较旧，或 AI 在另一台设备上？在玩魔兽的电脑上打开桌面的 ForeverLink Pairing，获取并复制配对码。在 AI 打开的授权页粘贴，点「继续」，核对角色后点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。豆包选「工作」，ChatGPT 输入 @ForeverLink，千问办公开启 foreverlink。试着问「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」" },
       { id = "trouble", head = "卡住了？",
@@ -44,7 +44,7 @@ local TEXT = {
   },
   en = {
     lang = "en", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
-    otherAssistant = "Any other assistant that supports remote MCP with OAuth: add the server URL and sign in.",
+    otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
     addon = "Addon installed and recording", helper = "Helper installed",
     nudge = "Finish setup: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
@@ -54,24 +54,24 @@ local TEXT = {
         body = "Press Ctrl+C to copy the address below. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
         body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When ForeverLink Pairing opens, fully quit and reopen WoW to continue at step 3." },
-      { id = "approve", head = "Step 3: approve in your browser",
-        body = "Check your character. Click “Approve and link this browser”, then “Confirm link”. For another browser, first use “AI in a different web browser? Copy link” and open it there. Click Next in WoW. Page closed? Double-click ForeverLink Pairing." },
-      { head = "Step 4: add ForeverLink to your AI", tabs = {
+      { head = "Step 3: add ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = MCP,
           body = "Get the ZIP at wowforeverlink.com/download/plugin. Web (paid): Plugins → Add → Upload plugin archive → Install → Connect.\nNo upload? Use the OAuth connector shown above." },
         { id = "claude", name = "Claude", copy = MCP,
           body = "Get the ZIP at wowforeverlink.com/download/plugin. Customize → Plugins → Add → Upload plugin, then Connect in ForeverLink.\nNo upload? The site’s Open Claude link opens the form above." },
         { id = "gemini", name = "Gemini", copy = MCP,
-          body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below, sign in, and click Allow read access." },
+          body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below and sign in." },
         { id = "grok", name = "Grok", copy = MCP,
-          body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below, sign in, and click Allow read access." },
+          body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below and sign in." },
         { id = "perplexity", name = "Perplexity", copy = MCP,
           body = "On Perplexity Pro or higher, open Settings → Connectors → + Custom connector → Remote. Paste the URL below and sign in." },
         { id = "lechat", name = "Le Chat by Mistral", copy = MCP,
           body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
-      { id = "consent", head = "Step 5: click “Allow read access”",
-        body = "Your browser opens ForeverLink. In fullscreen WoW, press Alt+Tab. Check your character, click “Allow read access”, then return to your AI. Other characters on this WoW account are included. Your AI reads the one you played last." },
+      { id = "consent", head = "Step 4: approve the connection",
+        body = "After Connect in your AI, press Alt+Tab to see your browser. Click “Approve on this computer”. Check your character and WoW account, then click “Allow and connect” on the local page. Click “Connect” on the consent page, then return to your AI." },
+      { id = "approve", head = "Nothing happened? Use a pairing code",
+        body = "Using an older helper or AI on another device? On your WoW computer, open ForeverLink Pairing from the desktop and copy the code. Paste it on the consent page, click “Continue”, check your character, then click “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a chat with ForeverLink enabled. In ChatGPT, type @ForeverLink. Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
       { id = "trouble", head = "Stuck?",
@@ -159,7 +159,7 @@ local function build()
   f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
   f.status:SetPoint("TOPRIGHT", -24, -42)
 
-  local appTabs = t.pages[CONNECT + 1].tabs
+  local appTabs = t.pages[CONNECT].tabs
   local extraTabHeight = #appTabs > 4 and 26 or 0
   f.tabs = {}
   for i = 1, #appTabs do

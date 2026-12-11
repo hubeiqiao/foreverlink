@@ -9,9 +9,12 @@
 ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://wowforeverlink.com/zh/privacy)
 
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
-2. 登录游戏并输入 `/reload`。在安装后打开的「ForeverLink 配对」页核对角色，点 **批准并关联此浏览器**，再点 **确认关联**。如果 ChatGPT 在另一个网页浏览器里，请在确认前点 **AI 在另一个浏览器的网页里？复制链接**，到那个浏览器打开链接并确认。关闭配对页后，双击桌面上的 **ForeverLink Pairing** 快捷方式可重新打开。
-3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，在 ForeverLink 授权页点 **允许读取**。
-4. 新开对话，[检查连接](#检查连接)。
+2. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
+3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，点 **Connect**。
+4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
+5. 新开对话，[检查连接](#检查连接)。
+
+如果点击后没反应、助手版本较旧，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码并粘贴到授权页，点 **继续**，核对角色后点 **允许读取**。
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。
 
@@ -43,7 +46,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 1. 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
 2. 在 [ChatGPT 插件](https://chatgpt.com/plugins)页点 **Add** → **Upload plugin archive**，选择这个文件。
 3. 如果出现 **Install** 就点击它，然后点 **Connect**。
-4. 确认授权页面的域名是 `mcp.wowforeverlink.com`，核对角色，再点 **允许读取**。如果当前浏览器还未关联，请从桌面打开 **ForeverLink Pairing** 快捷方式，按上面的步骤完成关联。
+4. 确认授权页面的域名是 `mcp.wowforeverlink.com`，按[托管版授权步骤](#foreverlink-cloud最简单)完成连接。
 
 插件包还带有个人战斗复盘、小队或团队复盘、拍卖行计划和团本准备等技能。
 

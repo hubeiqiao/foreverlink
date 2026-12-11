@@ -6,9 +6,9 @@ Download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows) fro
 
 If setup asks you to restart WoW, quit the game completely, reopen it, and log in. Otherwise, log in and type `/reload`.
 
-Setup opens **ForeverLink Pairing** in your browser. The page updates when a save arrives. Check the character and account folder, and select yours if several appear. Click **Approve and link this browser**, then **Confirm link**. Return to WoW and click **Next** in the guide.
+In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth and click **Connect**. In ChatGPT or Claude, you can also upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) and click **Connect**. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**.
 
-If you use your AI on the web in a different browser, before confirming choose **AI in a different web browser? Copy link**. Open the link in that browser and click **Confirm link**. Doubao, Qwen Work and Kimi desktop users can link in the browser setup opens. In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth, choose **Connect**, and select **Allow read access**.
+If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
 
 To switch accounts, run the installed helper with `--choose-account` and approve the new folder on the local page. Switching revokes the previous account’s assistant grants and browser links.
 
@@ -60,7 +60,11 @@ Then delete `%LOCALAPPDATA%\ForeverLink` and the companion log.
 
 从 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载并双击 `ForeverLinkSetup.exe`。如果出现 Windows SmartScreen 提示，点「更多信息」，确认文件名后点「仍要运行」。如需自行校验，请从同一个 GitHub Release 下载 `SHA256SUMS.txt`，按上面的 PowerShell 命令核对 SHA-256，再用 `gh attestation verify` 验证构建来源。
 
-如果安装程序提示重启，请完全退出魔兽世界，重新打开并登录。否则登录后输入 `/reload`。「ForeverLink 配对」页会在收到存档后自动更新。核对角色和账号文件夹，点「批准并关联此浏览器」，再点「确认关联」。关联后回到游戏，点教程的「下一步」。如果 AI 在另一个网页浏览器里，请在确认前点「AI 在另一个浏览器的网页里？复制链接」，到那个浏览器打开并确认。豆包、千问办公、Kimi 工作电脑版可以在安装程序打开的浏览器里关联。在 AI 中添加 `https://mcp.wowforeverlink.com/mcp` 并选择 OAuth。连接时在授权页点「允许读取」。
+如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
+
+在 AI 应用里添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，认证选 OAuth，再点 **连接**（**Connect**）。在 ChatGPT 或 Claude 也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**。 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
+
+如果点击后没反应、助手版本较旧，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码并粘贴到授权页，点 **继续**，核对角色后点 **允许读取**。
 
 魔兽插件在沙盒中运行，无法联网。ForeverLink 桌面助手读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_\Interface\AddOns\ForeverLink`，助手和设置放在 `%LOCALAPPDATA%\ForeverLink`。安装会创建桌面快捷方式 **ForeverLink Pairing**，助手会在登录时启动。在 PowerShell 中运行 `& "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --uninstall` 可停止助手并移除启动任务及配对快捷方式。完整清理步骤见上面的 **Uninstall**。
 
@@ -70,7 +74,7 @@ Then delete `%LOCALAPPDATA%\ForeverLink` and the companion log.
 2. If prompted, let Windows Package Manager install Node.js and Python. You can also use the official [Node.js Windows installer](https://nodejs.org/en/download/) and [Python Windows installer](https://www.python.org/downloads/windows/). Setup requires Node.js 22.12 or newer and Python 3.10 or newer. If you install them manually, enable Python’s **Add Python to PATH** option and reopen setup.
 3. If setup asks for the game folder, paste your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Explorer**. Setup copies the bundled ForeverLink addon and asks before replacing a different copy.
 4. Choose your client.
-   - **ForeverLink Cloud (easiest)** starts the companion at sign-in and opens **ForeverLink Pairing**. Click **Approve and link this browser**, then **Confirm link**. In your AI app, add `https://mcp.wowforeverlink.com/mcp` with OAuth, choose **Connect**, and select **Allow read access**.
+   - **ForeverLink Cloud (easiest)** starts the companion at sign-in. Follow the connection steps above after logging in to WoW and saving your character.
    - **Claude Desktop** keeps game data on your computer. Review the proposed configuration change, approve it and restart Claude Desktop.
    - **ChatGPT** uses your own Cloudflare Worker. Create a free Cloudflare account and enable a `workers.dev` subdomain under **Workers & Pages**. Approve deployment and complete browser sign-in if prompted. Use the MCP URL shown by setup and follow the [ChatGPT connection guide](CHATGPT.md). Approve the separate sign-in startup prompt if you want the companion to upload game data automatically.
    - **Another client** gets an MCP configuration you can copy into that client’s settings.

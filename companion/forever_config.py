@@ -276,7 +276,7 @@ def first_player(config):
     if config.account_pending or config.cloud and not config.write_token:
         config = load_config(config.config_path)
         if config.account_pending or config.cloud and not config.write_token:
-            raise NoCharacterSave('Open ForeverLink Pairing to approve and link your WoW account.')
+            raise NoCharacterSave('Add ForeverLink in your AI app and click Connect to approve your WoW account.')
     return config, discover(config)
 
 

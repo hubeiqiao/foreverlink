@@ -6,7 +6,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 ## 安装
 
-到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装助手，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」运行 `curl -fsSL https://wowforeverlink.com/mac | bash`。按[图文教程](https://wowforeverlink.com/zh/guide)关联浏览器并连接 AI。
+到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装助手，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」运行 `curl -fsSL https://wowforeverlink.com/mac | bash`。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
 
 如果只想装插件，可以从下面任意一个网站安装。网站要求选择游戏版本时，选 **Forever**。
 

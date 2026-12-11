@@ -466,6 +466,11 @@ class InstallerTest(unittest.TestCase):
         t = setup.TEXT[language]
         lines = output.getvalue().splitlines()
         self.assertEqual(lines[-1], t['done'].format(restart=t['restart_wow'] + ' ' if running else ''))
+        self.assertIn(
+            '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。' if language == 'zh-CN'
+            else 'Now add ForeverLink in your AI app and click Connect.',
+            lines[-1],
+        )
         hint = '完全退出再重新启动' if language == 'zh-CN' else 'quit it completely and reopen it'
         self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)
