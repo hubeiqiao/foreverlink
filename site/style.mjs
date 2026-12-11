@@ -93,6 +93,7 @@ h1 .wf { font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight
 :lang(zh) h1 .l1 { font-size: min(4.4rem, calc((100vw - 48px) / 7.6)); }
 :lang(zh) h1 .wf { font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif; letter-spacing: .04em; }
 .sub { margin: 22px auto 0; max-width: 46rem; font-size: clamp(1.0625rem, 1.6vw, 1.25rem); color: var(--soft); animation: rise .8s var(--out) .24s both; text-wrap: balance; }
+.sub .game-title { white-space: nowrap; }
 .hero-actions { display: grid; width: min(100%, 34rem); margin-top: 24px; }
 .hero-actions [hidden] { display: none; }
 .download-start, .windows-next { grid-area: 1 / 1; min-width: 0; align-self: center; }
@@ -250,11 +251,6 @@ ol li::before { content: ""; position: absolute; left: 3px; top: .6em; width: 7p
 .flow-arrow { align-self: center; justify-self: center; color: var(--gold); font-size: 1.125rem; }
 #connect { padding-top: clamp(48px, 6vw, 72px); }
 #connect .head { margin-bottom: 24px; }
-.connect-steps { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1.1fr)); gap: 10px; margin: 0 0 16px; }
-.connect-steps li { display: flex; gap: 10px; min-width: 0; margin: 0; padding: 0; }
-.connect-steps li::before { display: none; }
-.connect-steps li > div { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 14px; box-shadow: var(--lift); background: var(--raise); color: var(--ink); font-weight: 600; font-size: .875rem; }
-.connect-steps .logo-svg { flex: none; color: var(--gold-hi); }
 #connect .source:has(#src-armory:checked) ~ .approval { display: none; }
 .nodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .nodes li { position: relative; display: grid; justify-items: center; align-content: start; gap: 12px; text-align: center; padding: 0; margin: 0; }
@@ -501,9 +497,6 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .mac-command .copy-button { grid-area: 2 / 2; }
   .mac-hint { grid-area: 2 / 1; align-self: center; }
   .mac-next { grid-column: 1 / -1; }
-  .connect-steps { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .connect-steps li { flex-direction: column; gap: 4px; }
-  .connect-steps .flow-arrow { rotate: 90deg; line-height: 1; }
   .btn { min-height: 48px; padding: 0 18px; }
   section { padding-top: 72px; }
   h2.head, .head { margin-bottom: 24px; }

@@ -102,9 +102,9 @@ assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
 assert.deepEqual(executableScripts(zh), sharedScripts)
 for (const html of [guideEn, guideZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
-for (const [home, guidePath, answer, feature, count, topics, lead, quickStart] of [
-  [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`, ['boss fight review', 'raid review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, ['Install the helper', 'Add ForeverLink in your AI', 'Approve on your computer']],
-  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`, ['首领战复盘', '团队复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, ['安装助手', '在 AI 里添加 ForeverLink', '在电脑上批准']],
+for (const [home, guidePath, answer, feature, count, topics, lead, gameTitle, headings] of [
+  [en, '/guide', 'Onyxia defeated in 3:42.', 'Boss fight reviews', `${tools.length} read-only tools`, ['boss fight review', 'raid review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude or Gemini/, 'WoW Forever', ['Install the helper', 'Add ForeverLink to your AI', 'Approve on your computer']],
+  [zh, '/zh/guide', '用时 3 分 42 秒，击败奥妮克希亚。', '首领战复盘', `${tools.length} 个只读工具`, ['首领战复盘', '团队复盘', '团本准备', '拍卖行'], /让豆包、Kimi、ChatGPT 或 Claude/, '《魔兽世界：无限》', ['安装助手', '在 AI 里添加 ForeverLink', '在玩游戏的电脑上批准']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   assert.ok(hero.includes(`class="btn gold download-primary" href="${guidePath}"`))
@@ -116,12 +116,12 @@ for (const [home, guidePath, answer, feature, count, topics, lead, quickStart] o
   assert.ok(hero.includes(`<p class="ans"><strong>${answer}</strong>`))
   assert.ok(hero.includes(`<li><b>${feature}</b>`))
   const lang = home === en ? 'en' : 'zh'
-  assert.match(hero.match(/<p class="sub">([^<]+)/)[1], lead)
+  const intro = hero.match(/<p class="sub">(.*?)<\/p>/)[1]
+  assert.match(intro, lead)
+  assert.ok(intro.includes(`<span class="game-title">${gameTitle}</span>`), lang)
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
-  const steps = connect.match(/<ol class="connect-steps">([\s\S]*?)<\/ol>/)[1]
-  assert.ok(connect.indexOf('connect-steps') < connect.indexOf('id="start"'), lang)
-  assert.equal((steps.match(/aria-hidden="true">→/g) ?? []).length, 2, lang)
-  assert.deepEqual([...steps.matchAll(/<\/svg><span>([^<]+)<\/span><\/div><\/li>/g)].map(match => match[1]), quickStart)
+  assert.doesNotMatch(connect, /connect-steps/, lang)
+  assert.deepEqual([...connect.matchAll(/<h3(?: [^>]*)?>([^<]+)<\/h3>/g)].map(match => match[1]), headings, lang)
   assert.match(home, lang === 'en' ? /href="\/#hosting">Self-host<\/a>/ : /href="\/zh#hosting">自部署<\/a>/)
   for (const topic of topics) {
     assert.ok(hero.includes(`ForeverLink · ${topic} · ${lang === 'en' ? 'read-only' : '只读'}`), topic)
@@ -295,6 +295,10 @@ async function checkSetupInChrome() {
         ['/zh', '/zh/guide', ['查看安装教程', '下载 Windows 版', '下载 macOS 版']],
       ]) {
         await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
+        assert.ok(await homepage.locator('.hero .game-title').evaluate(title => {
+          return getComputedStyle(title).whiteSpace === 'nowrap' && title.getClientRects().length === 1 &&
+            getComputedStyle(title.parentElement).textWrapStyle === 'balance'
+        }), `${path} ${width}`)
         const cta = homepage.locator('.download-primary')
         assert.equal(await cta.textContent(), labels[os === 'windows' ? 1 : os === 'mac' ? 2 : 0], path)
         const href = os === 'windows' ? '/download/windows' : os === 'mac' ? guidePath + '?os=mac#install' : guidePath

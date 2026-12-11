@@ -167,8 +167,7 @@ const en = {
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
-  lead: 'Ask ChatGPT, Claude or Gemini to review boss fights, suggest gear upgrades, or help with gold and quests using your own WoW Forever character data.',
-  quickStart: ['Install the helper', 'Add ForeverLink in your AI', 'Approve on your computer'],
+  lead: 'Ask ChatGPT, Claude or Gemini to review boss fights, suggest gear upgrades, or help with gold and quests using your own <span class="game-title">WoW Forever</span> character data.',
   stage: {
     line: 'Level 60 Hunter', sync: 'Synced 28 s ago', sample: 'Sample data', topics: 'Example questions',
     demos: [
@@ -293,8 +292,7 @@ const zh = {
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
-  lead: '让豆包、Kimi、ChatGPT 或 Claude 根据你的《魔兽世界：无限》角色记录复盘首领战、推荐装备，或帮你规划刷金和任务。',
-  quickStart: ['安装助手', '在 AI 里添加 ForeverLink', '在电脑上批准'],
+  lead: '让豆包、Kimi、ChatGPT 或 Claude 根据你的<span class="game-title">《魔兽世界：无限》</span>角色记录复盘首领战、推荐装备，或帮你规划刷金和任务。',
   stage: {
     line: '60 级猎人', sync: '28 秒前同步', sample: '演示数据', topics: '示例问题',
     demos: [
@@ -557,11 +555,6 @@ const windowsGlyph = svgLogo('M2 2h9.4v9.4H2zM12.6 2H22v9.4h-9.4zM2 12.6h9.4V22H
 const macGlyph = svgLogo('M17.05 12.3c.03-2.07 1.69-3.08 1.77-3.13-.97-1.42-2.47-1.61-3-1.63-1.26-.13-2.47.75-3.11.75-.65 0-1.64-.74-2.7-.71-1.36.02-2.63.8-3.33 2.01-1.44 2.5-.37 6.18 1.03 8.21.7 1 1.52 2.12 2.59 2.08 1.05-.04 1.45-.68 2.72-.68 1.26 0 1.62.68 2.73.65 1.13-.02 1.85-1.02 2.54-2.03.8-1.16 1.13-2.3 1.15-2.36-.03-.01-2.36-.9-2.39-3.16zM15 6.2c.58-.7.97-1.67.86-2.65-.84.04-1.88.57-2.5 1.26-.54.6-1.02 1.57-.89 2.5.96.07 1.95-.48 2.53-1.11z')
 const lineGlyph = path => `<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`
 const guideGlyph = lineGlyph('M12 6v14m0-14C9 4 6 3.5 3 5v14c3-1.5 6-1 9 1m0-14c3-2 6-2.5 9-1v14c-3-1.5-6-1-9 1')
-const setupGlyphs = [
-  lineGlyph('M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5'),
-  lineGlyph('M10 7H6a5 5 0 0 0 0 10h4m4-10h4a5 5 0 0 1 0 10h-4m-6-5h8'),
-  lineGlyph('M12 22s8-3 8-10V6l-8-3-8 3v6c0 7 8 10 8 10zm-3-10 2 2 4-4'),
-]
 
 function heroActions(download, guide, lang) {
   const choose = style => `<a class="btn ${style} choose-ai" href="#connect">${download.choose}<span class="arrow" aria-hidden="true">→</span></a>`
@@ -633,7 +626,6 @@ export function home(t, source = 'addon') {
 
 <section id="connect"><div class="wrap">
   <h2 class="head reveal">${t.connectTitle}</h2>
-  <ol class="connect-steps">${t.quickStart.map((step, i) => `<li>${i ? '<span class="flow-arrow" aria-hidden="true">→</span>' : ''}<div>${setupGlyphs[i]}<span>${step}</span></div></li>`).join('')}</ol>
   <div class="source reveal" id="start">
     <input class="sr" type="radio" name="src" id="src-addon"${source === 'addon' ? ' checked' : ''}>
     <input class="sr" type="radio" name="src" id="src-armory"${source === 'armory' ? ' checked' : ''}>
