@@ -503,7 +503,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     if (cloud) {
       print(`Add ${connector} as a custom connector with OAuth in your AI app and click Connect.`)
       print('On the consent page, choose Approve on this computer. Check your character on the local page,')
-      print('click Allow and connect, then click Connect on the consent page.')
+      print('then click Allow and connect. You return to your AI app automatically.')
       print('If nothing happens, open ForeverLink Pairing on this computer, copy the pairing code and paste it on the consent page.')
     }
     if (deployed && !installAtLogin) {

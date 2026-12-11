@@ -145,7 +145,6 @@ const flowCopy = {
     helperTitle: 'ChatGPT wants to connect',
     character: 'Level 60 Hunter',
     allow: 'Allow and connect',
-    connect: 'Connect',
     stuck: 'Approval didn’t work?',
     pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink Pairing</strong> from the desktop and get a pairing code.',
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
@@ -164,7 +163,6 @@ const flowCopy = {
     helperTitle: 'ChatGPT 想连接',
     character: '60 级猎人',
     allow: '允许并连接',
-    connect: '连接',
     stuck: '批准没成功？',
     pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
@@ -179,7 +177,6 @@ function approvalScreens(c) {
   return `<ol class="screens">
     <li class="screen"><span class="addr">mcp.wowforeverlink.com</span><strong>${c.consent}</strong><span class="fake-btn">${c.approveButton}</span></li>
     <li class="screen local"><span class="addr">127.0.0.1:47615</span><strong>${c.helperTitle}</strong>${character}<span class="fake-btn">${c.allow}</span></li>
-    <li class="screen"><span class="addr">mcp.wowforeverlink.com</span><strong>${c.consent}</strong>${character}<span class="fake-btn">${c.connect}</span></li>
   </ol>`
 }
 

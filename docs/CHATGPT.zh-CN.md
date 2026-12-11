@@ -11,7 +11,7 @@ ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者�
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
 2. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
 3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，点 **Connect**。
-4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
+4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 ChatGPT。
 5. 新开对话，[检查连接](#检查连接)。
 
 如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
