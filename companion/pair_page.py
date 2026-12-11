@@ -37,7 +37,8 @@ from cloud_client import (
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config, save_account_settings,
+    DEFAULT_CLOUD_ORIGIN, NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config,
+    save_account_settings,
 )
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, refresh, upload_status
@@ -47,6 +48,7 @@ PORT = 47615
 PORT_BUSY = 2
 SHORTCUT = 'ForeverLink Pairing'
 COOKIE = 'ForeverLinkLocal'
+CONNECT_COOKIE = 'ForeverLinkConnect'
 SESSION_TTL = 600
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
@@ -54,6 +56,7 @@ APPROVAL_STATUS = '/?approval=1'
 CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
 CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
+CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, 'https://foreverlink-cloud.hubeiqiao.workers.dev'}
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
 CONNECT_FINISH_HASH = b64encode(hashlib.sha256(CONNECT_FINISH_SCRIPT.encode()).digest()).decode('ascii')
@@ -82,7 +85,7 @@ TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
         'connect_intro': 'Now add ForeverLink in your AI app and click Connect. On the consent page, choose Approve on this computer.',
-        'code_intro': 'If nothing happens or your AI is on another device, get a pairing code below.',
+        'code_intro': 'If approval didn’t work or your AI is on another device, get a pairing code below.',
         'approving': 'Approving…',
         'character': '{name} · Level {level} · {job}',
         'unknown': 'Unknown',
@@ -93,26 +96,26 @@ TEXT = {
         'copy_next': 'For a new connection, add ForeverLink in your AI app and click Connect.',
         'link_label': 'One-time link',
         'choose_failed': 'Could not approve this account. Review your selection and try again.',
-        'public': 'Open the ForeverLink Pairing desktop shortcut to connect an assistant.',
+        'public': 'To get a pairing code, open the ForeverLink Pairing desktop shortcut. Then paste the code into the ForeverLink page in your AI app.',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
         'left': lambda uses, until: f'Connects {uses} more app{"s" if uses != 1 else ""} until {until}.',
         'connected': lambda count: f'Connected apps: {count}',
         'busy': lambda minutes: f'Too many new codes this hour. Try again in {minutes} minute{"s" if minutes != 1 else ""}.',
         'offline': 'ForeverLink Cloud can’t be reached. Check your internet connection and try again.',
-        'setup': 'This computer isn’t set up for ForeverLink Cloud yet. Download and run ForeverLink Setup from wowforeverlink.com.',
+        'setup': 'Your ForeverLink setup expired or isn’t finished. Run ForeverLink Setup again from wowforeverlink.com.',
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
         'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
         'waiting': 'After logging in, type /reload to save your character. This page updates by itself.',
         'checking': 'Checking for a save…',
-        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing.',
+        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing on your desktop.',
     },
     'zh': {
-        'lang': 'zh-CN', 'title': 'ForeverLink 配对',
+        'lang': 'zh-CN', 'title': 'ForeverLink 配对页',
         'connect_intro': '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
-        'code_intro': '如果点击后没反应，或 AI 在另一台设备上，请在下方获取配对码。',
+        'code_intro': '如果批准没成功，或 AI 在另一台设备上，请在下方获取配对码。',
         'approving': '正在批准…',
         'character': '{name} · {level} 级 · {job}',
         'unknown': '未知',
@@ -123,21 +126,21 @@ TEXT = {
         'copy_next': '要发起新连接，请在 AI 应用中添加 ForeverLink 并点击「连接」。',
         'link_label': '一次性链接',
         'choose_failed': '无法批准此账号。请核对所选账号后重试。',
-        'public': '请打开桌面快捷方式 ForeverLink Pairing 来连接 AI 助手。',
+        'public': '请打开桌面快捷方式 ForeverLink Pairing 获取配对码，再将配对码粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
         'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
         'connected': lambda count: f'已连接的应用：{count}',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
-        'setup': '这台电脑还没有设置 ForeverLink Cloud。请到 wowforeverlink.com/zh 下载并运行 ForeverLink 安装程序。',
+        'setup': 'ForeverLink 设置已过期或尚未完成。请到 wowforeverlink.com/zh 重新运行 ForeverLink 安装程序。',
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
         'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
         'waiting': '登录角色后输入 /reload 保存角色信息，这里会自动更新。',
         'checking': '正在检查存档…',
-        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击 ForeverLink Pairing。',
+        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink Pairing。',
     },
 }
 
@@ -156,7 +159,9 @@ CONNECT_TEXT = {
         'returning': 'Returning to {provider}…',
         'continue': 'Continue',
         'retry': 'Try again',
-        'expired': 'This request expired. Start the connection again in your AI app.',
+        'expired': 'This request expired.',
+        'unavailable': 'This approval page couldn’t open the connection request.',
+        'restart': 'Go back to your AI app and click Connect again.',
         'claimed': 'Start a new connection in your AI app.',
         'waiting': 'Log in to your character and type /reload to save it.',
         'changed': 'The WoW account or character changed. Review your selection and try again.',
@@ -176,7 +181,9 @@ CONNECT_TEXT = {
         'returning': '正在返回 {provider}…',
         'continue': '继续',
         'retry': '重试',
-        'expired': '此请求已过期。请在 AI 应用中重新发起连接。',
+        'expired': '此请求已过期。',
+        'unavailable': '此授权页面无法打开连接请求。',
+        'restart': '回到 AI 应用重新点连接。',
         'claimed': '请在 AI 应用中重新发起连接。',
         'waiting': '请登录角色，输入 /reload 保存角色信息。',
         'changed': '魔兽账号或角色已更改。请核对选择后重试。',
@@ -193,6 +200,7 @@ body { margin: 0; min-height: 100vh; display: flex; justify-content: center; ali
 main { width: 100%; max-width: 26rem; padding: 32px; border-radius: 22px; text-align: center;
   background: linear-gradient(180deg, #201c16, #1b1813);
   box-shadow: 0 0 0 1px rgba(232,204,150,.10), 0 12px 32px rgba(0,0,0,.35); }
+:is(h1, h2, h3, h4, h5, h6, legend) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
 h1 { margin: 0 0 12px; font: 600 1.5rem/1.2 Georgia, "Times New Roman", serif; color: #e7c27c; }
 p { margin: 0 0 14px; color: #b5aa96; }
 p:last-child { margin-bottom: 0; }
@@ -290,33 +298,37 @@ def render_connect(t, title, body):
 </html>"""
 
 
-def render_connect_landing(t, copy, nonce):
+def render_connect_landing(t, copy, nonce, csrf):
     return fr"""<p id="status" role="status">{escape(copy['opening'])}</p>
 <noscript><p>{escape(copy['script_required'])}</p></noscript>
-<div class="connect-actions"><button id="retry" class="quiet" type="button" hidden>{escape(copy['retry'])}</button>
-<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
+<div class="connect-actions"><button id="retry" class="quiet" type="button" hidden>{escape(copy['retry'])}</button></div>
 <script nonce="{nonce}">
 const match = /^#request=([A-Za-z0-9_-]{{22}})&handoff=([A-Za-z0-9_-]{{43}})$/.exec(location.hash);
 history.replaceState(null, '', '/connect');
 const status = document.getElementById('status');
 const retry = document.getElementById('retry');
+const restart = {json.dumps(copy['unavailable'] + ' ' + copy['restart'])};
 const claim = async () => {{
   retry.hidden = true;
   if (!match) {{
-    status.textContent = {json.dumps(copy['expired'])};
+    status.textContent = restart;
     return;
   }}
   status.textContent = {json.dumps(copy['opening'])};
   try {{
     const response = await fetch('/connect/start', {{
-      method: 'POST', redirect: 'error', body: new URLSearchParams({{request: match[1], handoff: match[2]}})
+      method: 'POST', redirect: 'error', body: new URLSearchParams({{request: match[1], handoff: match[2], csrf: '{csrf}'}})
     }});
     const next = response.headers.get('Location');
     if (response.ok && /^\/connect\/review\?view=[A-Za-z0-9_-]{{32}}$/.test(next)) {{
       location.replace(next);
       return;
     }}
-    status.textContent = response.status === 403 ? {json.dumps(t['public'])} : {json.dumps(t['failed'])};
+    if (response.status === 403) {{
+      status.textContent = restart;
+      return;
+    }}
+    status.textContent = {json.dumps(t['failed'])};
   }} catch {{
     status.textContent = {json.dumps(t['failed'])};
   }}
@@ -592,9 +604,13 @@ def complete_connect(path, data, config, account, player, scope, request):
     receipt = result.get('receipt')
     if not isinstance(receipt, str) or not CONNECT_SECRET.fullmatch(receipt):
         raise ValueError('Invalid connection receipt.')
+    finish_origin = result.get('finish_origin', config.origin)
+    if not isinstance(finish_origin, str) or (finish_origin != config.origin and
+            not {finish_origin, config.origin} <= CONNECT_ISSUERS):
+        raise ValueError('Invalid connection finish origin.')
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account)
-    return receipt, provider
+    return receipt, provider, finish_origin
 
 
 def retire_previous_account(path, data, scope):
@@ -716,6 +732,7 @@ class PairingServer(ThreadingHTTPServer):
         self.instance = secrets.token_urlsafe(24)
         self.private_lock = threading.Lock()
         self.sessions = {}
+        self.connect_sessions = {}
         self.launches = {}
         self.connected = {}
         super().__init__((HOST, port), Handler)
@@ -747,6 +764,19 @@ class PairingServer(ThreadingHTTPServer):
             self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None}
             return session
 
+    def begin_connect(self):
+        with self.private_lock:
+            now = time.monotonic()
+            self.connect_sessions = {key: session for key, session in self.connect_sessions.items()
+                                     if session['until'] > now}
+            # This landing is public. Bound retained state even if the browser never follows up.
+            if len(self.connect_sessions) >= 128:
+                return None
+            key = secrets.token_urlsafe(32)
+            csrf = secrets.token_urlsafe(24)
+            self.connect_sessions[key] = {'until': now + SESSION_TTL, 'csrf': csrf}
+            return key, csrf
+
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -775,14 +805,15 @@ class Handler(BaseHTTPRequestHandler):
     def trusted_host(self):
         return self.headers.get('Host') in self.server.hosts
 
-    def session(self):
+    def session(self, name=COOKIE):
         try:
             cookie = SimpleCookie(self.headers.get('Cookie', ''))
         except CookieError:
             return None
-        if COOKIE not in cookie:
+        if name not in cookie:
             return None
-        session = self.server.sessions.get(cookie[COOKIE].value)
+        sessions = self.server.connect_sessions if name == CONNECT_COOKIE else self.server.sessions
+        session = sessions.get(cookie[name].value)
         return session if session and session['until'] > time.monotonic() else None
 
     def do_GET(self):
@@ -870,15 +901,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.trusted_host() or self.headers.get('Origin') not in self.server.origins or \
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
-        session = self.session()
         if self.path.split('?', 1)[0] in ('/connect/start', '/connect/review'):
-            if not session or self.headers['Origin'] != 'http://' + self.headers['Host']:
+            if self.headers['Origin'] != 'http://' + self.headers['Host']:
                 return self.send(403)
             if self.path == '/connect/start':
-                return self.connect_start(session)
+                return self.connect_start()
             if not CONNECT_REVIEW.fullmatch(self.path):
                 return self.send(400)
-            return self.connect_post(session)
+            return self.connect_post()
+        session = self.session()
         if not session:
             return self.send(403)
         if self.path not in ('/code', '/new', '/link', '/approve'):
@@ -907,28 +938,33 @@ class Handler(BaseHTTPRequestHandler):
                   file=sys.stderr)
         return self.flash(session, result)
 
-    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', landing=False, script_hash=None):
+    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', cookie=None, script_hash=None):
         script = f"'nonce-{nonce}'" if nonce else "'none'"
         if script_hash:
             script = f"'sha256-{script_hash}'"
-        connect_src = "connect-src 'self'; " if landing else ''
+        connect_src = "connect-src 'self'; " if cookie else ''
         return self.send(status, render_connect(t, title, body).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
             'Referrer-Policy': 'origin' if cloud else 'same-origin',
             'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src {script}; "
                                        f"{connect_src}form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
+            **({'Set-Cookie': cookie} if cookie else {}),
         })
 
-    def connect_message(self, status, message, *, retry=False):
+    def connect_message(self, status, message, *, retry=False, restart=False):
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
-        again = (f'<a class="quiet" href="{escape(self.path)}">{escape(copy["retry"])}</a>' if retry else '')
-        return self.connect_page(status, t, copy['title'], f'<p role="status">{escape(message)}</p>'
-                                 f'<div class="connect-actions">{again}<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>')
+        body = f'<p role="status">{escape(message)}</p>'
+        if restart:
+            body += f'<p>{escape(copy["restart"])}</p>'
+        else:
+            again = (f'<a class="quiet" href="{escape(self.path)}">{escape(copy["retry"])}</a>' if retry else '')
+            body += f'<div class="connect-actions">{again}<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>'
+        return self.connect_page(status, t, copy['title'], body)
 
     def connect_error(self, error, t, copy):
         if isinstance(error, ConnectExpired):
-            return self.connect_message(404, copy['expired'])
+            return self.connect_message(404, copy['expired'], restart=True)
         if isinstance(error, ConnectClaimed):
             return self.connect_message(409, copy['claimed'])
         if isinstance(error, NoCharacterSave):
@@ -939,27 +975,53 @@ class Handler(BaseHTTPRequestHandler):
         return self.connect_message(502, message, retry=True)
 
     def connect_landing(self):
+        if self.command == 'HEAD':
+            return self.send(200)
+        if self.headers.get('Sec-Fetch-Dest', 'document') != 'document':
+            return self.send(403)
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        landing = self.server.begin_connect()
+        if not landing:
+            return self.connect_message(503, t['failed'], restart=True)
+        key, csrf = landing
+        cookie = f'{CONNECT_COOKIE}={key}; HttpOnly; SameSite=Strict; Path=/connect; Max-Age={SESSION_TTL}'
         nonce = secrets.token_urlsafe(16)
-        return self.connect_page(200, t, copy['title'], render_connect_landing(t, copy, nonce), nonce, landing=True)
+        return self.connect_page(200, t, copy['title'], render_connect_landing(t, copy, nonce, csrf), nonce, cookie=cookie)
 
-    def connect_start(self, session):
+    def connect_start(self):
+        session = self.session(CONNECT_COOKIE)
+        if not session:
+            return self.send(403)
         try:
             fields = self.approval_form()
             request_id, = fields['request']
             handoff, = fields['handoff']
-            if len(fields) != 2 or not CONNECT_REQUEST.fullmatch(request_id) or not CONNECT_SECRET.fullmatch(handoff):
+            csrf, = fields['csrf']
+            if len(fields) != 3 or not CONNECT_REQUEST.fullmatch(request_id) or not CONNECT_SECRET.fullmatch(handoff):
                 return self.send(400)
         except (ValueError, KeyError):
             return self.send(400)
-        view = secrets.token_urlsafe(24)
+        if not NONCE.fullmatch(csrf) or not hmac.compare_digest(csrf, session['csrf']):
+            return self.send(403)
         with self.server.private_lock:
-            requests = session.setdefault('connect_requests', {})
-            if len(requests) >= 16:
-                requests.pop(next(iter(requests)))
-            requests[view] = ConnectRequest(request_id, handoff, time.time() + SESSION_TTL)
+            if self.session(CONNECT_COOKIE) is not session:
+                return self.send(403)
+            review = session.get('review')
+            if review:
+                view, request = review
+                # A retry can reopen the same review, but this landing cannot be rebound.
+                if request.request_id != request_id or request.handoff != handoff:
+                    return self.send(403)
+            else:
+                view = secrets.token_urlsafe(24)
+                session['review'] = (view, ConnectRequest(request_id, handoff, time.time() + SESSION_TTL))
         return self.send(201, headers={'Location': '/connect/review?view=' + view})
+
+    def review_request(self, session):
+        review = session.get('review') if session else None
+        if review and review[0] == CONNECT_REVIEW.fullmatch(self.path)[1]:
+            return review[1]
 
     def connect_get(self):
         if self.command == 'HEAD':
@@ -967,12 +1029,10 @@ class Handler(BaseHTTPRequestHandler):
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
         nonce = secrets.token_urlsafe(16)
-        session = self.session()
-        if not session:
-            return self.connect_message(403, t['public'], retry=True)
-        request = session.get('connect_requests', {}).get(CONNECT_REVIEW.fullmatch(self.path)[1])
+        session = self.session(CONNECT_COOKIE)
+        request = self.review_request(session)
         if not request:
-            return self.send(403)
+            return self.connect_message(403, copy['unavailable'], restart=True)
         try:
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if not acquired:
@@ -999,9 +1059,13 @@ class Handler(BaseHTTPRequestHandler):
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             return self.connect_error(error, t, copy)
 
-    def connect_post(self, session):
+    def connect_post(self):
         lang = language(self.headers.get('Accept-Language'))
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
+        session = self.session(CONNECT_COOKIE)
+        request = self.review_request(session)
+        if not request:
+            return self.connect_message(403, copy['unavailable'], restart=True)
         try:
             fields = self.approval_form()
         except ValueError:
@@ -1009,10 +1073,6 @@ class Handler(BaseHTTPRequestHandler):
         ticket = fields.get('preview', [])
         if len(ticket) != 1 or not NONCE.fullmatch(ticket[0]) or len(fields) != 1:
             return self.send(400)
-        view = CONNECT_REVIEW.fullmatch(self.path)[1]
-        request = session.get('connect_requests', {}).get(view)
-        if not request:
-            return self.send(403)
         try:
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if not acquired:
@@ -1023,12 +1083,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.connect_message(409, copy['completed'])
                 folder_count, tickets = request.preview or (0, {})
                 choice = tickets.get(ticket[0])
-                if not choice or self.session() is not session:
-                    return self.send(403)
-                # All choices from this form are consumed together under the same lock as legacy approval.
-                request.preview = None
+                if self.session(CONNECT_COOKIE) is not session:
+                    return self.connect_message(403, copy['unavailable'], restart=True)
                 if request.expires <= now:
                     raise ConnectExpired
+                if not choice:
+                    return self.connect_message(403, copy['unavailable'], restart=True)
+                # All choices from this form are consumed together under the same lock as legacy approval.
+                request.preview = None
                 account, character, scope = choice
                 data = read_json(self.server.config) or {}
                 config = load_config(self.server.config)
@@ -1042,19 +1104,20 @@ class Handler(BaseHTTPRequestHandler):
                     raise NoCharacterSave
                 if player.id != character:
                     return self.connect_message(409, copy['changed'], retry=True)
-                receipt, provider = complete_connect(self.server.config, data, config, account, player, scope, request)
+                receipt, provider, finish_origin = complete_connect(
+                    self.server.config, data, config, account, player, scope, request)
                 self.server.connected[request.request_id] = request.expires
                 request.handoff = ''
         except (*UPLOAD_ERRORS, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             return self.connect_error(error, t, copy)
         label = copy['desktop_app'] if provider == DESKTOP_PROVIDER else provider
         return self.connect_page(200, t, copy['returning'].format(provider=label), f"""<form id="connect-finish" method="post" target="_top"
-action="{escape(config.origin)}/connect/finish">
+action="{escape(finish_origin)}/connect/finish">
 <input type="hidden" name="request" value="{request.request_id}">
 <input type="hidden" name="receipt" value="{receipt}">
 <noscript><button class="primary" type="submit">{escape(copy['continue'])}</button></noscript>
 </form>
-<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=config.origin, script_hash=CONNECT_FINISH_HASH)
+<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=finish_origin, script_hash=CONNECT_FINISH_HASH)
 
     def approve(self, session, t):
         try:
@@ -1156,7 +1219,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
         if sys.platform == 'darwin' and mac_port_in_use(port):
             return report_port_busy(port, report_errors)
         if report_errors:
-            print('ForeverLink Pairing is not running yet. The companion starts it at sign-in.', file=sys.stderr)
+            print('ForeverLink Pairing is not running yet. The helper starts it at sign-in.', file=sys.stderr)
         return 1
     try:
         server = PairingServer(config, port)

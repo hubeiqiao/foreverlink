@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers'
-import {clientTTL, connectTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, random, reviewOnly, sameSecret, signingKeys, unusedClientTTL} from './protocol.mjs'
+import {allowedOrigins, clientTTL, connectTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, random, reviewOnly, sameSecret, signingKeys, unusedClientTTL} from './protocol.mjs'
 import {referenceRegion, refreshReferencePrices} from '../server/reference-prices.mjs'
 
 const minute = 60_000
@@ -150,22 +150,26 @@ export class CloudRegistry extends DurableObject {
     return sql.exec('SELECT * FROM connect_transactions WHERE transaction_id = ?', transaction).toArray()[0]
   }
 
-  #connect(id, origin) {
+  #connect(id, origin, companion = false) {
     const row = this.ctx.storage.sql.exec('SELECT * FROM connect_transactions WHERE id = ? AND expires > ?', id, Date.now()).toArray()[0]
     if (!row?.handoff) return null
     const flow = JSON.parse(row.flow)
-    return flow.origin === origin && !reviewOnly(flow.redirect) ? {...row, flow} : null
+    const family = allowedOrigins(this.env)
+    // Only companion requests may cross the configured primary–legacy pair. Browser finish stays on its issuer.
+    const sameIssuer = flow.origin === origin ||
+      (companion && family.size === 2 && family.has(this.env.CLOUD_ORIGIN) && family.has(origin) && family.has(flow.origin))
+    return sameIssuer && !reviewOnly(flow.redirect) ? {...row, flow} : null
   }
 
   connectSummary(id, origin, handoff) {
-    const row = this.#connect(id, origin)
+    const row = this.#connect(id, origin, true)
     return row && !row.outcome && sameSecret(row.handoff, handoff)
       ? {provider_name: row.provider, created_at: new Date(row.created).toISOString(), expires_at: new Date(row.expires).toISOString()} : null
   }
 
   claimConnect(id, origin, handoff, account, generation, signingKey) {
     return this.ctx.storage.transactionSync(() => {
-      const row = this.#connect(id, origin)
+      const row = this.#connect(id, origin, true)
       if (!row || row.outcome || !sameSecret(row.handoff, handoff)) return {status: 'gone'}
       if (row.account !== null && (row.account !== account || row.generation !== generation)) return {status: 'conflict'}
       let version = row.claim_version
@@ -185,10 +189,10 @@ export class CloudRegistry extends DurableObject {
 
   confirmConnect(id, origin, version) {
     return this.ctx.storage.transactionSync(() => {
-      const row = this.#connect(id, origin)
+      const row = this.#connect(id, origin, true)
       if (!row || row.outcome || !row.account || row.claim_version !== version) return null
       this.ctx.storage.sql.exec('UPDATE connect_transactions SET approved = 1 WHERE id = ?', id)
-      return row.receipt
+      return {receipt: row.receipt, finish_origin: row.flow.origin}
     })
   }
 

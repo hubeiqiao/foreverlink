@@ -2,7 +2,7 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-Use ChatGPT on the web with a plan or workspace that allows uploading plugins or adding custom MCP servers. ForeverLink Cloud setup requires no Node.js or Python.
+ChatGPT web setup requires a paid plan. ForeverLink Cloud setup requires no Node.js or Python.
 
 ## ForeverLink Cloud (easiest)
 
@@ -14,7 +14,7 @@ ForeverLink Cloud is run by the ForeverLink author. Your character data is store
 4. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**.
 5. [Check the connection](#check-the-connection) in a new chat.
 
-If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
+If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
 
@@ -43,26 +43,26 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 
 ## Add ForeverLink to ChatGPT
 
-1. Download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin).
-2. In [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add** → **Upload plugin archive** and choose the file.
-3. Select **Install** if offered, then **Connect**.
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add** → **Add custom MCP server**.
+2. Enter a name and paste `https://mcp.wowforeverlink.com/mcp`, and select **OAuth**. Leave the advanced OAuth settings at their defaults.
+3. Select **Create**, then **Install** if prompted. Select **Connect**.
 4. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
 
-The plugin also adds skills for personal fight reviews, team reviews of your party or raid, auction house plans and raid readiness.
+Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
 
-No upload option, or a self-hosted Worker? Select **Add** → **Add custom MCP server**, name it `ForeverLink`, enter the `/mcp` URL, choose **OAuth** and leave the advanced OAuth settings alone. For a self-hosted Worker, check your own `workers.dev` hostname on the consent page, paste `owner_token` from `forever.config.json` into **Owner access key**, and select **Allow**.
+For a self-hosted Worker, use its printed `/mcp` URL in step 2. Check your own `workers.dev` hostname on the consent page, enter `owner_token` from `forever.config.json` in **Owner access key**, and select **Allow**.
 
 ## Check the connection
 
-In a new chat, type `@ForeverLink` and pick it from the list, then ask:
+In a new chat, type `@` and pick ForeverLink (or the name you chose), then ask:
 
 > Which data sources can you see for my character?
 
-Confirm ChatGPT calls `character` with `view: "sources"` and reports a recent timestamp for the live addon feed. If it says the feed is offline, check that the companion is running and the game has written data since your last `/reload`.
+Confirm ChatGPT calls `character` with `view: "sources"` and reports a recent timestamp for the live addon feed. If it says the feed is offline, check that the helper is running and the game has written data since your last `/reload`.
 
 ## Ask real questions
 
-Start each chat with `@ForeverLink` so ChatGPT uses the tools instead of guessing from memory. [EXAMPLES.md](EXAMPLES.md) shows real answers to questions such as:
+In each new chat, pick your connector so ChatGPT can use its tools. [EXAMPLES.md](EXAMPLES.md) shows real answers to questions such as:
 
 - *Which quests can I turn in right now, and what should I do next?*
 - *Am I ready for Onyxia's Lair? Check everything I should fix before the raid.*

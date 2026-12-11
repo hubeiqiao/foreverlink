@@ -71,6 +71,32 @@ def body_lines(body):
 
 
 class ConnectionCopyTest(unittest.TestCase):
+    def test_chatgpt_archive_upload_is_desktop_only(self):
+        result = subprocess.run(
+            ['git', 'grep', '-nEi',
+             r'Upload(<[^>]*>|[[:space:]])+plugin(<[^>]*>|[[:space:]])+archive|'
+             r'(ChatGPT|网页).{0,100}(上传|upload|download.{0,60}ForeverLink-plugin[.]zip)',
+             '--', '*.mjs', '*.md', '*.html', '*.lua', '*.txt', '*.py', '*.ps1', '*.sh', '*.cmd',
+             ':!tests/**', ':!tools/**', ':!scripts/build-plugin.mjs'],
+            cwd=ROOT, capture_output=True, encoding='utf-8',
+        )
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        from_desktop = re.compile(r'Using the ChatGPT desktop app\?|使用 ChatGPT 桌面应用？')
+        archive_step = re.compile(
+            r'Upload plugin archive|'
+            r'(?:ChatGPT|网页版).{0,100}(?:上传.{0,60}(?:插件|ZIP)|'
+            r'upload .{0,60}(?:archive|zip)|download.{0,60}ForeverLink-plugin[.]zip)',
+            re.IGNORECASE,
+        )
+        offenders = []
+        for match in result.stdout.splitlines():
+            copy = re.sub(r'<[^>]+>|[*`]', '', match.split(':', 2)[2])
+            # Isolate the desktop hint and Claude instructions from ChatGPT web steps.
+            for sentence in re.split(r'(?<=[.。])\s+|(?<=。)|\\n', copy):
+                if archive_step.search(sentence) and not from_desktop.search(sentence):
+                    offenders.append(match)
+        self.assertFalse(offenders, '\n'.join(offenders))
+
     def test_current_user_docs_and_guide_use_the_new_flow(self):
         old = ('approve and link this browser|confirm link|ai in a different web browser[?] copy link|'
                '批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接')
@@ -170,7 +196,17 @@ class GuideTest(unittest.TestCase):
                     self.assertIn(FIRST_QUESTION[lang], ask)
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     url = 'https://mcp.wowforeverlink.com/mcp'
-                    plugin_tabs = {'chatgpt': 'Plugins → Add → Upload plugin archive'}
+                    chatgpt = bodies[f'chatgpt-{lang}']
+                    primary, desktop = chatgpt.split('\n')
+                    self.assertIn('Plugins → Add → Add custom MCP server', primary)
+                    self.assertIn('OAuth', primary)
+                    self.assertIn('Connect', primary)
+                    self.assertIn('付费' if lang == 'zh' else 'Web (paid)', primary)
+                    self.assertNotIn('wowforeverlink.com/download/plugin', primary)
+                    self.assertIn('桌面版' if lang == 'zh' else 'Desktop app?', desktop)
+                    self.assertIn('wowforeverlink.com/download/plugin', desktop)
+                    self.assertIn((f'chatgpt-{lang}', url, chatgpt), pages)
+                    plugin_tabs = {}
                     if lang == 'en':
                         plugin_tabs['claude'] = 'Customize → Plugins → Add → Upload plugin'
                         self.assertEqual(
@@ -189,11 +225,10 @@ class GuideTest(unittest.TestCase):
                             app = page.rsplit('-', 1)[0]
                             if app in plugin_tabs:
                                 self.assertEqual(copy, url)
-                                primary, fallback = body.split('\n')
-                                self.assertIn('wowforeverlink.com/download/plugin', primary)
-                                self.assertIn(plugin_tabs[app], primary)
-                                self.assertIn('Connect', primary)
-                                self.assertIn('无法上传？' if lang == 'zh' else 'No upload?', fallback)
+                                self.assertIn('wowforeverlink.com/download/plugin', body)
+                                self.assertIn(plugin_tabs[app], body)
+                                self.assertIn('No upload? Customize → Connectors → Add custom connector.', body)
+                                self.assertIn('Paste the URL below, then Connect.', body)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
                             limit = 3 if copy else 4

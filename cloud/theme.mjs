@@ -1,5 +1,10 @@
 // Shared look for every HTML page the Cloud Worker serves. Inline <style> only:
 // the page CSP allows 'unsafe-inline' styles and same-origin images, nothing remote.
+const headingCss = `
+:is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.heading-phrase { display: inline-block; max-inline-size: 100%; }
+`
+
 const css = `
 :root {
   color-scheme: dark;
@@ -33,9 +38,9 @@ main {
 main.consent { max-width: 28rem; }
 h1 {
   margin: 0 0 12px; font: 600 1.625rem/1.2 Georgia, "Times New Roman", serif;
-  letter-spacing: -.005em; text-wrap: balance;
+  letter-spacing: -.005em;
 }
-h2 { margin: 28px 0 6px; font-size: 1.0625rem; line-height: 1.35; color: var(--gold); text-wrap: balance; }
+h2 { margin: 28px 0 6px; font-size: 1.0625rem; line-height: 1.35; color: var(--gold); }
 p { margin: 0 0 14px; color: var(--soft); text-wrap: pretty; }
 p:last-child { margin-bottom: 0; }
 strong { color: var(--ink); font-weight: 600; }
@@ -79,6 +84,8 @@ label { display: block; margin-bottom: 8px; font-weight: 600; color: var(--ink);
 }
 .code:focus { outline: none; box-shadow: inset 0 0 0 1px var(--gold-edge), 0 0 0 4px var(--gold-dim), inset 0 2px 6px rgba(0,0,0,.45); }
 .hint { margin: 8px 0 0; font-size: .875rem; }
+.local-consent .approve-hint { margin-bottom: 8px; }
+.local-consent .decide { margin-top: 12px; }
 details.other { margin-top: 28px; padding-top: 20px; box-shadow: 0 -1px 0 var(--hair); }
 details.other summary { cursor: pointer; color: var(--soft); font-size: .9375rem; }
 details.other form.armory { margin-top: 20px; padding-top: 0; box-shadow: none; }
@@ -129,6 +136,13 @@ footer a:hover { color: var(--gold); }
   :root { --pad: 22px; --r-card: 18px; --r-inner: 10px; }
   body { padding-top: 20px; }
   h1 { font-size: 1.4375rem; }
+  .brand:has(+ .local-consent) { margin-bottom: 12px; }
+  .brand:has(+ .local-consent) img { width: 32px; height: 32px; }
+  main.local-consent { padding: 16px; }
+  .local-consent .dest, .local-consent .scope, .local-consent .safe { margin-bottom: 8px; line-height: 1.45; }
+  .local-consent .actions { margin-top: 12px; }
+  .local-consent .decide .actions { flex-direction: row; margin-top: 8px; }
+  .local-consent .code { min-height: 52px; }
   .code { font-size: 1.5rem; letter-spacing: .32em; padding-left: calc(12px + .32em); }
 }
 @media (prefers-reduced-motion: reduce) { button, .code, .name, .region span { transition: none; } button:active { scale: none; } }
@@ -139,6 +153,7 @@ const footer = '<footer><a href="/support">Support</a><a href="/privacy">Privacy
 const footerZh = '<footer><a href="/zh/support">帮助</a><a href="https://wowforeverlink.com/zh/privacy">隐私政策</a><a href="/zh/terms">服务条款</a></footer>'
 
 export const themed = html => html
+  .replace('</title>', `$&\n<style>${headingCss}</style>`)
   .replace('<link rel="icon" href="/favicon.png" type="image/png">',
     `$&\n<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n<style>${css}</style>`)
   .replace(/<main\b[^>]*>/, m => `<body>\n${brand}\n${m}`)

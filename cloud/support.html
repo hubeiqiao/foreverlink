@@ -11,14 +11,14 @@
   <ol>
     <li>Install the helper from <a href="https://wowforeverlink.com">wowforeverlink.com</a>. On Windows, download and double-click <a href="https://wowforeverlink.com/download/windows">ForeverLinkSetup.exe</a>. On Mac, paste <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> into Terminal and press Return.</li>
     <li>If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type <code>/reload</code> to save it.</li>
-    <li>In your AI app, add <code>{{origin}}/mcp</code> as a custom MCP server with OAuth and click <strong>Connect</strong>. In ChatGPT or Claude, you can also upload <a href="https://wowforeverlink.com/download/plugin">ForeverLink-plugin.zip</a> and click <strong>Connect</strong>.</li>
+    <li>On a paid ChatGPT plan, open <strong>Plugins → Add → Add custom MCP server</strong>. Paste <code>{{origin}}/mcp</code>, choose <strong>OAuth</strong> and click <strong>Connect</strong>. Other compatible apps can add the same server URL with OAuth. In Claude, you can also upload <a href="https://wowforeverlink.com/download/plugin">ForeverLink-plugin.zip</a> and click <strong>Connect</strong>. <p>Using the ChatGPT desktop app? You can upload <a href="https://wowforeverlink.com/download/plugin">ForeverLink-plugin.zip</a> instead.</p></li>
     <li>On the ForeverLink consent page, click <strong>Approve on this computer</strong>. In the local ForeverLink page, check your character and WoW account folder, then click <strong>Allow and connect</strong>. Back on the consent page, click <strong>Connect</strong>.</li>
   </ol>
-  <p>If nothing happens, you have an older helper, or the AI is on another device, open <strong>ForeverLink Pairing</strong> from the desktop of the computer where you play. Click <strong>Get pairing code</strong>, copy the code and paste it on the consent page. Click <strong>Continue</strong>, check your character, then click <strong>Allow read access</strong>.</p>
+  <p>If approval doesn’t work, or your AI is on another device, open <strong>ForeverLink Pairing</strong> from the desktop of the computer where you play. Click <strong>Get pairing code</strong>, copy the code, then go back to the consent page and paste it there. Click <strong>Continue</strong>, check your character, then click <strong>Allow read access</strong>.</p>
   <p>Type <code>/flk guide</code> in WoW to reopen the picture guide.</p>
   <p>For Armory only, choose <strong>No addon? Use your Armory character</strong>. Confirm your character, save your deletion receipt privately, then continue to your assistant. The Armory provides public profile data after logout.</p>
   <h2>Delete your data</h2>
-  <p>For Armory only, submit the receipt from enrollment on the <a href="/manage">account deletion page</a>. For companion accounts, run the command for your installation using the original companion configuration.</p>
+  <p>For Armory only, submit the receipt from enrollment on the <a href="/manage">account deletion page</a>. For helper accounts, run the command for your installation using the original helper configuration.</p>
   <ul>
     <li>Windows PowerShell <code>&amp; "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account</code></li>
     <li>macOS Terminal <code>"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account</code></li>
@@ -26,7 +26,7 @@
   </ul>
   <p>If you lost your receipt or enrolled before receipts were issued, disconnect ForeverLink in each assistant and contact support. Keep credentials and receipts out of email. A public character name cannot verify account ownership.</p>
   <h2>Contact</h2>
-  <p>Email <a href="mailto:support@joespeaking.com">support@joespeaking.com</a> or <a href="https://github.com/hubeiqiao/foreverlink/issues">get help on GitHub Issues</a>. Include your operating system and the error status. Keep pairing codes, your configuration file, receipts and game data private.</p>
+  <p>Email <a href="mailto:support@joespeaking.com">support@joespeaking.com</a> (Just Joe Technologies) or <a href="https://github.com/hubeiqiao/foreverlink/issues">get help on GitHub Issues</a>. Include your operating system and the error status. Keep pairing codes, your configuration file, receipts and game data private.</p>
   <p>ForeverLink Cloud is operated by Just Joe Technologies Inc. (Canada). It is an unofficial fan project and is not affiliated with Blizzard Entertainment.</p>
 </main>
 </html>

@@ -202,7 +202,10 @@ class PairingPageTests(Settings):
         self.addCleanup(connection.close)
         connection.putrequest(method, path, skip_host=True)
         connection.putheader('Host', host or f'127.0.0.1:{self.port}')
-        session = {'Cookie': self.cookie} if getattr(self, 'cookie', None) else {}
+        cookies = [getattr(self, 'cookie', None)]
+        if path.startswith('/connect/') or path == '/connect':
+            cookies.append(getattr(self, 'connect_cookie', None))
+        session = {'Cookie': '; '.join(filter(None, cookies))}
         for key, value in {**session, **(headers or {})}.items():
             connection.putheader(key, value)
         connection.putheader('Content-Length', str(len(body)))
@@ -214,12 +217,13 @@ class PairingPageTests(Settings):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
         return self.call('POST', path, {**own, **(headers or {})})
 
-    def prepare_approval(self):
+    def prepare_approval(self, *, shortcut=True):
         game = self.root / '_forever_'
         (game / 'Interface/AddOns').mkdir(parents=True)
         self.settings.write_text(json.dumps({'wow_dir': str(game), 'mode': 'cloud',
             'cloud_origin': 'https://cloud.fixture.example', 'account_pending': 'first'}))
-        self.authorize()
+        if shortcut:
+            self.authorize()
         return game
 
     def save_player(self, game, folder, name, level, job, at=100):
@@ -244,9 +248,19 @@ class PairingPageTests(Settings):
         tickets = re.findall(r'name="preview" value="([\w-]{32})"', page)
         return urlencode({'preview': tickets[index]}).encode()
 
+    def open_connect(self, path='/?connect'):
+        response, page = self.call('GET', path, {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'document'})
+        self.assertEqual(response.status, 200)
+        self.connect_cookie = response.getheader('Set-Cookie').split(';', 1)[0]
+        self.connect_csrf = re.search(r"csrf: '([\w-]{32})'", page)[1]
+        return response, page
+
+    def start_body(self, request=REQUEST_ID, handoff=HANDOFF):
+        return urlencode({'request': request, 'handoff': handoff, 'csrf': self.connect_csrf}).encode()
+
     def start_connect(self, request=REQUEST_ID, handoff=HANDOFF):
-        response, _ = self.connect_post(urlencode({'request': request, 'handoff': handoff}).encode(),
-                                        path=CONNECT_START)
+        self.open_connect()
+        response, _ = self.connect_post(self.start_body(request, handoff), path=CONNECT_START)
         self.assertEqual(response.status, 201)
         path = response.getheader('Location')
         self.assertRegex(path, r'^/connect/review\?view=[\w-]{32}$')
@@ -259,13 +273,9 @@ class PairingPageTests(Settings):
         return self.call('POST', path or self.connect_path, {**own, **(headers or {})}, host=host, body=body)
 
     def test_connect_enrolls_then_uploads_before_approving_once(self):
-        game = self.prepare_approval()
+        game = self.prepare_approval(shortcut=False)
         cloud = self.connect_fixture()
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
-        response, landing = self.call('GET', '/?connect', {'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(response.status, 200)
-        self.assertIn("fetch('/connect/start'", landing)
-        self.assertIn("location.replace(next)", landing)
         self.connect_path = self.start_connect()
         response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
@@ -342,24 +352,51 @@ class PairingPageTests(Settings):
         self.assertIn('<h1>正在返回 桌面应用…</h1>', result)
         self.assertIn('<noscript><button class="primary" type="submit">继续</button></noscript>', result)
 
-    def test_connect_missing_session_and_strict_request_path(self):
-        cloud = self.connect_fixture()
-        response, page = self.call('GET', '/connect', {'Sec-Fetch-Site': 'cross-site'})
-        self.assertEqual(response.status, 200)
+    def test_connect_sessions_are_scoped_and_bound_to_the_landing(self):
+        response, page = self.open_connect('/connect')
+        self.assertRegex(response.getheader('Set-Cookie'),
+                         r'^ForeverLinkConnect=[\w-]{43}; HttpOnly; SameSite=Strict; Path=/connect; Max-Age=600$')
         self.assertIn("history.replaceState(null, '', '/connect')", page)
         self.assertIn("fetch('/connect/start'", page)
-        self.assertIn('desktop shortcut', page)
-        handoff_body = urlencode({'request': REQUEST_ID, 'handoff': HANDOFF}).encode()
-        self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START)[0].status, 403)
+        self.assertIn("location.replace(next)", page)
+        self.assertNotIn('desktop shortcut', page)
+        first_body = self.start_body()
+        self.open_connect()
+        for cookie in ('', self.connect_cookie):
+            self.assertEqual(self.connect_post(first_body, path=CONNECT_START, headers={'Cookie': cookie})[0].status, 403)
+        # A desktop-shortcut session cannot substitute for the connect-only session.
         self.authorize()
-        self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START,
-                                           headers={'Origin': 'https://other.example'})[0].status, 403)
+        self.assertEqual(self.connect_post(self.start_body(), path=CONNECT_START,
+                                           headers={'Cookie': self.cookie})[0].status, 403)
+        with patch.object(pair_page, 'pairing') as pairing_code:
+            for path in ('/', '/?approval=1'):
+                _, page = self.call('GET', path, {'Cookie': self.connect_cookie})
+                self.assertNotIn('action="/code"', page)
+                self.assertNotIn('action="/approve"', page)
+            for path in ('/code', '/new', '/link', '/approve'):
+                self.assertEqual(self.press(path, {'Cookie': self.connect_cookie})[0].status, 403)
+            pairing_code.assert_not_called()
+        first, repeat = (self.connect_post(self.start_body(), path=CONNECT_START)[0] for _ in range(2))
+        self.assertEqual(first.status, 201)
+        self.assertEqual(repeat.getheader('Location'), first.getheader('Location'))
+        self.assertEqual(self.connect_post(self.start_body(request='T' * 22), path=CONNECT_START)[0].status, 403)
+
+    def test_connect_checks_origin_host_and_request_shape(self):
+        cloud = self.connect_fixture()
+        response, _ = self.call('GET', '/?connect', host='other.example')
+        self.assertEqual(response.status, 403)
+        self.assertIsNone(response.getheader('Set-Cookie'))
+        self.assertEqual(self.call('GET', '/?connect', {'Sec-Fetch-Dest': 'iframe'})[0].status, 403)
+        self.open_connect()
+        handoff_body = self.start_body()
+        for headers in ({'Origin': ''}, {'Origin': 'null'}, {'Origin': 'https://other.example'},
+                        {'Origin': f'http://localhost:{self.port}'}, {'Sec-Fetch-Site': 'cross-site'}):
+            self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START, headers=headers)[0].status, 403)
         self.assertEqual(self.connect_post(handoff_body, path=CONNECT_START, host='other.example')[0].status, 403)
         for path in ('/connect?request=' + REQUEST_ID, '/connect/review', '/connect/review?view=abc'):
             self.assertEqual(self.call('GET', path)[0].status, 400, path)
         for body in (b'', handoff_body + b'&extra=no', handoff_body + b'&handoff=' + HANDOFF.encode(),
-                     urlencode({'request': REQUEST_ID + '\n', 'handoff': HANDOFF}).encode(),
-                     urlencode({'request': REQUEST_ID, 'handoff': 'bad'}).encode()):
+                     self.start_body(request=REQUEST_ID + '\n'), self.start_body(handoff='bad')):
             self.assertEqual(self.connect_post(body, path=CONNECT_START)[0].status, 400)
         self.assertEqual(cloud.calls, [])
 
@@ -400,10 +437,33 @@ class PairingPageTests(Settings):
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
         _, page = self.call('GET', self.connect_path)
         cloud.expired = True
-        for response, page in (self.connect_post(self.connect_body(page)), self.call('GET', self.connect_path)):
+        for response, page, expired, restart in (
+            (*self.connect_post(self.connect_body(page)), 'This request expired.',
+             'Go back to your AI app and click Connect again.'),
+            (*self.call('GET', self.connect_path, {'Accept-Language': 'zh-CN'}), '此请求已过期。',
+             '回到 AI 应用重新点连接。'),
+        ):
             self.assertEqual(response.status, 404)
-            self.assertIn('This request expired. Start the connection again in your AI app.', page)
+            self.assertIn(expired, page)
+            self.assertIn(restart, page)
+            self.assertNotRegex(page, r'<(?:a|button)\b')
         self.assertEqual(cloud.enrollments, 1)
+        self.assertFalse(any(method == 'PUT' for method, *_ in cloud.calls))
+
+    def test_expired_connect_cookie_cannot_start_review_or_approve(self):
+        game = self.prepare_approval(shortcut=False)
+        cloud = self.connect_fixture()
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        self.connect_path = self.start_connect()
+        _, page = self.call('GET', self.connect_path)
+        body = self.connect_body(page)
+        self.server.connect_sessions[self.connect_cookie.split('=', 1)[1]]['until'] = 0
+        self.assertEqual(self.connect_post(self.start_body(), path=CONNECT_START)[0].status, 403)
+        self.assertEqual(self.connect_post(body)[0].status, 403)
+        response, page = self.call('GET', self.connect_path, {'Accept-Language': 'zh-CN'})
+        self.assertEqual(response.status, 403)
+        self.assertIn('回到 AI 应用重新点连接。', page)
+        self.assertNotRegex(page, r'<(?:a|button)\b')
         self.assertFalse(any(method == 'PUT' for method, *_ in cloud.calls))
 
     def test_connect_chooses_even_with_an_active_account_and_binds_request_and_session(self):
@@ -425,18 +485,17 @@ class PairingPageTests(Settings):
         self.assertIn('Demohunter · 60 级 · 猎人', page)
         self.assertIn('DemoMage · 45 级 · 法师', page)
         body = self.connect_body(page)
+        original_cookie = self.connect_cookie
         other_request = self.start_connect(request='T' * 22)
         self.call('GET', other_request)
         self.assertEqual(self.connect_post(body, path=other_request)[0].status, 403)
+        self.assertEqual(self.connect_post(body)[0].status, 403)
+        self.connect_cookie = original_cookie
         self.assertEqual(self.connect_post(body, headers={'Origin': 'https://other.example'})[0].status, 403)
         self.assertEqual(self.connect_post(body, headers={'Origin': f'http://localhost:{self.port}'})[0].status, 403)
         self.assertEqual(self.connect_post(body, headers={'Sec-Fetch-Site': 'cross-site'})[0].status, 403)
         self.assertEqual(self.connect_post(body, host='other.example')[0].status, 403)
         self.assertEqual(self.call('GET', self.connect_path, host='other.example')[0].status, 403)
-        original_cookie = self.cookie
-        self.authorize()
-        self.assertEqual(self.connect_post(body)[0].status, 403)
-        self.cookie = original_cookie
 
         from companion import run
         captures = []
@@ -815,7 +874,7 @@ class PairingPageTests(Settings):
         self.assertIn('无法连接 ForeverLink Cloud', page)
         self.settings.write_text(json.dumps({'mode': 'local'}))
         _, page = self.call('GET', '/')
-        self.assertIn('Download and run ForeverLink Setup from wowforeverlink.com', page)
+        self.assertIn('Run ForeverLink Setup again from wowforeverlink.com', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):
         self.authorize()

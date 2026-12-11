@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {askBlock, block, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {appRequirement, askBlock, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -19,7 +19,7 @@ const feedback = {
 const CF = 'https://www.curseforge.com/wow/addons/'
 const ADDON = {curseforge: CF + 'foreverlink'}
 export const APPS = {
-  chatgpt: 'https://chatgpt.com',
+  chatgpt: 'https://chatgpt.com/plugins',
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
   gemini: 'https://gemini.google.com/',
   grok: 'https://grok.com/connectors',
@@ -85,7 +85,14 @@ for (const button of document.querySelectorAll('.copy-button')) {
 }
 `
 
-const platformScript = `
+const platformOS = `
+const platform = navigator.userAgentData?.platform || navigator.platform
+const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+const os = mobile ? null : /^win/i.test(platform) ? 'windows'
+  : /^mac/i.test(platform) && navigator.maxTouchPoints < 2 ? 'mac' : null
+`
+
+const platformScript = platformOS + `
 const actions = document.querySelector('.hero-actions')
 const primary = actions.querySelector('.download-primary')
 const alternatives = [...actions.querySelectorAll('[data-download-os]')]
@@ -98,32 +105,33 @@ function selectOS(os) {
   actions.querySelector('.download-note').hidden = true
 }
 
-const platform = navigator.userAgentData?.platform || navigator.platform
-const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-if (!mobile && /^win/i.test(platform)) selectOS('windows')
-else if (!mobile && /^mac/i.test(platform) && navigator.maxTouchPoints < 2) selectOS('mac')
+if (os) selectOS(os)
+`
+
+const guidePlatformScript = platformOS + `
+if (os === 'mac' && !new URLSearchParams(location.search).has('os')) document.getElementById('os-mac').checked = true
 `
 
 export function scriptsFor(path) {
   if (path === '/' || path === '/zh') return [copyScript, platformScript]
-  if (['/guide', '/zh/guide', DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac].includes(path)) return [copyScript]
+  if (path === '/guide' || path === '/zh/guide') return [copyScript, guidePlatformScript]
+  if (path === DOWNLOAD_START.mac || path === '/zh' + DOWNLOAD_START.mac) return [copyScript]
   return []
 }
 
 const englishAppNames = {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral'}
 const englishAppIds = Object.keys(englishAppNames)
 const setupIds = {en: englishAppIds, zh: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']}
-const englishAssistants = new Intl.ListFormat('en', {type: 'disjunction'}).format(Object.values(englishAppNames))
 
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
   title: 'ForeverLink: ask your AI assistant about your WoW Forever character',
-  description: `Ask ${englishAssistants} to plan gold-making, review boss fights and prepare for raids using your own WoW Forever character data. Read-only, near-live and free.`,
+  description: 'Ask ChatGPT, Claude, Gemini or Grok to plan gold-making, review boss fights and prepare for raids using your own WoW Forever character data. Read-only, near-live and free.',
   nav: [['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
-  lead: 'Ask ChatGPT, Claude or Gemini to plan gold-making, review boss fights and prepare for raids using your own <span class="game-title">WoW Forever</span> character data.',
+  lead: 'Ask ChatGPT, Claude, Gemini or Grok to plan gold-making, review boss fights and prepare for raids using your own <span class="game-title">WoW Forever</span> character data.',
   stage: {
     sample: 'Sample data · Demohunter', topics: 'Example questions',
     demos: [
@@ -149,9 +157,9 @@ const en = {
     open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
-    paste: 'Paste this command into Terminal and press <strong>Return</strong>.',
-    restart: 'After setup, fully quit and reopen WoW.',
-    next: 'Setup opens the AI choice automatically.',
+    paste: 'Open Terminal: press <strong>Command+Space</strong>, type <strong>Terminal</strong>, press <strong>Return</strong>. Paste this command and press Return.',
+    restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
+    next: 'Setup opens the AI choice automatically. Connect an AI within 7 days of installing.',
     choose: 'Choose your AI', retry: 'Download didn’t start? Try again',
   },
   appNames: englishAppNames,
@@ -176,14 +184,11 @@ const en = {
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
   fallback: {
-    chatgpt: `No upload option? Use <strong>Add custom MCP server</strong> with <code>${MCP_URL}</code> and <strong>OAuth</strong>.`,
+    chatgpt: chatgptSetup.en.desktop,
     claude: claudeFallback('en', MCP_URL),
   },
   apps: {
-    chatgpt: [
-      '<a href="/download/plugin">Download ForeverLink-plugin.zip</a>, then <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>.',
-      '<strong>Install</strong>, then <strong>Connect</strong>. In a new chat, use <code>@ForeverLink</code>.',
-    ],
+    chatgpt: chatgptSetup.en.steps,
     claude: claudeSteps('en'),
     ...remoteAssistantSteps.en,
   },
@@ -197,7 +202,7 @@ const en = {
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
-    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets an AI assistant read your own WoW Forever character’s gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
+    ['What is ForeverLink?', 'ForeverLink is a free, open-source MCP server that lets ChatGPT, Claude, Gemini, Grok and other AI assistants read your own WoW Forever character’s gear, bags, gold, quests, professions, auctions and raid readiness. It is read-only.'],
     ['Is it safe? Can it do anything in game?', 'It only reads. All 8 tools are read-only: ForeverLink never reads game memory, presses keys, trades or posts auctions. Addons can’t reach the internet, so a small open-source helper passes on the log and SavedVariables files the game writes, like WeakAuras Companion or the Warcraft Logs uploader. Other players are kept only for your own group’s boss fights, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows warns about it only because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['Where is my data stored?', `Only your latest snapshot is kept, on ForeverLink Cloud on Cloudflare, and deleted 90 days after your last upload. You can also self-host or run everything on your computer. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
     ['Does it cost anything?', 'No. ForeverLink Cloud is free and the code is MIT licensed.'],
@@ -208,12 +213,12 @@ const en = {
 const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：让 AI 助手读懂你的《魔兽世界：无限》角色',
-  description: '让 ChatGPT、Claude、WorkBuddy、豆包、千问办公、Kimi 工作根据你的《魔兽世界：无限》角色数据，规划赚金币、复盘首领战、准备团本。只读，近实时，免费。',
+  description: '让豆包、Kimi 工作、ChatGPT 或 Claude 根据你的《魔兽世界：无限》角色数据，规划赚金币、复盘首领战、准备团本。只读，近实时，免费。',
   nav: [['/zh/guide', '教程'], ['#hosting', '自部署'], ['#faq', '问答']],
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
-  lead: '让豆包、Kimi、ChatGPT 或 Claude 根据你的<span class="game-title">《魔兽世界：无限》</span>角色数据，规划赚金币、复盘首领战、准备团本。',
+  lead: '让豆包、Kimi 工作、ChatGPT 或 Claude 根据你的<span class="game-title">《魔兽世界：无限》</span>角色数据，规划赚金币、复盘首领战、准备团本。',
   stage: {
     sample: '演示数据 · Demohunter', topics: '示例问题',
     demos: [
@@ -239,9 +244,9 @@ const zh = {
     open: '在下载文件夹中打开 <strong>ForeverLinkSetup.exe</strong>。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
-    paste: '把这行命令粘贴到「终端」，然后按<strong>回车</strong>。',
-    restart: '装好后完全退出游戏，再重新打开。',
-    next: '安装程序会自动打开 AI 助手选择页面。',
+    paste: '打开「终端」：按 <strong>Command+空格</strong>，输入「终端」并回车。粘贴这行命令，再按回车。',
+    restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
+    next: '安装程序会自动打开 AI 选择页面。请在安装后的 7 天内连接一个 AI 应用。',
     choose: '选择你的 AI', retry: '下载没开始？点此重试',
   },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
@@ -264,16 +269,13 @@ const zh = {
     '能读到装备、天赋、属性和专业技能，下线后更新。',
   ]],
   urlLabel: '服务器地址',
-  open: name => `打开 ${name}`,
+  open: name => /^\p{Script=Han}/u.test(name) ? `打开${name}` : `打开 ${name}`,
   fallback: {
-    chatgpt: `没有上传选项？改用 <strong>Add custom MCP server</strong>，填 <code>${MCP_URL}</code>，认证选 <strong>OAuth</strong>。`,
+    chatgpt: chatgptSetup.zh.desktop,
     claude: claudeFallback('zh', MCP_URL),
   },
   apps: {
-    chatgpt: [
-      '<a href="/download/plugin">下载 ForeverLink-plugin.zip</a>，再打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Upload plugin archive</strong>。',
-      '点 <strong>Install</strong>，再点 <strong>Connect</strong>。新开对话时输入 <code>@ForeverLink</code>。',
-    ],
+    chatgpt: chatgptSetup.zh.steps,
     claude: claudeSteps('zh'),
     ...remoteAssistantSteps.zh,
     workbuddy: [
@@ -282,13 +284,13 @@ const zh = {
     ],
     doubao: [
       '「插件·技能·伙伴」→「添加」→「新建自定义连接器」。',
-      `名称 ${copyValue('zh', 'name', 'ForeverLink')}，传输类型 HTTP，粘贴服务器地址，「保存」。`,
+      `填写连接器名称，例如：<br>${copyValue('zh', 'name', 'ForeverLink')}<br>传输类型选 HTTP，粘贴服务器地址，再点「保存」。`,
       '点「去授权」打开 ForeverLink 授权页。授权后，在「工作」模式里提问。',
     ],
     qwen: [
       '「扩展」→「连接器」→「添加」→「手动填写配置」。',
-      `类型 Streamable HTTP，名称 ${copyValue('zh', 'name', 'foreverlink')}，粘贴服务器地址，「添加」。`,
-      '完成下方的授权步骤后，在「已安装 → 自定义」里打开 <code>foreverlink</code> 的开关。',
+      `类型 Streamable HTTP，填写名称（例如 ${copyValue('zh', 'name', 'foreverlink')}），粘贴服务器地址，「添加」。`,
+      '完成下方的授权步骤后，在「已安装 → 自定义」里打开连接器的开关。',
     ],
     kimi: [
       '在 Kimi 工作新建任务，输入 <code>/plugin</code>，选「创建插件」。',
@@ -306,8 +308,8 @@ const zh = {
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
-    ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让 ChatGPT、Claude、WorkBuddy、豆包、千问办公、Kimi 工作等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
-    ['安全吗？会在游戏里做操作吗？', '只读。8 个工具全部只读：ForeverLink 不读游戏内存，不模拟按键，不交易，不上架拍卖。游戏插件不能联网，所以由电脑上开源的小助手转交游戏自己写到硬盘的日志和 SavedVariables 文件，和 WeakAuras Companion、Warcraft Logs 上传器一样。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
+    ['ForeverLink 是什么？', 'ForeverLink 是一个免费、开源的 MCP 服务器，让豆包、Kimi 工作、ChatGPT、Claude 等 AI 助手读取你自己的《魔兽世界：无限》角色：装备、背包、金币、任务、专业技能、拍卖行和团本准备。它是只读的。'],
+    ['安全吗？会在游戏里做操作吗？', '只读。8 个工具全部只读：ForeverLink 不读游戏内存，不模拟按键，不交易，不上架拍卖。游戏插件不能联网，所以由开源的 ForeverLink 客户端转交游戏自己写到硬盘的日志和 SavedVariables 文件，和 WeakAuras Companion、Warcraft Logs 上传器一样。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['数据存在哪里？', '只保留最新一份角色快照，存在 Cloudflare 上的 ForeverLink Cloud，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
     ['要花钱吗？', '不用。ForeverLink Cloud 免费，代码采用 MIT 许可证开源。'],
     ['ForeverLink 是官方的吗？', '不是。它是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。'],
@@ -371,7 +373,7 @@ ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="${t.path}"><img src="${ICON}" alt="" width="26" height="26">ForeverLink</a>
-  <nav>${t.nav.map(([href, label]) => `<a class="${href === '#hosting' ? 'nav-hosting' : 'hide'}" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>${t.navCta ? `<a class="pill" href="${t.path}#connect">${t.navCta}</a>` : ''}</nav>
+  <nav>${t.nav.map(([href, label]) => `<a class="${href === t.guideLink?.[0] ? 'nav-guide' : 'hide'}" href="${href.startsWith('#') ? t.path + href : href}">${label}</a>`).join('')}<a href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>${t.navCta ? `<a class="pill" href="${t.path}#connect">${t.navCta}</a>` : ''}</nav>
 </div></header>
 ${body}
 <footer><div class="wrap">
@@ -512,7 +514,7 @@ function guide(t, otherPath, os) {
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html
   .replace(/<button type="button" class="copy-button"[^>]*>.*?<\/button>/g, '')
-  .replace(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g, '$2 ($1)')
+  .replace(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g, (_, href, label) => `${label} (${new URL(href, SITE)})`)
   .replaceAll('<pre>', '\n\n')
   .replace(/<[^>]+>/g, '')
   .replaceAll('&amp;', '&')
@@ -536,14 +538,17 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 ## Setup
 
 1. Install the helper on the computer where you play. On Windows, download and open ForeverLinkSetup.exe from ${SITE}/download/windows. On Mac, paste \`${macCommand}\` into Terminal and press Return.
-2. In your AI, add ${MCP_URL} as a custom MCP server with OAuth. You can also upload the plugin to ChatGPT or Claude from ${SITE}/download/plugin. Click Connect.
+2. In ChatGPT on the web (paid plan), choose Plugins → Add → Add custom MCP server. Add ${MCP_URL} with OAuth and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
 3. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. Back in the browser, click Connect to finish.
 
-If nothing opens or your AI is on another device, open ForeverLink Pairing on the computer where you play. Get a pairing code there and paste it on the consent page. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
+If approval doesn’t work or your AI is on another device, open the ForeverLink Pairing desktop shortcut on the computer where you play. Get a pairing code there, then go back to the consent page and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
 
 ## Connect an assistant
 
-${englishAppIds.map(id => `### ${t.appNames[id]}\n\n${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`).join('\n\n')}
+${englishAppIds.map(id => {
+  const requirement = appRequirement('en', id)
+  return `### ${t.appNames[id]}\n\n${requirement ? requirement + '\n\n' : ''}${t.apps[id].map(step => `- ${plain(step)}`).join('\n')}${t.fallback[id] ? `\n\n${plain(t.fallback[id])}` : ''}`
+}).join('\n\n')}
 
 ${otherAssistants.en}
 

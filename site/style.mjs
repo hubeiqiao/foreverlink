@@ -163,6 +163,7 @@ section { padding: 88px 0 0; }
 .approval .char { font-size: .75rem; }
 .block-text { display: grid; justify-items: start; align-content: center; gap: 14px; min-width: 0; }
 .block-title { margin: 0; font: 700 clamp(1.625rem, 2.6vw, 2.125rem)/1.2 var(--sans); letter-spacing: -.02em; color: #fbf6ec; text-wrap: balance; }
+.block-title em { white-space: nowrap; }
 .block-line { font-size: 1.0625rem; line-height: 1.6; }
 .block-note { font-size: .875rem; color: var(--mute); }
 .block-visual { min-width: 0; }
@@ -304,10 +305,10 @@ footer p { color: var(--mute); font-size: .8125rem; }
 @media (max-width: 640px) {
   .wrap { padding: 0 18px; }
   .top .wrap { height: 56px; }
-  .top .wrap:has(.nav-hosting) { gap: 8px; }
-  .top .wrap:has(.nav-hosting) .brand { gap: 6px; font-size: .9375rem; }
-  .top nav:has(.nav-hosting) a { padding-inline: 7px; font-size: .8125rem; }
-  .top nav:has(.nav-hosting) .pill { margin-left: 2px; }
+  .top .wrap:has(.nav-guide) { gap: 8px; }
+  .top .wrap:has(.nav-guide) .brand { gap: 6px; font-size: .9375rem; }
+  .top nav:has(.nav-guide) a { padding-inline: 7px; font-size: .8125rem; }
+  .top nav:has(.nav-guide) .pill { margin-left: 2px; }
   .top nav a.hide { display: none; }
   .hero { padding-top: 32px; }
   .sub { margin-top: 16px; font-size: 1rem; }

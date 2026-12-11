@@ -63,12 +63,12 @@ TEXT = {
         'addon': 'Install or update the ForeverLink addon.',
         'config': 'Prepare ForeverLink Pairing.',
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
-        'task': 'Schedule the companion to start at sign-in.',
-        'start': 'Start the companion and open the setup page.',
+        'task': 'Schedule the helper to start at sign-in.',
+        'start': 'Start the helper and open the setup page.',
         'connect_url': 'https://wowforeverlink.com/#connect',
         'done': 'Setup complete. {restart}Log in to WoW and type /reload to save your character. Now add ForeverLink in your AI app and click Connect.',
-        'kept': 'Existing ForeverLink Cloud connection kept.',
-        'done_linked': 'Setup complete. {restart}Keep using ForeverLink in your connected AI apps.',
+        'kept': 'Your existing ForeverLink setup was kept.',
+        'done_linked': 'Setup complete. {restart}Already connected an AI app? It keeps working. Not yet? Add ForeverLink in your AI app and click Connect: wowforeverlink.com/#connect',
         'restart_wow': pair_page.TEXT['en']['restart_wow'],
         'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
@@ -79,8 +79,8 @@ TEXT = {
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
         'failed': 'Setup could not finish this step: {step} ({reason})',
         'permission': 'Check that you can write to the game folder, then run setup again.',
-        'uninstall': 'Remove companion autostart and the ForeverLink Pairing shortcut.',
-        'removed': 'Companion autostart and pairing shortcut removed.',
+        'uninstall': 'Remove helper autostart and the ForeverLink Pairing shortcut.',
+        'removed': 'Helper autostart and pairing shortcut removed.',
     },
     'zh-CN': {
         'title': 'ForeverLink 安装',
@@ -88,26 +88,26 @@ TEXT = {
         'home': r'准备 %LOCALAPPDATA%\ForeverLink 安装目录。',
         'game': '查找《魔兽世界：无限》。',
         'addon': '安装或更新 ForeverLink 插件。',
-        'config': '准备「ForeverLink 配对」页。',
-        'shortcut': '创建桌面快捷方式 ForeverLink Pairing。',
-        'task': '设置助手在登录 Windows 时启动。',
-        'start': '启动助手并打开设置页面。',
+        'config': '准备 ForeverLink 配对页（桌面快捷方式名为 ForeverLink Pairing）。',
+        'shortcut': '创建桌面快捷方式。',
+        'task': '设置 ForeverLink 客户端在登录 Windows 时启动。',
+        'start': '启动 ForeverLink 客户端并打开设置页面。',
         'connect_url': 'https://wowforeverlink.com/zh#connect',
         'done': '安装完成。{restart}登录角色后输入 /reload 保存角色信息。现在请在 AI 应用里添加 ForeverLink，并点击「连接」。',
-        'kept': '已保留现有的 ForeverLink Cloud 连接。',
-        'done_linked': '安装完成。{restart}可以继续在已连接的 AI 应用中使用 ForeverLink。',
+        'kept': '已保留你现有的 ForeverLink 设置。',
+        'done_linked': '安装完成。{restart}已经连接过 AI 的不用再操作。还没连接？请在 AI 应用里添加 ForeverLink 并点「连接」：wowforeverlink.com/zh#connect',
         'restart_wow': pair_page.TEXT['zh']['restart_wow'],
         'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
-        'shortcut_error': '无法创建桌面快捷方式。请重新运行安装程序，打开「ForeverLink 配对」页。',
-        'guide_error': '无法打开「ForeverLink 配对」页。请稍等片刻，再打开 ForeverLink Pairing 快捷方式。',
+        'shortcut_error': '无法创建桌面快捷方式。请重新运行 ForeverLink 安装程序。',
+        'guide_error': '无法打开设置页面。请稍等片刻，再打开桌面上的 ForeverLink Pairing。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
-        'uninstall': '移除助手的登录启动项和 ForeverLink Pairing 快捷方式。',
-        'removed': '已移除助手的登录启动项和 ForeverLink Pairing 快捷方式。',
+        'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
+        'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
     },
 }
 MAC_TEXT = {
@@ -121,7 +121,7 @@ MAC_TEXT = {
     'zh-CN': {
         'home': '准备 ~/Library/Application Support/ForeverLink 安装目录。',
         'game_auto': '找到多个魔兽世界安装目录。当前没有交互式终端，将使用 {game}。',
-        'task': '设置助手在登录 macOS 时启动。',
+        'task': '设置 ForeverLink 客户端在登录 macOS 时启动。',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
         'guide_port_busy': pair_page.TEXT['zh']['port_busy'].format(port=pair_page.PORT),
         'unsupported': '请运行 ForeverLinkSetup-macos 安装。源码可通过 --dry-run 预览。',
@@ -740,7 +740,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             show('start')
             if not shortcut:
                 return report_error(t, t['shortcut_error'])
-            guide_status = open_guide(config, None if kept else t['connect_url'])
+            guide_status = open_guide(config, t['connect_url'])
             if guide_status:
                 return report_error(t, t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)

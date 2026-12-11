@@ -44,12 +44,16 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 ### ForeverLink Cloud setup
 
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
-2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens **ForeverLink Pairing**.
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens the ForeverLink website so you can choose your AI.
 3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
-4. In ChatGPT or Claude, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) on the Plugins page. In Gemini, Grok, Kimi, Doubao, Qwen Work or WorkBuddy, or without an upload option, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth. Click **Connect** in your AI app.
-5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**. Return to your AI app and ask a question. In a new ChatGPT chat, select `@ForeverLink` first.
+4. In ChatGPT on the web, use a paid plan and choose **Plugins** → **Add** → **Add custom MCP server**. Enter a name, paste `https://mcp.wowforeverlink.com/mcp`, select **OAuth**, then select **Create**, **Install** if prompted, and **Connect**.
 
-If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
+   Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
+
+   In Claude, download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin), open **Customize → Plugins → Add → Upload plugin**, then choose **Connect** under **ForeverLink → Connectors**. In other AI apps that support remote MCP, add the same server URL with OAuth and click **Connect**.
+5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**. Return to your AI app and ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink (or the name you chose).
+
+If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
 See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide.
 
@@ -87,7 +91,7 @@ The Armory path skips the addon. When you give a character's name and surname, t
 | Mode | Clients | Where the companion sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
-| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Kimi, Doubao, Qwen Work and WorkBuddy | To ForeverLink’s hosted Worker in a separate account store for each player. Approve on the computer where you play, or connect using your Armory character alone. |
+| **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat and other remote MCP clients | To ForeverLink’s hosted Worker in a separate account store for each player. Approve on the computer where you play, or connect using your Armory character alone. |
 | **Self-hosted (HTTPS + OAuth)** | ChatGPT and compatible remote MCP clients | To a Worker and storage in your own Cloudflare account. A Workers Free setup uses one SQLite Durable Object and one KV namespace. |
 
 Gemini custom apps are US only, for ages 18+ with a personal Google account. On [Gemini web](https://gemini.google.com/), go to **Settings → Connected Apps → Custom apps → Add a custom app**. Paste `https://mcp.wowforeverlink.com/mcp`, sign in, and choose **Allow read access** once server sign-in is enabled. See [Google’s Gemini help](https://support.google.com/gemini/answer/17209137).
@@ -139,7 +143,7 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) or add `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT on the web, use a paid plan and choose **Plugins** → **Add** → **Add custom MCP server**. Enter a name, paste `https://mcp.wowforeverlink.com/mcp`, select **OAuth**, then select **Create**, **Install** if prompted, and **Connect**. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
 
 ## Developers and self-hosting
 
@@ -236,13 +240,13 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 - **Perplexity (Pro)** — Go to **Settings → Connectors → + Custom connector → Remote** and paste `https://mcp.wowforeverlink.com/mcp`.
 - **Le Chat** — Go to **Connectors → + Add Connector → Custom MCP Connector** and paste `https://mcp.wowforeverlink.com/mcp`.
 
-Desktop apps that support remote MCP with browser sign-in, such as WorkBuddy, Doubao, Qwen Work and Kimi, can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
+Desktop apps that support remote MCP with browser sign-in can use the same Cloud URL. The consent page accepts their own callback scheme or a loopback (`127.0.0.1`) callback. Setup steps for these apps are in the [Chinese README](README.zh-CN.md#国服与国内-ai-应用). If an app reports an unsupported callback, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name and version.
 
 ### Self-hosted Cloudflare setup
 
 1. In the Cloudflare dashboard under **Workers & Pages**, enable a `workers.dev` subdomain if your account needs one.
 2. Run `npm ci` if you have yet to install dependencies. Then run `npm run deploy -- --self-host` (which runs `node server/deploy.mjs`) and sign in to Cloudflare in your browser if prompted. The command creates the local Wrangler config, provisions OAuth KV, deploys the Worker and writes its URL and keys to your ignored configuration. If you have multiple accounts, choose one with `npm run deploy -- --self-host --account-id <id>` or `CLOUDFLARE_ACCOUNT_ID`.
-3. In ChatGPT on the web, open **Plugins** and add a custom MCP server at the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Send the first snapshot with `python3 companion/companion.py --once`, keep uploading at sign-in with `python3 companion/launch_agent.py --install`, and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+3. On a paid ChatGPT plan, open **Plugins** → **Add** → **Add custom MCP server** and enter the printed `/mcp` URL. [Set up ForeverLink in ChatGPT](docs/CHATGPT.md) ([简体中文](docs/CHATGPT.zh-CN.md)) walks through every field. Your account or workspace must allow custom MCP connections. Select OAuth with dynamic client registration. Confirm the Worker hostname and enter `owner_token` from your private `forever.config.json` on its consent page. Send the first snapshot with `python3 companion/companion.py --once`, keep uploading at sign-in with `python3 companion/launch_agent.py --install`, and ask ChatGPT for `character` → `sources`. [ChatGPT custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 The default OAuth callback is `https://chatgpt.com/connector_platform_oauth_redirect`. If ChatGPT displays a different callback, set `CHATGPT_REDIRECT_URI` to that exact URL in `wrangler.toml` and rerun deploy. The Worker checks the exact callback at both registration and consent, requires PKCE S256 and checks the origin of the consent POST. Its read scope is separate from the upload key. A manually configured `READ_TOKEN` secret can support compatible private bearer clients. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth)
 

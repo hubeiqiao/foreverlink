@@ -14,22 +14,26 @@ If setup asks for a folder, choose your World of Warcraft folder or its `_foreve
 
 If setup asks you to restart WoW, quit the game completely, reopen it, and log in. Otherwise, log in and type `/reload`.
 
-In your AI app, add `https://mcp.wowforeverlink.com/mcp` as a custom MCP server with OAuth and click **Connect**. In ChatGPT or Claude, you can also upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) and click **Connect**. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**.
+In ChatGPT on the web, use a paid plan and choose **Plugins** → **Add** → **Add custom MCP server**. Enter a name, paste `https://mcp.wowforeverlink.com/mcp`, select **OAuth**, then select **Create**, **Install** if prompted, and **Connect**. In Claude, you can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) and click **Connect**. Other compatible AI apps can add the same server URL with OAuth.
 
-If nothing happens, you have an older helper, or the AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code and paste it on the consent page. Click **Continue**, check your character, then click **Allow read access**.
+Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
+
+On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. Back on the consent page, click **Connect**.
+
+If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
 To switch accounts, run the installed helper with `--choose-account` and approve the new folder on the local page. Switching revokes the previous account’s assistant grants and browser links.
 
 ## What the helper installs
 
-WoW addons run in a sandbox without network access. ForeverLink's desktop companion reads the addon's saved data and sends it to ForeverLink Cloud so your AI assistant can read it with your approval. WeakAuras Companion, the Raider.IO client, and the Warcraft Logs uploader use a similar desktop helper to bridge local game files and the web. ForeverLink is read-only with respect to gameplay. It never reads game memory or sends keystrokes. [WeakAuras Companion](https://weakauras.wtf/) · [Raider.IO client](https://raider.io/addon/) · [Warcraft Logs uploader](https://www.warcraftlogs.com/help/start)
+WoW addons run in a sandbox without network access. ForeverLink's desktop helper reads the addon's saved data and sends it to ForeverLink Cloud so your AI assistant can read it with your approval. WeakAuras Companion, the Raider.IO client, and the Warcraft Logs uploader use a similar desktop helper to bridge local game files and the web. ForeverLink is read-only with respect to gameplay. It never reads game memory or sends keystrokes. [WeakAuras Companion](https://weakauras.wtf/) · [Raider.IO client](https://raider.io/addon/) · [Warcraft Logs uploader](https://www.warcraftlogs.com/help/start)
 
 | What | Where |
 | --- | --- |
 | Addon | `_forever_/Interface/AddOns/ForeverLink` in your WoW folder. An older copy that setup replaces goes into `_forever_/Interface/ForeverLink Backups`. |
-| Companion, bundled files, configuration, and local state | `~/Library/Application Support/ForeverLink`. The companion is `ForeverLink` and settings are in `forever.config.json`. |
-| Companion log | `~/Library/Logs/forever-mcp/companion.log` |
-| Sign-in startup | `~/Library/LaunchAgents/local.forever-mcp.companion.plist`. It starts the companion now and when you sign in. |
+| Helper, bundled files, configuration, and local state | `~/Library/Application Support/ForeverLink`. The helper is `ForeverLink` and settings are in `forever.config.json`. |
+| Helper log | `~/Library/Logs/forever-mcp/companion.log` |
+| Sign-in startup | `~/Library/LaunchAgents/local.forever-mcp.companion.plist`. It starts the helper now and when you sign in. |
 | Pairing shortcut | `~/Desktop/ForeverLink Pairing.command` |
 
 ## Verify the download
@@ -57,13 +61,13 @@ The helper has no Apple Developer ID signature or notarization. The Terminal ins
 
 ## Uninstall
 
-Delete your hosted account while the installed companion still has its owner credential. Run this in Terminal and wait for “ForeverLink Cloud account deleted.”
+Delete your hosted account while the installed helper still has its owner credential. Run this in Terminal and wait for “ForeverLink Cloud account deleted.”
 
 ```bash
 "$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account
 ```
 
-Then stop the companion and remove the LaunchAgent and desktop shortcut.
+Then stop the helper and remove the LaunchAgent and desktop shortcut.
 
 ```bash
 "$HOME/Library/Application Support/ForeverLink/ForeverLink" --uninstall
@@ -74,16 +78,20 @@ Exit WoW before removing local files. For complete cleanup, delete the addon fol
 - `_forever_/WTF/Account/<account>/SavedVariables/`
 - `_forever_/WTF/Account/<account>/<group>/<character>/SavedVariables/`
 
-Then delete `~/Library/Application Support/ForeverLink` and the companion log.
+Then delete `~/Library/Application Support/ForeverLink` and the helper log.
 
 ## 简体中文
 
-打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本优先通过 wowforeverlink.com 下载同一个 GitHub Release 的助手和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
+打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本优先通过 wowforeverlink.com 下载同一个 GitHub Release 的ForeverLink 客户端和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
 
 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
 
-在 AI 应用里添加自定义 MCP 服务器 `https://mcp.wowforeverlink.com/mcp`，认证选 OAuth，再点 **连接**（**Connect**）。在 ChatGPT 或 Claude 也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**。 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
+在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
 
-如果点击后没反应、助手版本较旧，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码并粘贴到授权页，点 **继续**，核对角色后点 **允许读取**。
+使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
 
-魔兽插件在沙盒中运行，无法联网。ForeverLink 桌面助手读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_/Interface/AddOns/ForeverLink`，助手和设置放在 `~/Library/Application Support/ForeverLink`。安装会创建桌面快捷方式 **ForeverLink Pairing**，助手会在登录时启动。移除登录启动项和配对快捷方式，请运行上面 **Uninstall** 中的命令。
+在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
+
+如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
+
+魔兽插件在沙盒中运行，无法联网。ForeverLink 客户端读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_/Interface/AddOns/ForeverLink`，ForeverLink 客户端和设置放在 `~/Library/Application Support/ForeverLink`。安装会创建桌面快捷方式 **ForeverLink Pairing**，ForeverLink 客户端会在登录时启动。移除登录启动项和配对快捷方式，请运行上面 **Uninstall** 中的命令。

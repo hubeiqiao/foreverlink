@@ -2,19 +2,19 @@
 
 [English](CHATGPT.md) | 简体中文
 
-请使用允许上传插件或添加自定义 MCP 服务器的 ChatGPT 套餐或工作区，在网页版操作。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
+ChatGPT 网页版需要付费套餐。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
 
 ## ForeverLink Cloud（最简单）
 
 ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://wowforeverlink.com/zh/privacy)
 
-1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载助手。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
+1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
 2. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
 3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，点 **Connect**。
 4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**。回到授权页点 **连接**。
 5. 新开对话，[检查连接](#检查连接)。
 
-如果点击后没反应、助手版本较旧，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码并粘贴到授权页，点 **继续**，核对角色后点 **允许读取**。
+如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。
 
@@ -43,26 +43,26 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 ## 把 ForeverLink 添加到 ChatGPT
 
-1. 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
-2. 在 [ChatGPT 插件](https://chatgpt.com/plugins)页点 **Add** → **Upload plugin archive**，选择这个文件。
-3. 如果出现 **Install** 就点击它，然后点 **Connect**。
+1. 在 [ChatGPT 插件](https://chatgpt.com/plugins)页点 **Add** → **Add custom MCP server**。
+2. 填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**。高级 OAuth 设置保留默认值。
+3. 点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。
 4. 确认授权页面的域名是 `mcp.wowforeverlink.com`，按[托管版授权步骤](#foreverlink-cloud最简单)完成连接。
 
-插件包还带有个人战斗复盘、小队或团队复盘、拍卖行计划和团本准备等技能。
+使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
 
-没有上传选项，或者用的是自托管 Worker？点 **Add** → **Add custom MCP server**，名称填 `ForeverLink`，填入 `/mcp` 地址，认证选 **OAuth**，高级 OAuth 设置不用改。自托管 Worker 的授权页要确认域名是你自己的 `workers.dev` 地址，把 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，再点 **Allow**。
+如果使用自托管 Worker，第 2 步填写部署命令打印的 `/mcp` 地址。在授权页核对自己的 `workers.dev` 域名，把 `forever.config.json` 里的 `owner_token` 填入 **Owner access key**，再点 **Allow**。
 
 ## 检查连接
 
-新开一个对话，输入 `@ForeverLink` 并从列表里选中，然后问：
+新开一个对话，输入 `@` 并选择 ForeverLink（或你填写的名称），然后问：
 
 > 你能看到我角色的哪些数据来源？
 
-确认 ChatGPT 调用了 `character` 的 `sources` 视图，并显示插件实时数据的近期时间戳。如果它说数据离线，检查 助手有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
+确认 ChatGPT 调用了 `character` 的 `sources` 视图，并显示插件实时数据的近期时间戳。如果它说数据离线，检查 ForeverLink 客户端有没有在运行，以及上次 `/reload` 之后游戏有没有写入新数据。
 
 ## 开始提问
 
-每次对话都以 `@ForeverLink` 开头，ChatGPT 才会去调用工具，而不是凭记忆瞎猜。可以用中文问，[中文示例](EXAMPLES.zh-CN.md)里有真实的回答，比如：
+每次新开对话时，先选中你的连接器，ChatGPT 就能调用它的工具。可以用中文问，[中文示例](EXAMPLES.zh-CN.md)里有真实的回答，比如：
 
 - *现在有哪些任务可以交？接下来该做什么？*
 - *我准备好打奥妮克希亚的巢穴了吗？进团前还要处理什么？*
