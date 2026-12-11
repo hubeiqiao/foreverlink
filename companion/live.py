@@ -1044,7 +1044,10 @@ def local_history(snap, prior, owner, now):
             if history.get('id') == owner:
                 for row in history.get(rows, []):
                     if now - FARM_DAYS * 86400 <= row['eventTime'] <= now + 60:
-                        merged.setdefault(row['key'], row)
+                        known = merged.get(row['key'])
+                        # A re-read encounter that gained its group breakdown replaces the copy without one.
+                        if known is None or ('raid' in row and 'raid' not in known):
+                            merged[row['key']] = row
         if merged:
             snap[field] = {'id': owner, rows: sorted(merged.values(), key=lambda row: row['eventTime'])[-limit:]}
         else:
@@ -1076,6 +1079,13 @@ def restore_checkpoint(path, scope, logs, alias, options):
         if not isinstance(checkpoint['state'], dict):
             return None
         state = State(alias, **options, checkpoint=checkpoint['state'], combat_streams=combat)
+        if checkpoint.get('companionVersion') != COMPANION_VERSION:
+            # A different companion parsed the combat logs so far, possibly without newer sections such as the
+            # group breakdown. Read the newest combat log again (the run loop's usual first-read rule) so its
+            # encounters are rebuilt. Encounter keys are stable, so the outbox and the Worker deduplicate them.
+            for name in combat:
+                tails.pop(name)
+            state.combat.active.clear()
         return state, tails, checkpoint['tails'], checkpoint['savedMtime']
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, zlib.error):
         return None  # Missing/invalid checkpoint or a log that was rotated, truncated or rewritten.
@@ -1246,8 +1256,9 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
                 # Store parser state with its cursors before uploading. A retry can resend unacknowledged
                 # farm/combat rows because the Worker deduplicates them by owner and event key.
-                write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'scope': scope, 'tails': cursors,
-                                             'state': state.checkpoint(), 'savedMtime': saved_mtime}, compressed=True)
+                write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'companionVersion': COMPANION_VERSION,
+                                             'scope': scope, 'tails': cursors, 'state': state.checkpoint(),
+                                             'savedMtime': saved_mtime}, compressed=True)
                 last_cursors = cursors
             if state.changed or (outbox and not once):
                 if uploader and time.time() >= backoff:
