@@ -101,7 +101,7 @@ export const guideCopy = {
   en: {
     title: 'ForeverLink setup guide',
     description: 'Connect an AI assistant to your WoW Forever character in five steps. It can read your character data and can’t change anything in the game.',
-    plan: 'ChatGPT requires a paid plan on the web. You can also use Claude or Gemini.',
+    plan: 'ChatGPT requires a paid plan on the web. Otherwise, use Claude, Gemini or Grok.',
     armory: `Don't want to install anything yet? <a href="/?source=armory#start">Try the Armory first</a>: gear, talents, stats and professions, updated after you log out.`,
     os: 'Operating system',
     assistant: 'AI assistant',

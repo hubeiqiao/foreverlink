@@ -123,7 +123,7 @@ for (const {lang, home, guide, homePath, first, craft, prerequisites, armory, fe
   const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
   const link = `${homePath}?source=armory#start`
   assert.ok(intro.includes(`href="${link}"`), lang)
-  assert.match(intro, lang === 'en' ? /Claude or Gemini/ : /豆包或 Claude/)
+  assert.match(intro, lang === 'en' ? /Claude, Gemini or Grok/ : /豆包或 Claude/)
   assert.equal((intro.match(plan) ?? []).length, 1, lang)
   assert.equal((guide.match(plan) ?? []).length, 1, lang)
   const armoryHome = await page(link)
