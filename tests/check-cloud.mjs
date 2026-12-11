@@ -3337,13 +3337,22 @@ await test('history keys in the companion\'s own shapes are stored, and a 20-mem
     raid: {players, totals: {damage: 400190, healing: 120000, overheal: 36000, absorbs: 0, deaths: 20, unattributedPetDamage: 0},
       abilities: [[3001, 180000, 80, 20], [3002, 80000, 40, 20]], pace: {bucketSeconds: 30, dps: [3000, 3100, 2900, 3050, 1200]},
       spells: [[3001, 'Fixture Breath'], [3002, 'Fixture Sweep'], [3003, 'Fixture Bolt']]}}
-  const fight = await f.put('/live', owner.upload_token, {...live, farm, combat: {id: 'fixture-a', encounters: [encounter]}})
-  assert.equal(fight.status, 204)
-  assert.equal(fight.headers.get('X-ForeverLink-History-Excluded'), '0')
   const call = async args => (await (await f.mcp(tokens.access_token, 'tools/call', {name: 'combat', arguments: args})).json())
     .result.structuredContent
+  // A group breakdown over the 32 KiB row cap (control characters escape to six bytes each in JSON). Its owner
+  // summary is kept; the rejected group row must be counted, never dropped silently.
+  const control = n => '\u0001'.repeat(n)
+  const oversized = {...encounter, key: `3337:242:${Math.round(start * 1000) - 600_000}`, start: start - 600, eventTime: at - 670,
+    raid: {...encounter.raid, players: Array.from({length: 40}, () => ({name: control(36), damage: 1})),
+      spells: Array.from({length: 96}, (_, i) => [4000 + i, control(40)])}}
+  const fight = await f.put('/live', owner.upload_token, {...live, farm, combat: {id: 'fixture-a', encounters: [encounter, oversized]}})
+  assert.equal(fight.status, 204)
+  assert.equal(fight.headers.get('X-ForeverLink-History-Excluded'), '1')
+  const owned = await call({view: 'encounters'})
+  assert.deepEqual(owned.encounters.map(row => row.start).sort(), [oversized.start, start].sort())
   const group = await call({view: 'group', anonymous: true})
   assert.equal(group.encounter.key, encounter.key)
+  assert.equal(group.otherEncounters.length, 0)
   assert.equal(group.players.length + (group.nextOffset ? 5 : 0), 20)
   assert.ok(!/Member\d/.test(JSON.stringify(group)), 'anonymous view replaces every name')
 }))

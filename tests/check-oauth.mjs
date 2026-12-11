@@ -330,6 +330,14 @@ try {
   const ns = await mf.getDurableObjectNamespace('LIVE')
   const stub = ns.get(ns.idFromName('owner'))
   assert.equal((await stub.getCombat('test')).encounters[0].petDamageObserved, true)
+  // An encounter stored without its group breakdown gains it when a newer companion sends the rebuilt row.
+  const {raid: _group, ...summaryOnly} = {...encounter, key: '1:9:rebuilt', eventTime: at - 5}
+  assert.equal((await post('/live', {...liveState, combat: {id: 'test', encounters: [summaryOnly]}}, headers, 'PUT')).status, 204)
+  assert.equal((await stub.getRaid('test', '1:9:rebuilt')).encounters.some(row => row.key === '1:9:rebuilt'), false)
+  assert.equal((await post('/live', {...liveState, combat: {id: 'test', encounters: [{...summaryOnly, raid: encounter.raid}]}},
+    headers, 'PUT')).status, 204)
+  assert.equal((await stub.getRaid('test', '1:9:rebuilt')).encounters.find(row => row.key === '1:9:rebuilt').raid.players.length, 2)
+  assert.equal((await stub.getCombat('test')).encounters.filter(row => row.duration === 20).length, 2)
   const news = ns.get(ns.idFromName('official-news-US'))
   const fixtureNewsUrl = 'https://us.forums.blizzard.com/en/wow/t/987654321/1'
   await news.seedNews({checkedAt: Date.now(), posts: [{title: 'Fixture hotfix', url: fixtureNewsUrl,
