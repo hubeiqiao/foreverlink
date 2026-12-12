@@ -143,6 +143,8 @@ SECTIONS = {
     'meta': fields(numbers='ridingRank', strings='bindLocation',
                    currencies=[fields(numbers='id quantity', strings='name')],
                    hearthCooldown=fields(numbers='remainingSeconds', flags='ready')),
+    'travel': fields(options=[fields(numbers='id remainingSeconds equipCooldownSeconds reagentId reagentCount',
+                                    strings='name destination useIn', flags='equipped ready', kind=choice('item', 'spell'))]),
     'repair': fields(numbers='copper missing'),
     'actionbars': fields(slots=[action_slot]),
     'macros': fields(items=[fields(numbers='id icon unresolved', strings='scope', spells=[fields(numbers='id rank')])]),

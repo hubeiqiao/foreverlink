@@ -171,6 +171,27 @@ export function hearthstoneObservation(c) {
   }
 }
 
+export function travelObservations(c) {
+  const sec = c?.sections?.travel
+  if (!Array.isArray(sec?.data?.options) || c.unavailable?.travel?.eventTime >= sec.eventTime) return
+  const as_of = iso(sec.eventTime)
+  const src = (sec.source || 'ForeverLink') + '/travel'
+  return sec.data.options.flatMap(option => {
+    const {kind, id, name, destination, remainingSeconds, ready, equipped, equipCooldownSeconds,
+      reagentId, reagentCount, useIn} = option ?? {}
+    if (!['item', 'spell'].includes(kind) || !Number.isSafeInteger(id) || id <= 0 || !name) return []
+    const readyAt = as_of && Number.isSafeInteger(remainingSeconds) && remainingSeconds >= 0
+      ? iso(sec.eventTime + remainingSeconds) : null
+    return [{kind, id, name, destination,
+      ...(readyAt ? {cooldownRemainingSecondsAtCapture: remainingSeconds, readyAt} : {}),
+      ...(typeof ready === 'boolean' ? {ready} : {}),
+      ...(typeof equipped === 'boolean' ? {equipped} : {}),
+      ...(equipCooldownSeconds ? {equipCooldownSeconds} : {}),
+      ...(reagentId ? {reagentId, ...(reagentCount != null ? {reagentCount} : {})} : {}),
+      ...(useIn ? {useIn} : {}), src, as_of}]
+  })
+}
+
 export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false, local = null) {
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null

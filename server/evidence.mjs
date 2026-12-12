@@ -37,13 +37,17 @@ export function evidenceFor(name, out, inputs, id, args) {
   const char = snapshot?.characters?.find(x => x.id === id)
   const rows = new Map()
   const put = (src, as_of) => rows.set(src, {src, as_of: iso(as_of)})
-  const sectionOnly = name === 'character' && ['bank', 'bags', 'mail', 'hearthstone'].includes(args?.section)
+  const sectionOnly = name === 'character' && ['bank', 'bags', 'mail', 'hearthstone', 'travel'].includes(args?.section)
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
   for (const kind of ['bank', 'bags', 'mail']) {
     const capture = inventory?.[kind]
     if (capture?.src) put(capture.src, capture.as_of)
   }
   if (sectionOnly && out.hearthstone?.src) put(out.hearthstone.src, out.hearthstone.as_of)
+  if (Array.isArray(out.travel) && c?.sections?.travel) {
+    const {source, eventTime} = c.sections.travel
+    put((source || 'ForeverLink') + '/travel', eventTime)
+  }
   for (const k of sectionOnly ? [] : liveReads[name] || []) {
     const sec = c?.sections?.[k] ?? c?.unavailable?.[k]
     if (sec) put((sec.source || 'ForeverLink') + '/' + k, sec.eventTime)
@@ -101,7 +105,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // Page candidates independently of the equipped items and enchant summary.
   const gearSlots = out.enchants && Array.isArray(out.slots) ? out.slots : []
   const upgradeLists = new Set(gearSlots.map(slot => slot.upgrades).filter(Array.isArray))
-  const inventoryLists = [out.equipment, out.live?.equip?.items, out.enchants?.enchanted, out.enchants?.unenchanted,
+  const inventoryLists = [out.equipment, out.travel, out.live?.equip?.items, out.enchants?.enchanted, out.enchants?.unenchanted,
     ...gearSlots.map(slot => slot.current)].filter(Array.isArray)
   const inventoryRows = inventoryLists.flat()
   const inventory = new Set([out.enchants, out.live?.equip, gearSlots, ...gearSlots, ...inventoryLists, ...inventoryRows,

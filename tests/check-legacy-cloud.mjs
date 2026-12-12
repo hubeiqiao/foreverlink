@@ -73,6 +73,7 @@ else {
   // instructions) changes only initialize and tools/list in both fixtures. Direct view routing, view descriptions,
   // and detaching the readiness widget also change only initialize and tools/list.
   // The character detail hearthstone section and its capture-time guidance change only tools/list in both fixtures.
-  assert.equal(hash, 'b32f02ae62bf8e21ccc3c9d046842ebf9d71e13cd0ae011f695779bc97b1dcfb')
+  // The travel section and its cooldown, equipment and reagent guidance likewise change only tools/list.
+  assert.equal(hash, 'f1eb1ed05dbfc06ced6f78cb415146a15daa4c130eace5ce8a2a36c068bee7c9')
   console.log('Self-host and demo status, headers and response bytes match the expected wire contract.')
 }
