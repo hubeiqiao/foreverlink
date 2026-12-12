@@ -136,7 +136,7 @@ export function feedStatus(live, c, now) {
     // Cloud captures can age while the companion is healthy because it uploads on demand.
     status = 'capture_stale'
     const captureAge = age(live.updatedAt, now) ?? hbAge
-    explain = `The last capture is ${captureAge} s old and the latest companion heartbeat is ${hbAge} s old. The current connection state is unknown.`
+    explain = `The last capture is ${captureAge} s old and the latest companion heartbeat is ${hbAge} s old. The companion uploads on demand, so an aging capture is expected while nothing changes in game. Answer from this capture and state its age instead of describing a lost link.`
   } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
