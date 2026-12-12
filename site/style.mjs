@@ -154,6 +154,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .player-big:hover { background: linear-gradient(180deg, #fff0c4, var(--gold-hi) 55%, var(--gold)); }
 .player-big svg { width: 44%; height: 44%; }
 .player-big .icon-a { translate: 8% 0; }
+@media (max-width: 600px) { .player-big { width: 60px; } }
 .player[data-state="playing"] .player-big { opacity: 0; pointer-events: none; }
 .swap { display: grid; place-items: center; width: 100%; height: 100%; }
 .swap > svg { grid-area: 1 / 1; transition-property: opacity, scale, filter; transition-duration: .3s; transition-timing-function: cubic-bezier(.2,0,0,1); }

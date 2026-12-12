@@ -73,7 +73,8 @@ for (const [lang, home, guide, expected] of [
   assert.match(guide.match(/<section class="guide-step addon-flow" id="addon">[\s\S]*?<\/section>/)[0], /class="player addon-voice"[\s\S]*<video [^>]*preload="none"/)
   // One custom player everywhere: no native controls, a centre button, a bar and two corner buttons.
   for (const html of [home, guide]) {
-    assert.doesNotMatch(html, /<video\b[^>]*\scontrols\b/, lang)
+    // Native controls only as the no-JavaScript fallback on the click-to-watch videos; the player removes them.
+    for (const tag of html.match(/<video [^>]+>/g)) assert.equal(/\scontrols\b/.test(tag), !tag.includes('autoplay'), tag)
     for (const part of ['player-big', 'player-bar player-ui', 'player-mute', 'player-full']) {
       assert.equal(html.match(new RegExp(`class="${part}"`, 'g'))?.length, html.match(/<video /g).length, part)
     }
@@ -527,6 +528,12 @@ async function checkSetupInChrome() {
       const state = (selector, value) => watch.waitForFunction(([selector, value]) => document.querySelector(selector).dataset.state === value, [selector, value])
       for (const path of ['/', '/zh']) {
         await watch.goto(origin + path)
+        assert.equal(await watch.locator('video[controls]').count(), 0, `${path} ${viewportWidth} player removes native controls`)
+        if (viewportWidth === 375) {
+          // On phones the centre disc stays small enough to leave the poster readable, with a 44 px target.
+          const disc = await watch.locator('#voice .player-big').boundingBox()
+          assert.ok(disc.width >= 44 && disc.width <= 62 && Math.abs(disc.width - disc.height) < 1, `${path} centre disc ${disc.width}`)
+        }
         const hero = watch.locator('.hero-video')
         const video = hero.locator('video')
         const opacity = locator => locator.evaluate(node => Number(getComputedStyle(node).opacity))
@@ -589,6 +596,7 @@ async function checkSetupInChrome() {
       // The guide's last step uses the same player.
       for (const path of ['/guide', '/zh/guide']) {
         await watch.goto(origin + path)
+        assert.equal(await watch.locator('video[controls]').count(), 0, path)
         const step = watch.locator('#addon .player')
         await step.scrollIntoViewIfNeeded()
         assert.ok(await step.locator('.player-big').isVisible(), path)

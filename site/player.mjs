@@ -1,5 +1,5 @@
 // One small video player for the hero clip, the home voice demo and the guide's last step.
-// No native controls: the poster, one centre button, a thin progress bar and two corner buttons.
+// With JavaScript: the poster, one centre button, a thin progress bar and two corner buttons.
 export const playerCopy = {
   en: {
     hero: 'Asking ChatGPT Voice about my character while playing WoW Forever',
@@ -29,7 +29,8 @@ const icons = {
     + glyph('icon-b', '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>', line),
 }
 
-// hero: muted autoplay loop until the visitor clicks it. watch: poster first, plays with sound.
+// hero: muted autoplay loop until the visitor clicks it (it loops without JavaScript too).
+// watch: poster first, plays with sound; its native controls are the no-JavaScript fallback.
 export function player(lang, {hero = false, label, cls = ''} = {}) {
   const c = playerCopy[lang]
   const name = label ?? (hero ? c.hero : c.voice)
@@ -38,7 +39,7 @@ export function player(lang, {hero = false, label, cls = ''} = {}) {
   const tag = hero ? 'figure' : 'div'
   const video = hero
     ? `<video autoplay muted loop playsinline preload="metadata" poster="${poster}" width="720" height="960" aria-label="${name}"><source src="${src}" type="video/mp4"></video>`
-    : `<video playsinline preload="none" poster="${poster}" src="${src}" width="720" height="960" aria-label="${name}"></video>`
+    : `<video controls playsinline preload="none" poster="${poster}" src="${src}" width="720" height="960" aria-label="${name}"></video>`
   return `<${tag} class="player${cls ? ' ' + cls : ''}" data-mode="${hero ? 'hero' : 'watch'}" data-state="${hero ? 'playing' : 'poster'}"${hero ? ' data-muted' : ''} tabindex="0"${hero ? '' : ' role="group"'} aria-label="${name}"
     data-play="${c.play}" data-pause="${c.pause}" data-replay="${c.replay}" data-on="${c.on}" data-off="${c.off}" data-full="${c.full}" data-exit="${c.exit}">
     <div class="player-screen" style="background-image: url(${poster})">
@@ -70,6 +71,8 @@ for (const player of players) {
   const hero = label.mode === 'hero'
   let engaged = false
   let idle
+  // Native controls are only the no-JavaScript fallback.
+  video.controls = false
   let frame
 
   function setState(state) {
