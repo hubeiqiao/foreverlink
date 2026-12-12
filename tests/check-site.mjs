@@ -530,6 +530,12 @@ async function checkSetupInChrome() {
     // The player at phone and desktop width: click toggles, controls fade after 2 s and fit without overlapping.
     for (const viewportWidth of [375, 1440]) {
       const watch = await sitePage({viewport: {width: viewportWidth, height: 900}, isMobile: viewportWidth === 375, hasTouch: false})
+      // The watch posters keep their title clear: the disc sits below 70% of the frame, still a 44 px target.
+      const lowDisc = async (player, label) => {
+        const [frame, disc] = await Promise.all([player.boundingBox(), player.locator('.player-big').boundingBox()])
+        assert.ok(disc.y >= frame.y + frame.height * 0.7 && disc.y + disc.height <= frame.y + frame.height * 0.9, `${label} disc ${disc.y - frame.y}/${frame.height}`)
+        assert.ok(disc.width >= 44 && Math.abs(disc.x + disc.width / 2 - (frame.x + frame.width / 2)) < 1, `${label} disc centred and ≥44 px`)
+      }
       const state = (selector, value) => watch.waitForFunction(([selector, value]) => document.querySelector(selector).dataset.state === value, [selector, value])
       for (const path of ['/', '/zh']) {
         await watch.goto(origin + path)
@@ -610,6 +616,7 @@ async function checkSetupInChrome() {
         const voice = watch.locator('#voice .player')
         await voice.scrollIntoViewIfNeeded()
         assert.equal(await voice.getAttribute('data-state'), 'poster', path)
+        await lowDisc(voice, `${path} ${viewportWidth} voice`)
         await voice.locator('.player-big').click()
         await voice.locator('video').evaluate(video => (!video.paused && video.readyState >= 3) || new Promise(resolve => video.addEventListener('playing', resolve, {once: true})))
         assert.ok(await voice.locator('video').evaluate(video => !video.paused && !video.muted), `${path} ${viewportWidth} voice plays with sound`)
@@ -623,6 +630,7 @@ async function checkSetupInChrome() {
         assert.equal(await watch.locator('video[controls]').count(), 0, path)
         const step = watch.locator('#addon .player')
         await step.scrollIntoViewIfNeeded()
+        await lowDisc(step, `${path} ${viewportWidth} step 5`)
         assert.ok(await step.locator('.player-big').isVisible(), path)
         await step.locator('.player-big').click()
         await step.locator('video').evaluate(video => (!video.paused && video.readyState >= 3) || new Promise(resolve => video.addEventListener('playing', resolve, {once: true})))

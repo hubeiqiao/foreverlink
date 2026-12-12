@@ -155,6 +155,10 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .player-big svg { width: 44%; height: 44%; }
 .player-big .icon-a { translate: 8% 0; }
 @media (max-width: 600px) { .player-big { width: 60px; } }
+/* On the watch posters the centre holds the title, so the disc waits in the empty band under the caption line,
+   between the coins and boots icons. Paused mid-play it returns to the centre of the frame. */
+.player[data-mode="watch"]:is([data-state="poster"], [data-state="ended"]) .player-big { top: 80%; }
+.addon-voice .player-big { width: 48px; }
 .player[data-state="playing"] .player-big { opacity: 0; pointer-events: none; }
 .swap { display: grid; place-items: center; width: 100%; height: 100%; }
 .swap > svg { grid-area: 1 / 1; transition-property: opacity, scale, filter; transition-duration: .3s; transition-timing-function: cubic-bezier(.2,0,0,1); }
