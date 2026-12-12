@@ -68,8 +68,19 @@ export async function media(request, files, path, assets = {}) {
   }
   const file = await files.fetch(new Request(url, {method: request.method}))
   if (!file.ok) return respond(request, 'Not found\n', 404, 'text/plain; charset=utf-8')
-  const length = Number(file.headers.get('Content-Length'))
+  let length = Number(file.headers.get('Content-Length'))
   const contentType = webp ? type : file.headers.get('Content-Type') || type
+  // Static Assets can stream a large file without Content-Length. A Range request still needs a 206
+  // (Safari won't play video otherwise), so read the file to learn its size and slice it.
+  if (ranged && !(length > 0) && request.method === 'GET' && file.body) {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    length = bytes.length
+    const start = range[1] ? Number(range[1]) : Math.max(0, length - Number(range[2]))
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), length - 1) : length - 1
+    if (!(length > 0) || start >= length || start > end) return respond(request, null, 416, contentType, {...base, 'Content-Range': `bytes */${length}`})
+    return respond(request, bytes.slice(start, end + 1), 206, contentType, {...base,
+      'Content-Range': `bytes ${start}-${end}/${length}`, 'Content-Length': String(end - start + 1)})
+  }
   if (!ranged || !(length > 0)) {
     const headers = length > 0 ? {...base, 'Content-Length': String(length)} : base
     const full = respond(request, file.body, 200, contentType, headers)
