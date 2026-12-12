@@ -5,7 +5,7 @@
   "description": "Ask ChatGPT about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations, farming sessions and completed encounters.\n\nThe ForeverLink addon and companion app upload your character's captures to your ForeverLink Cloud account, and ChatGPT reads them through a read-only connection you approve with a pairing code. Players without the addon can connect a character from the official WoW Forever Armory instead, which covers equipped gear, talents, stats and professions.\n\nAnswers show when each record was captured and say when something is unknown. ForeverLink cannot change your character, post auctions or play the game. ForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
   "author": {
     "name": "Just Joe Technologies Inc.",
-    "email": "support@joespeaking.com",
+    "email": "support@wowforeverlink.com",
     "url": "https://github.com/hubeiqiao/foreverlink"
   },
   "homepage": "https://github.com/hubeiqiao/foreverlink",
