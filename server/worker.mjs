@@ -1,5 +1,5 @@
 import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
-import {listedTools, loadCatalog, query, resolveTool} from './tool-query.mjs'
+import {loadCatalog, query, resolveTool, tools} from './tool-query.mjs'
 import {cardResources, readCardResource, returnsCharacterCard} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
@@ -114,7 +114,7 @@ export async function dispatchMcp(m, origin, env, demo, format) {
     capabilities: {tools: {}, resources: {}},
     serverInfo: {...serverInfo, icons: serverIcons(origin)}, instructions: demo?.instructions ?? instructions,
   }
-  else if (m.method === 'tools/list') result = {tools: demo?.tools ?? listedTools}
+  else if (m.method === 'tools/list') result = {tools: demo?.tools ?? tools}
   else if (m.method === 'resources/list') result = {resources: cardResources}
   else if (m.method === 'resources/read') {
     result = readCardResource(m.params?.uri)

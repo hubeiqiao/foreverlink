@@ -17,7 +17,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
-  name, title: {summary: 'Character summary', character: 'Character', price: 'Last observed price'}[name],
+  name,
   description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank and mailbox contents, equipped items and enchants with their effect. Use section "bank", "bags" or "mail" for an inventory list. ' + ENCHANT_RULE,
     price: 'What was the last observed item price? regionReference, when available, is the TradeSkillMaster region-wide market value for comparison, not a current listing.'}[name],
   inputSchema: {type: 'object', properties: {
@@ -110,20 +110,6 @@ export const tools = Object.entries(groups).map(([name, {question, title, views}
   annotations: {title, readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
 })).concat(cardDescriptor)
 const toolViews = Object.fromEntries(tools.map(({name, inputSchema}) => [name, inputSchema.properties.view.enum]))
-
-// Keep the flat v0.4.0 tools discoverable for cached clients, after the grouped tools.
-const shippedAliases = [
-  'attunements', 'craft_plan', 'dungeon_log', 'farm_report', 'gear_upgrades', 'income',
-  'live_status', 'loadout_audit', 'my_auctions', 'my_combat', 'net_worth', 'next_steps',
-  'price', 'price_history', 'pvp_status', 'quest_chain', 'quests', 'raid_ready',
-  'reputation', 'reputation_plan', 'summary', 'talents', 'upgrade_per_gold', 'vendor_flips', 'whoami',
-]
-export const listedTools = tools.concat(shippedAliases.map(name => {
-  const tool = byName.get(name)
-  return {...tool, annotations: {
-    title: tool.title, readOnlyHint: true, destructiveHint: false, openWorldHint: false,
-  }}
-}))
 
 export function resolveTool(name, args) {
   if (name === cardTool.name) {

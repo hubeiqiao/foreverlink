@@ -224,7 +224,7 @@ const rpc = async (method, params) => (await handleMcp(new Request('https://exam
 }), {DATA: {get: async key => ({latest: snapshot, questdb: db, gear})[key]}})).json()
 const listed = await rpc('tools/list')
 assert.ok(listed.result.tools.some(t => t.name === 'readiness' && t.annotations.readOnlyHint))
-assert.ok([...contextToolNames].every(name => listed.result.tools.some(t => t.name === name && t.annotations.readOnlyHint)))
+assert.ok([...contextToolNames].every(name => !listed.result.tools.some(t => t.name === name)))
 const called = await rpc('tools/call', {name: 'attunements'})
 assert.equal(called.result.structuredContent.character, id)
 console.log('context tools passed')

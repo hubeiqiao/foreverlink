@@ -233,8 +233,7 @@ try {
     console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
-  assert.deepEqual(listed.result.tools.filter(t => t.inputSchema.properties.view).map(t => t.name),
-    ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card'])
+  assert.deepEqual(listed.result.tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card'])
   const cardTool = listed.result.tools.find(tool => tool.name === 'character_card')
   const listedResources = await (await post('/mcp',
     {jsonrpc: '2.0', id: 1, method: 'resources/list'}, authHeaders)).json()

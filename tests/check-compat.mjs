@@ -32,10 +32,26 @@ async function rpc(method, params, bindings = env) {
   return result
 }
 
-test('tools/list retains every shipped tool name', async () => {
+test('tools/call accepts every shipped name and tools/list advertises the current tools', async () => {
+  const id = fixture.snapshot.characters[0].id
+  const argumentsByName = {
+    character: {id},
+    character_card: {view: 'overview'},
+    price: {id, item: '16000'},
+    price_history: {item: '16000'},
+    quest_chain: {quest: '5121'},
+  }
+  for (const name of shippedTools) {
+    const result = await rpc('tools/call', {name, arguments: argumentsByName[name] ?? {}})
+    assert.ok(result && !result.isError, name)
+    const {content, structuredContent} = result
+    assert.ok(structuredContent && typeof structuredContent === 'object' && !Array.isArray(structuredContent), name)
+    assert.equal(content?.[0]?.type, 'text', name)
+    assert.ok(JSON.parse(content[0].text), name)
+  }
   const {tools} = await rpc('tools/list')
-  const names = new Set(tools.map(tool => tool.name))
-  assert.deepEqual(shippedTools.filter(name => !names.has(name)), [])
+  assert.deepEqual(tools.map(tool => tool.name),
+    ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card'])
 })
 
 test('cached widget URIs still resolve and fresh clients only mount character_card', async () => {

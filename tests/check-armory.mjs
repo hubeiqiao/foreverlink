@@ -288,8 +288,7 @@ test('MCP links and serves the Armory, with addon observations taking precedence
     return message.result
   }
   const call = async (name, view, args) => (await rpc('tools/call', {name, arguments: {view, ...args}})).structuredContent
-  const {tools: listed} = await rpc('tools/list')
-  const tools = listed.filter(tool => tool.inputSchema.properties.view)
+  const {tools} = await rpc('tools/list')
   assert.equal(tools.length, 9)
   const character = tools.find(tool => tool.name === 'character')
   assert.ok(character.inputSchema.properties.view.enum.includes('armory'))
@@ -298,14 +297,12 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.match(character.description, /surname/)
   assert.ok(!tools.find(tool => tool.name === 'readiness').inputSchema.properties.armory)
   // Every tool is read-only; only character reaches public pages beyond the player's own data.
-  for (const tool of listed) {
+  for (const tool of tools) {
     assert.deepEqual(tool.annotations, {title: tool.title, readOnlyHint: true, destructiveHint: false, openWorldHint: tool.name === 'character'})
     assert.doesNotMatch(JSON.stringify(tool), /saved for|replaces it|it is saved/i)
     // Directory rule: descriptions state what the tool reads and avoid instructing the model.
-    if (tool.inputSchema.properties.view) {
-      const texts = [tool.description, ...Object.values(tool.inputSchema.properties).map(p => p.description ?? '')]
-      for (const text of texts) assert.doesNotMatch(text, /\b(never|always|ask|start with|you should|must)\b|character \/ sources/i, tool.name + ': ' + text)
-    }
+    const texts = [tool.description, ...Object.values(tool.inputSchema.properties).map(p => p.description ?? '')]
+    for (const text of texts) assert.doesNotMatch(text, /\b(never|always|ask|start with|you should|must)\b|character \/ sources/i, tool.name + ': ' + text)
     assert.ok(tool.title && tool.annotations.title === tool.title)
     assert.match(tool.annotations.title, /^[A-Z][A-Za-z &]+$/)
   }

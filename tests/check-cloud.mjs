@@ -447,7 +447,7 @@ await runtime(async f => {
   assert.equal((await f.mcp(a.upload_token, 'tools/list')).status, 401)
   assert.equal((await f.put('/snapshot', tokens.access_token, fixtures.a)).status, 401)
   const list = await (await f.mcp(tokens.access_token, 'tools/list')).json()
-  assert.equal(list.result.tools.filter(tool => tool.inputSchema.properties.view).length, 9)
+  assert.equal(list.result.tools.length, 9)
   for (const tool of list.result.tools) {
     assert.ok(tool.title)
     assert.equal(tool.annotations.readOnlyHint, true)
@@ -2796,7 +2796,7 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   assert.ok(stored.data.account.receipt && stored.data.account.armory)
   assert.ok(stored.tables.includes('live'))
   const list = await (await f.mcp(tokens.access_token, 'tools/list')).json()
-  assert.equal(list.result.tools.filter(tool => tool.inputSchema.properties.view).length, 9)
+  assert.equal(list.result.tools.length, 9)
   const call = async (name, args) => (await (await f.mcp(tokens.access_token, 'tools/call', {name, arguments: args})).json()).result
   const armory = (await call('character', {view: 'armory'})).structuredContent
   assert.deepEqual([armory.status, armory.source, armory.data.level, armory.data.gear[0].name], ['known', 'armory', 60, 'Fixture Bow'])

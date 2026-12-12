@@ -57,11 +57,10 @@ try {
   checkServerIcons(client.getServerVersion(), site)
   assert.ok(client.getServerCapabilities().resources)
   assert.doesNotMatch(client.getInstructions(), /start\b[^.]*character[^.]*sources/i)
-  const {tools: listed} = await client.listTools()
+  const {tools} = await client.listTools()
   for (const key of [tool => tool._meta?.ui?.resourceUri, tool => tool._meta?.['openai/outputTemplate']]) {
-    assert.deepEqual(listed.filter(key).map(tool => tool.name), ['character_card'], 'only the card tool may mount a widget')
+    assert.deepEqual(tools.filter(key).map(tool => tool.name), ['character_card'], 'only the card tool may mount a widget')
   }
-  const tools = listed.filter(tool => tool.inputSchema.properties.view)
   assert.deepEqual(tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card'])
   const views = [
     'sources overview detail status talents pvp armory', 'quests chain attunements standing reputation next news',
@@ -69,7 +68,7 @@ try {
     'encounters group', 'recipes', 'overview raid',
   ]
   assert.deepEqual(tools.map(t => t.inputSchema.properties.view.enum), views.map(v => v.split(' ')))
-  for (const tool of listed) {
+  for (const tool of tools) {
     assert.deepEqual(tool.annotations, {title: tool.title, readOnlyHint: true, destructiveHint: false,
       openWorldHint: tool.name === 'character'})
     assert.match(tool.description, /synthetic sample character/)
