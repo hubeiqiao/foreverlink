@@ -1,7 +1,7 @@
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCurrencies, characterState, englishItem, inventoryCapture, itemNames, mailboxCapture, MAIL_UNREAD} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCurrencies, characterState, englishItem, hearthstoneObservation, travelObservations, inventoryCapture, itemNames, mailboxCapture, MAIL_UNREAD} from './live-tools.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
@@ -24,7 +24,7 @@ const snapshotTools = ['summary', 'character', 'price'].map(name => ({
     ...(name !== 'summary' ? {id: {type: 'string'}} : {}),
     ...(name === 'price' ? {item: {type: 'string'}} : {}),
     ...(name === 'character' ? {includeLoadout: {type: 'boolean'}, section: {type: 'string',
-      description: 'For detail, one section only. bank, bags and mail give a paginated item list; equipment gives equipped items.'}} : {}),
+      description: 'For detail, one section only. Bank, bags and mail paginate items. Equipment gives equipped items. Use "hearthstone" for the bind and cooldown, or "travel" for owned teleport items and learned spells. ready is as of capture. readyAt estimates cooldown end; check equipCooldownSeconds, reagentCount and useIn before offering the route.'}} : {}),
   }},
 }))
 
@@ -68,7 +68,7 @@ const groups = {
 }
 const viewHelp = {
   sources: 'diagnose connection and data freshness', overview: 'read the captured character summary and currency balances',
-  detail: 'read a section such as stats for melee or ranged crit, equipment, bags, bank or mail',
+  detail: 'read a section such as stats for melee or ranged crit, travel for teleports, hearthstone, equipment, bags, bank or mail',
   status: 'check addon and companion status', talents: 'read talents and pet abilities',
   pvp: 'read honor and PvP rank', armory: 'read the public Armory profile',
   quests: 'find quests ready to turn in and remaining objectives', chain: 'trace a specific quest chain',
@@ -160,9 +160,9 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     ...(news ? {recent_changes: news.changes} : {})}
 }
 
-function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db) {
+function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
+  capture = kind === 'mail' ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)) {
   const mail = kind === 'mail'
-  const capture = mail ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)
   if (!capture) return {status: 'unknown', items: [], count: null, as_of: null,
     why: mail ? MAIL_UNREAD : `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
   const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
@@ -220,14 +220,27 @@ function queryTool(name, args, input, now, reference = null) {
     const cached = d?.characters?.find(c => c.id === id)
     const liveChar = live?.characters?.[id]
     const field = args.section
-    if (field === 'bank' || field === 'bags' || field === 'mail') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
+    if (field === 'bags') {
+      const capture = inventoryCapture(d, cached, liveChar, 'bags', now)
+      const hearthstone = capture?.counts.has(6948) ? hearthstoneObservation(liveChar) : null
+      return {id, bags: inventoryDetail('bags', d, cached, liveChar, args, now, db, capture),
+        ...(hearthstone ? {hearthstone} : {})}
+    }
+    if (field === 'bank' || field === 'mail') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
+    const hearthstone = hearthstoneObservation(liveChar)
+    if (field === 'hearthstone') return hearthstone ? {id, hearthstone}
+      : {id, status: 'unknown', value: null, why: 'No hearthstone capture is available'}
+    const travel = !field || field === 'travel' ? travelObservations(liveChar) : undefined
+    if (field === 'travel') return travel ? {id, travel}
+      : {id, status: 'unknown', value: null, why: 'No travel capture is available'}
     const state = characterState(live, id, now, args.includeLoadout === true, args.lang === 'en' ? {db, snapshot: d} : null)
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
     const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
     if (state?.equip?.items) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
-    const raw = {...(cached ?? {id}), bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
+    const raw = {...(cached ?? {id}), ...(hearthstone ? {hearthstone} : {}), ...(travel ? {travel} : {}),
+      bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
       mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
       ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
