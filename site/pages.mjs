@@ -39,13 +39,13 @@ const LOGOS = {
   grok: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M17.7 7.6A7 7 0 1 0 16.2 17.7M4.5 19.5 19.5 4.5"/></svg>',
   perplexity: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#22b8cd" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M5 3.5l7 5.5 7-5.5V9H5V3.5ZM5 9v7.5l7-7.5 7 7.5V9M8 13v8l4-4 4 4v-8"/></svg>',
   lechat: '<svg class="logo-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#ffd800" d="M3 3h4v3.6H3zM17 3h4v3.6h-4z"/><path fill="#ffaf00" d="M3 6.6h7.5v3.6H3zM13.5 6.6H21v3.6h-7.5z"/><path fill="#ff8205" d="M3 10.2h18v3.6H3z"/><path fill="#fa500f" d="M3 13.8h4v3.6H3zM10 13.8h4v3.6h-4zM17 13.8h4v3.6h-4z"/><path fill="#e10500" d="M1 17.4h8v3.6H1zM15 17.4h8v3.6h-8z"/></svg>',
-  workbuddy: '<img class="logo-img" src="/logos/workbuddy.svg" alt="" width="20" height="20">',
-  doubao: '<img class="logo-img" src="/logos/doubao.png" alt="" width="20" height="20">',
-  qwen: '<img class="logo-img" src="/logos/qwenwork.png" alt="" width="20" height="20">',
-  kimi: '<img class="logo-img" src="/logos/kimi.png" alt="" width="20" height="20">',
+  workbuddy: '<img class="logo-img" loading="lazy" src="/logos/workbuddy.svg" alt="" width="20" height="20">',
+  doubao: '<img class="logo-img" loading="lazy" src="/logos/doubao.png" alt="" width="20" height="20">',
+  qwen: '<img class="logo-img" loading="lazy" src="/logos/qwenwork.png" alt="" width="20" height="20">',
+  kimi: '<img class="logo-img" loading="lazy" src="/logos/kimi.png" alt="" width="20" height="20">',
 }
-const tile = (name, size = '') =>
-  `<i class="tile${size ? ' ' + size : ''}"><span><img src="${ICON_CDN}/images/wow/icons/large/${name}.jpg" alt="" width="56" height="56" loading="lazy"></span></i>`
+const tile = name =>
+  `<i class="tile"><span><img src="${ICON_CDN}/images/wow/icons/large/${name}.jpg" alt="" width="56" height="56" loading="lazy"></span></i>`
 const workbuddyConfig = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
 const kimiMessage = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 const copyScript = `
@@ -111,6 +111,16 @@ function selectOS(os) {
 }
 
 if (os) selectOS(os)
+if (os === 'mac') {
+  const install = document.querySelector('.scene-download img')
+  install.src = install.dataset.mac
+}
+const hosting = document.querySelector('#hosting details')
+function openHosting() {
+  if (location.hash === '#hosting') hosting.open = true
+}
+openHosting()
+window.addEventListener('hashchange', openHosting)
 `
 
 const guidePlatformScript = setupScript + `
@@ -135,25 +145,9 @@ const en = {
   nav: [['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
-  h1: ['<span class="wf">WoW Forever</span>', 'Your character, in your AI'],
-  lead: 'Ask ChatGPT, Claude, Gemini or Grok to plan gold-making, review boss fights and prepare for raids using your own <span class="game-title">WoW Forever</span> character data.',
-  stage: {
-    sample: 'Sample data · Demohunter', topics: 'Example questions',
-    demos: [
-      ['gold', 'Gold', 'What should I craft for gold today?', 'ForeverLink · crafting &amp; auction prices · read-only',
-        '<strong>Elixir of the Mongoose.</strong> You’re Alchemy 300, know the recipe, and have herbs for 8 in your bank. Your latest AH scan shows 6 listed at about 1g 20s each, with roughly 70s profit per craft after fees. You sold about 20 there in the last 24 hours and usually sell a batch within a day. Post 8 today. More could sit unsold.',
-        [['inv_misc_herb_07', 'Herbs on hand', 'Enough for 8', ''], ['inv_misc_coin_02', 'Sold in last 24h', '~20 sold · 6 listed', ''], ['inv_misc_coin_01', 'Profit if you post 8', '~5g 60s', '']]],
-      ['fight', 'Boss fight', 'How did my last boss fight go?', 'ForeverLink · boss fight review · read-only',
-        '<strong>You died to Onyxia’s Flame Breath.</strong> When she’s on the ground, stand at her side to stay out of the frontal cone.',
-        [['ability_marksmanship', 'Personal DPS', '568', ''], ['spell_fire_fire', '1 death', 'Flame Breath', 'fix']]],
-      ['ready', 'Raid prep', 'Am I ready for Onyxia’s Lair?', 'ForeverLink · raid readiness · read-only',
-        '<strong>You can enter.</strong> Equip the Drakefire Amulet from your bags for extra fire resistance before the pull.',
-        [['spell_fire_firearmor', 'Fire resistance', '0', 'fix'], ['inv_misc_key_03', 'Attunement', 'Done', ''], ['inv_jewelry_amulet_03', 'Drakefire Amulet', 'In bags', '']]],
-      ['auction', 'Auctions', 'What should I list at the auction house?', 'ForeverLink · auctions · read-only',
-        '<strong>Start with Heavy Leather.</strong> Your last four stacks sold within a day. Check tomorrow before listing more.',
-        [['inv_misc_leatherscrap_07', 'Post now', '5 stacks of 20', ''], ['inv_misc_coin_02', 'Ask per stack', '2 gold', '']]],
-    ],
-  },
+  h1: '<span>Ask ChatGPT about</span> <em>your character</em>',
+  lead: 'Type or talk while you play <span class="game-title">WoW Forever</span>.',
+  journey: ['Install the ForeverLink client', 'Add ForeverLink to your AI app', 'Ask about your character'],
   download: {
     guide: 'Setup guide', windows: 'Download for Windows', mac: 'Install on Mac',
     alternate: {windows: 'On Windows?', mac: 'On a Mac?'},
@@ -168,7 +162,6 @@ const en = {
     choose: 'Choose your AI', retry: 'Download didn’t start? Try again',
   },
   appNames: englishAppNames,
-  answersTitle: 'Ask anything about your character',
   answers: [
     ['ability_marksmanship', 'Boss fight review', 'How did my last boss fight go?'],
     ['spell_holy_rune', 'Raid review', 'How did my raid do on the last boss?'],
@@ -180,11 +173,14 @@ const en = {
     ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
   voice: {
-    title: '<span>Keep playing.</span> <em>Just ask.</em>',
+    question: 'When can I get my 18-slot bag?',
+    excerpt: 'ChatGPT checks my beads and finds I need another 120 reputation for the bag.',
+    watch: 'Watch the voice demo',
+    title: '<span>Play with</span> <em>ChatGPT Voice</em>',
     line: 'ChatGPT Voice checks your current reputation and beads, then says you’re about five minutes from that 18-slot bag.',
     label: 'Asking ChatGPT Voice when I can get my 18-slot bag',
   },
-  connectTitle: 'Connect <em>your AI</em>',
+  connectTitle: 'Choose <em>your app</em>',
   armory: ['No install? Use the Armory', [
     'Add ForeverLink to your AI as above.',
     'On the consent page, choose <strong>No addon? Use your Armory character</strong>.',
@@ -227,25 +223,9 @@ const zh = {
   nav: [['/zh/guide', '教程'], ['#hosting', '自部署'], ['#faq', '问答']],
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
-  h1: ['<span class="wf">魔兽世界：无限</span>', '让 AI 读懂你的角色'],
-  lead: '让豆包、Kimi 工作、ChatGPT 或 Claude 根据你的<span class="game-title">《魔兽世界：无限》</span>角色数据，规划赚金币、复盘首领战、准备团本。',
-  stage: {
-    sample: '演示数据 · Demohunter', topics: '示例问题',
-    demos: [
-      ['gold', '赚金币', '今天做什么最赚钱？', 'ForeverLink · 制造与拍卖行价格 · 只读',
-        '<strong>做猫鼬药剂。</strong> 你的炼金术 300，已经学会配方，银行里的草药够做 8 瓶。最新扫描显示，拍卖行目前挂着 6 瓶，每瓶约 1 金 20 银，扣除手续费后每瓶约赚 70 银。你过去 24 小时在这里卖了约 20 瓶，通常一天内就能卖掉一批。今天挂 8 瓶正好，多挂容易压货。',
-        [['inv_misc_herb_07', '手头草药', '够做 8 瓶', ''], ['inv_misc_coin_02', '过去 24 小时销量', '约 20 瓶 · 在售 6 瓶', ''], ['inv_misc_coin_01', '挂 8 瓶的预计利润', '约 5 金 60 银', '']]],
-      ['fight', '首领战复盘', '我上一场首领战打得怎么样？', 'ForeverLink · 首领战复盘 · 只读',
-        '<strong>你死于奥妮克希亚的烈焰吐息。</strong> 她在地面时，站在她侧面，避开正面的吐息。',
-        [['ability_marksmanship', '个人秒伤', '568', ''], ['spell_fire_fire', '阵亡 1 次', '烈焰吐息', 'fix']]],
-      ['ready', '团本准备', '我能去奥妮克希亚的巢穴了吗？', 'ForeverLink · 团本准备 · 只读',
-        '<strong>已经可以进本。</strong> 开打前装备背包里的龙火护符，可以提高火焰抗性。',
-        [['spell_fire_firearmor', '火焰抗性', '0', 'fix'], ['inv_misc_key_03', '进本资格', '已完成', ''], ['inv_jewelry_amulet_03', '龙火护符', '在背包', '']]],
-      ['auction', '拍卖行', '现在挂什么到拍卖行比较好？', 'ForeverLink · 拍卖行 · 只读',
-        '<strong>先挂重皮。</strong> 你上次挂的四组一天内就卖完了。明天看看卖了多少，再决定要不要补货。',
-        [['inv_misc_leatherscrap_07', '建议先挂', '5 组，每组 20 张', ''], ['inv_misc_coin_02', '每组挂价', '2 金', '']]],
-    ],
-  },
+  h1: '<span>边玩边问</span> <em>ChatGPT</em>',
+  lead: '打字或说话，就能查你在<span class="game-title">《魔兽世界：无限》</span>里的装备、声望和金币。',
+  journey: ['安装 ForeverLink 客户端', '在 AI 应用里添加 ForeverLink', '问问你的角色'],
   download: {
     guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '在 Mac 上安装',
     alternate: {windows: '用 Windows？', mac: '用 Mac？'},
@@ -260,7 +240,6 @@ const zh = {
     choose: '选择你的 AI', retry: '下载没开始？点此重试',
   },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
-  answersTitle: '关于你的角色，直接问',
   answers: [
     ['ability_marksmanship', '首领战复盘', '我上一场首领战打得怎么样？'],
     ['spell_holy_rune', '团队复盘', '上一个首领我们团打得怎么样？'],
@@ -272,11 +251,14 @@ const zh = {
     ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
   voice: {
-    title: '<span>边玩边问</span> <em>ChatGPT</em>',
+    question: '我的命中够了吗？',
+    excerpt: 'ChatGPT 查过角色属性，告诉我不用为了命中换掉敏捷装备。',
+    watch: '看语音实录',
+    title: '<span>用语音问</span> <em>ChatGPT</em>',
     line: 'ChatGPT 会查看你角色的实时属性，用语音告诉你 10.8% 的命中够不够。',
     label: '用 ChatGPT 语音问命中、修理机器人和玛拉顿刷金路线',
   },
-  connectTitle: '接进你的 <em>AI 助手</em>',
+  connectTitle: '选择你用的 <em>AI 应用</em>',
   armory: ['暂时不想装？用英雄榜', [
     '按上面的步骤把 ForeverLink 加到 AI。',
     '在授权页选<strong>「没装插件？使用英雄榜角色」</strong>。',
@@ -365,7 +347,6 @@ ${alternates ? `<link rel="alternate" hreflang="en" href="${SITE}${enPath}">
 ` : ''}<link rel="icon" href="${CLOUD}/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="${CLOUD}/apple-touch-icon.png">
 <link rel="preload" href="/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/cinzel-decorative.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
 <meta property="og:title" content="${t.title}">
 <meta property="og:description" content="${t.description}">
@@ -412,7 +393,10 @@ function hosting(t, lang) {
     : {self: '#自托管-cloudflare-设置', local: '#本地客户端设置'}
   const option = (title, line, kind, commands, anchor, action) => `<article class="card host-option"><h3>${title}</h3><p>${line}</p>${copyValue(lang, kind, commands, 'scroll-pre')}<a class="host-link" href="${readme}${anchor}">${action} →</a></article>`
   return `<section id="hosting"><div class="wrap">
-  ${block({tag: 'h2', title: h.title, line: h.line, cls: 'hosting', visual: `<div class="host-options">${option(h.self, h.selfLine, 'deploy', deployCommands, anchors.self, h.selfAction)}${option(h.local, h.localLine, 'source', sourceCommands, anchors.local, h.localAction)}</div>`})}
+  <details class="advanced"><summary>${h.title}</summary>
+  <p class="block-line">${h.line}</p>
+  <div class="host-options">${option(h.self, h.selfLine, 'deploy', deployCommands, anchors.self, h.selfAction)}${option(h.local, h.localLine, 'source', sourceCommands, anchors.local, h.localAction)}</div>
+  </details>
 </div></section>`
 }
 
@@ -467,31 +451,36 @@ function downloadPage(t, os) {
 
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
-  const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
   const guidePath = t.guideLink[0]
-  const {download, stage, voice} = t
+  const {download, voice} = t
   const [armorySummary, armoryLines] = t.armory
+  const journey = [
+    {href: guidePath + '#install', image: 'download', icon: 'inv_scroll_03'},
+    {href: '#connect', image: 'chatgpt', icon: 'inv_misc_key_03'},
+    {href: guidePath + '#guide-ask', image: 'ask', icon: 'ability_marksmanship'},
+  ]
   const body = `<main>
 <section class="hero"><div class="wrap">
-  <h1>${t.h1.map((line, i) => `<span class="line l${i + 1}">${line}</span>`).join(' ')}</h1>
-  <p class="sub">${t.lead}</p>
-  ${heroActions(download, guidePath, lang)}
-  <div class="chat pane">
-    <div class="chat-top"><div class="chat-assistant" aria-hidden="true"><span class="rot">${heroApps.map(id => `<span class="assistant-name">${LOGOS[id] ?? ''}${t.appNames[id]}</span>`).join('')}</span></div><span class="sample">${stage.sample}</span></div>
-    <div class="demos" role="group" aria-label="${stage.topics}">
-      ${stage.demos.map(([id], i) => `<input class="sr" type="radio" name="demo" id="demo-${id}" aria-controls="demo-panel-${id}"${i ? '' : ' checked'}>`).join('')}
-      <div class="tablist">${stage.demos.map(([id, label]) => `<label for="demo-${id}">${label}</label>`).join('')}</div>
-      <div class="panels">${stage.demos.map(([id, , question, tool, answer, rows]) => `
-        <div class="demo p-${id}" id="demo-panel-${id}">
-          <div class="bubble">${question}</div>
-          <span class="chip"><span aria-hidden="true">✓</span>${tool}</span>
-          <p class="ans">${answer}</p>
-          <ul class="mini">${rows.map(([icon, label, value, tone]) => `<li>${tile(icon, 'sm')}<span>${label}</span><b class="${tone}">${value}</b></li>`).join('')}</ul>
-        </div>`).join('')}
-      </div>
-    </div>
+  <div class="promise">
+    <h1>${t.h1}</h1>
+    <p class="sub">${t.lead}</p>
+    ${heroActions(download, guidePath, lang)}
+  </div>
+  <div class="encounter">
+    <a class="enlarge" href="/media/voice-chat-${lang}.webp">
+      <span class="question">${tile(lang === 'en' ? 'inv_misc_bag_08' : 'ability_marksmanship')}<span>${voice.question}</span>${lineGlyph('M16 16l5 5M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m-3 7h6m-3-3v6')}</span>
+      <span class="excerpt"><img src="/media/voice-chat-${lang}.webp" width="${lang === 'en' ? 975 : 1032}" height="${lang === 'en' ? 630 : 490}" alt="${voice.excerpt}" fetchpriority="high"></span>
+    </a>
+    <a class="watch" href="#voice">${lineGlyph('M7 4v16l12-8z')}${voice.watch}</a>
   </div>
 </div></section>
+
+<ol class="wrap journey">
+  ${journey.map(({href, image, icon}, i) => `<li><a href="${href}">
+    <span class="scene scene-${image}"><img src="/guide/${image}-${lang}.webp"${image === 'download' ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span>
+    <span class="objective">${tile(icon)}<span>${t.journey[i]}</span></span>
+  </a></li>`).join('')}
+</ol>
 
 <section id="voice"><div class="wrap">
   <div class="block voice">
@@ -509,7 +498,7 @@ export function home(t, source = 'addon') {
   ${connectFlow(t, {ids: setupIds[lang], logos: LOGOS, appHref, mcpUrl: MCP_URL})}
   ${askBlock(lang)}
   <div class="flow-foot">
-    <p class="note">${otherAssistants[lang]}</p>
+    ${disclosure(lang === 'en' ? 'Using a different app?' : '用的是其他应用？', [otherAssistants[lang]])}
     ${disclosure(armorySummary, armoryLines, ` id="start"${source === 'armory' ? ' open' : ''}`)}
   </div>
 </div></section>
