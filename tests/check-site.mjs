@@ -59,7 +59,28 @@ const downloadMacZh = await page('/zh' + macStart)
 const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
 for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
-  assert.doesNotMatch(html, /<video |"@type":"VideoObject"|<meta property="og:video"/)
+  assert.doesNotMatch(html, /"@type":"VideoObject"|<meta property="og:video"/)
+}
+for (const [lang, home, guide, expected] of [
+  ['en', en, guideEn, [/Connect ForeverLink in ChatGPT/, /new chat.*@.*ForeverLink.*name/, /Voice.*next to the message box/, /How far am I from Honored with Barkskin Burrow\?/]],
+  ['zh', zh, guideZh, [/在 ChatGPT 里连接 ForeverLink/, /新开一个对话.*@.*ForeverLink.*名字/, /输入框旁.*语音按钮/, /「我的命中够了吗？」/]],
+]) {
+  const voice = home.match(/<section id="voice">([\s\S]*?)<\/section>/)?.[1]
+  assert.ok(voice && home.indexOf(voice) > home.indexOf('class="hero"') && home.indexOf(voice) < home.indexOf('id="connect"'), lang)
+  assert.equal(home.match(/<video /g)?.length, 1)
+  assert.doesNotMatch(guide, /<video /)
+  const video = voice.match(/<video [^>]+>/)[0]
+  for (const attr of ['controls', 'playsinline', 'preload="none"', 'width="1080"', 'height="1440"',
+    `src="/media/voice-${lang}.mp4"`, `poster="/media/voice-${lang}.jpg"`]) assert.ok(video.includes(attr), attr)
+  assert.doesNotMatch(video, /autoplay/)
+  const list = /<ol class="steps voice-steps">(.*?)<\/ol>/s
+  const steps = voice.match(list)[1]
+  const panel = guide.split('<div class="panel p-chatgpt">')[1].split('<div class="panel ')[0]
+  assert.equal(panel.match(list)?.[1], steps, lang)
+  const items = [...steps.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1])
+  assert.equal(items.length, 4)
+  assert.match(items[0], /href="#app-chatgpt"/)
+  items.forEach((item, i) => assert.match(item, expected[i], lang))
 }
 const mainlandApps = /Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy/i
 for (const html of [en, guideEn]) assert.doesNotMatch(html, mainlandApps)
@@ -183,7 +204,7 @@ for (const [home, guidePath, labels, question, answer, count, topics, lead, gold
   }
   assert.doesNotMatch(hero, /combat · encounters/)
   assert.doesNotMatch(home, /id="(?:answers|how|addons)"|class="ledger"|class="pipe"/, lang)
-  assert.equal((home.match(/<section /g) ?? []).length, 4, 'hero, connect, hosting and FAQ only')
+  assert.equal((home.match(/<section /g) ?? []).length, 5, 'hero, voice, connect, hosting and FAQ only')
   assert.ok(home.includes(count), count)
   const macGuide = await page(guidePath + '?os=mac#install')
   assert.match(macGuide, /id="install"/)
@@ -469,7 +490,7 @@ async function checkSetupInChrome() {
           const broken = new Set()
           for (const tab of tabs) {
             tab.checked = true
-            for (const phrase of document.querySelectorAll('.block-title em')) {
+            for (const phrase of document.querySelectorAll('.block-title em, #voice .block-title span')) {
               const lines = phrase.getClientRects()
               if (!lines.length) continue
               const column = phrase.closest('.block-text').getBoundingClientRect()
@@ -481,7 +502,7 @@ async function checkSetupInChrome() {
           for (const tab of checked) tab.checked = true
           return [...broken]
         })
-        assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: gold heading phrases stay on one line and fit`)
+        assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: heading phrases stay on one line and fit`)
         assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
         await rendered.locator('label[for="app-gemini"]').click()
         const button = rendered.locator('.p-gemini .url .copy-button')
@@ -503,7 +524,16 @@ async function checkSetupInChrome() {
             const availableHeight = address.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
             return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
           })), path)
-        await rendered.locator('label[for="app-chatgpt"]').click()
+        if (path === '/' || path === '/zh') {
+          const video = await rendered.locator('#voice video').boundingBox()
+          assert.ok(Math.abs(video.width * 4 / 3 - video.height) < 1, path)
+          await rendered.locator('#voice a').click()
+          assert.ok(await rendered.locator('#app-chatgpt').isChecked(), path)
+        } else {
+          await rendered.locator('label[for="app-chatgpt"]').click()
+          await rendered.locator('.p-chatgpt summary').click()
+          assert.ok(await rendered.locator('.p-chatgpt .voice-steps').isVisible(), path)
+        }
         const chatgptPanel = rendered.locator('.p-chatgpt')
         const chatgptCopy = chatgptPanel.locator('.url .copy-button')
         assert.ok(await chatgptPanel.isVisible(), path)

@@ -31,6 +31,13 @@ export const chatgptSetup = {
       'Select <strong>Install</strong> if prompted, then <strong>Connect</strong>.',
     ],
     desktop: 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.',
+    voiceTitle: 'Use ChatGPT Voice',
+    voiceSteps: [
+      '<a href="#app-chatgpt">Connect ForeverLink in ChatGPT</a>.',
+      'In a new chat, type <code>@</code> and choose <strong>ForeverLink</strong> or the name you gave it.',
+      'Tap the <strong>Voice</strong> button next to the message box.',
+      'Ask as you play, “How far am I from Honored with Barkskin Burrow?”',
+    ],
   },
   zh: {
     requirement: '需要 ChatGPT 付费账号。没有的话，可以用豆包或 Claude。',
@@ -40,7 +47,18 @@ export const chatgptSetup = {
       '如果出现 <strong>Install</strong> 就点击它，再点 <strong>Connect</strong>。',
     ],
     desktop: '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。',
+    voiceTitle: '用 ChatGPT 语音提问',
+    voiceSteps: [
+      '<a href="#app-chatgpt">在 ChatGPT 里连接 ForeverLink</a>。',
+      '新开一个对话，输入 <code>@</code>，选择 <strong>ForeverLink</strong> 或你给它起的名字。',
+      '点输入框旁的<strong>语音按钮</strong>。',
+      '边玩边问「我的命中够了吗？」',
+    ],
   },
+}
+
+export function voiceSteps(lang) {
+  return `<ol class="steps voice-steps">${chatgptSetup[lang].voiceSteps.map(step => `<li>${step}</li>`).join('')}</ol>`
 }
 
 const geminiRequirement = {
@@ -197,17 +215,19 @@ export function askBlock(lang, {tag = 'h3', line, chips = []} = {}) {
 // Assistants whose setup asks you to paste the server URL get it next to their steps.
 const needsUrl = new Set(['chatgpt', 'gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
 
-export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', pictures = {}, helper = true}) {
+export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', pictures = {}, guide = false}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const c = flowCopy[lang]
   const prefix = lang === 'en' ? '' : '/zh'
-  const line = helper ? c.helper(prefix + '/download/windows/start', prefix + '/download/mac/start') : ''
+  const line = guide ? '' : c.helper(prefix + '/download/windows/start', prefix + '/download/mac/start')
   const panel = id => {
     const name = t.appNames[id]
     const requirement = appRequirement(lang, id)
     const card = `<div class="card add-card">${requirement ? `<p class="fallback">${requirement}</p>` : ''}${needsUrl.has(id) ? copyUrl(lang, t.urlLabel, mcpUrl) : ''}<ol class="steps">${t.apps[id].map(step => `<li>${step}</li>`).join('')}</ol>${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}<a class="btn ghost" href="${appHref(id)}" rel="noopener">${logos[id]}${t.open(name)} ↗</a></div>`
     const picture = pictures[id]
-    return `<div class="panel p-${id}">${block({tag, title: c.add(name), line, aside: picture ? card : '', visual: picture ?? card, cls: picture ? 'pictured' : ''})}</div>`
+    const voice = guide && id === 'chatgpt'
+      ? `<details class="more-line"><summary>${chatgptSetup[lang].voiceTitle}</summary>${voiceSteps(lang)}</details>` : ''
+    return `<div class="panel p-${id}">${block({tag, title: c.add(name), line, aside: picture ? card : '', visual: (picture ?? card) + voice, cls: picture ? 'pictured' : ''})}</div>`
   }
   return `<div class="tabs connect-flow" role="group" aria-label="${c.picker}">
     ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
@@ -282,7 +302,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
     </div>
   </section>
   <section class="guide-step" id="guide-assistant">
-    ${connectFlow(t, {ids, logos, appHref, mcpUrl, tag: 'h2', pictures, helper: false})}
+    ${connectFlow(t, {ids, logos, appHref, mcpUrl, tag: 'h2', pictures, guide: true})}
     <p class="note">${otherAssistants[lang]}</p>
   </section>
   <section class="guide-step" id="guide-ask">

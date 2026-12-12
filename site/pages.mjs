@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {appRequirement, askBlock, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps} from './guide.mjs'
+import {appRequirement, askBlock, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -85,14 +85,19 @@ for (const button of document.querySelectorAll('.copy-button')) {
 }
 `
 
-const platformOS = `
+const setupScript = `
+// Following the voice setup link must also select ChatGPT in the assistant picker.
+const chatgpt = document.getElementById('app-chatgpt')
+if (location.hash === '#app-chatgpt') chatgpt.checked = true
+document.querySelector('.voice-steps a').addEventListener('click', () => { chatgpt.checked = true })
+
 const platform = navigator.userAgentData?.platform || navigator.platform
 const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 const os = mobile ? null : /^win/i.test(platform) ? 'windows'
   : /^mac/i.test(platform) && navigator.maxTouchPoints < 2 ? 'mac' : null
 `
 
-const platformScript = platformOS + `
+const platformScript = setupScript + `
 const actions = document.querySelector('.hero-actions')
 const primary = actions.querySelector('.download-primary')
 const alternatives = [...actions.querySelectorAll('[data-download-os]')]
@@ -108,7 +113,7 @@ function selectOS(os) {
 if (os) selectOS(os)
 `
 
-const guidePlatformScript = platformOS + `
+const guidePlatformScript = setupScript + `
 if (os === 'mac' && !new URLSearchParams(location.search).has('os')) document.getElementById('os-mac').checked = true
 `
 
@@ -174,6 +179,11 @@ const en = {
     ['trade_engraving', 'Professions', guideCopy.en.craft],
     ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
+  voice: {
+    title: '<span>Keep playing.</span> <em>Just ask.</em>',
+    line: 'ChatGPT Voice checks your current reputation and beads, then says you’re about five minutes from that 18-slot bag.',
+    label: 'Asking ChatGPT Voice when I can get my 18-slot bag',
+  },
   connectTitle: 'Connect <em>your AI</em>',
   armory: ['No install? Use the Armory', [
     'Add ForeverLink to your AI as above.',
@@ -261,6 +271,11 @@ const zh = {
     ['trade_engraving', '专业技能', guideCopy.zh.craft],
     ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
+  voice: {
+    title: '<span>边玩边问</span> <em>ChatGPT</em>',
+    line: 'ChatGPT 会查看你角色的实时属性，用语音告诉你 10.8% 的命中够不够。',
+    label: '用 ChatGPT 语音问命中、修理机器人和玛拉顿刷金路线',
+  },
   connectTitle: '接进你的 <em>AI 助手</em>',
   armory: ['暂时不想装？用英雄榜', [
     '按上面的步骤把 ForeverLink 加到 AI。',
@@ -454,7 +469,7 @@ export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const heroApps = lang === 'en' ? englishAppIds.slice(0, 4) : ['chatgpt', 'claude', 'doubao', 'kimi']
   const guidePath = t.guideLink[0]
-  const {download, stage} = t
+  const {download, stage, voice} = t
   const [armorySummary, armoryLines] = t.armory
   const body = `<main>
 <section class="hero"><div class="wrap">
@@ -475,6 +490,17 @@ export function home(t, source = 'addon') {
         </div>`).join('')}
       </div>
     </div>
+  </div>
+</div></section>
+
+<section id="voice"><div class="wrap">
+  <div class="block voice">
+    <div class="block-text">
+      <h2 class="block-title">${voice.title}</h2>
+      <p class="block-line">${voice.line}</p>
+    </div>
+    <video class="shot" controls playsinline preload="none" poster="/media/voice-${lang}.jpg" src="/media/voice-${lang}.mp4" width="1080" height="1440" aria-label="${voice.label}"></video>
+    ${voiceSteps(lang)}
   </div>
 </div></section>
 

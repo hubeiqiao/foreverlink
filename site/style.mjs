@@ -172,6 +172,13 @@ section { padding: 88px 0 0; }
 .card { display: grid; gap: 14px; align-content: start; min-width: 0; padding: 20px; border-radius: 20px; background: linear-gradient(180deg, var(--panel), var(--raise)); box-shadow: var(--lift); }
 .shot { overflow: hidden; border-radius: 16px; box-shadow: var(--glow); }
 .shot img { display: block; width: 100%; height: auto; }
+/* Keep the voice demo beside the instructions, then between the intro and steps on phones. */
+.voice { max-width: 58rem; margin: auto; padding: 0; grid-template-columns: minmax(0, 1fr) 40%; row-gap: 24px; }
+.voice .block-text { align-self: end; }
+.voice .block-title span { white-space: nowrap; }
+.voice video { grid-area: 1 / 2 / 3; width: 100%; height: auto; aspect-ratio: 3 / 4; background: var(--well); }
+.voice-steps { align-self: start; text-wrap: pretty; }
+.p-chatgpt .more-line { margin-top: 12px; }
 /* The sample answer sits in the middle of its picture: show just the card. */
 .crop-ask { aspect-ratio: 840 / 370; }
 .crop-ask img { width: 121.9%; max-width: none; margin: -8.33% 0 0 -10.95%; }
@@ -298,6 +305,8 @@ footer p { color: var(--mute); font-size: .8125rem; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 900px) {
   .block { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 0; }
+  .voice { max-width: 30rem; padding: 0; }
+  .voice video { grid-area: auto; max-width: 23rem; justify-self: center; }
   .picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .picker:has(> label:nth-child(7)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
