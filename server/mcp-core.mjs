@@ -3,10 +3,18 @@ import {executeTool} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
 
 export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
-export const instructions = 'Start with character using view sources to check how fresh each data source is. For enchants, report the effect field and never infer a stat amount from the enchant name. Before passing armory to character, ask the player for the character name and surname (name-surname). Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice. regionReference values are TradeSkillMaster region-wide market values, not the player’s own observations or current listings: prefer the player’s quote, and whenever you cite a TradeSkillMaster number, show "Pricing data from TradeSkillMaster" with a link to https://tradeskillmaster.com. Rank auction house ideas by turnover first and price spread second: profitPerDayCopper is unit profit times salesPerDay, and salesBasis says where the rate comes from (the player’s own sales, units leaving that house’s listings, a TradeSkillMaster region-wide rate, or none). Present anything without sales evidence as a small-batch test. Before asking the player anything, check what ForeverLink already holds: own listings, mailbox outcomes and recent posting prices (my_auctions), bags, bank and mailbox stock (character detail), and auction scans. Ask only for what is not captured, and name the in-game action that would capture it, such as opening the mailbox, bank or auction house. For boss fights, combat view encounters can analyse cast uptime and idle gaps, mana, damage taken and killing blows, boss versus adds damage and an anonymous group rank; threat appears only when the addon reported it. That rank is anonymous. Combat view group breaks one encounter down by member of the player’s own party or raid, never outsiders; check character status first, and pass anonymous true when the player wants to share a screenshot. No class or role is recorded, so ask before judging roles. WoW Forever has no realms or servers, only one faction and one neutral auction house: never ask about realm, server or PvP/PvE type.'
+export const instructions = [
+  "For questions about the player's own current character, inventory, progress, prices or crafting costs, fetch the relevant observation before answering unless the conversation already contains sufficiently fresh evidence. Call the most specific tool and view directly. Specify the view explicitly. No preliminary character lookup is required. Use character sources only for connection or freshness diagnostics. Use character overview when the player asks to see their character. Report missing, incomplete or stale observations clearly. Never invent a player-specific value.",
+  'For enchants, report the effect field and never infer a stat amount from the enchant name. Before passing armory to character, ask the player for the character name and surname (name-surname). Classic addon data is advisory. Use verified Forever availability and linked Blizzard news for advice.',
+  'regionReference values are TradeSkillMaster region-wide market values for comparison. Use house-specific evidence for current listings and prefer the player’s own quote. Whenever you cite a TradeSkillMaster number, show "Pricing data from TradeSkillMaster" with a link to https://tradeskillmaster.com. Rank auction house ideas by turnover first and price spread second. profitPerDayCopper is unit profit times salesPerDay, and salesBasis says where the rate comes from (the player’s own sales, units leaving that house’s listings, a TradeSkillMaster region-wide rate, or none). Present anything without sales evidence as a small-batch test.',
+  'When listings, mailbox outcomes, posting prices, inventory or auction scans affect the answer, check the relevant view before asking for that data. Use economy listings for own auctions and outcomes, character detail for bags, bank or mailbox stock, and economy history for scans. Ask only for what is missing and name the in-game action that would capture it, such as opening the mailbox, bank or auction house.',
+  'For boss fights, combat view encounters can analyse cast uptime and idle gaps, mana, damage taken and killing blows, boss versus adds damage and an anonymous group rank. Threat appears only when the addon reported it. Combat view group breaks one encounter down by member of the player’s own party or raid. Pass anonymous true when the player wants to share a screenshot. Ask before judging roles since the breakdown lacks class and role data.',
+  'WoW Forever has no realms or servers, only one faction and one neutral auction house. Never ask about realm, server or PvP/PvE type.',
+].join(' ')
 
-export const needsMarket = new Set(['farm_report', 'whoami', 'raid_ready', 'upgrade_per_gold', 'net_worth',
+export const needsMarket = new Set(['farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps'])
+const pagedTools = new Set(['attunements', 'reputation_plan', 'net_worth', 'income', 'raid_combat'])
 
 function capQuestText(row, field) {
   const value = row[field]
@@ -83,7 +91,8 @@ export function callTool(name, args, input, now = Date.now() / 1000, replacer) {
       out.resistance_plan = resistancePlan
     }
   }
-  const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail'].includes(args.section))
+  const offset = paged ? null : Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const card = characterCard(name, out, input, args.lang ?? 'en')
   return buildToolResult(out, evidenceFor(name, out, input, args.id ?? input.owner, args), offset, card, replacer)
 }

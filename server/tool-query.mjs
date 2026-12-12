@@ -44,7 +44,7 @@ const armoryTool = {
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Reads the player’s own WoW Forever character: data sources and capture times, overview, detail with bags, bank, mailbox and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the public official Armory page for the character linked at sign-in. Pass armory as name-surname to look up another public character for one call. ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
+  character: {question: 'Shows the character card on request and reads the player’s own WoW Forever character data: data sources and capture times, detail with crit and other stats, bags, bank, mailbox and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the public official Armory page for the character linked at sign-in. Pass armory as name-surname to look up another public character for one call. ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'Reads quest progress, quest chains, attunements, reputation standing and plans, suggested next steps, and recent official Blizzard news relevant to the character.', title: 'Quests & journal', views: {
@@ -60,26 +60,45 @@ const groups = {
   activity: {question: 'Reads recent farming sessions with income per location, and dungeon runs.', title: 'Play activity', views: {
     farm: 'farm_report', dungeon: 'dungeon_log',
   }},
-  readiness: {question: 'Reads raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
+  readiness: {question: 'Reads hit percentage and raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
   combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it. The group view breaks one encounter down by member of the player’s own party or raid: damage, healing, deaths, damage taken, interrupts, dispels and shared boss-ability hits, with an anonymous option.', title: 'Combat log', views: {encounters: 'my_combat', group: 'raid_combat'}},
-  professions: {question: 'Reads profession ranks and learned recipes with reagents and costs, including enchant effects where verified, and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
+  professions: {question: 'Reads profession ranks and learned recipes with reagents, including verified enchant effects and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
+}
+const viewHelp = {
+  sources: 'diagnose connection and data freshness', overview: 'show my character card',
+  detail: 'read a section such as stats for melee or ranged crit, equipment, bags, bank or mail',
+  status: 'check addon and companion status', talents: 'read talents and pet abilities',
+  pvp: 'read honor and PvP rank', armory: 'read the public Armory profile',
+  quests: 'find quests ready to turn in and remaining objectives', chain: 'trace a specific quest chain',
+  attunements: 'check attunements and access keys', standing: 'read current faction rank and points to the next rank',
+  reputation: 'plan how to farm faction reputation with turn-ins and materials', next: 'find next steps by zone',
+  news: 'read relevant official Blizzard changes', upgrades: 'find item-level upgrades and ownership (use slot and perSlot to narrow)',
+  value: 'rank auction upgrades by gain per gold', wealth: 'read gold, currencies and estimated net worth',
+  income: 'read income and expenses', price: 'read the last observed item price',
+  history: 'check the current or stale quote by auction house (use days: 1 for a current quote)',
+  listings: 'check own listings, mailbox outcomes and posting prices', flips: 'check vendor flips and turnover',
+  craft: 'calculate full reagent cost and remaining purchase cost for a recipe',
+  farm: 'review farming income by location', dungeon: 'review dungeon runs and lockouts',
+  raid: 'read total hit percentage and its components, and prepare for a raid',
+  loadout: 'audit abilities, bars, macros and ammo', encounters: 'review own completed fights',
+  group: 'break down one completed fight by group member', recipes: 'list profession ranks and learned recipes',
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
-// Descriptions say only what each tool reads; guidance for the model lives in the server instructions.
 export const tools = Object.entries(groups).map(([name, {question, title, views}]) => ({
   name, title, description: question,
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     ...Object.assign({}, ...Object.values(views).map(v => byName.get(v).inputSchema.properties)),
-    view: {type: 'string', enum: Object.keys(views)}, offset: {type: 'integer', minimum: 0},
+    view: {type: 'string', enum: Object.keys(views),
+      description: Object.keys(views).map(view => view + ': ' + viewHelp[view]).join('. ')},
+    offset: {type: 'integer', minimum: 0},
   }},
   // character reads public Armory pages by name, so it reaches beyond the player's own account.
   annotations: {title, readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
-  ...(['character', 'readiness'].includes(name) ? cardTool : {}),
+  ...(name === 'character' ? cardTool : name === 'readiness' ? {outputSchema: cardTool.outputSchema} : {}),
 }))
-const catalog = tools.map(t => ({...t, views: Object.fromEntries(Object.entries(groups[t.name].views)
-  .map(([view, key]) => [view, byName.get(key).description.split('. ')[0]]))}))
+const toolViews = Object.fromEntries(Object.entries(groups).map(([name, {views}]) => [name, Object.keys(views)]))
 
 export function resolveTool(name, args) {
   const group = Object.hasOwn(groups, name) ? groups[name] : null
@@ -170,7 +189,7 @@ function queryTool(name, args, input, now, reference = null) {
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
   args = {lang: 'en', ...args, id}
   if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
-    owner: id ?? combat?.id, encounters: combat?.encounters ?? [], raid: name === 'raid_combat' ? raid ?? localRaid(combat) : null, histories, db, gear, tools: catalog,
+    owner: id ?? combat?.id, encounters: combat?.encounters ?? [], raid: name === 'raid_combat' ? raid ?? localRaid(combat) : null, histories, db, gear, tools: toolViews,
   })
   if (name === 'farm_report') {
     const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)

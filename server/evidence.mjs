@@ -90,12 +90,16 @@ export function evidenceFor(name, out, inputs, id, args) {
 
 const NULL_REASON = 'No supporting observation for this field'
 const MAX_RESPONSE = 48 * 1024
+const upgradeFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned', 'location', 'source', 'sourceKind',
+  'current_unknown', 'needsLevel', 'quest', 'questState', 'origin', 'forever_verified', 'src', 'as_of', 'why'])
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
 export function buildToolResult(out, evidence, offset = 0, card = null, replacer) {
   let truncated = false
+  let hasMore = false
   const encoder = new TextEncoder()
-  // Keep the bounded inventory capture intact when candidates or other sections exceed the response budget.
+  // Page candidates independently of the equipped items and enchant summary.
   const gearSlots = out.enchants && Array.isArray(out.slots) ? out.slots : []
+  const upgradeLists = new Set(gearSlots.map(slot => slot.upgrades).filter(Array.isArray))
   const inventoryLists = [out.equipment, out.live?.equip?.items, out.enchants?.enchanted, out.enchants?.unenchanted,
     ...gearSlots.map(slot => slot.current)].filter(Array.isArray)
   const inventoryRows = inventoryLists.flat()
@@ -106,7 +110,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     truncated = true
     return t.slice(0, 2048)
   }
-  const visit = (v, inherited, cap, depth = 0) => {
+  const visit = (v, inherited, cap, depth = 0, candidate = false) => {
     if (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v))) return null
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
@@ -114,9 +118,12 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (depth > 16) { truncated = true; return null }
     if (Array.isArray(v)) {
       if (inventory.has(v)) return v.map(x => visit(x, inherited, cap, depth + 1))
-      const start = depth === 1 && v.length > cap ? offset : 0
+      const upgrades = upgradeLists.has(v)
+      const pageable = offset !== null && (upgradeLists.size ? upgrades : depth === 1)
+      const start = pageable ? offset : 0
       if (start || v.length - start > cap) truncated = true
-      return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
+      if (pageable && v.length > start + cap) hasMore = true
+      return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1, upgrades))
     }
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
@@ -126,7 +133,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const src = localSource ?? inherited.src
     const stamp = {src, as_of: at}
     const keys = Object.keys(v)
-    const selected = depth > 1 && keys.length > cap && !inventory.has(v) ? keys.slice(0, cap) : keys
+    let selected = keys
+    if (candidate && cap === 1) selected = keys.filter(key => upgradeFields.has(key))
+    else if (depth > 1 && keys.length > cap && !candidate && !inventory.has(v)) selected = keys.slice(0, cap)
     if (selected.length < keys.length) truncated = true
     const entries = selected.filter(k => k !== 'src' && k !== 'as_of' && k !== 'why').map(k => {
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
@@ -139,13 +148,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     }
     return Object.fromEntries([...entries, ...Object.entries(stamp)])
   }
-  for (const cap of [64, 24, 8, 2]) {
+  for (const cap of upgradeLists.size ? [64, 24, 8, 2, 1] : [64, 24, 8, 2]) {
     truncated = false
+    hasMore = false
     const normalized = visit(object(out) ? out : {value: out}, evidence, cap)
     const observations = evidence.observations.slice(0, 24).map(r => r.as_of == null ? {...r, why: 'No recorded source timestamp'} : r)
     const data = {...normalized, evidence: observations}
     if (truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
-      offset, nextOffset: offset + cap, why: 'Response capped by size; select a section or continue a top-level list with offset'}
+      ...(offset !== null ? {offset} : {}), ...(hasMore ? {nextOffset: offset + cap} : {}),
+      why: hasMore ? 'Response capped by size. Pass nextOffset as offset for more records.' : 'Response capped by size. Select a narrower view or section.'}
     const text = JSON.stringify(data, replacer)
     // The RPC response carries structured and text representations, including text escaping.
     const result = {content: [{type: 'text', text}], structuredContent: card ? {...data, card} : data}
