@@ -855,6 +855,11 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   assert.equal(methods.at(-1), 'HEAD')
   assert.equal(head.headers.get('Content-Length'), String(bytes.length))
   assert.equal(await head.text(), '')
+  // Static Assets may stream a big file with no Content-Length: Range must still get a 206.
+  const chunked = {fetch: async () => new Response(new ReadableStream({start(c) { c.enqueue(bytes.subarray(0, 50)); c.enqueue(bytes.subarray(50)); c.close() }}), {headers: {'Content-Type': 'video/mp4'}})}
+  r = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {headers: {Range: 'bytes=10-19'}}), {files: chunked})
+  assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 10-19/${bytes.length}`)
+  assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [...bytes.subarray(10, 20)])
 }
 
 for (const [lang, home, guide, [approve, allow, finish, summary, fallback]] of [
