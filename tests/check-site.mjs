@@ -419,6 +419,12 @@ async function checkSetupInChrome() {
         if (javaScriptEnabled) {
           const [play, sound, start] = ['.clip-play', '.clip-sound', '.clip-start'].map(name => clip.locator(name))
           assert.ok(await play.isVisible() && await sound.isVisible(), path)
+          // The clip's own title is at the top: the controls sit in its bottom-right corner, 44 px targets.
+          for (const control of [play, sound]) {
+            const button = await control.boundingBox()
+            assert.ok(button.width >= 44 && button.height >= 44, path)
+            assert.ok(box.y + box.height - (button.y + button.height) <= 16 && box.x + box.width - (button.x + button.width) <= 70, `${path} ${width} clip controls`)
+          }
           await clip.locator('video').evaluate(video => video.paused && new Promise(resolve => video.addEventListener('playing', resolve, {once: true})))
           assert.equal(await sound.getAttribute('aria-label'), path === '/' ? 'Turn sound on' : '打开声音')
           await sound.click()
@@ -560,6 +566,12 @@ async function checkSetupInChrome() {
             const availableHeight = address.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
             return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
           })), path)
+        if (path === '/guide' || path === '/zh/guide') {
+          // The addon steps keep the page's side padding on phones.
+          const insets = await rendered.locator('#addon .block-title, #addon .block-line, #addon .addon-head h2').evaluateAll(nodes =>
+            nodes.map(node => [node.getBoundingClientRect().left, innerWidth - node.getBoundingClientRect().right]))
+          assert.ok(insets.length >= 11 && insets.every(([left, right]) => left >= 16 && right >= 16), `${path} addon side padding`)
+        }
         if (path === '/' || path === '/zh') {
           const video = await rendered.locator('#voice video').boundingBox()
           assert.ok(Math.abs(video.width * 4 / 3 - video.height) < 1, path)

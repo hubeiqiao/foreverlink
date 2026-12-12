@@ -138,7 +138,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .hero-video { position: relative; justify-self: end; width: min(100%, 27rem); margin: 0; aspect-ratio: 3 / 4; overflow: hidden; background: var(--well) padding-box, var(--brass) border-box; box-shadow: var(--glow); }
 .hero-video video { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; background: var(--well); }
 .hero-video [hidden] { display: none; }
-.clip-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; }
+.clip-controls { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 8px; }
 .hero-video button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: var(--gold-hi); background: rgba(12,10,8,.74); box-shadow: 0 0 0 1px var(--edge), 0 4px 12px rgba(0,0,0,.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition-property: scale, background-color, color; transition-duration: .15s; }
 .hero-video button:hover { color: #fff4d9; background: rgba(12,10,8,.9); }
 .hero-video button:active { scale: .94; }
