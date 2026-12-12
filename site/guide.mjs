@@ -22,6 +22,8 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
+export const auctionQuestion = {en: 'What should I sell today?', zh: '今天拍卖行挂什么最赚？'}
+
 export const chatgptSetup = {
   en: {
     requirement: 'Needs a paid ChatGPT plan. On the free plan, use Claude instead.',
@@ -36,7 +38,7 @@ export const chatgptSetup = {
       '<a href="#app-chatgpt">Connect ForeverLink in ChatGPT</a>.',
       'In a new chat, type <code>@</code> and choose <strong>ForeverLink</strong> or the name you gave it.',
       'Tap the <strong>Voice</strong> button next to the message box.',
-      'Ask as you play, “How far am I from Honored with Barkskin Burrow?”',
+      `Ask as you play, “${auctionQuestion.en}”`,
     ],
   },
   zh: {
@@ -52,7 +54,7 @@ export const chatgptSetup = {
       '<a href="#app-chatgpt">在 ChatGPT 里连接 ForeverLink</a>。',
       '新开一个对话，输入 <code>@</code>，选择 <strong>ForeverLink</strong> 或你给它起的名字。',
       '点输入框旁的<strong>语音按钮</strong>。',
-      '边玩边问「我的命中够了吗？」',
+      `边玩边问「${auctionQuestion.zh}」`,
     ],
   },
 }

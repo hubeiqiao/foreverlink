@@ -78,7 +78,7 @@ h1, h2, h3, summary { word-break: keep-all; text-wrap: balance; }
 .top nav a.pill { margin-left: 8px; padding: 0 14px; border-radius: 5px; color: #1d1408; font-weight: 600; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6); }
 .top nav a.pill:hover { color: #1d1408; filter: brightness(1.06); }
 
-/* Leave the portal visible above the excerpt, with the path leading into the three links. */
+/* Hero and voice transcript */
 .hero { position: relative; isolation: isolate; padding: 0; background: url("/hero.jpg") center 40% / cover no-repeat, #0d191d; }
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1;
   background: linear-gradient(90deg, #070d12a6, transparent 70%), linear-gradient(0deg, var(--bg), transparent 45%); }
@@ -124,38 +124,42 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .btn.ghost:hover { color: var(--ink); background: rgba(255,240,210,.11); }
 .btn:active, .top nav a:active, .tablist label:active, .more-line summary:active { scale: .96; }
 
-/* A real excerpt from the recording, cropped between paragraphs. */
+/* Shared brass frame */
 .encounter, .journey a, .card, .shot, .picker, .screens {
   border: 2px solid transparent; border-radius: 8px;
   background: var(--leather) padding-box, var(--brass) border-box;
   box-shadow: inset 0 0 0 2px #110d08, inset 0 0 0 3px #ffe2a422, 0 2px 2px #000a, 0 12px 30px -12px #000b;
 }
-.encounter { display: grid; align-self: end; margin-bottom: 6px; position: relative; padding: 0 13px; transition: filter .2s; }
-.encounter:focus-within, .journey a:hover { filter: brightness(1.1); }
-.question, .objective { display: flex; align-items: center; gap: 12px; color: var(--gold-hi); font: 700 1.35rem/1.25 var(--display); text-wrap: balance; }
-.question { min-height: 68px; padding: 9px 3px; }
-.question svg { margin-left: auto; color: var(--gold); }
-.excerpt, .scene { display: block; overflow: hidden; position: relative; border-radius: 3px; }
-.excerpt { aspect-ratio: 6; cursor: zoom-in; background: #f3e4c0; }
-.excerpt img, .scene img { width: 100%; height: auto; display: block; }
-.excerpt img { margin-top: -16.7%; mix-blend-mode: multiply; }
-:lang(zh) .excerpt { aspect-ratio: 9; }
-:lang(zh) .excerpt img { margin-top: -13.5%; }
+/* Spoken turns stay typeset at reading size, even on small screens. */
+.encounter { display: grid; margin: 0; padding: 0 20px 4px; text-align: left; }
+.encounter figcaption { display: flex; align-items: center; gap: 10px; min-height: 58px; font-weight: 600; }
+.encounter figcaption svg { width: 24px; height: 24px; }
+.encounter figcaption svg:last-child { margin-left: auto; color: var(--gold); }
+.transcript { display: grid; gap: 12px; margin: 0; padding: 16px 0; border-block: 1px solid var(--edge); font-size: 1.125rem; line-height: 1.5; }
+.transcript dd, .scene-ask .question { margin: 0; padding: 10px 15px; text-wrap: pretty; }
+.question { justify-self: end; background: var(--paper); color: #2b1a0c; border-radius: 16px 16px 3px 16px; font-weight: 500; }
+.reply { justify-self: start; color: var(--ink); background: #100e0c; border-radius: 16px 16px 16px 3px; box-shadow: inset 0 0 0 1px var(--hair); }
+.reply strong { color: #ffd477; font-weight: 700; white-space: nowrap; }
 .watch { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 48px; font-size: .9375rem; font-weight: 600; }
 .watch svg { fill: currentColor; width: 16px; }
 
 /* Quest strip */
 .journey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 2vw, 32px); position: relative; margin-top: -40px; }
 .journey li { position: relative; }
-.journey a { display: flex; flex-direction: column; padding: 7px; height: 100%; transition: filter .2s; }
-.scene { aspect-ratio: 2.2; background: #16120f; }
-.scene img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
-/* Frame the actual download control, excluding the browser bar and download tray. */
+.journey a { display: flex; flex-direction: column; padding: 7px; height: 100%; text-decoration: none; transition: filter .2s; }
+.journey a:hover { filter: brightness(1.1); }
+.scene { display: block; position: relative; overflow: hidden; border-radius: 3px; aspect-ratio: 2; background: #16120f; }
+.scene img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); height: auto; }
+/* Keep just the download button and wordmark, or Spotlight on Mac. */
 .scene-download:has(img[src*="/download-"]) { background: white; }
-.scene-download img[src*="/download-"] { width: 155%; top: 66%; clip-path: inset(15% 0 28%); }
-.scene-chatgpt img { width: 153%; left: -2%; clip-path: inset(0 0 0 70%); }
-.scene-ask img { width: 113%; }
-.objective { flex: 1; font-size: 1.08rem; color: #34210d; background: var(--paper); padding: 10px 12px; gap: 10px; }
+.scene-download img[src*="/download-"] { width: 179%; top: 67%; clip-path: inset(15% 0 36%); }
+.scene-download img[src*="/mac1-"] { width: 154%; top: 52%; }
+/* The Install and Connect controls are on the right of the source image. */
+.scene-chatgpt img { width: 215%; left: -23.7%; clip-path: inset(0 0 0 70%); }
+.scene-ask { display: grid; align-content: center; gap: 14px; padding: 0 6%; }
+.scene-ask .question { font-size: 1.125rem; line-height: 1.4; }
+.linked { justify-self: start; padding: 3px 12px; border: 1px solid var(--edge); border-radius: 99px; background: var(--gold-dim); color: var(--gold-hi); font-size: .9375rem; font-weight: 600; }
+.objective { display: flex; align-items: center; flex: 1; font: 700 1.08rem/1.25 var(--display); word-break: keep-all; text-wrap: balance; color: #34210d; background: var(--paper); padding: 10px 12px; gap: 10px; }
 .journey li:not(:last-child)::after { content: ""; position: absolute; z-index: 1; top: 50%; left: 100%; width: clamp(16px, 2vw, 32px); height: 16px; transform: translateY(-50%); background: var(--gold); clip-path: polygon(0 42%, 64% 42%, 50% 0, 100% 50%, 50% 100%, 64% 58%, 0 58%); }
 
 /* Sections and blocks: one idea each */
@@ -327,10 +331,18 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .guide + footer { margin-top: 64px; }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
+/* Give each screenshot at least a full phone column before switching to three across. */
+@media (max-width: 1079px) {
+  .journey { max-width: 46rem; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .journey li:not(:last-child)::after { width: 16px; left: 50%; top: 100%; transform: translate(-50%, 1px) rotate(90deg); }
+}
+@media (min-width: 641px) and (max-width: 1079px) {
+  .journey a { flex-direction: row; }
+  .scene { width: 52%; }
+}
 @media (max-width: 900px) {
   .hero .wrap { min-height: 460px; grid-template-columns: 1fr 1fr; }
-  .question { font-size: 1.125rem; }
-  .objective { padding: 8px; font-size: .9375rem; }
+  .encounter { padding-inline: 14px; }
   .block { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 0; }
   .voice { max-width: 30rem; padding: 0; }
   .voice video { grid-area: auto; max-width: 23rem; justify-self: center; }
@@ -353,18 +365,11 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .sub { margin-top: 12px; font-size: 1rem; }
   .hero-actions { margin-top: 18px; justify-items: center; }
   .hero-actions .download-primary { width: 100%; }
-  .encounter { text-align: left; margin: 0; padding-inline: 9px; }
-  .question { font-size: 1.05rem; gap: 8px; }
-  .journey { margin-top: 0; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .journey a { flex-direction: row; align-items: stretch; }
-  .journey .tile { display: none; }
-  .objective { padding-inline: 10px; font-size: 1rem; }
-  :lang(zh) .objective { word-break: keep-all; font-size: .9375rem; }
-  .scene { width: 46%; aspect-ratio: 1.55; }
-  .scene-download img[src*="/download-"] { width: 193%; top: 62%; }
-  .scene-chatgpt img { width: 212%; left: -23%; }
-  .scene-ask img, .scene-download img[src*="/mac1-"] { width: 125%; }
-  .journey li:not(:last-child)::after { left: 50%; top: 100%; transform: translate(-50%, 1px) rotate(90deg); }
+  .encounter figcaption { min-height: 52px; }
+  .transcript { font-size: 1rem; padding-block: 12px; }
+  .transcript dd { padding: 10px 12px; }
+  .journey { margin-top: 0; max-width: 26rem; }
+  .objective { justify-content: center; }
   .guide-map { font-size: 1rem; gap: 8px; }
   .guide-map a + a::before { margin-right: 8px; }
   .quiet-links { justify-content: center; column-gap: 12px; }

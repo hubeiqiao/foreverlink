@@ -62,8 +62,8 @@ for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, /"@type":"VideoObject"|<meta property="og:video"/)
 }
 for (const [lang, home, guide, expected] of [
-  ['en', en, guideEn, [/Connect ForeverLink in ChatGPT/, /new chat.*@.*ForeverLink.*name/, /Voice.*next to the message box/, /How far am I from Honored with Barkskin Burrow\?/]],
-  ['zh', zh, guideZh, [/在 ChatGPT 里连接 ForeverLink/, /新开一个对话.*@.*ForeverLink.*名字/, /输入框旁.*语音按钮/, /「我的命中够了吗？」/]],
+  ['en', en, guideEn, [/Connect ForeverLink in ChatGPT/, /new chat.*@.*ForeverLink.*name/, /Voice.*next to the message box/, /What should I sell today\?/]],
+  ['zh', zh, guideZh, [/在 ChatGPT 里连接 ForeverLink/, /新开一个对话.*@.*ForeverLink.*名字/, /输入框旁.*语音按钮/, /「今天拍卖行挂什么最赚？」/]],
 ]) {
   const voice = home.match(/<section id="voice">([\s\S]*?)<\/section>/)?.[1]
   assert.ok(voice && home.indexOf(voice) > home.indexOf('class="hero"') && home.indexOf(voice) < home.indexOf('id="connect"'), lang)
@@ -166,21 +166,25 @@ for (const [home, guidePath, count, gameTitle, headings] of [
   assert.equal(hero.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''),
     lang === 'en' ? 'Ask ChatGPT about your character' : '边玩边问 ChatGPT')
   assert.match(intro, lang === 'en' ? /Type or talk while you play/ : /打字或说话/)
-  assert.ok(hero.includes(`src="/media/voice-chat-${lang}.webp"`) && hero.includes(`href="/media/voice-chat-${lang}.webp"`))
-  assert.ok(hero.includes('href="#voice"'))
-  const src = `/media/voice-chat-${lang}.webp`
-  const frame = await readFile(new URL('../site/public' + src, import.meta.url))
-  assert.equal(frame.toString('ascii', 8, 12), 'WEBP')
-  const response = await handle(new Request('https://wowforeverlink.com' + src), {files: {fetch: async request => {
-    assert.equal(new URL(request.url).pathname, src)
-    return new Response(frame)
-  }}})
-  assert.equal(response.headers.get('Content-Type'), 'image/webp')
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), frame)
+  const [voiceName, question, reply, watch, sample] = lang === 'en'
+    ? ['ChatGPT Voice', 'When can I get my 18-slot bag?',
+      "You're very close. You're Friendly with Barkskin Burrow at <strong>4,305 / 6,000</strong> with 69 beads. After your last two quests you only need <strong>120 more reputation</strong>.",
+      'Watch the voice chat', 'What should I sell today?']
+    : ['ChatGPT 语音', '那我现在的命中是够的吗？',
+      '够了。算上装备和修正，你总共有 <strong>10.8%</strong> 命中。猎人打 63 级团本 Boss 只要 <strong>8%</strong> 就够了。',
+      '看语音实录', '今天拍卖行挂什么最赚？']
+  assert.doesNotMatch(hero, /<img\b|voice-chat-|class="excerpt"/)
+  assert.ok(hero.includes(`</svg>${voiceName}<svg`))
+  assert.ok(hero.includes(`<dd class="question">${question}</dd>`))
+  assert.ok(hero.includes(`<dd class="reply">${reply}</dd>`))
+  assert.equal(hero.match(/<a class="watch" href="#voice">.*?<\/svg>(.*?)<\/a>/s)?.[1], watch)
   const journey = home.match(/<ol class="wrap journey">([\s\S]*?)<\/ol>/)[1]
   assert.deepEqual([...journey.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]),
     [guidePath + '#install', '#connect', guidePath + '#guide-ask'])
-  assert.equal((journey.match(/<img src="\/guide\/[^"]+"[^>]+loading="lazy"/g) ?? []).length, 3)
+  assert.equal((journey.match(/<img src="\/guide\/[^"]+"[^>]+loading="lazy"/g) ?? []).length, 2)
+  assert.doesNotMatch(journey, /\/guide\/ask-/)
+  assert.ok(journey.includes(`<span class="question">${sample}</span>`))
+  assert.ok(journey.includes('<span class="linked">✓ ForeverLink</span>'))
   assert.doesNotMatch(hero + journey, /\bMCP\b|OAuth|demo-panel|class="chat |<small>/i)
   const description = home.match(/<meta name="description" content="([^"]+)">/)[1]
   assert.ok(home.includes(`<meta property="og:description" content="${description}">`), lang)
@@ -324,6 +328,9 @@ async function checkSetupInChrome() {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url())
         if (url.origin !== origin) return route.abort()
+        if (/^\/guide\/(download|mac1|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
+          return route.fulfill({contentType: 'image/webp', body: await readFile(new URL('../site/public' + url.pathname, import.meta.url))})
+        }
         if (url.pathname === '/download/windows') {
           return route.fulfill({body: 'synthetic installer fixture', headers: {
             'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="ForeverLinkSetup.exe"',
@@ -387,6 +394,20 @@ async function checkSetupInChrome() {
         assert.ok(await homepage.locator('.hero h1 > *').evaluateAll(phrases => phrases.length === 2 &&
           phrases.every(phrase => phrase.getClientRects().length === 1 && phrase.getBoundingClientRect().right <= innerWidth)), path)
         assert.equal(await homepage.locator('.journey a').count(), 3)
+        const sizes = await homepage.locator('.transcript dd, .reply strong, .scene-ask .question, .scene-ask .linked')
+          .evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))
+        assert.equal(sizes.length, 6)
+        assert.ok(sizes.slice(0, 4).every(size => size >= (width === 375 ? 16 : 18)), 'Voice transcript text')
+        assert.ok(sizes[4] >= 16 && sizes[5] >= 12, 'Question and connection chip')
+        if (width === 375) {
+          // Scale the original setup labels (26 px for download/Terminal and 22 px for Connect) with the crop.
+          const labels = await homepage.locator('.journey .scene img').evaluateAll(images => Promise.all(images.map(async (img, i) => {
+            img.loading = 'eager'
+            await img.decode()
+            return (i === 0 ? 26 : 22) * img.getBoundingClientRect().width / img.naturalWidth
+          })))
+          assert.ok(labels.length === 2 && labels.every(size => size >= 12), 'Setup labels at phone width')
+        }
         assert.equal(await homepage.locator('.scene-download img').getAttribute('src'),
           `/guide/${os === 'mac' ? 'mac1' : 'download'}-${path === '/' ? 'en' : 'zh'}.webp`, path)
         assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)

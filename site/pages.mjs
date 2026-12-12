@@ -1,6 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
-import {appRequirement, askBlock, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
+import {appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -173,9 +173,10 @@ const en = {
     ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
   voice: {
+    name: 'ChatGPT Voice',
     question: 'When can I get my 18-slot bag?',
-    excerpt: 'ChatGPT checks my beads and finds I need another 120 reputation for the bag.',
-    watch: 'Watch the voice demo',
+    reply: "You're very close. You're Friendly with Barkskin Burrow at <strong>4,305 / 6,000</strong> with 69 beads. After your last two quests you only need <strong>120 more reputation</strong>.",
+    watch: 'Watch the voice chat',
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
     line: 'ChatGPT Voice checks your current reputation and beads, then says you’re about five minutes from that 18-slot bag.',
     label: 'Asking ChatGPT Voice when I can get my 18-slot bag',
@@ -251,8 +252,9 @@ const zh = {
     ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
   voice: {
-    question: '我的命中够了吗？',
-    excerpt: 'ChatGPT 查过角色属性，告诉我不用为了命中换掉敏捷装备。',
+    name: 'ChatGPT 语音',
+    question: '那我现在的命中是够的吗？',
+    reply: '够了。算上装备和修正，你总共有 <strong>10.8%</strong> 命中。猎人打 63 级团本 Boss 只要 <strong>8%</strong> 就够了。',
     watch: '看语音实录',
     title: '<span>用语音问</span> <em>ChatGPT</em>',
     line: 'ChatGPT 会查看你角色的实时属性，用语音告诉你 10.8% 的命中够不够。',
@@ -457,7 +459,7 @@ export function home(t, source = 'addon') {
   const journey = [
     {href: guidePath + '#install', image: 'download', icon: 'inv_scroll_03'},
     {href: '#connect', image: 'chatgpt', icon: 'inv_misc_key_03'},
-    {href: guidePath + '#guide-ask', image: 'ask', icon: 'ability_marksmanship'},
+    {href: guidePath + '#guide-ask', icon: 'ability_marksmanship'},
   ]
   const body = `<main>
 <section class="hero"><div class="wrap">
@@ -466,18 +468,22 @@ export function home(t, source = 'addon') {
     <p class="sub">${t.lead}</p>
     ${heroActions(download, guidePath, lang)}
   </div>
-  <div class="encounter">
-    <a class="enlarge" href="/media/voice-chat-${lang}.webp">
-      <span class="question">${tile(lang === 'en' ? 'inv_misc_bag_08' : 'ability_marksmanship')}<span>${voice.question}</span>${lineGlyph('M16 16l5 5M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m-3 7h6m-3-3v6')}</span>
-      <span class="excerpt"><img src="/media/voice-chat-${lang}.webp" width="${lang === 'en' ? 975 : 1032}" height="${lang === 'en' ? 630 : 490}" alt="${voice.excerpt}" fetchpriority="high"></span>
-    </a>
+  <figure class="encounter">
+    <figcaption>${LOGOS.chatgpt}${voice.name}${lineGlyph('M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4')}</figcaption>
+    <dl class="transcript">
+      <dt class="sr">${lang === 'en' ? 'You' : '我'}</dt>
+      <dd class="question">${voice.question}</dd>
+      <dt class="sr">ChatGPT</dt>
+      <dd class="reply">${voice.reply}</dd>
+    </dl>
     <a class="watch" href="#voice">${lineGlyph('M7 4v16l12-8z')}${voice.watch}</a>
-  </div>
+  </figure>
 </div></section>
 
 <ol class="wrap journey">
   ${journey.map(({href, image, icon}, i) => `<li><a href="${href}">
-    <span class="scene scene-${image}"><img src="/guide/${image}-${lang}.webp"${image === 'download' ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span>
+    ${image ? `<span class="scene scene-${image}"><img src="/guide/${image}-${lang}.webp"${image === 'download' ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span>`
+      : `<span class="scene scene-ask"><span class="question">${auctionQuestion[lang]}</span><span class="linked">✓ ForeverLink</span></span>`}
     <span class="objective">${tile(icon)}<span>${t.journey[i]}</span></span>
   </a></li>`).join('')}
 </ol>
