@@ -216,8 +216,8 @@ const en = {
   addonLink: 'Download the addon',
   voice: {
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
-    line: 'ChatGPT Voice checks your current reputation and beads, then says you’re about five minutes from that 18-slot bag.',
-    label: 'Asking ChatGPT Voice when I can get my 18-slot bag',
+    line: 'Mid-flight, ChatGPT Voice checks your real gold and works out how many hours of Maraudon still stand between you and the epic mount.',
+    label: 'Asking ChatGPT Voice while playing WoW Forever: will I get my epic mount today?',
   },
   connectTitle: 'Choose <em>your app</em>',
   armory: ['No install? Use the Armory', [
@@ -296,8 +296,8 @@ const zh = {
   addonLink: '下载插件',
   voice: {
     title: '<span>用语音问</span> <em>ChatGPT</em>',
-    line: 'ChatGPT 会查看你角色的实时属性，用语音告诉你 10.8% 的命中够不够。',
-    label: '用 ChatGPT 语音问命中、修理机器人和玛拉顿刷金路线',
+    line: '边飞边问，ChatGPT 看你的真实金币，算出今天还差多少、刷几个小时能拿到千金马。',
+    label: '玩《魔兽世界：无限》时用 ChatGPT 语音问：今天能拿到千金马吗？',
   },
   connectTitle: '选择你用的 <em>AI 应用</em>',
   armory: ['暂时不想装？用英雄榜', [
@@ -527,7 +527,7 @@ export function home(t, source = 'addon') {
       <h2 class="block-title">${voice.title}</h2>
       <p class="block-line">${voice.line}</p>
     </div>
-    <video class="shot" controls playsinline preload="none" poster="/media/voice-${lang}.jpg" src="/media/voice-${lang}.mp4" width="1080" height="1440" aria-label="${voice.label}"></video>
+    <video class="shot" controls playsinline preload="none" poster="/media/hero-voice-${lang}.webp" src="/media/hero-voice-${lang}.mp4" width="720" height="960" aria-label="${voice.label}"></video>
     ${voiceSteps(lang)}
   </div>
 </div></section>

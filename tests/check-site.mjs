@@ -70,8 +70,8 @@ for (const [lang, home, guide, expected] of [
   assert.equal(home.match(/<video /g)?.length, 2)
   assert.doesNotMatch(guide, /<video /)
   const video = voice.match(/<video [^>]+>/)[0]
-  for (const attr of ['controls', 'playsinline', 'preload="none"', 'width="1080"', 'height="1440"',
-    `src="/media/voice-${lang}.mp4"`, `poster="/media/voice-${lang}.jpg"`]) assert.ok(video.includes(attr), attr)
+  for (const attr of ['controls', 'playsinline', 'preload="none"', 'width="720"', 'height="960"',
+    `src="/media/hero-voice-${lang}.mp4"`, `poster="/media/hero-voice-${lang}.webp"`]) assert.ok(video.includes(attr), attr)
   assert.doesNotMatch(video, /autoplay/)
   const list = /<ol class="steps voice-steps">(.*?)<\/ol>/s
   const steps = voice.match(list)[1]
