@@ -52,6 +52,62 @@ class LiveTest(unittest.TestCase):
         self.assertFalse(uploader.pause.exists())
         send.assert_called_once()
 
+    def test_cached_cloud_capture_during_socket_gap_reports_its_age(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        start = 1796400300
+        socket = Mock(connected=True)
+        uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30,
+                                      socket=socket)
+        uploads = []
+        status_checks = []
+        question_waiting = False
+
+        def open_request(request, *, timeout):
+            if request.full_url.endswith('/live/status'):
+                status_checks.append(clock.return_value)
+                response = Mock(read=Mock(return_value=json.dumps({'due': question_waiting}).encode()))
+            else:
+                self.assertEqual(request.full_url, 'https://fixture.example/live')
+                uploads.append(json.loads(request.data))
+                response = Mock(status=204, headers={'X-ForeverLink-Pull': '1'})
+            return nullcontext(response)
+
+        def send(offset, beat):
+            clock.return_value = offset
+            wall.return_value = start + offset
+            return uploader.send({
+                'version': 1, 'updatedAt': wall.return_value, 'currentCharacter': 'fixture',
+                'heartbeat': {'at': start + beat, 'gameRunning': True, 'companionVersion': live.COMPANION_VERSION},
+                'characters': {'fixture': {'sections': {'player': {'lineTime': start, 'data': {}}}}},
+            }, b'{}', None)
+
+        with patch('live.time.monotonic') as clock, patch('live.time.time') as wall, \
+                patch.object(uploader, 'open', side_effect=open_request):
+            self.assertTrue(send(0, 0))
+            self.assertIsNone(send(180, 180))
+            socket.connected = False
+            self.assertFalse(send(181, 180))
+            question_waiting = True
+            self.assertIsNone(send(300, 300))
+            self.assertEqual(len(uploads), 1)
+            self.assertTrue(send(301, 300))
+        self.assertEqual(status_checks, [181, 301])
+        self.assertEqual([doc['heartbeat']['at'] for doc in uploads], [start, start + 300])
+        script = ("import {feedStatus} from './server/live-tools.mjs';import fs from 'node:fs';"
+                  "const [cached, recovered] = JSON.parse(fs.readFileSync(0, 'utf8'));"
+                  "const now = recovered.updatedAt;"
+                  "const feed = doc => feedStatus(doc, doc.characters.fixture, now);"
+                  "process.stdout.write(JSON.stringify([feed(cached), feed(recovered)]));")
+        out = subprocess.run([node, '--input-type=module', '-e', script], input=json.dumps(uploads), cwd=ROOT,
+                             check=True, capture_output=True, text=True).stdout
+        cached, recovered = json.loads(out)
+        self.assertEqual(cached['status'], 'capture_stale')
+        self.assertEqual(cached['companionHeartbeatAgeSeconds'], 301)
+        self.assertNotRegex(cached['explain'], r'disconnected|offline|reconnect')
+        self.assertEqual(recovered['status'], 'live')
+
     def test_closed_uploader_drains_all_acknowledged_history_batches(self):
         uploader = live.CloudUploader('https://fixture.example', lambda: 'x', self.dir / 'market', 30)
         closed = {'heartbeat': {'gameRunning': False}, 'farm': {'events': [{}]}}

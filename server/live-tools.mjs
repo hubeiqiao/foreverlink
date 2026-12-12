@@ -129,9 +129,14 @@ export function feedStatus(live, c, now) {
     // heartbeat ages without anything being wrong.
     status = 'game_closed'
     explain = 'The game was closed at the companion\'s last report. Data is from the last play session. The companion reports again when the game starts; if the player is in game now and nothing updates, the ForeverLink helper is not running on that computer.'
-  } else if (hbAge === null || hbAge > HEARTBEAT_OK) {
+  } else if (hbAge === null) {
     status = 'companion_offline'
-    explain = 'The companion stopped reporting. Data is from its last capture. If the player reinstalled ForeverLink or set it up on another computer, tell them to reconnect ForeverLink in this AI app so it reads the new setup.'
+    explain = 'No valid companion heartbeat is available. Data is from the last capture.'
+  } else if (hbAge > HEARTBEAT_OK) {
+    // Cloud captures can age while the companion is healthy because it uploads on demand.
+    status = 'capture_stale'
+    const captureAge = age(live.updatedAt, now) ?? hbAge
+    explain = `The last capture is ${captureAge} s old and the latest companion heartbeat is ${hbAge} s old. The current connection state is unknown.`
   } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
