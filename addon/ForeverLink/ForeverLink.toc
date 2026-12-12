@@ -12,3 +12,4 @@
 Helper.lua
 ForeverLink.lua
 Guide.lua
+Options.lua
