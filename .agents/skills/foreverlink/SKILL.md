@@ -9,7 +9,9 @@ ForeverLink gives an assistant read-only access to one WoW Forever character: a 
 
 ## 1. Find the tools
 
-Look for ForeverLink's MCP tools (`character`, `journal`, `equipment`, `economy`, `activity`, `readiness`, `combat`, `professions`; the server is usually named `forever` or `foreverlink`). If they exist, start every session with `character` and `view: "sources"`: it shows which sources are connected and how fresh each one is.
+Look for ForeverLink's MCP tools (`character`, `journal`, `equipment`, `economy`, `activity`, `readiness`, `combat`, `professions`). The server is usually named `forever` or `foreverlink`.
+
+Fetch the most specific view before answering questions about the player's own character, inventory, progress, prices or crafting costs unless the conversation already contains sufficiently fresh evidence. Specify the view explicitly. Report missing, incomplete or stale evidence and never invent player-specific values.
 
 If there are no ForeverLink tools, go to section 4.
 
@@ -17,18 +19,27 @@ If there are no ForeverLink tools, go to section 4.
 
 | Question | Tool and view |
 | --- | --- |
-| Who am I, what does the server know | `character` → `sources`, `overview`, `detail` (`section: "bags"`, `"bank"`, `"stats"`, `"equipment"`) |
+| Diagnose the connection or freshness | `character` → `sources` |
+| Show my character card | `character` → `overview` |
+| Crit or other character stats | `character` → `detail` (`section: "stats"`) |
+| Inventory or equipped gear | `character` → `detail` (`section: "bags"`, `"bank"`, `"mail"` or `"equipment"`) |
 | Talents, PvP | `character` → `talents`, `pvp` |
 | Official Armory copy of the character | `character` → `armory` |
-| Quests, chains, attunements, reputation, what next | `journal` → `quests`, `chain`, `attunements`, `standing`, `reputation`, `next`, `news` |
-| Gear upgrades, upgrades per gold | `equipment` → `upgrades`, `value` |
-| Gold, currencies, income, prices, own listings, flips, crafting | `economy` → `wealth`, `income`, `price`, `history`, `listings`, `flips`, `craft` |
+| Quests ready to turn in, chains, attunements, next steps, news | `journal` → `quests`, `chain`, `attunements`, `next`, `news` |
+| Current faction standing or points to next rank | `journal` → `standing` |
+| How to farm reputation | `journal` → `reputation` |
+| Gear upgrades by slot (`slot: "trinket", perSlot: 1` for the best trinket) or upgrades per gold | `equipment` → `upgrades`, `value` |
+| Gold and currencies, income, own listings and mailbox outcomes, flips | `economy` → `wealth`, `income`, `listings`, `flips` |
+| Current auction quote or last observed price | `economy` → `history` (use `days: 1` for a current quote), `price` (last observation) |
+| Crafting cost, including what I still need to buy | `economy` → `craft` |
 | Farming and dungeon runs | `activity` → `farm`, `dungeon` |
-| Raid readiness, action bars and macros | `readiness` → `raid`, `loadout` |
+| Hit percentage or raid preparation, action bars and macros | `readiness` → `raid`, `loadout` |
 | Completed encounters; one boss fight by group member | `combat` → `encounters`, `group` (`anonymous: true` for sharing) |
 | Profession ranks and recipes | `professions` → `recipes` |
 
 Pass `lang: "zh"` for Chinese item and place names where a view supports it.
+
+When inventory, listings, mailbox outcomes or scans affect the answer, fetch the relevant view before asking the player for that data.
 
 ## 3. Read the answers correctly
 

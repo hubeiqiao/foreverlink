@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
 import { projectLive } from '../server/live-schema.mjs'
 import { assembleState, callTool, instructions } from '../server/mcp-core.mjs'
+import { buildToolResult } from '../server/evidence.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 
 const stampOf = value => ({src: value?.src, as_of: value?.as_of})
@@ -300,6 +301,27 @@ test('A full equipment response retains all physical slots when upgrade lists hi
   assert.equal(result.slots.flatMap(slot => slot.current).length, equipment.length)
   assert.equal(result.enchants.enchanted.length, equipment.length)
   assert.ok(result.slots.flatMap(slot => slot.current).every(row => row.name && row.enchant.name === 'Fixture Enchant'))
+  const records = page => page.slots.flatMap(slot => slot.upgrades.map(row => row.item))
+  assert.ok(records(result).length > 0)
+  assert.ok(result.page?.nextOffset > 0, 'budget must leave candidates for a second page')
+  let page = result
+  const seen = new Set(records(result))
+  while (page.page?.nextOffset != null) {
+    const offset = page.page.nextOffset
+    page = callTool('gear_upgrades', {perSlot: 10, offset}, input, at + 1).structuredContent
+    assert.ok(records(page).length > 0 && records(page).every(item => !seen.has(item)), 'continuation advances the upgrades')
+    assert.deepEqual(page.slots.map(slot => slot.current), result.slots.map(slot => slot.current))
+    assert.ok(page.page?.nextOffset == null || page.page.nextOffset > offset)
+    for (const item of records(page)) seen.add(item)
+  }
+  assert.deepEqual(seen, new Set(candidates.map(([id]) => id)))
+})
+
+test('A response with clipped fields alone offers no continuation', () => {
+  const evidence = {src: 'fixture', as_of: null, observations: []}
+  const {structuredContent} = buildToolResult({note: 'x'.repeat(2049), rows: [{id: 1}]}, evidence)
+  assert.equal(structuredContent.page.truncated, true)
+  assert.equal(structuredContent.page.nextOffset, undefined)
 })
 
 console.log('gear_upgrades: slot comparison, class and armor filters, BiS rank, quest chains, live equipment passed.')
