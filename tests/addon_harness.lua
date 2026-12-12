@@ -389,6 +389,16 @@ C_Container = {
     return items[slot]
   end,
 }
+local hearthClock, hearthBind, hearthReads = 100.6, "Fixture Inn", 0
+if scenario == "hearthstone" then
+  function GetTime() return hearthClock end
+  function GetBindLocation() return hearthBind end
+  C_Container.GetItemCooldown = function(id)
+    assert(id == 6948)
+    hearthReads = hearthReads + 1
+    return 95, 65, 1
+  end
+end
 -- Container layouts. Forever: reagent bag after the four bags, then numbered character bank tabs and no
 -- legacy bank container. Classic Era: bank container -1 plus six bank bags after the four bags.
 local containers
@@ -570,6 +580,29 @@ local function drain() while #timers > 0 do local t = table.remove(timers, 1); t
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "hearthstone" then
+  assert(hearthReads == 1, "initial sync should read the hearthstone cooldown")
+  assert(createdFrames[1].events.BAG_UPDATE_COOLDOWN and createdFrames[1].events.HEARTHSTONE_BOUND)
+  now, hearthClock = now + 10, hearthClock + 10
+  for _ = 1, 4 do fire("BAG_UPDATE_COOLDOWN") end
+  assert(hearthReads == 1 and #timers == 1, "cooldown updates should coalesce")
+  drain()
+  assert(hearthReads == 2, "one read for the cooldown event burst")
+
+  now, hearthBind = now + 60, "Fixture Harbor"
+  C_Container.GetItemCooldown = function() error("unavailable") end
+  function GetItemCooldown(id)
+    assert(id == 6948)
+    return 0, 0, 1
+  end
+  fire("HEARTHSTONE_BOUND")
+  drain()
+
+  now = now + 1
+  function GetItemCooldown() return 0, 0, 0 end
+  fire("BAG_UPDATE_COOLDOWN")
+  drain()
+end
 if scenario == "secret-chat" then
   assert(chatWrites == 0, "world entry used the disabled visible chat sink")
   SlashCmdList.FOREVERLINK("probe")

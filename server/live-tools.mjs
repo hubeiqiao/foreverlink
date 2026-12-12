@@ -155,6 +155,22 @@ function sectionMeta(sec, now) {
   return {eventTime: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now), source: sec.source}
 }
 
+export function hearthstoneObservation(c) {
+  const sec = c?.sections?.meta
+  if (!sec?.data || c.unavailable?.meta?.eventTime >= sec.eventTime) return
+  const {bindLocation, hearthCooldown} = sec.data
+  const {remainingSeconds, ready} = hearthCooldown ?? {}
+  const as_of = iso(sec.eventTime)
+  const readyAt = as_of && Number.isSafeInteger(remainingSeconds) && remainingSeconds >= 0 && ready === (remainingSeconds === 0)
+    ? iso(sec.eventTime + remainingSeconds) : null
+  if (!bindLocation && !readyAt) return
+  return {
+    ...(bindLocation ? {bindLocation} : {}),
+    ...(readyAt ? {cooldownRemainingSecondsAtCapture: remainingSeconds, readyAtCapture: ready, readyAt} : {}),
+    src: (sec.source || 'ForeverLink') + '/meta', as_of,
+  }
+}
+
 export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false, local = null) {
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null

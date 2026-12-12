@@ -416,6 +416,32 @@ class LiveTest(unittest.TestCase):
             self.assertEqual([row[2].get('itemLevel') for row in items], levels)
             self.assertNotIn('Private', out)
 
+    def test_hearthstone_meta_capture_and_upload(self):
+        lines = addon_lines('hearthstone')
+        captures = [i for i, line in enumerate(lines) if ' meta 1/1 ' in line]
+        expected = [
+            (1796400000, 'Fixture Inn', {'remainingSeconds': 60, 'ready': False}),
+            (1796400010, 'Fixture Inn', {'remainingSeconds': 50, 'ready': False}),
+            (1796400070, 'Fixture Harbor', {'remainingSeconds': 0, 'ready': True}),
+            (1796400071, 'Fixture Harbor', None),
+        ]
+        self.assertEqual(len(captures), len(expected))
+        for i, (at, bind, cooldown) in zip(captures, expected):
+            with self.subTest(capture=at):
+                st = self.state_from(as_general_log(lines[:i + 1]))
+                caps = st.snapshot()['characters']['id-Hunterx']['client']['data']['caps']
+                self.assertTrue(caps['C_Container.GetItemCooldown'])
+                upload = live.project_upload(st.snapshot(include_market=False))
+                meta = upload['characters']['id-Hunterx']['sections']['meta']
+                self.assertEqual(meta['eventTime'], at)
+                self.assertEqual(meta['data']['bindLocation'], bind)
+                self.assertEqual(meta['data'].get('hearthCooldown'), cooldown)
+
+        old = self.state_from(as_general_log(addon_lines('basic')))
+        meta = live.project_upload(old.snapshot())['characters']['id-Hunterx']['sections']['meta']['data']
+        self.assertEqual(meta['bindLocation'], 'Darnassus')
+        self.assertNotIn('hearthCooldown', meta)
+
     def test_mailbox_ingest_keeps_stock_only_and_survives_restart(self):
         now = 1796400010
         state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')

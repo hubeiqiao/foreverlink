@@ -72,6 +72,7 @@ else {
   // view (raid_combat: encounter and anonymous arguments, group-breakdown sentences in the combat description and the
   // instructions) changes only initialize and tools/list in both fixtures. Direct view routing, view descriptions,
   // and detaching the readiness widget also change only initialize and tools/list.
-  assert.equal(hash, '439016a0045a207caf16b4a9c0ca660cd0103915fbcc5673a887e3ec3c23c643')
+  // The character detail hearthstone section and its capture-time guidance change only tools/list in both fixtures.
+  assert.equal(hash, 'b32f02ae62bf8e21ccc3c9d046842ebf9d71e13cd0ae011f695779bc97b1dcfb')
   console.log('Self-host and demo status, headers and response bytes match the expected wire contract.')
 }

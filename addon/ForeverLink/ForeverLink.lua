@@ -1036,6 +1036,19 @@ local function collectAuras()
   return { buffs = buffs }
 end
 
+local function hearthCooldown()
+  local start, duration, enabled = api(C_Container and C_Container.GetItemCooldown, 6948)
+  if type(start) ~= "number" or type(duration) ~= "number" then
+    start, duration, enabled = api(GetItemCooldown, 6948)
+  end
+  local clock = api(GetTime)
+  if type(start) ~= "number" or type(duration) ~= "number" or type(clock) ~= "number"
+    or enabled == 0 or enabled == false then return end
+  -- Round up so a positive fraction of a second still counts as a cooldown.
+  local remaining = duration == 0 and 0 or math.max(0, math.ceil(start + duration - clock))
+  return { remainingSeconds = remaining, ready = remaining == 0 }
+end
+
 local function collectMeta()
   local data = { bindLocation = api(GetBindLocation) }
   local skills = collectSkills()
@@ -1063,6 +1076,7 @@ local function collectMeta()
     end
     data.currencies = rows
   end
+  data.hearthCooldown = hearthCooldown()
   if next(data) then return data end
   return nil, "no supported character metadata read"
 end
@@ -1853,7 +1867,7 @@ local events = {
   PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
   ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
   PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet", PET_BAR_UPDATE = "pet", PET_TALENT_UPDATE = "pet",
-  CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta",
+  CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta", BAG_UPDATE_COOLDOWN = "meta",
   TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
   UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
@@ -1899,6 +1913,7 @@ local function capabilities()
     "HasPetSpells", "GetSpellBookItemName", "C_SpellBook.HasPetSpells", "Enum.SpellBookSpellBank.Pet", "C_Spell.GetSpellSubtext",
     "GetPetActionInfo", "GetUnspentTalentPoints", "Enum.TraitConfigType", "C_Traits.GetConfigsByType",
     "C_UnitAuras.GetAuraDataByIndex", "UnitBuff", "GetBindLocation", "C_CurrencyInfo.GetCurrencyListInfo", "GetCurrencyListInfo",
+    "C_Container.GetItemCooldown", "GetItemCooldown",
     "GetActionInfo", "GetNumMacros", "GetMacroInfo", "GetNumSpellTabs", "GetSpellTabInfo", "GetSpellBookItemInfo",
     "C_SpellBook.GetNumSpellBookSkillLines", "C_SpellBook.GetSpellBookItemInfo", "C_SpellBook.IsSpellBookItemLowRank", "UnitUsesAmmo", "UnitGUID",
     "GetPVPLifetimeStats", "GetPVPSessionStats", "GetPVPYesterdayStats", "GetPVPThisWeekStats", "UnitPVPRank", "GetPVPRankInfo",
