@@ -16,14 +16,14 @@ Copy-ready listing text for the ChatGPT app directory, the Claude connector dire
 | Transport | `streamable-http` |
 | Authentication | OAuth 2.1 with PKCE S256 and Dynamic Client Registration, scope `mcp:read` |
 | Website / docs | `https://github.com/hubeiqiao/foreverlink` |
-| Support | `https://mcp.wowforeverlink.com/support` · `support@joespeaking.com` |
+| Support | `https://mcp.wowforeverlink.com/support` · `support@wowforeverlink.com` |
 | Privacy / terms | `https://mcp.wowforeverlink.com/privacy` / `https://mcp.wowforeverlink.com/terms` |
 | Icon | `https://mcp.wowforeverlink.com/icon.png` (512 px), composer icon `https://mcp.wowforeverlink.com/apple-touch-icon.png` (192 px) |
 | Categories | Games / Entertainment; otherwise Lifestyle |
 | Tags | `world-of-warcraft`, `wow-forever`, `gaming`, `character`, `read-only`, `oauth` |
 | Public repository | `https://github.com/hubeiqiao/foreverlink` (MIT) |
 | Price | Free |
-| Contact email | `support@joespeaking.com` |
+| Contact email | `support@wowforeverlink.com` |
 
 Access disclosure for forms: "Read-only access to the WoW Forever character data your own ForeverLink companion uploads, or to an Armory character you confirm. Given a character name in chat, it reads that character's public official Armory page for one answer and saves nothing. No tool writes or changes data: the connection cannot change your character, post auctions or play the game. ForeverLink keeps the names and combat numbers of members of your own party or raid for boss encounters, in your account only, for 14 days; they are never public and never include players outside your group. Disconnect ForeverLink in your assistant to end access, or run the companion with --delete-cloud-account to erase the hosted account."
 
@@ -72,7 +72,7 @@ Reviewer instructions template (private field only; replace the placeholder):
 > 1. Add the connector `https://mcp.wowforeverlink.com/mcp` and choose Connect. OAuth uses Dynamic Client Registration; no client ID is needed.
 > 2. On the ForeverLink consent page, enter the pairing code `<REVIEW CODE>` and select Continue, then Allow read access. The code can be reused for later sessions.
 > 3. Try the prompts in the test cases. Every tool is read-only.
-> The code only links the synthetic review account. No email, password, MFA or magic link is required. Contact support@joespeaking.com if access fails.
+> The code only links the synthetic review account. No email, password, MFA or magic link is required. Contact support@wowforeverlink.com if access fails.
 
 ## ChatGPT
 
@@ -113,7 +113,7 @@ mcp-publisher publish server.json
 
 Versions are immutable; bump `version` for each change.
 
-**mcpservers.org** ([submit](https://mcpservers.org/submit)): Server Name `ForeverLink`; Category closest to Games or Entertainment; Short Description = one-liner; Repository `https://github.com/hubeiqiao/foreverlink`; Official MCP Registry Name `io.github.hubeiqiao/foreverlink`; supports remote connections checked; Contact `support@joespeaking.com`; plan **Free, $0**.
+**mcpservers.org** ([submit](https://mcpservers.org/submit)): Server Name `ForeverLink`; Category closest to Games or Entertainment; Short Description = one-liner; Repository `https://github.com/hubeiqiao/foreverlink`; Official MCP Registry Name `io.github.hubeiqiao/foreverlink`; supports remote connections checked; Contact `support@wowforeverlink.com`; plan **Free, $0**.
 
 **Cursor Directory** ([new](https://cursor.directory/plugins/new), Manual tab): Name `ForeverLink`; Description = common description; Repository and Homepage `https://github.com/hubeiqiao/foreverlink`; Logo = icon URL; Keywords `world-of-warcraft, wow-forever, gaming, read-only, oauth`; component MCP Server `foreverlink` with:
 

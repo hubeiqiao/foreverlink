@@ -28,7 +28,7 @@ const body = `<main class="doc">
   <h2>儿童</h2>
   <p>ForeverLink Cloud 不面向 13 岁以下儿童，我们不会有意收集他们的个人信息。如果你认为有儿童使用了本服务，请联系我们，我们会删除该账号。</p>
   <h2>变更与联系</h2>
-  <p>政策变更会发布在本页并更新生效日期。ForeverLink 是非官方玩家项目，与暴雪娱乐无关，也未获其认可。隐私问题、访问或删除请求，请发邮件到 <a href="mailto:support@joespeaking.com">support@joespeaking.com</a>。</p>
+  <p>政策变更会发布在本页并更新生效日期。ForeverLink 是非官方玩家项目，与暴雪娱乐无关，也未获其认可。隐私问题、访问或删除请求，请发邮件到 <a href="mailto:support@wowforeverlink.com">support@wowforeverlink.com</a>。</p>
 </main>`
 
 export const privacyZh = () => page({...content.zh, title: 'ForeverLink Cloud 隐私政策', other: {path: CLOUD + '/privacy', label: 'EN', lang: 'en'}}, body, {path: '/zh/privacy', alternates: false})
