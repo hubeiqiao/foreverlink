@@ -32,11 +32,23 @@ FIRST_QUESTION = {
     'en': 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
     'zh': '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
 }
+VOICE = {
+    'en': ('Open the setup guide', 'Talk to ChatGPT while you play',
+           'In ChatGPT on the web or desktop, start a new chat, type @ and pick ForeverLink, then click the '
+           'voice button next to the message box. Put on headphones, go back to the game and just ask: '
+           '“How much reputation until Honored?” “Is my hit chance high enough?” ChatGPT reads your latest '
+           'character data before it answers.'),
+    'zh': ('打开图文教程', '边玩边语音问 ChatGPT',
+           '在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点输入框右侧的语音按钮。'
+           '戴上耳机，回到游戏，直接说「我离崇拜还差多少声望？」「我的命中够了吗？」ChatGPT 会读取你角色的最新数据再回答。'),
+}
 
 
-def run(locale, state):
-    out = subprocess.run(['luajit', str(ROOT / 'tests/guide_harness.lua'), str(GUIDE), locale, state],
-                         capture_output=True, encoding='utf-8', check=True)
+def run(locale, state, *args):
+    out = subprocess.run(['luajit', str(ROOT / 'tests/guide_harness.lua'), str(GUIDE), locale, state, *args],
+                         capture_output=True, encoding='utf-8')
+    if out.returncode:
+        raise AssertionError(out.stderr)
     return out.stdout
 
 
@@ -181,8 +193,18 @@ class GuideTest(unittest.TestCase):
                         self.assertNotRegex(output, r'(?i)Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy')
                     pages = list(rendered_bodies(output))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
-                    self.assertCountEqual([page for page, _, _ in pages], [f'{id}-{lang}' for id in expected])
-                    bodies = {page: body for page, _, body in pages}
+                    self.assertCountEqual([page for page, _, _ in pages],
+                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'])
+                    self.assertEqual([page for page, _, _ in pages[-3:]],
+                                     [f'ask-{lang}', f'ask-{lang}', f'trouble-{lang}'])
+                    _, heading, voice = VOICE[lang]
+                    self.assertEqual(pages[-2], (f'ask-{lang}', '', voice))
+                    self.assertEqual([line for line in output.splitlines() if line.startswith('head=')][-2],
+                                     f'head={heading}')
+                    heights = [int(line.split('=')[1]) for line in output.splitlines() if line.startswith('height=')]
+                    self.assertGreaterEqual(heights[-2] - heights[-3], LINE_HEIGHT)
+                    self.assertEqual(heights[-1], heights[-3])
+                    bodies = {page: body for page, _, body in pages if body != voice}
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
                     consent = bodies[f'consent-{lang}']
@@ -232,7 +254,7 @@ class GuideTest(unittest.TestCase):
                                 self.assertIn('Paste the URL below, then Connect.', body)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
-                            limit = 3 if copy else 4
+                            limit = 5 if body == voice else (3 if copy else 4)
                             lines = body_lines(body)
                             self.assertLessEqual(lines, limit, f'{page}: {lines} lines ({lines * LINE_HEIGHT:.1f} px), '
                                                  f'limit {limit} ({limit * LINE_HEIGHT:.1f} px)')
@@ -263,8 +285,9 @@ class GuideTest(unittest.TestCase):
 
     def test_every_picture_the_guide_names_is_shipped(self):
         source = GUIDE.read_text(encoding='utf-8')
-        zh_tabs = source[source.index('zh = {'):source.index('en = {')]
-        en_tabs = source[source.index('en = {'):]
+        text = source[source.index('local TEXT = {'):]
+        zh_tabs = text[text.index('zh = {'):text.index('en = {')]
+        en_tabs = text[text.index('en = {'):]
         for lang, block in (('zh', zh_tabs), ('en', en_tabs)):
             for name in re.findall(r'id = "(\w+)"', block):
                 art = ROOT / f'addon/ForeverLink/Media/{name}-{lang}.tga'
@@ -275,7 +298,24 @@ class GuideTest(unittest.TestCase):
     def test_toc_loads_helper_marker_before_guide(self):
         toc = (ROOT / 'addon/ForeverLink/ForeverLink.toc').read_text().split()
         self.assertLess(toc.index('Helper.lua'), toc.index('Guide.lua'))
+        self.assertLess(toc.index('Guide.lua'), toc.index('Options.lua'))
         self.assertNotIn('installed', (ROOT / 'addon/ForeverLink/Helper.lua').read_text())
+
+    def test_settings_registration_commands_and_localized_contents(self):
+        url = 'https://mcp.wowforeverlink.com/mcp'
+        for api, locale, lang, state, recording, helper in (
+            ('modern', 'enUS', 'en', 'helper', 'Addon installed and recording', 'Helper installed'),
+            ('legacy', 'zhCN', 'zh', 'new', '插件已装好，正在记录', '继续设置：安装 ForeverLink 客户端'),
+            ('modern', 'zhTW', 'zh', 'helper', '插件已装好，正在记录', 'ForeverLink 客户端已装好'),
+        ):
+            with self.subTest(api=api, locale=locale):
+                out = run(locale, state, api)
+                for copy in ('ForeverLink 9.8-test', recording, helper, *VOICE[lang], url,
+                             FEEDBACK[locale], 'guide opened'):
+                    self.assertIn(copy, out)
+
+    def test_settings_without_either_api_stays_quiet(self):
+        self.assertEqual(run('enUS', 'new', 'none'), '')
 
 
 if __name__ == '__main__':

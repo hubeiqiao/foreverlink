@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME = ...
-local VERSION = "0.4.19"
+local VERSION = "0.4.20"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -2151,6 +2151,8 @@ SlashCmdList.FOREVERLINK = function(msg)
       print(chinese and "如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。"
         or "If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).")
     end
+  elseif cmd == "settings" or cmd == "options" then
+    if ForeverLinkOptionsOpen then ForeverLinkOptionsOpen() end
   elseif cmd == "probe" then probe()
   elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
   elseif cmd == "sink" and sinks[arg] then
@@ -2162,7 +2164,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
     print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
       or "Questions or bugs? GitHub or X @hubeiqiao")

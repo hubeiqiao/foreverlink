@@ -9,6 +9,16 @@ local ISSUES = "https://github.com/hubeiqiao/foreverlink/issues"
 local MEDIA = "Interface\\AddOns\\ForeverLink\\Media\\"
 local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t "
 local KIMI = "把远程 MCP 服务器 " .. MCP .. " 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。"
+local FEEDBACK = {
+  zh = "有问题欢迎反馈：GitHub 或 X @hubeiqiao",
+  en = "Questions or bugs? GitHub or X @hubeiqiao",
+}
+local VOICE = {
+  zh = { id = "voice", art = "ask", button = "打开图文教程", head = "边玩边语音问 ChatGPT",
+    body = "在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点输入框右侧的语音按钮。戴上耳机，回到游戏，直接说「我离崇拜还差多少声望？」「我的命中够了吗？」ChatGPT 会读取你角色的最新数据再回答。" },
+  en = { id = "voice", art = "ask", button = "Open the setup guide", head = "Talk to ChatGPT while you play",
+    body = "In ChatGPT on the web or desktop, start a new chat, type @ and pick ForeverLink, then click the voice button next to the message box. Put on headphones, go back to the game and just ask: “How much reputation until Honored?” “Is my hit chance high enough?” ChatGPT reads your latest character data before it answers." },
+}
 
 local TEXT = {
   zh = {
@@ -38,8 +48,9 @@ local TEXT = {
         body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。豆包选「工作」，ChatGPT 输入 @ 后选择 ForeverLink（或你填写的名称），千问办公开启连接器。试着问「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」" },
+      VOICE.zh,
       { id = "trouble", head = "卡住了？",
-        body = "在游戏聊天框输入 /flk guide 重看教程。\n有问题欢迎反馈：GitHub 或 X @hubeiqiao", copy = ISSUES },
+        body = "在游戏聊天框输入 /flk guide 重看教程。\n" .. FEEDBACK.zh, copy = ISSUES },
     },
   },
   en = {
@@ -74,8 +85,9 @@ local TEXT = {
         body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
+      VOICE.en,
       { id = "trouble", head = "Stuck?",
-        body = "Type /flk guide in WoW chat to reopen this guide.\nQuestions or bugs? GitHub or X @hubeiqiao", copy = ISSUES },
+        body = "Type /flk guide in WoW chat to reopen this guide.\n" .. FEEDBACK.en, copy = ISSUES },
     },
   },
 }
@@ -126,6 +138,14 @@ end
 
 local function helperInstalled()
   return ForeverLinkHelper and ForeverLinkHelper.installed
+end
+
+function ForeverLinkGuideText()
+  local t = text()
+  return {
+    addon = CHECK .. t.addon, helper = helperInstalled() and (CHECK .. t.helper) or t.nudge,
+    voice = VOICE[t.lang], feedback = FEEDBACK[t.lang], mcp = MCP, copy = t.copy,
+  }
 end
 
 local W, H, ART_W, ART_H = 560, 500, 512, 256
@@ -229,7 +249,8 @@ local function build()
     local page = t.pages[self.page]
     local item = page
     local tabHeight = page.tabs and extraTabHeight or 0
-    f:SetHeight(H + (tabHeight > 0 and tabHeight + 18 or 0))
+    local voiceHeight = page.id == "voice" and 24 or 0 -- one more wrapped line
+    f:SetHeight(H + voiceHeight + (tabHeight > 0 and tabHeight + 18 or 0))
     self.art:SetPoint("TOP", 0, -92 - tabHeight)
     if t.otherAssistant then self.otherAssistant:SetShown(page.tabs ~= nil) end
     for i, tab in ipairs(self.tabs) do
@@ -243,7 +264,7 @@ local function build()
     if page.tabs then item = page.tabs[self.tab] or page.tabs[1] end
     self.head:SetText(page.head)
     self.status:SetText(self.page == 1 and (CHECK .. t.addon) or (self.page == CONNECT and helperInstalled() and (CHECK .. t.helper)) or "")
-    self.art:SetTexture(MEDIA .. item.id .. "-" .. t.lang)
+    self.art:SetTexture(MEDIA .. (item.art or item.id) .. "-" .. t.lang)
     self.art:SetTexCoord(0, 1, 0, 1)
     self.body:SetText(item.body)
     self.box.value = item.copy

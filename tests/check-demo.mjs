@@ -4,6 +4,7 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import data from '../demo/character.json' with {type: 'json'}
 import demo from '../demo/worker.mjs'
 import normal from '../server/worker.mjs'
+import {needsMarket} from '../server/mcp-core.mjs'
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 
 const site = 'https://demo.example'
@@ -55,29 +56,42 @@ try {
   await client.connect(transport)
   checkServerIcons(client.getServerVersion(), site)
   assert.ok(client.getServerCapabilities().resources)
+  assert.doesNotMatch(client.getInstructions(), /start\b[^.]*character[^.]*sources/i)
   const {tools} = await client.listTools()
   assert.deepEqual(tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions'])
+  const views = [
+    'sources overview detail status talents pvp armory', 'quests chain attunements standing reputation next news',
+    'upgrades value', 'wealth income price history listings flips craft', 'farm dungeon', 'raid loadout',
+    'encounters group', 'recipes',
+  ]
+  assert.deepEqual(tools.map(t => t.inputSchema.properties.view.enum), views.map(v => v.split(' ')))
   for (const tool of tools) {
-    assert.equal(tool.annotations.readOnlyHint, true)
+    assert.deepEqual(tool.annotations, {title: tool.title, readOnlyHint: true, destructiveHint: false,
+      openWorldHint: tool.name === 'character'})
     assert.match(tool.description, /synthetic sample character/)
     assert.match(tool.description, /https:\/\/github\.com\/hubeiqiao\/foreverlink/)
     assert.deepEqual(tool._meta.securitySchemes, [{type: 'noauth'}])
   }
   const {resources} = await client.listResources()
-  for (const name of ['character', 'readiness']) {
-    const tool = tools.find(t => t.name === name)
-    for (const [uri, mimeType] of [
-      [tool._meta['openai/outputTemplate'], 'text/html+skybridge'],
-      [tool._meta.ui.resourceUri, 'text/html;profile=mcp-app'],
-    ]) {
-      assert.equal(resources.find(row => row.uri === uri).mimeType, mimeType)
-      const {contents: [widget]} = await client.readResource({uri})
-      assert.equal(widget.mimeType, mimeType)
-      assert.ok(Buffer.byteLength(widget.text) < 25000)
-      assert.match(widget.text, /window\.openai\?\.toolOutput/)
-      assert.doesNotMatch(widget.text, /\brealm\b/i)
-    }
+  for (const [name, route] of [
+    ['character', /overview:.*card.*detail:.*stats.*crit/i], ['journal', /standing:.*current.*reputation:.*farm/i],
+    ['economy', /wealth:.*gold.*history:.*current.*craft:.*cost/i], ['readiness', /raid:.*hit/i],
+  ]) assert.match(tools.find(t => t.name === name).inputSchema.properties.view.description, route)
+  const character = tools.find(t => t.name === 'character')
+  for (const [uri, mimeType] of [
+    [character._meta['openai/outputTemplate'], 'text/html+skybridge'],
+    [character._meta.ui.resourceUri, 'text/html;profile=mcp-app'],
+  ]) {
+    assert.equal(resources.find(row => row.uri === uri).mimeType, mimeType)
+    const {contents: [widget]} = await client.readResource({uri})
+    assert.equal(widget.mimeType, mimeType)
+    assert.ok(Buffer.byteLength(widget.text) < 25000)
+    assert.match(widget.text, /window\.openai\?\.toolOutput/)
+    assert.doesNotMatch(widget.text, /\brealm\b/i)
   }
+  const readiness = tools.find(t => t.name === 'readiness')
+  assert.equal(readiness._meta['openai/outputTemplate'], undefined)
+  assert.equal(readiness._meta.ui?.resourceUri, undefined)
   await assert.rejects(client.readResource({uri: 'ui://foreverlink/missing.html'}), /Unknown resource/)
   const samples = {}
   for (const tool of tools) for (const view of tool.inputSchema.properties.view.enum) {
@@ -90,6 +104,16 @@ try {
     assert.doesNotMatch(JSON.stringify(result.structuredContent), /"realm"\s*:/i)
     samples[view] = result.structuredContent
   }
+  assert.ok(Buffer.byteLength(JSON.stringify(samples.sources)) < 8 * 1024, 'sources structured result budget')
+  const {src, as_of, why, ...availableViews} = samples.sources.tools
+  assert.deepEqual(availableViews, Object.fromEntries(tools.map((tool, i) => [tool.name, views[i].split(' ')])))
+  assert.equal(needsMarket.has('whoami'), false)
+  const targeted = (await client.callTool({name: 'equipment',
+    arguments: {view: 'upgrades', slot: 'trinket', perSlot: 1}})).structuredContent
+  const ward = result => result.slots.find(s => s.slot === 'trinket').upgrades.find(row => row.item === 12065)
+  const upgradeFacts = ({gain, itemLevel, owned, location}) => [gain, itemLevel, owned, location]
+  assert.deepEqual(upgradeFacts(ward(targeted)), [59, 60, true, 'bank'])
+  assert.deepEqual(upgradeFacts(ward(samples.upgrades)), upgradeFacts(ward(targeted)))
   const {card} = samples.overview
   assert.deepEqual([card.name, card.level, card.race, card.class, card.copper, card.itemLevel],
     ['Demohunter', 60, 'NightElf', 'HUNTER', 1843725, 57.6])

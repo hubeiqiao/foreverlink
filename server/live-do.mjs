@@ -6,7 +6,6 @@ import {newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
-import {newestPriceHistoryDay} from './companion-tools.mjs'
 import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectMarket, raidRecord} from './live-schema.mjs'
 import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refreshReferencePrices} from './reference-prices.mjs'
 
@@ -471,7 +470,6 @@ export class LiveState extends DurableObject {
     const json = JSON.stringify(doc)
     if (old?.packed !== json) {
       this.replace('m', json)
-      for (const history of Object.values(doc.priceHistory ?? {})) newestPriceHistoryDay(history)
       this.marketDocument = {packed: json, value: doc, projected: true}
       this.liveCache.delete(true)
     }

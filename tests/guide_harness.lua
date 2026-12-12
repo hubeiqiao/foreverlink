@@ -4,7 +4,7 @@
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
-  local f = { scripts = {}, events = {}, text = "" }
+  local f = { scripts = {}, events = {}, text = "", children = {} }
   setmetatable(f, { __index = function(_, k) return function() end end })
   function f:RegisterEvent(e) self.events[e] = true end
   function f:UnregisterEvent(e) self.events[e] = nil end
@@ -12,15 +12,25 @@ local function frame(name)
   function f:SetText(t) self.text = t end
   function f:GetText() return self.text end
   function f:SetPoint(_, _, y) self.y = y end
+  function f:SetHeight(height) self.height = height end
   function f:SetShown(visible) self.visible = visible end
   function f:SetTexture(texture) self.texture = texture end
   function f:Show() shown[#shown + 1] = name or "?" end
-  function f:CreateFontString() return frame() end
+  function f:CreateFontString()
+    local label = frame()
+    table.insert(self.children, label)
+    return label
+  end
   function f:CreateTexture() return frame() end
   if name then _G[name] = f end
   return f
 end
-function CreateFrame(_, name) return frame(name) end
+function CreateFrame(kind, name, parent)
+  local f = frame(name)
+  f.kind = kind
+  if parent and parent.children then table.insert(parent.children, f) end
+  return f
+end
 UIParent, UISpecialFrames = {}, {}
 function GetLocale() return locale end
 function print(s) printed[#printed + 1] = s end
@@ -34,6 +44,79 @@ local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
 dofile(path)
 assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
+local api = arg[4]
+if api then
+  local panel, opens, registrations = nil, 0, 0
+  local settingsFrame = { Hide = function(self) self.hidden = true end }
+  local function metadata(name, key)
+    assert(name == "ForeverLink" and key == "Version")
+    return "9.8-test"
+  end
+  if api == "modern" then
+    local category = { GetID = function() return 42 end }
+    SettingsPanel = settingsFrame
+    C_AddOns = { GetAddOnMetadata = metadata }
+    Settings = {
+      RegisterCanvasLayoutCategory = function(f, name)
+        assert(name == "ForeverLink")
+        panel = f
+        return category
+      end,
+      RegisterAddOnCategory = function(c)
+        assert(c == category)
+        registrations = registrations + 1
+      end,
+      OpenToCategory = function(id)
+        assert(id == 42)
+        opens = opens + 1
+      end,
+    }
+    function InterfaceOptions_AddCategory() error("modern API should take precedence") end
+  elseif api == "legacy" then
+    Settings = {}
+    InterfaceOptionsFrame, GetAddOnMetadata = settingsFrame, metadata
+    function InterfaceOptions_AddCategory(f)
+      assert(f.name == "ForeverLink")
+      panel = f
+      registrations = registrations + 1
+    end
+    function InterfaceOptionsFrame_OpenToCategory(f)
+      assert(f == panel)
+      opens = opens + 1
+    end
+  end
+  local dir = path:match("^(.*[/])")
+  SlashCmdList, time = {}, os.time
+  assert(loadfile(dir .. "ForeverLink.lua"))("ForeverLink")
+  assert(loadfile(dir .. "Options.lua"))("ForeverLink")
+  SlashCmdList.FOREVERLINK("settings")
+  SlashCmdList.FOREVERLINK("options")
+  assert(opens == ({ modern = 2, legacy = 4, none = 0 })[api])
+  SlashCmdList.FOREVERLINK("")
+  assert(printed[#printed - 2]:find("/flk guide | settings", 1, true))
+  if api == "none" then return end
+  assert(panel and registrations == 1)
+  if panel.scripts.OnShow then panel.scripts.OnShow(panel) end
+  for _, child in ipairs(panel.children) do
+    io.write(child.text, "\n")
+    if child.kind == "Button" then
+      ForeverLinkGuideShow = function()
+        assert(settingsFrame.hidden, "settings should hide before opening the guide")
+        io.write("guide opened\n")
+      end
+      child.scripts.OnClick(child)
+    elseif child.kind == "EditBox" then
+      local selected
+      child.HighlightText = function() selected = true end
+      child.scripts.OnEditFocusGained(child)
+      assert(selected, "focusing the URL should select it")
+      child:SetText("replacement")
+      child.scripts.OnTextChanged(child)
+      assert(child:GetText() == "https://mcp.wowforeverlink.com/mcp")
+    end
+  end
+  return
+end
 watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", state ~= "reload" and state ~= "helperreload")
 for _, fn in ipairs(timers) do fn() end
 io.write("shown=", #shown, " printed=", #printed, "\n")
@@ -49,6 +132,8 @@ if guide then
     assert(guide.hint.visible == guide.box.visible)
     if guide.box.visible then assert(copy == guide.box.value) end
     io.write("body\t", id, "\t", copy, "\t", (guide.body.text:gsub("\n", "\\n")), "\n")
+    io.write("head=", guide.head.text, "\n")
+    io.write("height=", guide.height, "\n")
   end
   for page = guide.page, #guide.dots do
     assert(guide.page == page)

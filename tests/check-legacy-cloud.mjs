@@ -70,7 +70,8 @@ else {
   // descriptions and the check-before-asking list changes only initialize and tools/list. The boss-fight metrics in the
   // combat description and the matching instructions sentence change only initialize and tools/list. The combat group
   // view (raid_combat: encounter and anonymous arguments, group-breakdown sentences in the combat description and the
-  // instructions) changes only initialize and tools/list in both fixtures.
-  assert.equal(hash, 'aa951a2f77d0981b7d842c9ee1f9fa1f43bd8773af15e0f434c9d8af120a2fde')
-  console.log('Self-host and demo status, headers and response bytes match the pre-layout baseline.')
+  // instructions) changes only initialize and tools/list in both fixtures. Direct view routing, view descriptions,
+  // and detaching the readiness widget also change only initialize and tools/list.
+  assert.equal(hash, '439016a0045a207caf16b4a9c0ca660cd0103915fbcc5673a887e3ec3c23c643')
+  console.log('Self-host and demo status, headers and response bytes match the expected wire contract.')
 }

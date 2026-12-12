@@ -310,7 +310,7 @@ try {
   assert.equal(macros[0].name, undefined)
   const info = (await call('whoami')).structuredContent
   assert.equal(info.sources.combatAndFarmHistory.combat.count, 1)
-  assert.ok(info.tools.find(x => x.name === 'combat').views.encounters)
+  assert.deepEqual(info.tools.combat, ['encounters', 'group'])
   assert.equal((await call('pvp_status')).structuredContent.rank, 3)
   const fights = (await call('my_combat')).structuredContent.encounters
   assert.deepEqual(fights.map(r => [r.dps, r.petDps]), [[55, 20]])
