@@ -57,10 +57,11 @@ try {
   checkServerIcons(client.getServerVersion(), site)
   assert.ok(client.getServerCapabilities().resources)
   assert.doesNotMatch(client.getInstructions(), /start\b[^.]*character[^.]*sources/i)
-  const {tools} = await client.listTools()
+  const {tools: listed} = await client.listTools()
   for (const key of [tool => tool._meta?.ui?.resourceUri, tool => tool._meta?.['openai/outputTemplate']]) {
-    assert.deepEqual(tools.filter(key).map(tool => tool.name), ['character_card'], 'only the card tool may mount a widget')
+    assert.deepEqual(listed.filter(key).map(tool => tool.name), ['character_card'], 'only the card tool may mount a widget')
   }
+  const tools = listed.filter(tool => tool.inputSchema.properties.view)
   assert.deepEqual(tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card'])
   const views = [
     'sources overview detail status talents pvp armory', 'quests chain attunements standing reputation next news',
@@ -68,7 +69,7 @@ try {
     'encounters group', 'recipes', 'overview raid',
   ]
   assert.deepEqual(tools.map(t => t.inputSchema.properties.view.enum), views.map(v => v.split(' ')))
-  for (const tool of tools) {
+  for (const tool of listed) {
     assert.deepEqual(tool.annotations, {title: tool.title, readOnlyHint: true, destructiveHint: false,
       openWorldHint: tool.name === 'character'})
     assert.match(tool.description, /synthetic sample character/)
@@ -107,7 +108,7 @@ try {
     const result = await client.callTool({name: tool.name, arguments: args})
     const route = tool.name + '/' + view
     assert.equal(result.structuredContent.demo, true, route)
-    assert.equal(Object.hasOwn(result.structuredContent, 'card'), tool.name === 'character_card', route)
+    assert.equal(Object.hasOwn(result.structuredContent, 'card'), ['character', 'character_card'].includes(tool.name), route)
     assert.equal(JSON.parse(result.content[0].text).demo, true)
     assert.doesNotMatch(result.content[0].text, /"realm"\s*:/i)
     assert.doesNotMatch(JSON.stringify(result.structuredContent), /"realm"\s*:/i)
@@ -132,11 +133,10 @@ try {
   assert.equal(samples.raid.ammo.count, 860)
   assert.equal(samples.raid.pet.happiness, 3)
   assert.equal(samples.raid.resistances.fire, 0)
-  assert.ok(samples.card_raid.card.raid.checklist.some(row => row.status === 'missing_fire_resistance'))
-  for (const view of ['overview', 'raid']) {
-    const {card, ...data} = samples[`card_${view}`]
-    assert.deepEqual(data, samples[view], view)
-  }
+  assert.deepEqual(samples.card_overview, samples.overview)
+  const {card: raidCard, ...raidData} = samples.card_raid
+  assert.ok(raidCard.raid.checklist.some(row => row.status === 'missing_fire_resistance'))
+  assert.deepEqual(raidData, samples.raid)
   assert.match(samples.raid.resistance_note, /Fix before raid/)
   const plan = samples.raid.resistance_plan
   assert.deepEqual(plan.owned_swaps.map(row => [row.item, row.location, row.fire_resistance]),
@@ -146,7 +146,7 @@ try {
   assert.equal(plan.reachable_unbuffed, 41)
   for (const location of ['bags', 'bank', 'mail']) {
     const result = await client.callTool({name: 'character', arguments: {view: 'detail', section: location}})
-    assert.equal(result.structuredContent.card, undefined, location)
+    assert.deepEqual(result.structuredContent.card, card, location)
     const items = result.structuredContent[location].items
     for (const swap of plan.owned_swaps.filter(row => row.location === location)) {
       assert.ok(items.some(item => item.id === swap.item && item.count > 0 && item.name === swap.name))

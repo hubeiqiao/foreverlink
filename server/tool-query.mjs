@@ -17,7 +17,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
 
 const snapshotTools = ['summary', 'character', 'price'].map(name => ({
-  name,
+  name, title: {summary: 'Character summary', character: 'Character', price: 'Last observed price'}[name],
   description: {summary: 'Which character is available, and what currency balances were captured?', character: 'Show character state, bank and mailbox contents, equipped items and enchants with their effect. Use section "bank", "bags" or "mail" for an inventory list. ' + ENCHANT_RULE,
     price: 'What was the last observed item price? regionReference, when available, is the TradeSkillMaster region-wide market value for comparison, not a current listing.'}[name],
   inputSchema: {type: 'object', properties: {
@@ -111,6 +111,20 @@ export const tools = Object.entries(groups).map(([name, {question, title, views}
 })).concat(cardDescriptor)
 const toolViews = Object.fromEntries(tools.map(({name, inputSchema}) => [name, inputSchema.properties.view.enum]))
 
+// Keep the flat v0.4.0 tools discoverable for cached clients, after the grouped tools.
+const shippedAliases = [
+  'attunements', 'craft_plan', 'dungeon_log', 'farm_report', 'gear_upgrades', 'income',
+  'live_status', 'loadout_audit', 'my_auctions', 'my_combat', 'net_worth', 'next_steps',
+  'price', 'price_history', 'pvp_status', 'quest_chain', 'quests', 'raid_ready',
+  'reputation', 'reputation_plan', 'summary', 'talents', 'upgrade_per_gold', 'vendor_flips', 'whoami',
+]
+export const listedTools = tools.concat(shippedAliases.map(name => {
+  const tool = byName.get(name)
+  return {...tool, annotations: {
+    title: tool.title, readOnlyHint: true, destructiveHint: false, openWorldHint: false,
+  }}
+}))
+
 export function resolveTool(name, args) {
   if (name === cardTool.name) {
     if (typeof args.view !== 'string' || !Object.hasOwn(cardViews, args.view) ||
@@ -172,11 +186,13 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   const catalog = snapshot?.auctionItems
   const zh = args.lang === 'zh'
   const names = itemNames(liveChar, cached, args, db, {...catalog?.itemNames, ...(zh ? catalog?.itemNamesZh : {})})
-  const items = [...held.keys()].sort((a, b) => a - b).slice(offset, end).map(id => ({id,
-    name: (zh ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.n || db?.names?.items?.[id]
-      : englishItem(db, id, names[id], catalog?.itemNamesZh?.[id])) ?? null,
-    ...(mail ? mailItem(held.get(id)) : {count: held.get(id)}),
-  }))
+  const items = [...held.keys()].sort((a, b) => a - b).slice(offset, end).map(id => {
+    const name = zh ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || names[id] || db?.items?.[id]?.n || db?.names?.items?.[id]
+      : englishItem(db, id, names[id], catalog?.itemNamesZh?.[id])
+    // Keep a full page within the response budget even for long, escaped item names.
+    return {id, name: typeof name === 'string' ? Array.from(name.slice(0, 200)).slice(0, 100).join('') : null,
+      ...(mail ? mailItem(held.get(id)) : {count: held.get(id)})}
+  })
   const {src, as_of} = capture.meta
   return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}),
     ...(mail && capture.money ? {money: capture.money} : {}),

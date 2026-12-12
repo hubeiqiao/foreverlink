@@ -1,6 +1,6 @@
 import w from '../server/worker.mjs'
 import {assembleState} from '../server/mcp-core.mjs'
-import {executeTool, tools} from '../server/tool-query.mjs'
+import {executeTool, listedTools} from '../server/tool-query.mjs'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import {fixture} from './eval/fixture.mjs'
@@ -17,7 +17,7 @@ const initialized = await rpc('initialize', {protocolVersion: '2025-11-25'})
 assert.ok(initialized.capabilities.tools)
 checkServerIcons(initialized.serverInfo, 'https://example.org')
 const listed = new Set((await rpc("tools/list")).tools.map(t => t.name))
-assert.deepEqual(listed, new Set(tools.map(t => t.name)))
+assert.deepEqual(listed, new Set(listedTools.map(t => t.name)))
 const strip = v => Array.isArray(v) ? v.map(strip) : v && typeof v === 'object'
   ? Object.fromEntries(Object.entries(v).filter(([k]) => !['src', 'as_of', 'why', 'evidence', 'origin', 'forever_verified'].includes(k)).map(([k, x]) => [k, strip(x)])) : v
 const c=d.characters.find(c=>Object.keys(d.markets[c.market]||{}).length),item=Object.keys(d.markets[c.market])[0]

@@ -1,7 +1,7 @@
 import data from './character.json' with {type: 'json'}
 import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import {assembleState, instructions, mergeMarket} from '../server/mcp-core.mjs'
-import {tools} from '../server/tool-query.mjs'
+import {listedTools} from '../server/tool-query.mjs'
 import {handleMcp} from '../server/worker.mjs'
 import {iconResponse} from '../server/icons.mjs'
 
@@ -14,7 +14,7 @@ const demo = {
   }),
   now: data.now,
   instructions: about + ' ' + instructions,
-  tools: tools.map(tool => ({
+  tools: listedTools.map(tool => ({
     ...tool, description: about + ' ' + tool.description, securitySchemes,
     _meta: {...tool._meta, securitySchemes},
   })),
