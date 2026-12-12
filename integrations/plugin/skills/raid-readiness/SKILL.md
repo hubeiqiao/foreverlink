@@ -9,7 +9,7 @@ description: Check whether the player's WoW Forever character is ready for a rai
 
 Call `character` with `view: "status"`. Read `feed.status`:
 
-- `live`, `game_closed` or `addon_silent`: continue, and say how old the data is.
+- `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then check what was saved, labelled as old.
 - `no_live_data`: the character may be linked from the Armory only, which has gear, talents, stats and professions but no bags, attunements, durability or ammo. Check what the Armory covers and name the rest as unknown.
 

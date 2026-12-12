@@ -3328,7 +3328,7 @@ await test('one newest socket handles a pull and a late reply does not extend th
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
   const tokens = await f.link(owner, client)
-  const at = Date.now() / 1000 - 20
+  const at = Date.now() / 1000 - 181
   await f.put('/live', owner.upload_token, {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
     currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
   const connect = async () => {
@@ -3359,7 +3359,11 @@ await test('one newest socket handles a pull and a late reply does not extend th
   const secondQuestion = ask()
   await stub.fixtureReleasePull(reads + 2)
   for (const response of await Promise.all([firstQuestion, secondQuestion])) {
-    assert.equal((await response.json()).result.structuredContent.feed.uploadedAt, new Date(at * 1000).toISOString())
+    const {feed} = (await response.json()).result.structuredContent
+    assert.equal(feed.uploadedAt, new Date(at * 1000).toISOString())
+    assert.equal(feed.status, 'capture_stale')
+    assert.ok(feed.companionHeartbeatAgeSeconds >= 181)
+    assert.doesNotMatch(feed.explain, /disconnected|offline|reconnect/i)
   }
   const lateAt = Date.now() / 1000
   await stub.fixtureLateReply(JSON.stringify({type: 'live', id, doc: {version: 1, updatedAt: lateAt,
