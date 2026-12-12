@@ -59,7 +59,28 @@ const downloadMacZh = await page('/zh' + macStart)
 const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
 for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
-  assert.doesNotMatch(html, /<video |"@type":"VideoObject"|<meta property="og:video"/)
+  assert.doesNotMatch(html, /"@type":"VideoObject"|<meta property="og:video"/)
+}
+for (const [lang, home, guide, expected] of [
+  ['en', en, guideEn, [/Connect ForeverLink in ChatGPT/, /new chat.*@.*ForeverLink.*name/, /Voice.*next to the message box/, /What should I sell today\?/]],
+  ['zh', zh, guideZh, [/在 ChatGPT 里连接 ForeverLink/, /新开一个对话.*@.*ForeverLink.*名字/, /输入框旁.*语音按钮/, /「今天拍卖行挂什么最赚？」/]],
+]) {
+  const voice = home.match(/<section id="voice">([\s\S]*?)<\/section>/)?.[1]
+  assert.ok(voice && home.indexOf(voice) > home.indexOf('class="hero"') && home.indexOf(voice) < home.indexOf('id="connect"'), lang)
+  assert.equal(home.match(/<video /g)?.length, 1)
+  assert.doesNotMatch(guide, /<video /)
+  const video = voice.match(/<video [^>]+>/)[0]
+  for (const attr of ['controls', 'playsinline', 'preload="none"', 'width="1080"', 'height="1440"',
+    `src="/media/voice-${lang}.mp4"`, `poster="/media/voice-${lang}.jpg"`]) assert.ok(video.includes(attr), attr)
+  assert.doesNotMatch(video, /autoplay/)
+  const list = /<ol class="steps voice-steps">(.*?)<\/ol>/s
+  const steps = voice.match(list)[1]
+  const panel = guide.split('<div class="panel p-chatgpt">')[1].split('<div class="panel ')[0]
+  assert.equal(panel.match(list)?.[1], steps, lang)
+  const items = [...steps.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1])
+  assert.equal(items.length, 4)
+  assert.match(items[0], /href="#app-chatgpt"/)
+  items.forEach((item, i) => assert.match(item, expected[i], lang))
 }
 const mainlandApps = /Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy/i
 for (const html of [en, guideEn]) assert.doesNotMatch(html, mainlandApps)
@@ -128,10 +149,9 @@ for (const [prefix, lang, win, mac, copy] of [
     assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
   }
 }
-const demoIds = ['gold', 'fight', 'ready', 'auction']
-for (const [home, guidePath, labels, question, answer, count, topics, lead, goldFirst, gameTitle, headings] of [
-  [en, '/guide', ['Gold', 'Boss fight', 'Raid prep', 'Auctions'], 'What should I craft for gold today?', 'Elixir of the Mongoose.', `All ${tools.length} tools are read-only`, ['crafting &amp; auction prices', 'boss fight review', 'raid readiness', 'auctions'], /Ask ChatGPT, Claude, Gemini or Grok/, 'plan gold-making, review boss fights', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask']],
-  [zh, '/zh/guide', ['赚金币', '首领战复盘', '团本准备', '拍卖行'], '今天做什么最赚钱？', '做猫鼬药剂。', `${tools.length} 个工具全部只读`, ['制造与拍卖行价格', '首领战复盘', '团本准备', '拍卖行'], /让豆包、Kimi 工作、ChatGPT 或 Claude/, '规划赚金币、复盘首领战', '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问']],
+for (const [home, guidePath, count, gameTitle, headings] of [
+  [en, '/guide', `All ${tools.length} tools are read-only`, 'WoW Forever', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear']],
+  [zh, '/zh/guide', `${tools.length} 个工具全部只读`, '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -141,31 +161,32 @@ for (const [home, guidePath, labels, question, answer, count, topics, lead, gold
   assert.doesNotMatch(hero, /windows-next|mac-command|hero-mac|data-downloaded|ForeverLinkSetup\.exe|\/guide\/install-/)
   assert.doesNotMatch(hero, /href="#hosting"|class="(?:quick-start|connect-steps|check)"/)
   assert.doesNotMatch(hero, /github\.com/)
-  assert.deepEqual([...hero.matchAll(/<label for="demo-([a-z]+)">([^<]+)<\/label>/g)]
-    .map(([, id, label]) => [id, label]), demoIds.map((id, i) => [id, labels[i]]))
-  assert.match(hero, /id="demo-gold"[^>]* checked>/)
-  const gold = hero.split('id="demo-panel-gold">')[1].split('</ul>')[0]
-  assert.ok(gold.includes(`<div class="bubble">${question}</div>`))
-  assert.ok(gold.includes(`<p class="ans"><strong>${answer}</strong>`))
-  assert.ok(hero.includes(`<span class="sample">${home === en ? 'Sample data' : '演示数据'} · Demohunter</span>`))
-  const goldEvidence = home === en
-    ? ['Alchemy 300, know the recipe', 'herbs for 8 in your bank', '1g 20s each', '70s profit per craft',
-      'You sold about 20 there in the last 24 hours', 'Post 8 today', '~20 sold · 6 listed', '~5g 60s']
-    : ['炼金术 300，已经学会配方', '银行里的草药够做 8 瓶', '每瓶约 1 金 20 银', '每瓶约赚 70 银',
-      '你过去 24 小时在这里卖了约 20 瓶', '今天挂 8 瓶正好', '约 20 瓶 · 在售 6 瓶', '约 5 金 60 银']
-  for (const evidence of goldEvidence) assert.ok(gold.includes(evidence), evidence)
-  assert.equal((gold.match(/<li>/g) ?? []).length, 3)
-  const fight = hero.split('id="demo-panel-fight">')[1].split('</ul>')[0]
-  assert.match(fight, /Flame Breath|烈焰吐息/)
-  assert.match(fight, /<b class="">568<\/b>/)
-  assert.doesNotMatch(hero, /3:42|3 分 42 秒|2:58|74%/)
-  assert.doesNotMatch(hero, /class="(?:feats|sheet|beam|drift|embers)"/)
   const lang = home === en ? 'en' : 'zh'
   const intro = hero.match(/<p class="sub">(.*?)<\/p>/)[1]
-  assert.match(intro, lead)
-  assert.ok(intro.includes(goldFirst), lang)
+  assert.equal(hero.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''),
+    lang === 'en' ? 'Ask ChatGPT about your character' : '边玩边问 ChatGPT')
+  assert.match(intro, lang === 'en' ? /Type or talk while you play/ : /打字或说话/)
+  const [voiceName, question, reply, watch, sample] = lang === 'en'
+    ? ['ChatGPT Voice', 'When can I get my 18-slot bag?',
+      "You're very close. You're Friendly with Barkskin Burrow at <strong>4,305 / 6,000</strong> with 69 beads. After your last two quests you only need <strong>120 more reputation</strong>.",
+      'Watch the voice chat', 'What should I sell today?']
+    : ['ChatGPT 语音', '那我现在的命中是够的吗？',
+      '够了。算上装备和修正，你总共有 <strong>10.8%</strong> 命中。猎人打 63 级团本 Boss 只要 <strong>8%</strong> 就够了。',
+      '看语音实录', '今天拍卖行挂什么最赚？']
+  assert.doesNotMatch(hero, /<img\b|voice-chat-|class="excerpt"/)
+  assert.ok(hero.includes(`</svg>${voiceName}<svg`))
+  assert.ok(hero.includes(`<dd class="question">${question}</dd>`))
+  assert.ok(hero.includes(`<dd class="reply">${reply}</dd>`))
+  assert.equal(hero.match(/<a class="watch" href="#voice">.*?<\/svg>(.*?)<\/a>/s)?.[1], watch)
+  const journey = home.match(/<ol class="wrap journey">([\s\S]*?)<\/ol>/)[1]
+  assert.deepEqual([...journey.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]),
+    [guidePath + '#install', '#connect', guidePath + '#guide-ask'])
+  assert.equal((journey.match(/<img src="\/guide\/[^"]+"[^>]+loading="lazy"/g) ?? []).length, 2)
+  assert.doesNotMatch(journey, /\/guide\/ask-/)
+  assert.ok(journey.includes(`<span class="question">${sample}</span>`))
+  assert.ok(journey.includes('<span class="linked">✓ ForeverLink</span>'))
+  assert.doesNotMatch(hero + journey, /\bMCP\b|OAuth|demo-panel|class="chat |<small>/i)
   const description = home.match(/<meta name="description" content="([^"]+)">/)[1]
-  assert.ok(description.includes(goldFirst), lang)
   assert.ok(home.includes(`<meta property="og:description" content="${description}">`), lang)
   assert.ok(intro.includes(`<span class="game-title">${gameTitle}</span>`), lang)
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
@@ -178,12 +199,8 @@ for (const [home, guidePath, labels, question, answer, count, topics, lead, gold
   assert.ok(connect.includes(`<a href="${prefix}${windowsStart}">Windows</a> · <a href="${prefix}${macStart}">Mac</a>`), lang)
   assert.doesNotMatch(connect, /name="src"|class="seg"|install-options/, lang)
   assert.match(home, lang === 'en' ? /href="\/#hosting">Self-host<\/a>/ : /href="\/zh#hosting">自部署<\/a>/)
-  for (const topic of topics) {
-    assert.ok(hero.includes(`ForeverLink · ${topic} · ${lang === 'en' ? 'read-only' : '只读'}`), topic)
-  }
-  assert.doesNotMatch(hero, /combat · encounters/)
   assert.doesNotMatch(home, /id="(?:answers|how|addons)"|class="ledger"|class="pipe"/, lang)
-  assert.equal((home.match(/<section /g) ?? []).length, 4, 'hero, connect, hosting and FAQ only')
+  assert.ok(home.indexOf(journey) > home.indexOf(hero) && home.indexOf(journey) < home.indexOf('id="voice"'), lang)
   assert.ok(home.includes(count), count)
   const macGuide = await page(guidePath + '?os=mac#install')
   assert.match(macGuide, /id="install"/)
@@ -218,6 +235,9 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, restart
   },
 ]) {
   const intro = guide.match(/<div class="guide-intro">([\s\S]*?)<\/div>/)[1]
+  for (const anchor of ['install', 'guide-assistant', 'guide-ask']) {
+    assert.ok(intro.includes(`href="#${anchor}"`) && guide.includes(`id="${anchor}"`), anchor)
+  }
   const link = `${homePath}?source=armory#start`
   assert.ok(intro.includes(`href="${link}"`), lang)
   const armoryHome = await page(link)
@@ -308,6 +328,9 @@ async function checkSetupInChrome() {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url())
         if (url.origin !== origin) return route.abort()
+        if (/^\/guide\/(download|mac1|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
+          return route.fulfill({contentType: 'image/webp', body: await readFile(new URL('../site/public' + url.pathname, import.meta.url))})
+        }
         if (url.pathname === '/download/windows') {
           return route.fulfill({body: 'synthetic installer fixture', headers: {
             'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="ForeverLinkSetup.exe"',
@@ -368,44 +391,30 @@ async function checkSetupInChrome() {
           }
           await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
         }
-        const answer = homepage.locator('#demo-panel-gold .ans')
-        assert.ok(await answer.isVisible(), path)
-        if (reducedMotion !== 'reduce') {
-          assert.ok(await homepage.locator('.rot').evaluate(el => {
-            const animation = el.getAnimations()[0]
-            const clip = el.parentElement.getBoundingClientRect()
-            const rows = [...el.children]
-            animation.pause()
-            return [0, 2999, 3000, 5999, 6000, 8999, 9000, 11999].every(time => {
-              animation.currentTime = time
-              const visible = rows.filter(row => {
-                const box = row.getBoundingClientRect()
-                return box.bottom > clip.top + 0.1 && box.top < clip.bottom - 0.1
-              })
-              return visible.length === 1 && visible[0] === rows[Math.floor(time / 3000)]
-            })
-          }), path)
+        assert.ok(await homepage.locator('.hero h1 > *').evaluateAll(phrases => phrases.length === 2 &&
+          phrases.every(phrase => phrase.getClientRects().length === 1 && phrase.getBoundingClientRect().right <= innerWidth)), path)
+        assert.equal(await homepage.locator('.journey a').count(), 3)
+        const sizes = await homepage.locator('.transcript dd, .reply strong, .scene-ask .question, .scene-ask .linked')
+          .evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))
+        assert.equal(sizes.length, 6)
+        assert.ok(sizes.slice(0, 4).every(size => size >= (width === 375 ? 16 : 18)), 'Voice transcript text')
+        assert.ok(sizes[4] >= 16 && sizes[5] >= 12, 'Question and connection chip')
+        if (width === 375) {
+          // Scale the original setup labels (26 px for download/Terminal and 22 px for Connect) with the crop.
+          const labels = await homepage.locator('.journey .scene img').evaluateAll(images => Promise.all(images.map(async (img, i) => {
+            img.loading = 'eager'
+            await img.decode()
+            return (i === 0 ? 26 : 22) * img.getBoundingClientRect().width / img.naturalWidth
+          })))
+          assert.ok(labels.length === 2 && labels.every(size => size >= 12), 'Setup labels at phone width')
         }
-        assert.ok(await answer.evaluate(el => {
-          const style = getComputedStyle(el)
-          return style.animationName === 'none' && style.opacity === '1' &&
-            getComputedStyle(el.closest('.chat')).animationName === 'none' &&
-            getComputedStyle(el.closest('.chat')).opacity === '1'
-        }), path)
+        assert.equal(await homepage.locator('.scene-download img').getAttribute('src'),
+          `/guide/${os === 'mac' ? 'mac1' : 'download'}-${path === '/' ? 'en' : 'zh'}.webp`, path)
         assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
-        for (const id of ['fight', 'ready', 'auction', 'gold']) {
-          await homepage.locator(`label[for="demo-${id}"]`).click()
-          const panels = homepage.locator('.demo:visible')
-          assert.equal(await panels.count(), 1, path)
-          assert.equal(await panels.getAttribute('id'), `demo-panel-${id}`, path)
-          assert.ok(await panels.evaluate(panel => panel.scrollWidth <= panel.clientWidth), path)
-        }
         if (width === 375) {
           assert.ok(await homepage.locator('.top .nav-guide').isVisible(), path)
           assert.equal(await homepage.locator('.top nav a[href$="#hosting"]').isVisible(), false, path)
         }
-        await homepage.locator('#demo-gold').press('ArrowRight')
-        assert.ok(await homepage.locator('#demo-panel-fight').isVisible(), path)
         if (os === 'windows') {
           const [download] = await Promise.all([homepage.waitForEvent('download'), cta.click()])
           assert.equal(download.suggestedFilename(), 'ForeverLinkSetup.exe')
@@ -469,7 +478,7 @@ async function checkSetupInChrome() {
           const broken = new Set()
           for (const tab of tabs) {
             tab.checked = true
-            for (const phrase of document.querySelectorAll('.block-title em')) {
+            for (const phrase of document.querySelectorAll('.block-title em, #voice .block-title span')) {
               const lines = phrase.getClientRects()
               if (!lines.length) continue
               const column = phrase.closest('.block-text').getBoundingClientRect()
@@ -481,7 +490,7 @@ async function checkSetupInChrome() {
           for (const tab of checked) tab.checked = true
           return [...broken]
         })
-        assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: gold heading phrases stay on one line and fit`)
+        assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: heading phrases stay on one line and fit`)
         assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
         await rendered.locator('label[for="app-gemini"]').click()
         const button = rendered.locator('.p-gemini .url .copy-button')
@@ -503,7 +512,16 @@ async function checkSetupInChrome() {
             const availableHeight = address.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
             return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
           })), path)
-        await rendered.locator('label[for="app-chatgpt"]').click()
+        if (path === '/' || path === '/zh') {
+          const video = await rendered.locator('#voice video').boundingBox()
+          assert.ok(Math.abs(video.width * 4 / 3 - video.height) < 1, path)
+          await rendered.locator('#voice a').click()
+          assert.ok(await rendered.locator('#app-chatgpt').isChecked(), path)
+        } else {
+          await rendered.locator('label[for="app-chatgpt"]').click()
+          await rendered.locator('.p-chatgpt summary').click()
+          assert.ok(await rendered.locator('.p-chatgpt .voice-steps').isVisible(), path)
+        }
         const chatgptPanel = rendered.locator('.p-chatgpt')
         const chatgptCopy = chatgptPanel.locator('.url .copy-button')
         assert.ok(await chatgptPanel.isVisible(), path)
@@ -521,10 +539,22 @@ async function checkSetupInChrome() {
         assert.ok(await appTabs.locator('label').evaluateAll((labels, hit) =>
           labels.every(label => label.offsetHeight >= hit && label.offsetWidth >= hit), hit), path)
         if (path === '/' || path === '/zh') {
-          const hostCards = rendered.locator('.host-option')
-          const first = await hostCards.first().boundingBox()
-          const second = await hostCards.nth(1).boundingBox()
-          assert.equal(first.y === second.y, viewportWidth === 1440, path)
+          const instructions = chatgptPanel.locator('.instructions')
+          await rendered.locator('label[for="app-chatgpt"]').click()
+          assert.equal(await instructions.locator('.steps').isVisible(), false)
+          await instructions.locator('summary').click()
+          assert.ok(await instructions.locator('.steps').isVisible())
+          if (viewportWidth === 1440) {
+            await rendered.locator('nav a[href$="#hosting"]').click()
+            await rendered.locator('#hosting details[open]').waitFor()
+          } else {
+            await rendered.locator('#hosting summary').click()
+          }
+          // The hosting anchor can still be scrolling. Measure both cards in one frame.
+          const tops = await rendered.locator('.host-option').evaluateAll(cards =>
+            cards.map(card => card.getBoundingClientRect().top))
+          assert.equal(tops.length, 2)
+          assert.equal(tops[0] === tops[1], viewportWidth === 1440, path)
           for (const [kind, expected] of hostingSnippets) {
             const block = rendered.locator(`#hosting .copy-${kind}`)
             const pre = block.locator('pre')
@@ -571,7 +601,7 @@ async function checkSetupInChrome() {
       }
       await rendered.context().close()
     }
-    console.log('site browser ok: bilingual 375/1440 px platform links, installer pages and no-JS downloads, demos, setup and hosting')
+    console.log('site browser ok: bilingual 375/1440 px platform links, installer pages and no-JS downloads, voice and illustrated setup and hosting')
   } finally {
     await browser.close()
   }
@@ -580,14 +610,14 @@ async function checkSetupInChrome() {
 const pictureGuides = [
   {
     html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
-    apps: [],
-    headings: ['Install the helper', 'ChatGPT: add ForeverLink', 'Approve on your computer', 'Just ask'],
+    apps: ['chatgpt'],
+    headings: ['Install ForeverLink', 'ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear'],
     disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
-    apps: ['doubao', 'kimi'],
-    headings: ['安装 ForeverLink 客户端', '豆包：添加 ForeverLink', '在电脑上批准', '好了，直接问'],
+    apps: ['doubao', 'kimi', 'chatgpt'],
+    headings: ['安装 ForeverLink 客户端', '豆包：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
@@ -616,7 +646,7 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   const homeHtml = home === '/' ? en : zh
   assert.ok(homeHtml.includes(`<a class="nav-guide" href="${path}"`), 'home desktop nav links to the picture guide')
   const images = html.match(/<img src="\/guide\/[^>]*>/g) ?? []
-  const imageIds = ['install', 'mac1', ...apps, 'ask']
+  const imageIds = ['install', 'mac1', ...apps, 'ask', 'consent']
   assert.equal(images.length, imageIds.length, path)
   for (const id of imageIds) {
     const src = `/guide/${id}-${lang}.webp`
@@ -629,7 +659,7 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   const guideHeadings = [...html.matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
   assert.deepEqual([guideHeadings[0], guideHeadings[2], ...guideHeadings.slice(-2)], headings, path)
   assert.doesNotMatch(html, /class="guide-(?:heading|row|art)"/, path)
-  assert.doesNotMatch(html, /src="\/guide\/(?:approve|consent|trouble|qwen)-/, path)
+  assert.doesNotMatch(html, /src="\/guide\/(?:approve|trouble|qwen)-/, path)
   assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
   assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
@@ -669,8 +699,6 @@ assert.match(en, /<html lang="en">/)
 assert.match(zh, /<html lang="zh-CN">/)
 assert.match(privacy, /<html lang="zh-CN">/)
 assert.doesNotMatch(en, /read-only and live|>live</i, 'say near-live, not live')
-assert.match(en, /<h1>.*<span class="wf">WoW Forever<\/span>.*<\/h1>/s)
-assert.match(zh, /<h1>.*<span class="wf">魔兽世界：无限<\/span>.*<\/h1>/s)
 assert.ok(!zh.replace(/<script[\s\S]*?<\/script>|<head>[\s\S]*?<\/head>/g, '').includes('WoW Forever'), 'zh body uses 魔兽世界：无限')
 for (const html of [en, zh]) {
   const ldJson = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])
@@ -830,8 +858,8 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 }
 
 for (const [lang, home, guide, [approve, allow, finish, summary, fallback]] of [
-  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', '<span class="fake-btn">Connect</span>', 'Approval didn’t work?', 'click <strong>Continue</strong>, then <strong>Allow read access</strong>']],
-  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '<span class="fake-btn">连接</span>', '批准没成功？', '点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>']],
+  ['en', en, guideEn, ['Approve on this computer', 'Allow and connect', '<span class="action-name">Connect</span>', 'Approval didn’t work?', 'click <strong>Continue</strong>, then <strong>Allow read access</strong>']],
+  ['zh', zh, guideZh, ['在这台电脑上批准', '允许并连接', '<span class="action-name">连接</span>', '批准没成功？', '点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>']],
 ]) {
   for (const html of [home, guide]) {
     const screens = html.match(/<ol class="screens">([\s\S]*?)<\/ol>/)[1]

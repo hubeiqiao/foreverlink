@@ -22,6 +22,8 @@ export function copyUrl(lang, label, url) {
   return `<div class="url"><small>${label}</small>${copyValue(lang, 'url', url)}</div>`
 }
 
+export const auctionQuestion = {en: 'What should I sell today?', zh: '今天拍卖行挂什么最赚？'}
+
 export const chatgptSetup = {
   en: {
     requirement: 'Needs a paid ChatGPT plan. On the free plan, use Claude instead.',
@@ -31,6 +33,13 @@ export const chatgptSetup = {
       'Select <strong>Install</strong> if prompted, then <strong>Connect</strong>.',
     ],
     desktop: 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.',
+    voiceTitle: 'Use ChatGPT Voice',
+    voiceSteps: [
+      '<a href="#app-chatgpt">Connect ForeverLink in ChatGPT</a>.',
+      'In a new chat, type <code>@</code> and choose <strong>ForeverLink</strong> or the name you gave it.',
+      'Tap the <strong>Voice</strong> button next to the message box.',
+      `Ask as you play, “${auctionQuestion.en}”`,
+    ],
   },
   zh: {
     requirement: '需要 ChatGPT 付费账号。没有的话，可以用豆包或 Claude。',
@@ -40,7 +49,18 @@ export const chatgptSetup = {
       '如果出现 <strong>Install</strong> 就点击它，再点 <strong>Connect</strong>。',
     ],
     desktop: '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。',
+    voiceTitle: '用 ChatGPT 语音提问',
+    voiceSteps: [
+      '<a href="#app-chatgpt">在 ChatGPT 里连接 ForeverLink</a>。',
+      '新开一个对话，输入 <code>@</code>，选择 <strong>ForeverLink</strong> 或你给它起的名字。',
+      '点输入框旁的<strong>语音按钮</strong>。',
+      `边玩边问「${auctionQuestion.zh}」`,
+    ],
   },
+}
+
+export function voiceSteps(lang) {
+  return `<ol class="steps voice-steps">${chatgptSetup[lang].voiceSteps.map(step => `<li>${step}</li>`).join('')}</ol>`
 }
 
 const geminiRequirement = {
@@ -135,39 +155,45 @@ export const disclosure = (summary, lines, attributes = '') =>
 // Labels match the cloud consent page and the local helper page.
 const flowCopy = {
   en: {
-    picker: 'Choose your AI',
+    picker: 'Choose your app',
+    instructions: 'How to add it',
+    examples: 'More questions to try',
+    consentAlt: 'Allow read access after entering a pairing code',
     add: name => `${name}: <em>add ForeverLink</em>`,
-    helper: (windows, mac) => `Helper installed? Continue below. Not yet: <a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
-    approve: 'Approve <em>on your computer</em>',
-    approveLine: 'On the computer where you play.',
-    consent: 'Connect ForeverLink to ChatGPT',
+    helper: (windows, mac) => `Need the client? <a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
+    approve: 'Allow <em>read access</em>',
+    approveLine: 'Check the character on your gaming computer before you approve.',
+    consent: 'In your browser',
     approveButton: 'Approve on this computer',
-    helperTitle: 'ChatGPT wants to connect',
+    helperTitle: 'In the ForeverLink client',
     character: 'Level 60 Hunter',
     allow: 'Allow and connect',
     stuck: 'Approval didn’t work?',
     pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink Pairing</strong> from the desktop and get a pairing code.',
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
-    ask: 'Just <em>ask</em>',
-    askLine: 'Start a new chat and ask about your character. In ChatGPT, type <code>@</code> and pick ForeverLink (or the name you chose).',
+    ask: 'Ask about <em>your gear</em>',
+    askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink (or the name you gave it).',
     askAlt: 'A chat answer about Demohunter’s gear, marked ForeverLink · read-only',
   },
   zh: {
-    picker: '选择你的 AI',
+    picker: '选择你用的 AI 应用',
+    instructions: '查看添加步骤',
+    examples: '还可以这样问',
+    consentAlt: '输入配对码后，核对角色并允许读取',
     add: name => `${name}：<em>添加 ForeverLink</em>`,
-    helper: (windows, mac) => `已装好 ForeverLink 客户端？直接往下。还没装：<a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
-    approve: '在电脑上<em>批准</em>',
-    approveLine: '在玩游戏的电脑上操作。',
-    consent: '将 ForeverLink 连接到 ChatGPT',
+    helper: (windows, mac) => `安装 ForeverLink 客户端：<a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
+    approve: '允许读取<em>角色数据</em>',
+    approveLine: '在玩游戏的电脑上核对角色，确认无误再批准。',
+    consent: '浏览器授权页',
     approveButton: '在这台电脑上批准',
-    helperTitle: 'ChatGPT 想连接',
+    helperTitle: 'ForeverLink 客户端',
     character: '60 级猎人',
     allow: '允许并连接',
     stuck: '批准没成功？',
     pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
-    ask: '好了，<em>直接问</em>',
-    askLine: '新开一个对话，问问你的角色。在 ChatGPT 中，输入 <code>@</code> 并选择 ForeverLink（或你填写的名称）。',
+    ask: '试着问问<em>你的装备</em>',
+    askLine: '新开对话。豆包选「工作」模式。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink（或你填写的名称）。',
     askAlt: '示例对话：回答上方显示 ForeverLink · 只读，内容是 Demohunter 的装备',
   },
 }
@@ -175,39 +201,54 @@ const flowCopy = {
 function approvalScreens(c) {
   const character = `<span class="char"><b>Demohunter</b> · ${c.character}</span>`
   return `<ol class="screens">
-    <li class="screen"><span class="addr">mcp.wowforeverlink.com</span><strong>${c.consent}</strong><span class="fake-btn">${c.approveButton}</span></li>
-    <li class="screen local"><span class="addr">127.0.0.1:47615</span><strong>${c.helperTitle}</strong>${character}<span class="fake-btn">${c.allow}</span></li>
+    <li class="screen"><strong>${c.consent}</strong><span class="addr">mcp.wowforeverlink.com</span><span class="action-name">${c.approveButton}</span></li>
+    <li class="screen local"><strong>${c.helperTitle}</strong><span class="addr">127.0.0.1:47615</span>${character}<span class="action-name">${c.allow}</span></li>
   </ol>`
 }
 
 export function approvalBlock(lang, tag = 'h3') {
   const c = flowCopy[lang]
-  return block({tag, title: c.approve, line: c.approveLine, aside: disclosure(c.stuck, c.pairing), visual: approvalScreens(c), cls: 'approval'})
+  const fallback = disclosure(c.stuck, [...c.pairing, guideShot('consent', lang, c.consentAlt)])
+  return block({tag, title: c.approve, line: c.approveLine, aside: fallback, visual: approvalScreens(c), cls: 'approval'})
+}
+
+const guideShot = (id, lang, alt) => {
+  const src = `/guide/${id}-${lang}.webp`
+  return `<a class="enlarge" href="${src}"><img src="${src}" width="1024" height="512" loading="lazy" alt="${alt}"></a>`
 }
 
 // The sample chat, cropped to its card.
-const askShot = (lang, alt) => `<div class="shot crop-ask"><img src="/guide/ask-${lang}.webp" width="1024" height="512" loading="lazy" alt="${alt}"></div>`
+const askShot = (lang, alt) => `<div class="shot crop-ask">${guideShot('ask', lang, alt)}</div>`
 
-export function askBlock(lang, {tag = 'h3', line, chips = []} = {}) {
+export function askBlock(lang, {tag = 'h3', chips = []} = {}) {
   const c = flowCopy[lang]
-  const examples = chips.length ? `<ul class="chips">${chips.map(chip => `<li>${chip}</li>`).join('')}</ul>` : ''
-  return block({tag, title: c.ask, line: line ?? c.askLine, aside: examples, visual: askShot(lang, c.askAlt), cls: 'ask'})
+  const examples = chips.length ? `<details class="more-line"><summary>${c.examples}</summary><ul class="chips">${chips.map(chip => `<li>${chip}</li>`).join('')}</ul></details>` : ''
+  return block({tag, title: c.ask, line: c.askLine, aside: examples, visual: askShot(lang, c.askAlt), cls: 'ask'})
 }
 
 // Assistants whose setup asks you to paste the server URL get it next to their steps.
 const needsUrl = new Set(['chatgpt', 'gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
 
-export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', pictures = {}, helper = true}) {
+export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', guide = false}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const c = flowCopy[lang]
   const prefix = lang === 'en' ? '' : '/zh'
-  const line = helper ? c.helper(prefix + '/download/windows/start', prefix + '/download/mac/start') : ''
+  const line = guide ? '' : c.helper(prefix + '/download/windows/start', prefix + '/download/mac/start')
   const panel = id => {
     const name = t.appNames[id]
     const requirement = appRequirement(lang, id)
-    const card = `<div class="card add-card">${requirement ? `<p class="fallback">${requirement}</p>` : ''}${needsUrl.has(id) ? copyUrl(lang, t.urlLabel, mcpUrl) : ''}<ol class="steps">${t.apps[id].map(step => `<li>${step}</li>`).join('')}</ol>${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}<a class="btn ghost" href="${appHref(id)}" rel="noopener">${logos[id]}${t.open(name)} ↗</a></div>`
-    const picture = pictures[id]
-    return `<div class="panel p-${id}">${block({tag, title: c.add(name), line, aside: picture ? card : '', visual: picture ?? card, cls: picture ? 'pictured' : ''})}</div>`
+    const steps = `<ol class="steps">${t.apps[id].map(step => `<li>${step}</li>`).join('')}</ol>${t.fallback[id] ? `<p class="fallback">${t.fallback[id]}</p>` : ''}`
+    const card = `<div class="card add-card">
+      ${requirement ? `<p class="fallback">${requirement}</p>` : ''}
+      ${needsUrl.has(id) ? copyUrl(lang, t.urlLabel, mcpUrl) : ''}
+      ${guide ? steps : `<details class="more-line instructions"><summary>${c.instructions}</summary>${steps}</details>`}
+      <a class="btn ghost" href="${appHref(id)}" rel="noopener">${logos[id]}${t.open(name)} ↗</a>
+    </div>`
+    const alt = guideCopy[lang].pictures[id]
+    const picture = alt ? `<div class="shot">${guideShot(id, lang, alt)}</div>` : null
+    const voice = guide && id === 'chatgpt'
+      ? `<details class="more-line"><summary>${chatgptSetup[lang].voiceTitle}</summary>${voiceSteps(lang)}</details>` : ''
+    return `<div class="panel p-${id}">${block({tag, title: c.add(name), line, aside: picture ? card : '', visual: (picture ?? card) + voice, cls: picture ? 'pictured' : ''})}</div>`
   }
   return `<div class="tabs connect-flow" role="group" aria-label="${c.picker}">
     ${ids.map((id, i) => `<input class="sr" type="radio" name="app" id="app-${id}"${i ? '' : ' checked'}>`).join('')}
@@ -224,19 +265,20 @@ export const guideCopy = {
     description: 'Install the helper, add ForeverLink to your AI, and approve access on the computer where you play. Your assistant gets read-only access to your WoW Forever character.',
     armory: 'No install? Try the Armory',
     hosting: 'Self-host or run locally',
+    links: ['Install', 'Connect', 'Ask'],
     os: 'Operating system',
-    install: 'Install <em>the helper</em>',
+    install: 'Install <em>ForeverLink</em>',
     windows: 'Open <strong>ForeverLinkSetup.exe</strong>. If SmartScreen appears, click <strong>More info</strong> → <strong>Run anyway</strong>.',
     windowsButton: 'Download ForeverLinkSetup.exe',
     windowsArt: 'Windows SmartScreen highlights More info and Run anyway',
-    mac: 'Open Terminal, paste this line and press <strong>Return</strong>.',
+    mac: 'Press <strong>⌘ Space</strong> to find Terminal. Open it, paste this command and press <strong>Return</strong>.',
     macArt: 'Spotlight search shows how to open Terminal',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
     craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     stuck: 'Stuck?',
     trouble: ['Character missing? Log in to the character you want to connect and type <code>/reload</code>.',
       'No character data? Turn on the ForeverLink connector in the chat, or type <code>/flk guide</code> in WoW.'],
-    pictures: {},
+    pictures: {chatgpt: 'ChatGPT setup with the server URL, Create, Install and Connect highlighted'},
   },
   zh: {
     title: 'ForeverLink 新手教程',
@@ -244,20 +286,21 @@ export const guideCopy = {
     description: '先安装 ForeverLink 客户端，再把 ForeverLink 加到 AI，最后在玩游戏的电脑上批准。AI 只能读取你的《魔兽世界：无限》角色数据。',
     armory: '暂时不想装？先用英雄榜',
     hosting: '自部署或纯本地',
+    links: ['安装', '连接', '提问'],
     os: '操作系统',
     install: '安装 <em>ForeverLink 客户端</em>',
     windows: '打开 <strong>ForeverLinkSetup.exe</strong>。如果弹出安全提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
     windowsButton: '下载 ForeverLinkSetup.exe',
     windowsArt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮',
-    mac: '打开「终端」，粘贴这行命令并按<strong>回车</strong>。',
+    mac: '按 <strong>⌘ 空格</strong> 搜索并打开「终端」，粘贴命令后按<strong>回车</strong>。',
     macArt: '在 Spotlight 中搜索并打开「终端」',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
-    askLine: '新开一个对话。豆包先选<strong>「工作」</strong>模式。ChatGPT 输入 <code>@</code>，再选 ForeverLink（或你填写的名称）。',
     craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     stuck: '卡住了？',
     trouble: ['没找到角色？登录要连接的角色，输入 <code>/reload</code>。',
       '回答里没有角色数据？在对话里启用 ForeverLink，或在游戏里输入 <code>/flk guide</code>。'],
     pictures: {
+      chatgpt: 'ChatGPT 添加页面，标出服务器地址、创建、安装和连接按钮',
       doubao: '豆包电脑版的自定义连接器表单和「去授权」按钮',
       kimi: 'Kimi 工作依次展示创建插件、发送提示词和安装 ForeverLink',
     },
@@ -267,26 +310,25 @@ export const guideCopy = {
 export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windows'}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
-  const shot = (id, alt, lazy = true) => `<div class="shot"><img src="/guide/${id}-${lang}.webp" width="1024" height="512"${lazy ? ' loading="lazy"' : ''} alt="${alt}"></div>`
-  const pictures = Object.fromEntries(Object.entries(g.pictures).map(([id, alt]) => [id, shot(id, alt)]))
   const restart = `<p class="block-note">${g.restart}</p>`
   return `<main class="wrap guide">
   <div class="guide-intro"><h1>${g.heading}</h1>
+    <nav class="guide-map">${['install', 'guide-assistant', 'guide-ask'].map((id, i) => `<a href="#${id}">${g.links[i]}</a>`).join('')}</nav>
     <p class="quiet-links"><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
   <section class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
     <div class="panels">
       <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: g.windows, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
-      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: g.mac, aside: copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: shot('mac1', g.macArt)})}</div>
+      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: g.mac, aside: copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<div class="shot">${guideShot('mac1', lang, g.macArt)}</div>`})}</div>
     </div>
   </section>
   <section class="guide-step" id="guide-assistant">
-    ${connectFlow(t, {ids, logos, appHref, mcpUrl, tag: 'h2', pictures, helper: false})}
-    <p class="note">${otherAssistants[lang]}</p>
+    ${connectFlow(t, {ids, logos, appHref, mcpUrl, tag: 'h2', guide: true})}
+    ${disclosure(lang === 'en' ? 'Using a different app?' : '用的是其他应用？', [otherAssistants[lang]])}
   </section>
   <section class="guide-step" id="guide-ask">
-    ${askBlock(lang, {tag: 'h2', line: g.askLine, chips: [firstQuestion[lang], g.craft]})}
+    ${askBlock(lang, {tag: 'h2', chips: [firstQuestion[lang], g.craft]})}
   </section>
   <section class="guide-step" id="guide-trouble">
     ${disclosure(g.stuck, g.trouble)}
