@@ -44,7 +44,7 @@ const armoryTool = {
 
 const legacy = [newsTool, armoryTool, ...snapshotTools, ...liveTools, ...questTools, ...gearTools, ...contextTools, farmTool, ...companionTools]
 const groups = {
-  character: {question: 'Shows the character card on request and reads the player’s own WoW Forever character data: data sources and capture times, detail with crit and other stats, bags, bank, mailbox and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. The armory view reads the public official Armory page for the character linked at sign-in. Pass armory as name-surname to look up another public character for one call. ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
+  character: {question: 'Reads the player’s own WoW Forever character data: a summary with captured currencies, data sources and capture times, detail with crit and other stats, bags, bank, mailbox and equipment, live status, talents, the Hunter pet (pet abilities with ranks, pet bar autocast, pet talents, and the last pet seen when it is dismissed) and PvP status. Character overview and card requests use character_card with view overview. The armory view reads the public official Armory page for the character linked at sign-in. Pass armory as name-surname to look up another public character for one call. ForeverLink saves only a rate-limit timestamp for that lookup. The Armory updates only after logout and has no bags, bank, quests, auctions, currencies or live state. Equipped enchants include their verified effect.', title: 'Character', views: {
     sources: 'whoami', overview: 'summary', detail: 'character', status: 'live_status', talents: 'talents', pvp: 'pvp_status', armory: 'armory',
   }},
   journal: {question: 'Reads quest progress, quest chains, attunements, reputation standing and plans, suggested next steps, and recent official Blizzard news relevant to the character.', title: 'Quests & journal', views: {
@@ -60,14 +60,14 @@ const groups = {
   activity: {question: 'Reads recent farming sessions with income per location, and dungeon runs.', title: 'Play activity', views: {
     farm: 'farm_report', dungeon: 'dungeon_log',
   }},
-  readiness: {question: 'Reads hit percentage and raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo.', title: 'Raid readiness', views: {
+  readiness: {question: 'Reads hit percentage and raid preparation for a Forever raid, and audits the Hunter loadout: gear, enchants with their effects, abilities, action bars, macros and ammo. Raid readiness assessments use character_card with view raid.', title: 'Raid readiness', views: {
     raid: 'raid_ready', loadout: 'loadout_audit',
   }},
   combat: {question: 'Reads the player’s and pet’s performance in completed combat encounters: damage and DPS, casts and idle time, mana over the fight, damage taken and killing blows, boss versus adds damage, an anonymous rank within the group, and threat when the addon reported it. The group view breaks one encounter down by member of the player’s own party or raid: damage, healing, deaths, damage taken, interrupts, dispels and shared boss-ability hits, with an anonymous option.', title: 'Combat log', views: {encounters: 'my_combat', group: 'raid_combat'}},
   professions: {question: 'Reads profession ranks and learned recipes with reagents, including verified enchant effects and TradeSkillMaster region-wide reference prices for reagents when available.', title: 'Professions', views: {recipes: 'professions'}},
 }
 const viewHelp = {
-  sources: 'diagnose connection and data freshness', overview: 'show my character card',
+  sources: 'diagnose connection and data freshness', overview: 'read the captured character summary and currency balances',
   detail: 'read a section such as stats for melee or ranged crit, equipment, bags, bank or mail',
   status: 'check addon and companion status', talents: 'read talents and pet abilities',
   pvp: 'read honor and PvP rank', armory: 'read the public Armory profile',
@@ -86,6 +86,18 @@ const viewHelp = {
   group: 'break down one completed fight by group member', recipes: 'list profession ranks and learned recipes',
 }
 const byName = new Map(legacy.map(t => [t.name, t]))
+const cardViews = {overview: 'summary', raid: 'raid_ready'}
+const cardTitle = 'Character card'
+const cardDescriptor = {
+  ...cardTool, title: cardTitle,
+  description: 'Shows a visual overview of the player’s own WoW Forever character or a preparation checklist for a raid.',
+  inputSchema: {type: 'object', additionalProperties: false, required: ['view'], properties: {
+    view: {type: 'string', enum: Object.keys(cardViews),
+      description: 'overview: show the character summary card with gear and gold. raid: assess readiness for a raid and show the preparation checklist.'},
+    ...byName.get('raid_ready').inputSchema.properties,
+  }},
+  annotations: {title: cardTitle, readOnlyHint: true, destructiveHint: false, openWorldHint: false},
+}
 export const tools = Object.entries(groups).map(([name, {question, title, views}]) => ({
   name, title, description: question,
   inputSchema: {type: 'object', additionalProperties: false, properties: {
@@ -96,11 +108,15 @@ export const tools = Object.entries(groups).map(([name, {question, title, views}
   }},
   // character reads public Armory pages by name, so it reaches beyond the player's own account.
   annotations: {title, readOnlyHint: true, destructiveHint: false, openWorldHint: name === 'character'},
-  ...(name === 'character' ? cardTool : name === 'readiness' ? {outputSchema: cardTool.outputSchema} : {}),
-}))
-const toolViews = Object.fromEntries(Object.entries(groups).map(([name, {views}]) => [name, Object.keys(views)]))
+})).concat(cardDescriptor)
+const toolViews = Object.fromEntries(tools.map(({name, inputSchema}) => [name, inputSchema.properties.view.enum]))
 
 export function resolveTool(name, args) {
+  if (name === cardTool.name) {
+    if (typeof args.view !== 'string' || !Object.hasOwn(cardViews, args.view) ||
+        Object.keys(args).some(key => !Object.hasOwn(cardDescriptor.inputSchema.properties, key))) return null
+    return cardViews[args.view]
+  }
   const group = Object.hasOwn(groups, name) ? groups[name] : null
   if (group && args.view != null) return Object.hasOwn(group.views, args.view) ? group.views[args.view] : null
   if (byName.has(name)) return name

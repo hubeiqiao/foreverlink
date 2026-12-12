@@ -15,7 +15,7 @@ Call `character` with `view: "status"`. Read `feed.status`:
 
 ## Read readiness
 
-Call `readiness` with `view: "raid"` and `instance` set to the raid the player named. Without a name, use the next entry in `upcoming`, or list `raids` and ask which one.
+For a raid readiness assessment, call `character_card` with `view: "raid"`. For an individual check such as hit or attunement, or when the card tool is unavailable, call `readiness` with `view: "raid"`. Set `instance` to the raid the player named. Without a name, use the next entry in `upcoming`, or list `raids` and ask which one.
 
 - `status: "unverified_for_forever"` means the raid has no verified Forever entry. Say so; do not borrow requirements from other versions of the game.
 - Walk the `checklist`: `level`, `attunement`, `durability`, `ammo`, `pet`, `hit`. Report `ready` items in one line and spend the answer on the rest: `needs_level`, `missing_item`, `repair`, `empty`, `call_pet`, `feed_pet` and `unknown`.

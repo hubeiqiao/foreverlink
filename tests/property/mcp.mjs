@@ -39,7 +39,7 @@ function walk(value, parent, path = '') {
 
 test('observed_or_unknown and checkout_contract across all advertised views and aliases', () => {
   const random = rng(49394), seen = new Set()
-  assert.equal(tools.length, 8)
+  assert.equal(tools.length, 9)
   for (let i = 0; i < 20; i++) {
     const f = sample(i)
     const c = f.live.characters[f.id]
