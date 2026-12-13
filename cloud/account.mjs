@@ -7,6 +7,7 @@ import {background, clientFamily, startMetric} from '../server/usage-metrics.mjs
 import {reserveFeedback} from '../server/usage-store.mjs'
 import {usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
+import {auctionCoordinator, publicAuctionsEnabled} from './public-auctions.mjs'
 import {accessLifetime, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
@@ -119,8 +120,21 @@ export class CloudAccount extends DurableObject {
 
   get #kv() { return this.ctx.storage.kv }
 
-  // Only the shared region reference prices reach the account's state; it has no other bindings.
-  #live() { return this.#state ??= new LiveState(this.ctx, {hosted: true, discardIdentifiers, referencePrices: region => registry(this.env).referencePrices(region)}) }
+  #live() {
+    return this.#state ??= new LiveState(this.ctx, {
+      hosted: true, discardIdentifiers, referencePrices: region => registry(this.env).referencePrices(region),
+      ...(publicAuctionsEnabled(this.env) ? {publicMarket: (keys, items, days) => this.#publicMarket(keys, items, days)} : {}),
+    })
+  }
+
+  async #publicMarket(keys, items, days) {
+    const pending = auctionCoordinator(this.env).market(keys, items, days).catch(() => [])
+    this.ctx.waitUntil(pending)
+    let timer
+    try {
+      return await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve([]), 750) })])
+    } finally { clearTimeout(timer) }
+  }
 
   #account() {
     const data = this.#kv.get('account')
