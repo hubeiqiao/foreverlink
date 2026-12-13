@@ -863,7 +863,9 @@ class CloudUploader(Uploader):
             return False
         self.status_poll_at = now + 120
         token = self.get_token()
-        request = urllib.request.Request(self.origin + '/live/status', headers={'Authorization': 'Bearer ' + token})
+        # Cloudflare's Browser Integrity Check blocks urllib's default User-Agent, so name the companion.
+        request = urllib.request.Request(self.origin + '/live/status', headers={
+            'Authorization': 'Bearer ' + token, 'User-Agent': 'ForeverLink-live/1.0', 'Accept': 'application/json'})
         try:
             with self.open(request, timeout=4) as response:
                 status = json.loads(response.read(512))

@@ -95,6 +95,7 @@ class LiveTest(unittest.TestCase):
         def open_request(request, *, timeout):
             if request.full_url.endswith('/live/status'):
                 status_checks.append(clock.return_value)
+                self.assertEqual(request.get_header('User-agent'), 'ForeverLink-live/1.0')
                 response = Mock(read=Mock(return_value=json.dumps({'due': question_waiting}).encode()))
             else:
                 self.assertEqual(request.full_url, 'https://fixture.example/live')
