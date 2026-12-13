@@ -12,6 +12,7 @@
 
 Helper.lua
 ExplorationData.lua
+LegacyChallengeData.lua
 ForeverLink.lua
 Guide.lua
 Options.lua
