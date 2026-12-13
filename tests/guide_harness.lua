@@ -157,9 +157,6 @@ if guide then
     io.write("head=", guide.head.text, "\n")
     io.write("layout\t", guide.height, "\t", guide.art.height - guide.art.y - guide.body.y,
       "\t", guide.box.y + guide.box.height, "\n")
-    if guide.artPrompt and guide.artPrompt.visible then
-      io.write("artPrompt\t", id, "\t", guide.artPrompt.text:gsub("|c%x%x%x%x%x%x%x%x(.-)|r ", ""), "\n")
-    end
   end
   local first, last = guide.page, #guide.dots
   local selections = {}

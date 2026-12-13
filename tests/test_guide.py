@@ -352,12 +352,13 @@ class GuideTest(unittest.TestCase):
                                 if re.search(r'[?？]', en or zh))
                 if head == SCENARIO_HEADING[lang]:
                     examples.update([copy, *body.splitlines()])
-            art_prompts = [line.split('\t')[1:] for line in output.splitlines() if line.startswith('artPrompt\t')]
             with self.subTest(locale=locale):
                 self.assertTrue(examples)
                 self.assertFalse(examples - allowed)
-                self.assertEqual(art_prompts, [[f'intro-{lang}', ASK_QUESTION[lang]]] +
-                                 [[f'ask-{lang}', ASK_QUESTION[lang]]] * 6)
+
+    def test_guide_does_not_create_an_art_prompt_overlay(self):
+        source = GUIDE.read_text(encoding='utf-8')
+        self.assertNotRegex(source, r'\b(?:artPrompt|promptBackground|ASK_PROMPT_BOUNDS|INTRO_PROMPT_BOUNDS)\b')
 
     def test_guide_command_without_guide_and_feedback_help(self):
         for locale in ('enUS', 'zhCN', 'zhTW'):
@@ -385,6 +386,9 @@ class GuideTest(unittest.TestCase):
             header = art.read_bytes()
             width, height = int.from_bytes(header[12:14], 'little'), int.from_bytes(header[14:16], 'little')
             self.assertEqual((width, height), (1024, 512), art)
+            if name.rsplit('-', 1)[0] in {'ask', 'intro'}:
+                self.assertEqual(header[2], 10, art)  # RLE true color
+                self.assertEqual(header[16:18], bytes((24, 0)), art)  # RGB, no alpha, bottom-left origin
 
     def test_toc_loads_helper_marker_before_guide(self):
         toc = (ROOT / 'addon/ForeverLink/ForeverLink.toc').read_text().split()

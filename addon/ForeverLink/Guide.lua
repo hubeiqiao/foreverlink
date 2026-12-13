@@ -210,13 +210,6 @@ local W, H, ART_W, ART_H = 560, 500, 512, 256
 local CONNECT = 4
 local TABS_PER_ROW, TAB_GAP, TAB_ROW_HEIGHT = 4, 4, 26
 
--- Bounds of the old prompt inside the shipped chat bubbles, at the displayed art size.
-local ASK_PROMPT_BOUNDS = { 97, -88, 335, 37 }
-local INTRO_PROMPT_BOUNDS = {
-  zh = { 314, -89, 162, 34 },
-  en = { 314, -60, 162, 62 },
-}
-
 local panel
 local function build()
   local t = text()
@@ -258,14 +251,6 @@ local function build()
 
   f.art = f:CreateTexture(nil, "ARTWORK")
   f.art:SetSize(ART_W, ART_H)
-
-  local promptBackground = f:CreateTexture(nil, "ARTWORK", nil, 1)
-  promptBackground:SetColorTexture(48 / 255, 48 / 255, 48 / 255)
-  f.artPrompt = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.artPrompt:SetPoint("LEFT", promptBackground, "LEFT", 3, 0)
-  f.artPrompt:SetJustifyH("LEFT")
-  local promptText = (t.lang == "en" and "|cff99ccff@ForeverLink|r " or "") .. GEAR_QUESTION[t.lang]
-  f.artPrompt:SetText(promptText)
 
   if t.otherAssistant then
     f.otherAssistant = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -352,16 +337,6 @@ local function build()
     local art = item.art or page.art or item.id
     self.art:SetTexture(MEDIA .. art .. "-" .. t.lang)
     self.art:SetTexCoord(0, 1, 0, 1)
-    local bounds = art == "ask" and ASK_PROMPT_BOUNDS or art == "intro" and INTRO_PROMPT_BOUNDS[t.lang]
-    local showPrompt = not not bounds
-    promptBackground:SetShown(showPrompt)
-    self.artPrompt:SetShown(showPrompt)
-    if bounds then
-      local x, y, width, height = unpack(bounds)
-      promptBackground:SetPoint("TOPLEFT", self.art, "TOPLEFT", x, y)
-      promptBackground:SetSize(width, height)
-      self.artPrompt:SetWidth(width - 6)
-    end
     self.body:SetText(item.body)
     self.box.value = item.copy
     self.box:SetShown(item.copy ~= nil)
