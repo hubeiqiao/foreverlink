@@ -14,7 +14,7 @@ import {utcDay} from '../server/usage-metrics.mjs'
 
 const stateDir = await mkdtemp(join(tmpdir(), 'foreverlink-test-'))
 const owner = 'fixture-owner'
-const privateIdentity = /FixtureHiddenName|FixturePrivateRealm/
+const privateIdentity = /FixturePrivateRealm/
 const snapshot = {characters: [{id: owner, job: 'HUNTER', level: 20}], savedUTC: {}, markets: {}}
 const live = {currentCharacter: owner, characters: {[owner]: {
   sections: {quests: {data: {count: 0, quests: []}}, player: {data: {name: 'FixtureHiddenName', realm: 'FixturePrivateRealm'}}},
@@ -57,6 +57,8 @@ try {
     assert.deepEqual(actual, (await worker('tools/call', {name, arguments: args})).result, name)
     assert.equal(Object.hasOwn(actual.structuredContent, 'card'), ['character', 'character_card'].includes(name))
     assert.doesNotMatch(JSON.stringify(actual), privateIdentity)
+    if (name === 'whoami') assert.equal(actual.structuredContent.character.name, 'FixtureHiddenName')
+    if (actual.structuredContent.card) assert.equal(actual.structuredContent.card.name, 'FixtureHiddenName')
   }
   const bad = {name: 'whoami', arguments: {id: 'other'}}
   await assert.rejects(client.callTool(bad))
@@ -77,7 +79,7 @@ try {
   assert.ok(metrics.length >= 9)
   assert.ok(metrics.every(row => row.client === 'claude'))
   assert.doesNotMatch(JSON.stringify(metrics), privateIdentity)
-  assert.doesNotMatch(JSON.stringify(metrics), /fixture-owner|Some captured observations/)
+  assert.doesNotMatch(JSON.stringify(metrics), /fixture-owner|Some captured observations|FixtureHiddenName/)
   const now = Date.now() / 1000
   live.heartbeat = {at: now}
   Object.assign(live.characters[owner].sections.player, {eventTime: now, source: 'general.log'})

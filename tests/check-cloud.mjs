@@ -3043,7 +3043,17 @@ await test('Cloud preserves addon equipment and bag names through upload and cap
       name: 'Fixtureprivate', equipment: [], readiness}], markets: {},
       savedUTC: {'x-BagBrother': new Date().toISOString()}})).status, 204)
     capture.updatedAt = capture.heartbeat.at = Date.now() / 1000
+    capture.heartbeat.companionVersion = '0.4.28'
+    capture.characters[id].client.data.version = '0.4.25'
     assert.equal((await f.put('/live', account.upload_token, capture)).status, 204)
+    const status = await call('character', {view: 'status'})
+    assert.equal(status.characterName, 'Hunterx')
+    assert.match(status.feed.explain, /Fully quit World of Warcraft and restart it/)
+    assert.equal((await call('character', {view: 'sources'})).character.name, 'Hunterx')
+    const overview = await call('character_card', {view: 'overview'})
+    assert.equal(overview.characters[0].name, 'Hunterx')
+    assert.equal(overview.card.name, 'Hunterx')
+    assert.doesNotMatch(JSON.stringify(overview), /Dawnbringer|Fixtureprivate/)
     const {equipment} = await call('character', {view: 'detail', section: 'equipment'})
     assert.deepEqual([equipment[0].id, equipment[0].enchant.id], [15411, 1503])
     assert.equal(equipment[0].src, 'general.log/equip')
@@ -3063,6 +3073,8 @@ await test('Cloud preserves addon equipment and bag names through upload and cap
 
 await test('privacy distinguishes onboarding, companion uploads and successful Armory tool calls', () => runtime(async f => {
   const policy = await (await f.request('/privacy')).text()
+  assert.match(policy, /including the selected character’s name/)
+  assert.match(policy, /ChatGPT, Claude, Cursor, Gemini, Mistral, Copilot, Windsurf, Perplexity, or other/)
   assert.match(policy, /first successful OAuth token exchange/)
   assert.match(policy, /90 days after the latest of.*first successful OAuth token exchange.*successful upload.*successful assistant tool call/)
   assert.match(policy, /only the last lookup timestamp/)
@@ -3549,6 +3561,9 @@ await test('only live views pull and section timestamps survive a new capture', 
       bank: observation(bankAt, {items: [[123, 2]]}, at),
       bags: observation(bagsAt, {items: [[456, 3]]}),
       stats: observation(captured - 240, {rangedCrit: 19.25}),
+      recentDamageTaken: {source: 'combatlog', eventTime: bagsAt - 1, data: {rows: [
+        {npc: 'Fixture Whelp', spell: 'Fixture Fire', total: 90, hits: 2, lastAt: bagsAt - 1},
+      ]}},
     }}}})
   assert.equal((await f.put('/live', owner.upload_token, capture(captured, captured))).status, 204)
   const ask = async (name, args = {}) => {
@@ -3576,12 +3591,15 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.equal(bank.bank.as_of, new Date(bankAt * 1000).toISOString())
     await ask('character', {section: 'mail'})
     await ask('economy', {view: 'history', item: '123'})
-    await ask('combat', {view: 'encounters'})
+    await ask('combat', {view: 'encounters', instance: 'Onyxia'})
     const completed = await ask('character', {view: 'detail', section: 'questieCompleted'})
     assert.deepEqual(completed.questieCompleted, [10, 20])
     assert.equal(completed.questieCompleted_as_of, questieAt)
     assert.deepEqual(pulls, [])
 
+    const combat = await ask('combat', {view: 'encounters'})
+    assert.deepEqual(combat.recentDamageTaken.rows.map(row => [row.npc, row.total]), [['Fixture Whelp', 90]])
+    assert.equal(combat.recentDamageTaken.as_of, new Date((freshAt - 3) * 1000).toISOString())
     const status = await ask('live_status')
     assert.equal(pulls.length, 1)
     assert.equal(status.feed.uploadedAt, new Date(freshAt * 1000).toISOString())
@@ -3606,11 +3624,11 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.equal(detail.evidence.find(row => row.src === 'general.log/stats')?.confirmedAt, confirmedAt)
     assert.equal(pulls.length, 1)
 
-    const rows = await pullRows(f, 8)
+    const rows = await pullRows(f, 9)
     const attempts = rows.map(({tool, waited, outcome, bucket}) => [tool, waited, outcome, bucket])
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'character' && !waited && outcome === 'no_socket' && bucket === 0))
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'economy' && !waited && outcome === '-' && bucket === 0))
-    assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'live_status' && waited && outcome === 'fresh' && bucket > 0))
+    assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'combat' && waited && outcome === 'fresh' && bucket > 0))
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'character' && !waited && outcome === 'fresh' && bucket === 0))
     assert.doesNotMatch(JSON.stringify(rows), /fixture-a|capture_id|account_hash|durationMs/)
   } finally {

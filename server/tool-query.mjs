@@ -1,7 +1,7 @@
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterCurrencies, characterState, feedStatus, hearthstoneObservation, locationObservation, travelObservations, inventoryCapture, inventoryStamp, mailboxCapture, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterCurrencies, characterState, feedStatus, hearthstoneObservation, locationObservation, travelObservations, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, inventoryNames, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
@@ -389,14 +389,19 @@ function queryTool(name, args, input, now, reference = null) {
   if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference)
-  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   if (name === 'summary') {
-    const out = query(d, name, args)
-    return {...out, characters: out.characters.map(char => {
-      const currencies = characterCurrencies(live?.characters?.[char.id])
-      return currencies ? {...char, currencies} : char
-    })}
+    const current = live?.characters?.[id]
+    const player = current?.sections?.player?.data
+    if (d || player) {
+      const out = d ? query(d, name, args) : {characters: [{id, job: player.class, level: player.level, copper: player.money}]}
+      const characterName = observedCharacterName(current, d?.characters?.find(char => char.id === id))
+      return {...out, characters: out.characters.map(char => {
+        const currencies = characterCurrencies(live?.characters?.[char.id])
+        return {...char, ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {})}
+      })}
+    }
   }
+  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   if (name === 'price') return priceNow(d, live, args, now, db, reference)
   return query(d, name, args)
 }

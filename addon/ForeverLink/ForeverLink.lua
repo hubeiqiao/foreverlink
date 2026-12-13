@@ -210,6 +210,10 @@ local function emit(kind, payload, force)
   lastHash[kind] = body
   seq = seq + 1
   db.last = db.last or {}
+  if kind == "pos" or kind == "pos.unavailable" then
+    local previous = kind == "pos" and "pos.unavailable" or "pos"
+    db.last[previous], lastHash[previous] = nil, nil
+  end
   if kind ~= "ahScan" and kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" and kind ~= "threat" then
     db.last[kind] = { t = time(), body = body, owner = characterKey(), session = session }
   end
@@ -267,26 +271,32 @@ end
 -- Player map position in map percent (0-100), on the zone map even inside caves.
 -- Positions are not available inside instances; that is reported, not guessed.
 local function collectPos()
-  if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil, "C_Map not available" end
-  local mapID = C_Map.GetBestMapForUnit("player")
-  if not mapID then return nil, "no map for player" end
-  local here = C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+  local zone, subzone = api(GetRealZoneText), api(GetSubZoneText)
+  local instance, instanceType, _, _, _, _, _, instanceID = api(GetInstanceInfo)
+  local inside = type(instanceType) == "string" and instanceType ~= "none" and instanceType ~= ""
+  local mapID = api(C_Map and C_Map.GetBestMapForUnit, "player")
+  if type(mapID) ~= "number" or api(issecretvalue, mapID) or mapID <= 0 then mapID = nil end
+  local here = mapID and api(C_Map.GetMapInfo, mapID)
   local id, info = mapID, here
   -- Micro-dungeon or cave maps (mapType above Zone = 3): climb to the zone map so coordinates match quest data.
-  while info and info.mapType and info.mapType > 3 and info.parentMapID and info.parentMapID > 0 do
+  for _ = 1, 8 do
+    if not (info and info.mapType and info.mapType > 3 and info.parentMapID and info.parentMapID > 0) then break end
     id = info.parentMapID
-    info = C_Map.GetMapInfo(id)
+    info = api(C_Map.GetMapInfo, id)
   end
-  local p = C_Map.GetPlayerMapPosition(id, "player")
+  local p = id and api(C_Map.GetPlayerMapPosition, id, "player")
   local x, y
-  if p then x, y = p:GetXY() end
-  local instance, instanceType, _, _, _, _, _, instanceID = api(GetInstanceInfo)
-  local inside = instanceType == "party" or instanceType == "raid"
-  local r = function(v) return v and math.floor(v * 1000 + 0.5) / 10 or nil end
+  if p then x, y = api(p.GetXY, p) end
+  if not (id or isPlainString(zone) and zone ~= "" or inside and isPlainString(instance) and instance ~= "") then
+    return nil, "location not ready"
+  end
+  local r = function(v)
+    if type(v) == "number" and not api(issecretvalue, v) and v >= 0 and v <= 1 then return math.floor(v * 1000 + 0.5) / 10 end
+  end
   return { mapID = id, map = info and info.name, x = r(x), y = r(y),
     instance = inside and instance or nil, instanceType = instanceType, instanceID = inside and instanceID or nil,
     localMap = id ~= mapID and here and here.name or nil,
-    zone = GetRealZoneText and GetRealZoneText() or nil, subzone = GetSubZoneText and GetSubZoneText() or nil }
+    zone = isPlainString(zone) and zone ~= "" and zone or nil, subzone = isPlainString(subzone) and subzone ~= "" and subzone or nil }
 end
 
 local function boundedText(text, limit)
@@ -2131,18 +2141,39 @@ local function collectPet()
   return data
 end
 
+local HONOR_CURRENCY, PVP_RANK_FACTION = 1792, 2800
 local function collectPvp()
   local today = api(GetPVPSessionStats)
   local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
   local week, weekHonor = api(GetPVPThisWeekStats)
   local lifetime = api(GetPVPLifetimeStats)
-  local rankID = api(UnitPVPRank, "player")
-  local rankName, rank = api(GetPVPRankInfo, rankID)
+  -- Forever exposes rank through the PvP renown track and spendable Honor as a currency.
+  local rank = itemNumber((api(C_MajorFactions and C_MajorFactions.GetCurrentRenownLevel, PVP_RANK_FACTION)), -1, 15)
+  local rankName
+  if not rank then
+    local rankID = itemNumber((api(UnitPVPRank, "player")), -1, 19)
+    if rankID then
+      local number
+      rankName, number = api(GetPVPRankInfo, rankID)
+      -- Classic IDs 5 through 18 encode ranks 1 through 14.
+      rank = itemNumber(number, -5, 15) or (rankID >= 5 and rankID - 4 or rankID == 0 and 0 or nil)
+    end
+  end
+  local currency = api(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, HONOR_CURRENCY)
+  local honor, honorMax
+  if type(currency) == "table" then
+    honor = itemNumber(currency.quantity, -1, math.huge)
+    honorMax = itemNumber(currency.maxQuantity, 0, math.huge)
+  end
+  if not honor then
+    honor = itemNumber((api(GetHonorCurrency)), -1, math.huge) or itemNumber((api(UnitHonor, "player")), -1, math.huge)
+    honorMax = itemNumber((api(UnitHonorMax, "player")), -1, math.huge)
+  end
   local kills = { lifetime = lifetime, session = today, yesterday = yesterday, week = week }
   local data = {
-    honorableKills = next(kills) and kills or nil, rank = rank or (rankID == 0 and 0 or nil), rankName = rankName,
+    honorableKills = next(kills) and kills or nil, rank = rank, rankName = isPlainString(rankName) and rankName or nil,
     rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor, yesterdayHonor = yesterdayHonor,
-    honor = api(UnitHonor, "player") or api(GetHonorCurrency), honorMax = api(UnitHonorMax, "player"),
+    honor = honor, honorMax = honorMax,
   }
   if next(data) then return data end
   return nil, "no honor API"
@@ -2280,7 +2311,7 @@ local function run(kind)
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end
-  emit(kind, data, kind == "repair")
+  emit(kind, data, kind == "repair" or kind == "pvp")
   -- Item info loads on demand: read the equipment once more after the client has cached it.
   if kind == "equip" and equipLevelsMissing and not equipRetrying and C_Timer and C_Timer.After then
     equipRetrying = true
@@ -2297,6 +2328,18 @@ schedule = function(kind, delay)
     scheduled[kind] = nil
     run(kind)
   end)
+end
+
+local honorFrames = {}
+local function hookHonorFrames()
+  for _, name in ipairs({"HonorFrame", "PVPFrame", "PVPUIFrame", "PVPPlayerFrame", "CharacterHonorFrame"}) do
+    local panel = _G[name]
+    if panel and not honorFrames[panel] and type(panel.HookScript) == "function" then
+      local ok = pcall(panel.HookScript, panel, "OnShow", function() schedule("pvp") end)
+      if ok then honorFrames[panel] = true end
+      if api(panel.IsShown, panel) then schedule("pvp") end
+    end
+  end
 end
 
 ---------------------------------------------------------------------------
@@ -2317,6 +2360,7 @@ local events = {
   PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
   ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
   PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
+  HONOR_LEVEL_UPDATE = "pvp", HONOR_CURRENCY_UPDATE = "pvp", CHAT_MSG_COMBAT_HONOR_GAIN = "pvp",
   ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
   CRITERIA_UPDATE = "legacyChallenges",
   PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet", PET_BAR_UPDATE = "pet", PET_TALENT_UPDATE = "pet",
@@ -2331,8 +2375,12 @@ local events = {
 local POS_STEP, lastPos = 0.8, nil
 local function posTick()
   local ok, p = pcall(collectPos)
-  if not ok or not p or not p.x then return end
-  if lastPos and lastPos.mapID == p.mapID and math.abs(lastPos.x - p.x) + math.abs(lastPos.y - p.y) < POS_STEP then return end
+  if not ok or not p then return end
+  if lastHash.pos and lastPos and lastPos.mapID == p.mapID and lastPos.zone == p.zone and lastPos.subzone == p.subzone
+    and lastPos.instanceID == p.instanceID and lastPos.instance == p.instance then
+    if p.x == lastPos.x and p.y == lastPos.y then return end
+    if p.x and p.y and lastPos.x and lastPos.y and math.abs(lastPos.x - p.x) + math.abs(lastPos.y - p.y) < POS_STEP then return end
+  end
   lastPos = p
   emit("pos", p)
 end
@@ -2513,6 +2561,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
+      "MAJOR_FACTION_RENOWN_LEVEL_CHANGED",
       "MERCHANT_SHOW", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
@@ -2523,8 +2572,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.RegisterEvent, frame, "UNIT_THREAT_LIST_UPDATE")
       pcall(frame.RegisterEvent, frame, "UNIT_THREAT_SITUATION_UPDATE")
     end
+  elseif event == "ADDON_LOADED" then
+    if db then hookHonorFrames() end
   elseif event == "PLAYER_ENTERING_WORLD" then
     setCombatLogging()
+    hookHonorFrames()
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
     pcall(rememberCharacters)
@@ -2549,6 +2601,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("bags", 1)
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     if bagNames[arg1] == false and ... == true then schedule("bags") end
+  elseif event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
+    if arg1 == PVP_RANK_FACTION then schedule("pvp") end
   elseif event == "UNIT_AURA" and arg1 == "player" then
     schedule("auras", 1)
     schedule("stats", 1)
@@ -2644,7 +2698,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       schedule(kind, kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and 1 or 0.5)
       if event == "ACHIEVEMENT_EARNED" then schedule("legacyChallenges", 5) end
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
-      if event == "CURRENCY_DISPLAY_UPDATE" then schedule("legacy") end
+      if event == "CURRENCY_DISPLAY_UPDATE" then
+        schedule("legacy")
+        if arg1 == HONOR_CURRENCY then schedule("pvp") end
+      end
       if kind == "skills" then schedule("meta", 1) end
       if event == "BAG_UPDATE_COOLDOWN" or event == "HEARTHSTONE_BOUND" then schedule("travel") end
       if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end

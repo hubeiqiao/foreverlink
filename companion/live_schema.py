@@ -135,8 +135,10 @@ def action_slot(value):
 
 
 SECTIONS = {
-    'player': fields(numbers='region level money xp xpMax', strings='class race faction zone subzone', instance=INSTANCE),
+    'player': fields(numbers='region level money xp xpMax', strings='class race faction zone subzone', instance=INSTANCE,
+                     name=lambda v: v if isinstance(v, str) and 0 < len(v) <= 64 and not re.search(r'[\x00-\x1f\x7f|]', v) else DROP),
     'pos': fields(numbers='mapID x y instanceID', strings='map instance instanceType localMap zone subzone'),
+    'recentDamageTaken': fields(rows=[fields(strings='npc spell', numbers='lastAt', total=positive, hits=positive)]),
     'quests': fields(numbers='count', quests=[
         fields(numbers='id level', strings='title zone objectiveSummary', flags='complete failed readyForTurnIn',
                objectives=[fields(numbers='have need', strings='objectiveText', flags='done',
@@ -295,6 +297,9 @@ def project_upload(state):
                                 sources=fields(**dict.fromkeys(('general.log', 'combatlog'), SOURCE_STATS))))
     out['characters'] = {cid: character(value) for cid, value in state.get('characters', {}).items()
                          if isinstance(value, dict)}
+    for cid, row in out['characters'].items():
+        if cid != out.get('currentCharacter'):
+            row.get('sections', {}).get('player', {}).get('data', {}).pop('name', None)
     for kind, key, schema in (('farm', 'events', FARM), ('combat', 'encounters', COMBAT)):
         batch = state.get(kind)
         if isinstance(batch, dict) and isinstance(batch.get(key), list) and isinstance(batch.get('id'), str):

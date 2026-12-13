@@ -40,14 +40,46 @@ test('Addon captures equipment and bag names through the companion and Worker up
     const inv = read(live, 'economy', {view: 'inventory', item: '测试草药'})
     assert.deepEqual([inv.item, inv.name, inv.bags.count], [9902453, '测试草药', 10])
     const {card} = read(live, 'character_card', {view: 'overview'}, true)
-    assert.equal(card.name, null)
-    assert.equal(card.nameHidden, true)
-    assert.match(card.nameHiddenReason, /privacy/i)
+    assert.equal(card.name, 'Hunterx')
+    assert.equal(card.nameHidden, undefined)
     const {character} = read(live, 'character', {view: 'sources'})
-    assert.equal(character.name, null)
-    assert.equal(character.nameHidden, true)
-    assert.match(character.nameHiddenReason, /privacy/i)
+    assert.equal(character.name, 'Hunterx')
+    assert.equal(character.nameHidden, undefined)
+    assert.equal(read(live, 'character', {view: 'overview'}).characters[0].name, 'Hunterx')
+    assert.equal(read(live, 'character', {view: 'status'}).characterName, 'Hunterx')
+    assert.doesNotMatch(JSON.stringify(doc), /Dawnbringer/)
   } finally { rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('Status and sources explain a newer helper with an older loaded addon', () => {
+  const live = {currentCharacter: id, heartbeat: {at, companionVersion: '0.4.28'},
+    characters: {[id]: {client: {data: {version: '0.4.25'}}, sections: {}}}}
+  for (const view of ['status', 'sources']) {
+    const {feed} = read(assembleState(snapshot, live), 'character', {view})
+    assert.match(feed.explain, /0\.4\.25.*0\.4\.28/)
+    assert.match(feed.explain, /fully quit.*restart/i)
+    assert.match(feed.explain, /\/reload.*enough/)
+    assert.match(feed.explain, /Legacy talent progress.*exploration/)
+  }
+})
+
+test('Combat encounters can answer from recent NPC damage without a boss result', () => {
+  const wire = {version: 1, currentCharacter: id, characters: {[id]: {sections: {recentDamageTaken: {
+    eventTime: at, source: 'combatlog', data: {rows: [
+      {npc: 'Fixture Whelp', spell: 'Fixture Fire', total: 90, hits: 2, lastAt: at, ignored: 'fixture'},
+    ]},
+  }}}}}
+  const {doc} = normalizeUpload('/live', wire, {hosted: true})
+  const state = assembleState(snapshot, doc)
+  const args = {view: 'encounters'}
+  const result = read(state, 'combat', args)
+  assert.equal(result.status, 'known')
+  assert.deepEqual(result.encounters, [])
+  assert.deepEqual(result.recentDamageTaken.rows.map(row => [row.npc, row.spell, row.total, row.hits, row.lastAt]),
+    [['Fixture Whelp', 'Fixture Fire', 90, 2, new Date(at * 1000).toISOString()]])
+  assert.equal(result.recentDamageTaken.rows[0].ignored, undefined)
+  const expired = callTool(resolveTool('combat', args), args, state, at + 601).structuredContent
+  assert.equal(expired.recentDamageTaken.status, 'unknown')
 })
 
 test('Existing companions can resolve bag names from captured gear and uploaded catalogs', () => {
