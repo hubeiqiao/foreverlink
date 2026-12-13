@@ -627,6 +627,7 @@ if scenario == "mail" then
   ForeverLinkDB = { last = { player = { t = now - 3600, owner = "Altx-Dawnbringer", body = "{}" } } }
   AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
   AUCTION_SOLD_MAIL_SUBJECT = "Auction successful: %s"
+  AUCTION_WON_MAIL_SUBJECT = "Auction won: %s"
   ATTACHMENTS_MAX_RECEIVE = 12
   local inbox = {
     { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", money = 500, days = 12.5, canReply = true,
@@ -639,6 +640,12 @@ if scenario == "mail" then
       items = { { "Fixture Gift", 9001, 2 } } },
     { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 3, canReply = true, cod = 5000,
       returned = true, items = { { "Fixture Unknown", nil, 1 } } },
+    { sender = "Fixture Auction House", subject = "Auction won: Essence", days = 29.5,
+      items = { { "Fixture Essence", 11174, 2 } } },
+    { sender = "Fixture Auction House", subject = "Auction won: Dust", days = 28,
+      items = { { "Fixture Dust", 11176, 1 } } },
+    { sender = "PrivatePlayerSender", subject = "Auction won: Fake", days = 29, canReply = true,
+      items = { { "Fixture Fake", 5555, 1 } } },
   }
   for i = #inbox + 1, 50 do inbox[i] = { sender = "PrivatePlayerSender", subject = "PrivateSubjectLine", days = 20, canReply = true } end
   function GetInboxNumItems() return 50, 60 end
@@ -648,7 +655,10 @@ if scenario == "mail" then
     return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, m.days, m.items and true or nil, false,
       m.returned or false, false, m.canReply or false, false
   end
-  function GetInboxInvoiceInfo(i) if i == 4 then return "seller", "Fixture Potion", "PrivateBuyer", 1000, 1000, 10, 50 end end
+  function GetInboxInvoiceInfo(i)
+    if i == 4 then return "seller", "Fixture Potion", "PrivateBuyer", 1000, 1000, 10, 50 end
+    if i == 7 then return "buyer", "Fixture Essence", "PrivateSeller", 1234, 4000, 0, 0, nil, nil, nil, 2 end
+  end
   function GetInboxItem(i, slot)
     local row = inbox[i].items and inbox[i].items[slot]
     if not row then return end
@@ -984,6 +994,12 @@ if scenario == "mail" then
   assert(mail:find('{"days":2.2500,"items":[[9001,2]],"kind":"system"}', 1, true), "older GetInboxItem order not read")
   assert(mail:find('{"cod":5000,"days":3,"kind":"player","returned":true}', 1, true), "COD letter missing")
   assert(mail:find('"unresolved":1', 1, true), "unresolved attachment not counted")
+  local auction = assert(ForeverLinkDB.last.auctionResults).body
+  assert(auction:find('"item":11174,"name":"Fixture Essence","pricePaid":1234,"quantity":2,"status":"bought"', 1, true),
+    "buyer invoice not recorded with amount paid")
+  assert(auction:find('"item":11176,"name":"Fixture Dust","quantity":1,"status":"bought"', 1, true),
+    "won mail without an invoice must leave the price unknown")
+  assert(not auction:find("PrivateSeller", 1, true) and not auction:find("Fixture Fake", 1, true), "purchase capture leaked other players")
   for _, private in ipairs({ "PrivatePlayerSender", "PrivateSubjectLine", "PrivateAltSubject", "PrivateSystemSubject",
     "Fixture Herald", "Fixture Auction House", "PrivateBuyer", "Mechanical Yeti" }) do
     assert(not mail:find(private, 1, true), "mail record leaked " .. private)

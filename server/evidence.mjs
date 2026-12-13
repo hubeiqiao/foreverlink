@@ -29,6 +29,7 @@ const liveReads = {
   character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections', 'bags'],
 }
 const savedReads = {net_worth: ['bindings', 'ledger'], income: ['ledger', 'runs', 'nit'], farm_report: ['ledger', 'runs'],
+  my_auctions: ['ledger'],
   raid_ready: ['reputation'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
 const useSnapshot = new Set(['summary', 'character', 'professions', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold',
   'price', 'price_history', 'net_worth', 'next_steps', 'raid_ready', 'loadout_audit', 'whoami'])

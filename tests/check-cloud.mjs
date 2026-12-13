@@ -660,6 +660,55 @@ await runtime(async f => {
 })
 console.log('CN auction routing, source attribution, cache, neutral availability, and scan detection passed.')
 
+await test('US Cloud recipe fallback shares catalog data across owners while purchase history stays private', async () => {
+  const upstream = []
+  await runtime(async f => {
+    const client = await (await f.register(callbacks[0])).json()
+    const first = await f.signUp()
+    const other = await f.signUp()
+    const tokens = await f.link(first, client)
+    const otherTokens = await f.link(other, client)
+    for (const [account, fixture] of [[first, fixtures.a], [other, fixtures.b]]) {
+      assert.equal((await f.put('/snapshot', account.upload_token, {...fixture, region: 'US'})).status, 204)
+    }
+    const id = fixtures.a.characters[0].id, now = Math.floor(Date.now() / 1000)
+    assert.equal((await f.put('/live', first.upload_token, {version: 1, updatedAt: now, currentCharacter: id, characters: {[id]: {
+      sections: {skills: {eventTime: now, data: {skills: [{skillLine: 186, name: 'Mining', rank: 100}]}},
+        auctionResults: {eventTime: now, data: {items: [
+          {status: 'bought', item: 11174, name: '次级虚空精华', quantity: 1, pricePaid: 1234, at: now, house: 'house-unknown'},
+        ]}}},
+    }}})).status, 204)
+    const call = async (token, args) => (await (await f.mcp(token, 'tools/call', {name: 'economy', arguments: args})).json())
+      .result.structuredContent
+    const plan = await call(tokens.access_token, {view: 'craft', recipe: 'Cloak - Lesser Agility', lang: 'zh'})
+    assert.equal(plan.plans[0].recipeId, 7667)
+    assert.equal(plan.plans[0].canCraft, false)
+    assert.equal(plan.plans[0].reagents[0].item, 11174)
+    assert.equal((await call(otherTokens.access_token, {view: 'craft', recipe: '附魔披风 - 次级敏捷'})).plans[0].recipeId, 7667)
+    assert.deepEqual(upstream, ['/mcp', '/recipe/7667.md'])
+    const own = await call(tokens.access_token, {view: 'listings'})
+    assert.deepEqual(own.recentResults.map(row => [row.status, row.item, row.pricePaid]), [['bought', 11174, 1234]])
+    assert.deepEqual((await call(otherTokens.access_token, {view: 'listings'})).recentResults, [])
+  }, {}, {durableObjects: auctionBindings, outboundService: async request => {
+    const url = new URL(request.url)
+    if (url.hostname === 'public-data.tradeskillmaster.com') return new Response(tsmCsv)
+    assert.equal(url.hostname, 'wuxianwow.com')
+    upstream.push(url.pathname)
+    if (url.pathname === '/mcp') {
+      const rpc = await request.json()
+      assert.deepEqual(rpc.params, {name: 'recipes', arguments: {profession: '附魔', offset: 0, limit: 100}})
+      const payload = {outcome: 'ok', has_more: false, results: [
+        {id: 'recipe:7667', title: '附魔披风 - 次级敏捷', profession: '附魔', effect: '敏捷+3'},
+      ]}
+      return Response.json({jsonrpc: '2.0', id: rpc.id, result: {content: [{type: 'text', text: JSON.stringify(payload)}]}})
+    }
+    assert.equal(url.pathname, '/recipe/7667.md')
+    return new Response('# 附魔披风 - 次级敏捷\n\n| 配方 ID | 7667 |\n| 法术 ID | 13882 |\n' +
+      '| 专业 | [附魔](https://wuxianwow.com/profession/333) |\n| 效果 | 敏捷+3 |\n\n' +
+      '## 材料\n\n- [次级虚空精华](https://wuxianwow.com/item/11174) · ×1\n\n---\n来源：国服客户端 1.60.1.71346')
+  }})
+})
+
 await runtime(async f => {
   const a = await f.signUp()
   const b = await f.signUp()

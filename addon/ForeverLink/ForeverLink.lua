@@ -1400,6 +1400,17 @@ local function invoiceItemID(name)
   return id
 end
 
+-- GetInboxItem returns name, itemID, texture, count, quality, canUse on current clients and
+-- name, texture, count, quality, canUse on older ones.
+local function inboxAttachment(mail, slot)
+  local name, a, b, c, d = api(GetInboxItem, mail, slot)
+  if not name then return end
+  local id, count
+  if type(d) == "boolean" then count = b else id, count = type(a) == "number" and a or nil, c end
+  id = id or itemIDFromLink(api(GetInboxItemLink, mail, slot)) or invoiceItemID(name)
+  return id, type(count) == "number" and count > 0 and count or 1, name
+end
+
 local function emitAuctionResults(owner)
   local items, deposits = {}, {}
   for _, entry in ipairs(db.auctionResults or {}) do
@@ -1427,6 +1438,15 @@ local function readAuctionMail()
           row = {status = expired and "expired" or "cancelled", item = id or invoiceItemID(itemName), name = itemName,
             quantity = quantity, depositLost = deposit}
         end
+      elseif invoice == "buyer" or auctionSubject(AUCTION_WON_MAIL_SUBJECT, subject) then
+        local id, quantity, itemName = inboxAttachment(i, 1)
+        itemName = itemName or name
+        if itemName then
+          -- The buyer invoice displays bid as Amount Paid. A listed buyout alone is not a receipt.
+          local paid = invoice == "buyer" and type(bid) == "number" and bid > 0 and bid or nil
+          row = {status = "bought", item = id or invoiceItemID(itemName), name = itemName, pricePaid = paid,
+            quantity = type(count) == "number" and count > 0 and count or quantity}
+        end
       elseif invoice == "seller" and name then
         local gross = bid and bid > 0 and bid or buyout
         local net = money and money > 0 and money or (gross and deposit and cut and gross + deposit - cut)
@@ -1450,21 +1470,32 @@ local function readAuctionMail()
       end
       if row then
         -- No stable mail ID. Match by item and inferred expiration, one record per visible letter.
-        local key = json({row.status, row.name, row.quantity or 0, row.gross or 0})
+        local bought = row.status == "bought"
+        local key = json({row.status, row.name, not bought and row.quantity or 0, row.gross or 0})
         local expires = at + days * 86400
         local match, distance
         for _, entry in ipairs(records) do
-          if not used[entry] and entry.owner == owner and entry.key == key then
+          local previous = entry.result
+          if not used[entry] and entry.owner == owner and entry.key == key
+            and (not bought or ((not previous.pricePaid or not row.pricePaid or previous.pricePaid == row.pricePaid)
+              and (not previous.quantity or not row.quantity or previous.quantity == row.quantity))) then
             local delta = math.abs(entry.expires - expires)
             if delta <= 120 and (not distance or delta < distance) then match, distance = entry, delta end
           end
         end
         if not match then
           row.at = at
-          if row.status == "sold" and days <= 30 then row.deliveredAt = math.floor(expires - AUCTION_MAIL_LIFETIME + 0.5) end
-          row.house, row.seenListedAt = resultHouse(row)
+          if (row.status == "sold" or bought) and days <= 30 then
+            row.deliveredAt = math.floor(expires - AUCTION_MAIL_LIFETIME + 0.5)
+          end
+          if bought then row.house = "house-unknown"
+          else row.house, row.seenListedAt = resultHouse(row) end
           match = {owner = owner, key = key, expires = expires, result = row}
           records[#records + 1] = match
+        elseif bought then
+          match.result.item = match.result.item or row.item
+          match.result.quantity = match.result.quantity or row.quantity
+          match.result.pricePaid = match.result.pricePaid or row.pricePaid
         end
         used[match] = true
       end
@@ -1496,17 +1527,6 @@ local function ownCharacter(sender)
   local _, myRealm = UnitFullName("player")
   if realm == "" then realm = (myRealm and myRealm ~= "") and myRealm or GetRealmName() end
   if db.characters and db.characters[name .. "-" .. realm] then return name end
-end
-
--- GetInboxItem returns name, itemID, texture, count, quality, canUse on current clients and
--- name, texture, count, quality, canUse on older ones.
-local function inboxAttachment(mail, slot)
-  local name, a, b, c, d = api(GetInboxItem, mail, slot)
-  if not name then return end
-  local id, count
-  if type(d) == "boolean" then count = b else id, count = type(a) == "number" and a or nil, c end
-  id = id or itemIDFromLink(api(GetInboxItemLink, mail, slot)) or invoiceItemID(name)
-  return id, type(count) == "number" and count > 0 and count or 1
 end
 
 -- Kind of an inbox letter. Auction kinds need a letter nobody can reply to, so a player cannot fake one by subject.

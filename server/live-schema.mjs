@@ -147,8 +147,8 @@ const sections = {
   auctionPending: shape({notices: list(shape({item: number, name: text, at: number})),
     owned: list(shape({item: number, name: text, quantity: number, gross: number, house: oneOf('faction', 'neutral'), seenAt: number})),
     lots: list(shape({item: number, name: text, quantity: number, buyout: number, house: oneOf('faction', 'neutral'), at: number, lastSeenAt: number}))}),
-  auctionResults: shape({items: list(shape({status: oneOf('sold', 'expired', 'cancelled'), item: number,
-    name: text, quantity: number, gross: number, depositReturned: number, cut: number, net: number, depositLost: number,
+  auctionResults: shape({items: list(shape({status: oneOf('sold', 'expired', 'cancelled', 'bought'), item: number,
+    name: text, quantity: number, gross: number, depositReturned: number, cut: number, net: number, depositLost: number, pricePaid: number,
     at: number, deliveredAt: number, house: oneOf('faction', 'neutral', 'house-unknown'), seenListedAt: number})),
     pendingDeposits: list(shape({item: number, name: text, quantity: number, gross: number, depositReturned: number, at: number}))}),
   actionbars: shape({slots: list(value => {
@@ -348,7 +348,7 @@ const savedContext = shape({
   saved_at: shape(Object.fromEntries(['ledger', 'bindings', 'attune', 'reputation', 'runs', 'nit'].map(key => [key, text]))),
   money: maybeNumber, bindings: numeric(shape(Object.fromEntries(['bags', 'bank', 'mail', 'equipped']
     .map(key => [key, shape({bound: number, unbound: number, unknown: number})])))),
-  ledger: shape({entries: list(shape({kind: text, t: number, gold_copper: number, item: number, qty: number,
+  ledger: shape({entries: list(shape({kind: text, t: number, gold_copper: number, item: number, qty: number, item_name: text,
     quest: number, source: oneOf('purchase', 'sell', 'buyback')})), daily: keyed(numbers),
     observed_from: maybeNumber, unreadable_archives: number}),
   attune: list(shape({id: text, name: text, nameZh: maybeText, group: maybeText, percent: number,
