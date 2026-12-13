@@ -53,6 +53,8 @@ const equipDetail = shape({...itemDetail, cur: number, max: number, enchant: num
 const inventoryGear = list(tuple(3, positiveNumber, positiveNumber, shape(itemDetail)))
 const equipment = shape({items: list(tuple(2, number, number, equipDetail))})
 const stack = tuple(2, number, number)
+const bagItemNames = dictionary(key => /^[1-9]\d{0,15}$/.test(key),
+  value => text(value) && value.length <= 200 && Array.from(value).length <= 100 ? value : undefined)
 const attackPower = shape({base: number, pos: number, neg: number})
 const spell = shape({id: number, name: text, rank: number})
 const macroSpell = shape({id: number, rank: number})
@@ -102,7 +104,8 @@ const sections = {
   quests: shape({count: number, quests: list(shape({id: number, title: text, level: number, zone: text,
     complete: boolean, failed: boolean, readyForTurnIn: boolean, objectives: list(objective), objectiveSummary: text}))}),
   skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
-  bags: shape({money: number, items: list(stack), gear: inventoryGear, ammo: shape({id: number, count: number, usesAmmo: boolean})}),
+  bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
+    ammo: shape({id: number, count: number, usesAmmo: boolean})}),
   bank: shape({items: list(stack), gear: inventoryGear}),
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),

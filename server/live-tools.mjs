@@ -142,8 +142,17 @@ function lastAddonRecord(c) {
   return t || null
 }
 
+const startHelper = 'On the computer where you play, start the ForeverLink helper. ' +
+  'On Windows, open Task Scheduler and run Forever MCP Companion. On macOS, run ' +
+  '`launchctl kickstart gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
+  'If the startup entry is missing, run the ForeverLink installer. ' +
+  'Log in with the ForeverLink addon enabled, run /flk sync in WoW, then recheck character status for a heartbeat age and recent addon records. ' +
+  'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +
+  'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
+
 export function feedStatus(live, c, now) {
-  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data.'}
+  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. ' + startHelper +
+    ' Get the helper installer at https://wowforeverlink.com.'}
   const hb = live.heartbeat
   const companionVersion = companionReleaseVersion(hb?.companionVersion) ?? null
   const hbAge = age(hb?.at, now)
@@ -157,7 +166,7 @@ export function feedStatus(live, c, now) {
     explain = 'The game was closed at the companion\'s last report. Data is from the last play session. The companion reports again when the game starts; if the player is in game now and nothing updates, the ForeverLink helper is not running on that computer.'
   } else if (hbAge === null) {
     status = 'companion_offline'
-    explain = 'No valid companion heartbeat is available. Data is from the last capture.'
+    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper
   } else if (hbAge > HEARTBEAT_OK) {
     // Cloud captures can age while the companion is healthy because it uploads on demand.
     status = 'capture_stale'

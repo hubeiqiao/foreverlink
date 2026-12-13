@@ -44,6 +44,7 @@ export const returnsCharacterCard = name => name === 'character' || name === car
 const shortText = value => typeof value === 'string' && value.trim() ? value.slice(0, 100) : null
 const observed = value => Number.isFinite(value) && value >= 0 ? value : null
 const resistanceTypes = ['fire', 'frost', 'nature', 'shadow', 'arcane', 'holy']
+export const hiddenCharacterName = {nameHidden: true, nameHiddenReason: 'ForeverLink hides character names in this view for privacy.'}
 
 function raidCard(out) {
   const details = {
@@ -81,6 +82,7 @@ export function characterCard(view, out, input, lang) {
     : stats?.eventTime >= (current?.unavailable?.stats?.eventTime ?? 0) ? stats.data?.resistances : null
   return {
     name: demo ? shortText(char?.name) : null,
+    ...(!demo && (owner || armory) ? hiddenCharacterName : {}),
     race: shortText(char?.race ?? player?.race ?? armory?.race), class: shortText(player?.class ?? char?.job ?? armory?.class),
     level: observed(player?.level ?? char?.level ?? armory?.level),
     copper, itemLevel: average === null ? null : Math.round(average * 10) / 10,

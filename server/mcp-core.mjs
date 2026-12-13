@@ -1,6 +1,6 @@
 import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
 import {compactView, executeTool} from './tool-query.mjs'
-import {characterCard} from './character-card.mjs'
+import {characterCard, hiddenCharacterName} from './character-card.mjs'
 import {sectionFreshness} from './live-tools.mjs'
 
 const communityGuidance = "For advice, first read the player's data with ForeverLink, then use web search if available for current WoW Forever community guides and discussions (Wowhead, official forums, Reddit, NGA for Chinese players), prefer Forever over Classic-era sources, cite the sources you use, never present memory as fact, and if no source is found, say so and label the answer an unverified suggestion."
@@ -146,6 +146,9 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
       out.resistance_note = 'Fix before raid. Equip the owned fire resistance swaps, then arrange the cloak enchant.'
       out.resistance_plan = resistancePlan
     }
+  }
+  if (!input.demo && name === 'whoami' && out.character?.name === null) {
+    Object.assign(out.character, hiddenCharacterName)
   }
   if (compact) return buildCompactResult(out, replacer)
   const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail'].includes(args.section))

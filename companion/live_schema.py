@@ -107,6 +107,13 @@ def positive(value):
     return value if type(value) is int and value > 0 else DROP
 
 
+def bag_item_names(value):
+    if not isinstance(value, dict):
+        return DROP
+    return {key: name for key, name in value.items() if re.fullmatch(r'[1-9][0-9]{0,15}', key)
+            and isinstance(name, str) and 0 < len(name) <= 100}
+
+
 def mail_row(value):
     """One inbox letter: stock only. A sender name survives only for the account's own characters."""
     row = project(value, {'kind': choice(*MAIL_KINDS), 'money': positive, 'cod': positive, 'returned': bool,
@@ -136,7 +143,8 @@ SECTIONS = {
                                   type=choice('monster', 'item', 'object', 'event', 'log', 'spell', 'player',
                                               'money', 'progressbar', 'reputation'))])]),
     'skills': fields(skills=[fields(numbers='rank max bonus skillLine', strings='name kind')]),
-    'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], ammo=fields(numbers='id count', flags='usesAmmo')),
+    'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], itemNames=bag_item_names,
+                   ammo=fields(numbers='id count', flags='usesAmmo')),
     'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)]),
     'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),

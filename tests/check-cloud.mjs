@@ -3020,6 +3020,47 @@ await test('cloud projects live uploads onto typed section and record fields', (
     {ahScan: {...meta, data: {market: 'faction', at, items: [[2, 10, 20, 1, 15, [[10, 20]]]], ref: []}}})
 }))
 
+await test('Cloud preserves addon equipment and bag names through upload and capture replacement', () => runtime(async f => {
+  const dir = await mkdtemp(join(tmpdir(), 'foreverlink-cloud-capture-'))
+  try {
+    const path = join(dir, 'live.json')
+    await run('python3', ['tests/make_live_fixture.py', path, 'feedback', '--upload'], {cwd: project})
+    const capture = JSON.parse(await readFile(path, 'utf8'))
+    const id = capture.currentCharacter
+    const account = await f.signUp()
+    const client = await (await f.register(callbacks[0])).json()
+    const tokens = await f.link(account, client)
+    const call = async (name, args) => {
+      const {result, error} = await (await f.mcp(tokens.access_token, 'tools/call', {name, arguments: args})).json()
+      assert.equal(error, undefined)
+      return result.structuredContent
+    }
+    const first = await call('character', {view: 'status'})
+    assert.equal(first.status, 'waiting_for_first_save')
+    assert.match(first.feed.explain, /\/flk sync/)
+    const readiness = {equip: capture.characters[id].sections.equip}
+    assert.equal((await f.put('/snapshot', account.upload_token, {characters: [{id, job: 'HUNTER', level: 60,
+      name: 'Fixtureprivate', equipment: [], readiness}], markets: {},
+      savedUTC: {'x-BagBrother': new Date().toISOString()}})).status, 204)
+    capture.updatedAt = capture.heartbeat.at = Date.now() / 1000
+    assert.equal((await f.put('/live', account.upload_token, capture)).status, 204)
+    const {equipment} = await call('character', {view: 'detail', section: 'equipment'})
+    assert.deepEqual([equipment[0].id, equipment[0].enchant.id], [15411, 1503])
+    assert.equal(equipment[0].src, 'general.log/equip')
+
+    // A newer complete live upload can lack equip. The snapshot's own addon capture still applies.
+    delete capture.characters[id].sections.equip
+    await (await f.account(account.account_id)).expire('usage', {lastLive: Date.now() - 60_000})
+    capture.updatedAt = capture.heartbeat.at = Date.now() / 1000
+    assert.equal((await f.put('/live', account.upload_token, capture)).status, 204)
+    const upgrades = await call('equipment', {view: 'upgrades'})
+    assert.equal(upgrades.sources.equipment.src, 'Owner snapshot/ForeverLink/equip')
+    assert.ok(upgrades.slots.some(slot => slot.current.some(row => row.item === 15411)))
+    const stock = await call('economy', {view: 'inventory', item: '测试草药'})
+    assert.deepEqual([stock.item, stock.name, stock.bags.count], [9902453, '测试草药', 10])
+  } finally { await rm(dir, {recursive: true, force: true}) }
+}))
+
 await test('privacy distinguishes onboarding, companion uploads and successful Armory tool calls', () => runtime(async f => {
   const policy = await (await f.request('/privacy')).text()
   assert.match(policy, /first successful OAuth token exchange/)

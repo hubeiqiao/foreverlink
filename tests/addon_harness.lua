@@ -721,6 +721,26 @@ C_TradeSkillUI = {
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance, C_Traits = nil, nil, nil end
+local bagNameCached, bagNameReads = false, 0
+if scenario == "feedback" then
+  -- The legacy API may give an unusable ID while the item link still identifies the slot.
+  local inventory = GetInventoryItemID
+  GetInventoryItemID = function(unit, slot) return slot == 2 and 0 or inventory(unit, slot) end
+  local container = C_Container.GetContainerItemInfo
+  C_Container.GetContainerItemInfo = function(bag, slot)
+    local row = container(bag, slot)
+    if row and row.itemID == 2453 then row.itemID = 9902453 end
+    return row
+  end
+  local itemInfo = C_Item.GetItemInfo
+  C_Item.GetItemInfo = function(item) if item ~= 9902453 then return itemInfo(item) end end
+  C_Item.GetItemNameByID = function(item)
+    if item == 9902453 then
+      bagNameReads = bagNameReads + 1
+      if bagNameCached then return "测试草药" end
+    end
+  end
+end
 -- Threat: the stub fails loudly if the addon asks about any unit pair except the player against target/boss1-4.
 local threatClock, threatUnits, threatValues, threatReads = 1000, {}, {}, {}
 if scenario == "threat" then
@@ -773,6 +793,16 @@ local function drain() while #timers > 0 do local t = table.remove(timers, 1); t
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "feedback" then
+  assert(not ForeverLinkDB.last.bags.body:find('测试草药', 1, true), "uncached name was guessed")
+  bagNameCached = true
+  fire("GET_ITEM_INFO_RECEIVED", 9902453, true)
+  drain()
+  local reads = bagNameReads
+  fire("PLAYER_MONEY")
+  drain()
+  assert(bagNameReads == reads, "cached bag name was looked up again")
+end
 if scenario == "basic" then
   local function exploration() return ForeverLinkDB.last.exploration.body end
   assert(explorationReads == 1)

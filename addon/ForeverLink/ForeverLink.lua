@@ -290,7 +290,7 @@ local function collectPos()
 end
 
 local function boundedText(text, limit)
-  if type(text) ~= "string" or text == "" then return end
+  if not isPlainString(text) or text == "" then return end
   local count = 0
   for offset in text:gmatch("()[%z\1-\127\194-\244]") do
     if count == limit then return text:sub(1, offset - 1) end
@@ -545,12 +545,20 @@ local function containerItem(bag, slot)
   return id or itemIDFromLink(link), count, link
 end
 
-local function countBags(list, includeGear)
-  local counts, links = {}, {}
+local bagNames = {}
+
+local function countBags(list, includeGear, previousNames)
+  local counts, links, names = {}, {}, {}
   for _, bag in ipairs(list) do
     for slot = 1, containerSlots(bag) or 0 do
       local id, count, link = containerItem(bag, slot)
       if id then counts[id] = (counts[id] or 0) + (count or 1) end
+      if previousNames and id and not names[id] then
+        names[id] = previousNames[id]
+          or boundedText((api(C_Item and C_Item.GetItemNameByID, id)), 100)
+          or boundedText((api(ItemInfo, id)), 100)
+          or (isPlainString(link) and boundedText(link:match("|h%[(.-)%]|h"), 100)) or false
+      end
       if includeGear and id and type(link) == "string" and #link <= 512 then
         local row = links[link]
         if row then row[2] = row[2] + (count or 1) else links[link] = {id, count or 1} end
@@ -572,7 +580,7 @@ local function countBags(list, includeGear)
       gear[#gear + 1] = row
     end
   end
-  return out, #gear > 0 and gear or nil
+  return out, #gear > 0 and gear or nil, names
 end
 
 -- Container IDs differ by client. Forever puts a reagent bag after the four bags and keeps the bank in
@@ -599,7 +607,11 @@ local function containerLists()
 end
 
 local function collectBags()
-  local items, gear = countBags((containerLists()), true) -- equipment bags include quivers and ammo pouches
+  local items, gear, names = countBags((containerLists()), true, bagNames)
+  bagNames = names
+  local itemNames = {}
+  -- One name per distinct item ID; leave the compact ID/count pairs unchanged.
+  for id, name in pairs(names) do if name then itemNames[tostring(id)] = name end end
   local slot = INVSLOT_AMMO or 0
   local uses = api(UnitUsesAmmo, "player")
   local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(api(GetInventoryItemLink, "player", slot))
@@ -611,7 +623,7 @@ local function collectBags()
   elseif uses ~= nil then
     ammo = { usesAmmo = uses }
   end
-  return { money = GetMoney(), items = items, ammo = ammo, gear = gear }
+  return { money = GetMoney(), items = items, ammo = ammo, gear = gear, itemNames = next(itemNames) and itemNames or nil }
 end
 
 local bankOpen -- nil until a bank frame event says otherwise
@@ -1010,7 +1022,8 @@ local function collectEquip(durabilityOnly)
   local out, missing = {}, false
   for slot = 1, 19 do
     local link = api(GetInventoryItemLink, "player", slot)
-    local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(link)
+    if not isPlainString(link) then link = nil end
+    local id = itemNumber((api(GetInventoryItemID, "player", slot)), 0, math.huge) or itemIDFromLink(link)
     if id then
       local cur, max = api(GetInventoryItemDurability, slot)
       local detail, equipLoc, classID, subclassID
@@ -2499,7 +2512,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if db.combatlog == nil then db.combatlog = true end
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
-      "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
+      "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MERCHANT_SHOW", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
@@ -2534,6 +2547,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("equip", 1)
     schedule("stats", 1)
     schedule("bags", 1)
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    if bagNames[arg1] == false and ... == true then schedule("bags") end
   elseif event == "UNIT_AURA" and arg1 == "player" then
     schedule("auras", 1)
     schedule("stats", 1)
