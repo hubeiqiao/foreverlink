@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.28"
+local VERSION = "0.4.29"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -2626,7 +2626,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if event == "BANKFRAME_OPENED" then bankOpen = true end
       -- Bank bags and bank tabs report item moves through the generic bag events.
       if event == "BAG_UPDATE_DELAYED" and bankOpen then schedule("bank", 0.5) end
-      schedule(kind, kind == "legacyChallenges" and 5 or kind == "exploration" and 2 or kind == "recipes" and 1 or 0.5)
+      schedule(kind, kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and 1 or 0.5)
       if event == "ACHIEVEMENT_EARNED" then schedule("legacyChallenges", 5) end
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if event == "CURRENCY_DISPLAY_UPDATE" then schedule("legacy") end

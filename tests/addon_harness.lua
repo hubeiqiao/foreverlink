@@ -301,10 +301,10 @@ if scenario == "basic" then
     return result
   end}
 end
-local fiveSecondTimers = 0
+local criteriaTimers = 0
 C_Timer = { After = function(delay, fn)
   timers[#timers + 1] = fn
-  if delay == 5 then fiveSecondTimers = fiveSecondTimers + 1 end
+  if delay == 30 then criteriaTimers = criteriaTimers + 1 end
 end, NewTicker = function() end }
 
 local questScenario = {
@@ -788,10 +788,10 @@ if scenario == "basic" then
   assert(not challenges():find('"i":3', 1, true) and not challenges():find("Private", 1, true))
   assert(not challenges():find('"id":684', 1, true) and not challenges():find('"id":64018', 1, true))
   assert(createdFrames[1].events.CRITERIA_UPDATE and createdFrames[1].events.ACHIEVEMENT_EARNED)
-  local beforeTimers = fiveSecondTimers
+  local beforeTimers = criteriaTimers
   challengeHave = 3
   for _ = 1, 4 do fire("CRITERIA_UPDATE") end
-  assert(challengeReads == 1 and fiveSecondTimers == beforeTimers + 1)
+  assert(challengeReads == 1 and criteriaTimers == beforeTimers + 1)
   drain()
   assert(challengeReads == 2 and challenges():find('"have":3', 1, true))
   challengeEarned = true
