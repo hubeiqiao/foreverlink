@@ -73,9 +73,32 @@ export function assembleState(snapshot, state, db = null, history = {}) {
   return {snapshot, db, gear: db?.gear, live, owner, ...history}
 }
 
+function addObservationTimes(out, input, owner, now) {
+  const feed = out.feed ?? out.live?.feed
+  const sections = input.live?.characters?.[owner]?.sections
+  // Sources already reports per-section timestamps and has a compact response budget.
+  if (feed?.uploadedAt && !out.sources?.live && sections && Object.keys(sections).length) {
+    const observations = Object.fromEntries(Object.entries(sections).map(([section, record]) => {
+      const scanAt = section === 'ahScan' || section === 'ahScanNeutral' ? record.data?.at : null
+      // Parsing a backlog can change observedAt. The game's record still dates the observation.
+      const at = scanAt || record.eventTime || record.lineTime
+      const valid = Number.isFinite(at) && at > 0 && at < 1e11
+      return [section, {src: record.source, as_of: valid ? new Date(at * 1000).toISOString() : null,
+        ageSeconds: valid && at <= now ? Math.round(now - at) : null}]
+    }))
+    const newest = Object.values(observations).map(row => row.as_of).filter(Boolean).sort().at(-1)
+    feed.sectionObservations = {...observations, as_of: newest ?? null}
+  }
+  if (owner && (out.questieCompleted ?? out.questieCompletedCount) != null) {
+    const at = input.snapshot?.savedUTC?.[owner.split('-')[0] + '-Questie']
+    if (typeof at === 'string' && Number.isFinite(Date.parse(at))) out.questieCompleted_as_of = at
+  }
+}
+
 export function callTool(name, args, input, now = Date.now() / 1000, {renderCard = false, replacer} = {}) {
   if (args.id && args.id !== input.owner) throw Error('Unknown character')
   const out = executeTool(name, args, input, now)
+  addObservationTimes(out, input, input.owner, now)
   if (input.demo) {
     out.demo = true
     out.demo_note = 'Synthetic sample character and observations.'
