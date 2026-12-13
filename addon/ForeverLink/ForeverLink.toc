@@ -11,6 +11,7 @@
 ## X-Website: https://wowforeverlink.com
 
 Helper.lua
+ExplorationData.lua
 ForeverLink.lua
 Guide.lua
 Options.lua

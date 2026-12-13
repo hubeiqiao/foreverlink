@@ -146,8 +146,9 @@ SECTIONS = {
                   collapsed=[TEXT]),
     'talents': fields(numbers='active unspent', strings='source', groups=[
         fields(numbers='group', trees=[fields(numbers='points', strings='name', talents=[TALENT])])]),
-    'legacy': fields(numbers='available total', trees=[fields(numbers='id spent', strings='name',
+    'legacy': fields(numbers='available total spent earned max', trees=[fields(numbers='id spent', strings='name',
                      nodes=[fields(numbers='id rank max x y needSpent spell', strings='name desc')])]),
+    'exploration': fields(zones=[fields(mapID=positive, artID=positive, explored=[positive])]),
     'stats': STATS,
     'pet': fields(flags='present', lastSeen={**PET, 'seenAt': NUM}, **PET),
     'auras': fields(buffs=[fields(numbers='spellID remainingSeconds', strings='name')]),

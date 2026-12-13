@@ -563,6 +563,20 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(json.loads(out)['characters']['id-Hunterx']['sections']['mail']['data'], mail)
         self.assertNotIn('Private', out)
 
+    def test_legacy_and_exploration_survive_the_owner_upload(self):
+        state = self.state_from(as_general_log(addon_lines('basic')))
+        sections = state.data['characters']['id-Hunterx']['sections']
+        sections['exploration']['data']['zones'][-1]['ignored'] = 'PrivateCharacterName'
+        sections['legacy']['data']['trees'][0]['ignored'] = 'PrivateCharacterName'
+        upload = live.project_upload(state.snapshot(include_market=False))
+        result = upload['characters']['id-Hunterx']['sections']
+        points = result['legacy']['data']
+        self.assertEqual([points[k] for k in ('earned', 'spent', 'available', 'max')], [8, 2, 6, 16])
+        self.assertEqual([node['rank'] for node in points['trees'][0]['nodes']], [2, 0])
+        self.assertEqual(result['exploration']['data']['zones'][-1],
+                         {'mapID': 1444, 'artID': 2170, 'explored': [5369, 5375]})
+        self.assertNotIn('PrivateCharacterName', json.dumps(upload))
+
     def test_item_level_survives_both_allowlists(self):
         st = self.state_from(as_general_log(addon_lines('basic')))
         section = st.data['characters']['id-Hunterx']['sections']['equip']

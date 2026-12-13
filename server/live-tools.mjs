@@ -951,11 +951,14 @@ function talents(live, snapshot, args, now, db) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.talents
   const leg = c?.sections?.legacy
-  const legacy = leg ? {...sectionMeta(leg, now), availablePoints: leg.data.available ?? null, totalPoints: leg.data.total ?? null,
+  const legacy = leg ? {status: 'known', ...sectionMeta(leg, now), availablePoints: leg.data.available ?? null,
+    totalPoints: leg.data.total ?? null, earnedPoints: leg.data.earned ?? null, spentPoints: leg.data.spent ?? null,
+    maxPoints: leg.data.max ?? null,
     trees: (leg.data.trees || []).map(t => {
-      const rows = [...new Set(t.nodes.map(n => n.y))].sort((a, b) => a - b)
-      const cols = [...new Set(t.nodes.map(n => n.x))].sort((a, b) => a - b)
-      return {tree: (!zh(args) && byKey(db?.names?.legacyTrees, t.name)) || t.name, spent: t.spent, nodes: t.nodes.map(n => ({name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max,
+      const nodes = t.nodes ?? []
+      const rows = [...new Set(nodes.map(n => n.y))].sort((a, b) => a - b)
+      const cols = [...new Set(nodes.map(n => n.x))].sort((a, b) => a - b)
+      return {tree: (!zh(args) && byKey(db?.names?.legacyTrees, t.name)) || t.name, spent: t.spent ?? null, nodes: nodes.map(n => ({id: n.id, name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max ?? null,
         row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
         effect: n.desc ?? null}))}
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
