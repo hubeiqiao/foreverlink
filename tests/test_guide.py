@@ -28,19 +28,54 @@ FEEDBACK = {
     'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
     'zhTW': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
 }
-FIRST_QUESTION = {
-    'en': 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
-    'zh': '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+QUESTION_ALLOWLIST = {
+    'en': {
+        'Raids': ('Can you analyse this boss fight and tell me how to improve?', 'Is my talent build OK?'),
+        'Gold': (
+            'Based on my professions, my recipes and current auction prices, how do I make gold?',
+            'I just scanned the auction house. How can I make money without losing any? '
+            'Ideally buy materials, craft and sell to a vendor.',
+            'At my current pace, how long until I reach 900 gold?',
+            'What has sold on the auction house but not reached my mailbox yet?',
+        ),
+        'Quests': (
+            'How far am I in the Onyxia attunement chain, and where do I go next?',
+            'Should I quest in Alterac Mountains to 60, or do the Scholomance prerequisite quests first?',
+            'Are there Alterac Mountains quests I should do for good gear?',
+        ),
+        'Gear': ('You can see my gear, right? Which pieces have no enchant?',),
+    },
+    'zh': {
+        '团本与输出': ('可以分析这场 BOSS 战吗？告诉我应该如何改进', '我这个天赋可以的吧？'),
+        '赚金币': (
+            '基于我学的专业和图纸，和当前拍卖行行情，如何赚金币？',
+            '拍卖行我刚扫描了一遍，你看如何赚钱，不赔的那种，最好是扫货做了卖商店的',
+            '按照我现在这个速度，多久能到 900 金币？',
+            '拍卖行已经卖出去、还没到邮箱的有哪些？',
+        ),
+        '任务': (
+            '黑龙门任务我做到哪里了，需要去哪里？',
+            '我现在应该去海山做任务到 60，还是先做通灵学院的前置任务？',
+            '海山有没有特别需要我做的任务，为了好装备的？',
+        ),
+        '装备': ('你能看到我的装备吧，哪几件没附魔？',),
+    },
+}
+SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
+FIRST_QUESTION = {'en': QUESTION_ALLOWLIST['en']['Gear'][0], 'zh': QUESTION_ALLOWLIST['zh']['装备'][0]}
+ASK_BODY = {
+    'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). '
+          f'Ask “{FIRST_QUESTION["en"]}”',
+    'zh': '新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink（或你填写的名称），千问办公开启连接器。'
+          f'试着问「{FIRST_QUESTION["zh"]}」',
 }
 VOICE = {
     'en': ('Open the setup guide', 'Talk to ChatGPT while you play',
-           'In ChatGPT on the web or desktop, start a new chat, type @ and pick ForeverLink, then click the '
-           'voice button next to the message box. Put on headphones, go back to the game and just ask: '
-           '“How much reputation until Honored?” “Is my hit chance high enough?” ChatGPT reads your latest '
-           'character data before it answers.'),
+           'In ChatGPT on the web or desktop, start a chat, type @ and pick ForeverLink, then click the voice '
+           'button. Back in WoW, ask “Is my talent build OK?”'),
     'zh': ('打开图文教程', '边玩边语音问 ChatGPT',
-           '在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点输入框右侧的语音按钮。'
-           '戴上耳机，回到游戏，直接说「我离崇拜还差多少声望？」「我的命中够了吗？」ChatGPT 会读取你角色的最新数据再回答。'),
+           '在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点语音按钮。'
+           '回到游戏，问「我这个天赋可以的吧？」'),
 }
 
 
@@ -192,19 +227,24 @@ class GuideTest(unittest.TestCase):
                     if lang == 'en':
                         self.assertNotRegex(output, r'(?i)Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy')
                     pages = list(rendered_bodies(output))
+                    headings = [line.removeprefix('head=') for line in output.splitlines() if line.startswith('head=')]
+                    scenarios = [i for i, head in enumerate(headings) if head == SCENARIO_HEADING[lang]]
+                    self.assertEqual(scenarios, list(range(len(pages) - 6, len(pages) - 2)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages],
-                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'])
-                    self.assertEqual([page for page, _, _ in pages[-3:]],
-                                     [f'ask-{lang}', f'ask-{lang}', f'trouble-{lang}'])
+                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'] * 5)
+                    for i, (name, questions) in zip(scenarios, QUESTION_ALLOWLIST[lang].items()):
+                        self.assertEqual(pages[i], (f'ask-{lang}', questions[0], '\n'.join(questions)))
+                        self.assertIn(f'tab\t{SCENARIO_HEADING[lang]}\t{name}\t', output)
                     _, heading, voice = VOICE[lang]
                     self.assertEqual(pages[-2], (f'ask-{lang}', '', voice))
-                    self.assertEqual([line for line in output.splitlines() if line.startswith('head=')][-2],
-                                     f'head={heading}')
-                    heights = [int(line.split('=')[1]) for line in output.splitlines() if line.startswith('height=')]
-                    self.assertGreaterEqual(heights[-2] - heights[-3], LINE_HEIGHT)
-                    self.assertEqual(heights[-1], heights[-3])
-                    bodies = {page: body for page, _, body in pages if body != voice}
+                    self.assertEqual(headings[-2], heading)
+                    layout = [tuple(map(int, line.split('\t')[1:])) for line in output.splitlines()
+                              if line.startswith('layout\t')]
+                    self.assertEqual(len(layout), len(pages))
+                    self.assertGreaterEqual(layout[-2][0] - layout[-7][0], LINE_HEIGHT)
+                    self.assertEqual(layout[-1][0], layout[-7][0])
+                    bodies = {page: body for page, _, body in pages[:-6] + pages[-1:]}
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
                     consent = bodies[f'consent-{lang}']
@@ -216,7 +256,7 @@ class GuideTest(unittest.TestCase):
                     self.assertIn('ForeverLink Pairing', bodies[f'approve-{lang}'])
                     intro = bodies[f'intro-{lang}']
                     ask = bodies[f'ask-{lang}']
-                    self.assertIn(FIRST_QUESTION[lang], ask)
+                    self.assertEqual(ask, ASK_BODY[lang])
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     url = 'https://mcp.wowforeverlink.com/mcp'
                     chatgpt = bodies[f'chatgpt-{lang}']
@@ -243,7 +283,7 @@ class GuideTest(unittest.TestCase):
                             if page in {'perplexity-en', 'lechat-en'}:
                                 self.assertEqual(copy, url)
                         self.assertIn('US only, 18+, personal Google account', bodies['gemini-en'])
-                    for page, copy, body in pages:
+                    for i, (page, copy, body) in enumerate(pages):
                         with self.subTest(page=page):
                             app = page.rsplit('-', 1)[0]
                             if app in plugin_tabs:
@@ -254,8 +294,11 @@ class GuideTest(unittest.TestCase):
                                 self.assertIn('Paste the URL below, then Connect.', body)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
-                            limit = 5 if body == voice else (3 if copy else 4)
                             lines = body_lines(body)
+                            limit = 5 if body == voice else (3 if copy else 4)
+                            if i in scenarios:
+                                height, body_top, box_top = layout[i]
+                                limit = int((height - body_top - box_top - 8) // LINE_HEIGHT)
                             self.assertLessEqual(lines, limit, f'{page}: {lines} lines ({lines * LINE_HEIGHT:.1f} px), '
                                                  f'limit {limit} ({limit * LINE_HEIGHT:.1f} px)')
                     self.assertEqual(pages[-1][1], ISSUES)
@@ -265,6 +308,47 @@ class GuideTest(unittest.TestCase):
                     body = bodies[f'{install}-{lang}']
                     self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
                     self.assertNotIn('/reload', body)
+
+    def test_connection_tab_layout_is_preserved_and_scenarios_have_one_row(self):
+        for locale, lang, apps in (
+            ('enUS', 'en', ('ChatGPT', 'Claude', 'Gemini', 'Grok', 'Perplexity', 'Le Chat by Mistral')),
+            ('zhCN', 'zh', ('豆包', '千问办公', 'Kimi 工作', 'ChatGPT')),
+        ):
+            for state in ('new', 'mac'):
+                with self.subTest(locale=locale, state=state):
+                    tabs = [(head, name, *map(int, geometry))
+                            for _, head, name, *geometry in (line.split('\t') for line in
+                                run(locale, state).splitlines() if line.startswith('tab\t'))]
+                    connection, scenarios = tabs[:len(apps)], tabs[len(apps):]
+                    self.assertEqual([tab[1] for tab in connection], list(apps))
+                    self.assertEqual([tab[2:] for tab in connection], [
+                        (24 + (i % 4) * 100, -64 - (i // 4) * 26, 148 if i == 5 else 96)
+                        for i in range(len(apps))
+                    ])
+                    self.assertEqual([tab[1] for tab in scenarios], list(QUESTION_ALLOWLIST[lang]))
+                    self.assertEqual({tab[0] for tab in scenarios}, {SCENARIO_HEADING[lang]})
+                    self.assertEqual({tab[3] for tab in scenarios}, {-64})
+                    for left, right in zip(scenarios, scenarios[1:]):
+                        self.assertLessEqual(left[2] + left[4], right[2])
+                    self.assertLessEqual(scenarios[-1][2] + scenarios[-1][4], 560 - 24)
+
+    def test_every_example_question_is_on_the_allowlist(self):
+        for locale, lang in (('enUS', 'en'), ('zhCN', 'zh'), ('zhTW', 'zh')):
+            allowed = {question for questions in QUESTION_ALLOWLIST[lang].values() for question in questions}
+            output = run(locale, 'new')
+            headings = [line.removeprefix('head=') for line in output.splitlines() if line.startswith('head=')]
+            examples = set()
+            for head, (_, copy, body) in zip(headings, rendered_bodies(output)):
+                examples.update(en or zh for en, zh in re.findall(r'“([^”]+)”|「([^」]+)」', body)
+                                if re.search(r'[?？]', en or zh))
+                if head == SCENARIO_HEADING[lang]:
+                    examples.update([copy, *body.splitlines()])
+            art_prompts = [line.split('\t')[1:] for line in output.splitlines() if line.startswith('artPrompt\t')]
+            with self.subTest(locale=locale):
+                self.assertTrue(examples)
+                self.assertFalse(examples - allowed)
+                self.assertEqual(art_prompts, [[f'intro-{lang}', FIRST_QUESTION[lang]]] +
+                                 [[f'ask-{lang}', FIRST_QUESTION[lang]]] * 6)
 
     def test_guide_command_without_guide_and_feedback_help(self):
         for locale in ('enUS', 'zhCN', 'zhTW'):
@@ -284,16 +368,14 @@ class GuideTest(unittest.TestCase):
         self.assertIn('page=4', out)
 
     def test_every_picture_the_guide_names_is_shipped(self):
-        source = GUIDE.read_text(encoding='utf-8')
-        text = source[source.index('local TEXT = {'):]
-        zh_tabs = text[text.index('zh = {'):text.index('en = {')]
-        en_tabs = text[text.index('en = {'):]
-        for lang, block in (('zh', zh_tabs), ('en', en_tabs)):
-            for name in re.findall(r'id = "(\w+)"', block):
-                art = ROOT / f'addon/ForeverLink/Media/{name}-{lang}.tga'
-                self.assertTrue(art.is_file(), art)
-                width, height = int.from_bytes(art.read_bytes()[12:14], 'little'), int.from_bytes(art.read_bytes()[14:16], 'little')
-                self.assertEqual((width, height), (1024, 512), art)
+        names = {name for locale in ('enUS', 'zhCN') for state in ('new', 'mac')
+                 for name, _, _ in rendered_bodies(run(locale, state))}
+        for name in names:
+            art = ADDON / 'Media' / f'{name}.tga'
+            self.assertTrue(art.is_file(), art)
+            header = art.read_bytes()
+            width, height = int.from_bytes(header[12:14], 'little'), int.from_bytes(header[14:16], 'little')
+            self.assertEqual((width, height), (1024, 512), art)
 
     def test_toc_loads_helper_marker_before_guide(self):
         toc = (ROOT / 'addon/ForeverLink/ForeverLink.toc').read_text().split()

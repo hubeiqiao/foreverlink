@@ -17,12 +17,24 @@ local COMBAT = {
   zh = "ForeverLink：战斗中无法打开设置，脱战后再试。",
   en = "ForeverLink: settings can't open in combat. Try again after combat.",
 }
+local GEAR_QUESTION = {
+  zh = "你能看到我的装备吧，哪几件没附魔？",
+  en = "You can see my gear, right? Which pieces have no enchant?",
+}
+local TALENT_QUESTION = {
+  zh = "我这个天赋可以的吧？",
+  en = "Is my talent build OK?",
+}
 local VOICE = {
   zh = { id = "voice", art = "ask", button = "打开图文教程", head = "边玩边语音问 ChatGPT",
-    body = "在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点输入框右侧的语音按钮。戴上耳机，回到游戏，直接说「我离崇拜还差多少声望？」「我的命中够了吗？」ChatGPT 会读取你角色的最新数据再回答。" },
+    body = "在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点语音按钮。回到游戏，问「" .. TALENT_QUESTION.zh .. "」" },
   en = { id = "voice", art = "ask", button = "Open the setup guide", head = "Talk to ChatGPT while you play",
-    body = "In ChatGPT on the web or desktop, start a new chat, type @ and pick ForeverLink, then click the voice button next to the message box. Put on headphones, go back to the game and just ask: “How much reputation until Honored?” “Is my hit chance high enough?” ChatGPT reads your latest character data before it answers." },
+    body = "In ChatGPT on the web or desktop, start a chat, type @ and pick ForeverLink, then click the voice button. Back in WoW, ask “" .. TALENT_QUESTION.en .. "”" },
 }
+
+local function scenario(name, questions)
+  return { name = name, body = table.concat(questions, "\n"), copy = questions[1] }
+end
 
 local TEXT = {
   zh = {
@@ -51,7 +63,25 @@ local TEXT = {
       { id = "approve", head = "批准没成功？用配对码",
         body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
-        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ 后选择 ForeverLink（或你填写的名称），千问办公开启连接器。试着问「你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？」" },
+        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink（或你填写的名称），千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
+      { head = "试试这些问题", art = "ask", tabWidth = 125, extraBodyHeight = 36, tabs = {
+        scenario("团本与输出", {
+          "可以分析这场 BOSS 战吗？告诉我应该如何改进",
+          TALENT_QUESTION.zh,
+        }),
+        scenario("赚金币", {
+          "基于我学的专业和图纸，和当前拍卖行行情，如何赚金币？",
+          "拍卖行我刚扫描了一遍，你看如何赚钱，不赔的那种，最好是扫货做了卖商店的",
+          "按照我现在这个速度，多久能到 900 金币？",
+          "拍卖行已经卖出去、还没到邮箱的有哪些？",
+        }),
+        scenario("任务", {
+          "黑龙门任务我做到哪里了，需要去哪里？",
+          "我现在应该去海山做任务到 60，还是先做通灵学院的前置任务？",
+          "海山有没有特别需要我做的任务，为了好装备的？",
+        }),
+        scenario("装备", { GEAR_QUESTION.zh }),
+      } },
       VOICE.zh,
       { id = "trouble", head = "卡住了？",
         body = "在游戏聊天框输入 /flk guide 重看教程。\n" .. FEEDBACK.zh, copy = ISSUES },
@@ -80,7 +110,7 @@ local TEXT = {
           body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below and sign in." },
         { id = "perplexity", name = "Perplexity", copy = MCP,
           body = "On Perplexity Pro or higher, open Settings → Connectors → + Custom connector → Remote. Paste the URL below and sign in." },
-        { id = "lechat", name = "Le Chat by Mistral", copy = MCP,
+        { id = "lechat", name = "Le Chat by Mistral", width = 148, copy = MCP,
           body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
       { id = "consent", head = "Step 4: approve the connection",
@@ -88,7 +118,25 @@ local TEXT = {
       { id = "approve", head = "Approval didn’t work? Use a pairing code",
         body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
-        body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). Ask “Which character can you see, when was it last updated, and which of my gear has no enchant?”" },
+        body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). Ask “" .. GEAR_QUESTION.en .. "”" },
+      { head = "Try these questions", art = "ask", tabWidth = 125, extraBodyHeight = 80, tabs = {
+        scenario("Raids", {
+          "Can you analyse this boss fight and tell me how to improve?",
+          TALENT_QUESTION.en,
+        }),
+        scenario("Gold", {
+          "Based on my professions, my recipes and current auction prices, how do I make gold?",
+          "I just scanned the auction house. How can I make money without losing any? Ideally buy materials, craft and sell to a vendor.",
+          "At my current pace, how long until I reach 900 gold?",
+          "What has sold on the auction house but not reached my mailbox yet?",
+        }),
+        scenario("Quests", {
+          "How far am I in the Onyxia attunement chain, and where do I go next?",
+          "Should I quest in Alterac Mountains to 60, or do the Scholomance prerequisite quests first?",
+          "Are there Alterac Mountains quests I should do for good gear?",
+        }),
+        scenario("Gear", { GEAR_QUESTION.en }),
+      } },
       VOICE.en,
       { id = "trouble", head = "Stuck?",
         body = "Type /flk guide in WoW chat to reopen this guide.\n" .. FEEDBACK.en, copy = ISSUES },
@@ -154,6 +202,14 @@ end
 
 local W, H, ART_W, ART_H = 560, 500, 512, 256
 local CONNECT = 4
+local TABS_PER_ROW, TAB_GAP, TAB_ROW_HEIGHT = 4, 4, 26
+
+-- Bounds of the old prompt inside the shipped chat bubbles, at the displayed art size.
+local ASK_PROMPT_BOUNDS = { 97, -88, 335, 37 }
+local INTRO_PROMPT_BOUNDS = {
+  zh = { 314, -89, 162, 34 },
+  en = { 314, -60, 162, 62 },
+}
 
 local panel
 local function build()
@@ -183,19 +239,27 @@ local function build()
   f.status = f:CreateFontString(nil, "OVERLAY", "GameFontGreen")
   f.status:SetPoint("TOPRIGHT", -24, -42)
 
-  local appTabs = t.pages[CONNECT].tabs
-  local extraTabHeight = #appTabs > 4 and 26 or 0
-  f.tabs = {}
-  for i = 1, #appTabs do
+  local maxTabs = 0
+  for _, page in ipairs(t.pages) do
+    if page.tabs then maxTabs = math.max(maxTabs, #page.tabs) end
+  end
+  f.tabs, f.selectedTabs = {}, {}
+  for i = 1, maxTabs do
     local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    tab:SetSize(i == 6 and 148 or 96, 22)
-    tab:SetPoint("TOPLEFT", 24 + ((i - 1) % 4) * 100, -64 - math.floor((i - 1) / 4) * 26)
-    tab:SetScript("OnClick", function() f.tab = i; f:Render() end)
+    tab:SetScript("OnClick", function() f.selectedTabs[f.page] = i; f:Render() end)
     f.tabs[i] = tab
   end
 
   f.art = f:CreateTexture(nil, "ARTWORK")
   f.art:SetSize(ART_W, ART_H)
+
+  local promptBackground = f:CreateTexture(nil, "ARTWORK", nil, 1)
+  promptBackground:SetColorTexture(48 / 255, 48 / 255, 48 / 255)
+  f.artPrompt = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  f.artPrompt:SetPoint("LEFT", promptBackground, "LEFT", 3, 0)
+  f.artPrompt:SetJustifyH("LEFT")
+  local promptText = (t.lang == "en" and "|cff99ccff@ForeverLink|r " or "") .. GEAR_QUESTION[t.lang]
+  f.artPrompt:SetText(promptText)
 
   if t.otherAssistant then
     f.otherAssistant = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -251,25 +315,47 @@ local function build()
 
   function f:Render()
     local page = t.pages[self.page]
-    local item = page
-    local tabHeight = page.tabs and extraTabHeight or 0
+    local tabs = page.tabs
+    local selected = self.selectedTabs[self.page] or 1
+    local item = tabs and tabs[selected] or page
+    local tabCount = tabs and #tabs or 0
+    local tabWidth = page.tabWidth or 96
+    local tabHeight = math.max(0, math.ceil(tabCount / TABS_PER_ROW) - 1) * TAB_ROW_HEIGHT
     local voiceHeight = page.id == "voice" and 24 or 0 -- one more wrapped line
-    f:SetHeight(H + voiceHeight + (tabHeight > 0 and tabHeight + 18 or 0))
+    self:SetHeight(H + (page.extraBodyHeight or 0) + voiceHeight + (tabHeight > 0 and tabHeight + 18 or 0))
     self.art:SetPoint("TOP", 0, -92 - tabHeight)
-    if t.otherAssistant then self.otherAssistant:SetShown(page.tabs ~= nil) end
+    if t.otherAssistant then self.otherAssistant:SetShown(self.page == CONNECT) end
+    local tabX = 24
     for i, tab in ipairs(self.tabs) do
-      local app = page.tabs and page.tabs[i]
-      tab:SetShown(app ~= nil)
-      if app then
-        tab:SetText(app.name)
-        if i == self.tab then tab:LockHighlight() else tab:UnlockHighlight() end
+      local entry = tabs and tabs[i]
+      tab:SetShown(entry ~= nil)
+      if entry then
+        local row = math.floor((i - 1) / TABS_PER_ROW)
+        local column = (i - 1) % TABS_PER_ROW
+        local width = entry.width or tabWidth
+        if column == 0 then tabX = 24 end
+        tab:SetSize(width, 22)
+        tab:SetPoint("TOPLEFT", tabX, -64 - row * TAB_ROW_HEIGHT)
+        tabX = tabX + width + TAB_GAP
+        tab:SetText(entry.name)
+        if i == selected then tab:LockHighlight() else tab:UnlockHighlight() end
       end
     end
-    if page.tabs then item = page.tabs[self.tab] or page.tabs[1] end
     self.head:SetText(page.head)
     self.status:SetText(self.page == 1 and (CHECK .. t.addon) or (self.page == CONNECT and helperInstalled() and (CHECK .. t.helper)) or "")
-    self.art:SetTexture(MEDIA .. (item.art or item.id) .. "-" .. t.lang)
+    local art = item.art or page.art or item.id
+    self.art:SetTexture(MEDIA .. art .. "-" .. t.lang)
     self.art:SetTexCoord(0, 1, 0, 1)
+    local bounds = art == "ask" and ASK_PROMPT_BOUNDS or art == "intro" and INTRO_PROMPT_BOUNDS[t.lang]
+    local showPrompt = not not bounds
+    promptBackground:SetShown(showPrompt)
+    self.artPrompt:SetShown(showPrompt)
+    if bounds then
+      local x, y, width, height = unpack(bounds)
+      promptBackground:SetPoint("TOPLEFT", self.art, "TOPLEFT", x, y)
+      promptBackground:SetSize(width, height)
+      self.artPrompt:SetWidth(width - 6)
+    end
     self.body:SetText(item.body)
     self.box.value = item.copy
     self.box:SetShown(item.copy ~= nil)
@@ -290,7 +376,6 @@ end
 local function show(page)
   panel = panel or build()
   panel.page = page or 1
-  panel.tab = panel.tab or 1
   panel:Render()
   panel:Show()
 end
