@@ -28,46 +28,55 @@ FEEDBACK = {
     'zhCN': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
     'zhTW': '有问题欢迎反馈：GitHub 或 X @hubeiqiao',
 }
+ASK_QUESTION = {
+    'en': 'You can see my gear, right? Which pieces have no enchant?',
+    'zh': '你能看到我的装备吧，哪几件没附魔？',
+}
 QUESTION_ALLOWLIST = {
     'en': {
         'Raids': ('Can you analyse this boss fight and tell me how to improve?', 'Is my talent build OK?'),
         'Gold': (
-            'Based on my professions, my recipes and current auction prices, how do I make gold?',
-            'I just scanned the auction house. How can I make money without losing any? '
-            'Ideally buy materials, craft and sell to a vendor.',
+            'Based on every recipe I know and auction prices, neutral house included, what can I craft to make gold?',
+            'Which of my recipes make the most money? Can I at least break even selling them to a vendor?',
             'At my current pace, how long until I reach 900 gold?',
             'What has sold on the auction house but not reached my mailbox yet?',
         ),
         'Quests': (
+            'Where should I go to get a better cloak?',
             'How far am I in the Onyxia attunement chain, and where do I go next?',
-            'Should I quest in Alterac Mountains to 60, or do the Scholomance prerequisite quests first?',
             'Are there Alterac Mountains quests I should do for good gear?',
         ),
-        'Gear': ('You can see my gear, right? Which pieces have no enchant?',),
+        'Gear': (
+            'Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, '
+            'and which auction house sells the materials cheapest?',
+            ASK_QUESTION['en'],
+        ),
     },
     'zh': {
         '团本与输出': ('可以分析这场 BOSS 战吗？告诉我应该如何改进', '我这个天赋可以的吧？'),
         '赚金币': (
-            '基于我学的专业和图纸，和当前拍卖行行情，如何赚金币？',
-            '拍卖行我刚扫描了一遍，你看如何赚钱，不赔的那种，最好是扫货做了卖商店的',
+            '基于我所有学会的图纸和拍卖行行情（包括中立），我能做什么来赚钱？',
+            '我的配方里做哪些最赚钱？做出来卖商人能不能打平？',
             '按照我现在这个速度，多久能到 900 金币？',
             '拍卖行已经卖出去、还没到邮箱的有哪些？',
         ),
         '任务': (
+            '我应该去哪里换披风？',
             '黑龙门任务我做到哪里了，需要去哪里？',
-            '我现在应该去海山做任务到 60，还是先做通灵学院的前置任务？',
             '海山有没有特别需要我做的任务，为了好装备的？',
         ),
-        '装备': ('你能看到我的装备吧，哪几件没附魔？',),
+        '装备': (
+            '明天开团，我靴子、披风、胸甲都还没附魔，上啥附魔最划算？材料去哪个拍卖行买最便宜？',
+            ASK_QUESTION['zh'],
+        ),
     },
 }
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
-FIRST_QUESTION = {'en': QUESTION_ALLOWLIST['en']['Gear'][0], 'zh': QUESTION_ALLOWLIST['zh']['装备'][0]}
 ASK_BODY = {
     'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). '
-          f'Ask “{FIRST_QUESTION["en"]}”',
+          f'Ask “{ASK_QUESTION["en"]}”',
     'zh': '新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink（或你填写的名称），千问办公开启连接器。'
-          f'试着问「{FIRST_QUESTION["zh"]}」',
+          f'试着问「{ASK_QUESTION["zh"]}」',
 }
 VOICE = {
     'en': ('Open the setup guide', 'Talk to ChatGPT while you play',
@@ -347,8 +356,8 @@ class GuideTest(unittest.TestCase):
             with self.subTest(locale=locale):
                 self.assertTrue(examples)
                 self.assertFalse(examples - allowed)
-                self.assertEqual(art_prompts, [[f'intro-{lang}', FIRST_QUESTION[lang]]] +
-                                 [[f'ask-{lang}', FIRST_QUESTION[lang]]] * 6)
+                self.assertEqual(art_prompts, [[f'intro-{lang}', ASK_QUESTION[lang]]] +
+                                 [[f'ask-{lang}', ASK_QUESTION[lang]]] * 6)
 
     def test_guide_command_without_guide_and_feedback_help(self):
         for locale in ('enUS', 'zhCN', 'zhTW'):
