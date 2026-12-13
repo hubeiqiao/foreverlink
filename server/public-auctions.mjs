@@ -6,6 +6,8 @@ export const AUCTION_STALE = 3 * AUCTION_HOUR
 export const AUCTION_MAX_AGE = 48 * AUCTION_HOUR
 export const AUCTION_ROW_BYTES = 1_800_000
 export const AUCTION_ITEM_LIMIT = 16
+export const AUCTION_MATCH_LIMIT = 96
+const minimumOverlap = 15
 export const DEFAULT_AUCTION_RULESET = 'normal'
 export const PUBLIC_AUCTION_SOURCE = 'Blizzard Game Data API'
 export const PUBLIC_AUCTION_CREDIT = 'Auction data from Blizzard Game Data API'
@@ -14,8 +16,9 @@ const regions = new Set(['us', 'eu', 'kr', 'tw'])
 const minimumTimeLeft = new Map([['SHORT', 0], ['MEDIUM', AUCTION_HOUR / 2], ['LONG', 2 * AUCTION_HOUR], ['VERY_LONG', 12 * AUCTION_HOUR]])
 const rulesetNames = new Map([['normal', 'normal'], ['pve', 'normal'], ['pvp', 'pvp'], ['hardcore', 'hardcore'],
   ['rp', 'rp'], ['roleplay', 'rp'], ['rp pvp', 'rp-pvp'], ['roleplay pvp', 'rp-pvp']])
-// Validated by index name. These IDs were identified for EU in Blizzard's API discussion #60822.
-const euHouses = new Map([
+// Reported for EU in Blizzard's API discussion #60822. Other hosts use the same
+// ID ranges according to the community API notes. Every mapping requires the index name to agree.
+const houseSlots = new Map([
   [110, 'pvp/alliance'], [113, 'pvp/horde'], [116, 'pvp/neutral'],
   [111, 'normal/alliance'], [114, 'normal/horde'], [117, 'normal/neutral'],
   [112, 'hardcore/alliance'], [115, 'hardcore/horde'], [118, 'hardcore/neutral'],
@@ -82,9 +85,11 @@ export function auctionClient(env, fetchImpl = (...args) => fetch(...args), cloc
   return {token, invalidate: () => { held = null }}
 }
 
-export async function fetchAuctionData(region, access, houseId = null, modifiedAt = null, fetchImpl = (...args) => fetch(...args)) {
+export async function fetchAuctionData(region, access, {houseId = null, modifiedAt = null, commodity = false} = {},
+  fetchImpl = (...args) => fetch(...args)) {
   if (!regions.has(region) || (houseId !== null && !validId(houseId))) throw Error('Unknown auction house')
-  const url = `https://${region}.api.blizzard.com/data/wow/ruleset/2/auctions/${houseId ?? ''}?namespace=dynamic-forever-${region}&locale=en_US`
+  const path = houseId === null ? '' : String(houseId) + (commodity ? '/commodities' : '')
+  const url = `https://${region}.api.blizzard.com/data/wow/ruleset/2/auctions/${path}?namespace=dynamic-forever-${region}&locale=en_US`
   const response = await fetchImpl(url, {redirect: 'manual', signal: AbortSignal.timeout(25_000),
     headers: {Authorization: 'Bearer ' + access, Accept: 'application/json',
       ...(modifiedAt ? {'If-Modified-Since': new Date(modifiedAt).toUTCString()} : {})}})
@@ -94,15 +99,16 @@ export async function fetchAuctionData(region, access, houseId = null, modifiedA
     return {status: response.status}
   }
   const modified = Date.parse(response.headers.get('Last-Modified'))
-  return {doc: await readJson(response, houseId === null ? 256 << 10 : 16 << 20),
+  const doc = await readJson(response, houseId === null ? 256 << 10 : 24 << 20)
+  return {...(houseId === null ? {doc} : {rows: parseAuctionListings(doc, houseId, commodity)}),
     modifiedAt: Number.isFinite(modified) && modified > 0 ? modified : null}
 }
 
 function indexName(value) {
   const raw = typeof value === 'string' ? value : value?.en_US ?? value?.en_GB
   if (typeof raw !== 'string' || raw.length > 120) return null
-  const name = raw.toLowerCase().replace(/[^a-z]+/g, ' ').trim()
-  const match = /\b(alliance|horde|blackwater(?: neutral)?|neutral blackwater)(?: auction house)?\b/.exec(name)
+  const name = raw.toLowerCase().replace(/[^a-z]+/g, ' ').replace(/\bauction house\b/g, ' ').replace(/ +/g, ' ').trim()
+  const match = /\b(alliance|horde|blackwater(?: neutral)?|neutral blackwater)\b/.exec(name)
   if (!match) return null
   const rest = (name.slice(0, match.index) + ' ' + name.slice(match.index + match[0].length)).trim()
   const ruleset = rulesetNames.get(rest)
@@ -112,11 +118,11 @@ function indexName(value) {
 }
 
 export function parseAuctionIndex(region, doc) {
-  if (!Array.isArray(doc?.auctions) || !doc.auctions.length || doc.auctions.length > 100) {
+  if (!regions.has(region) || !Array.isArray(doc?.auctions) || !doc.auctions.length || doc.auctions.length > 100) {
     throw Error('Invalid Blizzard auction index')
   }
   const ids = new Set()
-  const candidates = new Map()
+  const houses = {}
   let recognized = 0
   for (const entry of doc.auctions) {
     if (!validId(entry?.id) || ids.has(entry.id)) throw Error('Invalid Blizzard auction house ID')
@@ -124,16 +130,12 @@ export function parseAuctionIndex(region, doc) {
     const name = indexName(entry.name)
     if (!name) continue
     recognized++
-    const known = region === 'eu' ? euHouses.get(entry.id) : null
-    const key = name.ruleset ? name.ruleset + '/' + name.side : known?.endsWith('/' + name.side) ? known : null
-    if (!key) continue
-    const rank = name.ruleset ? 2 : 1
-    const before = candidates.get(key)
-    if (!before || rank > before.rank) candidates.set(key, {id: entry.id, rank})
-    else if (rank === before.rank) before.id = null
+    const known = houseSlots.get(entry.id)
+    if (!known?.endsWith('/' + name.side) || (name.ruleset && known !== name.ruleset + '/' + name.side)) continue
+    houses[known] = entry.id
   }
   if (!recognized) throw Error('Unrecognized Blizzard auction house names')
-  return Object.fromEntries([...candidates].filter(([, row]) => row.id !== null).map(([key, row]) => [key, row.id]))
+  return houses
 }
 
 export function auctionDemand(region, faction) {
@@ -147,30 +149,79 @@ export function auctionDemand(region, faction) {
 export function auctionSlot(key) {
   const [region, ruleset, side, extra] = typeof key === 'string' ? key.split('/') : []
   if (extra !== undefined || !regions.has(region) || !Object.hasOwn(rulesets, ruleset) || !Object.hasOwn(names, side)) return null
-  return {region, ruleset, side, house: side === 'neutral' ? 'neutral' : 'faction',
-    label: names[side] + ' · ' + rulesets[ruleset] + (ruleset === DEFAULT_AUCTION_RULESET ? ' (assumed)' : '')}
+  return {key, region, ruleset, side, house: side === 'neutral' ? 'neutral' : 'faction',
+    label: names[side] + ' · ' + rulesets[ruleset], mapping: region === 'eu' ? 'reported' : 'inferred'}
+}
+
+export function auctionCandidateKeys(fallback) {
+  const slot = auctionSlot(fallback)
+  return slot ? [...houseSlots.values()].filter(key => key.endsWith('/' + slot.side)).map(key => slot.region + '/' + key) : []
+}
+
+export function auctionScanSample(scan, now) {
+  const at = scan?.at * 1000
+  if (!(at > 0 && at <= now && now - at < AUCTION_STALE)) return null
+  const prices = new Map()
+  const add = (item, price) => {
+    if (validAuctionItem(item) && Number.isFinite(price) && price > 0) prices.set(item, price)
+  }
+  for (const [item, row] of Object.entries(scan.prices ?? {})) if (row.length > 2) add(Number(item), row[0])
+  for (const [item, price] of scan.items ?? []) add(item, price)
+  if (prices.size < minimumOverlap) return null
+  const sorted = [...prices].sort(([a], [b]) => a - b)
+  const count = Math.min(sorted.length, AUCTION_MATCH_LIMIT)
+  return {at, prices: Array.from({length: count}, (_, i) => sorted[Math.floor(i * sorted.length / count)])}
+}
+
+export function detectAuctionHouse(scan, candidates) {
+  if (candidates.length < 2 || candidates.some(row => !(Math.abs(scan.at - row?.observedAt) <= AUCTION_STALE))) return null
+  const own = new Map(scan.prices)
+  const ranks = candidates.flatMap(({key, prices}) => {
+    const overlaps = prices.filter(([item, price]) => own.has(item) && price > 0)
+    if (overlaps.length < minimumOverlap) return []
+    const matched = overlaps.filter(([item, price]) => Math.abs(price - own.get(item)) <= own.get(item) * .02).length
+    return [{key, share: matched / overlaps.length}]
+  }).sort((a, b) => b.share - a.share)
+  const [best, next] = ranks
+  return best?.share >= .60 && best.share - (next?.share ?? 0) + 1e-12 >= .15 ? best.key : null
 }
 
 export function auctionTargets(rows, now) {
-  return rows.filter(row => row.demandAt > now - AUCTION_MAX_AGE &&
+  return rows.filter(row => (row.demandAt > now - AUCTION_MAX_AGE ||
+    (row.probeAt > now - AUCTION_STALE && !(Math.abs(row.probeAt - row.observedAt) <= AUCTION_STALE))) &&
     (row.retryAt ?? 0) <= now && (row.triedAt ?? 0) <= now - AUCTION_HOUR)
-    .sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0) || b.demandAt - a.demandAt || a.key.localeCompare(b.key)).slice(0, 8)
+    .sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0) ||
+      (b.demandAt ?? b.probeAt) - (a.demandAt ?? a.probeAt) || a.key.localeCompare(b.key)).slice(0, 8)
 }
 
-export function parseAuctionListings(doc, houseId) {
-  if (doc?.id !== houseId || !Array.isArray(doc.auctions) || doc.auctions.length > 100_000) {
+export function parseAuctionListings(doc, houseId, commodity = false) {
+  const matches = doc?.id === houseId
+  const validHouse = matches || (commodity && doc && typeof doc === 'object' && !Object.hasOwn(doc, 'id'))
+  const emptyHardcore = houseSlots.get(houseId)?.startsWith('hardcore/') && doc?.auctions === undefined &&
+    (matches || (commodity && typeof doc?._links?.self?.href === 'string' &&
+      doc._links.self.href.split('?')[0].endsWith('/auctions/' + houseId + '/commodities')))
+  if (validHouse && emptyHardcore) return new Float64Array(0)
+  if (!validHouse || !Array.isArray(doc.auctions) || doc.auctions.length > 160_000) {
     throw Error('Invalid Blizzard auction snapshot')
   }
   const seen = new Set()
-  return doc.auctions.map(row => {
+  // One feed can be released before parsing the next. Five packed numbers use 40 bytes per listing.
+  const rows = new Float64Array(doc.auctions.length * 5)
+  for (const [i, row] of doc.auctions.entries()) {
     const {id, item, quantity, unit_price, buyout, bid, time_left} = row ?? {}
     if (!validId(id) || seen.has(id) || !validAuctionItem(item?.id) || !validId(quantity) || quantity > 1e9 ||
         !minimumTimeLeft.has(time_left)) throw Error('Invalid Blizzard auction row')
-    const unitPrice = validId(unit_price) ? unit_price : validId(buyout) ? buyout / quantity : null
-    if (unitPrice === null && !validId(bid)) throw Error('Invalid Blizzard auction price')
+    const unitPrice = validId(unit_price) ? unit_price : !commodity && validId(buyout) ? buyout / quantity : 0
+    if (!unitPrice && (commodity || !validId(bid))) throw Error('Invalid Blizzard auction price')
     seen.add(id)
-    return [id, item.id, quantity, unitPrice, minimumTimeLeft.get(time_left)]
-  })
+    const start = i * 5
+    rows[start] = id
+    rows[start + 1] = item.id
+    rows[start + 2] = quantity
+    rows[start + 3] = unitPrice
+    rows[start + 4] = minimumTimeLeft.get(time_left)
+  }
+  return rows
 }
 
 // The diff cache retains an opaque join key, item, quantity and lower bound on time left.
@@ -180,45 +231,65 @@ async function auctionFingerprint(salt, id) {
   return btoa(String.fromCharCode(...new Uint8Array(digest, 0, 12)))
 }
 
-export async function summarizeAuctions(rows, previous, elapsed, salt) {
+export async function summarizeAuctions(sources, previous, elapsed, salt) {
+  const comparable = elapsed.length === sources.length && elapsed.some(gap => gap > 0) &&
+    elapsed.every(gap => gap >= 0 && gap <= 2 * AUCTION_HOUR)
   const items = new Map(), active = new Set(), diffRows = []
-  for (let start = 0; start < rows.length; start += 512) {
-    const batch = rows.slice(start, start + 512)
-    const keys = await Promise.all(batch.map(([id]) => auctionFingerprint(salt, id)))
-    for (const [i, [, item, quantity, price, expiry]] of batch.entries()) {
-      const key = keys[i]
-      active.add(key)
-      if (expiry > 0) diffRows.push([key, item, quantity, expiry])
-      if (!items.has(item)) items.set(item, {quantity: 0, count: 0, priced: []})
-      const summary = items.get(item)
-      summary.quantity += quantity
-      summary.count++
-      if (price !== null) summary.priced.push([price, quantity])
+  for (const [feed, rows] of sources.entries()) {
+    const feedSalt = salt + ':' + feed
+    const trackRemovals = comparable && elapsed[feed] > 0
+    for (let start = 0; start < rows.length; start += 512 * 5) {
+      const end = Math.min(rows.length, start + 512 * 5)
+      const fingerprints = []
+      for (let at = start; at < end; at += 5) {
+        fingerprints.push(trackRemovals || rows[at + 4] ? auctionFingerprint(feedSalt, rows[at]) : null)
+      }
+      const keys = await Promise.all(fingerprints)
+      for (let at = start; at < end; at += 5) {
+        const item = rows[at + 1], quantity = rows[at + 2], price = rows[at + 3], expiry = rows[at + 4]
+        const key = keys[(at - start) / 5]
+        if (trackRemovals) active.add(key)
+        if (expiry > 0) diffRows.push([key, item, quantity, expiry, feed])
+        if (!items.has(item)) items.set(item, {quantity: 0, count: 0, priced: new Map(), commodity: false})
+        const summary = items.get(item)
+        summary.quantity += quantity
+        summary.count++
+        summary.commodity ||= feed === 1
+        if (price) summary.priced.set(price, (summary.priced.get(price) ?? 0) + quantity)
+      }
     }
   }
-  const comparable = elapsed > 0 && elapsed <= 2 * AUCTION_HOUR
   const removed = new Map()
-  if (comparable) for (const [key, item, quantity, expiry] of previous) {
-    if (expiry > elapsed && !active.has(key)) removed.set(item, (removed.get(item) ?? 0) + quantity)
+  if (comparable) for (const [key, item, quantity, expiry, feed] of previous) {
+    const gap = elapsed[feed]
+    if (gap > 0 && expiry > gap && !active.has(key)) {
+      const row = removed.get(item) ?? {quantity: 0, commodity: false}
+      row.quantity += quantity
+      row.commodity ||= feed === 1
+      removed.set(item, row)
+    }
   }
   const summaries = new Map()
-  for (const [item, {quantity, count, priced}] of items) {
-    priced.sort((a, b) => a[0] - b[0])
-    const volume = priced.reduce((sum, [, amount]) => sum + amount, 0)
+  for (const [item, {quantity, count, priced, commodity}] of items) {
+    const prices = [...priced].sort((a, b) => a[0] - b[0])
+    const volume = prices.reduce((sum, [, amount]) => sum + amount, 0)
     let cumulative = 0, p25 = null, median = null
-    for (const [price, amount] of priced) {
+    for (const [price, amount] of prices) {
       cumulative += amount
       if (p25 === null && cumulative >= volume / 4) p25 = price
       if (cumulative >= volume / 2) { median = price; break }
     }
-    summaries.set(item, [priced[0]?.[0] ?? null, p25, median, quantity, count, comparable ? removed.get(item) ?? 0 : null])
+    summaries.set(item, [prices[0]?.[0] ?? null, p25, median, quantity, count,
+      comparable ? removed.get(item)?.quantity ?? 0 : null, commodity])
   }
-  for (const [item, quantity] of removed) if (!summaries.has(item)) summaries.set(item, [null, null, null, 0, 0, quantity])
+  for (const [item, {quantity, commodity}] of removed) {
+    if (!summaries.has(item)) summaries.set(item, [null, null, null, 0, 0, quantity, commodity])
+  }
   return {items: summaries, diffRows}
 }
 
-export function unpackAuctionSummary([minUnitPrice, p25, median, totalQuantity, listingCount, removedQuantity]) {
-  return {minUnitPrice, p25, median, totalQuantity, listingCount, removedQuantity}
+export function unpackAuctionSummary([minUnitPrice, p25, median, totalQuantity, listingCount, removedQuantity, commodity]) {
+  return {minUnitPrice, p25, median, totalQuantity, listingCount, removedQuantity, ...(commodity !== undefined ? {commodity} : {})}
 }
 
 // Only normalized numbers, null and ASCII fingerprints enter these rows, so chars equal UTF-8 bytes.

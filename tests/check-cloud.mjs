@@ -49,6 +49,7 @@ const tsmService = request => {
 }
 const blizzardRequests = []
 let auctionObserved = new Date(Date.now() - 3600_000).toUTCString()
+const gearObserved = auctionObserved
 let brokenAuctionShape = false, updatedAuction = false
 async function fakeBlizzard(request) {
   const url = new URL(request.url)
@@ -67,13 +68,17 @@ async function fakeBlizzard(request) {
     {id: 110, name: 'Alliance Auction House'}, {id: 111, name: 'Alliance Auction House'},
     {id: 114, name: 'Horde Auction House'}, {id: 117, name: 'Blackwater Auction House'},
   ]})
-  const id = Number(url.pathname.split('/').at(-1))
-  if (!brokenAuctionShape && request.headers.get('If-Modified-Since') === auctionObserved) {
+  const commodity = url.pathname.endsWith('/commodities')
+  const id = Number(url.pathname.split('/').at(commodity ? -2 : -1))
+  const modified = commodity ? auctionObserved : gearObserved
+  if (!(commodity && brokenAuctionShape) && request.headers.get('If-Modified-Since') === modified) {
     return new Response(null, {status: 304})
   }
-  const auctions = [{id: updatedAuction ? 12346 : 12345, item: {id: 2}, quantity: 6, buyout: 720, time_left: 'LONG',
+  const auctions = [{id: commodity && updatedAuction ? 12346 : 12345, item: {id: commodity ? 2 : 4}, quantity: 6,
+    ...(commodity ? {unit_price: 120} : {buyout: 720}), time_left: 'LONG',
     owner: 'owner-fixture', seller: 'seller-fixture'}]
-  return Response.json(brokenAuctionShape ? {id} : {id, auctions}, {headers: {'Last-Modified': auctionObserved}})
+  return Response.json(commodity ? (brokenAuctionShape ? {} : {auctions}) : {id, auctions},
+    {headers: {'Last-Modified': modified}})
 }
 const options = {
   modulesRoot: folder,
@@ -86,6 +91,9 @@ const options = {
           const {kv, sql} = this.ctx.storage
           return JSON.stringify({cache: Object.fromEntries(kv.list()), snapshots: sql.exec('SELECT * FROM auction_snapshots').toArray(),
             summary: sql.exec('SELECT data FROM auction_summaries').toArray()})
+        }
+        fixtureAuctionDemand() {
+          return JSON.stringify(Object.fromEntries([...this.ctx.storage.kv.list({prefix: 'd:'})].map(([key, value]) => [key.slice(2), value])))
         }
         fixtureAuctionRetention(now) {
           const {sql} = this.ctx.storage
@@ -431,18 +439,21 @@ await runtime(async f => {
   assert.deepEqual(blizzardRequests, [], 'a tool call records demand without fetching listings')
   await cron(tick)
   assert.deepEqual(blizzardRequests, ['/token', '/data/wow/ruleset/2/auctions/',
-    '/data/wow/ruleset/2/auctions/111', '/data/wow/ruleset/2/auctions/117'])
+    '/data/wow/ruleset/2/auctions/111', '/data/wow/ruleset/2/auctions/111/commodities',
+    '/data/wow/ruleset/2/auctions/117', '/data/wow/ruleset/2/auctions/117/commodities'])
   const marketOf = data => {
     assert.equal(data.publicMarket.source, 'Blizzard Game Data API')
     assert.equal(data.publicMarket.credit, 'Auction data from Blizzard Game Data API')
     const faction = data.publicMarket.houses.find(house => house.house === 'faction')
     assert.equal(faction.label, 'Alliance · Normal (assumed)')
+    assert.equal(faction.mapping, 'reported')
     assert.equal(faction.stale, false)
     return faction.items.find(row => row.item === 2)
   }
   const age = await call('history', {item: '2', days: 1})
   assert.equal(age.series.faction.quote.copper, 75)
   assert.equal(marketOf(age).minUnitPrice, 120)
+  assert.equal(marketOf(age).commodity, true)
   assert.equal(marketOf(age).preferred, 'publicMarket')
   assert.equal(marketOf(age).daysOfSupply, 0.15)
   assert.equal(marketOf(age).history.hourly.length, 1)
@@ -480,6 +491,8 @@ await runtime(async f => {
   const next = marketOf(await call('history', {item: '2', days: 2}))
   assert.equal(next.removedQuantity, 6)
   assert.equal(next.history.hourly.length, 2)
+  assert.equal(next.history.hourly[1].at(-1), true)
+  assert.equal((await call('price', {item: '4'})).publicMarket.houses[0].items[0].commodity, false)
   const updated = await readStorage()
   await cron(tick + 4 * 3600_000)
   assert.deepEqual(await readStorage(), updated, '304 keeps timestamps and history intact')
@@ -492,6 +505,68 @@ await runtime(async f => {
 }, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {
   durableObjects: auctionBindings,
   outboundService: (request) => fakeBlizzard(request),
+})
+
+await runtime(async f => {
+  const account = await f.signUp()
+  const scanAt = Math.floor(Date.now() / 1000) - 2
+  const prices = Object.fromEntries(Array.from({length: 20}, (_, i) => [500 + i, [100 + i, 1, 1, 100 + i]]))
+  assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a, region: 'US',
+    characters: [{...fixtures.a.characters[0], faction: 'Alliance', auctionMarket: 'fixture-market'}],
+    auctionScans: {'fixture-market': {
+      faction: {at: scanAt, house: 'faction', prices},
+      neutral: {at: scanAt, house: 'neutral', prices},
+    }},
+  })).status, 204)
+  const client = await (await f.register(callbacks[0])).json()
+  const {access_token: token} = await f.link(account, client)
+  const call = async item => {
+    const {result} = await (await f.mcp(token, 'tools/call', {name: 'economy', arguments: {view: 'history', item}})).json()
+    return result.structuredContent
+  }
+  assert.equal((await call('500')).publicMarket, undefined)
+  const coordinator = await f.auction('demand')
+  const pending = async () => JSON.parse(await coordinator.fixtureAuctionDemand())
+  const probe = (await pending())['us/pvp/alliance']
+  assert.ok(probe?.probeAt)
+  assert.equal(probe.demandAt, undefined, 'exploration is distinct from ongoing demand')
+  assert.equal((await f.request('/__fixture_cron')).status, 204)
+  const market = (await call('501')).publicMarket
+  assert.deepEqual(market.houses.map(row => [row.label, row.mapping, row.selection]), [
+    ['Alliance · PvP (detected from your scan)', 'inferred', 'detected from your scan'],
+    ['Blackwater (neutral) · Normal (detected from your scan)', 'inferred', 'detected from your scan'],
+  ])
+  const picked = await pending()
+  assert.ok(picked['us/pvp/alliance'].demandAt)
+  assert.ok(picked['us/normal/neutral'].demandAt)
+  assert.equal(picked['us/pvp/neutral'].demandAt, undefined)
+  const privateData = (await (await f.account(account.account_id)).inspect()).data
+  assert.equal(privateData['public-auction-selection:fixture-a:us/normal/alliance'].detected, 'us/pvp/alliance')
+  const busy = (await call('900')).publicMarket.houses[0].items[0]
+  assert.equal(busy.listingCount, 185_000)
+  assert.equal(busy.totalQuantity, 255_000)
+  assert.equal(busy.commodity, true)
+}, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {
+  durableObjects: auctionBindings,
+  outboundService: async request => {
+    const url = new URL(request.url)
+    if (url.hostname !== 'us.api.blizzard.com') return fakeBlizzard(request)
+    assert.equal(url.searchParams.get('namespace'), 'dynamic-forever-us')
+    if (url.pathname.endsWith('/auctions/')) return Response.json({auctions: [
+      {id: 110, name: 'Alliance Auction House'}, {id: 111, name: 'Alliance Auction House'},
+      {id: 116, name: 'Blackwater Auction House'}, {id: 117, name: 'Blackwater Auction House'},
+    ]})
+    const commodity = url.pathname.endsWith('/commodities')
+    const id = Number(url.pathname.split('/').at(commodity ? -2 : -1))
+    const auctions = commodity ? Array.from({length: 20}, (_, i) =>
+      ({id: i + 1, item: {id: 500 + i}, unit_price: ([110, 117].includes(id) ? 100 : 500) + i,
+        quantity: 1, time_left: 'LONG'})) : []
+    if (id === 110) for (let i = 0; i < (commodity ? 70_000 : 115_000); i++) {
+      auctions.push({id: 100 + i, item: {id: 900}, ...(commodity ? {unit_price: 75} : {buyout: 100}),
+        quantity: commodity ? 2 : 1, time_left: 'LONG'})
+    }
+    return Response.json(commodity ? {auctions} : {id, auctions})
+  },
 })
 
 await runtime(async f => {
