@@ -25,7 +25,7 @@ const addons = {
   DungeonsForeverFaction: suite('Reputation quests'),
   DungeonsForeverQuest: suite('Quest rewards'),
   DungeonsForeverPvP: suite('Rank thresholds'),
-  DungeonsForeverGear: suite('Gear source labels'),
+  DungeonsForeverGear: suite('Gear rankings and source labels'),
 }
 
 // Avoid copying entire price books and quest catalogs just to test for a row.
@@ -49,6 +49,7 @@ function detectedAddons(snapshot, char, current, db) {
     reputation: 'Attune', runs: 'DungeonsForever', nit: 'NovaInstanceTracker'})) {
     if (context?.saved_at?.[section]) seen.add(addon)
   }
+  if (sections?.gearAdvice?.data?.slots) seen.add('DungeonsForeverGear')
   if (context?.bindings) seen.add('Syndicator')
   if (context?.ledger) seen.add('Journalator')
   if (context?.attune) seen.add('Attune')
@@ -146,6 +147,9 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
       if (!populated(snapshot.auctionItems?.vendor)) need('DungeonsForeverProf')
       break
     case 'gear_upgrades':
+      if (out.upgradeStatus === 'unknown') {
+        need('DungeonsForeverGear', 'Open the DungeonsForever gear panel on this character with an active talent build.')
+      }
       if (out.slots?.some(slot => slot.upgrades?.some(row => row.quest))) {
         if (!hasHistory) need('Questie', questStep)
         else if (!populated(db?.quests)) needQuestDatabase()

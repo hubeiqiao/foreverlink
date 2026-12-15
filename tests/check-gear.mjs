@@ -469,3 +469,43 @@ test('The slot filter applies without a gear catalog', () => {
   const value = gearUpgrades(null, db, snap, null, {lang: 'en', slot: 'wrist'}, 0, id, null, {101: {copper: 100, seen: 0}})
   assert.deepEqual(value.equipment.map(x => x.slot), [9])
 })
+
+test('In-game ranks are scoped to this character and yield to the helper catalog', () => {
+  const id = 'aaaa1111-h'
+  const key = '!FLK2:gearAdvice'.padEnd(121, '_')
+  const advice = {class: 'HUNTER', spec: 'bm', slots: {neck: [[100, 3], [150, 1, 'Fixture Vault'], [151, 2, 'Elsewhere']]}}
+  const capture = data => projectLive({currentCharacter: id, characters: {[id]: {
+    sections: {player: {data: {class: 'HUNTER'}}},
+    recipes: {[key]: {eventTime: 100, source: 'general.log', data: {profession: key, count: 1,
+      recipes: [{name: JSON.stringify(data)}]}}},
+  }}})
+  const state = capture(advice)
+  const read = (state, catalog, args = {}) => callTool('gear_upgrades', {lang: 'en', slot: 'neck', ...args},
+    assembleState(snapshot, state, {...db, gear: catalog}), 200).structuredContent
+  const out = read(state)
+  assert.equal(out.sources.items?.from, 'DungeonsForeverGear (in game)')
+  assert.equal(out.slots[0].current[0].bis.bm, 3)
+  assert.deepEqual(out.slots[0].upgrades.map(u => [u.item, u.bis.bm, u.gain]), [[150, 1, null], [151, 2, null]])
+  assert.equal(out.slots[0].upgrades[0].source, 'Fixture Vault')
+  assert.equal(out.addonHint, undefined)
+  assert.deepEqual(read(state, null, {where: 'Elsewhere'}).slots[0].upgrades.map(u => u.item), [151])
+  assert.equal(read(state, gear).sources.items.from, 'DungeonsForeverGear addon data')
+  assert.equal(read(state, gear).slots[0].current[0].bis.bm, 2)
+  assert.equal(read(null).addonHint?.addon, 'DungeonsForeverGear')
+  assert.equal(read(null).addonHint?.action, 'install')
+  const switched = capture(advice)
+  switched.characters[id].sections.talents = {data: {active: 1, groups: [{group: 1, trees: [{points: 1}, {points: 2}, {}]}]}}
+  assert.equal(read(switched).upgradeStatus, 'unknown')
+  const carried = capture(advice)
+  carried.characters[id].sections.bags = {eventTime: 100, data: {items: [[150, 1]]}}
+  assert.equal(read(carried).slots[0].upgrades[0].location, 'bags')
+  const best = read(capture({...advice, slots: {neck: [[100, 1], [150, 2]]}}))
+  assert.deepEqual(best.slots[0].upgrades, [])
+  const filtered = capture({...advice, slots: {neck: [[150, 3, 'Player-1-abcd'], [150, 2, '雪'.repeat(30), 'private']],
+    head: Array(6).fill([151, 1]), private: [[152, 1]]}})
+  assert.deepEqual(filtered.characters[id].sections.gearAdvice.data.slots, {neck: [[150, 2]]})
+  for (const data of [false, {...advice, class: 'MAGE'}, {...advice, spec: 'fire'},
+    {...advice, slots: {other: [[1, 2]]}}, {...advice, slots: {head: [[-1, 2]]}}]) {
+    assert.equal(read(capture(data)).upgradeStatus, 'unknown')
+  }
+})

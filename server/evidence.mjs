@@ -90,6 +90,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (name === 'price' && out.scanDay) put('Auctionator SavedVariables/market minimum', out.scanDay)
   if (useQuestDB.has(name) && db) put('QuestieDB', db.as_of)
   if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
+  if (name === 'gear_upgrades' && out.sources?.items?.as_of) put(out.sources.items.from, out.sources.items.as_of)
   if (name === 'my_combat') put('Durable Object/owner encounter summaries', out.as_of)
   if (name === 'raid_combat') put('Durable Object/group encounter breakdowns', out.as_of)
   if (name === 'farm_report') put('Durable Object/owner farm timeline', out.as_of)

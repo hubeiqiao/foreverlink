@@ -13,7 +13,7 @@ for (const batch of full) {
   native.push(lines)
   for (const line of batch) {
     const [, seq, kind, part, fragment] = line.match(/^FLK1 \S+ (\d+) (\S+) (\d+\/\d+) \d+ (.*)$/)
-    if (kind === 'recipes' && part.startsWith('1/') && fragment.includes('!FLK1:')) {
+    if (kind === 'recipes' && part.startsWith('1/') && /!FLK[12]:/.test(fragment)) {
       const name = fragment.match(/"profession":"([^"]+)"/)[1]
       carrier.set(seq, name)
       expected[name] = ''
@@ -39,16 +39,25 @@ for (const [name, body] of Object.entries(expected)) {
   assert.ok(recipes.length <= 66 && recipes.every(r => Buffer.byteLength(r.name) <= 500))
   assert.ok(JSON.parse(recipes.map(r => r.name).join('')), 'heavy capture unexpectedly capped')
 }
+assert.equal(sizes.gearAdvice.writes, 1)
+assert.ok(sizes.gearAdvice.bytes < 5 * 1024, 'bounded gear supplement')
+const gear = JSON.parse(JSON.parse(expected['!FLK2:gearAdvice'.padEnd(121, '_')]).recipes.map(r => r.name).join(''))
+assert.equal(Object.keys(gear.slots).length, 15)
+assert.ok(Object.values(gear.slots).every(rows => rows.length === 5))
 console.table(sizes)
 console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
+// Keep the existing 11-key socket budget independently enforced. Each pull repeats the
+// whole recipes dictionary, even when the addon only emitted gear advice once.
+const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
 for (const tag of ['v0.4.25', 'v0.4.31']) {
-  const cost = JSON.parse(execFileSync('python3', ['tests/helper_cost.py', tag], {input: JSON.stringify({native, full})}))
+  const cost = JSON.parse(execFileSync('python3', ['tests/helper_cost.py', tag], {input: JSON.stringify({native, withoutGear, full})}))
   console.log(tag, JSON.stringify(cost))
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
     assert.equal(row.requests, 14) // 13 distinct snapshots and one market upload
     assert.ok(row.bytes - cost.native[i].bytes < (i === 0 ? 64 : 96) * 1024, 'HTTP overhead')
-    assert.ok(row.socket - cost.native[i].socket < 352 * 1024, '13 equivalent WebSocket pulls')
+    assert.ok(cost.withoutGear[i].socket - cost.native[i].socket < 352 * 1024, '13 pulls without gear')
+    assert.ok(row.socket - cost.withoutGear[i].socket < 56 * 1024, 'gear overhead across 13 pulls')
     assert.ok(row.maxSocket < socketLiveLimit)
   }
 }

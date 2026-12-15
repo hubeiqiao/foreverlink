@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {test} from 'node:test'
+import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate',
-  'achievement-events', 'achievement-size', 'threat', 'heavy']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -39,7 +40,14 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 12)
+assert.equal(Object.keys(heavyRecipes).length, 13)
+const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
+const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
+const heavyGear = advice(heavyRecipes[gearKey])
+assert.equal(heavyGear.spec, 'bm')
+assert.deepEqual(heavyGear.slots.head, Array.from({length: 5}, (_, i) => [60011 + i, 1 + i, '掉落|Fixture Vault ' + (60011 + i)]))
+assert.equal(Object.keys(heavyGear.slots).length, 15)
+assert.doesNotMatch(JSON.stringify(heavyGear), /99900[12]|888001|60016|PrivatePlayer/)
 const input = JSON.stringify(logs)
 const run = tag => Object.fromEntries(execFileSync('python3', ['tests/legacy_addon.py', tag],
   {input, encoding: 'utf8', maxBuffer: 16 << 20}).trim().split('\n').map(line => JSON.parse(line)))
@@ -63,7 +71,7 @@ async function upload(requests) {
 }
 
 const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
-for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35', 'current']) {
+for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35', 'v0.4.36', 'current']) {
   test(tag + ' carries current addon observations through the Worker', async () => {
     const batch = tag === 'current' ? current : run(tag)
     if (tag === 'v0.4.34') {
@@ -77,7 +85,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     for (const [scenario, requests] of Object.entries(batch)) {
       // Check the bytes leaving old PCs too. Server projection must not hide an addon privacy leak.
       for (const [key, row] of Object.entries(requests['/live'].characters.fixture.recipes)) {
-        if (key.startsWith('!FLK1:')) {
+        if (/^!FLK[12]:/.test(key)) {
           assert.doesNotMatch(JSON.stringify(row), /Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer|Player-\d+-/)
         }
       }
@@ -92,9 +100,16 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
       if (scenario === 'travel-flights') {
         assert.equal(character.sections.travel?.data.flights?.nodes.length, 3)
       }
-      assert.doesNotMatch(JSON.stringify(live), /!FLK1:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
-      assert.deepEqual(data(character.sections), expectedSections(raw.sections, version), scenario)
-      assert.deepEqual(data(character.recipes), data(raw.recipes), scenario)
+      assert.doesNotMatch(JSON.stringify(live), /!FLK[12]:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
+      const expected = expectedSections(raw.sections, version)
+      if (scenario === 'heavy' || scenario === 'gear-advice') {
+        expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
+        assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
+      }
+      assert.deepEqual(data(character.sections), expected, scenario)
+      const recipes = data(raw.recipes)
+      delete recipes[gearKey]
+      assert.deepEqual(data(character.recipes), recipes, scenario)
       assert.deepEqual(character.client.data, raw.client.data, scenario)
       // combatIdentity is the helper's local combat-log attribution input.
       const unavailable = row => Object.keys(row.unavailable).filter(key => key !== 'combatIdentity').sort()
@@ -156,6 +171,16 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     assert.equal(captures['achievement-size'].achievements.open.length, 100)
   })
 }
+
+test('local reads consume the reserved recipe and a failed DFG read clears the previous build', () => {
+  const {live} = assembleState(null, structuredClone(current.heavy['/live']))
+  const character = live.characters.fixture
+  assert.deepEqual(character.sections.gearAdvice.data, heavyGear)
+  assert.deepEqual(Object.keys(character.recipes), ['Alchemy'])
+  const cleared = execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'gear-advice', 'clear'],
+    {encoding: 'utf8'}).split('\n').findLast(line => line.includes(gearKey))
+  assert.deepEqual(JSON.parse(cleared.split(' ').slice(6).join(' ')).recipes, [{name: 'false'}])
+})
 
 test('reserved records cannot override native data, inject other sections or expose unprojected text', () => {
   const meta = {eventTime: 10, source: 'general.log'}

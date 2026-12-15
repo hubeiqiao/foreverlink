@@ -133,6 +133,54 @@ function achievements(value) {
   return result
 }
 
+// Only the active build's shortlist is a live observation. Never accept a catalog
+// or arbitrary DFG fields as part of the compatibility carrier.
+const gearSpecs = {
+  HUNTER: ['bm', 'mm', 'surv'], WARRIOR: ['arms', 'fury', 'prot'], MAGE: ['arcane', 'fire', 'frost'],
+  ROGUE: ['assa', 'combat', 'sub'], PRIEST: ['disc', 'holy', 'shadow'], PALADIN: ['holy', 'prot', 'ret'],
+  SHAMAN: ['ele', 'enh', 'resto'], WARLOCK: ['affli', 'demo', 'destro'], DRUID: ['balance', 'cat', 'resto', 'bear'],
+}
+const gearEncoder = new TextEncoder()
+const gearSlots = ['head', 'neck', 'shoulder', 'back', 'chest', 'wrist', 'hands', 'waist',
+  'legs', 'feet', 'finger', 'trinket', 'main', 'off', 'ranged']
+function gearAdvice(value) {
+  if (!record(value) || !record(value.slots) || typeof value.class !== 'string' ||
+      !Object.hasOwn(gearSpecs, value.class) || !gearSpecs[value.class].includes(value.spec)) return {}
+  const slots = {}
+  for (const slot of gearSlots) {
+    const rows = value.slots[slot]
+    if (!Array.isArray(rows) || rows.length > 5) continue
+    const items = new Map()
+    for (const row of rows) {
+      if (!Array.isArray(row)) continue
+      const [id, rank, label] = row
+      if (!positive(id) || id > 2147483647 || !positive(rank) || rank > 100 || items.get(id)?.[1] <= rank) continue
+      const source = text(label) && label.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(label) &&
+        gearEncoder.encode(label).length <= 64
+      items.set(id, source ? [id, rank, label] : [id, rank])
+    }
+    if (items.size) slots[slot] = [...items.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0])
+  }
+  return Object.keys(slots).length ? {class: value.class, spec: value.spec, slots} : {}
+}
+
+// A talent switch may reach the helper before the sliced gear read finishes.
+export function activeGearAdvice(character, job) {
+  const capture = character?.sections?.gearAdvice
+  const data = capture?.data
+  if (!data?.slots || data.class !== job || !positive(capture.eventTime) || capture.eventTime >= 1e11 ||
+      character.unavailable?.gearAdvice?.eventTime >= capture.eventTime) return
+  const talents = character.sections.talents?.data
+  const trees = talents?.groups?.find(group => group.group === talents.active)?.trees
+  if (trees?.length === 3) {
+    const points = trees.map(t => t.points ?? 0)
+    const best = Math.max(...points)
+    const spec = gearSpecs[job]?.[points.indexOf(best)]
+    if (!best || (spec !== data.spec && !(spec === 'cat' && data.spec === 'bear'))) return
+  }
+  return capture
+}
+
 const sections = {
   player: shape({name: playerName, class: text, race: text, faction: text, region: number, level: number, money: number,
     zone: text, subzone: text, xp: number, xpMax: number,
@@ -152,7 +200,7 @@ const sections = {
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
-  equip: equipment, repair,
+  equip: equipment, repair, gearAdvice,
   rep: shape({factions: list(shape({id: number, name: text, group: text, groupID: number, standing: number, label: text,
     value: number, min: number, max: number})), collapsed: list(text)}),
   offers: shape({npcs: list(shape({npc: number, t: number, since: number, lvl: number, q: list(number), full: boolean})),
@@ -344,9 +392,10 @@ export const raidRecord = e => {
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const supplementPrefix = '!FLK1:'
+const gearPrefix = '!FLK2:'
 const character = shape({
   sections: sectionRecords(sections),
-  recipes: dictionary(key => !key.startsWith(supplementPrefix) && key.length <= 120 && text(key) !== undefined, (value, key) =>
+  recipes: dictionary(key => !key.startsWith(supplementPrefix) && !key.startsWith(gearPrefix) && key.length <= 120 && text(key) !== undefined, (value, key) =>
     key === value?.data?.profession ? recipes(value) : undefined),
   events: liveEvents, errors: list(captured(shape({err: oneOf('collector_failed')}))), client,
   unavailable: dictionary(key => Object.hasOwn(sections, key) || ['recipes', 'combatIdentity'].includes(key), unavailableSection),
@@ -375,15 +424,15 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  encounterEnd: ['id'],
+  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'],
   travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
-const supplementName = kind => (supplementPrefix + kind).padEnd(121, '_')
+const supplementName = kind => ((kind === 'gearAdvice' ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {
   if (!Array.isArray(rows)) return
@@ -429,6 +478,7 @@ function restoreSupplement(c, kind, row) {
   if (!positive(meta?.eventTime) || meta.source !== 'general.log' || name !== data?.profession ||
       !Array.isArray(parts) || parts.length !== data.count || !parts.length || parts.length > 66 ||
       !parts.every(p => typeof p?.name === 'string' && p.name.length <= 500)) return
+  if (kind === 'gearAdvice' && parts.length > 17) return
   if (kind === 'encounterEnd') {
     if (parts.length !== 1) return
     let end
@@ -467,6 +517,16 @@ function restoreSupplement(c, kind, row) {
     }
   }
   base.data = {...extra, ...base.data}
+}
+
+// Local MCP reads the helper's unprojected recipes. Consume the same reserved
+// record there, too, so it cannot appear as a profession.
+export function restoreLocalGearAdvice(character) {
+  const key = supplementName('gearAdvice')
+  const row = character?.recipes?.[key]
+  if (!row) return
+  restoreSupplement(character, 'gearAdvice', row)
+  delete character.recipes[key]
 }
 
 // Same owner, encounter ID and one-minute window as CombatHistory.add_threat.

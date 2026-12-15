@@ -3177,6 +3177,24 @@ await test('Cloud stores the current addon flight map through old uploaders and 
   }
 }))
 
+await test('Cloud reads the active spec shortlist from a pre-catalog helper without a quest database', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  const {stdout} = await run('python3', ['tests/legacy_addon.py', 'v0.4.36', 'heavy'], {cwd: project})
+  const capture = JSON.parse(stdout)[1]['/live']
+  const owner = await f.signUp()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/live', owner.upload_token, capture)).status, 204)
+  const stored = await (await f.account(owner.account_id)).readLive('s')
+  assert.doesNotMatch(JSON.stringify(stored), /!FLK[12]:|PrivatePlayer|999002|888001/)
+  const ask = async (name, args) => (await (await f.mcp(tokens.access_token, 'tools/call',
+    {name, arguments: args})).json()).result.structuredContent
+  const result = await ask('equipment', {view: 'upgrades', slot: 'head', perSlot: 2})
+  assert.equal(result.sources.items.from, 'DungeonsForeverGear (in game)')
+  assert.deepEqual(result.slots[0].upgrades.map(row => [row.item, row.bis.bm]), [[60011, 1], [60012, 2]])
+  assert.equal(result.addonHint, undefined)
+  assert.equal((await ask('character', {view: 'sources'})).sources.gearDatabase.from, result.sources.items.from)
+}))
+
 await test('Cloud preserves addon equipment and bag names through upload and capture replacement', () => runtime(async f => {
   const dir = await mkdtemp(join(tmpdir(), 'foreverlink-cloud-capture-'))
   try {

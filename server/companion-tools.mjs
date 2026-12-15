@@ -1,9 +1,9 @@
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, itemNames, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
-import {equipmentLoadout} from './gear-tools.mjs'
+import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
-import {closestEncounter} from './live-schema.mjs'
+import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
@@ -86,6 +86,7 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
   }
   const [cash, cashAt, cashSource] = characterCashObservation(snapshot, char, c)
   const p = c?.sections?.player?.data
+  const advice = !gear?.items && activeGearAdvice(c, p?.class ?? char?.job)
   const scans = snapshot?.auctionScans?.[char?.auctionMarket] || {}
   return {
     character: id ? {id, name: observedCharacterName(c, char) ?? null, realm: p?.realm ?? null, ...characterLevelObservation(char, c),
@@ -101,7 +102,8 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
       snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
       savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
       questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
-      gearDatabase: gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
+      gearDatabase: advice ? {from: IN_GAME_GEAR, as_of: iso(advice.eventTime), version: null, spec: advice.data.spec}
+        : gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
       combatAndFarmHistory: histories ?? null,
     },
     addon: c?.client ? {version: c.client.data?.version, build: c.client.data?.build, as_of: iso(c.client.eventTime),

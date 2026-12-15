@@ -128,7 +128,7 @@ local classNodes = {
   [13] = { ranksPurchased = 5, maxRanks = 5, posX = 5000, posY = 100, name = "致命射击" },
   [14] = { ranksPurchased = 0, maxRanks = 3, posX = 9000, posY = 100, name = "生存本能" },
 }
-if scenario == "traits" then
+if scenario == "traits" or scenario == "gear-advice" then
   GetNumTalentTabs = nil
   C_ClassTalents = { GetActiveConfigID = function() return 88 end }
 end
@@ -849,8 +849,29 @@ end
 local addon = {}
 assert(loadfile((path:gsub("ForeverLink%.lua$", "ExplorationData.lua"))))("ForeverLink", addon)
 assert(loadfile((path:gsub("ForeverLink%.lua$", "LegacyChallengeData.lua"))))("ForeverLink", addon)
+-- Only the shape of the optional addon's public tables. No installed addon data.
+local sourceReads = 0
+local function syntheticGear()
+  local ranks = {private = {{999001, 1}}}
+  for i, slot in ipairs({"head", "neck", "shoulder", "back", "chest", "wrist", "hands", "waist",
+      "legs", "feet", "finger", "trinket", "main", "off", "ranged"}) do
+    local base = 60000 + 10 * i
+    ranks[slot] = {{base + 1, 9}, {base + 6, 6}, {base + 5, 5}, {base + 3, 3},
+      {base + 4, 4}, {base + 1, 1}, {base + 2, 2}, {-1, 1}, {"PrivatePlayer", 1}}
+  end
+  return {
+    BisModule = {cls = "mage", tspec = "fire", TreeSpecMap = {hunter = {"bm", "mm", "surv"}}},
+    BisRank = {hunter = {bm = ranks, mm = {head = {{888001, 1}}}}, mage = {fire = {head = {{999002, 1}}}}},
+    GearSrc = setmetatable({}, {__index = function(_, id)
+      sourceReads = sourceReads + 1
+      if id == 888001 then error("source unavailable") end
+      return "掉落|Fixture Vault " .. id
+    end}),
+  }
+end
 local bagChanges = 0
 if scenario == "heavy" then
+  DF_NS = syntheticGear()
   -- Six full 20-slot bags, nine 98-slot bank tabs. 19 worn, 11 carried and 30 stored gear items.
   Enum = {BagIndex = {ReagentBag = 5}}
   for i = 1, 9 do Enum.BagIndex["CharacterBankTab_" .. i] = 5 + i end
@@ -913,6 +934,45 @@ local function drain() while #timers > 0 do local t = table.remove(timers, 1); t
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "gear-advice" then
+  local function writes()
+    local _, count = table.concat(lines, "\n"):gsub("!FLK2:gearAdvice", "")
+    return count
+  end
+  assert(writes() == 0)
+  DF_NS = syntheticGear()
+  fire("ADDON_LOADED", "DungeonsForeverGear")
+  while #timers > 0 do
+    local before = sourceReads
+    table.remove(timers, 1)()
+    assert(sourceReads - before <= 5, "read more than one slot in a callback")
+  end
+  assert(writes() == 1 and sourceReads == 75, "missing bounded load-on-demand gear advice")
+  fire("PLAYER_TALENT_UPDATE"); drain()
+  assert(writes() == 1, "duplicate gear advice")
+  InCombatLockdown = function() return true end
+  classNodes[11].ranksPurchased = 0
+  fire("TRAIT_CONFIG_UPDATED", 88); drain()
+  assert(writes() == 1)
+  InCombatLockdown = function() return false end
+  fire("PLAYER_REGEN_ENABLED"); drain()
+  assert(writes() == 2, "did not refresh on spec change")
+  assert(not table.concat(lines):find("99900[12]"), "foreign recommendations")
+  -- Next session: DungeonsForever core is loaded but its gear module isn't yet.
+  local loaded = DF_NS
+  DF_NS = {}
+  classNodes[11].ranksPurchased = 1
+  fire("TRAIT_CONFIG_UPDATED", 88); drain()
+  assert(writes() == 2, "cleared saved gear advice before DungeonsForeverGear loaded")
+  DF_NS = loaded
+  if arg[3] == "clear" then
+    DF_NS.BisRank = setmetatable({}, {__index = function() error("not ready") end})
+    fire("PLAYER_TALENT_UPDATE"); drain()
+    assert(writes() == 3, "stale gear advice")
+  end
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
 if scenario == "heavy" then
   fire("BANKFRAME_OPENED"); drain(); fire("BANKFRAME_CLOSED")
   fire("TRADE_SKILL_SHOW"); drain()

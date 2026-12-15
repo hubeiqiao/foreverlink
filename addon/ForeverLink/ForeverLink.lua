@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.37"
+local VERSION = "0.4.38"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -218,7 +218,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
-  encounterEnd = {"id"},
+  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"},
   travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
@@ -271,7 +271,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -282,11 +282,12 @@ local function supplement(kind, payload, now, targets)
     for _, field in ipairs(fields) do extra[field] = payload[field] end
     if not next(extra) then return end
     packSupplement(key, extra)
-  elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" then
+  elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice" then
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
-  local name = "!FLK1:" .. key
+  -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear has no native twin.
+  local name = (key == "gearAdvice" and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -895,6 +896,102 @@ local function collectTalents()
   local out = { active = active, unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil, groups = {} }
   for g = 1, groups do out.groups[#out.groups + 1] = { group = g, trees = talentGroup(g) } end
   return out
+end
+
+-- DungeonsForeverGear loads on demand. Its UI can be browsing another class
+-- or build, so use our active talent capture and only its tree-to-spec map.
+local refreshGearAdvice
+do
+  local slots = {"head", "neck", "shoulder", "back", "chest", "wrist", "hands", "waist",
+    "legs", "feet", "finger", "trinket", "main", "off", "ranged"}
+  local generation = 0
+
+  local function selected(ns, talents)
+    local _, class = UnitClass("player")
+    local module = ns.BisModule
+    if not isPlainString(class) or type(ns.BisRank) ~= "table" or type(module) ~= "table"
+      or type(module.TreeSpecMap) ~= "table" then return end
+    local key = class:lower()
+    local specs, byClass = module.TreeSpecMap[key], ns.BisRank[key]
+    if type(specs) ~= "table" or type(byClass) ~= "table" then return end
+    local group = talents.groups[talents.active]
+    if not group or not group.trees then return end
+    local trees = group.trees
+    local best, points = nil, 0
+    for i = 1, 3 do
+      local n = trees[i] and trees[i].points or 0
+      if n > points then best, points = i, n end
+    end
+    if not best then return end
+    local spec = specs[best]
+    if spec == "cat" and module.cls == key and module.spec == "tank" then spec = "bear" end
+    if not isPlainString(spec) or not spec:match("^[a-z]+$") or #spec > 12 then return end
+    local ranks = byClass[spec]
+    if type(ranks) == "table" then return ranks, {class = class, spec = spec, slots = {}} end
+  end
+
+  local function ranked(rows, sources)
+    if type(rows) ~= "table" then return end
+    local best, ids = {}, {}
+    for i = 1, math.min(#rows, 100) do
+      local row = rows[i]
+      if type(row) == "table" then
+        local id, rank = row[1], row[2]
+        if type(id) == "number" and id > 0 and id <= 2147483647 and id % 1 == 0
+          and type(rank) == "number" and rank > 0 and rank <= 100 and rank % 1 == 0 then
+          if not best[id] then ids[#ids + 1] = id end
+          best[id] = math.min(best[id] or rank, rank)
+        end
+      end
+    end
+    if #ids == 0 then return end
+    table.sort(ids, function(a, b) return best[a] < best[b] or (best[a] == best[b] and a < b) end)
+    local out = {}
+    for i = 1, math.min(5, #ids) do
+      local id = ids[i]
+      local row = {id, best[id]}
+      -- GearSrc may lazily decode a single metadata entry. Never call GearCatalog.Ensure.
+      local ok, label = pcall(function() return sources and sources[id] end)
+      if ok and isPlainString(label) and #label > 0 and #label <= 512 and not label:find("%c") then
+        row[3] = chunks(label, 64)[1]
+      end
+      out[i] = row
+    end
+    return out
+  end
+
+  local function clear()
+    if not chardb.gearAdviceSent then return end
+    supplement("gearAdvice.unavailable", {}, time(), activeSinks())
+    chardb.gearAdviceSent, lastHash.gearAdvice = nil, nil
+  end
+
+  refreshGearAdvice = function(talents)
+    generation = generation + 1
+    local ticket, ns = generation, rawget(_G, "DF_NS")
+    if type(ns) ~= "table" or not talents then clear(); return end
+    -- DFG is load-on-demand: before the player opens its tab this session, BisRank is absent.
+    -- Keep the advice Cloud already has instead of clearing it on every login.
+    if type(ns.BisRank) ~= "table" then return end
+    local ok, ranks, data = pcall(selected, ns, talents)
+    if not ok or not ranks then clear(); return end
+    local index = 0
+    local function step()
+      if ticket ~= generation then return end
+      if api(InCombatLockdown) then pending.talents = true; return end
+      index = index + 1
+      local slot = slots[index]
+      local success, rows = pcall(function() return ranked(ranks[slot], ns.GearSrc) end)
+      if success then data.slots[slot] = rows end
+      if index < #slots then C_Timer.After(0, step); return end
+      if not next(data.slots) then clear(); return end
+      local body = json(data)
+      if body == lastHash.gearAdvice then return end
+      supplement("gearAdvice", data, time(), activeSinks())
+      lastHash.gearAdvice, chardb.gearAdviceSent = body, true
+    end
+    C_Timer.After(0, step)
+  end
 end
 
 -- Forever's legacy tree (C_Traits config type 3), the same reads DungeonsForeverClass makes:
@@ -2738,7 +2835,7 @@ local function run(kind)
   end
   if kind == "achievements" or kind == "legacyChallenges" then pending[kind] = nil end
   if kind == "legacy" then schedule("legacyChallenges", 5) end
-  if (kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros")
+  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros")
     and api(InCombatLockdown) then
     pending[kind] = true
     return
@@ -2751,6 +2848,7 @@ local function run(kind)
     emit("error", { kind = kind, err = "collector_failed", combat = api(InCombatLockdown) }, true)
     return
   end
+  if kind == "talents" then refreshGearAdvice(data) end
   if travelInputs[kind] ~= nil then
     travelInputs[kind] = data or false
     schedule("travel")
@@ -2833,6 +2931,7 @@ local events = {
   PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet", PET_BAR_UPDATE = "pet", PET_TALENT_UPDATE = "pet",
   CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta", BAG_UPDATE_COOLDOWN = "meta", SPELL_UPDATE_COOLDOWN = "travel",
   TRAIT_CONFIG_UPDATED = "legacy", TRAIT_NODE_CHANGED = "legacy", TRAIT_TREE_CURRENCY_INFO_UPDATED = "legacy",
+  PLAYER_SPECIALIZATION_CHANGED = "talents",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", ACTIVE_TALENT_GROUP_CHANGED = "talents",
   UPDATE_FACTION = "rep", CHAT_MSG_COMBAT_FACTION_CHANGE = "rep",
 }
@@ -3043,6 +3142,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.RegisterEvent, frame, "UNIT_THREAT_SITUATION_UPDATE")
     end
   elseif event == "ADDON_LOADED" then
+    if db and arg1 == "DungeonsForeverGear" then schedule("talents") end
     if db then hookHonorFrames() end
   elseif event == "PLAYER_ENTERING_WORLD" then
     setCombatLogging()
@@ -3182,7 +3282,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   else
     local kind = events[event]
     if kind then
+      if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
       if kind == "player" then setCombatLogging() end
+      if event == "TRAIT_CONFIG_UPDATED" then schedule("talents") end
       if event == "BANKFRAME_OPENED" then bankOpen = true end
       -- Bank bags and bank tabs report item moves through the generic bag events.
       if event == "BAG_UPDATE_DELAYED" and bankOpen then schedule("bank", 0.5) end

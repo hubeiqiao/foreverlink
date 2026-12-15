@@ -2,6 +2,7 @@ import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
 import {compactView, executeTool, unknownCharacterError} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
 import {observedCharacterName, sectionFreshness} from './live-tools.mjs'
+import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
@@ -60,6 +61,7 @@ function capQuestText(row, field) {
 
 export function cleanLive(doc) {
   for (const [id, c] of Object.entries(doc?.characters || {})) {
+    restoreLocalGearAdvice(c)
     const sections = c?.sections || {}
     const player = sections.player?.data
     if (player) {

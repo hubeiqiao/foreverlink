@@ -1,3 +1,4 @@
+import {activeGearAdvice} from './live-schema.mjs'
 import {enchantName, english, gearSource} from './name-catalog.mjs'
 import {ENCHANT_RULE, enchantEffect, orderEnchantOptions, slotOptions} from './enchant-effects.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
@@ -256,14 +257,47 @@ const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say
 const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a compatible DungeonsForeverGear catalog. ' +
   'The catalog is optional by design. Its absence alone is not a setup or sync problem. Equipped and owned gear use recorded captures.'
 
-function ownedGear(gear, bags, bank, name) {
+export const IN_GAME_GEAR = 'DungeonsForeverGear (in game)'
+
+// Ranks are not item levels. Only compare ranks within the captured spec and
+// slot, keeping unknown gains null and using the existing inventory observations.
+function rankedOptions(advice, group, current, owned, name, source, args) {
+  const {spec, slots} = advice.data
+  const rows = slots[group] ?? []
+  const equipped = current.map(item => item.item)
+  const capacity = group === 'finger' || group === 'trinket' ? 2 : 1
+  const worst = current.length < capacity ? Infinity : Math.max(...current.map(item => item.bis?.[spec] ?? Infinity))
+  const where = String(args.where || '').trim().toLowerCase()
+  const upgrades = []
+  for (const [item, rank, label] of rows) {
+    if (rank >= worst || equipped.includes(item)) continue
+    const have = owned.get(item)
+    const from = source(item, label) || null
+    const kind = sourceKind(label || '')
+    if (!have && (blockedInstance(label) || (args.source && args.source !== 'any' && kind !== args.source) ||
+        (where && !label?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
+    upgrades.push({item, name: have?.name ?? name(item), slot: group, bis: {[spec]: rank}, gain: null,
+      itemLevel: have?.itemLevel ?? null, ...classicOrigin,
+      ...(have ? {owned: true, location: have.location, sourceKind: 'owned', src: have.src, as_of: have.as_of,
+        ...itemAttributes(have)} : {sourceKind: kind, source: from, src: IN_GAME_GEAR})})
+    if (upgrades.length >= Math.max(1, Math.floor(args.perSlot || 3))) break
+  }
+  return upgrades
+}
+
+function ownedGear(gear, bags, bank, name, advice) {
+  // Older helpers retain stack IDs even when they strip gear details.
+  const rankedSlots = new Map()
+  for (const [slot, rows] of Object.entries(advice?.data?.slots ?? {})) {
+    for (const [item] of rows) rankedSlots.set(item, slot)
+  }
   const bySlot = {}, byItem = new Map()
   for (const [location, capture] of [['bags', bags], ['bank', bank]]) {
     if (!capture) continue
     const remaining = new Map(capture.counts)
     const add = (item, count, detail = {}, stamp = capture.meta) => {
       const catalog = gear?.items?.[item]
-      const slot = GEAR_SLOT[catalog?.[6]] ?? LINK_SLOT[detail.equipLoc]
+      const slot = GEAR_SLOT[catalog?.[6]] ?? LINK_SLOT[detail.equipLoc] ?? rankedSlots.get(item)
       if (!slot) return
       const label = (detail.suffixID && detail.displayName) || name(item, detail.name ?? detail.displayName)
       const row = {item, name: label, count, location, itemLevel: detail.itemLevel ?? catalog?.[2] ?? null,
@@ -352,6 +386,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const addonJob = p?.class ?? snapChar?.job
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
+  const advice = !gear?.items && !listings && activeGearAdvice(liveChar, addonJob)
   const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
   const job = eq?.job ?? addonJob ?? null
@@ -362,7 +397,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const considerOwned = !listings && rewardQuests === null
   const bags = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bags', now) : null
   const bank = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bank', now) : null
-  const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name)
+  const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name, advice)
   const sets = considerOwned ? ownedSets({...shippedSets, ...db?.itemSets}, eq?.items, bags, bank, name, lang) : []
   const ownedInSlot = g => ownedBySlot[g]?.length ? {owned: ownedBySlot[g]} : {}
   const inventorySources = {...(bags ? {bags: bags.meta} : {}), ...(bank ? {bank: bank.meta} : {})}
@@ -387,6 +422,11 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 
   // Current items per slot group.
   const current = {}
+  const rankFor = (g, item) => {
+    if (!advice) return gear ? bisRank(gear, job, g, item) : null
+    const match = advice.data.slots[g]?.find(([id]) => id === item)
+    return match ? {[advice.data.spec]: match[1]} : null
+  }
   for (const row of eqItems) {
     const {slot, id: itemId, itemLevel, name, enchant, src, as_of} = row
     const g = INV[slot]
@@ -394,7 +434,22 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const item = info(itemId, name)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
     ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(row.weapon ? {weapon: row.weapon} : {}), ...(enchant !== undefined ? {enchant} : {}),
-      bis: gear ? bisRank(gear, job, g, itemId) : null, src, as_of})
+      bis: rankFor(g, itemId), src, as_of})
+  }
+  if (advice) {
+    const slots = []
+    const twoHand = eq.items.some(row => row.slot === 16 && row.equipLoc === 'INVTYPE_2HWEAPON')
+    for (const g of Object.keys(SLOT_ZH)) {
+      if (wantSlots && !wantSlots.includes(g)) continue
+      const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args)
+      if (upgrades.length || current[g] || ownedBySlot[g]) {
+        slots.push({slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
+      }
+    }
+    return {character: id, status: 'known', class: job, level, enchants, slots, ...(sets.length ? {sets} : {}),
+      sources: {equipment: eq.source, ...inventorySources, items: {from: IN_GAME_GEAR, spec: advice.data.spec,
+        as_of: new Date(advice.eventTime * 1000).toISOString(),
+        note: 'Up to five ranked items per slot. Required levels and item-level gains are unverified. Check usability in game.'}}}
   }
   // Equipment is known without a gear catalog; only the upgrade comparison is missing.
   if (!gear?.items) return {character: id, status: 'known', upgradeStatus: 'unknown', upgradeReason: NO_CATALOG,

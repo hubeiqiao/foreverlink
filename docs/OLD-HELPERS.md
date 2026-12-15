@@ -51,16 +51,39 @@ The addon continues to emit native records. It writes selected fields to the sam
 `recipes` profession keys beginning with `!FLK1:`. Each name carries at most 500 UTF-8 bytes of JSON,
 below the old helper's 512-character limit. These records never replace the addon's saved recipes.
 They use the live log path, so SavedVariables alone cannot deliver the extra fields through a strict old helper.
-The current helper drops the reserved keys and sends native fields. Cloud removes the reserved records,
+Helpers 0.4.35+ drop the `!FLK1:` keys and send native fields. Cloud removes the reserved records,
 accepts only named fields through the normal section validators and prefers native values. Owner threat
 uses the early helper's existing section and the combat encounter ID and time window.
 
 `node tests/check-old-helpers.mjs` replays the Lua harness through pinned releases 2, 4, 10, 25, 31,
-34 and the working helper. It compares Worker output with native observations before projection.
+32, 34, 35, 36 and the working helper. It compares Worker output with native observations before projection.
 A shallow checkout needs access to the public pinned commits. `tests/check-cloud.mjs` also reads the
 flight map back from the hosted Worker fixture through the existing character travel query.
 
-## Cost and coverage after review
+## In-game gear advice
+
+DungeonsForeverGear 2.0.3 loads on demand. Opening its gear panel can trigger the first capture.
+ForeverLink reads the active talent group's strongest tree, the matching entry in
+`DF_NS.BisModule.TreeSpecMap`, and only that build in `DF_NS.BisRank`. It reads `GearSrc` for
+at most five distinct ranked IDs in each of 15 slots, one slot per timer callback. It never
+loads the module itself. A build with no spent points has no recommendation. No catalog is bundled.
+
+The standalone `!FLK2:gearAdvice` record uses the same padded profession, JSON chunks and replacement
+rules. It needs a separate prefix because 0.4.35 and 0.4.36 discard every `!FLK1:` key and have
+no native gear advice field. Each row is an item ID, rank and optional source label (64 UTF-8 bytes).
+Unchanged results are suppressed in the session. Losing the build clears the previous record.
+The Worker projects the shortlist into the character's live sections and uses it only without
+a helper catalog. It provides no item-level or required-level verification. Self-hosted Workers
+before 0.4.10 can show this additional reserved profession, as described below.
+
+The heavy fixture adds 75 synthetic recommendations to the original measurements below.
+One write cost 4,198 log bytes (7 recipe rows, 5 lines, 8 KiB encoded cap), bringing the carrier
+to 29,611 bytes. The 0.4.25 and 0.4.31 replays still made 14 requests. Gear added roughly 8.6–8.9 kB
+warm or 12.6–12.9 kB cold and 54,964 bytes over 13 equivalent socket pulls. The log and HTTP
+limits include gear. The test enforces the original 352 KiB socket budget separately and allows
+56 KiB for the additional repeated gear record. These are local synthetic measurements.
+
+## Original carrier cost and coverage before gear advice
 
 Run `node tests/check-helper-cost.mjs` with Node 22. The Lua harness uses 120 occupied bag slots,
 882 occupied bank slots, 19 worn items, 11 carried gear items and 30 stored gear items. It supplies
@@ -152,5 +175,5 @@ The reserved key is padded to 121 ASCII characters. **Workers 0.4.10–0.4.34** 
 **Workers 0.4.2–0.4.9** store the unprojected dictionary and enumerate every profession in
 `live-tools.mjs`. Each released professions query showed Alchemy plus 11 synthetic entries with
 encoded recipe names. No nonempty profession key usable across those helpers is hidden there.
-Self-hosters with that pairing need a newer Worker to hide the entries. The current helper omits
-the reserved records even when paired with an early Worker.
+Self-hosters with that pairing need a newer Worker to hide the entries. Helpers 0.4.35+ omit
+the original `!FLK1:` records even when paired with an early Worker.
