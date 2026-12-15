@@ -96,6 +96,8 @@ const mailRow = value => {
   if (row.kind !== 'own_character') delete row.from
   return row
 }
+const bindingKey = value => typeof value === 'string' && /^[\x21-\x7e]{1,40}$/.test(value) ? value : undefined
+const bindingCommand = value => typeof value === 'string' && /^[^\p{Cc}\p{Cf}|]{1,80}$/u.test(value) ? value : undefined
 const actionSlot = shape({slot: number, type: oneOf('spell', 'item', 'macro'), id: number, name: text})
 const achievementEncoder = new TextEncoder()
 const achievementText = value => text(value) !== undefined && achievementEncoder.encode(value).byteLength <= 512 ? value : undefined
@@ -252,7 +254,7 @@ const sections = {
     const slot = actionSlot(value)
     if (slot?.type === 'macro') delete slot.name
     return slot
-  })}),
+  }), bindings: value => Array.isArray(value) ? list(tuple(2, bindingKey, bindingCommand))(value.slice(0, 300)) : undefined}),
   macros: shape({items: list(shape({id: number, scope: oneOf('account', 'character'), icon: number,
     spells: list(value => number(value) ?? macroSpell(value)), unresolved: number}))}),
   spellbook: shape({tabs: list(shape({name: text, spells: list(spell)}))}),
@@ -424,7 +426,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'],
+  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'],
   travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
@@ -432,7 +434,9 @@ const supplements = {
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
-const supplementName = kind => ((kind === 'gearAdvice' ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
+// No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
+const secondCarrier = new Set(['gearAdvice', 'actionbars'])
+const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {
   if (!Array.isArray(rows)) return
@@ -522,11 +526,13 @@ function restoreSupplement(c, kind, row) {
 // Local MCP reads the helper's unprojected recipes. Consume the same reserved
 // record there, too, so it cannot appear as a profession.
 export function restoreLocalGearAdvice(character) {
-  const key = supplementName('gearAdvice')
-  const row = character?.recipes?.[key]
-  if (!row) return
-  restoreSupplement(character, 'gearAdvice', row)
-  delete character.recipes[key]
+  for (const kind of secondCarrier) {
+    const key = supplementName(kind)
+    const row = character?.recipes?.[key]
+    if (!row) continue
+    restoreSupplement(character, kind, row)
+    delete character.recipes[key]
+  }
 }
 
 // Same owner, encounter ID and one-minute window as CombatHistory.add_threat.

@@ -40,7 +40,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 13)
+assert.equal(Object.keys(heavyRecipes).length, 14)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -108,7 +108,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
       }
       assert.deepEqual(data(character.sections), expected, scenario)
       const recipes = data(raw.recipes)
-      delete recipes[gearKey]
+      for (const key of Object.keys(recipes)) if (key.startsWith('!FLK2:')) delete recipes[key]
       assert.deepEqual(data(character.recipes), recipes, scenario)
       assert.deepEqual(character.client.data, raw.client.data, scenario)
       // combatIdentity is the helper's local combat-log attribution input.
@@ -150,6 +150,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     assert.ok(basic.pet.lastSeen.abilities.length && basic.pet.lastSeen.actionBar.length)
     if (version < 10 || version >= 13) assert.equal(basic.equip.items[0][2].itemLevel, 63)
     assert.equal(basic.stats.rangedHitModifier, 5.25)
+    assert.deepEqual(basic.actionbars.bindings[1], ['SHIFT-BUTTON4', 'MULTIACTIONBAR1BUTTON2'])
     if (version < 10 || version >= 24) {
       assert.equal(basic.bags.gear[0][2].stats.agility, 18)
       assert.equal(captures['bags-forever'].bank.gear[0][2].setID, 999)

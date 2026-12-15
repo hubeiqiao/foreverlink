@@ -363,6 +363,15 @@ if scenario ~= "no-state-apis" then
     if slot == 1 then return "spell", 75 end
     if slot == 120 then return "macro", 121 end
   end
+  local bindingRows = {
+    {"HEADER_BLANK", "BINDING_HEADER_MOVEMENT"},
+    {"ACTIONBUTTON1", "BINDING_HEADER_ACTIONBAR", "1"},
+    {"MULTIACTIONBAR1BUTTON2", "BINDING_HEADER_MULTIACTIONBAR", "SHIFT-BUTTON4", "F"},
+    {"MOVEFORWARD", nil, "W", "UP"},
+    {"TOGGLEWORLDMAP", "BINDING_HEADER_INTERFACE"},
+  }
+  function GetNumBindings() return #bindingRows end
+  function GetBinding(i) local r = bindingRows[i] return r[1], r[2], r[3], r[4] end
   function GetNumMacros() return 1, 1 end
   SLASH_CAST2 = "/施放"
   function GetMacroInfo(i)
@@ -1792,6 +1801,11 @@ if scenario == "basic" or scenario == "legacy-state-apis" then
 end
 for _, kind in ipairs({"played", "meta", "moneyLoot", "death"}) do
   assert(output:find(" " .. kind .. " 1/", 1, true), "missing " .. kind)
+end
+if scenario == "basic" then
+  assert(output:find('"bindings":[["1","ACTIONBUTTON1"],["SHIFT-BUTTON4","MULTIACTIONBAR1BUTTON2"],["F","MULTIACTIONBAR1BUTTON2"],["W","MOVEFORWARD"],["UP","MOVEFORWARD"]]', 1, true),
+    "missing key bindings")
+  assert(output:find("!FLK2:actionbars", 1, true), "bindings must use the carrier 0.4.35+ helpers keep")
 end
 for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections"}) do
   local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind

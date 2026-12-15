@@ -230,6 +230,7 @@ const addonUpdates = [
   ['0.4.35', 'new addon data delivered through older helpers'],
   ['0.4.36', 'boss fights reported as soon as they end'],
   ['0.4.38', 'gear advice from DungeonsForeverGear in game'],
+  ['0.4.39', 'your key bindings, so the AI knows which keys are free'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -364,6 +365,23 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     if (out.spellbook?.tabs) out.spellbook.tabs = out.spellbook.tabs.map(tab => ({
       ...tab, name: english(byKey(db?.names?.labels, tab.name)) || tab.name, spells: tab.spells?.map(row => spell(row)),
     }))
+  }
+  if (Array.isArray(out.actionbars?.bindings)) {
+    // Stock bar commands map to action slots: main bar 1-12, right 25-36, right 2 37-48,
+    // bottom right 49-60, bottom left 61-72. Paged and stance bars are not resolved.
+    const offsets = {ACTIONBUTTON: 0, MULTIACTIONBAR3BUTTON: 24, MULTIACTIONBAR4BUTTON: 36,
+      MULTIACTIONBAR2BUTTON: 48, MULTIACTIONBAR1BUTTON: 60}
+    const keys = new Map()
+    for (const [key, command] of out.actionbars.bindings) {
+      const [, bar, n] = command.match(/^(ACTIONBUTTON|MULTIACTIONBAR[1-4]BUTTON)(\d+)$/) ?? []
+      if (!bar || Number(n) < 1 || Number(n) > 12) continue
+      const slot = offsets[bar] + Number(n)
+      keys.set(slot, [...keys.get(slot) ?? [], key])
+    }
+    if (Array.isArray(out.actionbars.slots)) {
+      out.actionbars.slots = out.actionbars.slots.map(row => keys.has(row.slot) ? {...row, keys: keys.get(row.slot)} : row)
+    }
+    out.actionbars.bindingsNote = 'bindings lists every key bound in this client as [key, command]. A key not listed is unbound.'
   }
   const bags = c.sections?.bags
   if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now), ...sectionFreshness(c, 'bags', out.feed.confirmedAt)}

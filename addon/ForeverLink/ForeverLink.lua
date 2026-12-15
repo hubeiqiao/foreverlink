@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.38"
+local VERSION = "0.4.39"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -218,7 +218,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
-  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"},
+  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"},
   travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
@@ -271,7 +271,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -286,8 +286,9 @@ local function supplement(kind, payload, now, targets)
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
-  -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear has no native twin.
-  local name = (key == "gearAdvice" and "!FLK2:" or "!FLK1:") .. key
+  -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear advice and key
+  -- bindings have no native twin in any released helper.
+  local name = ((key == "gearAdvice" or key == "actionbars") and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -2113,6 +2114,27 @@ local function readSpellName(id)
   return type(info) == "table" and info.name or nil
 end
 
+-- The player's own key bindings, so an AI can say which keys are free. Only bound commands,
+-- as {key, command} rows. Headers and empty rows are skipped; size is capped.
+local function collectBindings()
+  if not (has("GetNumBindings") and has("GetBinding")) then return nil end
+  local rows = {}
+  for i = 1, math.min(api(GetNumBindings) or 0, 1000) do
+    -- GetBinding returns command, category, key1, key2, ... and category can be nil.
+    local function read(...) return select("#", ...), {...} end
+    local count, values = read(pcall(GetBinding, i))
+    local command = values[1] and values[2]
+    if isPlainString(command) and #command <= 80 and not command:match("^HEADER_") then
+      for j = 4, math.min(count, 7) do
+        local key = values[j]
+        if isPlainString(key) and #key > 0 and #key <= 40 then rows[#rows + 1] = {key, command} end
+        if #rows >= 300 then return rows end
+      end
+    end
+  end
+  return rows
+end
+
 local function collectActionbars()
   if not has("GetActionInfo") then return nil, "no action slot API" end
   local slots = {}
@@ -2126,7 +2148,7 @@ local function collectActionbars()
       slots[#slots + 1] = { slot = i, type = kind, id = id, name = name }
     end
   end
-  return { slots = slots }
+  return { slots = slots, bindings = collectBindings() }
 end
 
 local MACRO_LINES = { cast = true, castsequence = true, castrandom = true, use = true, userandom = true,
@@ -2923,7 +2945,7 @@ local events = {
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   MAP_EXPLORATION_UPDATED = "exploration",
   PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
-  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
+  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_BINDINGS = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
   PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
   HONOR_LEVEL_UPDATE = "pvp", HONOR_CURRENCY_UPDATE = "pvp", CHAT_MSG_COMBAT_HONOR_GAIN = "pvp",
   ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",

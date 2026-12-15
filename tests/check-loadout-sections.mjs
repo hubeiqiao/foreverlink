@@ -82,3 +82,22 @@ test('rank checks for a Warrior work by spell ID even without localized action n
   assert.deepEqual(audit.lowerRank.map(row => row.highest), [5242, 5242])
   assert.equal(audit.learned, 1)
 })
+
+test('character detail lists key bindings and the keys of each action slot', () => {
+  const live = liveFor('HUNTER')
+  live.characters[id].sections.actionbars = sec({
+    slots: [{slot: 1, type: 'spell', id: 75, name: 'Auto Shot'}, {slot: 62, type: 'spell', id: 3044, name: 'Arcane Shot'}],
+    bindings: [['1', 'ACTIONBUTTON1'], ['SHIFT-BUTTON4', 'MULTIACTIONBAR1BUTTON2'], ['F', 'MULTIACTIONBAR1BUTTON2'],
+      ['W', 'MOVEFORWARD'], ['BAD KEY', 'X'], ['G', 'A|B']],
+  })
+  const args = {view: 'detail', section: 'actionbars'}
+  const result = callTool(resolveTool('character', args), args, assembleState(null, projectLive(live)), now).structuredContent
+  assert.deepEqual(result.actionbars.slots.map(row => row.keys), [['1'], ['SHIFT-BUTTON4', 'F']])
+  assert.deepEqual(result.actionbars.bindings, [['1', 'ACTIONBUTTON1'], ['SHIFT-BUTTON4', 'MULTIACTIONBAR1BUTTON2'],
+    ['F', 'MULTIACTIONBAR1BUTTON2'], ['W', 'MOVEFORWARD']])
+  assert.match(result.actionbars.bindingsNote, /not listed is unbound/)
+  // A full client binding list is not cut to the 64-row page.
+  live.characters[id].sections.actionbars.data.bindings = Array.from({length: 200}, (_, i) => ['CTRL-' + i, 'COMMAND' + i])
+  const full = callTool(resolveTool('character', args), args, assembleState(null, projectLive(live)), now).structuredContent
+  assert.equal(full.actionbars.bindings.length, 200)
+})

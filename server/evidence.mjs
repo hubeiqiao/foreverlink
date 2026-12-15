@@ -201,6 +201,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
       // The flight list shares one source and capture time, even after a cooldown refresh.
       if (v === out.flights?.nodes) return v
+      // Key bindings are one capture of [key, command] pairs. Keep the whole list to answer "is X free".
+      if (v === out.actionbars?.bindings || v === out.live?.actionbars?.bindings) return v
       // Open summaries and criteria inherit their group's source and timestamp.
       if (v === achievementList) {
         const start = offset ?? 0
