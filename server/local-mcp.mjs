@@ -50,6 +50,18 @@ function readLocalNames() {
     .then(({stdout}) => JSON.parse(stdout)).catch(() => null)
 }
 
+async function uploadFailure(target) {
+  if (typeof target !== 'string' || !/^[a-f0-9]{12}$/.test(target)) return
+  const failures = await Promise.all(['live', 'market', 'snapshot', 'questdb'].map(async endpoint => {
+    const detail = await readJson(resolve(stateDir, `cloud-pause.${target}.${endpoint}.json`))
+    if (!Number.isFinite(detail?.at) || typeof detail.error !== 'string' || !/^[a-zA-Z_]{1,40}$/.test(detail.error)) return
+    const {status, error, at, retryAt} = detail
+    return {endpoint, error, at, ...(Number.isInteger(status) ? {status} : {}),
+      ...(Number.isFinite(retryAt) ? {retryAt} : {})}
+  }))
+  return failures.filter(Boolean).sort((a, b) => b.at - a.at)[0]
+}
+
 async function readState(name, now, args = {}, renderCard = false) {
   const lang = args.lang ?? 'zh'
   const scalar = compactScalar(name, args)
@@ -59,6 +71,8 @@ async function readState(name, now, args = {}, renderCard = false) {
     (renderCard || (!scalar && loadCatalog(name))) ? readJson(resolve(stateDir, 'catalog.json')) : null,
     !scalar && needsMarket.has(name) ? readJson(resolve(stateDir, 'live-market.json')) : null,
   ])
+  const cloudUpload = name === 'whoami' || name === 'live_status' ? await uploadFailure(live?.cloudTarget) : undefined
+  if (live) delete live.cloudTarget
   const active = live?.currentCharacter
   const owner = active && Object.hasOwn(live?.characters ?? {}, active) ? active : savedSnapshot?.characters?.[0]?.id
   // SavedVariables can still describe the previous character after the companion follows a live login.
@@ -81,7 +95,7 @@ async function readState(name, now, args = {}, renderCard = false) {
   const needsEnchants = !scalar && needsEquipmentNames.has(name) && !catalog?.names?.enchants
   const names = needsNames || needsEnchants ? await readLocalNames() : null
   const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
-  const input = assembleState(snapshot, liveState && mergeMarket(liveState, market), db, {farm, combat, histories, news})
+  const input = assembleState(snapshot, liveState && mergeMarket(liveState, market), db, {farm, combat, histories, news, cloudUpload})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm
@@ -118,9 +132,9 @@ async function main() {
       capture: staleCapture ? 'stale' : liveLog ? 'live-log' : capture ? 'saved-variables' : 'missing',
       captureAgeSeconds: Number.isFinite(captureAge) ? Math.max(0, Math.round(captureAge)) : null,
       addonHeartbeatAgeSeconds: Number.isFinite(beatAge) ? Math.max(0, Math.round(beatAge)) : null,
-      companionHeartbeat: freshHeartbeat,
+      companionHeartbeat: freshHeartbeat, cloudUpload: input.cloudUpload,
       ...(saved && freshHeartbeat && closedWithStaleCapture ? {hint: 'Log in and run /reload for a fresh capture.'} : {})}))
-    if (!resolved || !freshHeartbeat || (!recentCapture && !activeBeat && !closedWithStaleCapture)) process.exitCode = 1
+    if (input.cloudUpload || !resolved || !freshHeartbeat || (!recentCapture && !activeBeat && !closedWithStaleCapture)) process.exitCode = 1
     return
   }
 

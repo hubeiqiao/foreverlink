@@ -32,6 +32,7 @@ import webbrowser
 from urllib.parse import parse_qs
 
 import processes
+from wow_paths import UnsafeLink
 from cloud_client import (
     cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
     valid_renewed_token, write_private_bytes, write_private_config,
@@ -132,6 +133,7 @@ TEXT = {
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
         'connected': lambda count: f'已连接的应用：{count}',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
+        'unsafe_link': '无法安全使用 {section} 链接。请改用你拥有的本地文件夹，避开系统和其他用户的目录。请勿链接单个文件。修复后重新运行安装程序。',
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
         'setup': 'ForeverLink 设置已过期或尚未完成。请到 wowforeverlink.com/zh 重新运行 ForeverLink 安装程序。',
         'failed': '出了点问题，请一分钟后再试。',
@@ -708,6 +710,8 @@ document.getElementById('copy').addEventListener('click', async event => {{
 
 
 def failure_message(t, error):
+    if isinstance(error, UnsafeLink):
+        return t.get('unsafe_link', str(error)).format(section=error.section)
     if isinstance(error, urllib.error.HTTPError):
         wait = error.headers.get('Retry-After', '') if error.headers is not None else ''
         if error.code == 429 and wait.isdigit():

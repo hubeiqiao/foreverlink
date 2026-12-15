@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
-import {assembleState, callTool, cleanLive, mergeMarket, needsMarket} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, mergeMarket, needsMarket, reportUploadFailure} from './mcp-core.mjs'
 import {characterCard} from './character-card.mjs'
 import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
 import {newsRegion, refreshNews} from './forever-news.mjs'
@@ -291,7 +291,7 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args, {waitForFirstSave = false, renderCard = false} = {}) {
+  async callTool(name, args, {waitForFirstSave = false, renderCard = false, cloudUpload} = {}) {
     const scalar = compactScalar(name, args)
     const [snapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
@@ -299,6 +299,7 @@ export class LiveState extends DurableObject {
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
+      reportUploadFailure(feed, cloudUpload)
       const message = 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
         '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed ? '\n' + feed.explain : '')
       const structuredContent = {status: 'waiting_for_first_save', message, ...(feed ? {feed} : {})}
@@ -333,7 +334,7 @@ export class LiveState extends DurableObject {
       referencePrices = {region, doc: await cachedReference(region, loadReference)}
     }
     const input = assembleState(snapshot, state, db, {
-      armory, referencePrices,
+      armory, referencePrices, cloudUpload,
       news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,

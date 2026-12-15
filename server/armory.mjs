@@ -132,10 +132,22 @@ function hitFromGear(gear) {
   }
 }
 
+function weaponStats(weapon) {
+  if (!record(weapon)) return {}
+  const minDamage = count(weapon.damage?.min_value ?? weapon.damage?.minValue)
+  const maxDamage = count(weapon.damage?.max_value ?? weapon.damage?.maxValue)
+  const speedMs = count(weapon.attack_speed?.value ?? weapon.attackSpeed?.value)
+  const stats = {...(minDamage > 0 && maxDamage >= minDamage ? {minDamage, maxDamage} : {}),
+    ...(speedMs > 0 ? {speedSeconds: speedMs / 1000} : {})}
+  return Object.keys(stats).length ? {weapon: stats} : {}
+}
+
 function gearRow(slot, item) {
+  const level = count(item.level?.value ?? item.itemLevel ?? item.level)
   const enchant = list(item.enchantments).find(record)
   const source = record(enchant?.source_item) ? {id: count(enchant.source_item.id), name: text(enchant.source_item.name)} : null
   return {
+    ...(level > 0 ? {itemLevel: level} : {}), ...weaponStats(item.weapon),
     slot, id: item.id, name: label(item.name), quality: label(item.quality) ?? text(item.quality?.type),
     enchant: enchant ? {id: count(enchant.enchantment_id), text: text(enchant.display_string, 160),
       ...(count(enchant.enchantment_id) ? enchantEffect(null, count(enchant.enchantment_id)) : {}), sourceItem: source} : null,
@@ -426,7 +438,7 @@ export function applyArmory(name, out, armory, args = {}) {
     return true
   }
   if (name === 'loadout_audit' || name === 'upgrade_per_gold' ||
-      (name === 'gear_upgrades' && !list(out.slots).some(slot => list(slot.current).length))) {
+      (name === 'gear_upgrades' && out.sources?.equipment?.src === 'armory')) {
     if (out.equipment) return false
     out.equipment = gearRows(armory)
     return true

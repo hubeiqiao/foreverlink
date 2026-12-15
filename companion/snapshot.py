@@ -1,6 +1,8 @@
 import re,json,datetime as dt,hashlib
+from contextlib import ExitStack
 from pathlib import Path
 from optional_cbor import cbor2
+from wow_paths import addon_folders, read_save_bytes, save_folder
 from character_context import character_matches, number, realm_key, text, load_goals, owner_instance_observations, read_character_context, read_static
 from knowledge_index import read_knowledge
 from questdb import item_catalog_names
@@ -37,25 +39,12 @@ def parse(b, *, single_table=False):
   d[x.decode()]=val(advance())
  return d
 def read_saved(p, *, strict=False):
-    """Read a save without accepting links in the WoW account subtree."""
-    from helper_mark import redirected
-
-    root = next((parent for parent in p.parents if parent.name == 'WTF'), None)
-    components = (p, *p.parents) if root is not None else (p,)
-    for component in components:
-        try:
-            if redirected(component.lstat()):
-                raise PermissionError('A WoW save path contains a filesystem redirect.')
-        except FileNotFoundError:
-            return {}
-        if component == root:
-            break
-    return read(p, strict=strict)
+    return read(p, strict=strict, reader=read_save_bytes)
 
 
-def read(p, *, strict=False):
+def read(p, *, strict=False, reader=Path.read_bytes):
     try:
-        return parse(p.read_bytes())
+        return parse(reader(p))
     except FileNotFoundError:
         return {}
     except ValueError:
@@ -230,18 +219,40 @@ def saved_readiness(addon, player):
 def snapshot(config=None, player=None):
     config = config or load_config()
     player = player or discover(config)
+    with ExitStack() as stack:
+        try:
+            folder = save_folder(stack, player.saved)
+        except FileNotFoundError:
+            folder = None  # A per-character save can exist before the first account save.
+        try:
+            addons = addon_folders(stack, config.game)[1].path
+        except FileNotFoundError:
+            addons = config.game / 'Interface/AddOns'
+        return build_snapshot(config, player, folder, addons)
+
+
+def build_snapshot(config, player, folder, addons):
     saved_dir = player.saved
-    addons = config.game / 'Interface/AddOns'
     saved = {}
     alias = player.id.split('-')[0] + '-'
     now = int(dt.datetime.now(dt.timezone.utc).timestamp())
     today = now // 86400
 
+    def metadata(path):
+        if folder is None:
+            raise FileNotFoundError
+        return folder.regular_info(path.name, 'SavedVariables')
+
+    def read_account(path, *, strict=False):
+        return read(path, strict=strict, reader=lambda p: folder.read(p.name, 'SavedVariables'))
+
     def load(name, key=None):
         path = saved_dir / (name + '.lua')
-        if path.exists():
-            saved[alias + name] = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat()
-        data = read_saved(path, strict=name in ('BagBrother', 'ForeverLink'))
+        try:
+            saved[alias + name] = dt.datetime.fromtimestamp(metadata(path).st_mtime, dt.timezone.utc).isoformat()
+        except FileNotFoundError:
+            return {}
+        data = read_account(path, strict=name in ('BagBrother', 'ForeverLink'))
         return data if key is None else data.get(key, {})
 
     bags_by_realm = load('BagBrother', 'BrotherBags')
@@ -339,8 +350,8 @@ def snapshot(config=None, player=None):
     if faction:
         observations = owner_instance_observations(config.state_dir / 'live-state.json', player.id)
         character['context'] = read_character_context(
-            saved_dir, addons, read_saved, player.bucket, faction, now, character['questieCompleted'],
-            observations, job=job, level=character['level'], name=player.name, realm_name=player.realm,
+            saved_dir, addons, read_account, player.bucket, faction, now, character['questieCompleted'],
+            observations, metadata=metadata, job=job, level=character['level'], name=player.name, realm_name=player.realm,
         )
     selected = sorted(history, key=lambda item: (item not in wanted, item))[:HISTORY_ITEMS]
     talents = talent_trees(addons / 'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua')

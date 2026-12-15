@@ -131,26 +131,31 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) 
     return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.'}
   }
 
-  const catalog = snapshot?.knowledge?.spells || []
+  // Only a confirmed Hunter can use this class-specific catalog and its rotations.
+  const job = sections.player?.data?.class ?? char?.job
+  const hunter = typeof job === 'string' && job.toUpperCase() === 'HUNTER'
+  const catalog = hunter ? snapshot?.knowledge?.spells || [] : []
   const rotations = snapshot?.knowledge?.rotations || {}
   const families = new Map(), labels = new Map()
   for (const family of catalog) {
     for (const id of family.ids) families.set(id, family)
     for (const name of [family.name, family.nameZh]) if (name) labels.set(normalized(name), family)
   }
-  const key = id => families.get(id)?.ids[0] ?? id
+  // A captured bar or sanitized macro may have only an ID. Link every observed
+  // rank to the same spellbook name even when no class catalog is available.
+  const observed = new Map()
+  const key = id => families.get(id)?.ids[0] ?? observed.get(id) ?? id
   const known = new Map(), knownNames = new Map()
   for (const spell of tabs.flatMap(t => t.spells || [])) {
-    const family = labels.get(normalized(spell.name))?.ids[0] ?? key(spell.id)
+    const label = normalized(spell.name)
+    const family = families.get(spell.id)?.ids[0] ?? labels.get(label)?.ids[0] ?? knownNames.get(label) ?? spell.id
+    observed.set(spell.id, family)
     if ((known.get(family)?.rank ?? -1) <= (spell.rank ?? 0)) known.set(family, spell)
-    if (spell.name) knownNames.set(normalized(spell.name), family)
+    if (label) knownNames.set(label, family)
   }
   const talents = sections.talents?.data
   const trees = talents?.groups?.find(g => g.group === talents.active)?.trees || talents?.groups?.[0]?.trees || []
   const order = trees.map((t, i) => [t.points || 0, ['bm', 'mm', 'surv'][i]]).sort((a, b) => b[0] - a[0])
-  // The ability catalog, rotations and specs are Hunter data; other classes get only the rank and macro checks.
-  const job = sections.player?.data?.class ?? char?.job
-  const hunter = typeof job !== 'string' || job.toUpperCase() === 'HUNTER'
   const spec = hunter ? args.spec ?? (order[0]?.[0] > (order[1]?.[0] ?? 0) ? order[0][1] : null) : null
   const recommended = new Set(hunter ? [75, 5384, 136, 883, ...((spec ? rotations[spec] : null) ?? Object.values(rotations).flat())] : [])
   const using = new Set(), lowerRank = [], unknownMacroSpells = []
@@ -158,7 +163,7 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) 
     (args.lang === 'en' ? spellName(db, id, fallback) : fallback) ?? null
   for (const row of bars) {
     if (row.type !== 'spell') continue
-    const family = families.get(row.id)?.ids[0] ?? knownNames.get(normalized(row.name)) ?? row.id
+    const family = families.get(row.id)?.ids[0] ?? observed.get(row.id) ?? knownNames.get(normalized(row.name)) ?? row.id
     using.add(family)
     const highest = known.get(family)
     if (highest && row.id !== highest.id) {

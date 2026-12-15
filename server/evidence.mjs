@@ -48,7 +48,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   const freshness = kind => sectionFreshness(c, kind, feed.confirmedAt)
   const exploration = name === 'character' && isExplorationSection(args?.section)
   const achievements = name === 'character' && isAchievementSection(args?.section)
-  const sectionOnly = name === 'character' && (exploration || achievements || ['bank', 'bags', 'mail', 'hearthstone', 'travel', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
+  const sectionOnly = name === 'character' && (exploration || achievements || ['bank', 'bags', 'mail', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
   if (exploration && out.exploration?.as_of) put(out.exploration.src, out.exploration.as_of)
   const achievementCapture = achievements ? out.achievements : out.exploration?.achievement
   if (achievementCapture?.as_of) put(achievementCapture.src, achievementCapture.as_of, freshness('achievements'))
@@ -64,6 +64,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (sectionOnly && out.location?.src) put(out.location.src, out.location.as_of)
   const loadout = sectionOnly && loadoutSections.includes(args.section) ? out[args.section] : null
   if (loadout) put((loadout.src || loadout.source || 'ForeverLink') + '/' + args.section, loadout.as_of ?? loadout.eventTime, freshness(args.section))
+  if (out.flights?.src) put(out.flights.src, out.flights.as_of)
   if (Array.isArray(out.travel) && c?.sections?.travel) {
     const {source, eventTime} = c.sections.travel
     put((source || 'ForeverLink') + '/travel', eventTime)
@@ -147,7 +148,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     ...(out.listings ?? [])].filter(row => row?.deposit || row?.sellHouse === 'vendor')
   const optional = out.sources?.optionalAddons ?? out.optionalAddons
   const addonRows = new Set([optional, out.addonHint, ...(out.additionalAddonHints ?? [])])
-  const completeRows = new Set([...addonRows, ...Object.values(optional ?? {}),
+  const armoryEquipment = out.sources?.equipment?.src === 'armory' ? out.sources.equipment : null
+  const completeRows = new Set([armoryEquipment, ...addonRows, ...Object.values(optional ?? {}),
     ...saleRows, ...saleRows.map(row => row.deposit).filter(Boolean),
     ...Object.values(out.deposits ?? {}), ...(out.factions ?? []).flatMap(row => row.vendors ?? [])])
   const achievementList = out.achievements?.open ?? out.achievements?.achievement?.criteria ?? out.exploration?.achievement?.criteria
@@ -188,6 +190,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       return {...data, src: data.src ?? 'ForeverLink/legacyChallenges', as_of, why}
     }
     if (Array.isArray(v)) {
+      // Armory rows are also represented in slots.current. If the full profile
+      // crowds out the comparison, keep every slot and its original source.
+      if (v === out.equipment && armoryEquipment && cap < 64) {
+        truncated = true
+        return v.map(({slot, id, name, source, as_of}) => ({slot, id, name, source, src: source, as_of,
+          ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
+      }
+      // The flight list shares one source and capture time, even after a cooldown refresh.
+      if (v === out.flights?.nodes) return v
       // Open summaries and criteria inherit their group's source and timestamp.
       if (v === achievementList) {
         const start = offset ?? 0
@@ -223,7 +234,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       // Item stat maps inherit the item's stamp. A follow-up call's arguments must remain valid input.
       if (completeRows.has(v) && Array.isArray(v[k]) &&
           ['hours', 'estimatedCopper', 'worstCaseIfExpiresCopper'].includes(k)) return [k, v[k]]
-      if ((k === 'stats' && (v.item != null || v.id != null && v.slot != null) && object(v[k])) ||
+      if ((['stats', 'weapon'].includes(k) && (v.item != null || v.id != null && v.slot != null) && object(v[k])) ||
           (k === 'args' && v === out.history)) return [k, v[k]]
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
       return [k, visit(v[k], localTime ? {...stamp, as_of: localTime} : stamp, cap, depth + 1)]
@@ -249,6 +260,73 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     // including a 128-character request ID escaped at up to six bytes per character.
     const envelope = result.structuredContent.grounding ? 832 : 1024
     return encoder.encode(JSON.stringify(result)).byteLength + envelope <= MAX_RESPONSE
+  }
+  // One offset spans the captured lists in response order. The reported recipe counts
+  // can differ from the available rows, so only actual recipes advance the cursor.
+  const professions = Object.entries(out.recipes ?? {}).filter(([, group]) => Array.isArray(group?.recipes))
+  if (professions.length) {
+    const start = offset ?? 0
+    let total = 0
+    const groups = professions.map(([name, group]) => {
+      const startOffset = total
+      total += group.recipes.length
+      return [name, {...group, startOffset}]
+    })
+    const {recipes, regionReference, ...summary} = out
+    const buildPage = (count, {onlyActive = false, compact = false} = {}) => {
+      const end = start + count
+      const items = new Set()
+      const selected = []
+      for (const [profession, group] of groups) {
+        const rows = group.recipes.slice(Math.max(0, start - group.startOffset), Math.max(0, end - group.startOffset))
+        if (onlyActive && !rows.length) continue
+        if (compact && rows.length) {
+          const {name, recipeId, item, makes} = rows[0]
+          rows[0] = {name, recipeId, item, makes, reagents: [], reagentsComplete: false, reagentCostCopper: null,
+            warning: 'Recipe details exceed the response budget. Reagents omitted.'}
+        }
+        if (regionReference) for (const row of rows) {
+          for (const reagent of row.reagents) if (reagent.regionReference) items.add(reagent.item)
+        }
+        selected.push([compact ? profession.slice(0, 120) : profession, {...group, recipes: rows}])
+      }
+      // Fit whole rows, including every reagent and effect, in both MCP representations.
+      truncated = false
+      const stamp = onlyActive ? {...evidence, src: 'ForeverLink/professions'} : evidence
+      const normalized = visit({...summary, recipes: Object.fromEntries(selected),
+        ...(items.size ? {regionReference: {...regionReference, items: items.size}} : {})}, stamp, Infinity)
+      const data = withEvidence(normalized, onlyActive ? [] : evidence.observations)
+      if (start || end < total || onlyActive || compact || truncated) data.page = {
+        src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
+        ...(end < total ? {nextOffset: end} : {}),
+        why: end < total ? 'Pass nextOffset as offset for more recipes. Use a profession’s startOffset to jump to it.'
+          : 'Final page of recipes.'}
+      return finish(data)
+    }
+    const remaining = Math.max(0, total - start)
+    let low = Math.min(1, remaining), high = Math.min(64, remaining), best
+    while (low <= high) {
+      const count = Math.floor((low + high) / 2)
+      const result = buildPage(count)
+      if (fits(result)) {
+        best = result
+        low = count + 1
+      } else high = count - 1
+    }
+    if (best) return best
+    // Give the recipe priority over unrelated section timestamps and large skill lists.
+    const count = Math.min(1, remaining)
+    if (summary.feed?.sectionObservations) {
+      const {sectionObservations, ...feed} = summary.feed
+      summary.feed = feed
+      const single = buildPage(count)
+      if (fits(single)) return single
+    }
+    if (summary.skills?.list) summary.skills = {...summary.skills, list: [], truncated: true}
+    const active = buildPage(count, {onlyActive: true})
+    if (fits(active)) return active
+    const compact = buildPage(count, {onlyActive: true, compact: true})
+    if (fits(compact)) return compact
   }
   if (craft && Array.isArray(out.plans)) {
     const {plans, sellRecommendations, ...summary} = out

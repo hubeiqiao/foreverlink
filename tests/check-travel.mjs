@@ -75,3 +75,22 @@ test('a hearthstone-only character keeps both detail fields and older addons sti
   assert.equal(travel[0].ready, true)
   assert.deepEqual(read(fixture({travel: record({options: []})}), 'travel').travel, [])
 })
+
+test('flight paths retain their own observation time across travel refreshes and are scoped to detail', () => {
+  const nodes = [{id: 2, name: 'Fixture City'}, {name: 'Fixture Harbor'}]
+  const live = fixture({travel: record({options: [], flights: {at: captured - 900,
+    nodes: nodes.map(row => ({...row, extra: 'drop'}))}})})
+  const flights = read(live, 'flights')
+  assert.deepEqual(flights.flights.nodes, nodes)
+  assert.equal(flights.flights.status, 'known')
+  assert.equal(flights.as_of, iso(captured - 900))
+  assert.equal(flights.flights.as_of, flights.as_of)
+  assert.deepEqual(read(live, 'travel').flights, flights.flights)
+  assert.deepEqual(read(live).flights, flights.flights)
+  assert.equal(read(live, 'bags').flights, undefined)
+  for (const section of ['travel', 'flights']) {
+    const empty = read(fixture({}), section)
+    assert.equal(empty.flights.status, 'unknown')
+    assert.match(empty.flights.why, /open any flight master/i)
+  }
+})

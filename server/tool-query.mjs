@@ -3,8 +3,8 @@ import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, vendorFacts, characterCurrencies, characterExperience, characterState, feedStatus, hearthstoneObservation, locationObservation, travelObservations, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
-import {inventoryLookup, inventoryNames, selectedStat} from './compact-reads.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, vendorFacts, characterCurrencies, characterExperience, characterState, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
@@ -241,7 +241,7 @@ export function query(d, name, a = {}) {
   if (!c) throw Error('Unknown character')
   if (name === 'character') return c
   if (name === 'price' && /^(gr:)?[0-9:]+$/.test(a.item)) {
-    const p = d.markets[c.market]?.[a.item]
+    const p = d.markets?.[c.market]?.[a.item]
     return p ? {...p, kind: 'lowest', house: 'house-unknown'} : {status: 'unknown', copper: null, why: 'No matching Auctionator observation'}
   }
   throw Error('Invalid query')
@@ -360,9 +360,11 @@ function queryTool(name, args, input, now, reference = null) {
     const hearthstone = hearthstoneObservation(liveChar)
     if (field === 'hearthstone') return hearthstone ? {id, hearthstone}
       : {id, status: 'unknown', value: null, why: 'No hearthstone capture is available'}
+    const flights = flightObservation(liveChar)
+    if (field === 'flights') return {id, flights}
     const travel = !field || field === 'travel' ? travelObservations(liveChar) : undefined
-    if (field === 'travel') return travel ? {id, travel}
-      : {id, status: 'unknown', value: null, why: 'No travel capture is available'}
+    if (field === 'travel') return travel ? {id, travel, flights}
+      : {id, status: 'unknown', value: null, why: 'No travel capture is available', flights}
     const loadoutSection = ['actionbars', 'macros', 'spellbook'].includes(field)
     const state = characterState(live, id, now, args.includeLoadout === true || loadoutSection, args.lang === 'en' ? {db, snapshot: d} : null)
     if (loadoutSection) return state?.[field] ? {id, [field]: state[field]}
@@ -373,7 +375,7 @@ function queryTool(name, args, input, now, reference = null) {
     if (state?.equip?.items) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
-    const raw = {...(cached ?? {id}), ...(hearthstone ? {hearthstone} : {}), ...(travel ? {travel} : {}),
+    const raw = {...(cached ?? {id}), flights, ...(hearthstone ? {hearthstone} : {}), ...(travel ? {travel} : {}),
       bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
       mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
       ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
@@ -395,7 +397,7 @@ function queryTool(name, args, input, now, reference = null) {
     return raw
   }
   if (contextToolNames.has(name)) return contextQuery(d, live, name, args, now, db, gear)
-  if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id)
+  if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory)
   if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference)
@@ -417,34 +419,40 @@ function queryTool(name, args, input, now, reference = null) {
       })}
     }
   }
-  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   if (name === 'price') return priceNow(d, live, args, now, db, reference)
+  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   return query(d, name, args)
 }
 
 // Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
 function priceNow(d, live, args, now, db, reference) {
-  const character = d.characters?.find(row => row.id === args.id)
+  const character = d?.characters?.find(row => row.id === args.id)
   const facts = vendorFacts(live?.characters?.[args.id], character, d)
   const deposits = item => Object.fromEntries(['faction', 'neutral'].map(house =>
     [house, auctionDeposit(facts[item]?.sell, house)]))
-  const saved = /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
+  const saved = character && /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
+  const history = () => liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference)
   if (saved && saved.status !== 'unknown') {
-    // The reference note follows the player's own price book for this item.
-    const regionReference = reference && /^\d+$/.test(args.item)
-      ? liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference).regionReference : null
-    return {...saved, ...(/^\d+$/.test(args.item) ? {deposits: deposits(Number(args.item)), depositNote} : {}), ...priceHistoryPointer(live, d, args, Number(args.item), now), ...(regionReference ? {regionReference} : {})}
+    const regionReference = reference && /^\d+$/.test(args.item) ? history().regionReference : null
+    return {...saved, itemRecognized: true,
+      ...(/^\d+$/.test(args.item) ? {deposits: deposits(Number(args.item)), depositNote} : {}),
+      ...priceHistoryPointer(live, d, args, Number(args.item), now), ...(regionReference ? {regionReference} : {})}
   }
-  const h = liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference)
-  if (!h.item) return {status: h.status, matches: h.matches ?? [], value: null,
+  const h = history()
+  if (!h.item) return {status: h.status, itemRecognized: h.status === 'ambiguous' ? null : false,
+    matches: h.matches ?? [], value: null,
     why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
   const houses = Object.fromEntries(['faction', 'neutral'].map(house => {
     const latest = h.series?.[house]?.latest
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
       totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
   }))
-  const known = Object.values(houses).some(Boolean)
-  return {item: h.item, name: h.name, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+  // Exact names resolve through history. Keep Auctionator's unlabelled minimum
+  // separate from the two house-specific scans, just as for an ID lookup.
+  const minimum = h.series?.['house-unknown']?.latest
+  const known = !!minimum || Object.values(houses).some(Boolean)
+  return {item: h.item, name: h.name, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+    ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day} : {}),
     deposits: deposits(h.item), depositNote,
     ...priceHistoryPointer(live, d, args, h.item, now),
     ...(h.regionReference ? {regionReference: h.regionReference} : {}),

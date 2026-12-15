@@ -199,6 +199,7 @@ def read_names(addons):
 
 
 if __name__ == '__main__':
+    from wow_paths import addons_path
     import sys
     from forever_config import DEFAULT_CONFIG, load_config
 
@@ -206,4 +207,4 @@ if __name__ == '__main__':
         game = load_config(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CONFIG, local=True).game
     except (OSError, ValueError):
         raise SystemExit(1)
-    print(json.dumps(read_names(game / 'Interface/AddOns'), ensure_ascii=False, separators=(',', ':')))
+    print(json.dumps(read_names(addons_path(game)), ensure_ascii=False, separators=(',', ':')))

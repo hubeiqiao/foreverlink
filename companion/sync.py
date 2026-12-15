@@ -18,6 +18,7 @@ import urllib.request
 
 from forever_config import DEFAULT_CONFIG, discover, load_config
 from snapshot import snapshot
+from wow_paths import addons_path, UnsafeLink
 from state_files import NoRedirect, file_lock, read_json, write_json
 import questdb
 
@@ -29,6 +30,8 @@ UPLOAD_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, HTTPExcep
 
 
 def upload_status(error):
+    if isinstance(error, UnsafeLink):
+        return str(error)
     if isinstance(error, urllib.error.HTTPError):
         return f'HTTP {error.code}'
     if isinstance(error, subprocess.TimeoutExpired):
@@ -41,10 +44,14 @@ def upload_status(error):
 def retry_after(error):
     value = error.headers.get('Retry-After', '') if error.headers is not None else ''
     try:
-        return max(0, int(value)) if value.isascii() and value.isdigit() else max(
+        wait = int(value) if value.isascii() and value.isdigit() else max(
             0, int(parsedate_to_datetime(value).timestamp() - time.time() + 1))
     except (ValueError, TypeError, OverflowError):
-        return None
+        wait = None
+    if getattr(error, 'cloud_code', '') in ('daily_request_quota', 'daily_upload_bytes'):
+        reset = 86400 - int(time.time()) % 86400
+        return min(wait, reset) if wait is not None else reset
+    return wait
 
 
 def http_detail(error):
@@ -66,6 +73,50 @@ def http_detail(error):
     return f'HTTP {error.code}' + (f' {code}' if code else '') + (f', retry in {wait} s' if error.code in (429, 503) and wait is not None else '')
 
 
+def permanent(error):
+    return isinstance(error, urllib.error.HTTPError) and 400 <= error.code < 500 and error.code not in (408, 429)
+
+
+class UploadFailure:
+    """A negative receipt is never an acknowledgement. Only the same endpoint can clear it."""
+    def __init__(self, pause, endpoint):
+        self.path = pause.with_name(f'{pause.name}.{endpoint}.json') if pause else None
+        try:
+            saved = read_json(self.path) if self.path else None
+        except (OSError, ValueError):
+            saved = None
+        self.rejected = saved.get('rejected') if isinstance(saved, dict) else None
+        self.failed = bool(saved)
+
+    def record(self, error, digest):
+        self.rejected = digest if permanent(error) else None
+        self.failed = True
+        if not self.path:
+            return
+        detail = {'at': time.time(), 'error': type(error).__name__}
+        if isinstance(error, urllib.error.HTTPError):
+            http_detail(error)
+            detail.update(status=error.code, error=error.cloud_code or 'upload_failed')
+            wait = retry_after(error) if error.code in (429, 503) else None
+            if wait is not None:
+                detail['retryAt'] = detail['at'] + wait
+        if self.rejected:
+            detail['rejected'] = self.rejected
+        try:
+            write_json(self.path, detail)
+        except OSError:
+            pass  # Keep suppressing the rejected payload in memory.
+
+    def clear(self):
+        self.rejected = None
+        if self.path and self.failed:
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                return
+        self.failed = False
+
+
 def jitter_deadline(seconds):
     wait = max(0, min(seconds, 7 * 86400))
     return wait + random.uniform(0.1, max(0.2, min(60, wait / 10)))
@@ -74,11 +125,14 @@ def jitter_deadline(seconds):
 def note_pause(path, error):
     if not isinstance(error, urllib.error.HTTPError):
         return 0
+    if error.code == 429:
+        http_detail(error)  # Cache the sanitized quota code before interpreting the deadline.
     deadline = retry_after(error) if error.code in (429, 503) else None
     if deadline is not None:
-        delay = jitter_deadline(deadline)
-        store_pause(path, delay)
-        return delay
+        daily = getattr(error, 'cloud_code', '') in ('daily_request_quota', 'daily_upload_bytes')
+        # The daily reset already has an exact deadline. Do not add another minute to it.
+        delay = deadline if daily else jitter_deadline(deadline)
+        return store_pause(path, delay)
     if path is not None and (error.code == 429 or 500 <= error.code < 600):
         return store_pause(path)
     return 0
@@ -136,7 +190,8 @@ def send_upload(open_request, request, timeout, *, attempts=1, on_success=None, 
         except UPLOAD_ERRORS as error:
             deadline = note_pause(pause, error)
             has_retry_after = isinstance(error, urllib.error.HTTPError) and error.code in (429, 503) and retry_after(error) is not None
-            if attempt + 1 == attempts or has_retry_after or (isinstance(error, urllib.error.HTTPError) and not 500 <= error.code < 600):
+            if attempt + 1 == attempts or has_retry_after or (isinstance(error, urllib.error.HTTPError)
+                    and error.code != 408 and not 500 <= error.code < 600):
                 raise
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
@@ -161,6 +216,9 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
     digest = hashlib.sha256(json.dumps([origin, path, doc], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     if not force and state.exists() and state.read_text() == digest:
         return False
+    failure = UploadFailure(pause, path.lstrip('/'))
+    if not force and failure.rejected == digest:
+        return None
     token = get_token()
     if not token or len(token) < 32:
         raise ValueError('Upload token missing or invalid')
@@ -190,10 +248,12 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
     try:
         send_upload(opener.open, request, timeout=30, attempts=attempts,
                     on_success=accepted if gzip_marker or renew else None, pause=pause)
-    except urllib.error.HTTPError as error:
-        if compressed and error.code in (400, 415):
+    except (*UPLOAD_ERRORS, OSError, ValueError) as error:
+        failure.record(error, digest)
+        if compressed and getattr(error, 'code', None) in (400, 415):
             gzip_marker.unlink(missing_ok=True)  # a Cloud without gzip support: send plain JSON next time
         raise
+    failure.clear()
     temporary = state.with_name(state.name + '.tmp')
     temporary.write_text(digest)
     temporary.replace(state)
@@ -247,7 +307,7 @@ def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, r
         catalog = None
         # Connect only needs an acknowledged snapshot. The active companion owns the local state and catalog.
         if not force_snapshot:
-            catalog = questdb.build(addons=config.game / 'Interface/AddOns')
+            catalog = questdb.build(addons=addons_path(config.game))
             if questdb.cbor2 is None:
                 previous_catalog = read_json(target / 'catalog.json')
                 if previous_catalog and previous_catalog.get('quests'):
@@ -271,11 +331,15 @@ def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, r
                 if manual:
                     raise ValueError(resume_message(time.time() + wait))
                 return
-            publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts,
-                    renew=renew_token or renew, force=force_snapshot, **cloud)
+            sent = publish(config.origin, receipt, token, opener, build=lambda: doc, attempts=attempts,
+                           renew=renew_token or renew, force=force_snapshot, **cloud)
+            if manual and sent is None:
+                raise ValueError('Cloud rejected this snapshot. Capture new data before syncing again.')
             if catalog:
-                publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
-                        '/questdb', lambda: catalog, attempts=attempts, renew=renew, **cloud)
+                sent = publish(config.origin, receipt.with_name(receipt.name + '.questdb'), token, opener,
+                               '/questdb', lambda: catalog, attempts=attempts, renew=renew, **cloud)
+                if manual and sent is None:
+                    raise ValueError('Cloud rejected this catalog. Capture new data before syncing again.')
 
 
 def main():

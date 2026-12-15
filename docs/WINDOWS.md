@@ -16,13 +16,19 @@ If approval doesn’t work, or your AI is on another device, open **ForeverLink 
 
 To switch accounts, run the installed helper with `--choose-account` and approve the new folder on the local page. Switching revokes the previous account’s assistant grants and browser links.
 
+## Sync folders on two PCs
+
+On each PC, you can link `Interface\AddOns`, `WTF`, `WTF\Account`, an account folder, or account and character `SavedVariables` folders to a local copy owned by your Windows account. Use a junction or directory symlink. Keep `Interface`, `ForeverLink` and individual files unlinked. Setup installs into the linked AddOns folder and saves the previous version in `.ForeverLink Backups` there.
+
+If setup refuses a link, check that its target exists on this PC, outside system folders and other users’ profiles. Replace network shares, mapped network drives or looping links with a local synced copy, then rerun setup.
+
 ## What the helper installs
 
 WoW addons run in a sandbox without network access. ForeverLink's desktop helper reads the addon's saved data and sends it to ForeverLink Cloud so your AI assistant can read it with your approval. WeakAuras Companion, the Raider.IO client, and the Warcraft Logs uploader use a similar desktop helper to bridge local game files and the web. ForeverLink is read-only with respect to gameplay. It never reads game memory or sends keystrokes. [WeakAuras Companion](https://weakauras.wtf/) · [Raider.IO client](https://raider.io/addon/) · [Warcraft Logs uploader](https://www.warcraftlogs.com/help/start)
 
 | What | Where |
 | --- | --- |
-| Addon | `_forever_\Interface\AddOns\ForeverLink` in your WoW folder. An older copy that setup replaces goes into `_forever_\Interface\ForeverLink Backups`. |
+| Addon | `_forever_\Interface\AddOns\ForeverLink` in your WoW folder. With an unlinked AddOns folder, an older copy goes into `_forever_\Interface\ForeverLink Backups`. |
 | Helper, bundled files, configuration, and local state | `%LOCALAPPDATA%\ForeverLink`. The helper is `ForeverLink.exe` and settings are in `forever.config.json`. |
 | Helper log | `%LOCALAPPDATA%\forever-mcp\companion.log` |
 | Sign-in startup | The **Forever MCP Companion** task in Windows Task Scheduler |
@@ -73,6 +79,8 @@ Then delete `%LOCALAPPDATA%\ForeverLink` and the helper log.
 从 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载并双击 `ForeverLinkSetup.exe`。如果出现 Windows SmartScreen 提示，点「更多信息」，确认文件名后点「仍要运行」。如需自行校验，请从同一个 GitHub Release 下载 `SHA256SUMS.txt`，按上面的 PowerShell 命令核对 SHA-256，再用 `gh attestation verify` 验证构建来源。
 
 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
+
+在两台电脑间同步时，可用目录联接或符号链接把 `Interface\AddOns`、`WTF`、`WTF\Account`、账号目录或账号和角色的 `SavedVariables` 指向各自电脑上由当前用户拥有的本地文件夹。请勿链接单个文件。若安装被拒绝，请检查目标是否存在，避开网络盘、系统目录和其他用户的目录，修复链接后重新安装。
 
 在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
 

@@ -30,7 +30,10 @@ function gameFolder(candidate, path, files, home) {
   const parent = path.basename(folder).toLowerCase() === '_forever_' ? path.dirname(folder) : folder
   const game = path.join(parent, '_forever_')
   const installMarkers = ['Interface/AddOns', 'WTF/Account', 'Wow.exe', 'WowClassic.exe', 'WowForever.exe']
-  if (installMarkers.some(marker => stat(files, path.join(game, marker)))) return files.realpathSync(game)
+  // Let the folder check explain broken links, even when the only installation marker is offline.
+  const linked = files.lstatSync && ['Interface', 'Interface/AddOns', 'WTF', 'WTF/Account']
+    .some(marker => stat(files, path.join(game, marker), false)?.isSymbolicLink())
+  if (linked || installMarkers.some(marker => stat(files, path.join(game, marker)))) return files.realpathSync(game)
   return null
 }
 
@@ -273,7 +276,11 @@ function healthCapture(result) {
       const snapshot = health.snapshot === true ? 'ready' : 'missing'
       const heartbeat = health.companionHeartbeat === true ? 'recent' : 'missing or stale'
       const capture = {stale: 'stale', 'live-log': 'live log', 'saved-variables': 'saved game data', missing: 'missing'}
-      return `Snapshot ${snapshot}. Companion heartbeat ${heartbeat}. Capture ${Object.hasOwn(capture, health.capture) ? capture[health.capture] : 'unknown'}.`
+      const failure = health.cloudUpload
+      const status = Number.isInteger(failure?.status) ? `HTTP ${failure.status} ` : ''
+      const error = /^[a-zA-Z_]{1,40}$/.test(failure?.error ?? '') ? failure.error : 'upload_failed'
+      const cloud = failure ? ` Cloud upload failed (${status}${error}).` : ''
+      return `Snapshot ${snapshot}. Companion heartbeat ${heartbeat}. Capture ${Object.hasOwn(capture, health.capture) ? capture[health.capture] : 'unknown'}.${cloud}`
     } catch {
       // npm also writes a command banner. Only its health JSON is relevant.
     }
@@ -336,7 +343,14 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     note('ForeverLink dependencies', dryRun && needsInstall ? 'installation planned' : 'ready')
 
     const source = join(repo, 'addon', addonName)
-    const destination = join(game, 'Interface', 'AddOns', addonName)
+    function folderCheck(...args) {
+      const check = run(python, [join(repo, 'installer', 'foreverlink_setup.py'), '--game', game, ...args],
+        {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000})
+      if (check.status !== 0) throw new SetupError(check.stderr?.trim() || 'Check your WoW folders and rerun setup.')
+      return check.stdout
+    }
+    const addons = JSON.parse(folderCheck('--check-game-folders'))
+    const destination = join(addons, addonName)
     const installed = stat(fs, destination, false)
     if (sameAddon(source, destination)) {
       note('ForeverLink addon', 'already up to date')
@@ -350,7 +364,10 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       if (installed && !replace) {
         note('ForeverLink addon', 'existing copy kept')
       } else {
-        if (!dryRun) installAddon(source, destination, Boolean(replace))
+        if (!dryRun) {
+          if (addons === join(game, 'Interface', 'AddOns')) installAddon(source, destination, Boolean(replace))
+          else folderCheck('--install-linked-addon', addons, ...(replace ? ['--replace-addon'] : []))
+        }
         note('ForeverLink addon', dryRun ? 'copy planned' : 'installed')
       }
     }

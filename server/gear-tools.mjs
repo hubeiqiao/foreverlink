@@ -316,18 +316,45 @@ function ownedSets(catalog, equipped, bags, bank, name, lang) {
   })
 }
 
-export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null) {
+// The linked profile uses named slots, including left/right rings and trinkets.
+// Keep its original rows for the existing equipment output and compare by inventory slot.
+const armorySlots = {head: 1, neck: 2, shoulder: 3, shoulders: 3, shirt: 4, chest: 5, waist: 6, legs: 7, feet: 8,
+  wrist: 9, wrists: 9, hand: 10, hands: 10, leftfinger: 11, rightfinger: 12, lefttrinket: 13, righttrinket: 14,
+  finger1: 11, finger2: 12, trinket1: 13, trinket2: 14, back: 15, mainhand: 16, offhand: 17, ranged: 18, tabard: 19}
+
+function armoryLoadout(armory, job, now) {
+  if (armory?.status !== 'known') return null
+  const profile = armory.data
+  const profileClass = profile.class?.toUpperCase()
+  if (job && profileClass && job.toUpperCase() !== profileClass) return null
+  const at = armory.as_of ?? null
+  const captured = Date.parse(at) / 1000
+  const stamp = {src: 'armory', as_of: at}
+  const items = profile.gear.flatMap(row => {
+    const slot = Object.hasOwn(INV, row.slot) ? Number(row.slot) : armorySlots[String(row.slot).replace(/[_ -]/g, '').toLowerCase()]
+    if (!Number.isInteger(slot) || !(row.id > 0)) return []
+    return [{...row, slot, ...stamp, enchant: row.enchant ? {...row.enchant, ...stamp} : undefined}]
+  })
+  if (!items.length) return null
+  return {items, job: profileClass, level: profile.level, source: {...stamp, from: 'Blizzard Armory', at,
+    ageSeconds: captured > 0 && captured <= now ? Math.round(now - captured) : null,
+    note: 'The linked Armory profile updates after logout. Gear may have changed since then.'}}
+}
+
+export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null, armory = null) {
   const excluded = blockedInstance(args.where)
   if (excluded) return unavailableInstance(excluded)
   const id = args.id || defaultId
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
   const p = liveChar?.sections?.player?.data
-  const job = p?.class ?? snapChar?.job ?? null
-  const level = p?.level ?? snapChar?.level ?? null
+  const addonJob = p?.class ?? snapChar?.job
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
-  const eq = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
+  const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
+  const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
+  const job = eq?.job ?? addonJob ?? null
+  const level = p?.level ?? snapChar?.level ?? eq?.level ?? null
   const noGear = {status: 'unknown', reason: missingEquipment(liveChar)}
   const name = (itemId, captured) => itemName(gear, db, snapshot, snapChar, itemId, lang, captured)
   const wantSlots = args.slot ? (SLOT_ARG[args.slot] || [args.slot]) : null
@@ -365,7 +392,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (!g) continue
     const item = info(itemId, name)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
-    ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(enchant !== undefined ? {enchant} : {}),
+    ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(row.weapon ? {weapon: row.weapon} : {}), ...(enchant !== undefined ? {enchant} : {}),
       bis: gear ? bisRank(gear, job, g, itemId) : null, src, as_of})
   }
   // Equipment is known without a gear catalog; only the upgrade comparison is missing.
@@ -382,7 +409,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const kind = args.source && args.source !== 'any' ? args.source : null
   const done = new Set(snapChar?.questieCompleted || [])
   // Without quest data every reward is kept; with it, rewards of quests this race or class cannot take are dropped.
-  const questOk = db?.quests ? questAllowedFor(db, snapChar, liveChar) : () => true
+  const questChar = eq.source.src === 'armory' ? {race: armory.data.race, faction: armory.data.faction, ...snapChar, job, level} : snapChar
+  const questOk = db?.quests ? questAllowedFor(db, questChar, liveChar) : () => true
   const inLog = new Set((liveChar?.sections?.quests?.data?.quests || []).map(q => q.questID ?? q.id).filter(Boolean))
   const worst = g => {
     const cur = current[g] || []
@@ -471,7 +499,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   for (const s of slots) for (const u of s.upgrades) if (chains[u.quest]) u.chain = chains[u.quest]
 
   return {
-    character: id, class: job, level, maxRequiredLevel: maxReq,
+    character: id, class: job, level, maxRequiredLevel: maxReq, ...(eq.source.src === 'armory' ? {status: 'known'} : {}),
     ...(where ? {where} : {}), ...(kind ? {source: kind} : {}),
     enchants, slots, ...(sets.length ? {sets} : {}),
     sources: {

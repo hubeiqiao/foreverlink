@@ -18,6 +18,8 @@ class HistoryOutbox:
             seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL,
             body TEXT NOT NULL, UNIQUE(kind, key)
         )''')
+        self.db.execute('CREATE TABLE IF NOT EXISTS quarantine (watermark INTEGER NOT NULL)')
+        self.rejected = next(self.db.execute('SELECT watermark FROM quarantine'), (0,))[0]
         self.batch = None
         self.next_expiry = 0
         self._expire_groups()
@@ -39,7 +41,9 @@ class HistoryOutbox:
                 del row['raid']
                 self.db.execute('UPDATE events SET body = ? WHERE seq = ?',
                                 (json.dumps(row, ensure_ascii=False, separators=(',', ':')), seq))
-                self.batch = None
+                self.db.execute('CREATE TABLE IF NOT EXISTS quarantine (watermark INTEGER NOT NULL)')
+        self.rejected = next(self.db.execute('SELECT watermark FROM quarantine'), (0,))[0]
+        self.batch = None
         self.next_expiry = next_expiry
 
     def capture(self, farm, combat):
@@ -74,7 +78,8 @@ class HistoryOutbox:
             groups = {}
             size, watermark = 0, 0
             for seq, kind, body in self.db.execute(
-                    'SELECT seq, kind, body FROM events ORDER BY seq LIMIT ?', (BATCH_ROWS,)):
+                    'SELECT seq, kind, body FROM events WHERE seq > ? ORDER BY seq LIMIT ?',
+                    (self.rejected, BATCH_ROWS)):
                 size += len(body.encode('utf-8'))
                 if size > BATCH_BYTES and watermark:
                     break
@@ -87,6 +92,17 @@ class HistoryOutbox:
         if state.get('currentCharacter') == self.owner:
             return {**state, **groups}, watermark
         return state, 0
+
+    def quarantine(self, watermark):
+        """Keep the refused batch locally until replaced or a later batch succeeds. Never advance a receipt."""
+        if watermark <= self.rejected:
+            return
+        with self.db:
+            self.db.execute('DELETE FROM events WHERE seq <= ?', (self.rejected,))
+            self.db.execute('DELETE FROM quarantine')
+            self.db.execute('INSERT INTO quarantine VALUES (?)', (watermark,))
+        self.rejected = watermark
+        self.batch = None
 
     def acknowledge(self, watermark, excluded=0):
         if excluded:

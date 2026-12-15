@@ -752,6 +752,14 @@ class LiveTest(unittest.TestCase):
                 captures[row['eventTime']] = {option['id']: option for option in travel}
         return captures
 
+    def test_travel_flights(self):
+        state = self.state_from(as_general_log(addon_lines('travel-flights')))
+        travel = live.project_upload(state.snapshot())['characters']['id-Hunterx']['sections']['travel']['data']
+        self.assertEqual(travel['flights']['at'], 1796400010)
+        self.assertCountEqual(travel['flights']['nodes'], [
+            {'id': 2, 'name': 'Fixture City'}, {'id': 3, 'name': 'Fixture Port'}, {'name': 'Fixture Harbor'}])
+        self.assertEqual(travel['options'][0]['destination'], 'New Inn')
+
     def test_travel_engineer_reports_equip_delay_and_removes_lost_items(self):
         first, swapped, cooldown_ended, removed = self.travel_captures('travel-engineer').values()
         self.assertEqual(set(first), {18984, 18986})

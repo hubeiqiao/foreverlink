@@ -1257,7 +1257,33 @@ if scenario == "hearthstone" then
   fire("BAG_UPDATE_COOLDOWN")
   drain()
 end
-if scenario == "travel-engineer" then
+if scenario == "travel-flights" then
+  assert(createdFrames[1].events.TAXIMAP_OPENED, "flight map open event not registered")
+  local reads = 0
+  function GetTaxiMapID() return 42 end
+  C_TaxiMap = { GetAllTaxiNodes = function(map)
+    if map ~= 42 then error("wrong flight map") end
+    reads = reads + 1
+    return {{nodeID = 2, name = "Fixture City", state = 0}, {nodeID = 3, name = "Fixture Port", state = 1},
+      {nodeID = 4, name = "Locked", state = 2}, {nodeID = 5, name = "Transition", state = 1, isMapLayerTransition = true}}
+  end }
+  now = now + 5
+  fire("TAXIMAP_OPENED")
+  assert(reads == 1, "must read while the map is open")
+  C_TaxiMap = nil
+  drain()
+  now = now + 5
+  function NumTaxiNodes() return 3 end
+  function TaxiNodeGetType(i) return ({"CURRENT", "REACHABLE", "DISTANT"})[i] end
+  function TaxiNodeName(i) return ({"Fixture City", "Fixture Harbor", "Locked"})[i] end
+  fire("TAXIMAP_OPENED")
+  NumTaxiNodes = nil
+  drain()
+  now, hearthBind = now + 10, "New Inn"
+  fire("TAXIMAP_OPENED")
+  fire("HEARTHSTONE_BOUND")
+  drain()
+elseif scenario == "travel-engineer" then
   now, hearthClock = now + 10, hearthClock + 10
   travelBags[1], travelEquipped = 18984, 18986
   fire("BAG_UPDATE_DELAYED")

@@ -135,9 +135,20 @@ function addObservationTimes(out, input, owner, now) {
   }
 }
 
+export function reportUploadFailure(feed, cloudUpload) {
+  if (feed && cloudUpload) {
+    feed.cloudUpload = cloudUpload
+    const {status, error} = cloudUpload
+    feed.explain = `Cloud upload failed (${status ? 'HTTP ' + status + ' ' : ''}${error}). ` +
+      (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)
+  }
+}
+
 export function callTool(name, args, input, now = Date.now() / 1000, {renderCard = false, replacer} = {}) {
   if (args.id && args.id !== input.owner) throw Error('Unknown character')
   const out = executeTool(name, args, input, now)
+  const feed = out.feed ?? out.live?.feed
+  reportUploadFailure(feed, input.cloudUpload)
   const compact = compactView(name, args)
   if (!compact) addObservationTimes(out, input, input.owner, now)
   if (input.demo) {

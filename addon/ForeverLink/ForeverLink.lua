@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.32"
+local VERSION = "0.4.33"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -2130,9 +2130,48 @@ local function travelReady(remaining, requirementMet)
   if requirementMet and remaining == 0 then return true end
 end
 
+-- Taxi APIs are valid only while the player has the map open. Remember discoveries
+-- across maps in the per-character save, never treating a map slot as a node ID.
+local function recordFlights()
+  local nodes, byID, byName = {}, {}, {}
+  local function remember(name, id)
+    name, id = boundedText(name, 120), itemNumber(id, 0, math.huge)
+    if not name then return end
+    local row = (id and byID[id]) or byName[name]
+    if not row or (id and row.id and row.id ~= id) then
+      row = {}
+      nodes[#nodes + 1] = row
+    end
+    row.name, byName[name] = name, row
+    if id then row.id, byID[id] = id, row end
+    return true
+  end
+  for _, node in ipairs(chardb.flights and chardb.flights.nodes or {}) do remember(node.name, node.id) end
+  local found = false
+  local states = Enum and Enum.FlightPathState or { Current = 0, Reachable = 1 }
+  local map = api(GetTaxiMapID)
+  local data = api(C_TaxiMap and C_TaxiMap.GetAllTaxiNodes, map)
+  for _, node in ipairs(type(data) == "table" and data or {}) do
+    if not node.isMapLayerTransition and (node.state == states.Current or node.state == states.Reachable) then
+      found = remember(node.name, node.nodeID) or found
+    end
+  end
+  if not found then
+    for i = 1, api(NumTaxiNodes) or 0 do
+      local state = api(TaxiNodeGetType, i)
+      if state == "CURRENT" or state == "REACHABLE" then
+        found = remember(api(TaxiNodeName, i), api(TaxiNodeID, i)) or found
+      end
+    end
+  end
+  if not found then return end
+  chardb.flights = { at = time(), nodes = nodes }
+  return true
+end
+
 local function collectTravel()
   local bags, equip, book = travelInputs.bags, travelInputs.equip, travelInputs.spellbook
-  if not (bags or equip or book) then return nil, "no travel ownership capture" end
+  if not (bags or equip or book or chardb.flights) then return nil, "no travel ownership capture" end
   local counts, equipped, owned, learned = {}, {}, {}, {}
   for _, row in ipairs(bags and bags.items or {}) do
     counts[row[1]] = row[2]
@@ -2173,7 +2212,7 @@ local function collectTravel()
     if a.kind ~= b.kind then return a.kind < b.kind end
     return a.id < b.id
   end)
-  return { options = options }
+  return { options = options, flights = chardb.flights }
 end
 
 -- Pet book and pet bar entries pack the action state into the high byte of the id (0x07 command,
@@ -2895,7 +2934,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED",
-      "MERCHANT_SHOW", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
+      "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
@@ -3013,6 +3052,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if threat then readThreat() end
   elseif event == "BOSS_KILL" then
     emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
+  elseif event == "TAXIMAP_OPENED" then
+    local ok, captured = pcall(recordFlights)
+    if ok and captured then schedule("travel") end
   elseif event == "AUCTION_HOUSE_SHOW" then
     pcall(auctionOpened)
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then

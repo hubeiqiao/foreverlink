@@ -189,6 +189,10 @@ credited(run('craft_plan', {recipe: 'Fixture Cloak'}).regionReference)
 const countReferences = value => JSON.stringify(value).split('"marketValue"').length - 1
 assert.ok(countReferences(prof) <= MAX_REFERENCES_PER_CALL, 'professions caps reference lines')
 assert.ok(countReferences(prof) > 3)
+const lastBolt = run('professions', {offset: many.length})
+assert.equal(lastBolt.recipes.Tailoring.recipes[0].reagents[0].regionReference?.marketValue, 700)
+assert.equal(lastBolt.regionReference.items, 1)
+credited(lastBolt.regionReference)
 for (const group of tools) {
   for (const view of group.inputSchema.properties.view.enum ?? []) {
     const name = resolveTool(group.name, {view})

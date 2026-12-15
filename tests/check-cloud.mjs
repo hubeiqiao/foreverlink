@@ -3013,6 +3013,37 @@ await test('rejected OAuth metadata records only the rejection category', () => 
   assert.deepEqual(report.messages, [])
 }))
 
+await test('hosted professions pages continue across live recipe sets', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Math.floor(Date.now() / 1000), id = 'fixture-recipes'
+  const recipes = Object.fromEntries(['Engineering', 'Cooking'].map((profession, index) => {
+    const rows = Array.from({length: 27}, (_, i) => ({
+      id: 80000 + index * 100 + i, name: profession + ' ' + i, item: 90000 + index * 100 + i,
+      min: 1, max: 1, mats: [[2453, 1], [2454, 2]],
+    }))
+    return [profession, {source: 'general.log', eventTime: at, data: {profession, count: rows.length, recipes: rows}}]
+  }))
+  assert.equal((await f.put('/live', owner.upload_token, {version: 1, updatedAt: at, currentCharacter: id,
+    characters: {[id]: {sections: {}, recipes}}})).status, 204)
+  const seen = []
+  for (let offset = 0; ;) {
+    const wire = await (await f.mcp(tokens.access_token, 'tools/call',
+      {name: 'professions', arguments: {view: 'recipes', offset}})).text()
+    assert.ok(Buffer.byteLength(wire) <= 48 * 1024)
+    const {result} = JSON.parse(wire)
+    const data = result.structuredContent
+    assert.deepEqual(JSON.parse(result.content[0].text), data)
+    for (const group of Object.values(data.recipes)) for (const row of group.recipes ?? []) seen.push(row.item)
+    assert.ok(seen.length > offset && seen.length <= 54)
+    if (data.page?.nextOffset == null) break
+    assert.equal(data.page.nextOffset, seen.length)
+    offset = data.page.nextOffset
+  }
+  assert.deepEqual(seen, Object.values(recipes).flatMap(group => group.data.recipes.map(row => row.item)))
+}))
+
 await test('cloud projects live uploads onto typed section and record fields', () => runtime(async f => {
   const owner = await f.signUp()
   const at = Math.floor(Date.now() / 1000)
@@ -3673,6 +3704,57 @@ await test('read budget is available after the shared upload pool is spent', () 
   assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(owner.upload_token)})).status, 204)
 }, {CLOUD_GLOBAL_DAILY_UPLOADS: '1', CLOUD_GLOBAL_DAILY_QUESTIONS: '1'}))
 
+await test('v0.4.25 stops retrying an unconfirmed close and Cloud stores a normal capture', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000
+  const live = {version: 1, updatedAt: at, heartbeat: {at, companionVersion: '0.4.25'},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {
+      player: {eventTime: at, source: 'general.log', data: {money: 123456}},
+    }}}}
+  const headers = {'X-ForeverLink-Game-Closed': '1'}
+  const response = await f.put('/live', owner.upload_token, live, headers)
+  await run('python3', ['tests/legacy_close.py', JSON.stringify([response.status,
+    {'X-ForeverLink-Pull': response.headers.get('X-ForeverLink-Pull')}, live])], {cwd: project})
+  assert.equal(response.status, 204)
+  const status = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal((await status.json()).result.structuredContent.feed.status, 'live')
+  const wealth = await f.mcp(tokens.access_token, 'tools/call', {name: 'economy', arguments: {view: 'wealth', focus: 'cash'}})
+  assert.equal((await wealth.json()).result.structuredContent.cash_copper, 123456)
+  assert.equal((await f.put('/live', owner.upload_token, live)).status, 429)
+  const checkpoint = {...headers, 'X-ForeverLink-Live-Checkpoint': '1'}
+  assert.equal((await f.put('/live', owner.upload_token, {...live, characters: null}, checkpoint)).status, 400)
+  assert.equal((await f.put('/live', owner.upload_token, {...live, updatedAt: at - 10}, checkpoint)).status, 409)
+  const rejected = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal((await rejected.json()).result.structuredContent.feed.cloudUpload.error, 'outdated_upload')
+  assert.equal((await f.put('/live', owner.upload_token, live, checkpoint)).status, 204)
+  const recovered = await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  assert.equal((await recovered.json()).result.structuredContent.feed.cloudUpload, undefined)
+}))
+
+await test('character status reports the upload quota until a new quota day', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const at = Date.now() / 1000
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {player: {eventTime: at, source: 'general.log', data: {}}}}}}
+  const status = async () => (await (await f.mcp(tokens.access_token, 'tools/call', {
+    name: 'character', arguments: {view: 'status'},
+  })).json()).result.structuredContent.feed
+  assert.equal((await f.put('/live', owner.upload_token, live)).status, 204)
+  assert.equal((await status()).cloudUpload, undefined)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 429)
+  const feed = await status()
+  assert.equal(feed.cloudUpload.status, 429)
+  assert.equal(feed.cloudUpload.error, 'daily_request_quota')
+  assert.match(feed.explain, /upload.*429/i)
+  await (await f.account(owner.account_id)).expire('usage', {day: Math.floor(Date.now() / day) - 1})
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  assert.equal((await status()).cloudUpload, undefined)
+}, {CLOUD_DAILY_UPLOADS: '1'}))
+
 await test('active question changes the fallback cadence and a real game close can flush immediately', () => runtime(async f => {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
@@ -3682,9 +3764,9 @@ await test('active question changes the fallback cadence and a real game close c
     characters: {'fixture-a': {sections: {}}}}
   assert.equal((await f.put('/live', owner.upload_token, live)).headers.get('X-ForeverLink-Live-Interval'), '600')
   await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
-  const invalid = await f.put('/live', owner.upload_token, live, {'X-ForeverLink-Game-Closed': '1'})
-  assert.equal(invalid.status, 409)
-  assert.equal((await invalid.json()).error, 'invalid_game_close')
+  const premature = await f.put('/live', owner.upload_token, live, {'X-ForeverLink-Game-Closed': '1'})
+  assert.equal(premature.status, 429)
+  assert.equal((await premature.json()).error, 'live_interval')
   const stale = await f.put('/live', owner.upload_token, {...live, updatedAt: at - 1,
     heartbeat: {at: at - 1, gameRunning: false}}, {'X-ForeverLink-Game-Closed': '1'})
   assert.equal(stale.status, 409)

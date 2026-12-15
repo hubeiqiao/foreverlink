@@ -53,7 +53,9 @@ for (const section of ['actionbars', 'macros', 'spellbook']) {
     assert.ok(result[section], JSON.stringify(result))
     assert.equal(result.why, undefined)
     assert.equal(result.as_of, new Date((now - 10) * 1000).toISOString())
-    assert.equal(result[section].as_of, new Date((now - 10) * 1000).toISOString())
+    const status = read({view: 'status'})
+    assert.equal(result[section].as_of, status.sections[section].eventTime)
+    assert.equal(result[section].as_of, read({view: 'sources'}).sources.live[section].as_of)
   })
 }
 
@@ -63,4 +65,20 @@ test('detail sections carry the loadout rows themselves', () => {
   assert.equal(macro.id, 1)
   assert.equal(macro.body, undefined, 'macro text stays private')
   assert.equal(read({view: 'detail', section: 'spellbook'}).spellbook.tabs[0].spells.length, 2)
+})
+
+test('missing class never implies Hunter, even with a spec override and Hunter reference data', () => {
+  const audit = companionQuery(snapshot(undefined), liveFor(undefined), 'loadout_audit', {spec: 'mm'}, now)
+  assert.equal(audit.spec, null)
+  assert.deepEqual(audit.unlearned, [])
+  assert.deepEqual(audit.missing, [])
+})
+
+test('rank checks for a Warrior work by spell ID even without localized action names', () => {
+  const live = liveFor('WARRIOR')
+  delete live.characters[id].sections.actionbars.data.slots[0].name
+  live.characters[id].sections.macros.data.items = [{id: 1, spells: [{id: 6673, rank: 1}]}]
+  const audit = companionQuery(snapshot('WARRIOR'), live, 'loadout_audit', {}, now)
+  assert.deepEqual(audit.lowerRank.map(row => row.highest), [5242, 5242])
+  assert.equal(audit.learned, 1)
 })

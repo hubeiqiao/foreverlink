@@ -11,6 +11,7 @@ import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
 import {masterChef, sellRecommendations} from './sell-recommendations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
+import fishingItems from '../data/fishing-items.json' with {type: 'json'}
 import helperRelease from '../data/helper-release.json' with {type: 'json'}
 
 export const AH_CUT = saleCutPercent.faction / 100
@@ -221,6 +222,7 @@ const addonUpdates = [
   ['0.4.30', 'in-instance location, refreshed PvP rank, and live bag item names'],
   ['0.4.31', 'unfinished achievement criteria'],
   ['0.4.32', 'full auction scans captured directly from Auctionator'],
+  ['0.4.33', 'learned flight paths'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -277,6 +279,16 @@ export function hearthstoneObservation(c) {
     ...(readyAt ? {cooldownRemainingSecondsAtCapture: remainingSeconds, readyAtCapture: ready, readyAt} : {}),
     src: (sec.source || 'ForeverLink') + '/meta', as_of,
   }
+}
+
+export function flightObservation(c) {
+  const sec = c?.sections?.travel
+  const flights = sec?.data?.flights
+  const nodes = flights?.nodes?.filter(node => node.name)
+  if (!nodes?.length) return {status: 'unknown', value: null, as_of: null,
+    why: 'No flight paths captured yet. Open any flight master to record known nodes on that map.'}
+  return {status: 'known', nodes, as_of: iso(flights.at), src: (sec.source || 'ForeverLink') + '/travel/flights',
+    note: 'Known nodes from visited flight maps. Unseen maps may be incomplete.'}
 }
 
 export function travelObservations(c) {
@@ -821,16 +833,55 @@ export function priceHistoryPointer(live, snapshot, args, item, now) {
     ...(house ? {house} : {}), ...(lang ? {lang} : {}), ...(days.some(age => age >= 0 && age < 14) ? {} : {days: 60})}}}
 }
 
+export function inventoryNames(snapshot, char, current, db, lang) {
+  const catalog = snapshot?.auctionItems
+  const en = itemNames(current, char, {lang: 'en'}, null, catalog?.itemNames)
+  const zh = itemNames(current, char, {lang: 'zh'}, null, catalog?.itemNamesZh)
+  const seen = {...current?.sections?.bags?.data?.itemNames}
+  for (const row of [...(current?.sections?.bags?.data?.gear ?? []), ...(current?.sections?.bank?.data?.gear ?? []),
+    ...(current?.sections?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail]),
+    ...(char?.readiness?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail])]) {
+    const [id, , detail] = row
+    seen[id] ||= detail?.name || detail?.displayName
+  }
+  const gear = db?.gear?.items
+  const name = id => lang === 'zh'
+    ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || char?.savedRecipes?.itemNamesZh?.[id] || fishingItems[id]?.[1] || zh[id] || seen[id] || gear?.[id]?.[0] || en[id] || englishItem(db, id)
+    : englishItem(db, id, en[id], seen[id], zh[id], gear?.[id]?.[0], db?.items?.[id]?.n, db?.names?.items?.[id], fishingItems[id]?.[0])
+  const sources = [en, zh, seen, catalog?.itemNames, catalog?.itemNamesZh, db?.names?.items,
+    char?.savedRecipes?.itemNames, char?.savedRecipes?.itemNamesZh]
+  // Name resolution is independent of the display language and of price coverage.
+  // Fallback pairs are [enUS, zhCN] from Wowhead Classic item tooltips (locales 0 and 4).
+  function matches(term) {
+    const ids = new Set()
+    const exact = value => typeof value === 'string' && value.trim().toLowerCase() === term
+    const add = (id, ...names) => {
+      const itemId = Number(id)
+      if (Number.isSafeInteger(itemId) && itemId > 0 && names.some(exact)) ids.add(itemId)
+    }
+    for (const names of sources) {
+      for (const [id, value] of Object.entries(names ?? {})) add(id, value)
+    }
+    for (const [id, row] of Object.entries(db?.items ?? {})) add(id, row?.n, row?.zn)
+    for (const [id, row] of Object.entries(gear ?? {})) add(id, row?.[0])
+    for (const [id, pair] of Object.entries(fishingItems)) add(id, ...pair)
+    if (term === 'raw winter squid') ids.add(13755) // also used in docs/EXAMPLES.md
+    return ids
+  }
+  return {name, matches}
+}
+
 function priceHistory(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
-  const en = itemNames(c, snapChar, {lang: 'en'}, null, snapshot?.auctionItems?.itemNames)
-  const cn = itemNames(c, snapChar, {}, null, snapshot?.auctionItems?.itemNamesZh)
+  const catalog = inventoryNames(snapshot, snapChar, c, db, zh(args) ? 'zh' : 'en')
   const term = String(args.item ?? '').trim().toLowerCase()
-  const matches = [...new Set([en, cn].flatMap(names => Object.keys(names).filter(k => names[k].toLowerCase() === term ||
-    (!zh(args) && db?.names?.items?.[k]?.toLowerCase() === term))))]
-  const item = /^\d+$/.test(term) ? Number(term) : matches.length === 1 ? Number(matches[0]) : null
-  if (!item) return {status: matches.length > 1 ? 'ambiguous' : 'unknown', matches}
+  let item = /^\d+$/.test(term) ? Number(term) : null
+  if (!item) {
+    const matches = term ? [...catalog.matches(term)].map(String) : []
+    if (matches.length !== 1) return {status: matches.length ? 'ambiguous' : 'unknown', matches}
+    item = Number(matches[0])
+  }
   const days = Math.max(1, Math.min(60, Math.floor(args.days ?? 14)))
   const oldest = dayOf(now) - days + 1
   const series = {}, cautions = []
@@ -854,7 +905,7 @@ function priceHistory(live, snapshot, args, now, db, reference) {
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))
-  return {item, name: (zh(args) ? cn[item] || en[item] : englishItem(db, item, en[item], cn[item])) || null, series, warnings: cautions,
+  return {item, name: catalog.name(item) || null, series, warnings: cautions,
     coverage: live?.historyCoverage?.[id] ?? null, ...(regionReference ? {regionReference} : {})}
 }
 
@@ -925,10 +976,14 @@ function professions(live, snapshot, args, now, db, reference) {
   const wanted = Object.values(sets).flatMap(p => (p.data.recipes || []).flatMap(x => (x.mats || []).map(m => m?.[0])))
   const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
   const facts = vendorFacts(c, snapChar, snapshot)
+  // Earlier pages must not exhaust this call's allowance of distinct reference prices.
+  const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  let index = 0
   const reagentRows = x => {
+    const prices = index++ >= offset ? reference : null
     const reagents = (x.mats || []).map(m => {
       const item = m?.[0], quantity = reagentQuantity(m), unit = reagentUnit(item, book, facts)
-      const regionReference = reference?.line(item, book[item])
+      const regionReference = prices?.line(item, book[item])
       return {item, name: itemName(item), quantity, unitCopper: unit?.copper ?? null, ...(unit ? {unitSource: unit.source} : {}),
         ...(unit?.seen ? {unitSeen: unit.seen} : {}), lineCopper: quantity !== null && unit ? quantity * unit.copper : null,
         ...(regionReference ? {regionReference} : {})}
@@ -940,7 +995,8 @@ function professions(live, snapshot, args, now, db, reference) {
   }
   const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
     ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
-    recipes: r.data.recipes.map(x => ({name: rname(x), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
+    recipes: (r.data.recipes ?? []).map(x => ({name: rname(x), recipeId: x.id ?? x.spell ?? null,
+      item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
       ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
   }]))
   return {character: id, feed,

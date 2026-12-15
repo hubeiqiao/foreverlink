@@ -237,8 +237,9 @@ def build(kv=None, *, addons=None):
 
 
 if __name__ == '__main__':
+    from wow_paths import addons_path
     from forever_config import load_config
-    d = build(addons=load_config().game / 'Interface/AddOns')
+    d = build(addons=addons_path(load_config().game))
     if d is None:
         raise SystemExit('No optional catalog data available. See docs/ADDONS.md.')
     raw = json.dumps(d, separators=(',', ':'), ensure_ascii=False)

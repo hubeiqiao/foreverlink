@@ -761,19 +761,32 @@ export class CloudAccount extends DurableObject {
       lastQuestion: saved?.lastQuestion, lastLive: saved?.lastLive}
   }
 
+  #noteUploadFailure(status, error, retryAt) {
+    // Do not advance lastLive for a quota refusal or serve a cached healthy status after a failure.
+    const usage = this.#usage()
+    if (usage.uploadFailure?.error === error) return
+    usage.uploadFailure = {status, error, ...(retryAt ? {retryAt} : {})}
+    this.#kv.put('usage', usage)
+    this.#recentReads = new Map()
+  }
+
   async #admit(lane, bytes, usage = this.#usage(), question = false) {
     const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
     const elevated = this.#exempt && (lane === 'read' || lane === 'upload')
     const limit = Math.max(accountRequestLimit[lane](this.env), elevated ? 5_000 : 0)
     const remaining = limit - (usage[lane] ?? 0)
     const mcpLane = lane === 'read' || lane === 'protocol'
+    const quota = (error, message) => {
+      if (lane === 'upload') this.#noteUploadFailure(429, error, (usage.day + 1) * day / 1000)
+      return rateLimited(error, message, reset, {'X-Cloud-Quota-Lane': lane})
+    }
     if (remaining < 1) {
       const message = mcpLane ? mcpQuotaMessage(lane, reset)
         : 'Daily request quota reached. It resets at midnight UTC.'
-      return rateLimited('daily_request_quota', message, reset, {'X-Cloud-Quota-Lane': lane})
+      return quota('daily_request_quota', message)
     }
     if (lane === 'upload' && usage.bytes + bytes > Math.max(byteLimit(this.env), elevated ? 256 << 20 : 0)) {
-      return rateLimited('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.', reset, {'X-Cloud-Quota-Lane': lane})
+      return quota('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.')
     }
     const leases = usage.leases ??= {}
     const lease = leases[lane] ??= {requests: 0, bytes: 0}
@@ -794,7 +807,10 @@ export class CloudAccount extends DurableObject {
     lease.requests--
     lease.bytes -= bytes
     usage[lane] = (usage[lane] ?? 0) + 1
-    if (lane === 'upload') usage.bytes += bytes
+    if (lane === 'upload') {
+      usage.bytes += bytes
+      delete usage.uploadFailure
+    }
     if (question) usage.lastQuestion = Date.now()
     this.#kv.put('usage', usage)
   }
@@ -803,20 +819,26 @@ export class CloudAccount extends DurableObject {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
         await beforeTool(name)
-        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, renderCard})
+        const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
+        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, renderCard, cloudUpload})
       },
     })}}
   }
 
   async #upload(path, input, account, final = false, socket = false, checkpoint = false) {
     const upload = normalizeUpload(path, input, {hosted: true})
-    if (!upload) return fail(400, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
+    if (!upload) {
+      this.#noteUploadFailure(400, 'invalid_upload')
+      return fail(400, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
+    }
     const {kind, market, doc} = upload
     clean(doc)
-    if (final && doc.heartbeat?.gameRunning !== false) return fail(409, 'invalid_game_close', 'A game-close capture needs an explicit stopped-game heartbeat.')
     const state = this.#live()
     const saved = kind ? await state.putDocument(kind, doc) : await state.put(doc, market, {checkpoint})
-    if (saved === false) return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
+    if (saved === false) {
+      this.#noteUploadFailure(409, 'outdated_upload')
+      return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
+    }
     this.#recentReads = new Map()
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
     if (final || !account.lastUpload || Date.now() - account.lastUpload >= uploadFreshnessInterval ||
@@ -985,7 +1007,9 @@ export class CloudAccount extends DurableObject {
         if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
         const usage = this.#usage()
         const live = url.pathname === '/live'
-        const final = live && req.headers.get('X-Cloud-Game-Closed') === '1'
+        // 0.4.25 also flags unknown process state as closed and retries a 409 indefinitely.
+        // Give it the ordinary /live cadence, validation and 204 receipt unless the game explicitly stopped.
+        const final = live && req.headers.get('X-Cloud-Game-Closed') === '1' && input?.heartbeat?.gameRunning === false
         const wait = Math.ceil(((usage.lastLive ?? 0) - Date.now()) / 1000 + fallbackInterval(this.env, usage))
         if (live && !final && req.headers.get('X-Cloud-Checkpoint') !== '1' && wait > 0) {
           return rateLimited('live_interval', 'Live uploads are too frequent.', wait, {'X-Cloud-Quota-Lane': 'upload'})

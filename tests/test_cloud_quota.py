@@ -131,6 +131,211 @@ class CloudQuotaTests(unittest.TestCase):
         self.assertFalse((self.root / 'cloud-gzip').exists())
         self.assertFalse(uploader.gzip)
 
+    def test_permanent_live_rejection_ignores_clock_changes_but_accepts_new_data(self):
+        for code in (400, 401, 403, 404, 409, 413, 415, 422, 451, 499):
+            with self.subTest(code=code):
+                requests = []
+
+                def put(req, **kwargs):
+                    requests.append(req.selector)
+                    if len(requests) == 1:
+                        raise HTTPError(req.full_url, code, 'synthetic', {}, io.BytesIO(b'{"error":"invalid_upload"}'))
+                    return nullcontext(Mock(status=204, headers={}))
+
+                uploader = self.uploader(put)
+                uploader.force_checkpoint = True
+                doc = synthetic_live(code, events=0)
+                with self.assertRaises(HTTPError) as rejected:
+                    uploader.send(doc, b'{}', None)
+                rejected.exception.close()
+                doc['updatedAt'] += 60
+                doc['heartbeat']['at'] += 60
+                self.assertIsNone(uploader.send(doc, b'{}', None))
+                self.assertEqual(uploader.live_receipt, 0)
+                self.assertTrue(uploader.send(synthetic_live(code + 1), b'{}', None))
+                self.assertEqual(requests, ['/live', '/live'])
+
+    def test_market_rejection_does_not_requeue_live_or_block_new_scan(self):
+        requests = []
+
+        def put(req, **kwargs):
+            requests.append(req.selector)
+            if len(requests) == 2:
+                raise HTTPError(req.full_url, 422, 'synthetic', {}, None)
+            return nullcontext(Mock(status=204, headers={}))
+
+        uploader = self.uploader(put)
+        with patch('live.time.monotonic', return_value=100) as clock:
+            with self.assertRaises(HTTPError) as rejected:
+                uploader.send(synthetic_live(1), b'{}', 'first')
+            rejected.exception.close()
+            clock.return_value += 31
+            uploader.send(synthetic_live(2), b'{}', 'first')
+            clock.return_value += 31
+            uploader.send(synthetic_live(3), b'{"generation":2}', 'second')
+        self.assertEqual(requests, ['/live', '/live/market', '/live', '/live', '/live/market'])
+
+    def test_permanent_snapshot_rejection_is_not_a_receipt_or_a_retry_loop(self):
+        config = Config(game=self.root, state_dir=self.root, origin=DEFAULT_CLOUD_ORIGIN, write_token=TOKEN, cloud=True)
+        doc = {'characters': [{'id': 'fixture', 'level': 1}], 'markets': {}}
+        opener = Mock(side_effect=[HTTPError(DEFAULT_CLOUD_ORIGIN + '/snapshot', 409, 'synthetic', {}, None),
+                                   nullcontext(Mock(status=204, headers={}))])
+        with patch('sync.snapshot', return_value=doc), patch('sync.questdb.build', return_value=None), \
+                patch.object(urllib.request, 'build_opener', return_value=Mock(open=opener)):
+            with self.assertRaises(HTTPError) as rejected:
+                refresh(config, None)
+            rejected.exception.close()
+            refresh(config, None)
+            with self.assertRaisesRegex(ValueError, 'rejected this snapshot'):
+                refresh(config, None, manual=True)
+            opener.assert_called_once()
+            self.assertFalse(any(p for p in self.root.glob('last-upload.*') if p.suffix != '.lock'))
+            doc['characters'][0]['level'] = 2
+            refresh(config, None)
+        self.assertEqual(opener.call_count, 2)
+
+    def test_daily_quota_expires_at_reset_even_if_monotonic_clock_slept(self):
+        opener = Recorder()
+        uploader = self.uploader(Mock(side_effect=quota_error(DEFAULT_CLOUD_ORIGIN + '/live',
+                                                              'daily_request_quota', '5')))
+        with patch('live.time.monotonic', return_value=100), patch('live.time.time', return_value=20793 * DAY - 5) as wall:
+            with self.assertRaises(HTTPError) as rejected:
+                uploader.send(synthetic_live(1), b'{}', None)
+            rejected.exception.close()
+            uploader.open = opener
+            wall.return_value += 4
+            self.assertFalse(uploader.send(synthetic_live(2), b'{}', None))
+            wall.return_value += 1
+            self.assertTrue(uploader.send(synthetic_live(3), b'{}', None))
+        self.assertEqual(len(opener.requests), 1)
+
+    def test_408_is_transient_even_for_one_shot_uploads(self):
+        from sync import send_upload
+
+        request = urllib.request.Request(DEFAULT_CLOUD_ORIGIN + '/snapshot', method='PUT')
+        opener = Mock(side_effect=[HTTPError(request.full_url, 408, 'synthetic', {}, None),
+                                   nullcontext(Mock(status=204, headers={}))])
+        with patch('sync.time.sleep'):
+            send_upload(opener, request, 1, attempts=2)
+        self.assertEqual(opener.call_count, 2)
+
+    def test_rejected_history_does_not_block_next_batch_or_report_healthy(self):
+        from history_outbox import HistoryOutbox
+        from sync import cloud_target
+
+        target = cloud_target(DEFAULT_CLOUD_ORIGIN, TOKEN)
+        queue = HistoryOutbox(self.root / f'cloud-history.{target}.fixture.sqlite3', 'fixture')
+        self.addCleanup(queue.close)
+        queue.capture({'bad': {'kind': 'death', 'key': 'bad', 'eventTime': 1, 'data': {}}}, {})
+        now = [1796400000]
+        path = self.root / 'live-state.json'
+        marker = self.root / f'cloud-pause.{target}.live.json'
+        requests = []
+
+        def put(req, **kwargs):
+            if req.selector == '/live':
+                doc = json.loads(req.data)
+                self.assertNotIn('cloudTarget', doc)
+                keys = [row['key'] for row in doc.get('farm', {}).get('events', [])]
+                requests.append(keys)
+                if keys == ['bad']:
+                    raise HTTPError(req.full_url, 422, 'fixture', {}, io.BytesIO(b'{"error":"invalid_upload"}'))
+            return nullcontext(Mock(status=204, headers={}))
+
+        def tick(_):
+            if len(requests) == 1:
+                self.assertEqual(json.loads(path.read_text())['cloudTarget'], target)
+                self.assertEqual(json.loads(marker.read_text())['status'], 422)
+                queue.capture({'new': {'kind': 'death', 'key': 'new', 'eventTime': 2, 'data': {}}}, {})
+            now[0] += 61
+
+        original = live.State.snapshot
+        def capture(state, **kwargs):
+            return {**original(state, **kwargs), 'currentCharacter': 'fixture',
+                    'characters': {'fixture': {'sections': {}}}}
+
+        errors = io.StringIO()
+        with patch.object(live.State, 'snapshot', capture), patch.object(live, 'game_running', return_value=True), \
+                patch.object(live, 'make_alias', return_value=(None, self.root)), \
+                patch('live_socket.LiveSocket.set_running'), patch('live_socket.LiveSocket.wait_for_capture', side_effect=tick), \
+                patch('live.time.time', side_effect=lambda: now[0]), patch('live.time.monotonic', side_effect=lambda: now[0]), \
+                patch('live.urllib.request.build_opener', return_value=Mock(open=put)), redirect_stderr(errors):
+            live.run(self.root, DEFAULT_CLOUD_ORIGIN, path, player=Mock(id='fixture', region='US'), token=TOKEN,
+                     cloud_interval=30, stop_capture=lambda: now[0] > 1796400061)
+        self.assertEqual(requests, [['bad'], ['new']])
+        self.assertEqual(errors.getvalue().count('HTTP 422'), 1)
+        self.assertNotIn('Retrying', errors.getvalue())
+        self.assertFalse(marker.exists())
+
+    def test_close_is_acked_before_a_separate_market_failure(self):
+        requests = []
+
+        def put(req, **kwargs):
+            requests.append(req.selector)
+            if req.selector == '/live/market':
+                raise HTTPError(req.full_url, 409, 'fixture', {}, None)
+            return nullcontext(Mock(status=204, headers={'X-ForeverLink-Pull': '1'}))
+
+        uploader = self.uploader(put)
+        uploader.was_active = uploader.adaptive = True
+        doc = {'heartbeat': {'gameRunning': False, 'at': 10}}
+        with self.assertRaises(HTTPError) as rejected:
+            uploader.send(doc, b'{}', 'market')
+        rejected.exception.close()
+        self.assertEqual(uploader.live_receipt, 1)
+        doc['heartbeat']['at'] += 60
+        self.assertIsNone(uploader.send(doc, b'{}', 'market'))
+        self.assertEqual(requests, ['/live', '/live/market'])
+
+    def test_daily_quota_cannot_extend_past_the_utc_reset(self):
+        from sync import note_pause, paused_for
+
+        pause = self.root / 'pause'
+        with patch('sync.time.time', return_value=20793 * DAY - 7):
+            with quota_error(DEFAULT_CLOUD_ORIGIN + '/live', 'daily_request_quota', '86400') as error:
+                note_pause(pause, error)
+            self.assertEqual(paused_for(pause), 7)
+
+    def test_409_quarantine_survives_restart_and_retains_newer_history(self):
+        from history_outbox import HistoryOutbox
+        path = self.root / 'queue.sqlite3'
+        queue = HistoryOutbox(path, 'fixture')
+        owner = {'currentCharacter': 'fixture'}
+        queue.capture({'a': {'key': 'a'}}, {})
+        _, cursor = queue.attach(owner)
+        queue.capture({'b': {'key': 'b'}}, {})
+        queue.quarantine(cursor)
+        queue.close()
+        queue = HistoryOutbox(path, 'fixture')
+        self.addCleanup(queue.close)
+        doc, next_cursor = queue.attach(owner)
+        self.assertEqual(doc['farm']['events'], [{'key': 'b'}])
+        self.assertGreater(next_cursor, cursor)
+        queue.acknowledge(next_cursor)
+        self.assertEqual(queue.attach(owner), (owner, 0))
+
+    def test_expired_quota_rechecks_heartbeat_before_sending_a_queued_close(self):
+        opener = Recorder(accept_gzip=False)
+        uploader = self.uploader(Mock(side_effect=quota_error(DEFAULT_CLOUD_ORIGIN + '/live',
+                                                              'daily_request_quota', '5')))
+        uploader.was_active = uploader.adaptive = True
+        state = {'heartbeat': {'gameRunning': False}, 'farm': {'id': 'fixture', 'events': [{}]}}
+        with patch('live.time.time', return_value=20793 * DAY - 5) as wall:
+            with self.assertRaises(HTTPError) as rejected:
+                uploader.send(state, b'{}', None)
+            rejected.exception.close()
+            uploader.open = opener
+            wall.return_value += 5
+            state['heartbeat']['gameRunning'] = None
+            self.assertTrue(uploader.send(state, b'{}', None))
+            state['heartbeat']['gameRunning'] = False
+            self.assertTrue(uploader.send(state, b'{}', None))
+        unknown, stopped = opener.requests
+        self.assertNotIn('X-foreverlink-game-closed', unknown[2])
+        self.assertNotIn('gameRunning', json.loads(unknown[1])['heartbeat'])
+        self.assertEqual(stopped[2]['X-foreverlink-game-closed'], '1')
+        self.assertIs(json.loads(stopped[1])['heartbeat']['gameRunning'], False)
+
     def test_daily_quota_429_is_logged_with_its_code_and_pauses_snapshots(self):
         state = self.root / 'state'
         config = Config(game=self.root, state_dir=state, origin=DEFAULT_CLOUD_ORIGIN, write_token=TOKEN, cloud=True)
