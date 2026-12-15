@@ -12,7 +12,7 @@ import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsR
 import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
-import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, toolNames, toolRetryHelp, toolRouteError, tools} from './tool-query.mjs'
+import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
 import {newsRegion} from './forever-news.mjs'
 import {cardResources, readCardResource, returnsCharacterCard} from './character-card.mjs'
@@ -169,7 +169,7 @@ async function main() {
     return result
   })
   server.setRequestHandler(CallToolRequestSchema, async ({params}) => {
-    const args = params.arguments ?? {}
+    const args = normalizeArguments(params.name, params.arguments ?? {})
     const metric = startMetric(params.name, args, clientFamily(server.getClientVersion()?.name), usage.record)
     const name = resolveTool(params.name, args)
     if (name === feedbackName) {
@@ -193,7 +193,7 @@ async function main() {
       const timedOut = timeoutError(error)
       metric.finish(timedOut ? 'timeout' : String(ErrorCode.InvalidParams))
       if (error instanceof McpError) throw error
-      throw new McpError(ErrorCode.InvalidParams, timedOut ? 'The read timed out. Retry the same tool call.' : toolRetryHelp)
+      throw new McpError(ErrorCode.InvalidParams, timedOut ? 'The read timed out. Retry the same tool call.' : toolErrorMessage(error))
     }
   })
   server.onclose = stopCompanion

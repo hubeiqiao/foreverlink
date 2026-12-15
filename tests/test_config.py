@@ -247,6 +247,32 @@ class SetupTests(unittest.TestCase):
                 'stats': {'eventTime': 199, 'data': {'hitModifier': 0}},
             })
 
+    def test_snapshot_prefers_a_newer_foreverlink_player_record_over_bagbrother(self):
+        from snapshot import snapshot
+
+        def write(game, player_at):
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True, exist_ok=True)
+            (saved / 'BagBrother.lua').write_text(
+                'BrotherBags = { ["Test Realm"] = { Oak = { level=40, class="HUNTER", faction=true, '
+                'money=1000, lastUpdate=300 } } }')
+            body = json.dumps({'class': 'HUNTER', 'level': 42, 'money': 5000})
+            (saved / 'ForeverLink.lua').write_text(
+                f'ForeverLinkDB = {{ last = {{ player = {{ t = {player_at}, owner = "Oak-Test Realm", '
+                f'body = {json.dumps(body)} }} }} }}')
+
+        for player_at, expected in [
+            (500, (42, 5000, 'SavedVariables:ForeverLink identity', '1970-01-01T00:08:20+00:00')),
+            (200, (40, 1000, 'SavedVariables:BagBrother', '1970-01-01T00:05:00+00:00')),
+        ]:
+            with self.subTest(player_at=player_at), tempfile.TemporaryDirectory() as tmp:
+                game = Path(tmp)
+                write(game, player_at)
+                config = Config(game, game / 'state', name='Oak', realm='Test Realm')
+                character, = snapshot(config)['characters']
+                self.assertEqual((character['level'], character['copper'], character['cashSource'],
+                                  character['cashAt']), expected)
+
     def test_refresh_preserves_quest_rows_without_cbor(self):
         from sync import refresh
 

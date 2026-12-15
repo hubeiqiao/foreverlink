@@ -253,7 +253,8 @@ function enchantSummary(items, db, gear, lang, itemName, job, talents) {
 }
 const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say effect unknown and check in game. options lists enchanting recipes with a verified effect; unverifiedOptions counts the others.'
 
-const NO_CATALOG = 'Acquisition suggestions need a gear catalog. Equipped and owned gear are based on their recorded captures.'
+const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a gear catalog, which ForeverLink does not load by design. ' +
+  'This is not a setup or sync problem. Equipped and owned gear are based on their recorded captures.'
 
 function ownedGear(gear, bags, bank, name) {
   const bySlot = {}, byItem = new Map()

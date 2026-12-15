@@ -166,15 +166,19 @@ const compactArguments = {
   inventory: ['item'],
 }
 
+const lower = text => text[0].toLowerCase() + text.slice(1)
+const recipeHelp = 'Put the exact recipe name or recipe ID in a string, for example "recipe":"19795".'
+
 export function compactArgumentError(name, args) {
   const kind = compactView(name, args)
   // Cached clients could supply irrelevant properties from the grouped schema, including item.
   // Validate combinations only when the call uses a new selector or the new inventory view.
   if (!kind) {
-    if (args.stat != null) return 'stat selects one field in character detail stats. ' + correction('stat')
-    if (args.focus != null) return 'Use a focus that applies to the selected view. ' +
+    if (args.stat != null) return 'stat applies only to character view detail with section stats. Omit stat, or ' + lower(correction('stat'))
+    if (args.focus != null) return 'focus applies only to economy wealth (cash), economy craft (cost) and readiness raid (hit). Omit focus for this view, or ' +
       (typeof args.focus === 'string' && ['cash', 'hit', 'cost'].includes(args.focus)
-        ? correction(args.focus) : ['cash', 'hit', 'cost'].map(correction).join(' '))
+        ? lower(correction(args.focus)) : ['cash', 'hit', 'cost'].map(correction).map(lower).join(' Or '))
+    if (args.recipe != null && typeof args.recipe !== 'string') return recipeHelp
     return null
   }
   const allowed = ['view', 'id', 'lang', ...compactArguments[kind]]
@@ -192,9 +196,7 @@ export function compactArgumentError(name, args) {
   if (kind === 'stat' && (typeof args.stat !== 'string' || args.stat.length > 64 || !/^[a-z]\w*(?:\.[a-z]\w*)?$/i.test(args.stat))) {
     return 'Give one stat key or dot path. ' + correction('stat')
   }
-  if (kind === 'cost' && args.recipe != null && typeof args.recipe !== 'string') {
-    return 'Put the exact recipe name or recipe ID in a string, for example "recipe":"19795". ' + correction('cost')
-  }
+  if (kind === 'cost' && args.recipe != null && typeof args.recipe !== 'string') return recipeHelp + ' ' + correction('cost')
   return null
 }
 
@@ -222,9 +224,50 @@ export function toolRouteError(name, args) {
     : 'Unknown tool or view. Use tools/list to choose a tool and one of its listed views.'
 }
 
+const schemaOf = name => readTools.find(tool => tool.name === name)?.inputSchema ?? byName.get(name)?.inputSchema
+const itemReads = new Set(['price', 'price_history', 'inventory_lookup', 'craft_plan'])
+const foldLang = value => /^(?:zh|cn|chinese)(?:[-_].*)?$/.test(value) ? 'zh' : /^(?:en|english)(?:[-_].*)?$/.test(value) ? 'en' : value
+
+// AI clients send optional fields as null, enum values in another case, an item ID in id, a stat without
+// its section or a numeric recipe. Read each of these as its one clear meaning; the published schema stays as is.
+export function normalizeArguments(name, args) {
+  if (!record(args) || typeof name !== 'string' || name === feedbackName) return args
+  const properties = schemaOf(name)?.properties ?? {}
+  const out = {}
+  for (const [key, value] of Object.entries(args)) {
+    if (value === null || value === undefined) continue
+    if ((key === 'focus' || key === 'stat') && typeof value === 'string' && !value.trim()) continue
+    const choices = properties[key]?.enum
+    if (choices && typeof value === 'string') {
+      const folded = value.trim().toLowerCase()
+      const choice = key === 'lang' ? foldLang(folded) : folded
+      out[key] = choices.includes(choice) ? choice : value
+    } else out[key] = value
+  }
+  // A character id is a string with a dash. A bare number can only be an item ID.
+  if (out.id !== undefined && (typeof out.id !== 'string' || /^\s*\d+\s*$/.test(out.id))) {
+    const number = typeof out.id === 'string' || typeof out.id === 'number' ? Number(out.id) : NaN
+    delete out.id
+    if (out.item === undefined && Number.isSafeInteger(number) && number > 0 && itemReads.has(resolveTool(name, out))) out.item = String(number)
+  }
+  if (out.stat !== undefined && resolveTool(name, out) === 'character' &&
+      (out.section === undefined || (typeof out.section === 'string' && /^\s*stats?\s*$/i.test(out.section)))) out.section = 'stats'
+  if (Number.isSafeInteger(out.recipe) && out.recipe > 0) out.recipe = String(out.recipe)
+  return out
+}
+
+const unknownCharacter = 'Unknown character id '
+export const unknownCharacterError = id =>
+  Error(`${unknownCharacter}${JSON.stringify(String(id).slice(0, 64))}. ForeverLink reads only the connected character. Omit id.`)
+// Only argument errors reach the client verbatim; anything else gets the generic retry help.
+export const toolErrorMessage = error => typeof error?.message === 'string' && error.message.startsWith(unknownCharacter)
+  ? error.message : toolRetryHelp
+
 export const toolRetryHelp = 'Check the arguments in tools/list. For your connected character, omit id. Use character with view sources to verify what is available.'
 
-export function metricRoute(name, args, resolved = resolveTool(name, args)) {
+export function metricRoute(name, raw) {
+  const args = normalizeArguments(name, raw)
+  const resolved = resolveTool(name, args)
   if (typeof name !== 'string' || (!toolNames.includes(name) && !byName.has(name))) return {tool: 'unknown', view: '-'}
   if (name === feedbackName || !resolved) return {tool: name, view: '-'}
   const views = name === cardTool.name ? cardViews : Object.hasOwn(groups, name) ? groups[name].views : null

@@ -1,7 +1,7 @@
 import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
-import {compactView, executeTool} from './tool-query.mjs'
+import {compactView, executeTool, unknownCharacterError} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
-import {sectionFreshness} from './live-tools.mjs'
+import {observedCharacterName, sectionFreshness} from './live-tools.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
@@ -144,8 +144,22 @@ export function reportUploadFailure(feed, cloudUpload) {
   }
 }
 
+// The connected character's id, name, or name with a surname or realm suffix, in any case.
+function ownerNamed(id, input) {
+  if (typeof id !== 'string') return false
+  const wanted = id.trim().normalize('NFC').toLowerCase()
+  if (input.owner && wanted === input.owner.toLowerCase()) return true
+  const name = observedCharacterName(input.live?.characters?.[input.owner],
+    input.snapshot?.characters?.find(row => row.id === input.owner))?.normalize('NFC').toLowerCase()
+  return Boolean(name) && (wanted === name || wanted.startsWith(name + '-') || wanted.startsWith(name + ' '))
+}
+
 export function callTool(name, args, input, now = Date.now() / 1000, {renderCard = false, replacer} = {}) {
-  if (args.id && args.id !== input.owner) throw Error('Unknown character')
+  if (args.id && args.id !== input.owner) {
+    if (!ownerNamed(args.id, input)) throw unknownCharacterError(args.id)
+    args = {...args}
+    delete args.id
+  }
   const out = executeTool(name, args, input, now)
   const feed = out.feed ?? out.live?.feed
   reportUploadFailure(feed, input.cloudUpload)

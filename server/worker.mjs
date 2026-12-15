@@ -1,5 +1,5 @@
 import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
-import {compactArgumentError, compactScalar, compactView, loadCatalog, query, resolveTool, toolNames, toolRetryHelp, toolRouteError, tools} from './tool-query.mjs'
+import {compactArgumentError, compactScalar, compactView, loadCatalog, normalizeArguments, query, resolveTool, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
 import {cardResources, readCardResource, returnsCharacterCard} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
@@ -159,10 +159,11 @@ export async function dispatchMcp(m, origin, env, demo, format, {metric, saveFee
     if (!result) return reply({error: {code: -32602, message: 'Unknown resource'}})
   }
   else if (m.method === 'tools/call') {
-    const args = record(m.params?.arguments) ? m.params.arguments : {}
-    if (m.params?.name === feedbackName) return reply(await submitFeedback(args, {
+    const raw = record(m.params?.arguments) ? m.params.arguments : {}
+    if (m.params?.name === feedbackName) return reply(await submitFeedback(raw, {
       toolNames, serverVersion: serverInfo.version, demo: Boolean(demo), save: saveFeedback, privateLabel,
     }))
+    const args = normalizeArguments(m.params?.name, raw)
     if (demo && (typeof m.params?.name !== 'string' || (args.view != null && typeof args.view !== 'string'))) {
       return reply({error: {code: -32602, message: toolRouteError(m.params?.name, args)}})
     }
@@ -190,7 +191,7 @@ export async function dispatchMcp(m, origin, env, demo, format, {metric, saveFee
         metric = undefined
         return reply({error: {code: -32602, message: 'The read timed out. Retry the same tool call.'}})
       }
-      return reply({error: {code: -32602, message: toolRetryHelp}})
+      return reply({error: {code: -32602, message: toolErrorMessage(error)}})
     }
   } else if (m.method !== 'ping') return reply({error: {code: -32601, message: 'Unknown method'}})
   return reply({result})

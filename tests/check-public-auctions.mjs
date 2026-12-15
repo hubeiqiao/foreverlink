@@ -135,3 +135,16 @@ test('tool enrichment marks age and preserves a response that has no room for a 
   const crowded = result({item: 42, value: 'x'.repeat(23_800)})
   assert.equal(await resolve(crowded), crowded)
 })
+
+test('an assumed house tells the assistant how the player can get the house detected', async () => {
+  const input = {snapshot: {region: 'EU', characters: [{id: 'fixture-owner', faction: 'Horde'}]}, owner: 'fixture-owner'}
+  const quote = selection => async () => [{house: 'faction', label: 'Horde · Normal', region: 'eu', mapping: 'reported', selection,
+    observedAt: now - AUCTION_HOUR, fetchedAt: now - AUCTION_HOUR, current: {42: [50, 60, 70, 200, 4, 15]}, history: {}}]
+  const base = {structuredContent: {item: 42}, content: [{type: 'text', text: '{"item":42}'}]}
+  const read = async selection =>
+    (await withPublicMarket(base, 'price', {item: '42'}, input, null, quote(selection), now)).structuredContent.publicMarket
+  const assumed = await read('assumed')
+  assert.match(assumed.selectionNote, /Normal ruleset/)
+  assert.match(assumed.selectionNote, /full auction house scan/)
+  assert.equal((await read('detected from your scan')).selectionNote, undefined)
+})

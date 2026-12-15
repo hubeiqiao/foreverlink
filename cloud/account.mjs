@@ -2,7 +2,7 @@ import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
-import {resolveTool} from '../server/tool-query.mjs'
+import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
 import {background, clientFamily, startMetric} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
 import {usageWriter} from './usage.mjs'
@@ -884,8 +884,9 @@ export class CloudAccount extends DurableObject {
       client && client !== 'other' ? client : this.#kv.get(grantKey)?.clientFamily ?? 'other',
       usageWriter(this.env, identity), waitUntil) : undefined
     const id = message?.id
-    const name = read ? resolveTool(params?.name, toolArgs) : null
-    const pullNeeded = read && !account.armory && needsLivePull(name, toolArgs)
+    const readArgs = read ? normalizeArguments(params?.name, toolArgs) : toolArgs
+    const name = read ? resolveTool(params?.name, readArgs) : null
+    const pullNeeded = read && !account.armory && needsLivePull(name, readArgs)
     const retryable = read && message.jsonrpc === '2.0' && !account.armory && !toolArgs.armory &&
       (id === null || Number.isFinite(id) || (typeof id === 'string' && id.length <= 128)) &&
       captureReads.has(name)

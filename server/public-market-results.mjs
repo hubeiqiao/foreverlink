@@ -11,6 +11,11 @@ import {CN_AUCTION_CREDIT, CN_AUCTION_MAX_AGE, CN_AUCTION_SOURCE, CN_AUCTION_STA
 const estimateNote = 'Prefer a newer own scan for the same house. Otherwise cite the public snapshot and its age. ' +
   'Removed quantity is an estimate of listings removed before possible expiry, including cancellations. It bounds sales among those removals. ' +
   'Days of supply uses TradeSkillMaster region-wide daily sales and is an estimate. Prices are buyout copper per unit.'
+// No input parameter selects a house: ChatGPT caches tool schemas, and the player's own scan is the evidence.
+const assumedNote = 'A house marked assumed is the Normal ruleset house for the player’s side, because no scan has identified ' +
+  'the player’s own house yet. If the player is on another ruleset (PvP, Hardcore, RP or RP-PvP), say these quotes may be ' +
+  'from a different house. To have it detected, the player runs a full auction house scan in game with the ForeverLink addon ' +
+  '0.4.32 or newer and Auctionator or another scanning addon, then asks again within 3 hours.'
 const historyColumns = ['observedAtMs', 'minUnitPrice', 'p25', 'median', 'totalQuantity', 'listingCount', 'removedQuantity', 'commodity']
 const encoder = new TextEncoder()
 
@@ -166,6 +171,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   }
   if (!sources.length) return sell ? query.render(sell) : result
   const header = {source: PUBLIC_AUCTION_SOURCE, credit: PUBLIC_AUCTION_CREDIT, estimates: true, note: estimateNote,
+    ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote} : {}),
     ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, credit: REFERENCE_CREDIT,
       link: REFERENCE_LINK, as_of: tsm.updatedAt}} : {})}
   if (sell) return query.render(sell, {...header, houses: sources})

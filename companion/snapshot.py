@@ -321,8 +321,21 @@ def build_snapshot(config, player, folder, addons):
     wanted = {int(item) for item in (recipes or {}).get('vendor', {})}
     wanted.update(row['id'] for bag in bags.values() for row in bag)
     cash = c.get('money', player.info.get('money'))
+    level = c.get('level', player.info.get('level'))
+    # The addon's own player record wins when it is newer than the BagBrother record for this character.
+    recorded, recorded_at = identity(saved_dir, lambda _: forever)
+    bag_at = number(c.get('lastUpdate'))
+    if not 0 < bag_at <= now + 60:
+        bag_saved = saved.get(alias + 'BagBrother')
+        bag_at = dt.datetime.fromisoformat(bag_saved).timestamp() if bag_saved and c else 0
+    newer = bool(recorded) and player.matches(recorded['name'], recorded['realm']) and bag_at < recorded_at <= now + 60
+    if newer and type(recorded.get('level')) is int and recorded['level'] > 0:
+        level = recorded['level']
+    newer_cash = newer and type(recorded.get('money')) is int and recorded['money'] >= 0
+    if newer_cash:
+        cash = recorded['money']
     character = dict(
-        id=player.id, name=player.name, job=job, level=c.get('level', player.info.get('level')),
+        id=player.id, name=player.name, job=job, level=level,
         copper=cash if type(cash) is int and cash >= 0 else None,
         race=c.get('race', player.info.get('race')), faction=faction,
         equipment=items(c.get('equip', {})), bags=bags,
@@ -334,7 +347,10 @@ def build_snapshot(config, player, folder, addons):
         character['bank'] = bank
     readiness = saved_readiness(forever, player)
     if character['copper'] is not None:
-        if 'money' in c:
+        if newer_cash:
+            character.update(cashSource='SavedVariables:ForeverLink identity',
+                             cashAt=dt.datetime.fromtimestamp(recorded_at, dt.timezone.utc).isoformat())
+        elif 'money' in c:
             at = number(c.get('lastUpdate'))
             character.update(cashSource='SavedVariables:BagBrother',
                              cashAt=dt.datetime.fromtimestamp(at, dt.timezone.utc).isoformat()
