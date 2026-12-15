@@ -7,14 +7,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 import cloud_client
+import companion
+import launch_agent
 import live
 import processes
 import wow_paths
@@ -236,12 +241,137 @@ class WindowsLinkTests(unittest.TestCase):
 class RealWindowsTest(unittest.TestCase):
     """Runs on the Windows CI runner against the real whoami and tasklist."""
 
+    def test_real_hidden_launcher_preserves_arguments_and_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "Test & O'Brien 测试"
+            home.mkdir()
+            probe, config, log = home / 'probe.py', home / 'config.json', home / 'output.json'
+            probe.write_text("""import ctypes, json, sys
+from pathlib import Path
+kernel = ctypes.windll.kernel32
+kernel.GetConsoleWindow.restype = ctypes.c_void_p
+window = kernel.GetConsoleWindow()
+visible = bool(window and ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window)))
+Path(sys.argv[-1]).write_text(json.dumps([visible, sys.argv[1:]]))
+sys.exit(7)
+""")
+            args = [sys.executable, str(probe), '--config', str(config)]
+            program, arguments = launch_agent.windows_action(args, log, install=True)
+            self.assertEqual(program, processes.windows_utility('wscript'))
+            result = processes.run(f'"{program}" {arguments}', timeout=20)
+            self.assertEqual(result.returncode, 7)
+            self.assertEqual(json.loads(log.read_text()), [False, [*args[2:], '--autostart-log', str(log)]])
+
     def test_real_whoami_and_tasklist(self):
         self.assertRegex(processes.windows_sid(), r'^S-1-(?:\d+-)+\d+$')
         response = processes.run([processes.windows_utility('tasklist'), '/NH', '/FO', 'CSV'], capture_output=True, text=True,
                                  errors='replace', timeout=30)
         self.assertEqual(response.returncode, 0)
         self.assertIn('.exe', response.stdout.lower())
+
+
+class WindowsStartupTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "Synthetic & O'Brien 测试"
+        self.home.mkdir()
+        self.exe = self.home / 'ForeverLink.exe'
+        self.config = self.home / 'forever.config.json'
+        self.log = self.home / 'companion.log'
+        self.args = [str(self.exe), '--companion', '--config', str(self.config), '--local']
+        for fake in [patch.object(processes, 'windows_utility', side_effect=inbox),
+                     patch.object(processes, 'windows_sid', return_value=SID)]:
+            fake.start()
+            self.addCleanup(fake.stop)
+
+    def test_hidden_task_keeps_arguments_and_waits_for_exit(self):
+        xml = launch_agent.windows_task(self.args, self.log, SID, install=True)
+        task = ET.fromstring(xml)
+        self.assertEqual(task.findtext('.//{*}Command'), inbox('wscript'))
+        script = self.home / 'ForeverLink-start.js'
+        self.assertEqual(task.findtext('.//{*}Arguments'), subprocess.list2cmdline(
+            ['//B', '//NoLogo', str(script), *self.args, '--autostart-log', str(self.log)]))
+        self.assertEqual(task.findtext('.//{*}LogonType'), 'InteractiveToken')
+        self.assertEqual(task.findtext('.//{*}Principal/{*}UserId'), SID)
+        self.assertEqual(task.findtext('.//{*}LogonTrigger/{*}UserId'), SID)
+        self.assertIn('WScript.Quit', script.read_text())
+        self.assertIn(', 0, true)', script.read_text())
+        self.assertNotIn(str(self.home), script.read_text())
+
+    def test_repairs_only_our_visible_task_without_stopping_it(self):
+        args = subprocess.list2cmdline([*self.args[1:], '--autostart-log', str(self.log)])
+        xml = f'''<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.2">
+          <Triggers><LogonTrigger><UserId>{SID}</UserId></LogonTrigger></Triggers>
+          <Principals><Principal id="Player"><UserId>{SID}</UserId><LogonType>InteractiveToken</LogonType>
+          <RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+          <Settings><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>false</Enabled></Settings>
+          <Actions Context="Player"><Exec><Command>{escape(str(self.exe))}</Command>
+          <Arguments>{escape(args)}</Arguments></Exec></Actions></Task>'''
+        registered = []
+
+        def call(name, action, *options, **kwargs):
+            self.assertEqual(name, 'Forever MCP Companion')
+            if action == '/Query':
+                self.assertIn('/XML', options)
+                return SimpleNamespace(returncode=0, stdout=current.encode('utf-16'))
+            self.assertEqual(action, '/Create')
+            self.assertIn('/F', options)
+            registered.append(Path(options[options.index('/XML') + 1]).read_text(encoding='utf-16'))
+
+        with patch.object(launch_agent, 'windows_task_call', side_effect=call), redirect_stderr(StringIO()):
+            for current in [xml.replace(SID, SID + '1'), xml.replace('LeastPrivilege', 'HighestAvailable'),
+                            xml.replace('ForeverLink.exe', 'Other.exe'), xml.replace('--local', '--once'),
+                            xml.replace('InteractiveToken', 'Password'), '<bad']:
+                launch_agent.repair_windows_task(self.exe, self.config, self.log)
+            self.assertFalse(registered)
+            current = xml
+            launch_agent.repair_windows_task(self.exe, self.config, self.log)
+            current, = registered
+            launch_agent.repair_windows_task(self.exe, self.config, self.log)
+        self.assertEqual(len(registered), 1)
+        repaired = ET.fromstring(current)
+        self.assertEqual(repaired.findtext('.//{*}Enabled'), 'false')
+        self.assertEqual(repaired.findtext('.//{*}Command'), inbox('wscript'))
+        self.assertTrue(repaired.findtext('.//{*}Arguments').endswith(args))
+        self.assertTrue((self.home / 'ForeverLink-start.js').is_file())
+
+    def test_frozen_start_checks_task_before_waiting_for_player_and_leaves_missing_task_alone(self):
+        config = SimpleNamespace(state_dir=self.home, cloud=False)
+        args = SimpleNamespace(config=self.config, autostart_log=self.log, once=False, local=False)
+        with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'frozen', True, create=True), \
+                patch.object(sys, 'executable', str(self.exe)), patch.object(companion, 'register_stack_dump'), \
+                patch.object(companion, 'load_config', return_value=config), \
+                patch.object(companion, 'first_player', return_value=(None, None)) as player, \
+                patch.object(launch_agent, 'windows_task_call', return_value=SimpleNamespace(returncode=2)) as call:
+            companion.run(args)
+        call.assert_called_once_with('Forever MCP Companion', '/Query', '/XML', '/HRESULT', allowed=None)
+        player.assert_called_once_with(config)
+        self.assertFalse((self.home / 'ForeverLink-start.js').exists())
+
+    def test_hide_only_the_scheduled_helpers_own_console(self):
+        dll = MagicMock()
+        dll.kernel32.GetConsoleWindow.return_value = 42
+
+        def listed(buffer, size):
+            for i, pid in enumerate(attached[:size]):
+                buffer[i] = pid
+            return len(attached)
+        dll.kernel32.GetConsoleProcessList.side_effect = listed
+        scheduled = ['--companion', '--config', str(self.config), '--autostart-log', str(self.log)]
+        with patch.object(ctypes, 'windll', dll, create=True):
+            for argv, attached, hide in [
+                    (scheduled, [os.getpid()], True),
+                    (scheduled, [os.getpid(), os.getppid()], True),  # PyInstaller one-file parent
+                    (scheduled, [os.getpid(), os.getppid(), 123], False),
+                    (scheduled, [os.getpid(), 123456789], False),
+                    (scheduled, [], False), (['--companion'], [os.getpid()], False),
+                    (['--uninstall'], [os.getpid()], False)]:
+                dll.user32.ShowWindow.reset_mock()
+                processes.hide_task_console(argv)
+                self.assertEqual(dll.user32.ShowWindow.called, hide, (argv, attached))
+                if hide:
+                    self.assertEqual(dll.user32.ShowWindow.call_args.args[1], 0)
 
 
 class HiddenConsoleTest(unittest.TestCase):
@@ -354,6 +484,41 @@ class WindowsCloudGearTest(unittest.TestCase):
 
 
 class CloudRetryAfterTest(unittest.TestCase):
+    def test_proxy_startup_retries_live_without_a_health_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            now = [1796400000]
+            attempts = []
+            errors = StringIO()
+
+            def put(req, **options):
+                if req.selector == '/live/status':
+                    return nullcontext(Mock(status=200, read=lambda _limit: b'{"due":false}'))
+                if req.selector == '/live':
+                    attempts.append(now[0] - 1796400000)
+                    if len(attempts) <= 3:
+                        raise URLError('synthetic') if len(attempts) % 2 else TimeoutError()
+                return nullcontext(Mock(status=204, headers={}))
+
+            def tick(_):
+                self.assertFalse(list(game.glob('cloud-pause.*.live.json')))
+                now[0] += 1
+
+            with patch.object(live, 'game_running', return_value=True), \
+                    patch.object(live, 'make_alias', return_value=(fake_alias, game)), \
+                    patch('live.time.time', side_effect=lambda: now[0]), \
+                    patch('live.time.monotonic', side_effect=lambda: now[0]), \
+                    patch('live_socket.LiveSocket.set_running'), \
+                    patch('live_socket.LiveSocket.wait_for_capture', side_effect=tick), \
+                    patch('live.urllib.request.build_opener', return_value=Mock(open=put)) as opener, redirect_stderr(errors):
+                live.run(game, 'https://cloud.example', game / 'live-state.json',
+                         player=Mock(id='id-Synthia', region='US'), token=TOKEN, cloud_interval=600,
+                         stop_capture=lambda: now[0] > 1796400036)
+            self.assertEqual(attempts, [0, 5, 15, 35])
+            self.assertEqual(opener.call_count, 4)  # urllib reads the system proxy when it builds an opener.
+            self.assertEqual(len(errors.getvalue().splitlines()), 1)
+            self.assertNotIn('failed', errors.getvalue())
+
     def test_interval_collision_retries_when_the_server_says(self):
         # The Worker starts its 30 s window when a request arrives; the companion starts it when the request
         # leaves. A faster next request lands a moment early and gets 429 with Retry-After: 1.

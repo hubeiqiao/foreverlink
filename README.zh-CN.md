@@ -113,7 +113,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
   <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="十类数据、48 个字段，按更新方式划分：24 个实时更新（1 到 3 秒），10 个在打开银行、拍卖行或邮箱时更新，1 个在首领战结束后更新，8 个在 /reload 后 5 分钟内更新，5 个来自已安装插件的目录。数据从《魔兽世界：无限》到你的电脑，再到你自己的存储，然后通过 9 个只读工具交给 ChatGPT 或 Claude。ForeverLink 客户端保留游戏现有的聊天记录设置，从磁盘读取游戏记录。探测详情和原始日志不会上传。" width="100%"></a>
 </p>
 
-只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。DungeonsForeverGear 可提供装备来源名称，其装备数据和 BiS 导入功能已停用。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
+只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。兼容的 DungeonsForeverGear 版本可提供物品等级、装备获取途径和 BiS 排名。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
 
 ### 插件
 

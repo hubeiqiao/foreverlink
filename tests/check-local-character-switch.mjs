@@ -36,8 +36,16 @@ try {
   const ask = async args => (await client.callTool({name: 'character', arguments: args})).structuredContent
   assert.equal((await ask({view: 'sources'})).character.id, druid)
 
+  // The id must survive a local server restart between the two logins.
+  const restarted = new Client({name: 'Restarted client', version: '1.0.0'})
+  await restarted.connect(new StdioClientTransport({command: process.execPath, args: [server, '--state-dir', stateDir]}))
+
   // The companion follows the switch before WoW writes the new character's SavedVariables.
   await write('live-state.json', capture(warlock, 'WARLOCK', 32, 222))
+  try {
+    const status = (await restarted.callTool({name: 'character', arguments: {view: 'status'}})).structuredContent
+    assert.deepEqual(status.knownCharacters.map(row => row.id), [warlock, druid])
+  } finally { await restarted.close() }
   const active = await ask({view: 'sources'})
   assert.equal(active.character.id, warlock)
   assert.equal(active.character.class, 'WARLOCK')
@@ -52,6 +60,12 @@ try {
   assert.equal(status.snapshot, false)
   const overview = await ask({view: 'overview'})
   assert.deepEqual(overview.characters.map(({id, job}) => ({id, job})), [{id: warlock, job: 'WARLOCK'}])
+
+  assert.deepEqual(overview.knownCharacters.map(row => row.id), [warlock, druid])
+  const alt = await ask({view: 'detail', section: 'bags', id: druid})
+  assert.equal(alt.bags.items[0].id, 111)
+  assert.equal(alt.characterObservation.current, false)
+  assert.equal((await ask({view: 'sources'})).character.id, warlock)
 
   // An unchanged profile can be older than a recent live heartbeat from its owner.
   const quiet = capture(warlock, 'WARLOCK', 32, 222)

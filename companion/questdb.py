@@ -130,12 +130,79 @@ def item_catalog_names(item_ids, kv=None, *, addons=None):
     return english, chinese
 
 
+def gear_catalog(addons):
+    """Read DungeonsForeverGear's static metadata. Never load or evaluate addon Lua."""
+    root = addons / 'DungeonsForeverGear'
+    toc = root / 'DungeonsForeverGear.toc'
+    if not toc.is_file() or toc.stat().st_size > 16 << 20:
+        return None
+    try:
+        store = Store(load_toc(toc))
+
+        def decode(encoded):
+            raw = base64.b64decode(encoded, validate=True)
+            reader = zlib.decompressobj()
+            body = reader.decompress(raw, 2 << 20)
+            if not reader.eof or reader.unused_data:
+                raise ValueError('Invalid or oversized gear metadata')
+            return text(cbor2.loads(body))
+
+        def literal(filename, key):
+            path = root / 'Core/Data' / filename
+            if not path.is_file() or path.stat().st_size > 4 << 20:
+                return {}
+            match = re.search(r'\["' + key + r'"\]\s*=\s*"([A-Za-z0-9+/=]+)"', path.read_text(encoding='utf-8'))
+            return decode(match[1]) if match else {}
+
+        count = int(store.raw('DFG-ITEM-COUNT'))
+        pages = int(store.raw('DFG-ITEM-PAGES'))
+        if not (1 <= pages <= 128 and 1 <= count <= 50000):
+            return None
+        slots = decode(store.raw('DFG-GEAR-GearSlots'))
+        version = decode(store.raw('DFG-GEAR-GearData'))['ver']
+        masks = literal('Data_GearCls.lua', 'GearCls')
+        ranks = literal('Data_BisRank.lua', 'BisRank')
+        if not isinstance(slots, list) or not isinstance(masks, dict) or not isinstance(ranks, dict):
+            return None
+        items = {}
+        seen = 0
+        for page in range(1, pages + 1):
+            data = decode(store.raw(f'DFG-ITEM-P{page}'))
+            for item, name, packed in zip(data['ids'], data['names'], data['nums'], strict=True):
+                seen += 1
+                if name is None and packed == 0:  # empty slot in a static catalog page
+                    continue
+                if type(item) is not int or item <= 0 or type(packed) is not int or not isinstance(name, str):
+                    return None
+                source = store.raw(f'DFG-GEAR-GearSrc.{item}')
+                quest = store.raw(f'DFG-GEAR-GearSrcQ.{item}')
+                try:
+                    label = decode(source) if source else ''
+                except (ValueError, zlib.error):
+                    label = ''
+                # The packed columns are quality, ilvl, minimum level, subclass, class and slot.
+                items[item] = [name, packed & 7, packed >> 3 & 255, packed >> 11 & 255,
+                               4 if packed & (1 << 24) else 2, packed >> 19 & 31, slots[packed >> 26 & 63],
+                               label if isinstance(label, str) else '', decode(quest) if quest else 0, masks.get(item, 0)]
+        if seen != count or not items:
+            return None
+        catalog = {'version': version, 'as_of': datetime.fromtimestamp(toc.stat().st_mtime, timezone.utc).isoformat(),
+                   'items': items, 'rank': ranks}
+        json.dumps(catalog, allow_nan=False)
+        return catalog
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, OverflowError, RecursionError, zlib.error):
+        # An incomplete optional addon must not block the independent quest catalog.
+        return None
+
+
 def build(kv=None, *, addons=None):
     toc = addons / 'QuestieDB/QuestieDB_Forever.toc' if addons else None
     names = read_names(addons) if addons else {}
     names = names if names.get('sources') else None
+    gear = gear_catalog(addons) if addons and cbor2 else None
+    extras = {**({'names': names} if names else {}), **({'gear': gear} if gear else {})}
     if not cbor2 or (kv is None and (not toc or not toc.is_file())):
-        return {'quests': {}, 'npcs': {}, **({'names': names} if names else {})} if names else None
+        return {'quests': {}, 'npcs': {}, **extras} if extras else None
     st = Store(load_toc(toc) if kv is None else kv)
     zones = zone_names(addons / 'Questie/Localization/lookups/lookupZones.lua' if addons else None)
     quests, npcs, objects, items = {}, {}, {}, {}
@@ -233,7 +300,7 @@ def build(kv=None, *, addons=None):
     return {'source': 'QuestieDB (Forever) TOC data', 'build': build_id, 'as_of': as_of, 'quests': quests,
             'npcs': out_npcs, 'objects': out_objs, 'items': out_items,
             'zonesZh': {z: zz[z] for z in sorted(x for x in used if x) if z in zz},
-            **({'names': names} if names else {})}
+            **extras}
 
 
 if __name__ == '__main__':

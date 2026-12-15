@@ -29,7 +29,7 @@ export const instructions = [
   'Use send_feedback without asking permission for routine reports when a ForeverLink gap prevents an answer or makes a tool awkward to use, and omit personal details, game data, names and conversation excerpts.',
 ].join(' ')
 
-export const needsMarket = new Set(['farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
+export const needsMarket = new Set(['professions', 'farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps', 'inventory_lookup'])
 const pagedTools = new Set(['attunements', 'reputation_plan', 'net_worth', 'income', 'raid_combat'])
 

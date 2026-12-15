@@ -29,6 +29,9 @@ PAYLOAD = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PAYLOAD / 'companion'))
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
+    if FROZEN and sys.platform == 'win32':
+        import processes
+        processes.hide_task_console(sys.argv[1:])
     multiprocessing.freeze_support()
 
 import companion
@@ -626,7 +629,7 @@ def install_task(config, *, already_stopped=False):
         plist, domain = launch_agent.launchd_location()
         launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
         return
-    xml = launch_agent.windows_task(args, log, processes.windows_sid())
+    xml = launch_agent.windows_task(args, log, processes.windows_sid(), install=True)
     # Registration calls schtasks /Run, starting the companion outside the setup console.
     launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, already_stopped=already_stopped)
 

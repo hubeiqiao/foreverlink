@@ -103,7 +103,7 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
     ...(profession ? {profession: profName(profession, {lang: 'zh'}, db)} : {})}).catch(() => null)
   if (!selected) return original
   if (!selected.recipe) {
-    const ambiguous = {status: 'ambiguous', candidates: selected.candidates,
+    const ambiguous = {...(out.characterObservation ? {characterObservation: out.characterObservation} : {}), status: 'ambiguous', candidates: selected.candidates,
       why: 'Choose the recipe by exact rank or ID after checking its effect.'}
     return buildCompactResult(craft ? ambiguous : {...out, foreverRecipe: ambiguous}, options.replacer)
   }
@@ -119,8 +119,11 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
     details.canCraft = null
     details.craftNote = 'This recipe is present in the owner’s capture. Check skill and materials before crafting.'
   }
-  if (craft) return buildCompactResult(args.focus === 'cost' ? details : {
-    character: owner ?? null, quantity: details.quantity, status: details.status, forever_verified: true, plans: [details],
+  if (craft) return buildCompactResult({
+    ...(out.characterObservation ? {characterObservation: out.characterObservation} : {}),
+    ...(args.focus === 'cost' ? details : {
+      character: owner ?? null, quantity: details.quantity, status: details.status, forever_verified: true, plans: [details],
+    }),
   }, options.replacer)
   const item = recipe.product?.item
   const itemResult = item ? call(name, {...args, item}, input, now, options).structuredContent : out

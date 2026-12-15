@@ -35,6 +35,19 @@ export async function accountHash(secret, account, purpose) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+// Fixed labels only. Never store the error text, an argument name supplied by a client or its value.
+function invalidReason(message = '') {
+  if (message.startsWith('Unknown character id')) return 'character_id'
+  if (message.startsWith('Unknown tool or view')) return 'tool_or_view'
+  if (message.startsWith('Use the feedback')) return 'feedback'
+  if (message.startsWith('Give a positive item')) return 'item'
+  if (message.startsWith('Put the exact recipe')) return 'recipe'
+  if (message.startsWith('Give one stat') || message.startsWith('stat applies')) return 'stat'
+  if (message.startsWith('focus applies')) return 'focus'
+  if (message.startsWith('Unsupported argument')) return 'extra_fields'
+  return 'other'
+}
+
 export function startMetric(name, args, client, write, waitUntil) {
   if (!write) return undefined
   const start = performance.now()
@@ -46,8 +59,9 @@ export function startMetric(name, args, client, write, waitUntil) {
     pull({outcome, waitMs}) {
       pull = {outcome, waited: waitMs !== undefined, bucket: waitMs === undefined ? 0 : latencyBucket(waitMs)}
     },
-    finish(outcome, resultBytes = 0) {
+    finish(outcome, resultBytes = 0, message) {
       const row = {day, ...metricRoute(name, args), outcome: timeout && outcome === 'ok' ? 'timeout' : outcome,
+        ...(outcome === '-32602' ? {invalidReason: invalidReason(message)} : {}),
         durationMs: Math.max(0, Math.round(performance.now() - start)), resultBytes, client, ...(pull ? {pull} : {})}
       background(waitUntil, () => write(row))
     },

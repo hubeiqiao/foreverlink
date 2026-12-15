@@ -1,6 +1,6 @@
 """Start console helpers (tasklist, whoami, icacls, schtasks, luajit, node) without opening a window.
 
-The autostart task runs pythonw.exe, which has no console. On Windows every console program it
+The companion runs in the background. On Windows every console program it
 starts would otherwise get a console window of its own that flashes over the game.
 """
 import ctypes
@@ -11,6 +11,23 @@ import subprocess
 
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 SID = re.compile(rb'S-1-(?:\d+-)+\d+')
+
+
+def hide_task_console(argv):
+    """Called only by the Windows one-file build, before starting any workers."""
+    if argv[:1] != ['--companion'] or '--autostart-log' not in argv:
+        return
+    kernel = ctypes.windll.kernel32
+    kernel.GetConsoleWindow.restype = ctypes.c_void_p
+    window = kernel.GetConsoleWindow()
+    if not window:
+        return
+    # The one-file bootloader waits in the same console as its Python child.
+    # A shell or any other attached process makes this a shared terminal.
+    pids = (ctypes.c_uint32 * 2)()
+    count = kernel.GetConsoleProcessList(pids, len(pids))
+    if 0 < count <= len(pids) and os.getpid() in pids[:count] and set(pids[:count]) <= {os.getpid(), os.getppid()}:
+        ctypes.windll.user32.ShowWindow(ctypes.c_void_p(window), 0)  # SW_HIDE
 
 
 def hidden(options):

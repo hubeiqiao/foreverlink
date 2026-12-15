@@ -64,7 +64,32 @@ def systemd_unit(args, log):
             '[Install]\nWantedBy=default.target\n')
 
 
-def windows_task(args, log, user=None):
+# Task Scheduler's Hidden setting only hides the task from its UI. Use a GUI host
+# and wait for the child so the scheduler still observes its lifetime and exit code.
+WINDOWS_LAUNCHER = b'''var shell = new ActiveXObject("WScript.Shell");
+var args = WScript.Arguments;
+var command = [];
+for (var i = 0; i < args.length; i++) {
+    command.push('"' + args.Item(i) + '"');
+}
+WScript.Quit(shell.Run(command.join(" "), 0, true));
+'''
+
+
+def windows_action(args, log, *, install=False):
+    command = [*args, '--autostart-log', str(log)]
+    if args[1:2] == ['--companion'] or PureWindowsPath(args[0]).name.lower() == 'python.exe':
+        # The generated arguments are flags and file paths (no embedded quotes or trailing separators).
+        config = args[args.index('--config') + 1]
+        path = PureWindowsPath(config) if PureWindowsPath(config).drive else Path(config)
+        script = path.with_name('ForeverLink-start.js')
+        if install:
+            replace_job_file(Path(script), WINDOWS_LAUNCHER)
+        command = [processes.windows_utility('wscript'), '//B', '//NoLogo', str(script), *command]
+    return command[0], subprocess.list2cmdline(command[1:])
+
+
+def windows_task(args, log, user=None, *, install=False):
     task = ET.Element('Task', {'version': '1.2', 'xmlns': 'http://schemas.microsoft.com/windows/2004/02/mit/task'})
     trigger = ET.SubElement(ET.SubElement(task, 'Triggers'), 'LogonTrigger')
     principal = ET.SubElement(ET.SubElement(task, 'Principals'), 'Principal', {'id': 'Player'})
@@ -81,8 +106,9 @@ def windows_task(args, log, user=None):
     ET.SubElement(restart, 'Count').text = '3'
     actions = ET.SubElement(task, 'Actions', {'Context': 'Player'})
     command = ET.SubElement(actions, 'Exec')
-    ET.SubElement(command, 'Command').text = args[0]
-    ET.SubElement(command, 'Arguments').text = subprocess.list2cmdline([*args[1:], '--autostart-log', str(log)])
+    program, arguments = windows_action(args, log, install=install)
+    ET.SubElement(command, 'Command').text = program
+    ET.SubElement(command, 'Arguments').text = arguments
     return ET.tostring(task, encoding='unicode')
 
 
@@ -228,6 +254,45 @@ def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
     return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
 
 
+def repair_windows_task(executable, config, log):
+    """Update only our old direct Exec action. Never stop, start or recreate a missing task."""
+    try:
+        query = windows_task_call(WINDOWS_TASK, '/Query', '/XML', '/HRESULT', allowed=None)
+        if query.returncode:
+            return
+        xml, _ = task_xml(query.stdout)
+        task = ET.fromstring(xml)
+        actions = task.find('./{*}Actions')
+        principal = task.find('./{*}Principals/{*}Principal')
+        if (actions is None or len(actions) != 1 or principal is None or
+                principal.findtext('{*}LogonType') != 'InteractiveToken' or
+                principal.findtext('{*}RunLevel', 'LeastPrivilege') != 'LeastPrivilege'):
+            return
+        command = actions.find('./{*}Exec/{*}Command')
+        arguments = actions.find('./{*}Exec/{*}Arguments')
+        if (command is None or arguments is None or
+                PureWindowsPath(command.text or '') != PureWindowsPath(executable)):
+            return
+        sid = processes.windows_sid()
+        if principal.findtext('{*}UserId') != sid or task.find('./{*}Triggers/{*}LogonTrigger') is None:
+            return
+        args = [str(executable), '--companion', '--config', str(config)]
+        for local in ([], ['--local']):
+            if arguments.text == subprocess.list2cmdline([*args[1:], *local, '--autostart-log', str(log)]):
+                command.text, arguments.text = windows_action([*args, *local], log, install=True)
+                break
+        else:
+            return
+        # Retain the task's settings (including disabled state), triggers and interactive principal.
+        ET.register_namespace('', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'task.xml'
+            ET.ElementTree(task).write(path, encoding='utf-16', xml_declaration=True)
+            windows_task_call(WINDOWS_TASK, '/Create', '/XML', str(path), '/F')
+    except (InstallError, OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
+        print(f'Could not update companion sign-in task ({type(error).__name__}).', file=sys.stderr)
+
+
 def wait_windows_task_stopped(task, *, run=processes.run):
     # Scheduler instance counts are numeric on every Windows display language.
     script = (
@@ -353,7 +418,7 @@ def main():
         if options.uninstall:
             remove_windows_task(task)
         elif options.install:
-            install_windows_task(task, windows_task(args, log, processes.windows_sid()))
+            install_windows_task(task, windows_task(args, log, processes.windows_sid(), install=True))
         else:
             print(windows_task(args, log, getpass.getuser()))
     else:

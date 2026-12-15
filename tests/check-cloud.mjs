@@ -109,7 +109,7 @@ const options = {
       }
       export class CloudUsage extends Usage {
         usageRows() {
-          return Object.fromEntries(['daily_calls', 'daily_accounts', 'feedback'].map(table =>
+          return Object.fromEntries(['daily_calls', 'daily_accounts', 'daily_invalid', 'feedback'].map(table =>
             [table, this.ctx.storage.sql.exec('SELECT * FROM ' + table).toArray()]))
         }
         pullRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_pulls').toArray() }
@@ -420,6 +420,92 @@ async function runtime(run, vars = {}, extra = {}) {
 }
 
 if (!process.argv.includes('--review-only')) {
+await test('account-scoped character records survive snapshot and live switches and cold reads', () => runtime(async f => {
+  const account = await f.signUp()
+  const other = await f.signUp()
+  const app = await (await f.register(callbacks[0])).json()
+  const token = (await f.link(account, app)).access_token
+  const foreign = (await f.link(other, app)).access_token
+  const put = async (path, doc) => assert.equal((await f.put(path, account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  const rpc = async (name, args, auth = token) => (await f.mcp(auth, 'tools/call', {name, arguments: args})).json()
+  const ask = async (name, args) => {
+    const {result, error} = await rpc(name, args)
+    assert.equal(error, undefined)
+    return result.structuredContent
+  }
+  const at = Math.floor(Date.now() / 1000) - 30
+  const id = fixtures.a.characters[0].id
+  const live = (currentCharacter, sections, updatedAt) => ({version: 1, updatedAt, currentCharacter,
+    heartbeat: {at: updatedAt, gameRunning: true}, characters: {[currentCharacter]: {sections}}})
+  const sec = data => ({eventTime: at, source: 'general.log', data})
+  await put('/snapshot', {...fixtures.a, generation: 1})
+  await put('/live', live(id, {player: sec({level: 40, money: 77}), bags: sec({items: [[101, 4]]}),
+    skills: sec({skills: [{name: 'Alchemy', rank: 150, max: 225}]}),
+    equip: sec({items: [[1, 101, {itemLevel: 30}]]})}, at))
+  const market = {version: 1, scans: {[id]: {ahScan: sec({market: 'faction', at, items: [[101, 9, 7, 7, 9]]})}}, priceHistory: {}}
+  await put('/live/market', market)
+  await put('/questdb', {quests: {}, npcs: {}, gear: {version: 7, as_of: new Date(at * 1000).toISOString(),
+    items: {102: ['Hat', 3, 45, 40, 4, 1, 'Head', 'Fixture dungeon', 0, 0]},
+    rank: {hunter: {bm: {head: [[102, 1]]}}}}})
+  assert.equal((await ask('character', {view: 'sources'})).sources.gearDatabase.version, 7)
+  const original = (await ask('character', {view: 'overview'})).characters[0].id
+  assert.equal(original, id)
+  await put('/snapshot', {...fixtures.b, generation: 2})
+  const bags = {view: 'detail', section: 'bags', id: original}
+  assert.equal((await ask('character', bags)).bags.items[0].count, 4)
+  assert.equal((await ask('character', {view: 'overview'})).characters[0].id, 'fixture-b')
+  await put('/live', live('fixture-b', {player: sec({level: 10, money: 99})}, at + 1))
+  await f.reconfigure({FIXTURE_RESTART: '1'})
+  for (const view of ['overview', 'status']) {
+    const out = await ask('character', {view})
+    assert.deepEqual(out.knownCharacters.map(c => c.id), ['fixture-b', id])
+    assert.equal(out.knownCharacters[1].current, false)
+  }
+  for (const [tool, args] of [['character', bags], ['professions', {view: 'recipes', id}],
+    ['economy', {view: 'wealth', focus: 'cash', id}], ['equipment', {view: 'upgrades', id}],
+    ['activity', {view: 'farm', id}], ['combat', {view: 'encounters', id}],
+    ['journal', {view: 'quests', id}], ['readiness', {view: 'raid', id}]]) {
+    const data = await ask(tool, args)
+    assert.equal(data.characterObservation.id, id, tool)
+    assert.ok(data.characterObservation.ageSeconds >= 30)
+    assert.equal(data.characterObservation.source, 'live')
+    assert.notEqual(data.feed?.status, 'live')
+    if (tool === 'character') assert.equal(data.bags.items[0].id, 101)
+    if (tool === 'professions') assert.equal(data.skills.list[0].rank, 150)
+    if (tool === 'economy') assert.equal(data.cash_copper, 77)
+    if (tool === 'equipment') {
+      const hat = data.slots.flatMap(slot => slot.upgrades).find(item => item.item === 102)
+      assert.equal(hat.bis.bm, 1)
+      assert.equal(hat.source, 'Fixture dungeon')
+    }
+  }
+  assert.equal((await ask('economy', {view: 'price', id, item: '101'})).houses.faction.copper, 9)
+  assert.equal((await ask('economy', {view: 'wealth', focus: 'cash'})).cash_copper, 99)
+  assert.equal((await rpc('character', {...bags, id: 'unknown-character'})).error.code, -32602)
+  await f.put('/snapshot', other.upload_token, fixtures.b)
+  assert.equal((await rpc('character', bags, foreign)).error.code, -32602)
+  assert.equal((await f.put('/live', account.upload_token, live(id, {}, at + 2), {'X-ForeverLink-Live-Checkpoint': '1'})).status, 409)
+  await put('/snapshot', {...fixtures.a, generation: 3})
+  assert.equal((await ask('character', {...bags, id: undefined})).bags.items[0].id, 101)
+  await put('/live', live(id, {player: sec({money: 111})}, at + 3))
+  assert.equal((await ask('economy', {view: 'wealth', focus: 'cash', id: 'fixture-b'})).cash_copper, 99)
+}))
+
+await test('a split market capture prices profession reagents even without another live upload', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const at = Math.floor(Date.now() / 1000) - 2
+  const id = 'fixture-a'
+  const savedRecipes = {professions: {alchemy: {name: 'Alchemy', learnedCount: 1, observedAt: at,
+    recipes: [{name: 'Fixture', min: 1, max: 1, mats: [[101, 3]]}]}}}
+  assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a, characters: [{id, savedRecipes}]})).status, 204)
+  assert.equal((await f.put('/live/market', account.upload_token, {version: 1, scans: {[id]: {
+    ahScan: {eventTime: at, data: {market: 'faction', at, items: [[101, 9, 7, 7, 9]]}},
+  }}, priceHistory: {}})).status, 204)
+  const {result} = await (await f.mcp(token, 'tools/call', {name: 'professions', arguments: {view: 'recipes'}})).json()
+  assert.equal(result.structuredContent.recipes.Alchemy.recipes[0].reagentCostCopper, 27)
+}))
+
 const auctionBindings = {...options.durableObjects, PUBLIC_AUCTIONS: {className: 'PublicAuctionMarket', useSQLite: true}}
 await runtime(async f => {
   const account = await f.signUp()
@@ -760,6 +846,8 @@ await runtime(async f => {
   }
   assert.equal(rows.feedback.length, 11)
   assert.equal(rows.daily_accounts.length, 2)
+  assert.ok(rows.daily_invalid.some(row => row.reason === 'tool_or_view' && row.calls === 1))
+  assert.ok(rows.daily_invalid.some(row => row.reason === 'feedback' && row.calls === 1))
   assert.equal(new Set(rows.feedback.map(row => row.account_hash)).size, 2)
   assert.equal(rows.daily_calls.reduce((n, row) => n + row.calls, 0), 16)
   assert.ok(rows.daily_calls.some(row => row.tool === 'send_feedback' && row.view === '-' && row.outcome === '-32029'))
@@ -4123,6 +4211,32 @@ await test('an acknowledged non-checkpoint capture is recovered cold', () => run
   assert.equal(saved.money, 200)
   assert.ok(saved.age < 1000)
 }))
+
+await test('craft timeout backs off on the same socket while a dated capture is available', () => runtime(async f => {
+  const owner = await f.signUp()
+  const {access_token} = await f.link(owner, await (await f.register(callbacks[0])).json())
+  const at = Date.now() / 1000 - 181
+  await f.put('/live', owner.upload_token, {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const stub = await f.account(owner.account_id)
+  let count = 0
+  socket.addEventListener('message', event => {
+    if (JSON.parse(event.data).type === 'pull') void stub.fixtureReleasePull(++count)
+  })
+  const ask = async lang => (await (await f.mcp(access_token, 'tools/call', {
+    name: 'economy', arguments: {view: 'craft', lang},
+  })).json()).result.structuredContent
+  try {
+    await ask('en')
+    const next = await ask('zh')
+    assert.equal(count, 1)
+    assert.equal(next.feed.status, 'capture_stale')
+    assert.equal(next.feed.uploadedAt, new Date(at * 1000).toISOString())
+  } finally { socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
 
 await test('one newest socket handles a pull and a late reply does not extend the read deadline', () => runtime(async f => {
   const owner = await f.signUp()

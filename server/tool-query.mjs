@@ -1,9 +1,10 @@
+import {describeCharacter, characterObservation} from './character-records.mjs'
 import {addAddonHints} from './addon-hints.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, vendorFacts, characterCurrencies, characterExperience, characterState, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
@@ -258,7 +259,7 @@ export function normalizeArguments(name, args) {
 
 const unknownCharacter = 'Unknown character id '
 export const unknownCharacterError = id =>
-  Error(`${unknownCharacter}${JSON.stringify(String(id).slice(0, 64))}. ForeverLink reads only the connected character. Omit id.`)
+  Error(`${unknownCharacter}${JSON.stringify(String(id).slice(0, 64))}. Use an id from character overview or status. Omit id for the current character.`)
 // Only argument errors reach the client verbatim; anything else gets the generic retry help.
 export const toolErrorMessage = error => typeof error?.message === 'string' && error.message.startsWith(unknownCharacter)
   ? error.message : toolRetryHelp
@@ -302,7 +303,11 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   const capturedProgress = name === 'character' && (isExplorationSection(args.section) || isAchievementSection(args.section))
   const news = !compact && !capturedProgress && needsNews.has(name) ? relevantNews(input.news, input.snapshot, input.live, id, now,
     {since: args.since, instance: args.instance ?? args.where, spec: args.spec, limit: name === 'official_news' ? 12 : 3}) : null
+  const current = input.current ?? input.owner
+  const observation = current !== input.owner || input.live?.archived
+    ? characterObservation(describeCharacter(input.snapshot, input.live), current, now) : null
   if (name === 'official_news') return {character: id ?? null, origin: 'blizzard-forums',
+    ...(observation ? {characterObservation: observation} : {}),
     ...news, status: news.changes.length ? 'known' : 'no_relevant_changes',
     ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
   const reference = referenceLookup(input.referencePrices, now)
@@ -311,6 +316,11 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   else delete input.referenceAsOf
   if (!compact && (applyArmory(name, out, input.armory, args) || (name === 'armory' && input.armory?.status === 'known'))) input.armoryUsed = true
   const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
+  if (name === 'summary' || name === 'live_status') {
+    const records = input.knownCharacters ?? [describeCharacter(input.snapshot, input.live)].filter(Boolean)
+    if (records.length) result.knownCharacters = records.map(row => characterObservation(row, current, now))
+  }
+  if (observation) result.characterObservation = observation
   addAddonHints(result, name, args, input, id)
   if (result.sellRecommendations) bindSellPage(out.sellRecommendations, result.sellRecommendations)
   return {...result, ...(!capturedProgress && (!compact || compact === 'cost') && classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
@@ -456,8 +466,7 @@ function queryTool(name, args, input, now, reference = null) {
         const [cash, cashAt, cashSource] = characterCashObservation(d, saved, current)
         const currencies = characterCurrencies(current)
         const experience = characterExperience(current)
-        const level = Number.isSafeInteger(current?.sections?.player?.data?.level) ? current.sections.player.data.level : char.level
-        return {...char, level, copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
+        return {...char, ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
           ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {})}
       })}
     }
@@ -475,21 +484,25 @@ function priceNow(d, live, args, now, db, reference) {
     [house, auctionDeposit(facts[item]?.sell, house)]))
   const saved = character && /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
   const history = () => liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference)
+  const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
+    const latest = h.series?.[house]?.latest
+    return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
+      totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
+  }))
   if (saved && saved.status !== 'unknown') {
-    const regionReference = reference && /^\d+$/.test(args.item) ? history().regionReference : null
+    // A saved Auctionator minimum has no house. Include independent full scans
+    // for numeric item IDs without changing the legacy top-level quote.
+    const h = /^\d+$/.test(args.item) ? history() : null
+    const regionReference = h?.regionReference
     return {...saved, itemRecognized: true,
-      ...(/^\d+$/.test(args.item) ? {deposits: deposits(Number(args.item)), depositNote} : {}),
+      ...(h ? {houses: quotes(h), warnings: h.warnings ?? [], deposits: deposits(Number(args.item)), depositNote} : {}),
       ...priceHistoryPointer(live, d, args, Number(args.item), now), ...(regionReference ? {regionReference} : {})}
   }
   const h = history()
   if (!h.item) return {status: h.status, itemRecognized: h.status === 'ambiguous' ? null : false,
     matches: h.matches ?? [], value: null,
     why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
-  const houses = Object.fromEntries(['faction', 'neutral'].map(house => {
-    const latest = h.series?.[house]?.latest
-    return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
-      totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
-  }))
+  const houses = quotes(h)
   // Exact names resolve through history. Keep Auctionator's unlabelled minimum
   // separate from the two house-specific scans, just as for an ID lookup.
   const minimum = h.series?.['house-unknown']?.latest

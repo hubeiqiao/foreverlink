@@ -18,7 +18,7 @@ from feedback import pull_feedback
 import live
 import processes
 from state_files import file_lock
-from sync import UPLOAD_ERRORS, http_detail, refresh, upload_status
+from sync import NetworkStartup, StartupRetry, UPLOAD_ERRORS, http_detail, network_error, refresh, upload_status
 
 
 class Stamped:
@@ -145,27 +145,31 @@ def register_stack_dump(stack):
         stack.callback(faulthandler.unregister, signal.SIGUSR1)
 
 
-def snapshot_worker(config, player, attempts, result):
+def snapshot_worker(config, player, attempts, result, quiet_until):
     with result, redirect_stderr(io.StringIO()) as log:
         failure = None
+        transport = False
         try:
-            refresh(config, player, attempts=attempts)
+            refresh(config, player, attempts=attempts, quiet_until=quiet_until)
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
             failure = http_detail(error)
-        result.send((failure, log.getvalue()))
+            transport = network_error(error)
+        result.send((failure, log.getvalue(), transport))
 
 
-def refresh_snapshot(config, player, *, attempts=1):
+def refresh_snapshot(config, player, *, attempts=1, retry=None):
     started = time.monotonic()
     context = multiprocessing.get_context('spawn')
     receiver, sender = context.Pipe(duplex=False)
-    worker = context.Process(target=snapshot_worker, args=(config, player, attempts, sender), daemon=True)
+    transport = False
+    worker = context.Process(target=snapshot_worker, daemon=True,
+                             args=(config, player, attempts, sender, retry.until if retry else None))
     try:
         with receiver, sender:
             worker.start()
             sender.close()
             try:
-                failure, log = receiver.recv()
+                failure, log, transport = receiver.recv()
                 if log:
                     sys.stderr.write(log)
             except EOFError:
@@ -173,6 +177,7 @@ def refresh_snapshot(config, player, *, attempts=1):
             finally:
                 worker.join()
             if worker.exitcode:
+                transport = False
                 failure = f'worker exit status {worker.exitcode}'
     except OSError as error:
         failure = upload_status(error)
@@ -180,8 +185,14 @@ def refresh_snapshot(config, player, *, attempts=1):
         if worker.pid is None or worker.exitcode is not None:
             worker.close()
         elapsed = time.monotonic() - started
-        if elapsed > 10:
-            sys.stderr.write(f'Snapshot refresh took {elapsed:.1f}s\n')
+    if retry:
+        if transport:
+            if retry.defer():
+                return False
+        else:
+            retry.reset()
+    if elapsed > 10:
+        sys.stderr.write(f'Snapshot refresh took {elapsed:.1f}s\n')
     if failure is not None:
         sys.stderr.write(f'Snapshot refresh failed ({failure})\n')
     sys.stderr.flush()
@@ -189,6 +200,7 @@ def refresh_snapshot(config, player, *, attempts=1):
 
 
 def run(args):
+    startup = NetworkStartup() if not args.once else None
     try:
         config = load_config(args.config, local=args.local)
     except (OSError, ValueError, TypeError) as error:
@@ -199,6 +211,10 @@ def run(args):
         if not acquired:
             print('Companion is already running for this state directory.', file=sys.stderr)
             return 0
+        if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
+            from launch_agent import log_file, repair_windows_task
+
+            repair_windows_task(sys.executable, args.config, args.autostart_log or log_file('win32', Path.home()))
         register_stack_dump(stack)
         if config.cloud and not args.once:
             from pair_page import serve_in_background
@@ -234,14 +250,16 @@ def run(args):
         def snapshot_loop(current, stop):
             from helper_mark import mark_helper
 
+            retry = StartupRetry(startup)
             while not stop.is_set():
-                if refresh_snapshot(config, current) and config.cloud:
+                if refresh_snapshot(config, current, retry=retry) and config.cloud:
                     try:
                         mark_helper(config.game)
                     except OSError as error:
                         print(f'Could not update the addon marker ({upload_status(error)})', file=sys.stderr)
-                sync_feedback()
-                stop.wait(300)
+                if not retry.delay:
+                    sync_feedback()
+                stop.wait(retry.delay or 300)
 
         def sync_feedback():
             try:
@@ -278,7 +296,7 @@ def run(args):
                         break
                     player = live.run(config.game, config.origin, config.state_dir / 'live-state.json',
                                       player=player, token=config.write_token, region=config.region,
-                                      config=config,
+                                      config=config, startup=startup,
                                       stop_capture=account_changed if config.cloud else None, **cloud)
                 finally:
                     stop.set()

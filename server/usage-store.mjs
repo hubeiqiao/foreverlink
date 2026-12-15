@@ -12,6 +12,10 @@ export class UsageStore {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_accounts (
       day INTEGER, account_hash TEXT, PRIMARY KEY (day, account_hash)
     ) WITHOUT ROWID`)
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_invalid (
+      day INTEGER, tool TEXT, view TEXT, reason TEXT, calls INTEGER NOT NULL,
+      PRIMARY KEY (day, tool, view, reason)
+    ) WITHOUT ROWID`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_pulls (
       day INTEGER, tool TEXT, view TEXT, waited INTEGER, outcome TEXT, bucket INTEGER, calls INTEGER NOT NULL,
       PRIMARY KEY (day, tool, view, waited, outcome, bucket)
@@ -28,6 +32,10 @@ export class UsageStore {
       this.sql.exec(`INSERT INTO daily_calls VALUES (?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT DO UPDATE SET calls = calls + 1, result_bytes = result_bytes + excluded.result_bytes`,
       row.day, row.tool, row.view, row.outcome, row.client, latencyBucket(row.durationMs), row.resultBytes)
+      if (row.invalidReason) {
+        this.sql.exec('INSERT INTO daily_invalid VALUES (?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET calls = calls + 1',
+          row.day, row.tool, row.view, row.invalidReason)
+      }
       if (row.pull) {
         const {waited, outcome, bucket} = row.pull
         this.sql.exec('INSERT INTO daily_pulls VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET calls = calls + 1',
@@ -57,6 +65,7 @@ export class UsageStore {
     const oldest = utcDay(now) - usageDays + 1
     this.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM daily_calls WHERE day < ?', oldest)
+      this.sql.exec('DELETE FROM daily_invalid WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_pulls WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM feedback WHERE timestamp < ?', new Date(oldest * dayMs).toISOString())

@@ -14,6 +14,12 @@ Every field reaches the companion by one of five paths:
 
 Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a self-hosted Cloudflare Worker, the helper uploads live state at most once every 2 seconds. ForeverLink Cloud requests fresh live data on demand when your assistant asks. If the live connection is unavailable, it serves the latest upload while the helper sends changes at the service’s fallback interval. Saved snapshots upload when they change.
 
+## Switching characters
+
+The `character` overview and status views list `knownCharacters` for the connected account. Omit `id` to read the active character. Pass a listed ID to read that character’s last retained data. Check `characterObservation.as_of` and `ageSeconds` for the record and the individual timestamps for bags, ranks and prices. A fresh upload can contain older observations.
+
+Cloud and self-hosted Workers retain the previous record when a new character snapshot is accepted. Local MCP caches selected characters in `character-<id>.json` files in the state directory, with separate market files for market reads. Earlier overwritten records become available after the character syncs again.
+
 ## Without the addon
 
 A player without the addon can link one character by name and surname on `character` → `armory`. ForeverLink then reads the official WoW Forever Armory page for that character and keeps a compact copy with the account. Addon data always wins for any section the addon has sent.
@@ -45,7 +51,7 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 | Family | Fields | Trigger | Typical delay | Needs |
 |---|---|---|---|---|
 | Character & stats | Stats and resistances, buffs, talents and dual spec, legacy tree, honor and rank, bind, riding and currency, achievement and collection counts, played time | World entry, gear and aura changes, combat end, talent and PvP events; `/played` | 1–3 s; stats and buffs wait for combat to end | ForeverLink |
-| Gear & durability | Equipped items, link stats, random suffix ID and label, set ID and name, enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | ForeverLink for equipped data. The DungeonsForeverGear gear and BiS importer is disabled. |
+| Gear & durability | Equipped items, link stats, random suffix ID and label, set ID and name, enchants, durability, ammo and quiver stock, repair quote, item levels and BiS ranks | `PLAYER_EQUIPMENT_CHANGED`, durability updates; merchant open | 1–3 s | ForeverLink for equipped data. The helper reads compatible DungeonsForeverGear catalogs as static data. |
 | Action bars, spells & pet | Action slots, macro spell references, spellbook and ranks, Hunter pet, Hunter rotations | Slot, macro, spell and pet changes | 1–3 s | DungeonsForeverClass and DungeonsForeverSpell for rotations |
 | Quests & chains | Quest log and objectives, quests NPCs offer, completed quests, chains, givers and rewards | Quest log events; NPC dialog; `/reload` | 1–3 s; completed quests up to 5 min after `/reload` | Questie with its Forever QuestieDB |
 | Reputation & attunements | Standing, Attune progress, faction rewards and NPCs | `UPDATE_FACTION`; `/reload` | 1–3 s; Attune after `/reload` | Attune, DungeonsForeverFaction |

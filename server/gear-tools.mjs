@@ -5,7 +5,7 @@ import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from 
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { englishItem, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterLevelObservation, englishItem, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -253,8 +253,8 @@ function enchantSummary(items, db, gear, lang, itemName, job, talents) {
 }
 const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say effect unknown and check in game. options lists enchanting recipes with a verified effect; unverifiedOptions counts the others.'
 
-const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a gear catalog, which ForeverLink does not load by design. ' +
-  'This is not a setup or sync problem. Equipped and owned gear are based on their recorded captures.'
+const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a compatible DungeonsForeverGear catalog. ' +
+  'The catalog is optional by design. Its absence alone is not a setup or sync problem. Equipped and owned gear use recorded captures.'
 
 function ownedGear(gear, bags, bank, name) {
   const bySlot = {}, byItem = new Map()
@@ -355,7 +355,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
   const job = eq?.job ?? addonJob ?? null
-  const level = p?.level ?? snapChar?.level ?? eq?.level ?? null
+  const level = characterLevelObservation(snapChar, liveChar).level ?? eq?.level ?? null
   const noGear = {status: 'unknown', reason: missingEquipment(liveChar)}
   const name = (itemId, captured) => itemName(gear, db, snapshot, snapChar, itemId, lang, captured)
   const wantSlots = args.slot ? (SLOT_ARG[args.slot] || [args.slot]) : null

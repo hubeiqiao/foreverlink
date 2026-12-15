@@ -102,6 +102,11 @@ test('call metrics resolve routes and omit arguments and results, while a failed
     ['timeout', 'character', 'detail', Buffer.byteLength(JSON.stringify(result))],
     ['timeout', 'character', 'detail', 0], ['-32602', 'unknown', '-', 0],
   ])
+  assert.equal(rows[3].invalidReason, 'tool_or_view')
+  await dispatch(request('economy', {view: 'inventory', item: '', id: 'synthetic-id'}), () => result)
+  await dispatch(request('character', {view: 'detail', id: 'synthetic-id'}), () => { throw Error('Unknown character id "synthetic-id"') })
+  await Promise.all(tasks)
+  assert.deepEqual(rows.slice(4).map(row => row.invalidReason), ['item', 'character_id'])
   assert.doesNotMatch(JSON.stringify(rows), /synthetic/)
 })
 
@@ -122,7 +127,13 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
     const {queries, durable_object_name: name, jurisdiction} = JSON.parse(init.body)
     assert.equal(name, 'usage')
     assert.equal(jurisdiction, 'none')
-    assert.equal(queries.length, 4)
+    if (queries.length === 1) {
+      assert.match(queries[0].sql, /^SELECT .* FROM daily_invalid/)
+      return Response.json({success: true, result: {results: [
+        {columns: ['day', 'tool', 'view', 'reason', 'calls'], rows: [[day, 'character', 'detail', 'character_id', 2]]},
+      ]}})
+    }
+    assert.equal(queries.length, 5)
     assert.ok(queries.every(({sql}) => sql.startsWith('SELECT ')))
     assert.deepEqual(queries[0].params, [day - 1, day])
     assert.doesNotMatch(queries.map(({sql}) => sql).join('\n'), /account_hash/)
@@ -131,25 +142,31 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
         [day, 'character', 'detail', 'ok', 10, 12], [day, 'character', 'detail', 'ok', 25, 5],
         [day, 'character', 'detail', '-32602', 50, 2], [day, 'combat', 'group', 'timeout', 5000, 1],
       ]},
-      {columns: ['day', 'accounts'], rows: [[day, 3]]},
+      {columns: ['day', 'accounts', 'hasReasons'], rows: [[day, 3, 1]]},
       {columns: ['timestamp', 'kind', 'tool', 'view', 'message'], rows: [['2026-12-12T01:00:00Z', 'missing_data', 'character', 'detail', report.message]]},
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
+      {columns: ['day', 'tool', 'view', 'calls'], rows: [[day, 'combat', 'group', 1]]},
     ]}})
   }})
   assert.equal(new URL(endpoints[1]).pathname.split('/').at(-3), namespace)
+  assert.deepEqual(data.daily[1].viewStats.map(r => [r.toolView, r.calls, r.p95, r.timeouts, r.invalidArguments]),
+    [['combat/group', 1, 5000, 1, 0], ['character/detail', 19, 50, 0, 2]])
   assert.equal(formatReport(data), `ForeverLink Cloud usage (UTC)
 
 2026-12-11  0 distinct accounts  0 calls  0.0% errors  p50 —  p95 —  p99 —
 2026-12-12  3 distinct accounts  20 calls  15.0% errors  p50 ≤10 ms  p95 ≤50 ms  p99 ≤5000 ms
   character/detail: 19
   combat/group: 1
+  Views by p95 latency
+    combat/group  1 calls  p95 ≤5000 ms  1 timeouts  1 pull timeouts  0 invalid (-32602)
+    character/detail  19 calls  p95 ≤50 ms  0 timeouts  0 pull timeouts  2 invalid (-32602) (character_id 2)
 
 Calls by AI client
   chatgpt: 15
   claude: 4
   cursor: 1
 
-Top error outcomes
+Top error outcomes across the selected UTC days
   -32602: 2
   timeout: 1
 

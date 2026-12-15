@@ -792,6 +792,7 @@ def make_alias(game, player=None):
 class Uploader:
     def __init__(self, origin, get_token, market_ack, min_interval=2.0, *, attempts=1, pause=None):
         from sync import UploadFailure
+        self.quiet_until = None
         self.live_failure = UploadFailure(pause, 'live')
         self.market_failure = UploadFailure(pause, 'market')
         if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
@@ -832,7 +833,7 @@ class Uploader:
             try:
                 self.put('/live', body)
             except (*UPLOAD_ERRORS, OSError, ValueError) as error:
-                self.live_failure.record(error, fingerprint())
+                self.live_failure.record(error, fingerprint(), self.quiet_until)
                 raise
             self.live_failure.clear()
             self.last_sent, self.last_body = time.time(), body
@@ -848,7 +849,7 @@ class Uploader:
             try:
                 self.put('/live/market', json.dumps(clean_market, separators=(',', ':')).encode())
             except (*UPLOAD_ERRORS, OSError, ValueError) as error:
-                self.market_failure.record(error, market_digest)
+                self.market_failure.record(error, market_digest, self.quiet_until)
                 raise
             self.market_failure.clear()
             self.last_market_digest = market_digest
@@ -1243,10 +1244,12 @@ def restore_checkpoint(path, scope, logs, alias, options):
 
 
 def run(game, origin, state_file, interval=0.5, once=False, *, player=None, token=None, region=None,
-        cloud_interval=None, config=None, config_path=None, stop_capture=None):
+        cloud_interval=None, config=None, config_path=None, stop_capture=None, startup=None):
     from forever_config import Config
     from snapshot import read_saved
-    from sync import UPLOAD_ERRORS, http_detail, permanent, upload_token
+    from sync import NetworkStartup, StartupRetry, UPLOAD_ERRORS, http_detail, network_error, permanent, upload_token
+
+    retry = StartupRetry(startup or NetworkStartup()) if not once else None
 
     player = player or discover(Config(game, state_file.parent, origin=origin))
     if config and not once:
@@ -1456,11 +1459,16 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                                              'savedMtime': saved_mtime}, compressed=True)
                 last_cursors = cursors
             if state.changed or (outbox and not once):
-                if uploader and time.time() >= backoff:
+                if uploader and time.monotonic() >= backoff:
+                    if backoff and retry and retry.delay:
+                        # urllib captured the system proxy at opener construction, possibly before sign-in finished.
+                        uploader.open = urllib.request.build_opener(NoRedirect).open
+                    backoff = 0
+                    uploader.quiet_until = retry.until if retry else None
                     try:
                         if outbox:
-                            capture, watermark = outbox.attach(state.snapshot(include_market=False))
                             receipt = uploader.live_receipt
+                            capture, watermark = outbox.attach(state.snapshot(include_market=False))
                             try:
                                 sent = uploader.send(capture, market_body, market_digest)
                             except urllib.error.HTTPError as error:
@@ -1479,6 +1487,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         else:
                             sent = uploader.send(snap, market_body, market_digest)
                         if sent:
+                            if retry:
+                                retry.reset()
                             state.farm_events.clear()
                             state.combat.pending.clear()
                         if sent or (cloud_interval is not None and sent is None):
@@ -1486,12 +1496,21 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                     except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
                         if once:
                             raise
+                        quiet = False
+                        if network_error(e):
+                            quiet = retry.defer()
+                            if retry.delay and outbox and uploader.live_receipt == receipt:
+                                # A failed connection spent no Cloud interval. Keep all server deadlines intact.
+                                uploader.next_attempt = 0
+                        else:
+                            retry.reset()
                         code = getattr(e, 'code', None)
                         detail = http_detail(e)
                         action = '' if ', retry in ' in detail else '. Retrying.'
                         if permanent(e):
                             action = '. Skipping this payload.'
-                        print(f'Live upload failed ({detail}){action}', file=sys.stderr, flush=True)
+                        if not quiet:
+                            print(f'Live upload failed ({detail}){action}', file=sys.stderr, flush=True)
                         if code == 413 and e.url == origin + '/live':
                             state.trim()
                         if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
@@ -1499,7 +1518,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         if permanent(e):
                             state.changed = code == 413
                         elif cloud_interval is None or code not in (429, 503):
-                            backoff = time.time() + 15  # CloudUploader already waits for the Worker's Retry-After
+                            backoff = time.monotonic() + (retry.delay or 15)
                 elif not uploader:
                     state.changed = False
             if once:

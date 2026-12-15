@@ -104,6 +104,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (inputs.referenceAsOf) put('TradeSkillMaster region prices', inputs.referenceAsOf)
   if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
   for (const row of [out, ...(name === 'summary' ? out.characters ?? [] : []), out.character]) {
+    if (row?.level_source && row.level_as_of) put(row.level_source, row.level_as_of)
     if (row?.cash_source && row.cash_as_of) put(row.cash_source, row.cash_as_of)
   }
   if (name === 'reputation' && out.factions?.some(row => row.vendors?.some(vendor => vendor.locationSource === 'QuestieDB'))) {

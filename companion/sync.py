@@ -12,6 +12,7 @@ import re
 import random
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -77,6 +78,53 @@ def permanent(error):
     return isinstance(error, urllib.error.HTTPError) and 400 <= error.code < 500 and error.code not in (408, 429)
 
 
+def network_error(error):
+    # HTTPError inherits URLError. A server response must always reach the HTTP policy.
+    return isinstance(error, (urllib.error.URLError, TimeoutError)) and not isinstance(error, urllib.error.HTTPError)
+
+
+class NetworkStartup:
+    """One startup window and log notice shared by both background loops."""
+    def __init__(self):
+        self.until = time.monotonic() + 180
+        self.lock = threading.Lock()
+        self.logged = False
+
+    def waiting(self):
+        with self.lock:
+            if not self.logged:
+                print('Waiting for the network or proxy. Uploads will retry automatically.', file=sys.stderr, flush=True)
+                self.logged = True
+
+
+class StartupRetry:
+    """Independent retry clocks so a live acknowledgement cannot reset a snapshot outage."""
+    def __init__(self, startup):
+        self.startup = startup
+        self.reset()
+
+    def reset(self):
+        self.until = self.startup.until
+        self.delay = 0
+        self.reported = False
+
+    def defer(self):
+        """Return whether to suppress this transport error in the log."""
+        now = time.monotonic()
+        if not self.delay:
+            if now > self.until:
+                return False
+            self.until = now + 180  # Count from the first failure, even for a slow first capture.
+        self.delay = min(120, 2 * self.delay or 5)
+        if now <= self.until:
+            self.startup.waiting()
+            return True
+        if self.reported:
+            return True
+        self.reported = True
+        return False
+
+
 class UploadFailure:
     """A negative receipt is never an acknowledgement. Only the same endpoint can clear it."""
     def __init__(self, pause, endpoint):
@@ -88,7 +136,9 @@ class UploadFailure:
         self.rejected = saved.get('rejected') if isinstance(saved, dict) else None
         self.failed = bool(saved)
 
-    def record(self, error, digest):
+    def record(self, error, digest, quiet_until=None):
+        if quiet_until is not None and network_error(error) and time.monotonic() <= quiet_until:
+            return
         self.rejected = digest if permanent(error) else None
         self.failed = True
         if not self.path:
@@ -205,15 +255,15 @@ def send_upload(open_request, request, timeout, *, attempts=1, on_success=None, 
 
 
 def publish(origin, state, get_token, opener, path='/snapshot', build=snapshot, *, attempts=1, gzip_marker=None,
-            pause=None, renew=None, force=False):
+            pause=None, renew=None, force=False, quiet_until=None):
     if not re.fullmatch(r'https://[a-z0-9.-]+', origin):
         raise ValueError('Use the canonical HTTPS origin without a trailing slash')
     with file_lock(state.with_name(state.name + '.lock')):
-        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause, renew, force)
+        return publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker, pause, renew, force, quiet_until)
 
 
 def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip_marker=None, pause=None, renew=None,
-                   force=False):
+                   force=False, quiet_until=None):
     started = time.time_ns() // 1_000_000
     doc = build()
     digest = hashlib.sha256(json.dumps([origin, path, doc], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -225,7 +275,15 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
     token = get_token()
     if not token or len(token) < 32:
         raise ValueError('Upload token missing or invalid')
-    payload = json.dumps({**doc, 'generation': started}, sort_keys=True, separators=(',', ':')).encode()
+    # Cloud applies the catalog limit after decompression. Keep Chinese labels in
+    # UTF-8 and preserve the independent quest catalog if optional gear won't fit.
+    payload = json.dumps({**doc, 'generation': started}, sort_keys=True, separators=(',', ':'),
+                         ensure_ascii=path != '/questdb').encode()
+    if path == '/questdb' and 'gear' in doc and len(payload) > 8 << 20:
+        smaller = {key: value for key, value in doc.items() if key != 'gear'}
+        payload = json.dumps({**smaller, 'generation': started}, sort_keys=True, separators=(',', ':'),
+                             ensure_ascii=False).encode()
+        print('Optional gear data omitted from upload to fit the 8 MiB catalog limit.', file=sys.stderr)
     headers = {
         **({'X-ForeverLink-Key-Renewal': '1'} if renew else {}),
         'Authorization': 'Bearer ' + token,
@@ -252,7 +310,7 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
         send_upload(opener.open, request, timeout=30, attempts=attempts,
                     on_success=accepted if gzip_marker or renew else None, pause=pause)
     except (*UPLOAD_ERRORS, OSError, ValueError) as error:
-        failure.record(error, digest)
+        failure.record(error, digest, quiet_until)
         if compressed and getattr(error, 'code', None) in (400, 415):
             gzip_marker.unlink(missing_ok=True)  # a Cloud without gzip support: send plain JSON next time
         raise
@@ -292,7 +350,7 @@ def upload_token(origin, configured=None):
     raise ValueError('Set write_token in the private Forever configuration.')
 
 
-def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, renew_token=None):
+def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, renew_token=None, quiet_until=None):
     if config.cloud and not config.write_token:
         raise ValueError('Finish ForeverLink Cloud registration in the pairing guide.')
     target = config.state_dir
@@ -329,6 +387,7 @@ def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, r
             account = cloud_target(config.origin, config.write_token) if config.cloud else hashlib.sha256(destination.encode()).hexdigest()[:12]
             receipt = target / ('last-upload.' + account)
             cloud = cloud_files(target, account) if config.cloud else {}
+            cloud['quiet_until'] = quiet_until
             wait = paused_for(cloud.get('pause'))
             if wait:
                 if manual:

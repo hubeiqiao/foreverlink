@@ -142,9 +142,11 @@ class InstallerTest(unittest.TestCase):
         with patch.object(launch_agent.sys, 'frozen', True, create=True), \
                 patch.object(launch_agent.sys, 'platform', 'win32'):
             args = launch_agent.companion_command(config)
-        task = ET.fromstring(launch_agent.windows_task(args, log))
-        self.assertEqual(task.findtext('.//{*}Command'), str(home / 'ForeverLink.exe'))
+        with patch.object(processes, 'windows_utility', system_utility):
+            task = ET.fromstring(launch_agent.windows_task(args, log))
+        self.assertEqual(task.findtext('.//{*}Command'), system_utility('wscript'))
         self.assertEqual(task.findtext('.//{*}Arguments'),
+                         f'//B //NoLogo "{home / "ForeverLink-start.js"}" "{home / "ForeverLink.exe"}" '
                          f'--companion --config "{config}" --autostart-log "{log}"')
 
     def test_dry_run_prints_steps_without_writing_to_game_or_localappdata(self):

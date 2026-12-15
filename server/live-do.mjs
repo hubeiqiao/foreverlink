@@ -15,6 +15,7 @@ import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
+import {describeCharacter, withMarketCapture} from './character-records.mjs'
 import {feedStatus} from './live-tools.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
@@ -252,9 +253,55 @@ export class LiveState extends DurableObject {
       primeQuestIndex(doc)
       primeGearIndex(doc.gear)
     }
-    this.ctx.storage.transactionSync(() => this.replace(kind === 'snapshot' ? 'p' : 'q', JSON.stringify(doc)))
+    this.ctx.storage.transactionSync(() => {
+      if (kind === 'snapshot') this.#switchCharacter(current, doc.characters[0].id)
+      this.replace(kind === 'snapshot' ? 'p' : 'q', JSON.stringify(doc))
+    })
     this.documents.set(kind, doc)
     return true
+  }
+
+  // A validated single-character snapshot is the switch boundary. Keep the same
+  // per-account storage, chunk sizes and deletion lifecycle as the active documents.
+  #switchCharacter(snapshot, next) {
+    if (snapshot?.characters?.[0]?.id === next) return
+    const live = this.get(false)
+    const id = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
+    if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || id === next) return
+    const {sql} = this.ctx.storage
+    const state = live?.currentCharacter === id && Object.hasOwn(live.characters, id)
+      ? {...live, characters: {[id]: live.characters[id]}} : null
+    const record = describeCharacter(snapshot, state)
+    if (!record) return
+    sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'alt:' + id, JSON.stringify(record))
+    this.replace('z' + id + ':s', JSON.stringify(state))
+    // Archive the filtered snapshot, never the raw multi-character legacy document.
+    if (snapshot) this.replace('z' + id + ':p', JSON.stringify(snapshot))
+    sql.exec("UPDATE live SET k = ? || k WHERE k GLOB 'm*'", 'z' + id + ':')
+    const returning = this.hasAlt(next)
+    const restored = returning ? JSON.parse(this.read('z' + next + ':s*')) : null
+    if (returning) {
+      sql.exec('UPDATE live SET k = substr(k, ?) WHERE k GLOB ?', next.length + 3, 'z' + next + ':m*')
+      sql.exec('DELETE FROM live WHERE k GLOB ?', 'z' + next + ':*')
+      sql.exec('DELETE FROM live_meta WHERE k = ?', 'alt:' + next)
+    }
+    this.replace('s', restored ? JSON.stringify({...restored, archived: true}) : '')
+    sql.exec("DELETE FROM live WHERE k GLOB 'd*' OR k GLOB '[0-9]*'")
+    sql.exec("DELETE FROM live_meta WHERE k IN ('capture', 'delta')")
+    this.capture = this.checkpointContent = this.lastCheckpoint = this.marketDocument = undefined
+    this.liveCache.clear()
+  }
+
+  hasAlt(id) {
+    return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) &&
+      this.ctx.storage.sql.exec('SELECT 1 FROM live_meta WHERE k = ?', 'alt:' + id).toArray().length > 0
+  }
+
+  #alt(id, market) {
+    const snapshot = JSON.parse(this.read('z' + id + ':p*'))
+    const live = JSON.parse(this.read('z' + id + ':s*'))
+    const state = market ? withMarketCapture(live, JSON.parse(this.read('z' + id + ':m*')), id) : live
+    return {snapshot, state: state && {...state, archived: true}}
   }
 
   officialNews() {
@@ -293,10 +340,20 @@ export class LiveState extends DurableObject {
 
   async callTool(name, args, {waitForFirstSave = false, renderCard = false, cloudUpload} = {}) {
     const scalar = compactScalar(name, args)
-    const [snapshot, db] = await Promise.all([this.document('snapshot'),
+    const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
-    let state = this.get(!scalar && needsMarket.has(name))
+    const market = !scalar && needsMarket.has(name)
+    const activeLive = this.get(false)
+    const current = activeSnapshot?.characters?.[0]?.id ?? activeLive?.currentCharacter
+    const alt = args.id && args.id !== current && this.hasAlt(args.id)
+    let {snapshot, state} = alt ? this.#alt(args.id, market) : {snapshot: activeSnapshot,
+      state: !market ? activeLive : activeLive?.characters?.[current] ? this.get(true)
+        : withMarketCapture(activeLive, this.market()?.value, current)}
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+    const knownCharacters = name === 'summary' || name === 'live_status'
+      ? [describeCharacter(activeSnapshot, activeLive), ...this.ctx.storage.sql.exec(
+        "SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray().map(row => JSON.parse(row.v))].filter(Boolean)
+      : undefined
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
       reportUploadFailure(feed, cloudUpload)
@@ -321,7 +378,7 @@ export class LiveState extends DurableObject {
       read: () => JSON.parse(this.read('a*') ?? 'null'),
       write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
     })
-    const armory = await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
+    const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE
       ? region => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region) : null)
@@ -334,7 +391,7 @@ export class LiveState extends DurableObject {
       referencePrices = {region, doc: await cachedReference(region, loadReference)}
     }
     const input = assembleState(snapshot, state, db, {
-      armory, referencePrices, cloudUpload,
+      armory, referencePrices, cloudUpload, current, knownCharacters,
       news: newsDocument ? JSON.parse(newsDocument) : null,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
@@ -350,7 +407,7 @@ export class LiveState extends DurableObject {
 
   captureAge() {
     const live = this.get(false)
-    return live ? Date.now() - latestAt(live) * 1000 : Infinity
+    return live && !live.archived ? Date.now() - latestAt(live) * 1000 : Infinity
   }
 
   saveCapture(content, freshness, checkpoint) {

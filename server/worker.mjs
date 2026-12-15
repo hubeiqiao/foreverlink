@@ -122,7 +122,7 @@ export async function handleMcp(req, env, demo, ctx) {
 export function measureResult(metric, message, body) {
   if (metric) {
     const bytes = message.result === undefined ? 0 : byteLength(body.slice(body.indexOf(',"result":') + 10, -1))
-    metric.finish(outcomeOf(message), bytes)
+    metric.finish(outcomeOf(message), bytes, message.error?.message)
   }
 }
 

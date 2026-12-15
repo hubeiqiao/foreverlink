@@ -34,6 +34,14 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop helper
 | Sign-in startup | The **Forever MCP Companion** task in Windows Task Scheduler |
 | Pairing shortcut | **ForeverLink Pairing.lnk** on your desktop |
 
+### Sign-in and network startup
+
+The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. Interactive setup and terminal commands keep their console.
+
+On its first start, an updated helper checks for the old task that launched it directly. It hides its own task console and updates that task in place without administrator access or another setup run. You may briefly see the old window on that first start. Older helper binaries cannot repair themselves. The updated helper must be present and run before the change takes effect.
+
+If the network or proxy is still starting, the helper logs one waiting message. It retries live and snapshot uploads after 5, 10, 20, 40 and 80 seconds, then every two minutes. Health reports a connection failure only if a retry still fails after three minutes. Cloud rate limits and rejected uploads keep their usual handling.
+
 ## Verify the download (optional)
 
 To verify the installer yourself, get `ForeverLinkSetup.exe` and `SHA256SUMS.txt` from the same [GitHub release](https://github.com/hubeiqiao/foreverlink/releases). Open PowerShell in the download folder and run the following. Compare the `Hash` in the first output with the SHA-256 on the matching line in the second output. A match confirms the executable has the same bytes as the published release whose manifest you downloaded. A checksum does not establish who published the file.

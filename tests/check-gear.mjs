@@ -440,7 +440,8 @@ test('Without a gear catalog, recorded equipment is known and the upgrade gap is
   assert.equal(out.reason, undefined)
   assert.equal(out.upgradeStatus, 'unknown')
   assert.match(out.upgradeReason, /gear catalog/i)
-  // The catalog is absent by design, so the assistant should not report it as a sync fault.
+  assert.match(out.upgradeReason, /DungeonsForeverGear/)
+  assert.doesNotMatch(out.upgradeReason, /does not load/)
   assert.match(out.upgradeReason, /by design/)
   assert.match(out.upgradeReason, /not a setup or sync problem/)
   assert.deepEqual(out.slots.map(s => s.slot), ['neck', 'wrist', 'finger'])

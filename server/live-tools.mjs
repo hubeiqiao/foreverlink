@@ -130,10 +130,11 @@ export function recipeSets(c, snapChar) {
   const sets = {}
   for (const [prof, r] of Object.entries(c?.recipes || {})) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
-    const cur = sets[p.name]
+    const prof = canonProf(p.name)
+    const cur = sets[prof]
     if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
-    sets[p.name] = {eventTime: p.observedAt, source: 'savedvariables:DungeonsForeverProf',
-      data: {count: p.learnedCount, recipes: p.recipes}}
+    sets[prof] = {eventTime: p.observedAt, source: 'savedvariables:DungeonsForeverProf',
+      data: {count: p.learnedCount, recipes: p.recipes, rank: p.rank, max: p.max, skillLine: p.skillLine}}
   }
   return sets
 }
@@ -158,6 +159,8 @@ const startHelper = 'On the computer where you play, start the ForeverLink helpe
   'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
 
 export function feedStatus(live, c, now) {
+  if (live?.archived) return {status: 'capture_stale', uploadedAt: iso(live.updatedAt),
+    explain: 'Last recorded data for this character. It is not confirmed by the active session.'}
   if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. ' + startHelper +
     ' Get the helper installer at https://wowforeverlink.com.'}
   const hb = live.heartbeat
@@ -372,15 +375,28 @@ export function compareInstants(left, right) {
   return time(left) - time(right) || fraction(left).localeCompare(fraction(right))
 }
 
+export function characterLevelObservation(char, c) {
+  const player = c?.sections?.player
+  const level = player?.data?.level
+  const liveAt = iso(player?.eventTime || player?.lineTime)
+  const saved = Number.isSafeInteger(char?.level) && char.level > 0
+  // Old helpers only dated the account-wide bag file, not this character's level.
+  if (Number.isSafeInteger(level) && level > 0 && (!saved || compareInstants(liveAt, char.levelAt) >= 0)) {
+    return {level, level_as_of: liveAt, level_source: (player.source || 'ForeverLink') + '/player'}
+  }
+  return saved ? {level: char.level, level_as_of: char.levelAt ?? null, level_source: char.levelSource ?? 'Owner snapshot'}
+    : {level: null}
+}
+
 export function characterCashObservation(snapshot, char, c) {
   const sources = [
+    ...['player', 'bags'].map(k => {
+      const section = c?.sections?.[k]
+      return [section?.data?.money, iso(section?.eventTime || section?.lineTime), (section?.source || 'ForeverLink') + '/' + k, k]
+    }),
     [char?.context?.money, char?.context?.saved_at?.bindings, 'SavedVariables:Syndicator'],
     [char?.copper, char?.cashSource ? char.cashAt : snapshot?.savedUTC?.[char?.id?.split('-')[0] + '-BagBrother'],
       char?.cashSource ?? 'SavedVariables:BagBrother'],
-    ...['player', 'bags'].map(k => {
-      const section = c?.sections?.[k]
-      return [section?.data?.money, iso(section?.eventTime ?? section?.lineTime), (section?.source || 'ForeverLink') + '/' + k, k]
-    }),
   ].filter(([v]) => Number.isSafeInteger(v) && v >= 0).sort((a, b) => compareInstants(b[1], a[1]))
   const [cash, asOf, source, kind] = sources[0] ?? []
   return [cash ?? null, asOf ?? null, source ?? null, kind]
@@ -996,15 +1012,30 @@ function professions(live, snapshot, args, now, db, reference) {
       reagentCostCopper: complete && reagents.every(m => m.lineCopper !== null) ? reagents.reduce((s, m) => s + m.lineCopper, 0) : null,
       ...(complete ? {} : {warning: 'Some reagent counts were unreadable (quantity null). Open the profession window again; do not assume one of each.'})}
   }
+  // A roster refresh and a skill update are separate observations.
+  function skillRank(prof, roster) {
+    const captures = [roster, ...Object.entries(c?.recipes ?? {}).filter(([name]) => canonProf(name) === prof).map(([, r]) => r)]
+    const line = captures.find(r => r.data?.skillLine)?.data.skillLine
+    const skill = sec?.data?.skills?.find(row => line && row.skillLine ? row.skillLine === line : canonProf(row.name) === prof)
+    if (skill) captures.push({...sec, data: skill})
+    const best = captures.filter(r => Number.isSafeInteger(r.data?.rank) && r.data.rank >= 0)
+      .sort((a, b) => (b.eventTime ?? 0) - (a.eventTime ?? 0))[0]
+    return best ? {rank: best.data.rank, max: best.data.max ?? null, rank_as_of: iso(best.eventTime),
+      rank_source: best.source ?? 'ForeverLink'} : {rank: null, max: roster.data.max ?? null}
+  }
   const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
-    ...sectionMeta(r, now), rank: r.data.rank ?? null, max: r.data.max ?? null, count: r.data.count,
+    ...sectionMeta(r, now), ...skillRank(prof, r), count: r.data.count,
     recipes: (r.data.recipes ?? []).map(x => ({name: rname(x), recipeId: x.id ?? x.spell ?? null,
       item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
       ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
   }]))
+  const ranks = Object.entries(recipes).filter(([, row]) => row.rank != null)
+    .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
   return {character: id, feed,
-    skills: sec ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
-      : missing(c, 'skills', 'No live skill list yet; skill levels arrive once the game runs with ForeverLink. Saved recipe lists do not include skill levels.'),
+    skills: sec?.data?.skills?.length ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
+      : ranks.length ? {status: 'known', partial: true, list: ranks}
+      : sec ? {status: 'known', ...sectionMeta(sec, now), list: []}
+      : missing(c, 'skills', 'No live skill list or dated profession rank yet. Open the profession window with ForeverLink enabled.'),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
     ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
     ...(reference?.used ? {regionReference: reference.summary()} : {})}

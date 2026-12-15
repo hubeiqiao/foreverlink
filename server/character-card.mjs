@@ -1,6 +1,6 @@
 import {cardHtml} from './character-card-html.mjs'
 import {equipmentLoadout} from './gear-tools.mjs'
-import {characterCashObservation, characterExperience, observedCharacterName} from './live-tools.mjs'
+import {characterCashObservation, characterLevelObservation, characterExperience, observedCharacterName} from './live-tools.mjs'
 
 const standardUri = 'ui://foreverlink/character-card-v1.html'
 const legacyUri = 'ui://foreverlink/character-card-skybridge-v1.html'
@@ -83,7 +83,7 @@ export function characterCard(view, out, input, lang) {
   return {
     name: observedCharacterName(current, char) ?? null,
     race: shortText(char?.race ?? player?.race ?? armory?.race), class: shortText(player?.class ?? char?.job ?? armory?.class),
-    level: observed(player?.level ?? char?.level ?? armory?.level),
+    ...(armory && !player?.level && !char?.level ? {level: observed(armory.level)} : characterLevelObservation(char, current)),
     ...(experience ? {xp: experience.xp, xpMax: experience.xpMax, xpPercent: experience.percent} : {}),
     copper, ...(cashAt ? {cash_as_of: cashAt} : {}), ...(cashSource ? {cash_source: cashSource} : {}),
     itemLevel: average === null ? null : Math.round(average * 10) / 10,

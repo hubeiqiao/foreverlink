@@ -126,6 +126,7 @@ export class CloudAccount extends DurableObject {
   #state
   #pull
   #lastCombatCheck
+  #craftBackoff
   #exempt
   #recentReads = new Map()
 
@@ -704,9 +705,17 @@ export class CloudAccount extends DurableObject {
   async #freshLive(name) {
     const socket = this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
     if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
-    if (this.#live().captureAge() <= liveFresh) return {outcome: 'fresh'}
+    const age = this.#live().captureAge()
+    if (age <= liveFresh) return {outcome: 'fresh'}
+    // A burst of different recipe queries otherwise waits 2.5 s on the same
+    // unresponsive socket each time. Reuse the dated capture for one retry window.
+    const craft = name === 'craft_plan' && Number.isFinite(age)
+    if (craft && !this.#pull && this.#craftBackoff?.socket === socket && this.#craftBackoff.until > Date.now()) {
+      return {outcome: 'backoff'}
+    }
     const started = performance.now()
     const status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat')
+    if (craft && status === 'timeout') this.#craftBackoff = {socket, until: Date.now() + readRetryWindow}
     const waitMs = performance.now() - started
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
       : status === 'no_socket' ? status : 'timeout'
@@ -873,6 +882,7 @@ export class CloudAccount extends DurableObject {
       return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
     }
     this.#recentReads = new Map()
+    if (kind === 'snapshot' || path === '/live') this.#craftBackoff = undefined
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
     if (final || !account.lastUpload || Date.now() - account.lastUpload >= uploadFreshnessInterval ||
         (label !== undefined && (!account.saved || account.label !== label))) {
@@ -920,7 +930,7 @@ export class CloudAccount extends DurableObject {
     const id = message?.id
     const readArgs = read ? normalizeArguments(params?.name, toolArgs) : toolArgs
     const name = read ? resolveTool(params?.name, readArgs) : null
-    const pullNeeded = read && !account.armory && needsLivePull(name, readArgs)
+    const pullNeeded = read && !account.armory && needsLivePull(name, readArgs) && !this.#live().hasAlt(readArgs.id)
     const retryable = read && message.jsonrpc === '2.0' && !account.armory && !toolArgs.armory &&
       (id === null || Number.isFinite(id) || (typeof id === 'string' && id.length <= 128)) &&
       captureReads.has(name)

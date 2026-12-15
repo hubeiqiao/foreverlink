@@ -38,6 +38,12 @@ const checks = {
     const quote = liveQuery(fallback, live, 'craft_plan', {recipe: 'Reference'}, now).plans[0].reagents[0].auction
     assert.deepEqual([quote.kind, quote.house, quote.copper], ['lowest', 'house-unknown', 21])
   },
+  savedAndScanned() {
+    const price = executeTool('price', {item: '1', id: 'fixture-owner'}, {snapshot: snap, live}, now)
+    assert.deepEqual([price.copper, price.house], [450, 'house-unknown'])
+    assert.deepEqual([price.houses?.faction?.copper, price.houses?.neutral?.copper], [100, 470])
+    assert.equal(price.houses.faction.as_of, new Date(faction.at * 1000).toISOString())
+  },
   history() {
     const h = query('price_history', {item: '矿石'})
     assert.equal(h.item, 1)

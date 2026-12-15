@@ -520,8 +520,8 @@ const savedSlot = shape({slot: number, id: maybeNumber, count: maybeNumber, ench
   why: text, ...itemDetail})
 const inventory = dictionary(key => /^-?\d{1,4}$/.test(key), list(savedSlot))
 const savedVendor = numeric(tuple(1, maybeNumber, maybeNumber, maybeNumber))
-const savedRecipes = shape({source: text, vendor: savedVendor, itemNames: names, itemNamesZh: names,
-  professions: keyed(shape({name: text, nameZh: maybeText, observedAt: maybeNumber, complete: boolean,
+const savedRecipes = shape({source: text, ahScan: scan, ahScanNeutral: scan, vendor: savedVendor, itemNames: names, itemNamesZh: names,
+  professions: keyed(shape({name: text, nameZh: maybeText, rank: number, max: number, skillLine: number, observedAt: maybeNumber, complete: boolean,
     learnedCount: number, windowCount: number, recipes: list(shape({spell: number, name: maybeText,
       nameZh: maybeText, item: maybeNumber, min: maybeNumber, max: maybeNumber, mats: list(stack)}))}))})
 const attuneStep = shape({id: text, type: text, name: text, location: maybeText, wowhead: maybeNumber,
@@ -548,6 +548,7 @@ const knowledge = shape({spells: list(shape({ids, name: text, nameZh: maybeText,
   encountersZh: names, sources: keyed(names)})
 const readiness = sectionRecords({equip: sections.equip, pet: sections.pet, stats: sections.stats})
 const savedCharacter = shape({id: characterId, name: text, job: maybeText, level: maybeNumber, copper: maybeNumber, cashSource: oneOf('SavedVariables:BagBrother', 'SavedVariables:ForeverLink identity'), cashAt: text,
+  levelSource: oneOf('SavedVariables:BagBrother', 'SavedVariables:ForeverLink identity'), levelAt: text,
   race: maybeText, faction: maybeText, equipment: list(savedSlot), bags: inventory, bank: inventory,
   questieCompleted: nullable(ids), savedRecipes: nullable(savedRecipes), market: nullable(characterId),
   auctionMarket: nullable(characterId), postingAccount: characterId, context: savedContext, readiness})

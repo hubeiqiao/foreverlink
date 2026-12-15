@@ -270,6 +270,7 @@ class SetupTests(unittest.TestCase):
                 write(game, player_at)
                 config = Config(game, game / 'state', name='Oak', realm='Test Realm')
                 character, = snapshot(config)['characters']
+                self.assertEqual((character['levelSource'], character['levelAt']), expected[2:])
                 self.assertEqual((character['level'], character['copper'], character['cashSource'],
                                   character['cashAt']), expected)
 

@@ -1,6 +1,7 @@
+import {createHash} from 'node:crypto'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -9,7 +10,8 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError,
   ReadResourceRequestSchema} from '@modelcontextprotocol/sdk/types.js'
-import {assembleState, callTool, instructions, mergeMarket, needsMarket, serverInfo} from './mcp-core.mjs'
+import {assembleState, callTool, instructions, needsMarket, serverInfo} from './mcp-core.mjs'
+import {describeCharacter, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
@@ -62,23 +64,77 @@ async function uploadFailure(target) {
   return failures.filter(Boolean).sort((a, b) => b.at - a.at)[0]
 }
 
+// Keep one selected record per character, scoped to the companion's account hash.
+// Never promote arbitrary siblings from a legacy multi-character save.
+const lastWritten = new Map()
+const localScope = id => typeof id === 'string' && /^([a-f0-9]{8})-[a-f0-9]{8}$/.exec(id)?.[1]
+const archivePath = id => resolve(stateDir, 'character-' + id + '.json')
+
+// Persist the selected record before returning its id, even if the server exits
+// before the next login. Independent market files keep scalar reads inexpensive.
+async function saveLocal(id, value) {
+  const body = JSON.stringify(value)
+  const digest = createHash('sha256').update(body).digest('hex')
+  if (lastWritten.get(id) === digest) return
+  const staging = await mkdtemp(resolve(stateDir, '.character-'))
+  try {
+    const file = resolve(staging, 'record')
+    await writeFile(file, body, {mode: 0o600})
+    await rename(file, archivePath(id))
+    lastWritten.set(id, digest)
+  } finally { await rm(staging, {recursive: true, force: true}) }
+}
+
+async function localSelection(name, args, saved, live, market) {
+  const active = live?.currentCharacter
+  const current = active && Object.hasOwn(live?.characters ?? {}, active) ? active : saved?.characters?.[0]?.id
+  const scope = localScope(current)
+  const character = saved?.characters?.find(row => row.id === current)
+  const snapshot = character ? {...saved, characters: [character]} : null
+  const state = live && {...live, currentCharacter: current ?? null,
+    characters: active === current && active ? {[current]: live.characters[current]} : {}}
+  const selected = {snapshot, live: state, market}
+  if (!scope || options.health) return {...selected, current}
+  await saveLocal(current, {id: current, snapshot, live: state})
+  if (market?.scans?.[current] || market?.priceHistory?.[current]) {
+    await saveLocal(current + '-market', {scans: {[current]: market.scans?.[current]},
+      priceHistory: {[current]: market.priceHistory?.[current]}, historyCoverage: {[current]: market.historyCoverage?.[current]}})
+  }
+  const load = async id => {
+    const row = await readJson(archivePath(id))
+    return row?.id === id && (!row.snapshot || row.snapshot.characters?.[0]?.id === id) &&
+      (!row.live || row.live.currentCharacter === id) ? row : null
+  }
+  const alt = args.id !== current && localScope(args.id) === scope ? await load(args.id) : null
+  if (alt && needsMarket.has(name)) alt.market = await readJson(archivePath(args.id + '-market'))
+  let knownCharacters
+  if (name === 'summary' || name === 'live_status') {
+    knownCharacters = [describeCharacter(snapshot, state)]
+    for (const file of (await readdir(stateDir)).sort()) {
+      const id = /^character-([a-f0-9]{8}-[a-f0-9]{8})\.json$/.exec(file)?.[1]
+      if (localScope(id) !== scope || id === current) continue
+      const row = await load(id)
+      if (row) knownCharacters.push(describeCharacter(row.snapshot, row.live))
+    }
+  }
+  return {...(alt ?? selected), current, knownCharacters}
+}
+
 async function readState(name, now, args = {}, renderCard = false) {
   const lang = args.lang ?? 'zh'
   const scalar = compactScalar(name, args)
-  const [savedSnapshot, live, catalog, market] = await Promise.all([
+  const [savedSnapshot, currentLive, catalog, currentMarket] = await Promise.all([
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
     (renderCard || (!scalar && loadCatalog(name))) ? readJson(resolve(stateDir, 'catalog.json')) : null,
     !scalar && needsMarket.has(name) ? readJson(resolve(stateDir, 'live-market.json')) : null,
   ])
-  const cloudUpload = name === 'whoami' || name === 'live_status' ? await uploadFailure(live?.cloudTarget) : undefined
-  if (live) delete live.cloudTarget
-  const active = live?.currentCharacter
-  const owner = active && Object.hasOwn(live?.characters ?? {}, active) ? active : savedSnapshot?.characters?.[0]?.id
-  // SavedVariables can still describe the previous character after the companion follows a live login.
-  const savedCharacter = savedSnapshot?.characters?.find(character => character.id === owner)
-  const snapshot = savedCharacter ? {...savedSnapshot, characters: [savedCharacter]} : null
-  const liveState = live && {...live, currentCharacter: owner ?? null}
+  const cloudUpload = name === 'whoami' || name === 'live_status' ? await uploadFailure(currentLive?.cloudTarget) : undefined
+  if (currentLive) delete currentLive.cloudTarget
+  const {snapshot, live, market, current, knownCharacters} = await localSelection(name, args, savedSnapshot, currentLive, currentMarket)
+  const owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
+  let liveState = withMarketCapture(live, market, owner)
+  if (liveState && owner !== current) liveState = {...liveState, archived: true}
   function history(kind, rows) {
     const captured = live?.[kind]
     const events = captured?.id === owner ? captured?.[rows] ?? [] : []
@@ -95,7 +151,7 @@ async function readState(name, now, args = {}, renderCard = false) {
   const needsEnchants = !scalar && needsEquipmentNames.has(name) && !catalog?.names?.enchants
   const names = needsNames || needsEnchants ? await readLocalNames() : null
   const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
-  const input = assembleState(snapshot, liveState && mergeMarket(liveState, market), db, {farm, combat, histories, news, cloudUpload})
+  const input = assembleState(snapshot, liveState, db, {farm, combat, histories, news, cloudUpload, current, knownCharacters})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm
@@ -185,7 +241,7 @@ async function main() {
       const now = Date.now() / 1000
       const renderCard = !compactView(name, args) && returnsCharacterCard(params.name)
       const input = await readState(name, now, {lang: 'en', ...args}, renderCard)
-      input.armory = await loadArmory(name, args, armory, {hasAddon: Boolean(input.owner), renderCard})
+      input.armory = input.current !== input.owner ? undefined : await loadArmory(name, args, armory, {hasAddon: Boolean(input.owner), renderCard})
       const result = await withForeverRecipe(callTool, request => recipes.resolve(request), name, args, input, now, {renderCard})
       metric.finish(outcomeOf({result}), byteLength(JSON.stringify(result)))
       return result

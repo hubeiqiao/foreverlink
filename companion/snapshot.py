@@ -329,7 +329,8 @@ def build_snapshot(config, player, folder, addons):
         bag_saved = saved.get(alias + 'BagBrother')
         bag_at = dt.datetime.fromisoformat(bag_saved).timestamp() if bag_saved and c else 0
     newer = bool(recorded) and player.matches(recorded['name'], recorded['realm']) and bag_at < recorded_at <= now + 60
-    if newer and type(recorded.get('level')) is int and recorded['level'] > 0:
+    newer_level = newer and type(recorded.get('level')) is int and recorded['level'] > 0
+    if newer_level:
         level = recorded['level']
     newer_cash = newer and type(recorded.get('money')) is int and recorded['money'] >= 0
     if newer_cash:
@@ -345,6 +346,15 @@ def build_snapshot(config, player, folder, addons):
     )
     if bank:
         character['bank'] = bank
+    if type(level) is int and level > 0:
+        if newer_level or 'level' not in c:
+            character['levelSource'] = 'SavedVariables:ForeverLink identity'
+            if recorded.get('level') == level and player.matches(recorded['name'], recorded['realm']) and 0 < recorded_at <= now + 60:
+                character['levelAt'] = dt.datetime.fromtimestamp(recorded_at, dt.timezone.utc).isoformat()
+        else:
+            character['levelSource'] = 'SavedVariables:BagBrother'
+            if bag_at:
+                character['levelAt'] = dt.datetime.fromtimestamp(bag_at, dt.timezone.utc).isoformat()
     readiness = saved_readiness(forever, player)
     if character['copper'] is not None:
         if newer_cash:

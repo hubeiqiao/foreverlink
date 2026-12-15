@@ -13,9 +13,17 @@ function percentile(buckets, total, fraction) {
   return null
 }
 
-export function aggregateReport(metrics, accounts, feedback, first, last, clients = []) {
+const ranked = counts => [...counts].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
+const increment = (map, key, n) => map.set(key, (map.get(key) ?? 0) + n)
+const route = (tool, view) => view === '-' ? tool : `${tool}/${view}`
+const timing = ({buckets, calls}) => ({p50: percentile(buckets, calls, 0.5),
+  p95: percentile(buckets, calls, 0.95), p99: percentile(buckets, calls, 0.99)})
+const latency = value => value === -1 ? Infinity : value
+
+export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = []) {
   const daily = new Map()
-  for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0, toolViews: new Map(), buckets: new Map()})
+  for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
+    toolViews: new Map(), buckets: new Map(), stats: new Map()})
   for (const {day, accounts: count} of accounts) {
     if (daily.has(day)) daily.get(day).accounts = count
   }
@@ -23,19 +31,36 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
   for (const {day, tool, view, outcome, bucket, calls} of metrics) {
     const total = daily.get(day)
     if (!total) continue
-    const toolView = view === '-' ? tool : `${tool}/${view}`
+    const toolView = route(tool, view)
+    const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, invalidArguments: 0,
+      pullTimeouts: 0, invalidReasons: new Map(), buckets: new Map()}
+    total.stats.set(toolView, stat)
+    stat.calls += calls
+    if (outcome === 'timeout') stat.timeouts += calls
+    if (outcome === '-32602') stat.invalidArguments += calls
+    increment(stat.buckets, bucket, calls)
     total.calls += calls
-    total.toolViews.set(toolView, (total.toolViews.get(toolView) ?? 0) + calls)
-    total.buckets.set(bucket, (total.buckets.get(bucket) ?? 0) + calls)
+    increment(total.toolViews, toolView, calls)
+    increment(total.buckets, bucket, calls)
     if (outcome !== 'ok') {
       total.errors += calls
-      outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + calls)
+      increment(outcomes, outcome, calls)
     }
   }
-  const ranked = counts => [...counts].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
-  return {daily: [...daily.values()].map(({buckets, toolViews, ...row}) => ({...row, toolViews: ranked(toolViews),
-    p50: percentile(buckets, row.calls, 0.5), p95: percentile(buckets, row.calls, 0.95), p99: percentile(buckets, row.calls, 0.99)})),
-  outcomes: ranked(outcomes).slice(0, 5), feedback, clients: clientTotals(clients, first, last)}
+  for (const {day, tool, view, calls} of pulls) {
+    const stat = daily.get(day)?.stats.get(route(tool, view))
+    if (stat) stat.pullTimeouts += calls
+  }
+  for (const {day, tool, view, reason, calls} of invalid) {
+    const stat = daily.get(day)?.stats.get(route(tool, view))
+    if (stat) increment(stat.invalidReasons, reason, calls)
+  }
+  return {daily: [...daily.values()].map(({buckets, toolViews, stats, ...row}) => ({...row, toolViews: ranked(toolViews),
+    ...timing({buckets, calls: row.calls}),
+    viewStats: [...stats.values()].map(({buckets, invalidReasons, ...stat}) => ({
+      ...stat, ...timing({buckets, calls: stat.calls}), invalidReasons: ranked(invalidReasons),
+    })).sort((a, b) => latency(b.p95) - latency(a.p95) || b.calls - a.calls || a.toolView.localeCompare(b.toolView)),
+  })), outcomes: ranked(outcomes).slice(0, 5), feedback, clients: clientTotals(clients, first, last)}
 }
 
 // Calls per AI client family over the period, from the coarse family recorded with each call.
@@ -55,13 +80,19 @@ const plain = value => stripVTControlCharacters(String(value ?? '')).replace(/[\
 
 export function formatReport({daily, outcomes, feedback, clients = []}) {
   const lines = ['ForeverLink Cloud usage (UTC)', '']
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews} of daily) {
+  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = []} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     for (const [toolView, count] of toolViews) lines.push(`  ${toolView}: ${count}`)
+    if (viewStats.length) lines.push('  Views by p95 latency')
+    for (const stat of viewStats) {
+      const reasons = stat.invalidReasons.map(([key, n]) => `${plain(key)} ${n}`).join(', ')
+      lines.push(`    ${plain(stat.toolView)}  ${stat.calls} calls  p95 ${duration(stat.p95)}  ${stat.timeouts} timeouts  ` +
+        `${stat.pullTimeouts} pull timeouts  ${stat.invalidArguments} invalid (-32602)` + (reasons ? ` (${reasons})` : ''))
+    }
   }
   lines.push('', 'Calls by AI client', ...(clients.length ? clients.map(([client, count]) => `  ${plain(client)}: ${count}`) : ['  None']))
-  lines.push('', 'Top error outcomes', ...(outcomes.length ? outcomes.map(([outcome, count]) => `  ${outcome}: ${count}`) : ['  None']),
+  lines.push('', 'Top error outcomes across the selected UTC days', ...(outcomes.length ? outcomes.map(([outcome, count]) => `  ${outcome}: ${count}`) : ['  None']),
     '', 'Latest feedback')
   for (const {timestamp, kind, tool, view, message} of feedback) {
     lines.push(`  ${plain(timestamp)}  ${plain(kind)}  ${plain(tool ?? '-')}${view ? `/${plain(view)}` : ''}  ${plain(message)}`)
@@ -93,16 +124,29 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
   const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none', queries: [
     {sql: `SELECT day, tool, view, outcome, bucket, SUM(calls) AS calls FROM daily_calls
       WHERE day BETWEEN ? AND ? GROUP BY day, tool, view, outcome, bucket`, params: [first, last]},
-    {sql: 'SELECT day, COUNT(*) AS accounts FROM daily_accounts WHERE day BETWEEN ? AND ? GROUP BY day', params: [first, last]},
+    {sql: `SELECT day, COUNT(*) AS accounts,
+      EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_invalid') AS hasReasons
+      FROM daily_accounts WHERE day BETWEEN ? AND ? GROUP BY day`, params: [first, last]},
     {sql: 'SELECT timestamp, kind, tool, view, message FROM feedback WHERE timestamp >= ? ORDER BY timestamp DESC, id DESC LIMIT 50',
       params: [new Date(first * dayMs).toISOString()]},
     {sql: 'SELECT day, client, SUM(calls) AS calls FROM daily_calls WHERE day BETWEEN ? AND ? GROUP BY day, client',
       params: [first, last]},
+    {sql: `SELECT day, tool, view, SUM(calls) AS calls FROM daily_pulls
+      WHERE day BETWEEN ? AND ? AND outcome='timeout' GROUP BY day, tool, view`, params: [first, last]},
   ]})
-  if (result.error || result.results?.length !== 4) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
-  const [metrics, accounts, feedback, clients] = result.results.map(({columns, rows}) =>
-    rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]]))))
-  return aggregateReport(metrics, accounts, feedback, first, last, clients)
+  if (result.error || result.results?.length !== 5) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
+  const unpack = ({columns, rows}) =>
+    rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
+  const [metrics, accounts, feedback, clients, pulls] = result.results.map(unpack)
+  // Reports must also work before the first post-upgrade usage write creates this table.
+  let invalid = []
+  if (accounts.some(row => row.hasReasons)) {
+    const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none',
+      queries: [{sql: 'SELECT day, tool, view, reason, calls FROM daily_invalid WHERE day BETWEEN ? AND ?', params: [first, last]}]})
+    if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query invalid argument counts.')
+    invalid = unpack(result.results[0])
+  }
+  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid)
 }
 
 async function main(args, env) {

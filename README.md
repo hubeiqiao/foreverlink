@@ -115,7 +115,7 @@ English is the default for localized lookup names. Where a view supports it, pas
   <a href="docs/DATA.md"><img src="docs/assets/data-layer@2x.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 9 read-only tools. The companion leaves WoW chat logging alone. It reads game records from disk, and probe details and raw logs stay out of hosted payloads." width="100%"></a>
 </p>
 
-The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. DungeonsForeverGear can supply gear-source labels. Its gear and BiS importer is disabled. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
+The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. Compatible versions of DungeonsForeverGear supply item levels, acquisition sources and BiS ranks. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
 ### Addons
 
