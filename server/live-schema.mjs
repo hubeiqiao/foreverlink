@@ -235,6 +235,9 @@ const capabilities = new Set((
   'UnitGUID GetPVPLifetimeStats GetPVPSessionStats GetPVPYesterdayStats GetPVPThisWeekStats UnitPVPRank GetPVPRankInfo ' +
   'GetPVPRankProgress UnitHonor GetHonorCurrency GetNumCompletedAchievements GetTotalAchievementPoints GetNumCompanions ' +
   'C_MountJournal.GetMountIDs C_MountJournal.GetMountInfoByID C_PetJournal.GetNumPets C_ToyBox.GetNumLearnedToys ' +
+  'C_Item.GetDetailedItemLevelInfo GetDetailedItemLevelInfo C_Item.GetItemInfo GetItemInfo ' +
+  'C_Container.GetItemCooldown GetItemCooldown GetInventoryItemCooldown C_Spell.GetSpellCooldown GetSpellCooldown ' +
+  'GetFlyoutInfo GetFlyoutSlotInfo UnitDetailedThreatSituation ' +
   'GetInboxNumItems GetInboxHeaderInfo GetInboxItem GetInboxItemLink GetInboxInvoiceInfo'
 ).split(' '))
 const client = captured(shape({version: text, build: number, sinks: list(oneOf(...sinks)),
@@ -340,9 +343,10 @@ export const raidRecord = e => {
 }
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
+const supplementPrefix = '!FLK1:'
 const character = shape({
   sections: sectionRecords(sections),
-  recipes: dictionary(key => key.length <= 120 && text(key) !== undefined, (value, key) =>
+  recipes: dictionary(key => !key.startsWith(supplementPrefix) && key.length <= 120 && text(key) !== undefined, (value, key) =>
     key === value?.data?.profession ? recipes(value) : undefined),
   events: liveEvents, errors: list(captured(shape({err: oneOf('collector_failed')}))), client,
   unavailable: dictionary(key => Object.hasOwn(sections, key) || ['recipes', 'combatIdentity'].includes(key), unavailableSection),
@@ -357,7 +361,7 @@ const probe = shape({sentAt: number, seen: dictionary(key => probeSources.has(ke
 export const companionReleaseVersion = value => typeof value === 'string' && /^(?:[0-9]{1,4}\.){2}[0-9]{1,4}$/.test(value)
   ? value : undefined
 
-export const projectLive = shape({
+const liveDocument = shape({
   version: number, generation: number, currentCharacter: nullable(characterId), updatedAt: number,
   region: nullable(oneOf('US', 'KR', 'EU', 'TW', 'CN')),
   heartbeat: shape({at: number, gameRunning: boolean, companionVersion: companionReleaseVersion}),
@@ -367,6 +371,127 @@ export const projectLive = shape({
   combat: shape({id: characterId, encounters: list(combat)}),
   priceHistory: marketHistory, historyCoverage,
 })
+
+// Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
+// but all preserve recipes by profession. Consume reserved records only here, before storage.
+const supplements = {
+  travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
+  meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
+  exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
+  auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
+}
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending'])
+const header = shape(capture)
+const supplementName = kind => (supplementPrefix + kind).padEnd(121, '_')
+const capKeys = [...capabilities].sort()
+function unpackRows(rows, columns, criteria) {
+  if (!Array.isArray(rows)) return
+  return rows.map(row => {
+    if (!Array.isArray(row)) return
+    const out = {}
+    for (const [i, field] of columns.entries()) {
+      if (row[i] != null) out[field] = field === 'criteria' ? unpackRows(row[i], criteria) : row[i]
+    }
+    return out
+  })
+}
+function unpackSupplement(kind, data) {
+  if (kind === 'legacyChallenges') {
+    data.items = unpackRows(data.items, ['id', 'completed', 'criteriaCount', 'criteria', 'date', 'accountWide', 'wasEarnedByMe'],
+      ['i', 'done', 'have', 'need', 'id'])
+  } else if (kind === 'achievements') {
+    data.open = unpackRows(data.open, ['id', 'name', 'category', 'done', 'total', 'criteria', 'criteriaTruncated'],
+      ['name', 'have', 'need'])
+  } else if (kind === 'auctionResults') {
+    data.items = unpackRows(data.items, ['item', 'at', 'status', 'pricePaid', 'deliveredAt'])
+  } else if (kind === 'exploration') {
+    data.zones = unpackRows(data.zones, ['mapID', 'artID', 'explored'])
+    for (const zone of data.zones ?? []) {
+      if (!Array.isArray(zone?.explored) || !zone.explored.every(gap => whole(gap) !== undefined)) {
+        delete data.zones
+        return
+      }
+      let id = 0
+      zone.explored = zone.explored.map(gap => (id += gap))
+    }
+  } else if (kind === 'hello') {
+    const bits = data.caps
+    data.caps = typeof bits === 'string' && bits.length === capKeys.length && /^[01]+$/.test(bits)
+      ? Object.fromEntries(capKeys.map((key, i) => [key, bits[i] === '1'])) : undefined
+  }
+}
+function restoreSupplement(c, kind, row) {
+  const name = supplementName(kind)
+  const meta = header(row)
+  const data = row?.data
+  const parts = data?.recipes
+  if (!positive(meta?.eventTime) || meta.source !== 'general.log' || name !== data?.profession ||
+      !Array.isArray(parts) || parts.length !== data.count || !parts.length || parts.length > 66 ||
+      !parts.every(p => typeof p?.name === 'string' && p.name.length <= 500)) return
+  const base = kind === 'hello' ? c.client : c.sections?.[kind]
+  // A partial capture can only extend its matching native record. Never revive stale data.
+  if (base ? base.eventTime !== meta.eventTime || base.lineTime > meta.lineTime : !standalone.has(kind)) return
+  if (c.unavailable?.[kind]?.eventTime >= meta.eventTime) return
+  let decoded
+  try { decoded = JSON.parse(parts.map(p => p.name).join('')) } catch { return }
+  if (decoded === false && !base && standalone.has(kind)) {
+    c.unavailable ??= {}
+    c.unavailable[kind] = {...meta, reason: 'collector_unavailable'}
+    return
+  }
+  if (!record(decoded)) return
+  const selected = pick(decoded, supplements[kind])
+  unpackSupplement(kind, selected)
+  const extra = kind === 'hello' ? client({data: selected}).data : sections[kind](selected)
+  if (!Object.keys(extra).length) return
+  if (!base) {
+    c.sections ??= {}
+    c.sections[kind] = {...meta, data: extra}
+    return
+  }
+  // The old schemas preserve row order but omit some fields inside the rows.
+  if (kind === 'auctionResults' && extra.items && base.data.items?.length === extra.items.length) {
+    for (const [i, item] of extra.items.entries()) {
+      const native = base.data.items[i]
+      if (item.item === native.item && item.at === native.at) {
+        base.data.items[i] = {...item, ...native}
+      }
+    }
+  }
+  base.data = {...extra, ...base.data}
+}
+
+// Same owner, encounter ID and one-minute window as CombatHistory.add_threat.
+export function closestEncounter(encounters, summary) {
+  if (!summary) return
+  return encounters?.filter(e => e.id === summary.id && Math.abs(e.eventTime - summary.at) <= 60)
+    .sort((a, b) => Math.abs(a.eventTime - summary.at) - Math.abs(b.eventTime - summary.at))[0]
+}
+const oldThreat = shape({id: positive, at: positive, maxPct: number, aggroCount: whole, samples: positive})
+export function projectLive(value) {
+  const doc = liveDocument(value)
+  for (const [id, c] of Object.entries(doc?.characters ?? {})) {
+    const raw = value.characters[id]
+    for (const kind of Object.keys(supplements)) {
+      if (kind === 'player' && id !== doc.currentCharacter) continue
+      const row = raw.recipes?.[supplementName(kind)]
+      if (row) restoreSupplement(c, kind, row)
+    }
+    // Before 0.4.10 the owner summary arrives as a section. The combat log can flush separately.
+    const summary = raw.sections?.threat
+    const t = summary?.source === 'general.log' && oldThreat(summary.data)
+    if (t && Object.keys(t).length === 5 && t.maxPct >= 0 && t.maxPct <= 100) {
+      const match = doc.combat?.id === id && closestEncounter(doc.combat.encounters, t)
+      if (match) match.threat ??= pick(t, ['maxPct', 'aggroCount', 'samples'])
+      else c.pendingThreat = t
+    }
+    // The pet collector has one fixed reason for this status. Strict helpers only retain the status.
+    for (const pet of [c.sections?.pet?.data, c.sections?.pet?.data?.lastSeen]) {
+      if (pet?.talents?.status === 'unavailable') pet.talents.reason ??= 'no pet talent API'
+    }
+  }
+  return doc
+}
 
 export const projectMarket = shape({
   version: number, generation: number,

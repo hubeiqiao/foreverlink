@@ -848,12 +848,83 @@ end
 local addon = {}
 assert(loadfile((path:gsub("ForeverLink%.lua$", "ExplorationData.lua"))))("ForeverLink", addon)
 assert(loadfile((path:gsub("ForeverLink%.lua$", "LegacyChallengeData.lua"))))("ForeverLink", addon)
+local bagChanges = 0
+if scenario == "heavy" then
+  -- Six full 20-slot bags, nine 98-slot bank tabs. 19 worn, 11 carried and 30 stored gear items.
+  Enum = {BagIndex = {ReagentBag = 5}}
+  for i = 1, 9 do Enum.BagIndex["CharacterBankTab_" .. i] = 5 + i end
+  local function name(id) return "Fixture " .. (id < 5000 and "Armor " or "Material ") .. id end
+  local function link(id) return "|Hitem:" .. id .. ":0:0|h[" .. name(id) .. "]|h" end
+  function GetInventoryItemID(_, slot) if slot > 0 then return 1000 + slot end end
+  function GetInventoryItemLink(_, slot) if slot > 0 then return link(1000 + slot) end end
+  C_Item = {
+    GetItemInfo = function(value)
+      local id = type(value) == "number" and value or tonumber(value:match("item:(%d+)"))
+      return name(id), nil, 3, 63, nil, nil, nil, nil, id < 5000 and "INVTYPE_CHEST" or "", nil, nil, 4, 1, nil, nil, 999
+    end,
+    GetItemSetInfo = function() return "Fixture Armor Set" end,
+    GetItemStats = function() return {ITEM_MOD_AGILITY_SHORT=18, ITEM_MOD_STAMINA_SHORT=14} end,
+  }
+  C_Container = {
+    GetContainerNumSlots = function(bag) return bag < 6 and 20 or 98 end,
+    GetContainerItemInfo = function(bag, slot)
+      local id = 10000 + bag * 100 + slot
+      if bag == 0 and slot <= 11 then id = 2000 + slot end
+      if bag == 6 and slot <= 30 then id = 3000 + slot end
+      if bag == 1 and slot == 1 then id = 6948 end
+      return {itemID = id, hyperlink = link(id), stackCount = bag == 5 and slot == 20 and 1 + bagChanges or 1}
+    end,
+    GetItemCooldown = function() return 0, 0, 1 end,
+  }
+  function GetRangedHitModifier() return 5.25 end
+  C_Map.GetMapArtID = function(id) return addon.explorationMaps[id].artID end
+  C_MapExplorationInfo = {GetExploredMapTextures = function(id)
+    local tiles = {}
+    for file in pairs(addon.explorationMaps[id].textures) do tiles[#tiles + 1] = {fileDataIDs = {file}} end
+    return tiles
+  end}
+  function GetCategoryList() return {1} end
+  function GetCategoryInfo() return "Eastern Kingdoms" end
+  function GetCategoryNumAchievements() return 40 end
+  function GetAchievementInfo(id, i)
+    if i then return 70000 + i, "Fixture Achievement " .. i, 0, false end
+    return id, "Fixture Challenge", 0, false
+  end
+  function GetAchievementNumCriteria(id) return arg[3] == "overflow" and id < 70000 and 8 or 3 end
+  function GetAchievementCriteriaInfo(id, i)
+    return "Explore area " .. id .. "-" .. i, 0, false, i, 5, nil, nil, nil, nil, id * 10 + i
+  end
+  ForeverLinkDB = {auctionResults = {}}
+  ForeverLinkCharDB = {auctionInboxSeen = true, pendingAuctions = {owned = {}, notices = {}},
+    flights = {at = now - 20, nodes = {}}}
+  for i = 1, 25 do ForeverLinkCharDB.flights.nodes[i] = {id = i, name = "Fixture Port " .. i} end
+  for i = 1, 30 do
+    local row = {item = 11000 + i, name = name(11000 + i), quantity = i, at = now - 60 * i, house = "faction"}
+    if i % 2 == 0 then row.status, row.pricePaid = "bought", 1327 * i
+    else row.status, row.gross, row.net, row.deliveredAt = "sold", 1000 * i, 950 * i, row.at + 10 end
+    ForeverLinkDB.auctionResults[i] = {owner = "Hunterx-Dawnbringer", result = row}
+  end
+  for i = 1, 3 do ForeverLinkCharDB.pendingAuctions.notices[i] = {at = now - i, item = 11000 + i, name = name(11000 + i)} end
+end
 chunk("ForeverLink", addon)
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 drain()
+if scenario == "heavy" then
+  fire("BANKFRAME_OPENED"); drain(); fire("BANKFRAME_CLOSED")
+  fire("TRADE_SKILL_SHOW"); drain()
+  for i = 1, 12 do
+    lines[#lines + 1] = "BATCH"
+    now = now + 600
+    if i <= 10 then bagChanges = i; fire("BAG_UPDATE_DELAYED")
+    else fire("AUCTION_HOUSE_SHOW"); drain(); fire("AUCTION_HOUSE_CLOSED") end
+    drain()
+  end
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
 if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" then
   local event = "REPLICATE_ITEM_LIST_UPDATE"
   local rows, reads, requests, count, largest, callbacks = {}, 0, 0, 0, 0, 0
@@ -1090,6 +1161,7 @@ if scenario == "achievement-events" then
   assert(achievementScans == 1)
   advance(1)
   assert(achievementScans == 2 and body():find('"have":1', 1, true))
+  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
   achievementEarned = true
   fire("ACHIEVEMENT_EARNED", 781)
   advance(29)
@@ -1140,6 +1212,15 @@ if scenario == "achievement-events" then
   advance(3)
   assert(achievementScans == 9 and ForeverLinkDB.last.achievements == unchanged,
     "same-character reload must not republish an identical saved achievements record")
+  -- A capture saved by an older addon has never reached a strict old helper in full.
+  unchanged.supplemented = nil
+  handlers, timed = {}, {}
+  local before = #lines
+  chunk("ForeverLink", addon)
+  fire("ADDON_LOADED", "ForeverLink")
+  fire("PLAYER_ENTERING_WORLD", false, true)
+  advance(3)
+  assert(table.concat(lines, "\n", before + 1):find("!FLK1:achievements", 1, true), "upgrade lost unchanged criteria")
   GetCategoryList = nil
   SlashCmdList.FOREVERLINK("sync")
   assert(body() == '{"completed":20,"points":100,"total":500}')

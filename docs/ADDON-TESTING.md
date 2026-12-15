@@ -11,6 +11,9 @@ python3 -m unittest tests.test_guide
 
 The Lua harnesses stub WoW APIs. The guide tests check supported glyphs, all page and tab bodies, copy boxes, and the `/flk guide` fallback. The fit check assumes a 512 px body at 14 px with 1.55 line spacing. Bodies get three lines with a copy box and four without one.
 
+New addon data must reach Cloud through [already installed helpers](OLD-HELPERS.md) without rerunning setup.
+Exercise every new field in the Lua harness and run `node tests/check-old-helpers.mjs` to verify the released uploaders.
+
 ## In-game release checks
 
 - For any `.toc` change, quit WoW completely and reopen it. `/reload` uses the file list already loaded by the client.

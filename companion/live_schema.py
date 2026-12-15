@@ -293,7 +293,33 @@ THREAT = fields(numbers='id at maxPct aggroCount samples')
 SOURCE = choice('savedvariables', 'general.log', 'general.log:clog', 'general.log:console', 'combatlog')
 META = fields(numbers='eventTime observedAt', lineTime=NULL_NUM, source=SOURCE)
 SOURCE_STATS = fields(numbers='lastLineAt gaps')
-CLIENT = fields(strings='version', build=text_or_number, sinks=[choice(*SINKS)], flags='chatLogging combatLogging')
+# Fixed API names only. Never forward arbitrary dictionary keys from the log.
+CAPABILITIES = dict.fromkeys('''
+C_QuestLog.GetQuestObjectives GetQuestLogLeaderBoard C_QuestLog.GetInfo GetProfessions GetSkillLineInfo
+C_TradeSkillUI.GetAllRecipeIDs C_TradeSkillUI.GetRecipeSchematic GetTradeSkillInfo GetCraftInfo
+C_Container.GetContainerItemInfo GetSavedInstanceInfo ConsoleEcho C_Log.LogMessage LoggingChat LoggingCombat
+issecretvalue Auctionator.API.v1.GetAuctionPriceByItemID UnitRangedAttackPower UnitAttackPower
+GetRangedCritChance GetCritChance GetHitModifier GetRangedHitModifier UnitRangedDamage UnitAttackSpeed
+UnitStat UnitArmor UnitResistance UnitHealthMax UnitPowerMax UnitManaMax GetCombatRatingBonus
+GetInventoryItemLink C_Item.GetDetailedItemLevelInfo GetDetailedItemLevelInfo C_Item.GetItemInfo GetItemInfo
+C_Item.GetItemStats GetItemStats C_Item.GetItemSetInfo GetItemSetInfo GetInventoryItemDurability
+GetRepairAllCost UnitCreatureFamily GetPetHappiness GetPetLoyalty GetPetTalentPoints GetPetTrainingPoints
+C_PetInfo.GetPetHappiness C_PetInfo.GetPetLoyalty C_PetInfo.GetPetTrainingPoints HasPetSpells
+GetSpellBookItemName C_SpellBook.HasPetSpells Enum.SpellBookSpellBank.Pet C_Spell.GetSpellSubtext
+GetPetActionInfo GetUnspentTalentPoints Enum.TraitConfigType C_Traits.GetConfigsByType
+C_UnitAuras.GetAuraDataByIndex UnitBuff GetBindLocation C_CurrencyInfo.GetCurrencyListInfo GetCurrencyListInfo
+C_Container.GetItemCooldown GetItemCooldown GetInventoryItemCooldown C_Spell.GetSpellCooldown GetSpellCooldown
+GetActionInfo GetNumMacros GetMacroInfo GetNumSpellTabs GetSpellTabInfo GetSpellBookItemInfo GetFlyoutInfo
+GetFlyoutSlotInfo C_SpellBook.GetNumSpellBookSkillLines C_SpellBook.GetSpellBookItemInfo
+C_SpellBook.IsSpellBookItemLowRank UnitUsesAmmo UnitGUID GetPVPLifetimeStats GetPVPSessionStats
+GetPVPYesterdayStats GetPVPThisWeekStats UnitPVPRank GetPVPRankInfo GetPVPRankProgress UnitHonor
+GetHonorCurrency GetNumCompletedAchievements GetTotalAchievementPoints GetNumCompanions
+C_MountJournal.GetMountIDs C_MountJournal.GetMountInfoByID C_PetJournal.GetNumPets C_ToyBox.GetNumLearnedToys
+GetInboxNumItems GetInboxHeaderInfo GetInboxItem GetInboxItemLink GetInboxInvoiceInfo
+UnitDetailedThreatSituation
+'''.split(), bool)
+CLIENT = fields(strings='version', build=text_or_number, sinks=[choice(*SINKS)], flags='chatLogging combatLogging',
+                caps=CAPABILITIES)
 
 
 def records(rows, schemas):
@@ -326,7 +352,8 @@ def character(value):
         for row in value['recipes'].values():
             projected = project(row, {**META, 'data': RECIPE})
             if projected is not DROP and (name := projected.get('data', {}).get('profession')):
-                out['recipes'][name] = projected
+                if not name.startswith('!FLK1:'):
+                    out['recipes'][name] = projected
     if isinstance(value.get('unavailable'), dict):
         out['unavailable'] = {
             kind: clean for kind, row in value['unavailable'].items() if kind in SECTIONS or kind == 'recipes'

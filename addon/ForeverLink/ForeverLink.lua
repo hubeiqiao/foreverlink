@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.34"
+local VERSION = "0.4.35"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -34,6 +34,7 @@ local function esc(s)
 end
 
 local encode
+local jsonNull = {} -- absent field in a positional compatibility row
 local function isArray(t)
   local n = 0
   for k in pairs(t) do
@@ -45,7 +46,7 @@ end
 
 encode = function(v, out)
   local t = type(v)
-  if t == "nil" then out[#out + 1] = "null"
+  if t == "nil" or v == jsonNull then out[#out + 1] = "null"
   elseif t == "boolean" then out[#out + 1] = v and "true" or "false"
   elseif t == "number" then
     if v ~= v or v == math.huge or v == -math.huge then out[#out + 1] = "null"
@@ -203,6 +204,103 @@ local function writePart(sink, record, kind, part, total, at, chunk)
   return writeLine(sink, string.format("%s %s %d %s %d/%d %d %s", PREFIX, session, record, kind, part, total, at, chunk))
 end
 
+local function publish(kind, body, now, targets)
+  seq = seq + 1
+  for _, sinkName in ipairs(targets) do
+    local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
+    for part, chunk in ipairs(list) do
+      writePart(sinkName, seq, kind, part, #list, now, chunk)
+    end
+  end
+end
+
+-- Released helpers index recipes by profession and preserve each name up to 512 characters.
+-- Reserve one key per observation so a new capture replaces only its own supplement. Never
+-- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
+local supplementFields = {
+  travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
+  meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
+  exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
+  auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
+}
+-- Pack repeated fields by position. Only include the columns missing from older auction rows.
+-- A missing optional value differs from false (e.g. an incomplete challenge).
+local function packRows(rows, columns, criteria)
+  if not rows then return nil end
+  local out = {}
+  for i, row in ipairs(rows) do
+    local values = {}
+    for j, field in ipairs(columns) do
+      local value = row[field]
+      if field == "criteria" then value = packRows(value, criteria) end
+      if value == nil then value = jsonNull end
+      values[j] = value
+    end
+    while values[#values] == jsonNull do values[#values] = nil end
+    out[i] = values
+  end
+  return out
+end
+
+local function packSupplement(key, extra)
+  if key == "legacyChallenges" then
+    extra.items = packRows(extra.items, {"id", "completed", "criteriaCount", "criteria", "date", "accountWide", "wasEarnedByMe"},
+      {"i", "done", "have", "need", "id"})
+  elseif key == "achievements" then
+    extra.open = packRows(extra.open, {"id", "name", "category", "done", "total", "criteria", "criteriaTruncated"},
+      {"name", "have", "need"})
+  elseif key == "auctionResults" then
+    extra.items = packRows(extra.items, {"item", "at", "status", "pricePaid", "deliveredAt"})
+  elseif key == "exploration" then
+    extra.zones = packRows(extra.zones, {"mapID", "artID", "explored"})
+    -- Overlay IDs are sorted and often consecutive. Keep the native list untouched.
+    for _, zone in ipairs(extra.zones) do
+      local gaps, previous = {}, 0
+      for i, id in ipairs(zone[3]) do gaps[i], previous = id - previous, id end
+      zone[3] = gaps
+    end
+  elseif key == "hello" then
+    local names, bits = {}, {}
+    for name in pairs(extra.caps) do names[#names + 1] = name end
+    table.sort(names)
+    for i, name in ipairs(names) do bits[i] = extra.caps[name] and "1" or "0" end
+    extra.caps = table.concat(bits)
+  end
+end
+
+-- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
+local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
+  auctionPending = 4, auctionResults = 8}
+local function supplement(kind, payload, now, targets)
+  local missing = kind:match("^(.+)%.unavailable$")
+  local key = missing or kind
+  local fields = supplementFields[key]
+  if not fields then return end
+  local extra = {}
+  if not missing then
+    for _, field in ipairs(fields) do extra[field] = payload[field] end
+    if not next(extra) then return end
+    packSupplement(key, extra)
+  elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" then
+    return
+  end
+  -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
+  local name = "!FLK1:" .. key
+  name = name .. string.rep("_", 121 - #name)
+  local function carrier(body)
+    local rows = {}
+    for i, piece in ipairs(chunks(body, 500)) do rows[i] = {name = piece} end
+    return json({profession = name, count = #rows, recipes = rows})
+  end
+  local body = carrier(missing and "false" or json(extra))
+  if #body > (supplementKiB[key] or 1) * 1024 then
+    -- Clear the previous supplement, preserving all native fields. Never imply a partial list is complete.
+    body = carrier(key == "achievements" and '{"openTruncated":true}' or "false")
+  end
+  -- Log only. Do not replace db.last.recipes or a learned profession's dedupe state.
+  publish("recipes", body, now, targets)
+end
+
 local function emit(kind, payload, force)
   local ok, body = pcall(json, payload)
   if not ok then
@@ -213,11 +311,13 @@ local function emit(kind, payload, force)
   local achievementRecord = kind == "achievements" or kind == "achievements.unavailable"
   if achievementRecord and lastHash[kind] == nil then
     local saved = db.last and db.last[kind]
-    if saved and saved.owner == characterKey() then lastHash[kind] = saved.body end
+    -- Republish once on upgrade if the previous addon never sent the open criteria to old helpers.
+    if saved and saved.owner == characterKey() and (kind ~= "achievements" or saved.supplemented) then
+      lastHash[kind] = saved.body
+    end
   end
   if not force and lastHash[kind] == body then return end
   lastHash[kind] = body
-  seq = seq + 1
   db.last = db.last or {}
   if kind == "pos" or kind == "pos.unavailable" then
     local previous = kind == "pos" and "pos.unavailable" or "pos"
@@ -232,12 +332,9 @@ local function emit(kind, payload, force)
   end
   local now = time()
   local targets = kind == "combatIdentity" and {"clog"} or activeSinks()
-  for _, sinkName in ipairs(targets) do
-    local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
-    for part, chunk in ipairs(list) do
-      writePart(sinkName, seq, kind, part, #list, now, chunk)
-    end
-  end
+  publish(kind, body, now, targets)
+  supplement(kind, payload, now, targets)
+  if kind == "achievements" then db.last[kind].supplemented = true end
 end
 
 ---------------------------------------------------------------------------

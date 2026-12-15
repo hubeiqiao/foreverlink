@@ -3,6 +3,7 @@ import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceIn
 import { characterCashObservation, characterExperience, characterState, defaultCharacter, feedStatus, itemNames, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
 import {equipmentLoadout} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
+import {closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
@@ -396,6 +397,8 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
     .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
+  const pending = c?.pendingThreat
+  const match = closestEncounter(encounters, pending)
   const recentDamageTaken = !term ? recentDamage(c, now) : null
   const recentKnown = recentDamageTaken?.status === 'known'
   return {...base, status: rows.length || recentKnown ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? null,
@@ -405,6 +408,8 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
       const {manaReason, raid: _raid, ...rest} = r
+      const threat = r.threat ?? (r === match
+        ? {maxPct: pending.maxPct, aggroCount: pending.aggroCount, samples: pending.samples} : null)
       return {...rest, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
@@ -413,7 +418,7 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
           mana: r.mana ?? null, ...(r.mana ? {} : {manaNote: MANA_NOTES[manaReason] ?? MANA_NOTES.advanced_log_off}),
           taken: {...r.taken, abilities: (r.taken?.abilities ?? []).map(named), killedBy: (r.taken?.killedBy ?? []).map(named)},
           rank: r.rank ?? null} : {metricsNote: 'Recorded by an older companion: no casts, mana, damage taken, boss/adds split or rank.'}),
-        threat: r.threat ?? null, ...(r.threat ? {} : {threatNote: THREAT_NOTE})}
+        threat, ...(threat ? {} : {threatNote: THREAT_NOTE})}
     }),
   }
 }

@@ -3072,6 +3072,23 @@ await test('cloud projects live uploads onto typed section and record fields', (
     {ahScan: {...meta, data: {market: 'faction', at, items: [[2, 10, 20, 1, 15, [[10, 20]]]], ref: []}}})
 }))
 
+await test('Cloud stores the current addon flight map through old uploaders and returns it in travel', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  for (const tag of ['v0.4.2', 'v0.4.4', 'v0.4.25']) {
+    const {stdout} = await run('python3', ['tests/legacy_addon.py', tag, 'travel-flights'], {cwd: project})
+    const capture = JSON.parse(stdout)[1]['/live']
+    const owner = await f.signUp()
+    const tokens = await f.link(owner, client)
+    assert.equal((await f.put('/live', owner.upload_token, capture)).status, 204, tag)
+    const stored = await (await f.account(owner.account_id)).readLive('s')
+    assert.doesNotMatch(JSON.stringify(stored), /!FLK1:|Dawnbringer|PrivateSeller/)
+    const {result} = await (await f.mcp(tokens.access_token, 'tools/call',
+      {name: 'character', arguments: {view: 'detail', section: 'travel'}})).json()
+    assert.deepEqual(result.structuredContent.flights.nodes,
+      [{id: 2, name: 'Fixture City'}, {id: 3, name: 'Fixture Port'}, {name: 'Fixture Harbor'}], tag)
+  }
+}))
+
 await test('Cloud preserves addon equipment and bag names through upload and capture replacement', () => runtime(async f => {
   const dir = await mkdtemp(join(tmpdir(), 'foreverlink-cloud-capture-'))
   try {

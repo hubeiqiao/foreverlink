@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {test} from 'node:test'
+import {projectLive} from '../server/live-schema.mjs'
+import {companionQuery} from '../server/companion-tools.mjs'
+import worker from '../server/worker.mjs'
+
+const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate',
+  'achievement-events', 'achievement-size', 'threat', 'heavy']
+const logs = Object.fromEntries(scenarios.map(name => [name,
+  execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
+    {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
+// The final capture is completed and deliberately omits unfinished criteria.
+logs.challenges = logs.basic.slice(0, logs.basic.findLastIndex(line => line.includes(' legacyChallenges 1/')))
+// Only three high-volume inventory copies are excluded. Compare every other nested field.
+function expectedSections(sections, version) {
+  const expected = structuredClone(data(sections))
+  if (version >= 10 && version < 30 && expected.bags) delete expected.bags.itemNames
+  if (version >= 10 && version < 24) {
+    if (expected.bags) delete expected.bags.gear
+    if (expected.bank) delete expected.bank.gear
+    for (const [, , detail] of expected.equip?.items ?? []) {
+      if (!detail) continue
+      if (version < 13) delete detail.itemLevel
+      for (const field of ['stats', 'suffixName', 'setID', 'setName']) delete detail[field]
+    }
+  }
+  return expected
+}
+
+const records = new Map()
+for (const line of logs.heavy) {
+  const [, seq, chunk] = line.match(/^FLK1 \S+ (\d+) recipes \d+\/\d+ \d+ (.*)$/) ?? []
+  if (seq) records.set(seq, (records.get(seq) ?? '') + chunk)
+}
+const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
+  const row = JSON.parse(text)
+  return [row.profession, row]
+}))
+assert.ok(heavyRecipes.Alchemy)
+assert.equal(Object.keys(heavyRecipes).length, 12)
+const input = JSON.stringify(logs)
+const run = tag => Object.fromEntries(execFileSync('python3', ['tests/legacy_addon.py', tag],
+  {input, encoding: 'utf8', maxBuffer: 16 << 20}).trim().split('\n').map(line => JSON.parse(line)))
+const {unexercised, ...current} = run('current')
+// Compare with the native capture *before* either whitelist, so a new field cannot
+// disappear from both sides of the assertion. ah.who only identifies a local saved scan.
+for (const {raw} of Object.values(current)) {
+  if (raw.sections.ah) delete raw.sections.ah.data.who
+}
+const token = 'synthetic'.padEnd(32, 'x')
+async function upload(requests) {
+  const stored = {}
+  const LIVE = {idFromName: () => '', get: () => ({put(doc, market) { stored[market ? 'market' : 'live'] = doc }})}
+  for (const path of ['/live', '/live/market']) {
+    const response = await worker.fetch(new Request('https://fixture.invalid' + path, {
+      method: 'PUT', headers: {Authorization: 'Bearer ' + token}, body: JSON.stringify(requests[path]),
+    }), {LIVE, WRITE_TOKEN: token})
+    assert.equal(response.status, 204)
+  }
+  return stored
+}
+
+const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
+for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.34', 'current']) {
+  test(tag + ' carries current addon observations through the Worker', async () => {
+    const batch = tag === 'current' ? current : run(tag)
+    if (tag === 'v0.4.34') {
+      // Require a harness case for every new schema field, including optional nested values.
+      const baseline = new Set(batch.unexercised)
+      assert.deepEqual(unexercised.filter(path => !baseline.has(path)), [], 'New fields need a positive addon fixture')
+      delete batch.unexercised
+    }
+    const version = tag === 'current' ? Infinity : Number(tag.split('.').at(-1))
+    const captures = {}
+    for (const [scenario, requests] of Object.entries(batch)) {
+      // Check the bytes leaving old PCs too. Server projection must not hide an addon privacy leak.
+      for (const [key, row] of Object.entries(requests['/live'].characters.fixture.recipes)) {
+        if (key.startsWith('!FLK1:')) {
+          assert.doesNotMatch(JSON.stringify(row), /Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer|Player-\d+-/)
+        }
+      }
+      if (scenario === 'heavy' && tag !== 'current') {
+        assert.deepEqual(data(requests['/live'].characters.fixture.recipes), heavyRecipes, 'helper trimmed recipe data')
+      }
+      const {live, market} = await upload(requests)
+      const character = live.characters.fixture
+      captures[scenario] = data(character.sections)
+      if (tag === 'current') assert.doesNotMatch(JSON.stringify(requests['/live']), /!FLK1:/)
+      const {raw, scans} = current[scenario]
+      if (scenario === 'travel-flights') {
+        assert.equal(character.sections.travel?.data.flights?.nodes.length, 3)
+      }
+      assert.doesNotMatch(JSON.stringify(live), /!FLK1:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
+      assert.deepEqual(data(character.sections), expectedSections(raw.sections, version), scenario)
+      assert.deepEqual(data(character.recipes), data(raw.recipes), scenario)
+      assert.deepEqual(character.client.data, raw.client.data, scenario)
+      // combatIdentity is the helper's local combat-log attribution input.
+      const unavailable = row => Object.keys(row.unavailable).filter(key => key !== 'combatIdentity').sort()
+      assert.deepEqual(unavailable(character), unavailable(raw), scenario)
+      assert.deepEqual(character.events.map(({kind, data}) => ({kind, data})),
+        raw.events.map(({kind, data}) => ({kind, data})), scenario)
+      assert.deepEqual(data(market.scans.fixture ?? {}), data(scans.fixture ?? {}), scenario)
+      if (scenario === 'threat') {
+        const result = companionQuery(null, live, 'my_combat', {}, live.updatedAt, {encounters: live.combat.encounters})
+        assert.deepEqual(result.encounters[0].threat, {maxPct: 100, aggroCount: 2, samples: 5})
+      }
+      if (scenario === 'replicate') assert.equal(market.scans.fixture.ahScan.data.items.length, 1000)
+      if (scenario === 'ah') assert.equal(market.scans.fixture.ahScanNeutral.data.market, 'neutral')
+    }
+    // Require positive evidence for every release, even if the harness changes.
+    const {basic, sales, mail, heavy} = captures
+    assert.equal(heavy.bags.items.length, 120)
+    assert.equal(heavy.bank.items.length, 882)
+    assert.equal(heavy.travel.flights.nodes.length, 25)
+    assert.equal(heavy.achievements.open.length, 40)
+    assert.ok(heavy.achievements.open.every(row => row.criteria.length === 3))
+    assert.equal(heavy.auctionResults.items.length, 30)
+    assert.equal(heavy.exploration.zones.length, 44)
+    assert.equal(heavy.legacyChallenges.items.length, 130)
+    if (version < 10 || version >= 24) {
+      assert.equal(heavy.equip.items.length + heavy.bags.gear.length, 30)
+      assert.equal(heavy.bank.gear.length, 30)
+    }
+    assert.equal(basic.player.name, 'Hunterx')
+    assert.equal(basic.quests.quests[0].objectives[0].have, 3)
+    assert.ok(basic.offers.nextWeeklyReset > basic.offers.npcs[0].since)
+    assert.ok(basic.pet.lastSeen.abilities.length && basic.pet.lastSeen.actionBar.length)
+    if (version < 10 || version >= 13) assert.equal(basic.equip.items[0][2].itemLevel, 63)
+    assert.equal(basic.stats.rangedHitModifier, 5.25)
+    if (version < 10 || version >= 24) {
+      assert.equal(basic.bags.gear[0][2].stats.agility, 18)
+      assert.equal(captures['bags-forever'].bank.gear[0][2].setID, 999)
+    }
+    assert.equal(captures['travel-flights'].meta.hearthCooldown.ready, true)
+    assert.equal(captures['travel-mage'].travel.options[0].reagentCount, 2)
+    assert.equal(sales.auctionPending.owned[0].gross, 700)
+    assert.ok(sales.auctionResults.items[0].deliveredAt && sales.auctionResults.pendingDeposits.length)
+    assert.equal(mail.mail.total, 60)
+    assert.equal(mail.auctionResults.items.find(item => item.status === 'bought').pricePaid, 1234)
+    assert.equal(basic.legacy.earned, 8)
+    assert.ok(basic.exploration.zones.some(zone => zone.explored.length))
+    assert.ok(captures.challenges.legacyChallenges.items.some(item => item.criteria?.length))
+    assert.ok(basic.legacyChallenges.items.some(item => item.date === 20261213))
+    assert.equal(captures['pvp-location'].pos.instanceID, 123)
+    assert.equal(captures['pvp-location'].pvp.rank, 7)
+    if (version < 10 || version >= 30) assert.equal(captures.feedback.bags.itemNames[9902453], '测试草药')
+    assert.equal(captures['achievement-events'].achievements.open[0].criteria[0].have, 1)
+    assert.equal(captures['achievement-size'].achievements.open.length, 100)
+  })
+}
+
+test('reserved records cannot override native data, inject other sections or expose unprojected text', () => {
+  const meta = {eventTime: 10, source: 'general.log'}
+  const keyOf = key => ('!FLK1:' + key).padEnd(121, '_')
+  const envelope = (key, body, count = 1) => ({...meta, data: {profession: keyOf(key), count,
+    recipes: [{name: JSON.stringify(body)}]}})
+  const travel = envelope('travel', {flights: {at: 10, nodes: [{id: 1, name: 'Port', guid: 'private'}]},
+    options: [{name: 'private'}], realm: 'private'})
+  const wire = {currentCharacter: 'owner', characters: {owner: {
+    sections: {travel: {...meta, data: {options: []}}, player: {...meta, data: {level: 60}}},
+    recipes: {[keyOf('travel')]: travel, [keyOf('player')]: envelope('player', {name: 'Owner', level: 1, realm: 'private'}),
+      [keyOf('mail')]: envelope('mail', {mails: [{kind: 'player', from: 'private'}]}),
+      [keyOf('__proto__')]: envelope('__proto__', {name: 'private'})},
+  }}}
+  const read = () => projectLive(wire).characters.owner
+  const restored = read()
+  assert.deepEqual(restored.sections.travel.data, {options: [], flights: {at: 10, nodes: [{id: 1, name: 'Port'}]}})
+  assert.deepEqual(restored.sections.player.data, {level: 60, name: 'Owner'})
+  assert.doesNotMatch(JSON.stringify(restored), /private|!FLK1:|mail/)
+  wire.currentCharacter = null
+  assert.equal(read().sections.player.data.name, undefined)
+  for (const bad of [{...travel, eventTime: 9}, envelope('travel', {}, 2), envelope('wrong', {flights: {at: 10}}),
+    {...meta, data: {profession: keyOf('travel'), count: 1, recipes: [{name: '{'}]}}]) {
+    wire.characters.owner.recipes[keyOf('travel')] = bad
+    assert.deepEqual(read().sections.travel.data, {options: []})
+  }
+  delete wire.characters.owner.sections.travel
+  wire.characters.owner.unavailable = {travel: {...meta, reason: 'collector_unavailable'}}
+  wire.characters.owner.recipes[keyOf('travel')] = travel
+  assert.equal(read().sections.travel, undefined)
+})
+
+test('early helpers can send an owner threat reading after the combat log has already uploaded', () => {
+  const summary = {id: 1084, at: 100, samples: 5, maxPct: 98, aggroCount: 1, unit: 'private'}
+  const live = projectLive({currentCharacter: 'fixture', characters: {fixture: {sections: {
+    threat: {source: 'general.log', eventTime: 100, data: summary},
+  }}}})
+  const encounters = [60, 101, 200].map(eventTime => ({id: 1084, eventTime, duration: 10, damage: 10, petDamage: 0, abilities: []}))
+  const result = companionQuery(null, live, 'my_combat', {}, 201, {encounters})
+  assert.deepEqual(result.encounters.map(row => row.threat), [null, {maxPct: 98, aggroCount: 1, samples: 5}, null])
+  assert.doesNotMatch(JSON.stringify(live), /private/)
+})

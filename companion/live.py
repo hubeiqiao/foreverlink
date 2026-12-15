@@ -601,6 +601,8 @@ class State:
             c['unavailable'][section] = {'reason': 'collector_unavailable', **meta}
         elif kind == 'recipes' and body.get('profession'):
             key = str(body['profession'])
+            if key.startswith('!FLK1:'):  # Old-helper supplement. This helper reads the native record.
+                return
             if newer(c['recipes'].get(key)):
                 return
             c['recipes'][key] = {'data': body, **meta}
