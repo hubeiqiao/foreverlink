@@ -3662,12 +3662,13 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.equal(bank.bank.as_of, new Date(bankAt * 1000).toISOString())
     await ask('character', {section: 'mail'})
     await ask('economy', {view: 'history', item: '123'})
-    await ask('combat', {view: 'encounters', instance: 'Onyxia'})
     const completed = await ask('character', {view: 'detail', section: 'questieCompleted'})
     assert.deepEqual(completed.questieCompleted, [10, 20])
     assert.equal(completed.questieCompleted_as_of, questieAt)
     assert.deepEqual(pulls, [])
 
+    await ask('combat', {view: 'encounters', instance: 'Onyxia'})
+    assert.equal(pulls.length, 1)
     const combat = await ask('combat', {view: 'encounters'})
     assert.deepEqual(combat.recentDamageTaken.rows.map(row => [row.npc, row.total]), [['Fixture Whelp', 90]])
     assert.equal(combat.recentDamageTaken.as_of, new Date((freshAt - 3) * 1000).toISOString())
@@ -4333,3 +4334,110 @@ await test('enrollment pressure pauses new accounts on both origins while existi
   assert.equal(reply.status, 200)
   assert.ok((await reply.json()).result)
 }, {CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example', CLOUD_GLOBAL_DAILY_UPLOADS: '4'}))
+
+await test('compact combat receipts preserve live sections, ownership, retention and upload limits', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const token = (await f.link(owner, client)).access_token
+  const id = 'fixture-a', at = Math.floor(Date.now() / 1000)
+  const end = {kind: 'encounter', key: 'end', source: 'general.log', eventTime: at - 12, data: {phase: 'end', id: 55}}
+  const capture = {version: 1, currentCharacter: id, updatedAt: at - 10, heartbeat: {gameRunning: true, at},
+    characters: {[id]: {sections: {stats: {source: 'general.log', eventTime: at - 20, data: {rangedCrit: 25}}}, events: [end]}}}
+  const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
+  const initial = await f.put('/live', owner.upload_token, capture)
+  assert.equal(initial.headers.get('X-ForeverLink-Combat'), '1')
+  assert.equal((await ask('encounters')).encounterSync.status, 'syncing')
+  const row = {id: 55, key: '55:9:1000', duration: 20, eventTime: at - 11.8, encounter: 'Fixture', damage: 20,
+    petDamage: 0, abilities: [], raid: {players: [{self: true, name: 'Fixture', damage: 20}], totals: {damage: 20}}}
+  const upload = (character, combatOwner = character) => f.put('/live/combat', owner.upload_token, {
+    version: 1, currentCharacter: character, characters: {[character]: {sections: {}}},
+    combat: {id: combatOwner, encounters: [row, {...row, key: 'expired', eventTime: at - 15 * 86400}]},
+  })
+  const receipt = await upload(id)
+  assert.equal(receipt.status, 204)
+  assert.equal(receipt.headers.get('X-ForeverLink-History-Excluded'), '1')
+  const result = await ask('encounters')
+  assert.equal(result.encounters.length, 1)
+  assert.equal(result.encounterSync, undefined)
+  assert.equal(result.feed.sectionObservations.stats.as_of, new Date((at - 20) * 1000).toISOString())
+  assert.equal(result.feed.uploadedAt, new Date((at - 10) * 1000).toISOString())
+  assert.equal((await ask('group')).encounter.key, row.key)
+  assert.equal((await upload('fixture-b')).status, 409)
+  assert.equal((await upload(id, 'fixture-b')).status, 400)
+  assert.equal((await upload(id)).status, 429)
+}, {CLOUD_DAILY_UPLOADS: '4'}))
+
+await test('latest group read drains a released helper batch hiding a newer fight, once after ACK', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const token = (await f.link(owner, client)).access_token
+  const id = 'fixture-a', at = Math.floor(Date.now() / 1000)
+  const name = '!FLK1:encounterEnd'.padEnd(121, '_')
+  const marker = {source: 'general.log', eventTime: at - 12,
+    data: {profession: name, count: 1, recipes: [{name: JSON.stringify({id: 55})}]}}
+  const capture = {version: 1, currentCharacter: id, updatedAt: at, heartbeat: {gameRunning: true, at, companionVersion: '0.4.32'},
+    characters: {[id]: {sections: {}, recipes: {[name]: marker}}}}
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const messages = []
+  socket.addEventListener('message', event => {
+    const msg = JSON.parse(event.data)
+    messages.push(msg.type)
+    if (msg.type !== 'pull') return
+    const doc = messages.includes('ack') ? {...capture, combat: {id, encounters: [
+      {id: 55, key: '55:9:1234', duration: 20, eventTime: at - 12, encounter: 'Fixture', abilities: [],
+        raid: {players: [{self: true, damage: 20}], totals: {damage: 20}}}]}} :
+      {...capture, farm: {id, events: [{key: 'older', eventTime: at - 200, kind: 'death', data: {}}]}}
+    socket.send(JSON.stringify({type: 'live', id: msg.id, doc}))
+  })
+  try {
+    const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
+    const group = await ask('group')
+    assert.equal(group.encounter?.key, '55:9:1234')
+    assert.equal(group.encounterSync, undefined)
+    assert.equal((await ask('encounters')).encounters.length, 1)
+    assert.deepEqual(messages.slice(0, 3), ['pull', 'ack', 'pull'])
+    assert.equal(messages.filter(x => x === 'pull').length, 2)
+  } finally { socket.close() }
+}))
+
+await test('one missing combat log entry cannot double every subsequent pull', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const token = (await f.link(owner, client)).access_token
+  const id = 'fixture-a', at = Math.floor(Date.now() / 1000)
+  const name = '!FLK1:encounterEnd'.padEnd(121, '_')
+  const marker = {source: 'general.log', eventTime: at - 20,
+    data: {profession: name, count: 1, recipes: [{name: JSON.stringify({id: 55})}]}}
+  const doc = {version: 1, currentCharacter: id, updatedAt: at - 8, heartbeat: {gameRunning: true, at: at - 8},
+    characters: {[id]: {sections: {}, recipes: {[name]: marker}}},
+    farm: {id, events: [{key: 'older', eventTime: at - 200, kind: 'death', data: {}}]}}
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  let pulls = 0
+  socket.addEventListener('message', event => {
+    const msg = JSON.parse(event.data)
+    if (msg.type !== 'pull') return
+    pulls++
+    socket.send(JSON.stringify({type: 'live', id: msg.id, doc}))
+  })
+  try {
+    const ask = async limit => (await (await f.mcp(token, 'tools/call',
+      {name: 'combat', arguments: {view: 'encounters', limit}})).json()).result.structuredContent
+    assert.equal((await ask(1)).encounterSync?.status, 'syncing')
+    assert.equal(pulls, 2)
+    assert.equal((await ask(2)).encounterSync?.status, 'syncing')
+    assert.equal(pulls, 3)
+    // 0.4.35 strips the supplement. A newer log cursor can prompt a check but cannot prove an end.
+    delete doc.characters[id].recipes
+    doc.sources = {combatlog: {lastLineAt: at - 10}}
+    assert.equal((await ask(3)).encounterSync, undefined)
+    assert.equal(pulls, 5)
+    doc.characters[id].sections.recentDamageTaken = {source: 'combatlog', eventTime: at - 9, data: {rows: []}}
+    doc.sources.combatlog.lastLineAt = at - 9
+    await ask(4)
+    assert.equal(pulls, 6)
+  } finally { socket.close() }
+}))

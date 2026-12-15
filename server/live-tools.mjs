@@ -225,6 +225,7 @@ const addonUpdates = [
   ['0.4.33', 'learned flight paths'],
   ['0.4.34', 'WoW folders linked by a sync tool'],
   ['0.4.35', 'new addon data delivered through older helpers'],
+  ['0.4.36', 'boss fights reported as soon as they end'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper

@@ -382,6 +382,37 @@ function recentDamage(c, now) {
     rows: rows.map(row => ({...row, lastAt: iso(row.lastAt)}))}
 }
 
+function encounterSync({c, encounters, raid, args, now, db, base}) {
+  if (args.encounter || args.offset > 0 || base.feed.status === 'game_closed') return
+  let end = c?.encounterEnd
+  for (const e of c?.events ?? []) {
+    if (e.kind !== 'encounter' || e.data?.phase !== 'end' || !Number.isFinite(e.eventTime) ||
+        !['general.log', 'general.log:clog', 'combatlog'].includes(e.source)) continue
+    if (!end || e.eventTime >= end.at) {
+      end = {id: e.data.id, at: e.eventTime, instance: e.data.instance, source: e.source}
+    }
+  }
+  if (!end || !Number.isSafeInteger(end.id) || end.at > now + 2 || now - end.at > 45 * 60) return
+  // The addon clock has whole seconds. A previous wipe on the same boss can be less than a
+  // minute earlier, so the much wider legacy threat join would hide a new attempt here.
+  if (raid?.latestCombatAt >= end.at - 2 || [...encounters, ...raid?.encounters ?? []].some(row =>
+    row.eventTime > end.at + 2 || (row.id === end.id && Math.abs(row.eventTime - end.at) <= 2))) return
+  const instance = end.instance ?? c?.sections?.player?.data?.instance?.name
+  if (blockedInstance(instance)) return
+  if (args.instance && ![instance, placeName(db, instance, undefined, 'instances')].some(name =>
+    instanceKey(name).includes(instanceKey(args.instance))) &&
+    !(instanceInfo(instance) && instanceInfo(instance)?.name === instanceInfo(args.instance)?.name)) return
+  const endedAt = iso(end.at)
+  const ageSeconds = Math.max(0, Math.round(now - end.at))
+  const delayed = ageSeconds > 120 || base.feed.status === 'capture_stale'
+  const source = end.source === 'combatlog' ? 'combat log' : 'addon'
+  const evidence = `The ${source} reported ENCOUNTER_END at ${endedAt}. `
+  return {status: delayed ? 'delayed' : 'syncing', endedAt, ageSeconds, retryAfterSeconds: 30,
+    explain: evidence + (delayed
+      ? 'The measured fight is still missing. Sync may be delayed or the log may be incomplete. Check again in about 30 s.'
+      : 'This fight is probably still syncing. Check again in about 30 s. Any earlier result is a different fight.')}
+}
+
 function combat({encounters, args, snapshot, base, db, c, now}) {
   const spellNames = {}
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
@@ -485,6 +516,10 @@ export function companionQuery(snapshot, live, name, args = {}, now = Date.now()
   const names = itemNames(c, char, args, null,
     {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh)})
   const view = {tools: {}, encounters: [], ...options, snapshot, live, args, now, id, char, c, base, names}
+  if (name === 'my_combat' || name === 'raid_combat') {
+    const sync = encounterSync(view)
+    if (sync) base.encounterSync = sync
+  }
   if (name === 'whoami') return onboarding(view)
   if (name === 'loadout_audit') return audit(view)
   if (name === 'raid_ready') return raidReady(view)

@@ -119,6 +119,7 @@ export function allowedOrigins(env) {
 
 export const uploads = new Map([
   ['/snapshot', 16 << 20], ['/questdb', 8 << 20], ['/live', 4 << 20], ['/live/market', 4 << 20],
+  ['/live/combat', 256 << 10],
 ])
 export const noStore = {'Cache-Control': 'no-store'}
 export const empty = (status, headers) => new Response(null, {status, headers: {...noStore, ...headers}})

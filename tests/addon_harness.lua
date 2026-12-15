@@ -805,6 +805,7 @@ end
 -- Threat: the stub fails loudly if the addon asks about any unit pair except the player against target/boss1-4.
 local threatClock, threatUnits, threatValues, threatReads = 1000, {}, {}, {}
 if scenario == "threat" then
+  function GetInstanceInfo() return "Fixture Raid", "raid", 9, "Normal", 40, 0, false, 123 end
   function GetTime() return threatClock end
   local exists = UnitExists
   function UnitExists(unit) return threatUnits[unit] or exists(unit) end

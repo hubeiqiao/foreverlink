@@ -8,7 +8,7 @@ test('advertised views, defaults and cached aliases use the resolved live pull p
   const immediate = {
     character: ['armory'], journal: ['attunements', 'news'],
     economy: ['income', 'price', 'history', 'listings', 'flips'],
-    activity: ['farm', 'dungeon'], combat: ['group'],
+    activity: ['farm', 'dungeon'],
   }
   for (const {name, inputSchema} of tools) {
     for (const view of inputSchema.properties.view?.enum ?? []) {
@@ -23,8 +23,11 @@ test('advertised views, defaults and cached aliases use the resolved live pull p
     assert.equal(resolve('character', {view: 'detail', section}), true, section)
   }
   assert.equal(resolve('my_combat'), true)
-  assert.equal(resolve('my_combat', {instance: 'Onyxia'}), false)
-  for (const name of ['price_history', 'my_auctions', 'raid_combat', 'dungeon_log', 'attunements', 'armory', 'official_news']) {
+  assert.equal(resolve('my_combat', {instance: 'Onyxia'}), true)
+  assert.equal(resolve('raid_combat'), true)
+  assert.equal(resolve('combat', {view: 'group', encounter: '1:9:1000'}), false)
+  assert.equal(resolve('combat', {view: 'group', offset: 15}), false)
+  for (const name of ['price_history', 'my_auctions', 'dungeon_log', 'attunements', 'armory', 'official_news']) {
     assert.equal(resolve(name), false, name)
   }
   assert.equal(resolve('activity'), false)

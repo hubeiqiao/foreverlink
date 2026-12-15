@@ -21,6 +21,7 @@ class HistoryOutbox:
         self.db.execute('CREATE TABLE IF NOT EXISTS quarantine (watermark INTEGER NOT NULL)')
         self.rejected = next(self.db.execute('SELECT watermark FROM quarantine'), (0,))[0]
         self.batch = None
+        self.check_combat = True
         self.next_expiry = 0
         self._expire_groups()
 
@@ -67,10 +68,40 @@ class HistoryOutbox:
                                 ((kind, key, json.dumps(row, ensure_ascii=False, separators=(',', ':')))
                                  for kind, rows in (('farm', farm), ('combat', combat))
                                  for key, row in rows.items()))
+        # attach() also runs while the socket is idle. Don't freeze that preview until a future
+        # pull: any in-flight receipt still covers only the sequence numbers it actually sent.
+        self.batch = None
+        if combat:
+            self.check_combat = True
         farm.clear()
         combat.clear()
-        if self.batch is not None and self.batch[1] == 0:
-            self.batch = None
+
+    def combat_batch(self):
+        """Newest fights first, independent of a full farm queue. No cursor advance across gaps."""
+        if not self.check_combat:
+            return None
+        self._expire_groups()
+        rows, sequences = [], []
+        size = 0
+        for seq, body in self.db.execute(
+                "SELECT seq, body FROM events WHERE kind = 'combat' AND seq > ? ORDER BY seq DESC LIMIT ?",
+                (self.rejected, BATCH_ROWS)):
+            size += len(body.encode('utf-8'))
+            if rows and size > BATCH_BYTES:
+                break
+            rows.append(json.loads(body))
+            sequences.append(seq)
+        if not rows:
+            self.check_combat = False
+            return None
+        return {'id': self.owner, 'encounters': rows}, sequences
+
+    def acknowledge_combat(self, sequences, excluded):
+        self.acknowledge(0, excluded)
+        with self.db:
+            self.db.executemany("DELETE FROM events WHERE kind = 'combat' AND seq = ?",
+                                ((seq,) for seq in sequences))
+        self.batch = None
 
     def attach(self, state):
         self._expire_groups()

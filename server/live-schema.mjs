@@ -375,6 +375,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
+  encounterEnd: ['id'],
   travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
@@ -428,6 +429,13 @@ function restoreSupplement(c, kind, row) {
   if (!positive(meta?.eventTime) || meta.source !== 'general.log' || name !== data?.profession ||
       !Array.isArray(parts) || parts.length !== data.count || !parts.length || parts.length > 66 ||
       !parts.every(p => typeof p?.name === 'string' && p.name.length <= 500)) return
+  if (kind === 'encounterEnd') {
+    if (parts.length !== 1) return
+    let end
+    try { end = JSON.parse(parts[0].name) } catch { return }
+    if (positive(end?.id)) c.encounterEnd = {id: end.id, at: meta.eventTime}
+    return
+  }
   const base = kind === 'hello' ? c.client : c.sections?.[kind]
   // A partial capture can only extend its matching native record. Never revive stale data.
   if (base ? base.eventTime !== meta.eventTime || base.lineTime > meta.lineTime : !standalone.has(kind)) return
@@ -473,7 +481,7 @@ export function projectLive(value) {
   for (const [id, c] of Object.entries(doc?.characters ?? {})) {
     const raw = value.characters[id]
     for (const kind of Object.keys(supplements)) {
-      if (kind === 'player' && id !== doc.currentCharacter) continue
+      if ((kind === 'player' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
     }

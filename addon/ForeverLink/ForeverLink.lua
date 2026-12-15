@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.35"
+local VERSION = "0.4.36"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -218,6 +218,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
+  encounterEnd = {"id"},
   travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
@@ -3130,8 +3131,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
   elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
     local name, difficulty, size, success = ...
+    local instance, instanceType = GetInstanceInfo()
     emit("encounter", { phase = event == "ENCOUNTER_START" and "start" or "end", id = arg1, name = name,
-      difficulty = difficulty, size = size, success = success == 1, at = time(), instance = select(1, GetInstanceInfo()) }, true)
+      difficulty = difficulty, size = size, success = success == 1, at = time(), instance = instance }, true)
+    -- Older helpers send current observations even when their queued encounter events are a batch behind.
+    -- Carry only the encounter number and the record timestamp, never a roster or combat identity.
+    if event == "ENCOUNTER_END" and (instanceType == "raid" or instanceType == "party") and type(arg1) == "number" then
+      supplement("encounterEnd", {id = arg1}, time(), activeSinks())
+    end
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
       threat = type(UnitDetailedThreatSituation) == "function" and type(arg1) == "number"

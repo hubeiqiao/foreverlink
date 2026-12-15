@@ -127,6 +127,9 @@ def note_pause(path, error):
         return 0
     if error.code == 429:
         http_detail(error)  # Cache the sanitized quota code before interpreting the deadline.
+        if error.cloud_code == 'live_interval' and (error.url or '').endswith('/live'):
+            # CloudUploader retries /live separately. This is not an account-wide cooldown.
+            return retry_after(error) or 2
     deadline = retry_after(error) if error.code in (429, 503) else None
     if deadline is not None:
         daily = getattr(error, 'cloud_code', '') in ('daily_request_quota', 'daily_upload_bytes')

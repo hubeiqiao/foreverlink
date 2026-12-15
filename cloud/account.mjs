@@ -52,6 +52,23 @@ const uploadFreshnessInterval = 60 * 60_000
 const fallbackInterval = (env, usage) => env.CLOUD_LIVE_MODE === 'polling' || Date.now() - (usage.lastQuestion ?? 0) <= recentQuestion
   ? liveInterval(env) : idleLiveInterval
 
+function combatGap(doc, combatRead, state) {
+  const owner = doc.currentCharacter
+  const character = doc.characters[owner]
+  if (!character || doc.farm?.id !== owner || !doc.farm.events?.length) return false
+  // The supplement is independent of the history queue. Without it, only a combat question
+  // warrants checking for a gap between the log cursor and the delivered activity batch.
+  const marker = character.encounterEnd?.at
+  const cursor = doc.sources?.combatlog?.lastLineAt
+  const hit = character.sections?.recentDamageTaken?.eventTime
+  const at = marker ?? (combatRead && cursor !== hit ? cursor : null)
+  const now = Date.now() / 1000
+  if (!at || at > now + 2 || at < now - 45 * 60) return false
+  if (doc.combat?.encounters?.some(row => row.eventTime >= at - 2)) return false
+  if (!marker && doc.farm.events.some(row => row.eventTime >= at - 2)) return false
+  return state.latestCombatAt(owner) < at - 2 ? `${owner}:${at}` : null
+}
+
 function characterLabel(doc) {
   const {name, job, level} = doc.characters[0] ?? {}
   const clipped = typeof name === 'string' && name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48)
@@ -108,6 +125,7 @@ function mcpResponse(message, origin, call, noteResult, metric) {
 export class CloudAccount extends DurableObject {
   #state
   #pull
+  #lastCombatCheck
   #exempt
   #recentReads = new Map()
 
@@ -683,25 +701,25 @@ export class CloudAccount extends DurableObject {
     return () => clearTimeout(timer)
   }
 
-  async #freshLive() {
+  async #freshLive(name) {
     const socket = this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
     if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
     if (this.#live().captureAge() <= liveFresh) return {outcome: 'fresh'}
     const started = performance.now()
-    const status = await this.#requestPull(socket)
+    const status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat')
     const waitMs = performance.now() - started
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
       : status === 'no_socket' ? status : 'timeout'
     return {outcome, waitMs, timedOut: status === 'timeout'}
   }
 
-  async #requestPull(socket) {
+  async #requestPull(socket, combat) {
     if (!this.#pull) {
       const id = random(12)
       let finish
       const done = new Promise(resolve => { finish = resolve })
       const cancelDeadline = this.livePullDeadline(finish)
-      this.#pull = {id, socket, done, finish}
+      this.#pull = {id, socket, done, finish, combat}
       try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish('no_socket') }
       try {
         const status = await done
@@ -715,7 +733,9 @@ export class CloudAccount extends DurableObject {
         cancelDeadline()
         this.#pull = undefined
       }
-    } else return this.#pull.done
+    }
+    if (combat) this.#pull.combat = true
+    return this.#pull.done
   }
 
   async webSocketMessage(socket, message) {
@@ -736,14 +756,24 @@ export class CloudAccount extends DurableObject {
       if (this.env.CLOUD_ENABLED !== '1' || this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
       const limited = await this.#admit('upload', size)
       if (limited) return limited
-      return this.#upload('/live', data.doc, account, false, true)
+      return this.#upload('/live', data.doc, account, false, pending)
     })
     const ok = result.status === 204
     const retry = Number(result.headers.get('Retry-After')) || undefined
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'ack', id: data.id, ok, status: result.status, retry,
       checkpoint: result.headers.get('X-ForeverLink-Live-Checkpoint') === '1',
       excluded: Number(result.headers.get('X-ForeverLink-History-Excluded')) || 0}))
-    if (pending?.id === data.id) pending.finish(ok)
+    // Older helpers pin an outbox batch until the ACK. The next ordered frame wakes the
+    // capture loop after that ACK. Share the original deadline and allow just one follow-up.
+    if (ok && pending === this.#pull && pending.gap && pending.gap !== this.#lastCombatCheck &&
+        !pending.followed && socket.readyState === WebSocket.OPEN) {
+      pending.followed = true
+      pending.id = random(12)
+      try {
+        socket.send(JSON.stringify({type: 'pull', id: pending.id}))
+        this.#lastCombatCheck = pending.gap
+      } catch { pending.finish(true) }
+    } else if (pending.id === data.id) pending.finish(ok)
     if (retry) socket.close(1000, 'Session ended')
   }
 
@@ -825,16 +855,19 @@ export class CloudAccount extends DurableObject {
     })}}
   }
 
-  async #upload(path, input, account, final = false, socket = false, checkpoint = false) {
+  async #upload(path, input, account, final = false, pull = null, checkpoint = false) {
     const upload = normalizeUpload(path, input, {hosted: true})
-    if (!upload) {
+    const combatOnly = path === '/live/combat'
+    if (!upload || (combatOnly && (!upload.doc.currentCharacter || upload.doc.currentCharacter !== upload.doc.combat?.id ||
+        !upload.doc.combat.encounters?.length))) {
       this.#noteUploadFailure(400, 'invalid_upload')
       return fail(400, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
     }
     const {kind, market, doc} = upload
     clean(doc)
     const state = this.#live()
-    const saved = kind ? await state.putDocument(kind, doc) : await state.put(doc, market, {checkpoint})
+    if (pull && !pull.followed) pull.gap = combatGap(doc, pull.combat, state)
+    const saved = kind ? await state.putDocument(kind, doc) : await state.put(doc, market, {checkpoint, combatOnly})
     if (saved === false) {
       this.#noteUploadFailure(409, 'outdated_upload')
       return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
@@ -852,9 +885,10 @@ export class CloudAccount extends DurableObject {
     }
     const headers = saved?.history ? {'X-ForeverLink-History-Excluded': String(saved.history.excluded)} : {}
     if (saved?.checkpoint) headers['X-ForeverLink-Live-Checkpoint'] = '1'
-    if (socket || path !== '/live') return empty(204, {...acceptGzip, ...headers})
+    if (pull || path !== '/live') return empty(204, {...acceptGzip, ...headers})
     const interval = fallbackInterval(this.env, this.#usage())
-    return empty(204, {...acceptGzip, ...headers, 'X-ForeverLink-Live-Interval': String(interval), 'X-ForeverLink-Pull': '1'})
+    return empty(204, {...acceptGzip, ...headers, 'X-ForeverLink-Live-Interval': String(interval), 'X-ForeverLink-Pull': '1',
+      'X-ForeverLink-Combat': '1'})
   }
 
   #mcpAccount(req, url) {
@@ -935,7 +969,7 @@ export class CloudAccount extends DurableObject {
     let reply
     const adapter = this.#adapter(async () => {
       if (pullNeeded) {
-        const pull = await this.#freshLive()
+        const pull = await this.#freshLive(name)
         metric?.pull(pull)
         if (pull.timedOut) {
           metric?.timedOut()
@@ -1018,7 +1052,7 @@ export class CloudAccount extends DurableObject {
         if (live && !final) usage.lastLive = Date.now()
         const limited = await this.#admit('upload', wire.byteLength, usage)
         if (limited) return limited
-        const response = await this.#upload(url.pathname, input, account, final, false,
+        const response = await this.#upload(url.pathname, input, account, final, null,
           req.headers.get('X-Cloud-Checkpoint') === '1')
         if (response.status !== 204) return response
         for (const [key, value] of Object.entries(this.#renew(req, account, hash))) response.headers.set(key, value)

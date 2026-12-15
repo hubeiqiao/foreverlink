@@ -63,7 +63,7 @@ async function upload(requests) {
 }
 
 const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
-for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.34', 'current']) {
+for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35', 'current']) {
   test(tag + ' carries current addon observations through the Worker', async () => {
     const batch = tag === 'current' ? current : run(tag)
     if (tag === 'v0.4.34') {
@@ -81,13 +81,13 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.34
           assert.doesNotMatch(JSON.stringify(row), /Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer|Player-\d+-/)
         }
       }
-      if (scenario === 'heavy' && tag !== 'current') {
+      if (scenario === 'heavy' && version < 35) {
         assert.deepEqual(data(requests['/live'].characters.fixture.recipes), heavyRecipes, 'helper trimmed recipe data')
       }
       const {live, market} = await upload(requests)
       const character = live.characters.fixture
       captures[scenario] = data(character.sections)
-      if (tag === 'current') assert.doesNotMatch(JSON.stringify(requests['/live']), /!FLK1:/)
+      if (version >= 35) assert.doesNotMatch(JSON.stringify(requests['/live']), /!FLK1:/)
       const {raw, scans} = current[scenario]
       if (scenario === 'travel-flights') {
         assert.equal(character.sections.travel?.data.flights?.nodes.length, 3)
@@ -103,6 +103,12 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.34
         raw.events.map(({kind, data}) => ({kind, data})), scenario)
       assert.deepEqual(data(market.scans.fixture ?? {}), data(scans.fixture ?? {}), scenario)
       if (scenario === 'threat') {
+        if (version < 35) {
+          const marker = character.encounterEnd
+          assert.equal(marker?.id, 1084)
+          assert.equal(marker.at, character.events.findLast(e => e.data.phase === 'end').eventTime)
+          assert.deepEqual(Object.keys(marker).sort(), ['at', 'id'])
+        }
         const result = companionQuery(null, live, 'my_combat', {}, live.updatedAt, {encounters: live.combat.encounters})
         assert.deepEqual(result.encounters[0].threat, {maxPct: 100, aggroCount: 2, samples: 5})
       }

@@ -29,8 +29,9 @@ const livePull = new Map(Object.entries({
   dungeon_log: false,
   raid_ready: true,
   loadout_audit: true,
-  my_combat: args => !args.instance,
-  raid_combat: false,
+  // Even a filtered list or the latest group view can be waiting on the helper's history queue.
+  my_combat: true,
+  raid_combat: args => !args.encounter && !(args.offset > 0),
   professions: true,
   send_feedback: false,
 }))

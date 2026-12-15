@@ -880,6 +880,7 @@ HEARTBEAT_UPLOAD = 90  # Compatibility with older Workers before they advertise 
 LIVE_SOFT_BYTES = 6 << 20  # after this much in a UTC day, upload at most every SLOW_INTERVAL
 LIVE_HARD_BYTES = 12 << 20  # then stop until midnight UTC, leaving room for snapshot uploads
 SLOW_INTERVAL = 120
+COMBAT_PUSH_SECONDS = 30
 
 
 def without_clock(state):
@@ -905,7 +906,10 @@ class CloudUploader(Uploader):
         self.fallback_upload_at = None
         self.live_receipt = 0
         self.history_excluded = 0
+        self.combat_supported = False
+        self.next_combat = 0
         self.next_attempt = 0
+        self.live_retry_at = 0
         self.retry_at = 0
         self.was_active = False
         self.usage_path, self.gzip_marker, self.pause = usage, gzip_marker, pause
@@ -988,7 +992,7 @@ class CloudUploader(Uploader):
         self.closing = running is False and (self.was_active or history_pending)
         self.was_active = self.was_active or active
         now = time.monotonic()
-        if now < self.retry_at or paused_for(self.pause):
+        if now < max(self.live_retry_at, self.retry_at) or paused_for(self.pause):
             return False
         connected = bool(active and self.socket and self.socket.connected)
         if connected:
@@ -1043,6 +1047,10 @@ class CloudUploader(Uploader):
                 self.gzip = False
                 if self.gzip_marker:
                     self.gzip_marker.unlink(missing_ok=True)
+            if error.code == 429 and error.url == self.origin + '/live' and getattr(error, 'cloud_code', '') == 'live_interval':
+                self.live_retry_at = time.monotonic() + (retry_after(error) or 2)
+                self.next_attempt = 0
+                raise
             wait = paused_for(self.pause)
             if wait or error.code in (429, 503):
                 # The persisted deadline uses wall time, which keeps advancing during sleep.
@@ -1058,6 +1066,32 @@ class CloudUploader(Uploader):
             self.last_content = content
         return sent
 
+    def push_combat(self, outbox, current):
+        """Send only unacknowledged fights, even when Cloud is waiting for a socket question."""
+        from sync import paused_for, permanent, retry_after
+
+        now = time.monotonic()
+        if (not self.combat_supported or current != outbox.owner or now < max(self.next_combat, self.retry_at)
+                or not outbox.check_combat or paused_for(self.pause) or self.used_today() >= LIVE_HARD_BYTES):
+            return
+        batch = outbox.combat_batch()
+        if not batch:
+            return
+        combat, sequences = batch
+        doc = project_upload({'version': 1, 'currentCharacter': current,
+                              'characters': {current: {'sections': {}}}, 'combat': combat})
+        self.next_combat = now + COMBAT_PUSH_SECONDS
+        try:
+            self.put('/live/combat', json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode())
+        except urllib.error.HTTPError as error:
+            if permanent(error):
+                # A rollback or refused compact payload must leave the normal /live path intact.
+                self.combat_supported = False
+            elif error.code in (429, 503) and not paused_for(self.pause):
+                self.retry_at = now + (retry_after(error) or 2)
+            raise
+        outbox.acknowledge_combat(sequences, self.history_excluded)
+
     def put(self, path, body):
         # Confirm the stop in the actual projected body before setting the header.
         closing = path == '/live' and self.closing and json.loads(body).get('heartbeat', {}).get('gameRunning') is False
@@ -1065,6 +1099,7 @@ class CloudUploader(Uploader):
         def from_server(headers):
             value = headers.get('X-ForeverLink-Live-Interval', '')
             if path == '/live':
+                self.combat_supported = headers.get('X-ForeverLink-Combat') == '1'
                 if value.isascii() and value.isdigit() and len(value) <= 3 and 30 <= int(value) <= 600:
                     self.interval = int(value)
                 self.adaptive = headers.get('X-ForeverLink-Pull') == '1'
@@ -1074,6 +1109,7 @@ class CloudUploader(Uploader):
                 self.live_receipt += 1
                 if closing:
                     self.was_active = False  # A later /live/market error cannot undo this receipt.
+            if path in ('/live', '/live/combat'):
                 excluded = headers.get('X-ForeverLink-History-Excluded') or '0'
                 self.history_excluded = int(excluded) if excluded.isascii() and excluded.isdigit() and len(excluded) < 6 else 0
             if self.renew:
@@ -1378,6 +1414,9 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                     capture['characters'] = {cid: {k: v for k, v in rows.items() if k != 'events'}
                                              for cid, rows in capture['characters'].items()}
                     live_socket.respond(capture_id, project_upload(capture), watermark)
+                    if capture.get('combat'):
+                        # Give this receipt a chance to arrive before spending another upload.
+                        uploader.next_combat = time.monotonic() + COMBAT_PUSH_SECONDS
             if state.changed:
                 snap = state.snapshot(include_market=False)
                 market = state.market_snapshot()
@@ -1435,6 +1474,8 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                             finally:
                                 if uploader.live_receipt != receipt:
                                     outbox.acknowledge(watermark, uploader.history_excluded)
+                            if not once:
+                                uploader.push_combat(outbox, state.current)
                         else:
                             sent = uploader.send(snap, market_body, market_digest)
                         if sent:

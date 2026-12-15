@@ -288,3 +288,26 @@ function groupViewSelectsEncounter() {
 }
 groupViewSelectsEncounter()
 console.log('companion tools: onboarding, loadout, raid, PvP and combat passed')
+
+{
+  const ended = {key: 'end', eventTime: now - 12, kind: 'encounter', source: 'general.log',
+    data: {id: 88, phase: 'end', instance: 'Fixture Raid'}}
+  const previous = {id: 88, instance: 'Fixture Raid', eventTime: now - 40, duration: 10, damage: 1, petDamage: 0, abilities: []}
+  const read = (event, rows, name = 'my_combat', args = {}) => callTool(name, args, {
+    owner: id, snapshot, live: {...live, updatedAt: now, characters: {[id]: {...c, events: [event]}}},
+    combat: {id, encounters: rows},
+  }, now).structuredContent
+  for (const name of ['my_combat', 'raid_combat']) {
+    const pending = read(ended, [previous], name)
+    assert.equal(pending.encounterSync?.status, 'syncing')
+    assert.equal(pending.encounterSync.endedAt, new Date((now - 12) * 1000).toISOString())
+    assert.equal(pending.encounterSync.retryAfterSeconds, 30)
+    assert.match(pending.encounterSync.explain, /still syncing/i)
+    assert.equal(read(ended, [{...previous, eventTime: now - 11.2}], name).encounterSync, undefined)
+    assert.equal(read({...ended, eventTime: now - 180}, [], name).encounterSync.status, 'delayed')
+    assert.equal(read({...ended, eventTime: now - 86400}, [], name).encounterSync, undefined)
+    assert.equal(read({...ended, data: {...ended.data, phase: 'start'}}, [], name).encounterSync, undefined)
+  }
+  assert.equal(read(ended, [], 'raid_combat', {encounter: 'older'}).encounterSync, undefined)
+  assert.equal(read(ended, [], 'my_combat', {instance: 'Elsewhere'}).encounterSync, undefined)
+}

@@ -377,16 +377,22 @@ export class LiveState extends DurableObject {
     }
   }
 
-  async put(doc, market = false, {checkpoint = false} = {}) {
+  async put(doc, market = false, {checkpoint = false, combatOnly = false} = {}) {
     const snapshot = await this.document('snapshot')
     const owner = snapshot?.characters?.[0]?.id ?? this.get(false)?.currentCharacter
     const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
     if (owner && ids.some(id => id !== owner)) return false
+    if (combatOnly && (!owner || doc.combat?.id !== owner)) return false
     const { sql } = this.ctx.storage
     const hasGroups = doc.combat?.encounters?.some(row => row?.raid)
     const saved = this.ctx.storage.transactionSync(() => {
       if (market) {
         return this.putMarket(doc)
+      }
+      if (combatOnly) {
+        // A history delta has no character sections or heartbeat. Never replace the live capture
+        // or advance its freshness just because a fight arrived.
+        return {history: this.#storeHistory({characters: doc.characters, combat: doc.combat})}
       }
       const embedded = takeMarket(doc)
       const previous = this.get(false)
@@ -401,32 +407,7 @@ export class LiveState extends DurableObject {
         const events = new Map([...known, ...deltas].map(event => [event.key, event]))
         character.events = [...events.values()].slice(-300)
       }
-      let excluded = 0
-      let historyReceived = false
-      const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
-      for (const spec of histories) delete doc[spec.field]
-      const accepted = {}
-      for (const spec of histories) {
-        const history = received[spec.source ?? spec.field]
-        const rows = history?.[spec.rows]
-        const owned = typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
-        if (spec.source) {
-          // A derived table (the group breakdown inside each combat encounter). Rows its source already excluded
-          // were counted there; a derived row rejected on its own is counted here, so nothing is dropped silently.
-          if (Array.isArray(rows) && owned) {
-            excluded += this.#appendHistory(spec, history.id, rows.filter(e => accepted[spec.source]?.has(e?.key))).excluded
-          }
-          continue
-        }
-        if (Array.isArray(rows) && rows.length) {
-          historyReceived = true
-          if (owned) {
-            const result = this.#appendHistory(spec, history.id, rows)
-            excluded += result.excluded
-            accepted[spec.field] = result.accepted
-          } else excluded += rows.length
-        }
-      }
+      const history = this.#storeHistory(doc)
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
         // Move pre-split rows before the first small state replaces them.
         if (!embedded && !this.read('m*')) {
@@ -441,7 +422,7 @@ export class LiveState extends DurableObject {
         const checkpointDue = !this.checkpointContent || Date.now() - this.lastCheckpoint >= checkpointInterval
         const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
         this.saveCapture(content, {heartbeat, updatedAt, generation}, persist)
-        result = {checkpoint: persist, ...(historyReceived ? {history: {excluded}} : {})}
+        result = {checkpoint: persist, ...(history ? {history} : {})}
       } else {
         this.replace('s', JSON.stringify(doc))
       }
@@ -453,6 +434,36 @@ export class LiveState extends DurableObject {
       await this.ctx.blockConcurrencyWhile(() => this.#scheduleRaids(this.pruneRaids()))
     }
     return saved
+  }
+
+  #storeHistory(doc) {
+    let excluded = 0
+    let historyReceived = false
+    const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
+    for (const spec of histories) delete doc[spec.field]
+    const accepted = {}
+    for (const spec of histories) {
+      const history = received[spec.source ?? spec.field]
+      const rows = history?.[spec.rows]
+      const owned = typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
+      if (spec.source) {
+        // A derived table (the group breakdown inside each combat encounter). Rows its source already excluded
+        // were counted there; a derived row rejected on its own is counted here, so nothing is dropped silently.
+        if (Array.isArray(rows) && owned) {
+          excluded += this.#appendHistory(spec, history.id, rows.filter(e => accepted[spec.source]?.has(e?.key))).excluded
+        }
+        continue
+      }
+      if (Array.isArray(rows) && rows.length) {
+        historyReceived = true
+        if (owned) {
+          const result = this.#appendHistory(spec, history.id, rows)
+          excluded += result.excluded
+          accepted[spec.field] = result.accepted
+        } else excluded += rows.length
+      }
+    }
+    return historyReceived ? {excluded} : null
   }
 
   #appendHistory({table, limit, bytes, pack}, id, events) {
@@ -498,6 +509,11 @@ export class LiveState extends DurableObject {
 
   getCombat(id = null) { return this.#getHistory(histories[1], id) }
 
+  latestCombatAt(id) {
+    const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
+    return this.ctx.storage.sql.exec('SELECT max(at) AS latest FROM combat_event WHERE owner = ? AND at >= ?', id, cutoff).one().latest
+  }
+
   // One owner's latest group breakdowns (at most 10), plus the requested encounter key when it is older.
   getRaid(id = null, key = null) {
     const {sql} = this.ctx.storage
@@ -509,7 +525,7 @@ export class LiveState extends DurableObject {
     if (typeof key === 'string' && !rows.some(row => row.key === key)) {
       rows.push(...sql.exec('SELECT key, json FROM raid_event WHERE at >= ? AND owner = ? AND key = ?', cutoff, id, key).toArray())
     }
-    return {id, encounters: rows.map(row => ({...JSON.parse(row.json), key: row.key}))}
+    return {id, latestCombatAt: this.latestCombatAt(id), encounters: rows.map(row => ({...JSON.parse(row.json), key: row.key}))}
   }
 
   historyStatus(id = null) {
