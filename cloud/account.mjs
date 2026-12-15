@@ -39,7 +39,14 @@ const captureReads = new Set(['whoami', 'summary', 'character', 'live_status', '
 const orderedKeys = (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value
 const batchSize = {read: 8, protocol: 8, upload: 4, status: 12}
-const accountRequestLimit = {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 120}
+// Daily allowance per account, by plan. Only tools/call spends the read (question) lane, so that is the
+// unit a plan sells. Free accounts also draw on the service-wide pool; every other plan (exempt today,
+// paid later) is bounded by its own allowance only, so free traffic can never lock a paying account out.
+const planAllowance = {
+  free: {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 120, bytes: byteLimit},
+  exempt: {read: env => Math.max(questionLimit(env), 5_000), protocol: protocolLimit,
+    upload: env => Math.max(uploadLimit(env), 5_000), status: () => 120, bytes: env => Math.max(byteLimit(env), 256 << 20)},
+}
 function mcpQuotaMessage(lane, seconds, shared = false) {
   const hours = Math.ceil(seconds / 3600)
   const wait = `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`
@@ -136,6 +143,9 @@ export class CloudAccount extends DurableObject {
     // Compare IDs so a hibernating socket gets the same allowance even without a caller supplying the name.
     this.#exempt = exemptAccounts(env).some(id => ctx.id.equals(env.ACCOUNTS.idFromName(id)))
   }
+
+  // A paid plan will be read from the account record here.
+  #plan() { return this.#exempt ? 'exempt' : 'free' }
 
   ready() { return this.#kv.get('account') === undefined }
 
@@ -811,8 +821,9 @@ export class CloudAccount extends DurableObject {
 
   async #admit(lane, bytes, usage = this.#usage(), question = false) {
     const reset = Math.max(1, Math.ceil(((usage.day + 1) * day - Date.now()) / 1000))
-    const elevated = this.#exempt && (lane === 'read' || lane === 'upload')
-    const limit = Math.max(accountRequestLimit[lane](this.env), elevated ? 5_000 : 0)
+    const plan = this.#plan()
+    const allowance = planAllowance[plan]
+    const limit = allowance[lane](this.env)
     const remaining = limit - (usage[lane] ?? 0)
     const mcpLane = lane === 'read' || lane === 'protocol'
     const quota = (error, message) => {
@@ -824,12 +835,12 @@ export class CloudAccount extends DurableObject {
         : 'Daily request quota reached. It resets at midnight UTC.'
       return quota('daily_request_quota', message)
     }
-    if (lane === 'upload' && usage.bytes + bytes > Math.max(byteLimit(this.env), elevated ? 256 << 20 : 0)) {
+    if (lane === 'upload' && usage.bytes + bytes > allowance.bytes(this.env)) {
       return quota('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.')
     }
     const leases = usage.leases ??= {}
     const lease = leases[lane] ??= {requests: 0, bytes: 0}
-    if (lease.requests < 1 || lease.bytes < bytes) {
+    if (plan === 'free' && (lease.requests < 1 || lease.bytes < bytes)) {
       const wanted = lease.requests ? 0 : Math.min(batchSize[lane], remaining)
       const needed = Math.max(0, bytes - lease.bytes)
       const target = needed ? Math.max(needed, 512 << 10) : 0
@@ -837,14 +848,16 @@ export class CloudAccount extends DurableObject {
       if (budget.error) {
         const message = mcpLane ? mcpQuotaMessage(lane, budget.retry, true)
           : 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.'
-        return fail(503, budget.error, message, {'Retry-After': String(budget.retry)})
+        return fail(503, budget.error, message, {'Retry-After': String(budget.retry), 'X-Cloud-Quota-Lane': lane})
       }
       if (usage.day !== budget.day) return this.#admit(lane, bytes, this.#usage(), question)
       lease.requests += budget.requests
       lease.bytes += budget.bytes
     }
-    lease.requests--
-    lease.bytes -= bytes
+    if (plan === 'free') {
+      lease.requests--
+      lease.bytes -= bytes
+    }
     usage[lane] = (usage[lane] ?? 0) + 1
     if (lane === 'upload') {
       usage.bytes += bytes
@@ -915,9 +928,6 @@ export class CloudAccount extends DurableObject {
   }
 
   async #mcp(req, url, account, message) {
-    // Method names only (no arguments or results), to see which requests spend the protocol lane.
-    console.log(JSON.stringify({mcp: typeof message?.method === 'string' ? message.method.slice(0, 40) : 'none',
-      client: req.headers.get('X-Cloud-Client') ?? 'other'}))
     const call = message?.method === 'tools/call'
     const params = message?.params
     const args = params?.arguments

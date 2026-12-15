@@ -1821,9 +1821,15 @@ await test('only tool calls spend questions and protocol has its own daily limit
   const notification = await f.post('/mcp', JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
     auth(tokens.access_token), 'application/json')
   assert.equal(notification.status, 202)
+  // ChatGPT probes server/discover before each connection. It and notifications are answered at the
+  // edge, so they never reach the account or spend its protocol allowance.
+  const discover = await f.post('/mcp', JSON.stringify({jsonrpc: '2.0', id: 'd1', method: 'server/discover'}),
+    auth(tokens.access_token), 'application/json')
+  assert.equal(discover.status, 200)
+  assert.deepEqual(await discover.json(), {jsonrpc: '2.0', id: 'd1', error: {code: -32601, message: 'Unknown method'}})
   const stub = await f.account(owner.account_id)
   const {usage} = (await stub.inspect()).data
-  assert.equal(usage.protocol, 5)
+  assert.equal(usage.protocol, 4)
   assert.equal(usage.read, 0)
   assert.equal(usage.lastQuestion, undefined)
 
@@ -1847,7 +1853,11 @@ await test('only tool calls spend questions and protocol has its own daily limit
   await stub.expire('usage', {day: usage.day - 1})
   assert.equal((await mcp('ping')).status, 200)
   assert.equal((await mcp('tools/call', sources)).status, 200)
-}, {CLOUD_DAILY_QUESTIONS: '1', CLOUD_DAILY_PROTOCOL: '6'}))
+  assert.equal((await mcp('ping')).status, 200)
+  assert.equal((await stub.inspect()).data.usage.protocol, 2)
+  assert.equal((await f.post('/mcp', JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
+    auth('a.invalid'), 'application/json')).status, 401)
+}, {CLOUD_DAILY_QUESTIONS: '1', CLOUD_DAILY_PROTOCOL: '5'}))
 
 await test('only the allowlisted account exceeds the normal question, upload and byte limits', () => runtime(async f => {
   const owner = await seedExemptAccount(f)
@@ -1875,42 +1885,46 @@ await test('only the allowlisted account exceeds the normal question, upload and
   assert.equal((await bytesCapped.json()).error, 'daily_upload_bytes')
 }, exemptVars))
 
-await test('exempt and regular accounts share each service-wide MCP budget', () => runtime(async f => {
+await test('free accounts share each service-wide budget and other plans are not locked out by it', () => runtime(async f => {
   const owner = await seedExemptAccount(f)
-  const normal = await f.signUp()
+  const [normal, other] = [await f.signUp(), await f.signUp()]
   const client = await (await f.register(callbacks[0])).json()
   const a = (await f.link(owner, client)).access_token
   const b = (await f.link(normal, client)).access_token
+  const c = (await f.link(other, client)).access_token
   assert.equal((await f.put('/snapshot', normal.upload_token, fixtures.b)).status, 204)
-  const uploadCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
+  const uploadCapped = await f.put('/snapshot', other.upload_token, fixtures.a)
   assert.equal(uploadCapped.status, 503)
   assert.equal((await uploadCapped.json()).error, 'global_daily_requests')
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
 
-  assert.equal((await f.mcp(a, 'tools/list')).status, 200)
-  const protocolCapped = await f.mcp(b, 'ping')
+  assert.equal((await f.mcp(b, 'tools/list')).status, 200)
+  const protocolCapped = await f.mcp(c, 'ping')
   assert.equal(protocolCapped.status, 503)
   const protocolQuota = await protocolCapped.json()
   assert.equal(protocolQuota.error, 'global_daily_requests')
   assert.match(protocolQuota.error_description, /ForeverLink daily service-wide protocol request limit/)
+  assert.equal((await f.mcp(a, 'ping')).status, 200)
 
   assert.equal((await f.mcp(b, 'tools/call', sources)).status, 200)
-  const questionCapped = await f.mcp(a, 'tools/call', sources)
+  const questionCapped = await f.mcp(c, 'tools/call', sources)
   assert.equal(questionCapped.status, 503)
   assert.ok(Number(questionCapped.headers.get('Retry-After')) > 0)
   const questionQuota = await questionCapped.json()
   assert.equal(questionQuota.error, 'global_daily_requests')
   assert.match(questionQuota.error_description, /service-wide question limit.*Do not retry before the Retry-After time/)
+  assert.equal((await f.mcp(a, 'tools/call', sources, exemptId)).status, 200)
 }, {...exemptVars, CLOUD_GLOBAL_DAILY_QUESTIONS: '1', CLOUD_GLOBAL_DAILY_PROTOCOL: '1', CLOUD_GLOBAL_DAILY_UPLOADS: '1'}))
 
-await test('global byte budget is shared across accounts', async () => {
+await test('global byte budget is shared across free accounts', async () => {
   const bytes = Buffer.byteLength(JSON.stringify(fixtures.a))
   await runtime(async f => {
-    const [a, b] = [await f.signUp(), await seedExemptAccount(f)]
+    const [a, b] = [await f.signUp(), await f.signUp()]
     assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
     const reply = await f.put('/snapshot', b.upload_token, fixtures.b)
     assert.equal(reply.status, 503)
     assert.equal((await reply.json()).error, 'global_daily_bytes')
-  }, {...exemptVars, CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
+  }, {CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
 })
 
 await test('default account upload quota is capped at 16 MiB', () => runtime(async f => {

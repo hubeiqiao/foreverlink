@@ -7,7 +7,7 @@ import {iconPath, iconResponse} from '../server/icons.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
-import {accountStub, bearer, bodyFields, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
+import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
   rateLimited, redirectProvider, registrationProvider, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
@@ -910,6 +910,27 @@ function metadata(path, origin) {
   }
 }
 
+// Accounts only answer methods that need them. Notifications and methods ForeverLink does not
+// implement (ChatGPT probes server/discover before every connection) get the same reply here,
+// so they spend no account quota or Durable Object request. Revocation still applies to every
+// method that returns data, because those reach the account.
+const accountMethods = new Set(['initialize', 'tools/list', 'tools/call', 'resources/list', 'resources/read', 'ping'])
+function staticMcp(wire, agent) {
+  let message
+  try { message = JSON.parse(new TextDecoder().decode(wire)) } catch { return null }
+  const method = message !== null && typeof message === 'object' && !Array.isArray(message) && typeof message.method === 'string'
+    ? message.method : null
+  const notification = method !== null && message.id === undefined
+  const unknown = method !== null && !accountMethods.has(method) && (message.id === null || Number.isFinite(message.id) ||
+    (typeof message.id === 'string' && message.id.length <= 128))
+  console.log(JSON.stringify({mcp: method ? method.slice(0, 40) : 'none', client: clientFamily(agent),
+    edge: notification || unknown}))
+  if (notification) return empty(202)
+  if (!unknown) return null
+  return new Response(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Unknown method'}}), {
+    headers: {...noStore, 'Content-Type': 'application/json; charset=utf-8'}})
+}
+
 async function data(req, env, url) {
   const isMcp = url.pathname === '/mcp'
   const socket = url.pathname === '/live/socket'
@@ -943,8 +964,16 @@ async function data(req, env, url) {
   if (amount > limit) return empty(413)
   const encoding = (req.headers.get('Content-Encoding') ?? '').trim().toLowerCase()
   if (!isMcp && !['', 'identity', 'gzip'].includes(encoding)) return fail(415, 'invalid_request', 'Check the request format and size.')
-  return stub.fetch(new Request(url.origin + url.pathname, {method: req.method,
-    body: req.method === 'GET' || req.method === 'HEAD' ? null : req.body,
+  let body = req.method === 'GET' || req.method === 'HEAD' ? null : req.body
+  if (isMcp && req.method === 'POST') {
+    let wire
+    try { wire = await boundedBody(req, limit) }
+    catch (error) { return empty(error instanceof InputError ? error.status : 400) }
+    const answer = staticMcp(wire, req.headers.get('User-Agent'))
+    if (answer) return answer
+    body = wire
+  }
+  return stub.fetch(new Request(url.origin + url.pathname, {method: req.method, body,
     // Keep payload streaming at the edge. The account bounds, decodes and validates it once.
     headers: {'X-Cloud-Hash': proof.hash, 'X-Cloud-Grant': proof.grant, ...owner, 'X-Cloud-Encoding': encoding,
       ...(isMcp ? {'X-Cloud-Client': clientFamily(req.headers.get('User-Agent'))} : {}),
@@ -1030,7 +1059,7 @@ export default {
       }
       const outcome = toolError ? 'tool_error' : response.status === 429 ? 'limited'
         : response.status >= 500 ? 'error' : response.status >= 400 ? 'rejected' : 'success'
-      const lane = response.status === 429 && (quota === 'edge_rate_limit' ? 'edge' : quotaLanes.has(quotaLane) ? quotaLane : null)
+      const lane = [429, 503].includes(response.status) && (quota === 'edge_rate_limit' ? 'edge' : quotaLanes.has(quotaLane) ? quotaLane : null)
       console.log({route: path, outcome, ...(quota ? {quota} : {}), ...(lane ? {lane} : {}),
         latency: latency(Date.now() - started), version: version(env)})
     }
