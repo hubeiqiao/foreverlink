@@ -1,5 +1,6 @@
 """Windows-only paths exercised with synthetic data (issue #1): SID lookup, hidden consoles and Cloud gear sync."""
 from contextlib import nullcontext, redirect_stderr
+import ctypes
 from functools import partial
 from io import StringIO
 import json
@@ -10,12 +11,13 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 import cloud_client
 import live
 import processes
+import wow_paths
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
 SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
@@ -97,6 +99,137 @@ class WindowsSidTest(unittest.TestCase):
                     cloud_client.write_private_config(path, {'cloud_token': TOKEN})
             self.assertEqual(path.read_text(encoding='utf-8'), 'existing')
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+
+class WindowsLinkTests(unittest.TestCase):
+    def setUp(self):
+        self.kernel, self.security = Mock(), Mock()
+        self.kernel.CreateFileW.return_value = 77
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.target = Path(scratch.name).resolve()
+        probe = patch('tempfile.NamedTemporaryFile', wraps=tempfile.NamedTemporaryFile)
+        self.probe = probe.start()
+        self.addCleanup(probe.stop)
+        self.owner = SID
+        self.enabled = False
+
+        def attributes(handle, kind, buffer, size):
+            buffer._obj[0] = 16  # FILE_ATTRIBUTE_DIRECTORY
+            return 1
+
+        def get_owner(handle, kind, flags, owner, *args):
+            self.assertEqual((handle.value, kind, flags), (77, 1, 1))
+            owner._obj.value = 123
+            return 0
+
+        def stringify(owner, text):
+            text._obj.value = self.owner
+            return 1
+
+        def membership(token, owner, enabled):
+            self.assertIsNone(token)
+            self.assertEqual(owner.value, 123)
+            self.assertFalse(self.kernel.LocalFree.called, 'owner pointer outlived its security descriptor')
+            enabled._obj.value = self.enabled
+            return 1
+
+        self.kernel.GetFileInformationByHandleEx.side_effect = attributes
+        self.security.GetSecurityInfo.side_effect = get_owner
+        self.security.ConvertSidToStringSidW.side_effect = stringify
+        self.security.CheckTokenMembership.side_effect = membership
+        for mock in (patch('ctypes.WinDLL', create=True,
+                           side_effect=lambda name, **kw: self.kernel if name == 'kernel32' else self.security),
+                     patch('wow_paths.current_sid', return_value=SID)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_writable_sync_folder_works_even_when_reopening_the_directory_is_denied(self):
+        # windows-latest denied FILE_ADD_FILE on the directory handle even though
+        # the same process could create files inside the resolved target.
+        self.kernel.ReOpenFile.side_effect = PermissionError(13, 'Access denied')
+        existing = self.target / 'keep.tmp'
+        existing.write_bytes(b'existing')
+        with wow_paths.windows_folder(self.target, owned=True):
+            self.probe.assert_called_once()
+            self.assertEqual(self.probe.call_args.kwargs['dir'], self.target)
+            self.kernel.CloseHandle.assert_not_called()
+            self.assertEqual(list(self.target.iterdir()), [existing])
+            self.assertEqual(existing.read_bytes(), b'existing')
+        self.kernel.CloseHandle.assert_called_once_with(77)
+
+    def test_ordinary_folders_do_not_check_owner_or_request_write_access(self):
+        with wow_paths.windows_folder('C:/Program Files/World of Warcraft/_forever_/Interface/AddOns'):
+            pass
+        self.assertEqual(self.kernel.CreateFileW.call_args.args[1], 0x80)
+        self.security.GetSecurityInfo.assert_not_called()
+        self.probe.assert_not_called()
+
+    def test_enabled_admin_can_use_admin_owned_sync_target_but_not_private_config(self):
+        self.owner, self.enabled = 'S-1-5-32-544', True
+        with wow_paths.windows_folder(self.target, owned=True):
+            pass
+        self.security.CheckTokenMembership.assert_called_once()
+        self.assertFalse(wow_paths.windows_owned(77))
+        self.assertEqual(self.security.CheckTokenMembership.call_count, 1)
+        self.probe.assert_called_once()
+
+    def test_disabled_admin_sid_is_not_membership(self):
+        self.owner = 'S-1-5-32-544'
+        with self.assertRaisesRegex(PermissionError, 'Administrators'):
+            with wow_paths.windows_folder(self.target, owned=True):
+                self.fail('disabled token accepted')
+        self.probe.assert_not_called()
+
+    def test_another_owner_is_rejected_even_if_the_user_is_an_admin(self):
+        self.owner, self.enabled = 'S-1-5-18', True
+        with self.assertRaisesRegex(PermissionError, 'owner'):
+            with wow_paths.windows_folder(self.target, owned=True):
+                self.fail('unrelated owner accepted')
+        self.probe.assert_not_called()
+        self.security.CheckTokenMembership.assert_not_called()
+
+    def test_win32_errors_preserve_the_failing_check_and_status(self):
+        def win_error(code):
+            error = PermissionError(13, 'Access denied')
+            error.winerror = code
+            return error
+
+        with patch('ctypes.WinError', create=True, side_effect=win_error), \
+                patch('ctypes.get_last_error', create=True, return_value=5):
+            self.security.GetSecurityInfo.side_effect = None
+            self.security.GetSecurityInfo.return_value = 1314
+            with self.assertRaises(PermissionError) as failed:
+                with wow_paths.windows_folder(self.target, owned=True):
+                    self.fail('owner lookup failure accepted')
+            self.assertIn('GetSecurityInfo', wow_paths.failure_detail(failed.exception))
+            self.assertIn('WinError 1314', wow_paths.failure_detail(failed.exception))
+            self.security.GetSecurityInfo.return_value = 0
+            self.probe.side_effect = win_error(5)
+            with self.assertRaises(PermissionError) as denied:
+                with wow_paths.windows_folder(self.target, owned=True):
+                    self.fail('write probe failure accepted')
+            self.assertIn('temporary file', wow_paths.failure_detail(denied.exception))
+            self.assertIn('WinError 5', wow_paths.failure_detail(denied.exception))
+
+    def test_both_accepted_owners_still_need_write_access(self):
+        self.enabled = True
+        self.probe.side_effect = PermissionError(13, 'Permission denied')
+        for self.owner in (SID, 'S-1-5-32-544'):
+            self.kernel.reset_mock()
+            with self.subTest(owner=self.owner), self.assertRaisesRegex(PermissionError, 'write'):
+                with wow_paths.windows_folder(self.target, owned=True):
+                    self.fail('read-only folder accepted')
+            self.kernel.CloseHandle.assert_called_once_with(77)
+
+    def test_temporary_file_cleanup_failure_rejects_the_target_and_releases_the_handle(self):
+        self.probe.return_value = MagicMock()
+        self.probe.return_value.__exit__.side_effect = PermissionError(13, 'Permission denied')
+        with self.assertRaisesRegex(PermissionError, 'temporary file') as failed:
+            with wow_paths.windows_folder(self.target, owned=True):
+                self.fail('temporary file cleanup failure accepted')
+        self.assertIn('Errno 13', wow_paths.failure_detail(failed.exception))
+        self.kernel.CloseHandle.assert_called_once_with(77)
 
 
 @unittest.skipUnless(os.name == 'nt', 'needs Windows')

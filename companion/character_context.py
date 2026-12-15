@@ -507,15 +507,17 @@ def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
 
 
 def read_character_context(saved, addons, read, realm, faction, now, completed=None, observations=(), job=None,
-                           level=None, *, name, realm_name):
+                           level=None, *, name, realm_name, metadata=Path.stat):
     result = {'saved_at': {}}
 
     def load(name, *sections):
         path = saved / f'{name}.lua'
-        if not path.is_file():
+        try:
+            modified = metadata(path).st_mtime
+        except FileNotFoundError:
             return {}
         for section in sections:
-            result['saved_at'][section] = stamp(path)
+            result['saved_at'][section] = datetime.fromtimestamp(modified, timezone.utc).isoformat()
         return read(path)
 
     journal = load('Journalator', 'ledger')

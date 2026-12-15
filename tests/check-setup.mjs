@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {spawnSync} from 'node:child_process'
 import {homedir, tmpdir} from 'node:os'
 import {dirname, join, win32} from 'node:path'
 import {Readable, Writable} from 'node:stream'
@@ -10,7 +11,7 @@ import {createConfig, discoverGame, findPython, planClaudeConfig, setup} from '.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const claudeName = 'claude_desktop_config.json'
 
-function fixture(t) {
+function fixture(t, {normalizeCase = false} = {}) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'ForeverLink Setup '))
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}))
   const repo = join(dir, 'ForeverLink')
@@ -46,6 +47,15 @@ function fixture(t) {
         output: new Writable({write(chunk, encoding, callback) { output.push(String(chunk)); callback() }}),
         run(command, args, settings) {
           calls.push({command, args, settings})
+          if (args.includes('--check-game-folders') || args.includes('--install-linked-addon')) {
+            const check = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+              [join(root, 'installer/foreverlink_setup.py'), ...args.slice(1)], {encoding: 'utf8'})
+            // Windows can expand short names or change casing between realpathSync and Path.resolve.
+            if (normalizeCase && args.includes('--check-game-folders')) {
+              check.stdout = check.stdout.replace('World of Warcraft', 'WORLD OF WARCRAFT')
+            }
+            return check
+          }
           if (args.includes('-c')) return {status: 0, stdout: JSON.stringify(join(dir, 'Python/python'))}
           if (args.includes('health')) return {status: health.cloudUpload ? 1 : 0, stdout: JSON.stringify({
             snapshot: true, companionHeartbeat: true, capture: 'saved-variables', unrelated: 'fixture-diagnostic', ...health,
@@ -149,6 +159,28 @@ test('setup installs the bundled addon and keeps other addons and a differing co
   assert.deepEqual(fs.readdirSync(f.addons).sort(), ['ForeverLink', 'OtherAddon'])
 })
 
+test('an ordinary AddOns folder keeps the original installer across Windows path spellings', async t => {
+  const f = fixture(t, {normalizeCase: true})
+  await f.invoke('', {yes: true})
+  assert.ok(!f.calls.some(({args}) => args.includes('--install-linked-addon')))
+  assert.ok(fs.existsSync(join(f.destination, 'ForeverLink.toc')))
+})
+
+test('source setup validates and installs through a sync folder and refuses a dangling link', async t => {
+  const f = fixture(t)
+  const sync = join(f.dir, 'Synced AddOns')
+  fs.renameSync(f.addons, sync)
+  fs.symlinkSync(sync, f.addons, 'junction')
+  await f.invoke('', {yes: true, dryRun: true})
+  assert.deepEqual(fs.readdirSync(sync), [])
+  await f.invoke('', {yes: true})
+  assert.deepEqual(fs.readdirSync(sync), ['ForeverLink'])
+  assert.ok(fs.existsSync(join(sync, 'ForeverLink/ForeverLink.toc')))
+  assert.ok(f.calls.some(({args}) => args.includes('--install-linked-addon')))
+  fs.renameSync(sync, sync + ' offline')
+  await assert.rejects(f.invoke('', {yes: true}), /AddOns.*missing.*local folder/)
+})
+
 test('new settings retain automatic discovery and existing settings are opaque', t => {
   const f = fixture(t)
   const file = join(f.repo, 'settings.fixture')
@@ -207,7 +239,7 @@ test('dry run plans local changes and never invokes a mutating command', async t
   assert.match(preview, /Would run npm run health/)
   assert.deepEqual(fs.readdirSync(f.dir, {recursive: true}).sort(), before)
   assert.equal(fs.readFileSync(f.claude, 'utf8'), '{}')
-  assert.ok(f.calls.every(({args}) => args.includes('-c')))
+  assert.ok(f.calls.every(({args}) => args.includes('-c') || args.includes('--check-game-folders')))
 })
 
 test('Cloudflare install, deployment, and upload require explicit approvals', async t => {
@@ -231,7 +263,7 @@ test('Cloudflare install, deployment, and upload require explicit approvals', as
   assert.match(cloudPreview, /Would run npm run deploy/)
   assert.match(cloudPreview, /Would run companion\/launch_agent\.py --install\./)
   assert.deepEqual(fs.readdirSync(f.dir, {recursive: true}).sort(), before)
-  assert.ok(f.calls.every(({args}) => args.includes('-c')))
+  assert.ok(f.calls.every(({args}) => args.includes('-c') || args.includes('--check-game-folders')))
 
   await f.invoke('2\ny\ny\n')
   assert.ok(f.calls.some(({args}) => args.includes('--install') && !args.includes('--local')))

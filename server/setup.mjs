@@ -30,7 +30,10 @@ function gameFolder(candidate, path, files, home) {
   const parent = path.basename(folder).toLowerCase() === '_forever_' ? path.dirname(folder) : folder
   const game = path.join(parent, '_forever_')
   const installMarkers = ['Interface/AddOns', 'WTF/Account', 'Wow.exe', 'WowClassic.exe', 'WowForever.exe']
-  if (installMarkers.some(marker => stat(files, path.join(game, marker)))) return files.realpathSync(game)
+  // Let the folder check explain broken links, even when the only installation marker is offline.
+  const linked = files.lstatSync && ['Interface', 'Interface/AddOns', 'WTF', 'WTF/Account']
+    .some(marker => stat(files, path.join(game, marker), false)?.isSymbolicLink())
+  if (linked || installMarkers.some(marker => stat(files, path.join(game, marker)))) return files.realpathSync(game)
   return null
 }
 
@@ -340,7 +343,14 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     note('ForeverLink dependencies', dryRun && needsInstall ? 'installation planned' : 'ready')
 
     const source = join(repo, 'addon', addonName)
-    const destination = join(game, 'Interface', 'AddOns', addonName)
+    function folderCheck(...args) {
+      const check = run(python, [join(repo, 'installer', 'foreverlink_setup.py'), '--game', game, ...args],
+        {cwd: repo, env: childEnv, windowsHide: true, encoding: 'utf8', timeout: 120000})
+      if (check.status !== 0) throw new SetupError(check.stderr?.trim() || 'Check your WoW folders and rerun setup.')
+      return check.stdout
+    }
+    const {linked, addons} = JSON.parse(folderCheck('--check-game-folders'))
+    const destination = linked ? join(addons, addonName) : join(game, 'Interface', 'AddOns', addonName)
     const installed = stat(fs, destination, false)
     if (sameAddon(source, destination)) {
       note('ForeverLink addon', 'already up to date')
@@ -354,7 +364,10 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       if (installed && !replace) {
         note('ForeverLink addon', 'existing copy kept')
       } else {
-        if (!dryRun) installAddon(source, destination, Boolean(replace))
+        if (!dryRun) {
+          if (linked) folderCheck('--install-linked-addon', addons, ...(replace ? ['--replace-addon'] : []))
+          else installAddon(source, destination, Boolean(replace))
+        }
         note('ForeverLink addon', dryRun ? 'copy planned' : 'installed')
       }
     }

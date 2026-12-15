@@ -23,6 +23,7 @@ import unicodedata
 import zlib
 from dataclasses import replace
 from pathlib import Path
+from wow_paths import save_info, UnsafeLink
 from combat_history import COMBAT_EVENTS, DAMAGE, ENCOUNTERS, RECENT_SECONDS, CombatHistory
 
 from character_context import character_matches, number, split_character_key
@@ -738,7 +739,7 @@ def apply_saved(state, path):
     of each kind in SavedVariables, which the client writes at /reload, logout or exit."""
     from snapshot import read_saved
     last = saved_records(read_saved(path))
-    session = 'sv-%d' % int(path.stat().st_mtime)
+    session = 'sv-%d' % int(save_info(path).st_mtime)
     player = player_body(last.get('player'))
     if not player:
         return
@@ -1271,6 +1272,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     backoff = 0.0
     next_beat = 0.0
     saved_file = saved / 'ForeverLink.lua'
+    last_save_error = None
     selected_mtime = None
     saved_player_at = 0
     checked_identity = None
@@ -1286,6 +1288,16 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             if general.gaps:
                 state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
             feed(state.feed_general, lines)
+            try:
+                saved_stat = save_info(saved_file)
+                last_save_error = None
+            except OSError as error:
+                saved_stat = None
+                if not isinstance(error, FileNotFoundError):
+                    reason = str(error) if isinstance(error, UnsafeLink) else type(error).__name__
+                    if reason != last_save_error:
+                        print(f'Could not check ForeverLink SavedVariables ({reason})', file=sys.stderr, flush=True)
+                        last_save_error = reason
             if config:
                 # Choose after reaching the end of the backlog, or replay could bounce between old logins.
                 if general.has_more:
@@ -1293,7 +1305,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         time.sleep(interval)
                     continue
                 try:
-                    modified = saved_file.stat().st_mtime_ns if saved_file.is_file() else None
+                    modified = saved_stat.st_mtime_ns if saved_stat else None
                     save_changed = modified != selected_mtime
                     if save_changed:
                         saved_player_at = identity(saved, read_saved)[1] if modified is not None else 0
@@ -1322,14 +1334,14 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 next_beat = time.time() + 60
             previous_mtime = saved_mtime
             try:
-                m = saved_file.stat().st_mtime
-                if m != saved_mtime:
-                    saved_mtime = m
+                if saved_stat and saved_stat.st_mtime != saved_mtime:
                     apply_saved(state, saved_file)
+                    saved_mtime = saved_stat.st_mtime
             except FileNotFoundError:
                 pass
             except Exception as e:
-                print(f'could not read ForeverLink SavedVariables ({type(e).__name__})', file=sys.stderr, flush=True)
+                reason = e if isinstance(e, UnsafeLink) else type(e).__name__
+                print(f'could not read ForeverLink SavedVariables ({reason})', file=sys.stderr, flush=True)
             initial = not combat
             fresh = []
             for p in logs.glob('WoWCombatLog*.txt'):

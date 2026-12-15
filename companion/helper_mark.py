@@ -1,46 +1,18 @@
-"""Keep the addon's installed marker up to date without following filesystem redirects."""
-from contextlib import ExitStack, contextmanager
+"""Keep the addon's installed marker up to date under a pinned AddOns directory."""
+from contextlib import ExitStack
 import os
-from pathlib import Path
 import secrets
 import stat
 
+from wow_paths import addon_folders, redirected, UnsafeLink
+
 MARK = 'ForeverLinkHelper = { installed = true }\n'
-FOLDERS = ('Interface', 'AddOns', 'ForeverLink')
 FILENAME = 'Helper.lua'
-
-
-def redirected(info):
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def require_type(info, predicate):
     if redirected(info) or not predicate(info.st_mode):
-        raise PermissionError('The addon marker path contains a link or an unexpected file type.')
-
-
-@contextmanager
-def windows_folder(path):
-    """Pin each validated directory against rename/deletion while updating its child."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    create.restype = wintypes.HANDLE
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    # Read attributes, share read/write only, open the directory itself even if it is a reparse point.
-    handle = create(str(path), 0x80, 0x3, None, 3, 0x02200000, None)
-    if handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        require_type(path.lstat(), stat.S_ISDIR)
-        yield
-    finally:
-        kernel.CloseHandle(handle)
+        raise UnsafeLink('ForeverLink/Helper.lua')
 
 
 def write_marker(directory=None, fd=None):
@@ -76,21 +48,8 @@ def write_marker(directory=None, fd=None):
 def mark_helper(game):
     with ExitStack() as stack:
         try:
-            if os.name == 'nt':
-                folder = Path(game)
-                stack.enter_context(windows_folder(folder))
-                for name in FOLDERS:
-                    folder /= name
-                    require_type(folder.lstat(), stat.S_ISDIR)
-                    stack.enter_context(windows_folder(folder))
-                return write_marker(directory=folder)
-
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            fd = os.open(game, flags)
-            stack.callback(os.close, fd)
-            for name in FOLDERS:
-                fd = os.open(name, flags, dir_fd=fd)
-                stack.callback(os.close, fd)
-            return write_marker(fd=fd)
+            _, addons = addon_folders(stack, game)
+            folder = addons.child(stack, 'ForeverLink', 'ForeverLink')
+            return write_marker(directory=folder.path if folder.fd is None else None, fd=folder.fd)
         except FileNotFoundError:
             return False

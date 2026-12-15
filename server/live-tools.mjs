@@ -223,6 +223,7 @@ const addonUpdates = [
   ['0.4.31', 'unfinished achievement criteria'],
   ['0.4.32', 'full auction scans captured directly from Auctionator'],
   ['0.4.33', 'learned flight paths'],
+  ['0.4.34', 'WoW folders linked by a sync tool'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
