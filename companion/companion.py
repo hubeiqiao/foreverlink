@@ -192,7 +192,7 @@ def run(args):
     try:
         config = load_config(args.config, local=args.local)
     except (OSError, ValueError, TypeError) as error:
-        message = str(error) if type(error) is ValueError else upload_status(error)
+        message = str(error) if type(error) is ValueError else type(error).__name__
         print(f'Companion setup failed ({message})', file=sys.stderr)
         return 1
     with file_lock(config.state_dir / 'companion.lock', wait=False) as acquired, ExitStack() as stack:
@@ -209,7 +209,7 @@ def run(args):
                 try:
                     return first_player(load_config(args.config, local=args.local))
                 except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-                    print(str(error) if type(error) is ValueError else upload_status(error), file=sys.stderr)
+                    print(str(error) if type(error) is ValueError else type(error).__name__, file=sys.stderr)
                     if args.once:
                         return None, None
                     time.sleep(10)
@@ -239,7 +239,7 @@ def run(args):
                     try:
                         mark_helper(config.game)
                     except OSError as error:
-                        print(f'Could not update the addon marker ({upload_status(error)})', file=sys.stderr)
+                        print(f'Could not update the addon marker ({type(error).__name__})', file=sys.stderr)
                 sync_feedback()
                 stop.wait(300)
 

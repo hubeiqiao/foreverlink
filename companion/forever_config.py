@@ -1,15 +1,13 @@
 """Read private settings and discover a single player from local game saves."""
-from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 import json
 import os
 import re
 from pathlib import Path
-import stat
 import sys
 import unicodedata
 
-from wow_paths import UnsafeLink, read_save_bytes, redirected, save_folder, save_info
+from helper_mark import redirected
 from state_files import file_lock
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
@@ -45,16 +43,6 @@ def default_game_dirs(platform, home, env):
     return [root / 'World of Warcraft/_forever_' for root in roots]
 
 
-def has_game_link(game):
-    for name in ('Interface', 'Interface/AddOns', 'WTF', 'WTF/Account'):
-        try:
-            if redirected((game / name).lstat()):
-                return True
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-    return False
-
-
 def find_game(value=None, *, platform=sys.platform, home=None, env=None):
     env = os.environ if env is None else env
     override = env.get('FOREVER_WOW_DIR') or value
@@ -64,7 +52,7 @@ def find_game(value=None, *, platform=sys.platform, home=None, env=None):
     else:
         candidates = default_game_dirs(platform, home or Path.home(), env)
     for game in candidates:
-        if has_game_link(game) or (game / 'Interface/AddOns').is_dir() or (game / 'WTF/Account').is_dir():
+        if (game / 'Interface/AddOns').is_dir() or (game / 'WTF/Account').is_dir():
             return game.resolve()
     raise ValueError('WoW Forever folder not found. Set FOREVER_WOW_DIR or wow_dir in forever.config.json.')
 
@@ -201,9 +189,7 @@ def identity(saved, read):
 
 def client_region(game):
     try:
-        settings = read_save_bytes(game / 'WTF/Config.wtf').decode('utf-8', errors='replace')
-    except UnsafeLink:
-        raise
+        settings = (game / 'WTF/Config.wtf').read_text(encoding='utf-8', errors='replace')
     except OSError:
         return None
     match = re.search(r'^SET portal "(US|EU|KR|TW|CN)"', settings, flags=re.M | re.I)
@@ -212,65 +198,17 @@ def client_region(game):
 
 def account_folders(game, selected=None):
     root = game / 'WTF' / 'Account'
+    for path in (root.parent, root):
+        if path.exists() and redirected(path.lstat()):
+            raise ValueError('The WoW account path contains a filesystem redirect.')
     if selected is not None:
         if not isinstance(selected, str) or selected in ('', '.', '..') or any(c in selected for c in '/\\:'):
             raise ValueError('Choose a WoW account folder in setup.')
-    result = []
-    with ExitStack() as stack:
-        try:
-            accounts = save_folder(stack, root)
-        except FileNotFoundError:
-            return []
-        for name in [selected] if selected else sorted(accounts.names()):
-            if name.casefold() == 'savedvariables':
-                continue
-            with ExitStack() as child:
-                try:
-                    accounts.child(child, name, 'account folder', allow_link=True)
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                result.append(root / name)
-    return result
-
-
-def character_folders(account):
-    """Enumerate ordinary realm/character folders without globbing through links."""
-    def children(parent):
-        for name in parent.names():
-            if name.casefold() == 'savedvariables':
-                continue
-            with ExitStack() as stack:
-                try:
-                    info = parent.info(name)
-                    if redirected(info) or not stat.S_ISDIR(info.st_mode):
-                        continue
-                    child = parent.child(stack, name, 'character folder')
-                except FileNotFoundError:
-                    continue
-                yield name, child
-
-    with ExitStack() as stack:
-        base = save_folder(stack, account)
-        for realm, group in children(base):
-            for name, character in children(group):
-                with ExitStack() as child:
-                    try:
-                        folder = character.child(child, 'SavedVariables', 'SavedVariables', allow_link=True)
-                    except (FileNotFoundError, NotADirectoryError):
-                        continue
-                    yield account / realm / name / 'SavedVariables', folder
-
-
-def validate_save_folders(game):
-    """Setup checks directory links only, without loading any character data."""
-    for account in account_folders(game):
-        with ExitStack() as stack:
-            try:
-                save_folder(stack, account / 'SavedVariables')
-            except FileNotFoundError:
-                pass
-        for _ in character_folders(account):
-            pass
+        candidates = [root / selected]
+    else:
+        candidates = sorted(root.glob('*/'))
+    return [path for path in candidates if path.name.casefold() != 'savedvariables' and
+            path.is_dir() and not redirected(path.lstat())]
 
 
 class NoCharacterSave(ValueError):
@@ -373,7 +311,7 @@ def discover_live(config, name, realm):
 
 
 def _character_candidates(config, *, foreverlink_only=False):
-    from snapshot import read, read_saved
+    from snapshot import read_saved
 
     if config.account_pending:
         raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
@@ -382,6 +320,8 @@ def _character_candidates(config, *, foreverlink_only=False):
     region_hint = config.region or client_region(config.game)
     for account in account_folders(config.game, config.account):
         saved = account / 'SavedVariables'
+        if saved.exists() and redirected(saved.lstat()):
+            continue
         info, last_seen = identity(saved, read_saved)
         latest_save = last_seen
         rows = bag_keys(saved, read_saved)
@@ -398,19 +338,15 @@ def _character_candidates(config, *, foreverlink_only=False):
                 by_identity[pair] = (Player(saved, name, realm, key, bucket, region,
                                            {'level': row.get('level'), 'class': text(row.get('class'))}), at)
 
-        for folder, directory in character_folders(account):
+        for folder in account.glob('*/*/SavedVariables'):
+            if any(redirected(path.lstat()) for path in (folder.parent.parent, folder.parent, folder)):
+                continue
             bucket = folder.parent.parent.name
             name, suffix = split_character_key(unicodedata.normalize('NFC', folder.parent.name))
             realm = suffix or bucket
             file = folder / 'ForeverLink.lua'
-            try:
-                modified = directory.regular_info(file.name, 'SavedVariables').st_mtime
-                has_save = not foreverlink_only or isinstance(
-                    read(file, reader=lambda p: directory.read(p.name, 'SavedVariables')).get('ForeverLinkCharDB'), dict)
-            except FileNotFoundError:
-                has_save = False
-            if not has_save:
-                modified = directory.info('.').st_mtime
+            has_save = (isinstance(read_saved(file).get('ForeverLinkCharDB'), dict)
+                        if foreverlink_only else file.is_file())
             pair = (name, realm_key(realm))
             if pair not in by_identity:
                 matches = [key for key, (player, _) in by_identity.items()
@@ -427,6 +363,7 @@ def _character_candidates(config, *, foreverlink_only=False):
                 elif not has_save:
                     continue
             player, at = by_identity.get(pair, (Player(saved, name, realm, name, bucket, region, {}), 0))
+            modified = (file if has_save else folder).stat().st_mtime
             by_identity[pair] = (player, max(at, modified))
             if has_save:
                 character_saves.add(pair)
@@ -445,7 +382,7 @@ def _character_candidates(config, *, foreverlink_only=False):
             player, at = by_identity.get(pair, (Player(saved, name, realm, name, realm, region, {}), 0))
             by_identity[pair] = (replace(player, info=info), max(last_seen, at))
 
-        fallback = save_info(saved / 'BagBrother.lua').st_mtime if rows else 0
+        fallback = (saved / 'BagBrother.lua').stat().st_mtime if rows else 0
         for pair, (player, at) in by_identity.items():
             if config.name and unicodedata.normalize('NFC', config.name) != player.name:
                 continue

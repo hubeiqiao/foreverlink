@@ -18,7 +18,6 @@ import urllib.request
 
 from forever_config import DEFAULT_CONFIG, discover, load_config
 from snapshot import snapshot
-from wow_paths import addons_path, UnsafeLink
 from state_files import NoRedirect, file_lock, read_json, write_json
 import questdb
 
@@ -30,8 +29,6 @@ UPLOAD_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, HTTPExcep
 
 
 def upload_status(error):
-    if isinstance(error, UnsafeLink):
-        return str(error)
     if isinstance(error, urllib.error.HTTPError):
         return f'HTTP {error.code}'
     if isinstance(error, subprocess.TimeoutExpired):
@@ -307,7 +304,7 @@ def refresh(config, player, *, attempts=1, manual=False, force_snapshot=False, r
         catalog = None
         # Connect only needs an acknowledged snapshot. The active companion owns the local state and catalog.
         if not force_snapshot:
-            catalog = questdb.build(addons=addons_path(config.game))
+            catalog = questdb.build(addons=config.game / 'Interface/AddOns')
             if questdb.cbor2 is None:
                 previous_catalog = read_json(target / 'catalog.json')
                 if previous_catalog and previous_catalog.get('quests'):

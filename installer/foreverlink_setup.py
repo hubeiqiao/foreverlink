@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import plistlib
 import re
-import secrets
 import shutil
 import stat
 import subprocess
@@ -36,9 +35,8 @@ import launch_agent
 import pair_page
 import processes
 from cloud_client import write_private_config
-from forever_config import (CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, default_game_dirs, find_game,
-                            has_game_link, save_account_settings, validate_save_folders)
-from wow_paths import Directory, addon_folders, addons_path, open_regular_file, redirected, UnsafeLink, windows_owned
+from forever_config import CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, default_game_dirs, find_game, save_account_settings
+from helper_mark import redirected
 from state_files import file_lock
 
 ADDON = 'ForeverLink'
@@ -107,7 +105,6 @@ TEXT = {
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
-        'unsafe_link': pair_page.TEXT['zh']['unsafe_link'],
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
         'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
         'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
@@ -157,7 +154,7 @@ def game_folder(candidate, *, platform=None):
     game = folder if folder.name.lower() == '_forever_' else folder / '_forever_'
     platform = sys.platform if platform is None else platform
     markers = (*MARKERS, *(name + '.app' for name in MAC_WOW)) if platform == 'darwin' else MARKERS
-    if has_game_link(game) or any((game / marker).exists() for marker in markers):
+    if any((game / marker).exists() for marker in markers):
         return game.resolve()
     return None
 
@@ -260,7 +257,7 @@ def pick_game(candidates, title):
 
 def addon_version(folder):
     try:
-        toc = folder.read('ForeverLink.toc', 'ForeverLink.toc').decode('utf-8-sig', errors='replace')
+        toc = (folder / 'ForeverLink.toc').read_text(encoding='utf-8-sig', errors='replace')
     except FileNotFoundError:
         return None
     match = VERSION.search(toc)
@@ -274,76 +271,42 @@ def addon_version(folder):
     return tuple(numbers), not prerelease, prerelease
 
 
-def copy_addon(source, target):
-    """Copy the bundled files exclusively into the new, pinned staging tree."""
-    for item in source.iterdir():
-        if item.is_dir():
-            os.mkdir(target.entry(item.name), dir_fd=target.fd)
-            with ExitStack() as stack:
-                copy_addon(item, target.child(stack, item.name, 'ForeverLink'))
-        else:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
-            fd = os.open(target.entry(item.name), flags, 0o644, dir_fd=target.fd)
-            with os.fdopen(fd, 'wb') as output, item.open('rb') as src:
-                shutil.copyfileobj(src, output)
+def regular_addon_folder(target):
+    info = target.lstat()
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
 
 
-def install_addon(source, game, *, expected_link=None, replace=False):
-    with ExitStack() as stack:
-        bundled = addon_version(Directory(stack, source))
-        if bundled is None:
-            raise ValueError('Bundled addon has no version.')
-        interface, addons = addon_folders(stack, game, create=expected_link is None)
-        if expected_link is not None and (addons.path != expected_link or addons.path == interface.path / 'AddOns'):
-            raise UnsafeLink('AddOns')
-        backup = None
-        try:
-            # Release the installed directory handle before renaming on Windows.
-            with ExitStack() as check:
-                installed = addon_version(addons.child(check, ADDON, ADDON))
-        except FileNotFoundError:
-            pass
-        except NotADirectoryError:
+def install_addon(source, game):
+    interface = game / 'Interface'
+    target = interface / 'AddOns' / ADDON
+    for directory in (interface, target.parent):
+        if os.path.lexists(directory) and not regular_addon_folder(directory):
+            raise PermissionError('The addon installation path contains a filesystem redirect.')
+    bundled = addon_version(source)
+    if bundled is None:
+        raise ValueError('Bundled addon has no version.')
+    backup = None
+    if os.path.lexists(target):
+        installed = addon_version(target) if regular_addon_folder(target) else None
+        if installed is None or installed >= bundled:
             return False
-        else:
-            if expected_link is not None and not replace:
-                raise PermissionError('The addon changed during setup. Run setup again.')
-            if not replace and (installed is None or installed >= bundled):
-                return False
-            # Keep renames on one volume even when the sync folder is on another drive.
-            linked = addons.path != interface.path / 'AddOns'
-            parent = addons if linked else interface
-            name = '.ForeverLink Backups' if linked else 'ForeverLink Backups'
-            backups = parent.child(stack, name, 'ForeverLink Backups', create=True)
-            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
-            backup = backups.entry(f'{ADDON}-{stamp}')
-
-        stage = '.foreverlink-' + secrets.token_hex(12)
-        os.mkdir(addons.entry(stage), mode=0o700, dir_fd=addons.fd)
-        target = addons.entry(ADDON)
+        backups = interface / 'ForeverLink Backups'
+        backups.mkdir(exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+        backup = backups / f'{ADDON}-{stamp}'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.foreverlink-', dir=interface) as staging:
+        staged = Path(staging) / ADDON
+        shutil.copytree(source, staged)
+        if backup:
+            target.rename(backup)
         try:
-            with ExitStack() as staging:
-                copy_addon(source, addons.child(staging, stage, ADDON))
+            staged.rename(target)
+        except OSError:
             if backup:
-                os.rename(target, backup, src_dir_fd=addons.fd, dst_dir_fd=backups.fd)
-            try:
-                os.rename(addons.entry(stage), target, src_dir_fd=addons.fd, dst_dir_fd=addons.fd)
-            except OSError:
-                if backup:
-                    os.rename(backup, target, src_dir_fd=backups.fd, dst_dir_fd=addons.fd)
-                raise
-        except Exception:
-            if addons.fd is None:
-                shutil.rmtree(addons.entry(stage), ignore_errors=True)
-            elif sys.version_info >= (3, 11):
-                shutil.rmtree(stage, dir_fd=addons.fd, ignore_errors=True)
+                backup.rename(target)
             raise
     return True
-
-
-def check_game_folders(game):
-    validate_save_folders(game)
-    return addons_path(game)
 
 
 def wow_running(*, platform=None, run=processes.run):
@@ -382,7 +345,51 @@ def select_account(config, game, *, choose=False):
 
 def windows_config_owned_by_user(fd):
     import msvcrt
-    return windows_owned(msvcrt.get_osfhandle(fd))
+    from ctypes import wintypes
+
+    security = ctypes.WinDLL('advapi32')
+    free = ctypes.WinDLL('kernel32').LocalFree
+    free.argtypes = [wintypes.HLOCAL]
+    free.restype = wintypes.HLOCAL
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    owner, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    # SE_FILE_OBJECT and OWNER_SECURITY_INFORMATION, on the same handle we read from.
+    if security.GetSecurityInfo(handle, 1, 1, ctypes.byref(owner), None, None, None, ctypes.byref(descriptor)):
+        return False
+    try:
+        sid = ctypes.c_wchar_p()
+        if not security.ConvertSidToStringSidW(owner, ctypes.byref(sid)):
+            return False
+        try:
+            return sid.value == processes.windows_sid()
+        finally:
+            free(ctypes.cast(sid, ctypes.c_void_p))
+    finally:
+        free(descriptor)
+
+
+def open_config_file(name, flags):
+    if os.name != 'nt':
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    # GENERIC_READ, share read/write/delete, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(name, 0x80000000, 7, None, 3, 0x00200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return msvcrt.open_osfhandle(handle, flags | os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(handle)
+        raise
 
 
 def read_owned_config(path):
@@ -391,7 +398,7 @@ def read_owned_config(path):
             raise PermissionError('ForeverLink settings must be a regular file.')
 
     require_regular(path.lstat())
-    with open(path, encoding='utf-8', opener=open_regular_file) as stream:
+    with open(path, encoding='utf-8', opener=open_config_file) as stream:
         fd = stream.fileno()
         info = os.fstat(fd)
         require_regular(info)
@@ -687,10 +694,8 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             if uninstall:
                 show('uninstall')
                 return 0
-            game = select_game()
-            if not game:
+            if not select_game():
                 return report_error(t, t['game_error'], dialog=False)
-            check_game_folders(game)
             for key in STEPS:
                 show(key)
             return 0
@@ -713,7 +718,6 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             if not game:
                 return report_error(t, t['game_error'])
 
-            validate_save_folders(game)
             show('addon')
             restart = f"{t['restart_wow']} " if wow_running() else ''
             install_addon(PAYLOAD / 'addon' / ADDON, game)
@@ -744,8 +748,6 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
-        if isinstance(error, UnsafeLink):
-            return report_error(t, t.get('unsafe_link', str(error)).format(section=error.section), dialog=not dry_run)
         failure = t['failed'].format(step=t[step], reason=type(error).__name__)
         if step == 'addon' and isinstance(error, PermissionError):
             failure += '\n' + t['permission']
@@ -765,27 +767,8 @@ def main(argv=None):
     parser.add_argument('--uninstall', action='store_true')
     parser.add_argument('--prepare-cloud-config', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--choose-account', action='store_true', help='Explicitly select a different WoW account')
-    if not FROZEN:
-        parser.add_argument('--check-game-folders', action='store_true', help=argparse.SUPPRESS)
-        parser.add_argument('--install-linked-addon', type=Path, help=argparse.SUPPRESS)
-        parser.add_argument('--replace-addon', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     t = messages()
-    if not FROZEN and (options.check_game_folders or options.install_linked_addon):
-        game = game_folder(options.game) if options.game else None
-        if not game:
-            return report_error(t, t['game_error'], dialog=False)
-        try:
-            if options.check_game_folders:
-                print(json.dumps(str(check_game_folders(game))))
-            elif not install_addon(PAYLOAD / 'addon' / ADDON, game, expected_link=options.install_linked_addon,
-                                   replace=options.replace_addon):
-                return report_error(t, t['permission'], dialog=False)
-        except UnsafeLink as error:
-            return report_error(t, str(error), dialog=False)
-        except (OSError, ValueError):
-            return report_error(t, t['permission'], dialog=False)
-        return 0
     if options.prepare_cloud_config:
         config = options.prepare_cloud_config.resolve()
         game = game_folder(options.game) if options.game else None
