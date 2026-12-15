@@ -61,7 +61,7 @@ assert.equal(cloud.vars.CLOUD_DAILY_UPLOADS, '360')
 assert.equal(cloud.vars.CLOUD_DAILY_PROTOCOL, '2000')
 assert.equal(cloud.limits, undefined)
 assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_UPLOADS, '12000')
-assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_PROTOCOL, '12000')
+assert.equal(cloud.vars.CLOUD_GLOBAL_DAILY_PROTOCOL, '36000')
 const budget = JSON.parse(renderCloudConfig(undefined, {
   CLOUD_ENABLED: '0',
   CLOUD_DAILY_PROTOCOL: '1000',

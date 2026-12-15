@@ -915,6 +915,9 @@ export class CloudAccount extends DurableObject {
   }
 
   async #mcp(req, url, account, message) {
+    // Method names only (no arguments or results), to see which requests spend the protocol lane.
+    console.log(JSON.stringify({mcp: typeof message?.method === 'string' ? message.method.slice(0, 40) : 'none',
+      client: req.headers.get('X-Cloud-Client') ?? 'other'}))
     const call = message?.method === 'tools/call'
     const params = message?.params
     const args = params?.arguments

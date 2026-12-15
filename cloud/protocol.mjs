@@ -136,7 +136,7 @@ export const byteLimit = env => integer(env.CLOUD_DAILY_BYTES, 1, 2 ** 30, 16 <<
 export const globalRequestLimit = (env, lane) => integer(
   {upload: env.CLOUD_GLOBAL_DAILY_UPLOADS ?? env.CLOUD_GLOBAL_DAILY_REQUESTS,
     read: env.CLOUD_GLOBAL_DAILY_QUESTIONS, protocol: env.CLOUD_GLOBAL_DAILY_PROTOCOL, status: env.CLOUD_GLOBAL_DAILY_STATUS}[lane],
-  1, 100_000_000, {upload: 12_000, read: 36_000, protocol: 12_000, status: 12_000}[lane])
+  1, 100_000_000, {upload: 12_000, read: 36_000, protocol: 36_000, status: 12_000}[lane])
 export const globalByteLimit = env => integer(env.CLOUD_GLOBAL_DAILY_BYTES, 1, 2 ** 40, 2 * 2 ** 30)
 
 export function exemptAccounts(env) {

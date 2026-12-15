@@ -98,7 +98,7 @@ The companion commits owner event deltas to a local SQLite queue before advancin
 | --- | --- |
 | Per account, 240 tool calls, 360 uploads, and 16 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
 | Service-wide, 36,000 tool calls, 12,000 uploads, and 2 GiB upload bytes | `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS`, `CLOUD_GLOBAL_DAILY_BYTES` |
-| MCP protocol setup, 2,000 per account and 12,000 service-wide | `CLOUD_DAILY_PROTOCOL`, `CLOUD_GLOBAL_DAILY_PROTOCOL` |
+| MCP protocol setup, 2,000 per account and 36,000 service-wide | `CLOUD_DAILY_PROTOCOL`, `CLOUD_GLOBAL_DAILY_PROTOCOL` |
 | Status checks, 120 per account and 12,000 service-wide | `CLOUD_GLOBAL_DAILY_STATUS` sets the service-wide limit |
 | New companion accounts, 100 per service and five per IPv4 or IPv6 /64 | `CLOUD_SIGNUP_DAILY` |
 | Pending Armory lookups, 200 per service and 50 per network | `CLOUD_ARMORY_DAILY` |

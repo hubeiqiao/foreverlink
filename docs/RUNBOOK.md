@@ -42,7 +42,7 @@ See [Security](../SECURITY.md) for planned signing-key rotation, immediate distr
 
 ## Daily quotas and owner allowances
 
-Only MCP `tools/call` spends the 240-per-account question allowance. Other MCP methods share a separate allowance of 2,000 per account and 12,000 across the service, configured with `CLOUD_DAILY_PROTOCOL` and `CLOUD_GLOBAL_DAILY_PROTOCOL`. The service-wide question cap stays at 36,000 by default. All daily counters reset at midnight UTC. Usage recorded by an older build counts until the first reset after upgrading.
+Only MCP `tools/call` spends the 240-per-account question allowance. Other MCP methods share a separate allowance of 2,000 per account and 36,000 across the service, configured with `CLOUD_DAILY_PROTOCOL` and `CLOUD_GLOBAL_DAILY_PROTOCOL`. The service-wide question cap stays at 36,000 by default. All daily counters reset at midnight UTC. Usage recorded by an older build counts until the first reset after upgrading.
 
 The optional Worker secret `CLOUD_EXEMPT_ACCOUNTS` takes a comma-separated list of ForeverLink Cloud account IDs. An unset or empty value grants no exemptions. Listed accounts have per-account floors of 5,000 questions, 5,000 uploads and 256 MiB of upload bytes. Their traffic counts against the same service-wide limits and keeps the standard protocol and status allowances.
 
