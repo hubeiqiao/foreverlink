@@ -6,7 +6,7 @@ import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from 
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { characterLevelObservation, englishItem, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterLevelObservation, englishItem, fullScan, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -568,19 +568,29 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   }
 }
 
+// Says whether the faction house full scan this view needs has arrived, so an empty answer names the next step.
+function factionScanNote(c, snapshot, char, now) {
+  const at = fullScan(c, snapshot, char, 'faction')?.at
+  if (!(at > 0)) return {factionFullScan: null, step: 'No full scan of the faction auction house has reached ForeverLink. Run a full scan at a faction auction house (not the neutral one), close the auction house window, and keep the helper running so it uploads.'}
+  return {factionFullScan: new Date(at * 1000).toISOString(), ...(now - at > 86400 ? {step: 'The newest faction full scan is over 24 hours old. Run a new full scan at a faction auction house and close the window.'} : {})}
+}
+
 export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null) {
   const id = args.id || snapshot?.characters?.find(c => c.context)?.id || defaultId
   const char = snapshot?.characters?.find(c => c.id === id)
   const c = live?.characters?.[id]
   const facts = vendorFacts(c, char, snapshot)
-  const wanted = Object.keys(facts).filter(item => facts[item].bind === 2)
+  // A current auction listing proves the item is not soulbound, so catalogued gear needs no bind fact; DungeonsForeverProf
+  // only knows bind types for profession items. Skip only items known to bind on pickup.
+  const wanted = Object.keys(gear?.items || {}).filter(item => facts[item]?.bind !== 1)
   const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) =>
-    facts[item]?.bind === 2 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
+    facts[item]?.bind !== 1 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
     p.ageSeconds != null && p.ageSeconds <= 86400))
   if (!Object.keys(listings).length) {
     const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
     return {character: id, status: 'unknown',
       reason: 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.',
+      ...factionScanNote(c, snapshot, char, now),
       ...(eq ? {equipment: eq.items, sources: {equipment: eq.source}} : {})}
   }
   const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, listings)

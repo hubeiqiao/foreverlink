@@ -1,7 +1,7 @@
 import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
 import {compactView, executeTool, unknownCharacterError} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
-import {observedCharacterName, sectionFreshness} from './live-tools.mjs'
+import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
@@ -156,13 +156,40 @@ function ownerNamed(id, input) {
   return Boolean(name) && (wanted === name || wanted.startsWith(name + '-') || wanted.startsWith(name + ' '))
 }
 
+// Reads of the player's own state. When the helper is not reporting, these lead with a notice so the
+// answer says the data is saved, not live, before giving it. Status and sources already diagnose this.
+const playerStateTools = new Set(['summary', 'character', 'talents', 'pvp_status', 'gear_upgrades', 'quests', 'quest_chain',
+  'attunements', 'reputation', 'reputation_plan', 'next_steps', 'net_worth', 'inventory_lookup', 'raid_ready', 'loadout_audit',
+  'professions', 'craft_plan'])
+// Mirrors HEARTBEAT_OK in live-tools.mjs: a heartbeat this recent means the helper is running.
+const helperReporting = (live, now) => Number.isFinite(live?.heartbeat?.at) && live.heartbeat.at <= now && now - live.heartbeat.at <= 150
+const isoTime = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
+
+export function notLiveNotice(name, out, input, now) {
+  if (!playerStateTools.has(name) || input.demo || !input.live || out?.status === 'unknown') return null
+  const feed = out.feed ?? out.live?.feed ?? feedStatus(input.live, input.live.characters?.[input.owner], now)
+  if (feed?.status !== 'companion_offline' && feed?.status !== 'game_closed') return null
+  const at = input.live.updatedAt
+  const hours = Number.isFinite(at) && at > 0 && at <= now ? Math.round((now - at) / 360) / 10 : null
+  const when = isoTime(at) ? `${isoTime(at)}${hours === null ? '' : ` (${hours} hours ago)`}` : 'an unknown time'
+  return {live: false, status: feed.status, lastCaptureAt: isoTime(at), ...(hours === null ? {} : {ageHours: hours}),
+    say: `Saved data from the last capture at ${when}, not live. ` + (feed.status === 'game_closed'
+      ? (helperReporting(input.live, now)
+        ? 'The helper is running and reports that the game is not running, so this is from the last play session.'
+        : 'The helper last reported that the game was closed. If the player is in game now, the ForeverLink helper on that computer is not running.')
+      : 'The ForeverLink helper is not reporting, so nothing has updated since then.') +
+      ' Open the answer with this, then give the values with their time. For the fix, read character status.'}
+}
+
 export function callTool(name, args, input, now = Date.now() / 1000, {renderCard = false, replacer} = {}) {
   if (args.id && args.id !== input.owner) {
     if (!ownerNamed(args.id, input)) throw unknownCharacterError(args.id)
     args = {...args}
     delete args.id
   }
-  const out = executeTool(name, args, input, now)
+  const result0 = executeTool(name, args, input, now)
+  const notice = notLiveNotice(name, result0, input, now)
+  const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
   reportUploadFailure(feed, input.cloudUpload)
   const compact = compactView(name, args)

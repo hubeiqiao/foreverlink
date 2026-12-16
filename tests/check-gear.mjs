@@ -103,6 +103,23 @@ test('Upgrade per gold ranks a recent lowest faction listing only with positive 
   assert.equal(upgradePerGold(gear, db, snap, state, {}, now + 86400, id).status, 'unknown')
 })
 
+test('Upgrade per gold ranks a listed item without a bind fact, since a listing proves it is not soulbound', () => {
+  const now = Date.parse(snapshot.savedUTC['aaaa1111-BagBrother']) / 1000 + 60, id = 'aaaa1111-h'
+  const snap = structuredClone(snapshot)
+  snap.characters[0].level = 60
+  snap.auctionItems = {vendor: {110: [0, null, 1]}}
+  const sections = {equip: {eventTime: now, data: {items: [[2, 100], [3, 104]]}},
+    ahScan: {data: {at: now - 15, items: [[101, 50000, 1, 1, 50000], [103, 10000, 1, 1, 10000], [110, 1000, 1, 1, 1000]]}}}
+  const result = upgradePerGold(gear, db, snap, {characters: {[id]: {sections}}}, {}, now, id)
+  assert.deepEqual(result.upgrades.map(r => r.item), [103, 101])
+  const stale = upgradePerGold(gear, db, snap, {characters: {[id]: {sections}}}, {}, now + 2 * 86400, id)
+  assert.equal(stale.factionFullScan, new Date((now - 15) * 1000).toISOString())
+  assert.match(stale.step, /over 24 hours old/)
+  const none = upgradePerGold(gear, db, snap, {characters: {[id]: {sections: {equip: sections.equip}}}}, {}, now, id)
+  assert.equal(none.factionFullScan, null)
+  assert.match(none.step, /faction auction house/)
+})
+
 test('Equipment and character views report applied enchants, names and capture provenance', () => {
   const id = snapshot.characters[0].id
   const at = live.characters[id].sections.equip.eventTime
