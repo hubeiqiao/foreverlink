@@ -170,6 +170,11 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     assert.ok(basic.legacyChallenges.items.some(item => item.date === 20261213))
     assert.equal(captures['pvp-location'].pos.instanceID, 123)
     assert.equal(captures['pvp-location'].pvp.rank, 7)
+    const match = captures['pvp-location'].pvp.matches?.[0]
+    assert.equal(match?.map, 'Warsong Gulch')
+    assert.equal(match.rankPointsGained, 450)
+    assert.deepEqual(match.marks, [[20558, 3]])
+    assert.deepEqual(captures['pvp-location'].pvp.rankPoints, {earned: 1650, threshold: 5000, level: 7})
     if (version < 10 || version >= 30) assert.equal(captures.feedback.bags.itemNames[9902453], '测试草药')
     assert.equal(captures['achievement-events'].achievements.open[0].criteria[0].have, 1)
     assert.equal(captures['achievement-size'].achievements.open.length, 100)

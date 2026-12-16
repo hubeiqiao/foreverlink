@@ -232,6 +232,7 @@ const addonUpdates = [
   ['0.4.38', 'gear advice from DungeonsForeverGear in game'],
   ['0.4.39', 'your key bindings, so the AI knows which keys are free'],
   ['0.4.40', 'each warlock demon\'s spells and ranks, including demons not summoned now'],
+  ['0.4.41', 'battleground results with rank points, honor, marks and reputation per match, and rank point progress'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper

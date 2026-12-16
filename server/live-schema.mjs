@@ -235,7 +235,11 @@ const sections = {
     demons: value => Array.isArray(value) ? list(shape({family: text, name: text, level: number, seenAt: number,
       abilities: list(shape({spell: number, name: text, rank: number, passive: boolean}))}))(value.slice(0, 12)) : undefined}),
   pvp: shape({honorableKills: shape({lifetime: number, session: number, yesterday: number, week: number}),
-    rank: number, rankName: text, rankProgress: number, weekHonor: number, yesterdayHonor: number, honor: number, honorMax: number}),
+    rank: number, rankName: text, rankProgress: number, weekHonor: number, yesterdayHonor: number, honor: number, honorMax: number,
+    rankPoints: shape({earned: number, threshold: number, level: number}),
+    matches: value => Array.isArray(value) ? list(shape({map: text, startedAt: number, endedAt: number, queueSeconds: number,
+      durationSeconds: number, result: oneOf('win', 'loss', 'unknown'), killingBlows: number, honorableKills: number, deaths: number,
+      honorGained: number, rankPointsGained: number, marks: list(tuple(2, number, number)), reputation: list(tuple(2, number, number))}))(value.slice(-20)) : undefined}),
   achievements,
   collections: shape({mounts: number, companionPets: number, battlePets: number, toys: number}),
   played: shape({totalSeconds: number, levelSeconds: number}),
@@ -428,7 +432,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'],
+  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
   travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
@@ -437,7 +441,7 @@ const supplements = {
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp'])
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {

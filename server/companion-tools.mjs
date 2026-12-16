@@ -365,11 +365,48 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   }
 }
 
+const bgMarks = {20558: 'Warsong Gulch Mark of Honor', 20559: 'Arathi Basin Mark of Honor', 20560: 'Alterac Valley Mark of Honor'}
+const bgFactions = {889: 'Warsong Outriders', 890: 'Silverwing Sentinels', 509: 'The League of Arathor', 510: 'The Defilers',
+  729: 'Frostwolf Clan', 730: 'Stormpike Guard'}
+
+// Own battleground results: each match, then totals per map for efficiency comparisons.
+function battlegrounds(matches) {
+  if (!Array.isArray(matches) || !matches.length) return {}
+  const rows = matches.map(m => ({...m, startedAt: iso(m.startedAt), endedAt: iso(m.endedAt),
+    ...(m.marks ? {marks: m.marks.map(([item, count]) => ({item, name: bgMarks[item] ?? null, count}))} : {}),
+    ...(m.reputation ? {reputation: m.reputation.map(([faction, gained]) => ({faction, name: bgFactions[faction] ?? null, gained}))} : {})}))
+  const byMap = new Map()
+  for (const m of matches) {
+    const t = byMap.get(m.map ?? 'unknown') ?? {map: m.map ?? null, matches: 0, wins: 0, losses: 0, seconds: 0, timed: 0, honor: 0, rankPoints: 0, queueSeconds: 0, queued: 0}
+    t.matches++
+    if (m.result === 'win') t.wins++
+    if (m.result === 'loss') t.losses++
+    if (Number.isFinite(m.durationSeconds)) { t.seconds += m.durationSeconds; t.timed++ }
+    if (Number.isFinite(m.queueSeconds)) { t.queueSeconds += m.queueSeconds; t.queued++ }
+    t.honor += Number.isFinite(m.honorGained) ? m.honorGained : 0
+    t.rankPoints += Number.isFinite(m.rankPointsGained) ? m.rankPointsGained : 0
+    byMap.set(m.map ?? 'unknown', t)
+  }
+  const perMap = [...byMap.values()].map(t => {
+    const hours = (t.seconds + t.queueSeconds) / 3600
+    return {map: t.map, matches: t.matches, wins: t.wins, losses: t.losses,
+      averageMinutes: t.timed ? Math.round(t.seconds / t.timed / 6) / 10 : null,
+      averageQueueMinutes: t.queued ? Math.round(t.queueSeconds / t.queued / 6) / 10 : null,
+      honorGained: t.honor, rankPointsGained: t.rankPoints,
+      honorPerHour: hours > 0 && t.timed === t.matches ? Math.round(t.honor / hours) : null,
+      rankPointsPerHour: hours > 0 && t.timed === t.matches ? Math.round(t.rankPoints / hours) : null}
+  })
+  return {battlegrounds: {matches: rows, perMap,
+    note: 'The player\'s own results from the last 20 battlegrounds this character finished with ForeverLink 0.4.41 or later. Per hour counts match time plus queue time. Reputation and marks are what the character had more of after leaving.'}}
+}
+
 function pvp({snapshot, c, base}) {
   const sec = c?.sections?.pvp
   if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture. Open the Honor or PvP panel in game, then check again.'}
   const next = Number.isFinite(sec.data.rank) ? snapshot?.knowledge?.ranks?.[sec.data.rank + 1] : null
-  return {...base, status: 'known', as_of: iso(sec.eventTime), ...sec.data,
+  const {matches, ...data} = sec.data
+  return {...base, status: 'known', as_of: iso(sec.eventTime), ...data, ...battlegrounds(matches),
+    ...(matches ? {} : {battlegroundsNote: 'No battleground results yet. ForeverLink 0.4.41 or later records each battleground the character finishes.'}),
     nextRank: next ? {rank: sec.data.rank + 1, rankPoints: next.points, cumulativeRankPoints: next.cumulative} : null,
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}
 }

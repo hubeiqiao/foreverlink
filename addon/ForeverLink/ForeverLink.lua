@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.40"
+local VERSION = "0.4.41"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -218,7 +218,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
-  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"},
+  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
   travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
@@ -271,7 +271,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -288,7 +288,7 @@ local function supplement(kind, payload, now, targets)
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear advice and key
   -- bindings have no native twin in any released helper.
-  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet") and "!FLK2:" or "!FLK1:") .. key
+  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet" or key == "pvp") and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -2628,7 +2628,111 @@ local function collectPet()
   return data
 end
 
+-- Battleground matches, own results only: map, queue wait, duration, win or loss, the player's own
+-- score row, and what the match added to rank points, battleground reputation and marks. Other
+-- players' rows are never read past finding the player's own name.
 local HONOR_CURRENCY, PVP_RANK_FACTION = 1792, 2800
+-- One table keeps the main chunk under Lua's 200-local limit.
+local pvpLog = {}
+do
+local BG_MARKS = { 20558, 20559, 20560 }
+local BG_FACTIONS = { 889, 890, 509, 510, 729, 730 }
+function pvpLog.rankPoints()
+  local d = api(C_MajorFactions and C_MajorFactions.GetMajorFactionData, PVP_RANK_FACTION)
+  if type(d) ~= "table" then return nil end
+  local earned = itemNumber(d.renownReputationEarned, -1, math.huge)
+  local threshold = itemNumber(d.renownLevelThreshold, 0, math.huge)
+  if not earned then return nil end
+  return { earned = earned, threshold = threshold, level = itemNumber(d.renownLevel, -1, 1000) }
+end
+local function bgBaseline()
+  local marks, rep = {}, {}
+  for _, id in ipairs(BG_MARKS) do marks[id] = itemNumber((api(GetItemCount, id, true)), -1, 100000) or 0 end
+  for _, id in ipairs(BG_FACTIONS) do
+    local value = select(6, api(GetFactionInfoByID, id))
+    if type(value) == "number" then rep[id] = value end
+  end
+  local points = pvpLog.rankPoints()
+  return { marks = marks, rep = rep, points = points and points.earned, renown = points and points.level }
+end
+local function ownScore()
+  local me = api(UnitName, "player")
+  for i = 1, math.min(itemNumber((api(GetNumBattlefieldScores)), -1, 200) or 0, 200) do
+    local name, killingBlows, honorableKills, deaths, honorGained = api(GetBattlefieldScore, i)
+    if isPlainString(name) and me and (name == me or name:match("^([^-]+)") == me) then
+      return { killingBlows = killingBlows, honorableKills = honorableKills, deaths = deaths, honorGained = honorGained }
+    end
+  end
+end
+local function finishMatch(match)
+  local now, after = time(), bgBaseline()
+  local base = match.base or {}
+  local row = { map = match.map, startedAt = match.startedAt, endedAt = match.endedAt or now, queueSeconds = match.queueSeconds,
+    durationSeconds = match.durationSeconds or ((match.endedAt or now) - match.startedAt), result = match.result }
+  for k, v in pairs(match.score or {}) do row[k] = v end
+  if base.points and after.points then
+    -- A rank-up resets the bar: count the threshold crossed rather than a negative delta.
+    row.rankPointsGained = after.renown == base.renown and after.points - base.points or nil
+  end
+  local marks, rep = {}, {}
+  for id, count in pairs(after.marks) do
+    local gained = count - (base.marks and base.marks[id] or count)
+    if gained ~= 0 then marks[#marks + 1] = { id, gained } end
+  end
+  for id, value in pairs(after.rep) do
+    local gained = value - (base.rep and base.rep[id] or value)
+    if gained ~= 0 then rep[#rep + 1] = { id, gained } end
+  end
+  table.sort(marks, function(a, b) return a[1] < b[1] end)
+  table.sort(rep, function(a, b) return a[1] < b[1] end)
+  row.marks, row.reputation = marks[1] and marks or nil, rep[1] and rep or nil
+  chardb.pvpMatches = type(chardb.pvpMatches) == "table" and chardb.pvpMatches or {}
+  table.insert(chardb.pvpMatches, row)
+  while #chardb.pvpMatches > 20 do table.remove(chardb.pvpMatches, 1) end
+end
+function pvpLog.track()
+  if not (chardb and has("GetBattlefieldStatus")) then return end
+  local state = chardb.bg or {}
+  chardb.bg = state
+  local faction = api(UnitFactionGroup, "player")
+  local mine = faction == "Horde" and 0 or faction == "Alliance" and 1 or nil
+  local active
+  for i = 1, math.min(itemNumber((api(GetMaxBattlefieldID)), 0, 10) or 3, 10) do
+    local status, map = api(GetBattlefieldStatus, i)
+    if status == "queued" then
+      state.queuedAt = state.queuedAt or time()
+    elseif status == "active" then
+      active = i
+      if not state.match then
+        local waited = itemNumber((api(GetBattlefieldTimeWaited, i)), -1, 1e9)
+        state.match = { map = isPlainString(map) and map or nil, startedAt = time(), base = bgBaseline(),
+          queueSeconds = waited and waited > 0 and math.floor(waited / 1000) or (state.queuedAt and time() - state.queuedAt) or nil }
+        state.queuedAt = nil
+      end
+    end
+  end
+  local match = state.match
+  if match and active then
+    local winner = api(GetBattlefieldWinner)
+    if winner ~= nil and not match.result then
+      match.result = mine == nil and "unknown" or winner == mine and "win" or "loss"
+      match.endedAt = time()
+      local ms = itemNumber((api(GetBattlefieldInstanceRunTime)), 0, 1e10)
+      match.durationSeconds = ms and ms > 0 and math.floor(ms / 1000) or nil
+    end
+    local score = ownScore()
+    if score then match.score = score end
+  elseif match and not active then
+    -- Left the battleground: marks and reputation have been awarded by now. A match left
+    -- unfinished by a disconnect hours ago has no trustworthy duration or rewards, so drop it.
+    state.match = nil
+    if not match.result and time() - match.startedAt > 7200 then return end
+    finishMatch(match)
+    return true
+  end
+end
+end
+
 local function collectPvp()
   local today = api(GetPVPSessionStats)
   local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
@@ -2660,7 +2764,8 @@ local function collectPvp()
   local data = {
     honorableKills = next(kills) and kills or nil, rank = rank, rankName = isPlainString(rankName) and rankName or nil,
     rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor, yesterdayHonor = yesterdayHonor,
-    honor = honor, honorMax = honorMax,
+    honor = honor, honorMax = honorMax, rankPoints = pvpLog.rankPoints(),
+    matches = chardb and type(chardb.pvpMatches) == "table" and chardb.pvpMatches[1] and chardb.pvpMatches or nil,
   }
   if next(data) then return data end
   return nil, "no honor API"
@@ -3176,7 +3281,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
-      "MAJOR_FACTION_RENOWN_LEVEL_CHANGED",
+      "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
       "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
@@ -3187,6 +3292,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.RegisterEvent, frame, "UNIT_THREAT_LIST_UPDATE")
       pcall(frame.RegisterEvent, frame, "UNIT_THREAT_SITUATION_UPDATE")
     end
+  elseif event == "UPDATE_BATTLEFIELD_STATUS" or event == "UPDATE_BATTLEFIELD_SCORE" then
+    local ok, finished = pcall(pvpLog.track)
+    if ok and finished then schedule("pvp", 1) end
   elseif event == "ADDON_LOADED" then
     if db and arg1 == "DungeonsForeverGear" then schedule("talents") end
     if db then hookHonorFrames() end

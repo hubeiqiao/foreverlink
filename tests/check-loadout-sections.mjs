@@ -117,3 +117,25 @@ test('a warlock reads each demon\'s spells and ranks in detail and talents', () 
   assert.equal(talents.pet.status, 'no_pet_talents')
   assert.deepEqual(talents.pet.demons.map(row => row.abilities[0].spell), [11763, 11775])
 })
+
+test('PvP shows rank points and each battleground with per-map totals', () => {
+  const live = {...liveFor('HUNTER')}
+  const match = (map, result, minutes, honor, points) => ({map, startedAt: now - 7200, endedAt: now - 7200 + minutes * 60,
+    queueSeconds: 120, durationSeconds: minutes * 60, result, killingBlows: 3, honorableKills: 20, deaths: 2, honorGained: honor,
+    rankPointsGained: points, marks: [[20558, result === 'win' ? 3 : 1]], reputation: [[890, 35]]})
+  live.characters[id].sections.pvp = sec({rank: 6, honor: 900, rankPoints: {earned: 1650, threshold: 5000, level: 6},
+    matches: [match('Warsong Gulch', 'win', 18, 300, 400), match('Warsong Gulch', 'loss', 38, 200, 150), match('Arathi Basin', 'win', 20, 500, 600)]})
+  const input = assembleState(snapshot('HUNTER'), projectLive(live))
+  const pvp = callTool(resolveTool('character', {view: 'pvp'}), {view: 'pvp'}, input, now).structuredContent
+  assert.deepEqual([pvp.rankPoints.earned, pvp.rankPoints.threshold, pvp.rankPoints.level], [1650, 5000, 6])
+  assert.equal(pvp.battlegrounds.matches.length, 3)
+  assert.deepEqual(pvp.battlegrounds.matches[0].marks.map(({item, name, count}) => [item, name, count]), [[20558, 'Warsong Gulch Mark of Honor', 3]])
+  assert.equal(pvp.battlegrounds.matches[0].reputation[0].name, 'Silverwing Sentinels')
+  const wsg = pvp.battlegrounds.perMap.find(row => row.map === 'Warsong Gulch')
+  assert.deepEqual([wsg.matches, wsg.wins, wsg.losses, wsg.averageMinutes, wsg.honorGained, wsg.rankPointsGained, wsg.rankPointsPerHour],
+    [2, 1, 1, 28, 500, 550, 550])
+  assert.equal(pvp.matches, undefined)
+  delete live.characters[id].sections.pvp.data.matches
+  const none = callTool(resolveTool('character', {view: 'pvp'}), {view: 'pvp'}, assembleState(snapshot('HUNTER'), projectLive(live)), now).structuredContent
+  assert.match(none.battlegroundsNote, /0\.4\.41/)
+})

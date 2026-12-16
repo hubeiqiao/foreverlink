@@ -782,12 +782,28 @@ C_TradeSkillUI = {
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance, C_Traits = nil, nil, nil end
 local bagNameCached, bagNameReads = false, 0
 local honor, pvpRank, onHonorShow
+local bg = {status = "none", points = 1200, marks = 4, rep = 3000}
 if scenario == "pvp-location" then
   honor, pvpRank = 0, 6
   function UnitPVPRank() return 0 end
   GetPVPRankInfo = nil
   function UnitHonor() return 0 end
-  C_MajorFactions = {GetCurrentRenownLevel = function(id) assert(id == 2800); return pvpRank end}
+  C_MajorFactions = {GetCurrentRenownLevel = function(id) assert(id == 2800); return pvpRank end,
+    GetMajorFactionData = function(id) assert(id == 2800)
+      return {renownLevel = pvpRank, renownReputationEarned = bg.points, renownLevelThreshold = 5000} end}
+  function GetMaxBattlefieldID() return 2 end
+  function GetBattlefieldStatus(i) if i == 1 then return bg.status, "Warsong Gulch" end return "none" end
+  function GetBattlefieldTimeWaited() return 95000 end
+  function GetBattlefieldWinner() return bg.winner end
+  function GetBattlefieldInstanceRunTime() return 1260000 end
+  function GetNumBattlefieldScores() return 2 end
+  function GetBattlefieldScore(i)
+    if i == 1 then return "PvpOtherguy", 9, 30, 1, 400 end
+    return "Hunterx", 4, 22, 2, 310
+  end
+  function UnitFactionGroup() return "Alliance" end
+  function GetItemCount(id) return id == 20558 and bg.marks or 0 end
+  function GetFactionInfoByID(id) if id == 890 then return "Silverwing Sentinels", "", 5, 0, 21000, bg.rep end end
   C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 1792 then return {quantity = honor, maxQuantity = 75000} end end
   function GetInstanceInfo() return "Fixture Depths", "party", 1, "Normal", 5, 0, false, 123 end
   C_Map.GetBestMapForUnit = function() return nil end
@@ -1321,6 +1337,17 @@ if scenario == "pvp-location" then
   GetRealZoneText, GetInstanceInfo = zone, instance
   fire("ZONE_CHANGED"); drain()
   assert(ForeverLinkDB.last.pos and not ForeverLinkDB.last["pos.unavailable"], "recovered location did not replace stale unavailability")
+  -- One Warsong Gulch: queue, enter, win, leave. Only the player's own score row is kept.
+  bg.status = "queued"; fire("UPDATE_BATTLEFIELD_STATUS")
+  now = now + 95; bg.status = "active"; fire("UPDATE_BATTLEFIELD_STATUS")
+  now = now + 1260; bg.winner = 1; fire("UPDATE_BATTLEFIELD_SCORE")
+  now = now + 20; bg.status, bg.winner, bg.points, bg.marks, bg.rep = "none", nil, 1650, 7, 3400
+  fire("UPDATE_BATTLEFIELD_STATUS"); drain()
+  local match = assert(ForeverLinkCharDB.pvpMatches and ForeverLinkCharDB.pvpMatches[1], "battleground not recorded")
+  assert(match.map == "Warsong Gulch" and match.result == "win" and match.queueSeconds == 95 and match.durationSeconds == 1260,
+    "battleground timing or result wrong")
+  assert(match.honorGained == 310 and match.killingBlows == 4 and match.rankPointsGained == 450, "own score or rank points wrong")
+  assert(match.marks[1][1] == 20558 and match.marks[1][2] == 3 and match.reputation[1][2] == 400, "marks or reputation wrong")
 end
 if scenario == "feedback" then
   assert(not ForeverLinkDB.last.bags.body:find('测试草药', 1, true), "uncached name was guessed")
@@ -1843,6 +1870,11 @@ if scenario == "basic" or scenario == "legacy-state-apis" or scenario == "pet-mo
   assert(dismissed:find('"present":false', 1, true), "dismissed pet not reported")
   assert(dismissed:find('"lastSeen":{', 1, true) and dismissed:find('"spell":17253', 1, true), "dismissed pet lost its last details")
   assert(dismissed:find('"seenAt":' .. now, 1, true), "lastSeen does not keep the capture time")
+end
+if scenario == "pvp-location" then
+  assert(output:match("!FLK2:pvp[^\n]+"), "battlegrounds must use the carrier 0.4.35+ helpers keep")
+  assert(output:find('"matches":[{', 1, true) and output:find('"rankPointsGained":450', 1, true), "battleground missing from capture")
+  assert(not output:find("PvpOtherguy", 1, true), "another player's score leaked")
 end
 if scenario == "warlock-pet" then
   -- Demon spells reach 0.4.35+ helpers only through the second carrier.
