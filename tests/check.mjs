@@ -18,8 +18,9 @@ assert.ok(initialized.capabilities.tools)
 checkServerIcons(initialized.serverInfo, 'https://example.org')
 const listed = new Set((await rpc("tools/list")).tools.map(t => t.name))
 assert.deepEqual(listed, new Set(tools.map(t => t.name)))
+// ageSeconds comes from the wall clock in two separate reads and can differ by a second.
 const strip = v => Array.isArray(v) ? v.map(strip) : v && typeof v === 'object'
-  ? Object.fromEntries(Object.entries(v).filter(([k]) => !['src', 'as_of', 'why', 'evidence', 'origin', 'forever_verified'].includes(k)).map(([k, x]) => [k, strip(x)])) : v
+  ? Object.fromEntries(Object.entries(v).filter(([k]) => !['src', 'as_of', 'why', 'evidence', 'origin', 'forever_verified', 'ageSeconds'].includes(k)).map(([k, x]) => [k, strip(x)])) : v
 const c=d.characters.find(c=>Object.keys(d.markets[c.market]||{}).length),item=Object.keys(d.markets[c.market])[0]
 const state = assembleState(d, null)
 for(const name of ['summary','character','price']){
