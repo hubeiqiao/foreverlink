@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
+import {pythonWithInput} from './python-input.mjs'
 import {test} from 'node:test'
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
@@ -48,9 +49,8 @@ assert.equal(heavyGear.spec, 'bm')
 assert.deepEqual(heavyGear.slots.head, Array.from({length: 5}, (_, i) => [60011 + i, 1 + i, '掉落|Fixture Vault ' + (60011 + i)]))
 assert.equal(Object.keys(heavyGear.slots).length, 15)
 assert.doesNotMatch(JSON.stringify(heavyGear), /99900[12]|888001|60016|PrivatePlayer/)
-const input = JSON.stringify(logs)
-const run = tag => Object.fromEntries(execFileSync('python3', ['tests/legacy_addon.py', tag],
-  {input, encoding: 'utf8', maxBuffer: 16 << 20}).trim().split('\n').map(line => JSON.parse(line)))
+const run = tag => Object.fromEntries(pythonWithInput(['tests/legacy_addon.py', tag], logs)
+  .trim().split('\n').map(line => JSON.parse(line)))
 const {unexercised, ...current} = run('current')
 // Compare with the native capture *before* either whitelist, so a new field cannot
 // disappear from both sides of the assertion. ah.who only identifies a local saved scan.

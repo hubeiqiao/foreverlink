@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -47,7 +48,8 @@ def measure(live, directory, batches, warm):
 
 
 if __name__ == '__main__':
-    batches = json.load(sys.stdin)
+    # A file, not stdin: a pipe that never reports end of file hung this read under the test runner.
+    batches = json.loads(Path(os.environ['FORLINK_TEST_INPUT']).read_text(encoding='utf-8'))
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         extract(sys.argv[1], root)

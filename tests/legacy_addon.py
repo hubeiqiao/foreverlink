@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -112,7 +113,8 @@ if __name__ == '__main__':
                                           sys.argv[2]], text=True)
         scenarios = {sys.argv[2]: output.splitlines()}
     else:
-        scenarios = json.load(sys.stdin)
+        # A file, not stdin: a pipe that never reports end of file hung this read under the test runner.
+        scenarios = json.loads(Path(os.environ['FORLINK_TEST_INPUT']).read_text(encoding='utf-8'))
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         if release != 'current':

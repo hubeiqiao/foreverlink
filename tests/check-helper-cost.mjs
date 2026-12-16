@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
+import {pythonWithInput} from './python-input.mjs'
 import {byteLimit, uploadLimit, socketLiveLimit} from '../cloud/protocol.mjs'
 
 const capture = mode => execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'heavy', mode],
@@ -50,7 +51,7 @@ console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
 // whole recipes dictionary, even when the addon only emitted gear advice once.
 const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
 for (const tag of ['v0.4.25', 'v0.4.31']) {
-  const cost = JSON.parse(execFileSync('python3', ['tests/helper_cost.py', tag], {input: JSON.stringify({native, withoutGear, full})}))
+  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full}))
   console.log(tag, JSON.stringify(cost))
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
