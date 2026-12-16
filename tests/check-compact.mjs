@@ -293,6 +293,12 @@ test('incompatible new selectors get a correction and cached ignored arguments s
     assert.equal(error?.code, -32602)
     assert.match(error.message, example)
   }
+  // ChatGPT fills the grouped economy schema with defaults; an inventory count ignores and reports them.
+  const filled = await invoke(call, 'economy', {...inventory('2453'), days: 7, offset: 0, house: 'faction'})
+  assert.deepEqual(filled.data.ignoredArguments, ['days', 'offset', 'house'])
+  const {ignoredArguments, ...counted} = filled.data
+  assert.deepEqual(counted, (await invoke(call, 'economy', inventory('2453'))).data)
+  assert.equal((await (await call('economy', {...cash, days: 7})).json()).error?.code, -32602)
   const cached = await invoke(call, 'economy', {view: 'wealth', item: '2453'})
   assert.deepEqual(cached.data, (await invoke(call, 'economy', {view: 'wealth'})).data)
   const oldCraft = await invoke(call, 'economy', {view: 'craft', item: '13457'})

@@ -120,6 +120,21 @@ test('Upgrade per gold ranks a listed item without a bind fact, since a listing 
   assert.match(none.step, /faction auction house/)
 })
 
+test('Upgrade per gold falls back to today\'s Auctionator prices and says so', () => {
+  const now = Date.parse(snapshot.savedUTC['aaaa1111-BagBrother']) / 1000 + 60, id = 'aaaa1111-h'
+  const snap = structuredClone(snapshot)
+  snap.characters[0].level = 60
+  const prices = ageDays => ({eventTime: now - 30, source: 'Auctionator', data: {prices: [{id: 103, min: 10000, ageDays}, {id: 101, min: 50000, ageDays}]}})
+  const sections = {equip: {eventTime: now, data: {items: [[2, 100], [3, 104]]}}, prices: prices(0)}
+  const result = upgradePerGold(gear, db, snap, {characters: {[id]: {sections}}}, {}, now, id)
+  assert.deepEqual(result.upgrades.map(r => r.item), [103, 101])
+  assert.equal(result.upgrades[0].priceSource, 'Auctionator (addon read)')
+  assert.match(result.priceNote, /Auctionator lowest prices/)
+  assert.equal(result.factionFullScan, null)
+  const old = upgradePerGold(gear, db, snap, {characters: {[id]: {sections: {...sections, prices: prices(3)}}}}, {}, now, id)
+  assert.equal(old.status, 'unknown')
+})
+
 test('Equipment and character views report applied enchants, names and capture provenance', () => {
   const id = snapshot.characters[0].id
   const at = live.characters[id].sections.equip.eventTime

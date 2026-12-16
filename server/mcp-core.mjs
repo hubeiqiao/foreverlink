@@ -1,5 +1,5 @@
 import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
-import {compactView, executeTool, unknownCharacterError} from './tool-query.mjs'
+import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
 import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
@@ -210,7 +210,11 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
       out.resistance_plan = resistancePlan
     }
   }
-  if (compact) return buildCompactResult(out, replacer)
+  if (compact) {
+    const ignored = ignoredCompactArguments(name, args)
+    if (ignored.length && out && typeof out === 'object') out.ignoredArguments = ignored
+    return buildCompactResult(out, replacer)
+  }
   const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail'].includes(args.section))
   const offset = paged ? null : Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const card = renderCard ? characterCard(name, out, input, args.lang ?? 'en') : null

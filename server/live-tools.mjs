@@ -231,6 +231,7 @@ const addonUpdates = [
   ['0.4.36', 'boss fights reported as soon as they end'],
   ['0.4.38', 'gear advice from DungeonsForeverGear in game'],
   ['0.4.39', 'your key bindings, so the AI knows which keys are free'],
+  ['0.4.40', 'each warlock demon\'s spells and ranks, including demons not summoned now'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -341,6 +342,10 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
         const seen = sec.data.lastSeen
         out.pet.lastSeen = {...seen, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)}
       }
+      if (kind === 'pet' && Array.isArray(sec.data?.demons)) {
+        out.pet.demons = sec.data.demons.map(row => ({...row, seenAt: iso(row.seenAt), ageSeconds: age(row.seenAt, now)}))
+        out.pet.demonsNote = 'Each demon\'s spells and ranks as last read while it was summoned. A warlock\'s spellbook shows only the summoned demon, so summon a demon to refresh its row.'
+      }
       if (kind === 'auras' && out.feed.status === 'live') {
         const elapsed = out[kind].ageSeconds ?? 0
         out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
@@ -352,7 +357,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     const {db, snapshot} = local
     const spell = (row, id = row.id) => ({...row, name: spellName(db, id, row.name)})
     if (out.auras?.buffs) out.auras.buffs = out.auras.buffs.map(row => spell(row, row.spellID))
-    for (const pet of [out.pet, out.pet?.lastSeen]) {
+    for (const pet of [out.pet, out.pet?.lastSeen, ...(out.pet?.demons ?? [])]) {
       if (Array.isArray(pet?.abilities)) pet.abilities = pet.abilities.map(row => spell(row, row.spell))
       if (Array.isArray(pet?.actionBar)) pet.actionBar = pet.actionBar.map(row => row.spell ? spell(row, row.spell) : row)
     }
@@ -1237,6 +1242,11 @@ function petTalents(c, args, now, db) {
   if (!sec) return c?.unavailable?.pet ? missing(c, 'pet') : null
   const seen = sec.data?.present === false ? sec.data.lastSeen : null
   const t = (seen ?? sec.data)?.talents
+  if (Array.isArray(sec.data?.demons) && (!t || typeof t !== 'object')) {
+    const spell = row => ({...row, name: zh(args) ? row.name ?? null : spellName(db, row.spell, row.name) ?? null})
+    return {status: 'no_pet_talents', reason: 'Warlock demons have no talents. demons lists each demon\'s spells and ranks as last read while it was summoned.',
+      demons: sec.data.demons.map(row => ({...row, abilities: (row.abilities ?? []).map(spell), seenAt: iso(row.seenAt), ageSeconds: age(row.seenAt, now)}))}
+  }
   if (!t || typeof t !== 'object') return {status: 'unknown', reason: 'No pet talents received yet (needs ForeverLink 0.4.7 with the pet summoned).'}
   const stamp = seen ? {fromLastSeen: true, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)} : sectionMeta(sec, now)
   if (!Array.isArray(t.talents)) return {status: t.status ?? 'unknown', reason: t.reason ?? null, unspentPoints: t.unspent ?? null, ...stamp}

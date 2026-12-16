@@ -510,7 +510,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       if (gain > 0) {
         const p = listings[itemId]
         auctionUpgrades.push({item, name: name(item), slot: r[6], itemLevelGain: gain,
-          priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen})
+          priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen ?? p.day ?? null,
+          ...(p.source !== 'DungeonsForeverProf full scan' ? {priceSource: p.source} : {})})
       }
       continue
     }
@@ -586,6 +587,18 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) =>
     facts[item]?.bind !== 1 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
     p.ageSeconds != null && p.ageSeconds <= 86400))
+  // Without a recent ForeverLink full scan, use today's Auctionator lowest prices. They carry no
+  // quantity and may not name the house, so each row says where its price came from.
+  const auctionator = Object.keys(listings).length ? null : Object.fromEntries(Object.entries(
+    priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) => facts[item]?.bind !== 1 &&
+    p.kind === 'lowest' && p.copper > 0 && String(p.source).startsWith('Auctionator') && p.ageDays != null && p.ageDays <= 1 &&
+    (p.house === 'faction' || p.house === 'house-unknown')))
+  if (auctionator && Object.keys(auctionator).length) {
+    const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, auctionator)
+    const note = {priceNote: 'No ForeverLink full scan of the faction auction house in the last 24 hours, so these prices are Auctionator lowest prices from the last day. They have no listing quantity and may not say which auction house. Check the listing before buying.',
+      ...factionScanNote(c, snapshot, char, now)}
+    if (out.upgrades?.length) return {...out, ...note}
+  }
   if (!Object.keys(listings).length) {
     const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
     return {character: id, status: 'unknown',

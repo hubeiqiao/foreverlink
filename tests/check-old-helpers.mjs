@@ -8,7 +8,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -151,6 +151,9 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     if (version < 10 || version >= 13) assert.equal(basic.equip.items[0][2].itemLevel, 63)
     assert.equal(basic.stats.rangedHitModifier, 5.25)
     assert.deepEqual(basic.actionbars.bindings[1], ['SHIFT-BUTTON4', 'MULTIACTIONBAR1BUTTON2'])
+    const demon = captures['warlock-pet'].pet.demons?.[0]
+    assert.equal(demon?.family, 'Voidwalker')
+    assert.deepEqual(demon.abilities.find(row => row.spell === 17253), {spell: 17253, name: 'Fixture Bite', rank: 3})
     if (version < 10 || version >= 24) {
       assert.equal(basic.bags.gear[0][2].stats.agility, 18)
       assert.equal(captures['bags-forever'].bank.gear[0][2].setID, 999)

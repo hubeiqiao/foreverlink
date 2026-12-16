@@ -101,3 +101,19 @@ test('character detail lists key bindings and the keys of each action slot', () 
   const full = callTool(resolveTool('character', args), args, assembleState(null, projectLive(live)), now).structuredContent
   assert.equal(full.actionbars.bindings.length, 200)
 })
+
+test('a warlock reads each demon\'s spells and ranks in detail and talents', () => {
+  const demons = [{family: 'Imp', name: 'Imp', level: 60, seenAt: now - 3600, abilities: [{spell: 11763, name: 'Firebolt', rank: 7}]},
+    {family: 'Voidwalker', name: 'Voidwalker', level: 60, seenAt: now - 60, abilities: [{spell: 11775, name: 'Torment', rank: 6}]}]
+  const live = {...liveFor('WARLOCK')}
+  live.characters[id].sections.pet = sec({present: false, demons})
+  live.characters[id].sections.talents = sec({active: 1, groups: [{group: 1, trees: [{points: 0, talents: []}]}]})
+  const input = assembleState(snapshot('WARLOCK'), projectLive(live))
+  const read = (tool, view, args = {}) => callTool(resolveTool(tool, {view, ...args}), {view, ...args}, input, now).structuredContent
+  const pet = read('character', 'detail').live.pet
+  assert.deepEqual(pet.demons.map(row => [row.family, row.abilities[0].rank, row.ageSeconds]), [['Imp', 7, 3600], ['Voidwalker', 6, 60]])
+  assert.match(pet.demonsNote, /summon a demon to refresh/)
+  const talents = read('character', 'talents')
+  assert.equal(talents.pet.status, 'no_pet_talents')
+  assert.deepEqual(talents.pet.demons.map(row => row.abilities[0].spell), [11763, 11775])
+})

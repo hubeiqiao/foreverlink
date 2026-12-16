@@ -83,7 +83,7 @@ function LoggingCombat() return false end
 function GetBuildInfo() return "1.6.0", "99999", "Nov 25 2026", 16001 end
 function UnitFullName() return "Hunterx", "Dawnbringer" end
 function GetRealmName() return "Dawnbringer" end
-function UnitClass() return "Hunter", "HUNTER" end
+function UnitClass() if scenario == "warlock-pet" then return "Warlock", "WARLOCK" end return "Hunter", "HUNTER" end
 function UnitLevel() return 58 end
 function UnitXP() return 100 end
 function UnitXPMax() return 1000 end
@@ -202,7 +202,7 @@ if scenario ~= "no-state-apis" then
     if slot == 2 then return durability, 40 end
   end
   function GetRepairAllCost() return 250, true end
-  function UnitCreatureFamily() return "Cat" end
+  function UnitCreatureFamily() return scenario == "warlock-pet" and "Voidwalker" or "Cat" end
   function UnitName(unit) return unit == "pet" and "Testcat" or "Hunterx" end
   function GetPetHappiness() return 3, 125, 100 end
   function GetPetLoyalty() return "Best Friend" end
@@ -1843,6 +1843,24 @@ if scenario == "basic" or scenario == "legacy-state-apis" or scenario == "pet-mo
   assert(dismissed:find('"present":false', 1, true), "dismissed pet not reported")
   assert(dismissed:find('"lastSeen":{', 1, true) and dismissed:find('"spell":17253', 1, true), "dismissed pet lost its last details")
   assert(dismissed:find('"seenAt":' .. now, 1, true), "lastSeen does not keep the capture time")
+end
+if scenario == "warlock-pet" then
+  -- Demon spells reach 0.4.35+ helpers only through the second carrier.
+  local carrier = assert(output:match("!FLK2:pet[^\n]+"), "demons must use the carrier 0.4.35+ helpers keep")
+  local demons = output:match('"demons":%[{[^\n]*') or ""
+  assert(demons:find('"family":"Voidwalker"', 1, true) and demons:find('"spell":17253', 1, true) and demons:find('"rank":3', 1, true),
+    "demon spells and ranks missing")
+  local parts, kept = {}, false
+  for line in output:gmatch("[^\n]+") do
+    local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) pet (%d+)/(%d+) %d+ (.*)$")
+    if seq then
+      parts[seq] = (parts[seq] or "") .. chunk
+      local body = parts[seq]
+      if part == total and body:find('"present":false', 1, true) and body:find('"demons":[{', 1, true) then kept = true end
+    end
+  end
+  assert(kept, "a dismissed demon keeps its spells")
+  assert(carrier)
 end
 assert(not output:find(" error 1/", 1, true), "unexpected collector error")
 assert(not output:find("Otherguy", 1, true), "another character leaked")

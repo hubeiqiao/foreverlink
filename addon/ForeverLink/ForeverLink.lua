@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.39"
+local VERSION = "0.4.40"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -218,7 +218,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
-  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"},
+  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"},
   travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
@@ -271,7 +271,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -288,7 +288,7 @@ local function supplement(kind, payload, now, targets)
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear advice and key
   -- bindings have no native twin in any released helper.
-  local name = ((key == "gearAdvice" or key == "actionbars") and "!FLK2:" or "!FLK1:") .. key
+  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet") and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -2570,13 +2570,26 @@ local function petTalents()
   return { status = "unavailable", reason = "no pet talent API", unspent = unspent }
 end
 
+-- A warlock's pet book shows only the summoned demon's spells. Remember each demon's last
+-- read so the ranks of demons not summoned now stay available.
+local function demonList()
+  local saved = chardb and chardb.demons
+  if type(saved) ~= "table" then return nil end
+  local out = {}
+  for _, row in pairs(saved) do if type(row) == "table" then out[#out + 1] = row end end
+  table.sort(out, function(a, b) return tostring(a.family) < tostring(b.family) end)
+  return out
+end
+
 local function collectPet()
-  if select(2, api(UnitClass, "player")) ~= "HUNTER" then return nil, "hunter only" end
+  local class = select(2, api(UnitClass, "player"))
+  local warlock = class == "WARLOCK"
+  if class ~= "HUNTER" and not warlock then return nil, "hunter or warlock only" end
   local present = api(UnitExists, "pet")
   if not present or present == 0 then
     if present == nil and not has("UnitExists") then return nil, "no pet presence API" end
     -- Keep the last summoned pet's details so a dismissed pet can still be described.
-    return { present = false, lastSeen = chardb and chardb.lastPet or nil }
+    return { present = false, lastSeen = chardb and chardb.lastPet or nil, demons = warlock and demonList() or nil }
   end
   local pet = C_PetInfo or {}
   local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
@@ -2600,7 +2613,18 @@ local function collectPet()
     local seen = { seenAt = time() }
     for k, v in pairs(data) do if k ~= "present" then seen[k] = v end end
     chardb.lastPet = seen
+    if warlock and isPlainString(data.family) and type(data.abilities) == "table" then
+      chardb.demons = type(chardb.demons) == "table" and chardb.demons or {}
+      local spells = {}
+      for i, row in ipairs(data.abilities) do
+        if i > 24 then break end
+        spells[i] = { spell = row.spell, name = row.name, rank = row.rank, passive = row.passive }
+      end
+      chardb.demons[data.family] = { family = data.family, name = data.name, level = data.level, seenAt = seen.seenAt,
+        abilities = spells }
+    end
   end
+  if warlock then data.demons = demonList() end
   return data
 end
 

@@ -231,7 +231,9 @@ const sections = {
     options: list(shape({kind: oneOf('item', 'spell'), id: number, name: text, destination: text,
     remainingSeconds: number, ready: boolean, equipped: boolean, equipCooldownSeconds: number,
     reagentId: number, reagentCount: number, useIn: text}))}),
-  pet: shape({present: boolean, ...petFields, lastSeen: shape({seenAt: number, ...petFields})}),
+  pet: shape({present: boolean, ...petFields, lastSeen: shape({seenAt: number, ...petFields}),
+    demons: value => Array.isArray(value) ? list(shape({family: text, name: text, level: number, seenAt: number,
+      abilities: list(shape({spell: number, name: text, rank: number, passive: boolean}))}))(value.slice(0, 12)) : undefined}),
   pvp: shape({honorableKills: shape({lifetime: number, session: number, yesterday: number, week: number}),
     rank: number, rankName: text, rankProgress: number, weekHonor: number, yesterdayHonor: number, honor: number, honorMax: number}),
   achievements,
@@ -426,7 +428,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'],
+  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'],
   travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
@@ -435,7 +437,7 @@ const supplements = {
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet'])
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {

@@ -4587,3 +4587,29 @@ await test('one missing combat log entry cannot double every subsequent pull', (
     assert.equal(pulls, 6)
   } finally { socket.close() }
 }))
+
+await test('switching among four characters keeps four records, each with its own class', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const ask = async (name, args) => (await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result.structuredContent
+  const base = Math.floor(Date.now() / 1000) - 600
+  const roster = [['char-a', 'HUNTER', 'Hunter'], ['char-b', 'WARLOCK', 'Warlock'], ['char-c', 'MAGE', 'Mage'], ['char-d', 'PRIEST', 'Priest']]
+  let step = 0
+  for (const [id, job, cls] of [...roster, roster[0], roster[2], roster[1], roster[3]]) {
+    step++
+    const at = base + step * 10
+    assert.equal((await f.put('/snapshot', account.upload_token, {region: 'US', savedUTC: {}, markets: {}, generation: step,
+      characters: [{id, job, level: 60}]})).status, 204)
+    assert.equal((await f.put('/live', account.upload_token, {version: 1, updatedAt: at, currentCharacter: id,
+      heartbeat: {at, gameRunning: true}, characters: {[id]: {sections: {player: {eventTime: at, source: 'general.log',
+        data: {level: 60, class: cls}}}}}}, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+    const overview = await ask('character', {view: 'overview'})
+    assert.equal(overview.characters[0].id, id)
+    const known = new Map(overview.knownCharacters.map(row => [row.id, row]))
+    assert.equal(known.get(id).current, true)
+    for (const [other, , otherClass] of roster) {
+      if (known.has(other)) assert.match(String(known.get(other).job), new RegExp(otherClass, 'i'), `${other} after step ${step}`)
+    }
+    assert.equal(known.size, Math.min(step, 4))
+  }
+}))

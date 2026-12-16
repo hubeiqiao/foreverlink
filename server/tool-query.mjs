@@ -170,6 +170,15 @@ const compactArguments = {
 const lower = text => text[0].toLowerCase() + text.slice(1)
 const recipeHelp = 'Put the exact recipe name or recipe ID in a string, for example "recipe":"19795".'
 
+// Clients fill the grouped economy schema with defaults (days, offset, house and so on). An inventory
+// count reads only the item, so those are ignored and reported rather than refused.
+export function ignoredCompactArguments(name, args) {
+  const kind = compactView(name, args)
+  if (!kind) return []
+  const allowed = ['view', 'id', 'lang', ...compactArguments[kind]]
+  return Object.keys(args).filter(key => !allowed.includes(key))
+}
+
 export function compactArgumentError(name, args) {
   const kind = compactView(name, args)
   // Cached clients could supply irrelevant properties from the grouped schema, including item.
@@ -182,9 +191,9 @@ export function compactArgumentError(name, args) {
     if (args.recipe != null && typeof args.recipe !== 'string') return recipeHelp
     return null
   }
-  const allowed = ['view', 'id', 'lang', ...compactArguments[kind]]
-  const extra = Object.keys(args).filter(key => !allowed.includes(key))
-  if (extra.length) {
+  const extra = ignoredCompactArguments(name, args)
+  if (extra.length && kind !== 'inventory') {
+    const allowed = ['view', 'id', 'lang', ...compactArguments[kind]]
     const example = extra.includes('item') ? 'inventory' : kind
     return `Unsupported argument for ${kind}. Allowed arguments: ${allowed.join(', ')}. ` + correction(example)
   }
@@ -318,7 +327,10 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
   if (name === 'summary' || name === 'live_status') {
     const records = input.knownCharacters ?? [describeCharacter(input.snapshot, input.live)].filter(Boolean)
-    if (records.length) result.knownCharacters = records.map(row => characterObservation(row, current, now))
+    if (records.length) {
+      result.knownCharacters = records.map(row => characterObservation(row, current, now))
+      result.knownCharactersNote = 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.'
+    }
   }
   if (observation) result.characterObservation = observation
   addAddonHints(result, name, args, input, id)
