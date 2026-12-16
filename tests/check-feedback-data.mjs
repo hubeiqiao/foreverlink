@@ -100,3 +100,33 @@ test('resolving a saved price by name preserves the separate faction and neutral
   assert.equal(out.houses.faction.copper, 234)
   assert.equal(out.houses.neutral, null)
 })
+
+test('item names resolve from the player’s own captures, suffix variants and punctuation, with suggestions otherwise', () => {
+  const ahScan = {eventTime: now, data: {at: now - 60, items: [[900001, 5000, 1, 12, 5000], [900002, 7000, 2, 11, 7000],
+    [900004, 900, 1, 3, 900], [900005, 4400, 1, 10, 4400]]}}
+  const bags = {eventTime: now, data: {items: [[900004, 1]], itemNames: {900003: 'Fixture Bagged Mace'},
+    gear: [[900004, 1, {name: 'Fixture Sword', displayName: 'Fixture Sword of the Monkey', suffixID: 1}]]}}
+  const pricesNeutral = {eventTime: now, source: 'ForeverLink', data: {source: 'Auctionator', market: 'neutral',
+    prices: [{id: 900005, name: 'Fixture Forever Blade', min: 4400}]}}
+  const live = {currentCharacter: id, characters: {[id]: {sections: {ahScan, bags, pricesNeutral}}}}
+  const db = {items: {900002: {n: 'Grimgor\'s Warhammer'}}, gear: {items: {900001: ['Fixture Glaive', 3, 40, 35, 2, 17, 'Two-Hand', 'World drop']}}}
+  const state = assembleState(snapshot, live, db)
+  const lookup = (item, view = 'price') => read('economy', {view, item}, state)
+  for (const [term, item, copper] of [['Fixture Glaive of the Bear', 900001, 5000], ['  grimgor’s   WARHAMMER ', 900002, 7000],
+    ['Fixture Sword of the Monkey', 900004, 900], ['Fixture Forever Blade', 900005, 4400], ['Fixture Glaive', 900001, 5000]]) {
+    const out = lookup(term)
+    assert.equal(out.item, item, term)
+    assert.equal(out.itemRecognized, true, term)
+    assert.equal(out.houses.faction.copper, copper, term)
+    const history = lookup(term, 'history')
+    assert.equal(history.item, item, term)
+    assert.equal(history.series.faction.latest.copper, copper, term)
+  }
+  assert.equal(lookup('Fixture Sword of the Monkey', 'inventory').item, 900004)
+  const miss = lookup('Fixture Glaiv')
+  assert.equal(miss.itemRecognized, false)
+  assert.ok(miss.suggestions.some(row => row.item === 900001 && row.name === 'Fixture Glaive'), JSON.stringify(miss))
+  assert.match(miss.why, /Fixture Glaive/)
+  assert.ok(lookup('Warhammer', 'history').suggestions.some(row => row.item === 900002))
+  assert.ok(lookup('Fixture Blade', 'inventory').suggestions.some(row => row.item === 900005))
+})

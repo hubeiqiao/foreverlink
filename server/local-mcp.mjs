@@ -91,10 +91,21 @@ async function localSelection(name, args, saved, live, market) {
   const scope = localScope(current)
   const character = saved?.characters?.find(row => row.id === current)
   const snapshot = character ? {...saved, characters: [character]} : null
+  // A helper that has seen another character log in drops currentCharacter but still holds only this
+  // character's record until it switches. Keep reading and archiving it.
+  const owned = current && (active ?? current) === current && Object.hasOwn(live?.characters ?? {}, current)
   const state = live && {...live, currentCharacter: current ?? null,
-    characters: active === current && active ? {[current]: live.characters[current]} : {}}
+    characters: owned ? {[current]: live.characters[current]} : {}}
   const selected = {snapshot, live: state, market}
   if (!scope || options.health) return {...selected, current}
+  // The helper keeps bank and mail for its last character only. After switching back, keep this
+  // character's own archived read until the game sends a new one.
+  const sections = owned ? state.characters[current]?.sections : null
+  if (sections && !(sections.bank && sections.mail)) {
+    const archived = await readJson(archivePath(current))
+    const prior = archived?.id === current ? archived.live?.characters?.[current]?.sections : null
+    for (const kind of ['bank', 'mail']) if (!sections[kind] && prior?.[kind]) sections[kind] = prior[kind]
+  }
   await saveLocal(current, {id: current, snapshot, live: state})
   if (market?.scans?.[current] || market?.priceHistory?.[current]) {
     await saveLocal(current + '-market', {scans: {[current]: market.scans?.[current]},

@@ -63,6 +63,21 @@ test('house detection needs a clear winner, fifteen overlaps, and contemporaneou
   assert.equal(detectAuctionHouse(scan, [candidate(normal.key, 17), pvp]), null)
 })
 
+test('a house that cannot be read or is stale does not block a decisive match with the others', () => {
+  const scan = {at: now, prices: Array.from({length: 20}, (_, i) => [i + 1, 100 + i])}
+  const candidate = (key, matches, observedAt = now) => ({key, observedAt,
+    prices: scan.prices.map(([item, price], i) => [item, i < matches ? price : price * 1.2])})
+  const normal = candidate('eu/normal/alliance', 3)
+  const rp = {key: 'eu/rp/alliance', missing: true}
+  const hardcore = candidate('eu/hardcore/alliance', 20, now - 5 * AUCTION_HOUR)
+  assert.equal(detectAuctionHouse(scan, [normal, candidate('eu/pvp/alliance', 19), rp, hardcore]), 'eu/pvp/alliance')
+  assert.equal(detectAuctionHouse(scan, [candidate('eu/pvp/alliance', 19), rp]), 'eu/pvp/alliance')
+  // With houses unread, a weaker match is not enough.
+  assert.equal(detectAuctionHouse(scan, [normal, candidate('eu/pvp/alliance', 14), rp]), null)
+  assert.equal(detectAuctionHouse(scan, [normal, candidate('eu/pvp/alliance', 14)]), 'eu/pvp/alliance')
+  assert.equal(detectAuctionHouse(scan, [rp, hardcore]), null)
+})
+
 test('both feeds merge prices while preserving commodity provenance and separate listing identities', async () => {
   const auctions = parseAuctionListings({id: 111, auctions: [listing(1, 42, 2, {buyout: 100})]}, 111)
   const commodities = parseAuctionListings({auctions: [listing(1, 42, 6, {unit_price: 10})]}, 111, true)
@@ -147,4 +162,36 @@ test('an assumed house tells the assistant how the player can get the house dete
   assert.match(assumed.selectionNote, /Normal ruleset/)
   assert.match(assumed.selectionNote, /full auction house scan/)
   assert.equal((await read('detected from your scan')).selectionNote, undefined)
+})
+
+test('an own scan of the side’s house outranks quotes from an assumed public house', async () => {
+  const scanAt = Math.floor((now - 2 * AUCTION_HOUR) / 1000)
+  const items = Array.from({length: 20}, (_, i) => [100 + i, 1000, 1, 3, 1000])
+  items.push([42, 400, 2, 12, 400])
+  const live = {characters: {'fixture-owner': {sections: {ahScan: {eventTime: scanAt, data: {at: scanAt, items}}}}}}
+  const input = {snapshot: {region: 'EU', characters: [{id: 'fixture-owner', faction: 'Horde'}]}, live, owner: 'fixture-owner'}
+  let request
+  const quote = (selection, price) => async args => {
+    request = args
+    return [{house: 'faction', label: 'Horde · Normal', region: 'eu', mapping: 'reported', selection,
+      observedAt: now - AUCTION_HOUR, fetchedAt: now - AUCTION_HOUR, current: {42: [price, price, price, 200, 4, 15]}, history: {}}]
+  }
+  const base = {structuredContent: {item: 42}, content: [{type: 'text', text: '{"item":42}'}]}
+  const read = async (selection, price) =>
+    (await withPublicMarket(base, 'price', {item: '42'}, input, null, quote(selection, price), now)).structuredContent.publicMarket
+  const assumed = await read('assumed', 1500)
+  assert.ok(request.scans.faction.prices.length >= 15, 'the fresh scan is offered for detection')
+  const [row] = assumed.houses[0].items
+  assert.equal(row.preferred, 'ownScan')
+  assert.equal(row.ownObservedAt, new Date(scanAt * 1000).toISOString())
+  assert.equal(assumed.houses[0].ownScanAgrees, false)
+  assert.match(assumed.selectionNote, /own scan/)
+  assert.match(assumed.selectionNote, /different house/)
+  const agreeing = await read('assumed', 400)
+  assert.equal(agreeing.houses[0].items[0].preferred, 'ownScan')
+  assert.equal(agreeing.houses[0].ownScanAgrees, true)
+  // A detected house keeps the newer public observation.
+  const detected = await read('detected from your scan', 400)
+  assert.equal(detected.houses[0].items[0].preferred, 'publicMarket')
+  assert.equal(detected.houses[0].ownScanAgrees, undefined)
 })

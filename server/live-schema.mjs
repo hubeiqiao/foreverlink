@@ -183,10 +183,16 @@ export function activeGearAdvice(character, job) {
   return capture
 }
 
+// The player's own group. Other members carry only a class token and a level: never a name or GUID.
+const classToken = value => typeof value === 'string' && /^[A-Z]{2,16}$/.test(value) ? value : undefined
+const groupStatus = shape({inGroup: boolean, kind: oneOf('party', 'raid'), size: whole, leader: boolean,
+  role: oneOf('TANK', 'HEALER', 'DAMAGER'),
+  members: value => Array.isArray(value) ? list(shape({class: classToken, level: number}))(value.slice(0, 39)) : undefined})
+
 const sections = {
   player: shape({name: playerName, class: text, race: text, faction: text, region: number, level: number, money: number,
     zone: text, subzone: text, xp: number, xpMax: number,
-    instance: shape({name: text, type: text, difficultyID: number, difficulty: text, instanceID: number})}),
+    instance: shape({name: text, type: text, difficultyID: number, difficulty: text, instanceID: number}), group: groupStatus}),
   pos: shape({mapID: number, map: text, x: number, y: number, instance: text, instanceType: text, instanceID: number,
     localMap: text, zone: text, subzone: text}),
   recentDamageTaken: shape({rows: value => Array.isArray(value) ? value.slice(0, 12).flatMap(row => {
@@ -433,7 +439,7 @@ const liveDocument = shape({
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
   encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
-  travel: ['flights', 'options'], player: ['name'], hello: ['caps'],
+  travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
@@ -441,7 +447,9 @@ const supplements = {
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group'])
+// A carrier that extends another kind's native record.
+const carrierSection = {group: 'player'}
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {
@@ -496,10 +504,11 @@ function restoreSupplement(c, kind, row) {
     if (positive(end?.id)) c.encounterEnd = {id: end.id, at: meta.eventTime}
     return
   }
-  const base = kind === 'hello' ? c.client : c.sections?.[kind]
+  const section = carrierSection[kind] ?? kind
+  const base = kind === 'hello' ? c.client : c.sections?.[section]
   // A partial capture can only extend its matching native record. Never revive stale data.
   if (base ? base.eventTime !== meta.eventTime || base.lineTime > meta.lineTime : !standalone.has(kind)) return
-  if (c.unavailable?.[kind]?.eventTime >= meta.eventTime) return
+  if (c.unavailable?.[section]?.eventTime >= meta.eventTime) return
   let decoded
   try { decoded = JSON.parse(parts.map(p => p.name).join('')) } catch { return }
   if (decoded === false && !base && standalone.has(kind)) {
@@ -510,7 +519,7 @@ function restoreSupplement(c, kind, row) {
   if (!record(decoded)) return
   const selected = pick(decoded, supplements[kind])
   unpackSupplement(kind, selected)
-  const extra = kind === 'hello' ? client({data: selected}).data : sections[kind](selected)
+  const extra = kind === 'hello' ? client({data: selected}).data : sections[section](selected)
   if (!Object.keys(extra).length) return
   if (!base) {
     c.sections ??= {}
@@ -553,7 +562,7 @@ export function projectLive(value) {
   for (const [id, c] of Object.entries(doc?.characters ?? {})) {
     const raw = value.characters[id]
     for (const kind of Object.keys(supplements)) {
-      if ((kind === 'player' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue
+      if ((kind === 'player' || kind === 'group' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
     }

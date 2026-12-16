@@ -177,17 +177,23 @@ export function auctionScanSample(scan, now) {
   return {at, prices: Array.from({length: count}, (_, i) => sorted[Math.floor(i * sorted.length / count)])}
 }
 
+// A candidate is {key, observedAt, prices}, or {key, missing: true} when its house could not be read.
+// One unreadable or stale house must not block detection for good, so it is left out, and the
+// remaining winner then needs a stronger match because the missing house was never compared.
 export function detectAuctionHouse(scan, candidates) {
-  if (candidates.length < 2 || candidates.some(row => !(Math.abs(scan.at - row?.observedAt) <= AUCTION_STALE))) return null
+  if (candidates.length < 2) return null
+  const fresh = candidates.filter(row => Array.isArray(row?.prices) && Math.abs(scan.at - row.observedAt) <= AUCTION_STALE)
+  if (!fresh.length) return null
+  const complete = fresh.length === candidates.length
   const own = new Map(scan.prices)
-  const ranks = candidates.flatMap(({key, prices}) => {
+  const ranks = fresh.flatMap(({key, prices}) => {
     const overlaps = prices.filter(([item, price]) => own.has(item) && price > 0)
     if (overlaps.length < minimumOverlap) return []
     const matched = overlaps.filter(([item, price]) => Math.abs(price - own.get(item)) <= own.get(item) * .02).length
     return [{key, share: matched / overlaps.length}]
   }).sort((a, b) => b.share - a.share)
   const [best, next] = ranks
-  return best?.share >= .60 && best.share - (next?.share ?? 0) + 1e-12 >= .15 ? best.key : null
+  return best?.share >= (complete ? .60 : .75) && best.share - (next?.share ?? 0) + 1e-12 >= .15 ? best.key : null
 }
 
 export function auctionTargets(rows, now) {

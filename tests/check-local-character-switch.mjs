@@ -89,6 +89,27 @@ try {
   await write('live-state.json', capture(druid, 'DRUID', 38, 111))
   assert.equal((await ask({view: 'sources'})).character.id, druid)
 
+  // The helper's handoff capture drops currentCharacter while it still holds only the druid's record.
+  await write('latest.json', {characters: [{id: druid, job: 'DRUID', level: 38, copper: 111}], savedUTC: {}, markets: {}})
+  const banked = capture(druid, 'DRUID', 38, 111)
+  banked.characters[druid].sections.bank = {data: {items: [[333, 1]]}, source: 'general.log', eventTime: now}
+  await write('live-state.json', banked)
+  assert.equal((await ask({view: 'detail', section: 'bank'})).bank.items[0].id, 333)
+  delete banked.currentCharacter
+  await write('live-state.json', banked)
+  const handoff = await ask({view: 'detail', section: 'bank'})
+  assert.deepEqual([handoff.id, handoff.bank.items[0]?.id], [druid, 333])
+  await write('live-state.json', capture(warlock, 'WARLOCK', 32, 222))
+  assert.equal((await ask({view: 'sources'})).character.id, warlock)
+  assert.equal((await ask({view: 'detail', section: 'bank', id: druid})).bank.items[0]?.id, 333)
+  // Back on the druid, the restarted helper no longer holds its bank read.
+  await write('live-state.json', capture(druid, 'DRUID', 38, 111))
+  const returned = await ask({view: 'detail', section: 'bank'})
+  assert.deepEqual([returned.id, returned.bank.items[0]?.id], [druid, 333])
+  assert.equal((await ask({view: 'detail', section: 'bank', id: warlock})).bank.status, 'unknown')
+
+  await write('latest.json', {characters: [{id: warlock, job: 'WARLOCK', level: 32, copper: 222}], savedUTC: {}, markets: {}})
+
   // Installations without a live owner can still read their saved snapshot.
   await rm(join(stateDir, 'live-state.json'))
   assert.equal((await ask({view: 'sources'})).character.id, warlock)

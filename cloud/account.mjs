@@ -30,6 +30,10 @@ const liveFresh = 5_000
 // The candidate budget from the latency audit; keep the full deadline while measuring late successes.
 const livePullTarget = 600
 const recentQuestion = 15 * 60_000
+// How often an undetected house is checked again against the same fresh scan.
+const SELECTION_RETRY = 15 * 60_000
+// Retries stop once the scan is this old: the next scan gets its own check.
+const SELECTION_FRESH = 3 * 3600_000
 const readRetryWindow = 10_000
 const maxRecentReads = 24
 const captureReads = new Set(['whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status', 'quests',
@@ -215,13 +219,17 @@ export class CloudAccount extends DurableObject {
       const key = 'public-auction-selection:' + (shared ?? owner) + ':' + fallback
       let stored = owner ? this.#kv.get(key) ?? (shared ? this.#kv.get('public-auction-selection:' + owner + ':' + fallback) : null) : null
       const scan = scans[house]
-      if (owner && scan && !(stored?.evaluatedAt >= scan.at)) {
+      // Until a house is detected, an inconclusive check of a fresh scan is repeated after the
+      // hourly public refresh may have read the houses that were missing or stale.
+      const due = row => !(row?.evaluatedAt >= scan.at) ||
+        (!row.detected && Date.now() - scan.at * 1000 < SELECTION_FRESH && !(row.checkedAt > Date.now() - SELECTION_RETRY))
+      if (owner && scan && due(stored)) {
         // Keep the player's prices on their account. The shared reader only receives item IDs.
         const candidates = await market.candidates(fallback, scan.prices.map(([item]) => item), scan.at).catch(() => null)
         stored = this.#kv.get(key)
-        if (candidates && !(stored?.evaluatedAt >= scan.at)) {
+        if (candidates && due(stored)) {
           const detected = detectAuctionHouse(scan, candidates)
-          stored = {detected: detected ?? stored?.detected ?? null, evaluatedAt: scan.at}
+          stored = {detected: detected ?? stored?.detected ?? null, evaluatedAt: scan.at, ...(detected ? {} : {checkedAt: Date.now()})}
           this.#kv.put(key, stored)
         }
       }

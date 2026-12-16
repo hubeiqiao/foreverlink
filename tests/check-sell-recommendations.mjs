@@ -403,6 +403,20 @@ test('new public quartiles reverse an old flip, using discounted timed removals 
   assert.equal(data.publicMarket.houses.length, 2)
 })
 
+test('an assumed public house never outranks the player’s own scan of that side, however old', async () => {
+  const f = fixture()
+  f.recipes.length = 0
+  f.sections.ahScan.data.at = now - 15 * 3600
+  f.sections.ahScanNeutral.data.at = now - 20 * 3600
+  f.faction[0] = lot(101, 800)
+  f.neutral.push(lot(101, 350))
+  const assumed = {...publicHouse('faction', {101: publicLot(400, 12, 1, 5)}), selection: 'assumed'}
+  const data = await publicCraft(f, [assumed, publicHouse('neutral', {101: publicLot(990)})])
+  const [row] = data.sellRecommendations.items
+  assert.match(row.houses.faction.src, /full scan/)
+  assert.equal(row.houses.neutral.unitPriceCopper, 990)
+})
+
 test('houses select independently, a mixed-age flip requires verification, and zero supply invalidates a buy', async () => {
   const f = fixture()
   f.recipes.length = 0

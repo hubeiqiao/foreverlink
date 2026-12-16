@@ -16,6 +16,10 @@ const assumedNote = 'A house marked assumed is the Normal ruleset house for the 
   'the player’s own house yet. If the player is on another ruleset (PvP, Hardcore, RP or RP-PvP), say these quotes may be ' +
   'from a different house. To have it detected, the player runs a full auction house scan in game with the ForeverLink addon ' +
   '0.4.32 or newer and Auctionator or another scanning addon, then asks again within 3 hours.'
+const ownScanNote = 'The player has their own scan of this side’s house, which outranks an assumed house: quote the own ' +
+  'scan (economy history) and treat these public quotes as possibly from a different house.'
+const mismatchNote = ' ownScanAgrees false means the public quotes differ from the player’s own scan for the same items, ' +
+  'so this is most likely a different house: do not present them as the player’s market.'
 const historyColumns = ['observedAtMs', 'minUnitPrice', 'p25', 'median', 'totalQuantity', 'listingCount', 'removedQuantity', 'commodity']
 const encoder = new TextEncoder()
 
@@ -72,9 +76,12 @@ function publicRecipeCosts(recipe, houses) {
   })
 }
 
-function ownObservation(scanAt, quote, house, observed, now) {
-  const own = Math.max(scanAt, quote?.house === house && quote.kind !== 'last_seen' ? Date.parse(quote.seen ?? quote.day) || 0 : 0)
-  return {preferred: own >= observed && own <= now ? 'ownScan' : 'publicMarket',
+// An assumed public house may not be the player's house at all, so the player's own price for the
+// item outranks it however old; a detected house only yields to a newer own observation.
+function ownObservation(scanAt, quote, house, observed, now, assumed = false) {
+  const priced = quote?.house === house && quote.kind !== 'last_seen'
+  const own = Math.max(scanAt, priced ? Date.parse(quote.seen ?? quote.day) || 0 : 0)
+  return {preferred: (assumed ? priced && quote.copper > 0 && own > 0 : own >= observed) && own <= now ? 'ownScan' : 'publicMarket',
     ...(own > 0 && own <= now ? {ownObservedAt: new Date(own).toISOString()} : {})}
 }
 
@@ -150,8 +157,11 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
     if (!Number.isFinite(age) || market.observedAt > now || age >= AUCTION_MAX_AGE) continue
     const scan = scans[market.house]
     const scanAt = Number.isFinite(scan?.at) && scan.at * 1000 <= now ? scan.at * 1000 : 0
-    const book = scanAt < market.observedAt ? priceBook(live, input.snapshot, char, now / 1000, market.house, items) : {}
+    const assumed = market.selection === 'assumed'
+    const book = scanAt < market.observedAt || (assumed && scanAt > 0)
+      ? priceBook(live, input.snapshot, char, now / 1000, market.house, items) : {}
     const rows = []
+    let compared = 0, agreed = 0
     for (const item of items) {
       const summary = market.current[item]
       const history = !sell && market.history?.[item]
@@ -161,17 +171,26 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
       const daysOfSupply = values && soldPerDay > 0 ? Math.round(values.totalQuantity / soldPerDay * 100) / 100 : null
       tsmUsed ||= daysOfSupply !== null
       historyUsed ||= Boolean(history)
-      rows.push({item, ...values, ...ownObservation(scanAt, book[item], market.house, market.observedAt, now),
+      const own = book[item]
+      if (assumed && values?.minUnitPrice > 0 && own?.house === market.house && own.kind === 'lowest' && own.copper > 0) {
+        compared++
+        if (Math.abs(values.minUnitPrice - own.copper) <= own.copper * .2) agreed++
+      }
+      rows.push({item, ...values, ...ownObservation(scanAt, own, market.house, market.observedAt, now, assumed),
         ...(daysOfSupply !== null ? {daysOfSupply} : {}), ...(history ? {history} : {})})
     }
     if (rows.length) sources.push({house: market.house, label: market.label + ' (' + market.selection + ')',
       mapping: market.mapping, selection: market.selection, region: market.region.toUpperCase(),
       fetchedAt: new Date(market.fetchedAt).toISOString(), as_of: new Date(market.observedAt).toISOString(),
-      ageHours: Math.round(age / AUCTION_HOUR * 100) / 100, stale: age >= AUCTION_STALE, items: rows})
+      ageHours: Math.round(age / AUCTION_HOUR * 100) / 100, stale: age >= AUCTION_STALE,
+      ...(compared ? {ownScanAgrees: agreed * 2 > compared} : {}),
+      ...(assumed && scanAt > 0 ? {ownScan: new Date(scanAt).toISOString()} : {}), items: rows})
   }
   if (!sources.length) return sell ? query.render(sell) : result
   const header = {source: PUBLIC_AUCTION_SOURCE, credit: PUBLIC_AUCTION_CREDIT, estimates: true, note: estimateNote,
-    ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote} : {}),
+    ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote +
+      (sources.some(house => house.ownScan) ? ' ' + ownScanNote : '') +
+      (sources.some(house => house.ownScanAgrees === false) ? mismatchNote : '')} : {}),
     ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, credit: REFERENCE_CREDIT,
       link: REFERENCE_LINK, as_of: tsm.updatedAt}} : {})}
   if (sell) return query.render(sell, {...header, houses: sources})

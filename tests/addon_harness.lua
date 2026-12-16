@@ -780,6 +780,36 @@ C_TradeSkillUI = {
 }
 
 if scenario == "no-state-apis" then GetBuildInfo, IsInInstance, C_Traits = nil, nil, nil end
+-- Group roster: other members have names the addon must never write.
+local roster = {size = 0, raid = false, leader = false, role = "NONE", units = {}}
+if scenario == "party" then
+  local playerClass, playerLevel, playerName = UnitClass, UnitLevel, UnitName
+  function GetNumGroupMembers() return roster.size end
+  function IsInRaid() return roster.raid end
+  function UnitIsGroupLeader(unit) assert(unit == "player"); return roster.leader end
+  function UnitGroupRolesAssigned(unit) assert(unit == "player"); return roster.role end
+  function UnitIsUnit(a, b) return a == b or (b == "player" and roster.units[a] == "self") end
+  function UnitClass(unit)
+    local m = roster.units[unit]
+    if m and m ~= "self" then return m.className, m.class end
+    return playerClass(unit)
+  end
+  function UnitLevel(unit)
+    local m = roster.units[unit]
+    if m and m ~= "self" then return m.level end
+    return playerLevel(unit)
+  end
+  function UnitName(unit)
+    local m = roster.units[unit]
+    if m and m ~= "self" then return m.name, "OtherRealm" end
+    return playerName(unit)
+  end
+  function UnitGUID(unit)
+    local m = roster.units[unit]
+    if m and m ~= "self" then return "Player-4242-0000BEEF" end
+    return "Player-1-00000001"
+  end
+end
 local bagNameCached, bagNameReads = false, 0
 local honor, pvpRank, onHonorShow
 local bg = {status = "none", points = 1200, marks = 4, rep = 3000}
@@ -1348,6 +1378,50 @@ if scenario == "pvp-location" then
     "battleground timing or result wrong")
   assert(match.honorGained == 310 and match.killingBlows == 4 and match.rankPointsGained == 450, "own score or rank points wrong")
   assert(match.marks[1][1] == 20558 and match.marks[1][2] == 3 and match.reputation[1][2] == 400, "marks or reputation wrong")
+end
+if scenario == "party" then
+  local function groupCarrier()
+    local last
+    for line in table.concat(lines, "\n"):gmatch("[^\n]+") do
+      local body = line:match("^FLK1 %S+ %d+ recipes 1/1 %d+ (.*!FLK2:group.*)$")
+      if body then last = body end
+    end
+    return last
+  end
+  assert(ForeverLinkDB.last.player.body:find('"group":{"inGroup":false}', 1, true), "solo status missing")
+  assert(groupCarrier() and groupCarrier():find('inGroup', 1, true), "solo status must use the carrier 0.4.35+ helpers keep")
+  -- A raid of six: raid3 is the player. The "??" level of an out-of-range member is not a level.
+  now = now + 1
+  roster.size, roster.raid, roster.units = 6, true, {
+    raid1 = {class = "PRIEST", className = "Priest", level = 60, name = "PartyOtherguy"},
+    raid2 = {class = "WARRIOR", className = "Warrior", level = 60, name = "PartyOtherguyTwo"},
+    raid3 = "self",
+    raid4 = {class = "MAGE", className = "Mage", level = -1, name = "PartyOtherguyThree"},
+    raid5 = {class = "ROGUE", className = "Rogue", level = 59, name = "PartyOtherguyFour"},
+    raid6 = {class = "DRUID", className = "Druid", level = 58, name = "PartyOtherguyFive"},
+  }
+  fire("GROUP_ROSTER_UPDATE"); drain()
+  local raid = ForeverLinkDB.last.player.body
+  assert(raid:find('"kind":"raid"', 1, true) and raid:find('"size":6', 1, true), "raid status missing")
+  assert(raid:find('"members":[{"class":"DRUID","level":58},{"class":"MAGE"},{"class":"PRIEST","level":60},{"class":"ROGUE","level":59},{"class":"WARRIOR","level":60}]', 1, true),
+    "raid members must be sorted class and level only, without the player")
+  -- Then a party of three the player leads as healer.
+  now = now + 1
+  roster.size, roster.raid, roster.leader, roster.role, roster.units = 3, false, true, "HEALER", {
+    party1 = {class = "WARRIOR", className = "Warrior", level = 60, name = "PartyOtherguy"},
+    party2 = {class = "MAGE", className = "Mage", level = 57, name = "PartyOtherguyTwo"},
+  }
+  fire("GROUP_ROSTER_UPDATE"); drain()
+  local writes = #lines
+  fire("PARTY_LEADER_CHANGED"); drain()
+  assert(#lines == writes, "an unchanged group wrote again")
+  local party = groupCarrier()
+  assert(party and party:find('\\"kind\\":\\"party\\"', 1, true) and party:find('\\"leader\\":true', 1, true)
+    and party:find('\\"role\\":\\"HEALER\\"', 1, true) and party:find('\\"size\\":3', 1, true), "party status missing from the carrier")
+  assert(ForeverLinkDB.last.player.body:find('"members":[{"class":"MAGE","level":57},{"class":"WARRIOR","level":60}]', 1, true), "party members wrong")
+  local all = table.concat(lines, "\n")
+  assert(not all:find("PartyOtherguy", 1, true) and not all:find("OtherRealm", 1, true) and not all:find("BEEF", 1, true),
+    "a group member's identity was written")
 end
 if scenario == "feedback" then
   assert(not ForeverLinkDB.last.bags.body:find('测试草药', 1, true), "uncached name was guessed")

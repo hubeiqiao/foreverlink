@@ -269,8 +269,11 @@ export class LiveState extends DurableObject {
     const id = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
     if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || id === next) return
     const {sql} = this.ctx.storage
-    const state = live?.currentCharacter === id && Object.hasOwn(live.characters, id)
-      ? {...live, characters: {[id]: live.characters[id]}} : null
+    // Every released helper drops currentCharacter from its last capture once it sees another character
+    // log in, before it uploads that character's snapshot. put() admitted only this owner's record, so it
+    // is still this character's capture: archive it instead of losing its live sections.
+    const owned = live && Object.hasOwn(live.characters ?? {}, id) && (live.currentCharacter ?? id) === id
+    const state = owned ? {...live, currentCharacter: id, characters: {[id]: live.characters[id]}} : null
     const record = describeCharacter(snapshot, state)
     if (!record) return
     sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'alt:' + id, JSON.stringify(record))
@@ -456,6 +459,14 @@ export class LiveState extends DurableObject {
       if (latestAt(doc) < latestAt(previous)) return false
       cleanLive(doc)
       if (embedded) this.putMarket(embedded)
+      // Bank and mail change only while open, and helpers keep the last read for one character only.
+      // After switching back, keep this character's own earlier read until the game sends a new one.
+      for (const [id, row] of Object.entries(doc.characters)) {
+        const prior = previous?.characters?.[id]?.sections
+        for (const kind of ['bank', 'mail']) {
+          if (prior?.[kind] && row.sections && !row.sections[kind]) row.sections[kind] = prior[kind]
+        }
+      }
       const character = doc.characters[doc.currentCharacter]
       if (this.env.hosted && character && !Object.hasOwn(character, 'events')) {
         const owner = doc.currentCharacter

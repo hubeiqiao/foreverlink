@@ -333,6 +333,8 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
     const market = byHouse.get(house)
     if (!market || !requested.has(item)) return ownPrice
     if (scanAt[house] <= now && scanAt[house] >= market.observedAt) return ownPrice
+    // An assumed public house may be another ruleset's house: the player's own price for it wins.
+    if (market.selection === 'assumed' && ownPrice) return ownPrice
     // A complete, newer snapshot can also tell us that an old lot is gone.
     if (!market.complete && !market.current[item]) return ownPrice
     return publicPrice(market, item, now)

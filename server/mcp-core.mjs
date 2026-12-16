@@ -156,6 +156,17 @@ function ownerNamed(id, input) {
   return Boolean(name) && (wanted === name || wanted.startsWith(name + '-') || wanted.startsWith(name + ' '))
 }
 
+// The linked Armory profile is one named character ("name-surname"). After a switch to an alt, its class,
+// race, level, gear and talents must not fill the gaps of a differently named addon character.
+function armoryForOwner(input) {
+  if (input.armory?.status !== 'known' || !input.owner) return input.armory
+  const slug = typeof input.armory.url === 'string' ? decodeURIComponent(input.armory.url.split('/').at(-1) ?? '') : ''
+  const name = observedCharacterName(input.live?.characters?.[input.owner],
+    input.snapshot?.characters?.find(row => row.id === input.owner))
+  if (!slug || !name) return input.armory
+  return slug.normalize('NFC').toLowerCase().split('-')[0] === name.normalize('NFC').toLowerCase() ? input.armory : undefined
+}
+
 // Reads of the player's own state. When the helper is not reporting, these lead with a notice so the
 // answer says the data is saved, not live, before giving it. Status and sources already diagnose this.
 const playerStateTools = new Set(['summary', 'character', 'talents', 'pvp_status', 'gear_upgrades', 'quests', 'quest_chain',
@@ -186,6 +197,11 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     if (!ownerNamed(args.id, input)) throw unknownCharacterError(args.id)
     args = {...args}
     delete args.id
+  }
+  // The armory view itself and the sources summary still report the linked profile.
+  if (name !== 'armory' && name !== 'whoami') {
+    const armory = armoryForOwner(input)
+    if (armory !== input.armory) input = {...input, armory}
   }
   const result0 = executeTool(name, args, input, now)
   const notice = notLiveNotice(name, result0, input, now)

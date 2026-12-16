@@ -139,3 +139,29 @@ test('PvP shows rank points and each battleground with per-map totals', () => {
   const none = callTool(resolveTool('character', {view: 'pvp'}), {view: 'pvp'}, assembleState(snapshot('HUNTER'), projectLive(live)), now).structuredContent
   assert.match(none.battlegroundsNote, /0\.4\.41/)
 })
+
+test('status and overview say whether the player is grouped, with member classes and levels but never names', () => {
+  const live = {...liveFor('PRIEST')}
+  const c = live.characters[id]
+  const carrier = body => ({...sec(null), data: {profession: '!FLK2:group'.padEnd(121, '_'), count: 1, recipes: [{name: JSON.stringify(body)}]}})
+  c.recipes = {['!FLK2:group'.padEnd(121, '_')]: carrier({group: {inGroup: true, kind: 'party', size: 3, leader: true, role: 'HEALER',
+    members: [{class: 'MAGE', level: 57, name: 'PartyOtherguy'}, {class: 'Party Otherguy', level: 60}], guid: 'Player-1-0000BEEF'}})}
+  const read = (input, view) => callTool(resolveTool('character', {view}), {view}, input, now).structuredContent
+  const input = assembleState(snapshot('PRIEST'), projectLive(live))
+  const status = read(input, 'status')
+  const overview = read(input, 'overview')
+  for (const group of [status.group, overview.characters[0].group]) {
+    const {members, note, ...rest} = group
+    assert.deepEqual(rest, {status: 'known', inGroup: true, kind: 'party', size: 3, leader: true, role: 'HEALER',
+      src: 'general.log/player/group', as_of: new Date((now - 10) * 1000).toISOString(), ageSeconds: 10})
+    assert.deepEqual(members.map(({src, as_of, ...row}) => row), [{class: 'MAGE', level: 57}, {level: 60}])
+    assert.match(note, /names are not collected/)
+  }
+  assert.doesNotMatch(JSON.stringify([status, overview]), /Otherguy|BEEF/)
+  // A carrier from another player record is stale and never revives an old group.
+  c.recipes['!FLK2:group'.padEnd(121, '_')].eventTime = now - 20
+  assert.equal(read(assembleState(snapshot('PRIEST'), projectLive(live)), 'status').group.status, 'unknown')
+  c.sections.player = sec({class: 'PRIEST', level: 60, group: {inGroup: false}})
+  const solo = read(assembleState(snapshot('PRIEST'), projectLive(live)), 'overview').characters[0].group
+  assert.deepEqual([solo.status, solo.inGroup, solo.members, solo.note], ['known', false, undefined, undefined])
+})

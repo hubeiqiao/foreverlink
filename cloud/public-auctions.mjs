@@ -85,11 +85,14 @@ export class PublicAuctionMarket extends DurableObject {
       const old = kv.get(name)
       // Probe each candidate for this scan window. Only the selected house gets ongoing demand.
       if (!(old?.probeAt >= at)) kv.put(name, {...old, probeAt: at})
-      if (id) probes.push(this.#house(slot.region, id).sample(items, at).then(row => row && {...row, key}))
+      if (id) probes.push(this.#house(slot.region, id).sample(items, at).then(row => row && {...row, key})
+        .catch(() => null).then(row => row ?? {key, missing: true}))
     }
     if (!mapping) return null
-    const results = await Promise.allSettled(probes)
-    return results.every(row => row.status === 'fulfilled' && row.value) ? results.map(row => row.value) : null
+    // A house that is unread or stale is reported as missing, not as a failed comparison, so the
+    // others can still identify the player's house. The probe above has asked the cron to read it.
+    const results = await Promise.all(probes)
+    return results.some(row => !row.missing) ? results : null
   }
 
   runCron(now = Date.now()) {

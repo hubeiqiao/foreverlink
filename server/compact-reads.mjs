@@ -1,4 +1,4 @@
-import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, mailboxCapture, sectionFreshness} from './live-tools.mjs'
+import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, mailboxCapture, nameSuggestionWhy, sectionFreshness} from './live-tools.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
@@ -61,7 +61,8 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
     if (matches.size !== 1) return matches.size
       ? {status: 'ambiguous', candidates: [...matches].sort((a, b) => a - b).map(item => ({item, name: name(item)})),
         why: 'Pass one of the item IDs.'}
-      : {status: 'unknown', item: null, why: 'No item matched that exact name. Try its item ID.'}
+      : (suggestions => ({status: 'unknown', item: null, ...(suggestions.length ? {suggestions} : {}),
+        why: suggestions.length ? nameSuggestionWhy(suggestions) : 'No item matched that exact name. Try its item ID.'}))(catalog.suggestions(term))
     item = [...matches][0]
   }
 

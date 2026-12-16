@@ -9,7 +9,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -101,6 +101,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
         assert.equal(character.sections.travel?.data.flights?.nodes.length, 3)
       }
       assert.doesNotMatch(JSON.stringify(live), /!FLK[12]:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
+      assert.doesNotMatch(JSON.stringify(requests), /PartyOtherguy|OtherRealm/, 'a group member name left the PC')
       const expected = expectedSections(raw.sections, version)
       if (scenario === 'heavy' || scenario === 'gear-advice') {
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
@@ -175,6 +176,9 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     assert.equal(match.rankPointsGained, 450)
     assert.deepEqual(match.marks, [[20558, 3]])
     assert.deepEqual(captures['pvp-location'].pvp.rankPoints, {earned: 1650, threshold: 5000, level: 7})
+    assert.deepEqual(captures.party.player.group, {inGroup: true, kind: 'party', leader: true, role: 'HEALER', size: 3,
+      members: [{class: 'MAGE', level: 57}, {class: 'WARRIOR', level: 60}]})
+    assert.deepEqual(basic.player.group, undefined)
     if (version < 10 || version >= 30) assert.equal(captures.feedback.bags.itemNames[9902453], '测试草药')
     assert.equal(captures['achievement-events'].achievements.open[0].criteria[0].have, 1)
     assert.equal(captures['achievement-size'].achievements.open.length, 100)

@@ -2,7 +2,7 @@
 // Every answer says how fresh it is and why data may be missing.
 
 import {blockedInstance, blockedQuest} from './forever-content.mjs'
-import {byKey, english, englishQuest, englishStanding, factionName, locationNames, placeName, spellName} from './name-catalog.mjs'
+import {byKey, english, englishQuest, englishStanding, factionName, itemNameBases, itemNameKey, itemNameSuggestions, locationNames, placeName, spellName} from './name-catalog.mjs'
 import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
 import {auctionPurchases} from './auction-purchases.mjs'
 import {craftShopping} from './craft-shopping.mjs'
@@ -233,6 +233,7 @@ const addonUpdates = [
   ['0.4.39', 'your key bindings, so the AI knows which keys are free'],
   ['0.4.40', 'each warlock demon\'s spells and ranks, including demons not summoned now'],
   ['0.4.41', 'battleground results with rank points, honor, marks and reputation per match, and rank point progress'],
+  ['0.4.42', 'whether you are in a party or raid, with each member\'s class and level'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -273,6 +274,18 @@ export function locationObservation(c, args = {}, now = Date.now() / 1000, db = 
     position: pos ? {...(zh(args) ? pos.data : locationNames(db, pos.data)), ...sectionMeta(pos, now)} : null,
     note: 'Position is recorded on login and on zone or subzone changes. An older capture still holds while the player has not changed area.',
     src: (pos?.source || player?.source || 'ForeverLink') + '/pos', as_of: iso(Math.max(pos?.eventTime ?? 0, player?.eventTime ?? 0)) }
+}
+
+// The player's own group, read with each player record (written on every roster, leader or role change).
+const GROUP_NOTE = 'Member names are not collected, for privacy: only each other member\'s class and level. Do not guess who they are.'
+export function groupObservation(c, now = Date.now() / 1000) {
+  const sec = c?.sections?.player
+  const g = sec?.data?.group
+  if (typeof g?.inGroup !== 'boolean') return {status: 'unknown', value: null,
+    why: sec ? 'The latest player record has no group status. ForeverLink addon versions after 0.4.41 record it.' : 'No player record yet.'}
+  const {inGroup, kind = null, size = null, leader = null, role = null, members = []} = g
+  return {status: 'known', inGroup, ...(inGroup ? {kind, size, leader, role, members, note: GROUP_NOTE} : {}),
+    src: (sec.source || 'ForeverLink') + '/player/group', as_of: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
 }
 
 export function hearthstoneObservation(c) {
@@ -892,27 +905,78 @@ export function inventoryNames(snapshot, char, current, db, lang) {
   const name = id => lang === 'zh'
     ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || char?.savedRecipes?.itemNamesZh?.[id] || fishingItems[id]?.[1] || zh[id] || seen[id] || gear?.[id]?.[0] || en[id] || englishItem(db, id)
     : englishItem(db, id, en[id], seen[id], zh[id], gear?.[id]?.[0], db?.items?.[id]?.n, db?.names?.items?.[id], fishingItems[id]?.[0])
+  // Names the player's own captures carry: suffixed display names of gear, Auctionator reads and auction records.
+  const captured = {}
+  const capture = (id, value) => {
+    const itemId = Number(id)
+    if (Number.isSafeInteger(itemId) && itemId > 0 && typeof value === 'string' && value.trim()) {
+      (captured[itemId] ??= new Set()).add(value)
+    }
+  }
+  for (const row of [...(current?.sections?.bags?.data?.gear ?? []), ...(current?.sections?.bank?.data?.gear ?? []),
+    ...(current?.sections?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail]),
+    ...(char?.readiness?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail])]) {
+    capture(row?.[0], row?.[2]?.name)
+    capture(row?.[0], row?.[2]?.displayName)
+  }
+  for (const key of ['prices', 'pricesNeutral', 'pricesSaved']) {
+    for (const row of current?.sections?.[key]?.data?.prices ?? []) capture(row?.id, row?.name)
+  }
+  const pending = current?.sections?.auctionPending?.data, results = current?.sections?.auctionResults?.data
+  for (const row of [...(pending?.notices ?? []), ...(pending?.owned ?? []), ...(pending?.lots ?? []),
+    ...(results?.items ?? []), ...(results?.pendingDeposits ?? [])]) capture(row?.item, row?.name)
   const sources = [en, zh, seen, catalog?.itemNames, catalog?.itemNamesZh, db?.names?.items,
     char?.savedRecipes?.itemNames, char?.savedRecipes?.itemNamesZh]
   // Name resolution is independent of the display language and of price coverage.
   // Fallback pairs are [enUS, zhCN] from Wowhead Classic item tooltips (locales 0 and 4).
-  function matches(term) {
-    const ids = new Set()
-    const exact = value => typeof value === 'string' && value.trim().toLowerCase() === term
+  let entries
+  function allEntries() {
+    if (entries) return entries
+    entries = []
     const add = (id, ...names) => {
       const itemId = Number(id)
-      if (Number.isSafeInteger(itemId) && itemId > 0 && names.some(exact)) ids.add(itemId)
+      if (!Number.isSafeInteger(itemId) || itemId <= 0) return
+      for (const value of names) if (typeof value === 'string' && value.trim()) entries.push([itemId, value.trim(), itemNameKey(value)])
     }
     for (const names of sources) {
       for (const [id, value] of Object.entries(names ?? {})) add(id, value)
     }
+    for (const [id, values] of Object.entries(captured)) add(id, ...values)
     for (const [id, row] of Object.entries(db?.items ?? {})) add(id, row?.n, row?.zn)
     for (const [id, row] of Object.entries(gear ?? {})) add(id, row?.[0])
     for (const [id, pair] of Object.entries(fishingItems)) add(id, ...pair)
-    if (term === 'raw winter squid') ids.add(13755) // also used in docs/EXAMPLES.md
+    return entries
+  }
+  const exactIds = key => {
+    const ids = new Set()
+    for (const [id, , nameKey] of allEntries()) if (nameKey === key) ids.add(id)
+    if (key === 'raw winter squid') ids.add(13755) // also used in docs/EXAMPLES.md
     return ids
   }
-  return {name, matches}
+  // Exact names first. A random-suffix name ("... of the Monkey") then falls back to its base item.
+  function matches(term) {
+    const key = itemNameKey(term)
+    if (!key) return new Set()
+    const ids = exactIds(key)
+    if (ids.size) return ids
+    for (const base of itemNameBases(key)) {
+      const found = exactIds(base)
+      if (found.size) return found
+    }
+    return ids
+  }
+  const suggestions = term => itemNameSuggestions(itemNameKey(term), allEntries())
+    .map(row => ({item: row.item, name: safeItemName(name(row.item)) ?? row.name}))
+  return {name, matches, suggestions}
+}
+
+const safeItemName = value => typeof value === 'string' && value.trim() ? value : null
+
+// One line naming the closest catalog names, so the assistant can retry or ask the player.
+export function nameSuggestionWhy(suggestions) {
+  if (!suggestions?.length) return 'No item with that ID or exact English or Chinese name. Pass the item ID if you have it.'
+  return 'No item with that exact name. Did you mean ' + suggestions.map(row => row.name + ' (' + row.item + ')').join(', ') +
+    '? Retry with the exact name or item ID.'
 }
 
 function priceHistory(live, snapshot, args, now, db, reference) {
@@ -923,7 +987,11 @@ function priceHistory(live, snapshot, args, now, db, reference) {
   let item = /^\d+$/.test(term) ? Number(term) : null
   if (!item) {
     const matches = term ? [...catalog.matches(term)].map(String) : []
-    if (matches.length !== 1) return {status: matches.length ? 'ambiguous' : 'unknown', matches}
+    if (matches.length > 1) return {status: 'ambiguous', matches}
+    if (!matches.length) {
+      const suggestions = term ? catalog.suggestions(term) : []
+      return {status: 'unknown', matches, ...(suggestions.length ? {suggestions} : {}), why: nameSuggestionWhy(suggestions)}
+    }
     item = Number(matches[0])
   }
   const days = Math.max(1, Math.min(60, Math.floor(args.days ?? 14)))
@@ -1746,7 +1814,8 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
       [k, {...sectionMeta(s, now), ...sectionFreshness(c, k, feed.confirmedAt)}]))
     for (const [k, r] of Object.entries(c?.recipes || {})) sections['recipes:' + (zh(args) ? k : profName(k, args, questdb, r.data?.skillLine))] = sectionMeta(r, now)
     const characterName = observedCharacterName(c, snapChar)
-    return {character: cid, ...(characterName ? {characterName} : {}), feed, sections, unavailable: c?.unavailable || {},
+    return {character: cid, ...(characterName ? {characterName} : {}), feed, ...(c ? {group: groupObservation(c, now)} : {}),
+      sections, unavailable: c?.unavailable || {},
       recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }

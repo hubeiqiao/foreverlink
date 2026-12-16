@@ -3,7 +3,9 @@
 const livePull = new Map(Object.entries({
   whoami: true,
   summary: true,
-  character: new Set(['bank', 'mail', 'questieCompleted', 'savedRecipes', 'context',
+  // Bank and mail are live reads: the game reports them when opened, and a connected helper sends
+  // nothing until asked. A saved BagBrother bank is only their fallback.
+  character: new Set(['questieCompleted', 'savedRecipes', 'context',
     'readiness', 'market', 'auctionMarket', 'postingAccount', 'id', 'name', 'job', 'level', 'copper', 'race', 'faction']),
   live_status: true,
   talents: true,

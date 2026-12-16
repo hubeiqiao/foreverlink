@@ -4,7 +4,7 @@ import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
@@ -479,7 +479,8 @@ function queryTool(name, args, input, now, reference = null) {
         const currencies = characterCurrencies(current)
         const experience = characterExperience(current)
         return {...char, ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
-          ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {})}
+          ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {}),
+          ...(char.id === id && current ? {group: groupObservation(current, now)} : {})}
       })}
     }
   }
@@ -512,8 +513,8 @@ function priceNow(d, live, args, now, db, reference) {
   }
   const h = history()
   if (!h.item) return {status: h.status, itemRecognized: h.status === 'ambiguous' ? null : false,
-    matches: h.matches ?? [], value: null,
-    why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : 'No item with that ID or exact English or Chinese name.'}
+    matches: h.matches ?? [], ...(h.suggestions?.length ? {suggestions: h.suggestions} : {}), value: null,
+    why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : h.why ?? nameSuggestionWhy([])}
   const houses = quotes(h)
   // Exact names resolve through history. Keep Auctionator's unlabelled minimum
   // separate from the two house-specific scans, just as for an ID lookup.

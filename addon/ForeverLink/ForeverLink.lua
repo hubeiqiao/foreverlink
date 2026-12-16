@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.41"
+local VERSION = "0.4.42"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -219,7 +219,7 @@ end
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
   encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
-  travel = {"flights", "options"}, player = {"name"}, hello = {"caps"},
+  travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
@@ -271,7 +271,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -287,8 +287,9 @@ local function supplement(kind, payload, now, targets)
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear advice and key
-  -- bindings have no native twin in any released helper.
-  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet" or key == "pvp") and "!FLK2:" or "!FLK1:") .. key
+  -- bindings have no native twin in any released helper. Group status rides beside the player record:
+  -- its own key keeps the !FLK1:player name carrier that pre-0.4.35 helpers need.
+  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet" or key == "pvp" or key == "group") and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -337,6 +338,7 @@ local function emit(kind, payload, force)
   local targets = kind == "combatIdentity" and {"clog"} or activeSinks()
   publish(kind, body, now, targets)
   supplement(kind, payload, now, targets)
+  if kind == "player" then supplement("group", payload, now, targets) end
   if kind == "achievements" then db.last[kind].supplemented = true end
 end
 
@@ -609,6 +611,33 @@ local RESISTANCE_STATS = { ["0"] = "armor", ["1"] = "holy_resistance", ["2"] = "
 local function itemNumber(value, low, high)
   if type(value) ~= "number" or (issecretvalue and api(issecretvalue, value)) then return end
   if value > low and value < high then return value end
+end
+
+-- Group status, own view only: party or raid, size, whether the player leads, the player's role,
+-- and each other member's class and level. Never names, GUIDs or anything else identifying them.
+local function collectGroup()
+  local count = itemNumber((api(GetNumGroupMembers)), -1, 41)
+  if not count then return nil end
+  if count == 0 then return { inGroup = false } end
+  local raid = api(IsInRaid) == true
+  local members = {}
+  for i = 1, raid and math.min(count, 40) or math.min(count - 1, 4) do
+    local unit = (raid and "raid" or "party") .. i
+    if not (raid and api(UnitIsUnit, unit, "player")) then
+      local _, class = api(UnitClass, unit)
+      class = isPlainString(class) and class:match("^%u+$") or nil
+      local level = itemNumber((api(UnitLevel, unit)), 0, 1000)
+      if class or level then members[#members + 1] = { class = class, level = level } end
+    end
+  end
+  -- Sorted so a roster reshuffle alone writes nothing, and no slot order hints at who is who.
+  table.sort(members, function(a, b)
+    if (a.class or "") ~= (b.class or "") then return (a.class or "") < (b.class or "") end
+    return (a.level or 0) > (b.level or 0)
+  end)
+  local role = api(UnitGroupRolesAssigned, "player")
+  return { inGroup = true, kind = raid and "raid" or "party", size = count, leader = api(UnitIsGroupLeader, "player") == true,
+    role = (role == "TANK" or role == "HEALER" or role == "DAMAGER") and role or nil, members = members[1] and members or nil }
 end
 
 local function itemDetail(link, id, gearOnly)
@@ -2964,7 +2993,11 @@ local function collectCombatIdentity()
 end
 
 local collectors = {
-  player = collectPlayer, quests = collectQuests, skills = collectSkills,
+  player = function()
+    local data = collectPlayer()
+    data.group = collectGroup()
+    return data
+  end, quests = collectQuests, skills = collectSkills,
   recipes = collectRecipes, bags = collectBags, bank = collectBank, mail = collectMail,
   lockouts = collectLockouts, prices = collectPrices, pos = collectPos, equip = collectEquip, rep = collectRep, talents = collectTalents, legacy = collectLegacy,
   exploration = collectExploration, legacyChallenges = collectLegacyChallenges,
@@ -3071,6 +3104,7 @@ local events = {
   BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
+  GROUP_ROSTER_UPDATE = "player", PARTY_LEADER_CHANGED = "player", PLAYER_ROLES_ASSIGNED = "player",
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   MAP_EXPLORATION_UPDATED = "exploration",
   PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",

@@ -553,7 +553,10 @@ await runtime(async f => {
   assert.equal(age.series.faction.quote.copper, 75)
   assert.equal(marketOf(age).minUnitPrice, 120)
   assert.equal(marketOf(age).commodity, true)
-  assert.equal(marketOf(age).preferred, 'publicMarket')
+  // The house is only assumed, so the player's own two-hour-old scan of the faction house outranks it.
+  assert.equal(marketOf(age).preferred, 'ownScan')
+  assert.equal(age.publicMarket.houses[0].ownScanAgrees, false)
+  assert.match(age.publicMarket.selectionNote, /different house/)
   assert.equal(marketOf(age).daysOfSupply, 0.15)
   assert.equal(marketOf(age).history.hourly.length, 1)
   for (const [view, args] of [['price', {item: '2'}], ['inventory', {item: '2'}], ['craft', {item: '3'}],
@@ -563,7 +566,8 @@ await runtime(async f => {
   const listingCount = blizzardRequests.length
   const ranked = await call('craft', {limit: 1})
   assert.equal(ranked.sellRecommendations.items[0].item, 4)
-  assert.equal(ranked.sellRecommendations.items[0].unitCostCopper, 120)
+  // The reagent cost keeps the player's own scan over the assumed house; the product, absent from that scan, uses the public quote.
+  assert.equal(ranked.sellRecommendations.items[0].unitCostCopper, 75)
   assert.equal(ranked.sellRecommendations.items[0].houses.faction.src, 'Blizzard Game Data API')
   assert.equal(ranked.sellRecommendations.items[0].liquidity.salesPerDay, null)
   assert.equal(marketOf(ranked).minUnitPrice, 120)
@@ -663,9 +667,12 @@ await runtime(async f => {
     if (url.pathname.endsWith('/auctions/')) return Response.json({auctions: [
       {id: 110, name: 'Alliance Auction House'}, {id: 111, name: 'Alliance Auction House'},
       {id: 116, name: 'Blackwater Auction House'}, {id: 117, name: 'Blackwater Auction House'},
+      {id: 119, name: 'RP Alliance Auction House'},
     ]})
     const commodity = url.pathname.endsWith('/commodities')
     const id = Number(url.pathname.split('/').at(commodity ? -2 : -1))
+    // A house that cannot be read must not keep every player on it assumed.
+    if (id === 119) return new Response('unavailable', {status: 503})
     const auctions = commodity ? Array.from({length: 20}, (_, i) =>
       ({id: i + 1, item: {id: 500 + i}, unit_price: ([110, 117].includes(id) ? 100 : 500) + i,
         quantity: 1, time_left: 'LONG'})) : []
@@ -3778,15 +3785,16 @@ await test('only live views pull and section timestamps survive a new capture', 
     socket.send(JSON.stringify({type: 'live', id: message.id, doc: capture(freshAt, freshAt - 2)}))
   })
   try {
-    const bank = await ask('character', {view: 'detail', section: 'bank'})
-    assert.equal(bank.bank.as_of, new Date(bankAt * 1000).toISOString())
-    await ask('character', {section: 'mail'})
     await ask('economy', {view: 'history', item: '123'})
     const completed = await ask('character', {view: 'detail', section: 'questieCompleted'})
     assert.deepEqual(completed.questieCompleted, [10, 20])
     assert.equal(completed.questieCompleted_as_of, questieAt)
     assert.deepEqual(pulls, [])
 
+    // The game reports bank and mail when opened. A connected helper sends them only when asked.
+    const bank = await ask('character', {view: 'detail', section: 'bank'})
+    assert.equal(pulls.length, 1)
+    assert.equal(bank.bank.as_of, new Date(bankAt * 1000).toISOString())
     await ask('combat', {view: 'encounters', instance: 'Onyxia'})
     assert.equal(pulls.length, 1)
     const combat = await ask('combat', {view: 'encounters'})
@@ -3816,11 +3824,11 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.equal(detail.evidence.find(row => row.src === 'general.log/stats')?.confirmedAt, confirmedAt)
     assert.equal(pulls.length, 1)
 
-    const rows = await pullRows(f, 9)
+    const rows = await pullRows(f, 8)
     const attempts = rows.map(({tool, waited, outcome, bucket}) => [tool, waited, outcome, bucket])
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'character' && !waited && outcome === 'no_socket' && bucket === 0))
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'economy' && !waited && outcome === '-' && bucket === 0))
-    assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'combat' && waited && outcome === 'fresh' && bucket > 0))
+    assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'character' && waited && outcome === 'fresh' && bucket > 0))
     assert.ok(attempts.some(([tool, waited, outcome, bucket]) => tool === 'character' && !waited && outcome === 'fresh' && bucket === 0))
     assert.doesNotMatch(JSON.stringify(rows), /fixture-a|capture_id|account_hash|durationMs/)
   } finally {
@@ -4612,4 +4620,54 @@ await test('switching among four characters keeps four records, each with its ow
     }
     assert.equal(known.size, Math.min(step, 4))
   }
+}))
+
+// Replays the upload order of every released helper around a switch: once another character's player record
+// appears, the old capture loses currentCharacter; the new character's capture is refused until its snapshot
+// lands; and a helper restarted for a returning character no longer holds that character's bank or mail.
+await test('a helper handoff keeps each character\'s own live record, bank and mail across A to B to A', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const ask = async (name, args) => (await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result.structuredContent
+  const base = Math.floor(Date.now() / 1000) - 600
+  let generation = base - 100
+  const snapshot = (id, job) => f.put('/snapshot', account.upload_token, {region: 'US', savedUTC: {}, markets: {},
+    generation: generation++, characters: [{id, name: id === 'char-a' ? 'Alphasynth' : 'Bravosynth', job, level: 60}]})
+  const live = (at, id, cls, item, {current = true, storage = true} = {}) => f.put('/live', account.upload_token, {
+    version: 1, updatedAt: at, ...(current ? {currentCharacter: id} : {}), heartbeat: {at, gameRunning: true},
+    characters: {[id]: {sections: {
+      player: {eventTime: at, source: 'general.log', data: {level: 60, class: cls}},
+      ...(storage ? {
+        bank: {eventTime: at, source: 'general.log', data: {items: [[item, 1]]}},
+        mail: {eventTime: at, source: 'general.log', data: {mails: [{kind: 'player', items: [[item + 1, 2]], days: 20}]}},
+      } : {}),
+    }}}}, {'X-ForeverLink-Live-Checkpoint': '1'})
+  const known = async () => Object.fromEntries((await ask('character', {view: 'overview'})).knownCharacters
+    .map(row => [row.id, [row.job, row.source, row.current]]))
+
+  assert.equal((await snapshot('char-a', 'HUNTER')).status, 204)
+  assert.equal((await live(base + 10, 'char-a', 'Hunter', 101)).status, 204)
+  // B logs in: the helper still follows A and uploads A's record without currentCharacter.
+  assert.equal((await live(base + 20, 'char-a', 'Hunter', 101, {current: false})).status, 204)
+  assert.equal((await live(base + 30, 'char-b', 'Warlock', 201)).status, 409)
+  assert.equal((await snapshot('char-b', 'WARLOCK')).status, 204)
+  assert.equal((await live(base + 40, 'char-b', 'Warlock', 201)).status, 204)
+  assert.deepEqual(await known(), {'char-b': ['Warlock', 'live', true], 'char-a': ['Hunter', 'live', false]})
+  assert.deepEqual((await ask('character', {view: 'detail', section: 'bank', id: 'char-a'})).bank.items.map(row => row.id), [101])
+
+  // Back to A. The restarted helper's first capture has no bank or mail for A.
+  assert.equal((await live(base + 50, 'char-b', 'Warlock', 201, {current: false})).status, 204)
+  assert.equal((await live(base + 60, 'char-a', 'Hunter', 101, {storage: false})).status, 409)
+  assert.equal((await snapshot('char-a', 'HUNTER')).status, 204)
+  assert.equal((await live(base + 70, 'char-a', 'Hunter', 101, {storage: false})).status, 204)
+  assert.deepEqual(await known(), {'char-a': ['Hunter', 'live', true], 'char-b': ['Warlock', 'live', false]})
+  const bank = (await ask('character', {view: 'detail', section: 'bank'})).bank
+  assert.deepEqual([bank.items.map(row => row.id), bank.as_of], [[101], new Date((base + 20) * 1000).toISOString()])
+  const mail = await ask('character', {view: 'detail', section: 'mail'})
+  assert.match(JSON.stringify(mail), /\b102\b/)
+  assert.doesNotMatch(JSON.stringify(mail), /\b20[12]\b/)
+  assert.deepEqual((await ask('character', {view: 'detail', section: 'bank', id: 'char-b'})).bank.items.map(row => row.id), [201])
+  // A newly opened bank replaces the kept read.
+  assert.equal((await live(base + 80, 'char-a', 'Hunter', 111)).status, 204)
+  assert.deepEqual((await ask('character', {view: 'detail', section: 'bank'})).bank.items.map(row => row.id), [111])
 }))

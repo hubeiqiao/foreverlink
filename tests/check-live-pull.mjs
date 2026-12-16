@@ -15,11 +15,11 @@ test('advertised views, defaults and cached aliases use the resolved live pull p
       assert.equal(resolve(name, {view}), !immediate[name]?.includes(view), name + '/' + view)
     }
   }
-  for (const section of ['bank', 'mail', 'questieCompleted', 'savedRecipes', 'context']) {
+  for (const section of ['questieCompleted', 'savedRecipes', 'context']) {
     assert.equal(resolve('character', {view: 'detail', section}), false, section)
     assert.equal(resolve('character', {section}), false, section)
   }
-  for (const section of ['player', 'stats', 'bags', 'equipment', 'currency', 'position', 'buffs', 'quests', 'future']) {
+  for (const section of ['player', 'stats', 'bags', 'bank', 'mail', 'equipment', 'currency', 'position', 'buffs', 'quests', 'future']) {
     assert.equal(resolve('character', {view: 'detail', section}), true, section)
   }
   assert.equal(resolve('my_combat'), true)

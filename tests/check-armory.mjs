@@ -361,3 +361,40 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.equal((await call('character', 'armory')).data.gear[0].id, 123456)
   assert.equal(requests, 2)
 })
+
+// Feedback 2026-12-16: after switching to an alt, the alt's overview showed the linked main's class, race,
+// level and gear under the alt's own ID and name.
+test('the linked Armory profile never fills the gaps of a differently named addon character', async t => {
+  const rows = new Map()
+  const environment = {READ_TOKEN: 'fixture-read'.padEnd(32, 'r'),
+    DATA: {get: key => rows.has(key) ? JSON.parse(rows.get(key)) : null, put: (key, value) => rows.set(key, value)}}
+  t.mock.timers.enable({apis: ['Date'], now: Date.parse(asOf) + 60_000})
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('no Armory request expected'))
+  const call = async (name, args, card = false) => {
+    const response = await worker.fetch(new Request('https://fixture.invalid/mcp', {method: 'POST',
+      headers: {Authorization: 'Bearer ' + environment.READ_TOKEN},
+      body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}})}), environment)
+    return (await response.json()).result.structuredContent
+  }
+  const fetched = await fetchArmory(link, good)
+  rows.set('armory', JSON.stringify({link, attemptAt: Date.now(), result: fetched}))
+  const save = name => rows.set('latest', JSON.stringify({savedUTC: {}, markets: {},
+    characters: [{id: 'fixture-alt', name, job: 'WARLOCK', level: 31}]}))
+
+  save('Othersynth')
+  const detail = await call('character', {view: 'detail'})
+  assert.equal(detail.id, 'fixture-alt')
+  assert.doesNotMatch(JSON.stringify(detail), /Fixture Bow|Night Elf|"source":"armory"/)
+  assert.notEqual((await call('character', {view: 'talents'})).source, 'armory')
+  assert.equal((await call('readiness', {view: 'loadout'})).equipment?.[0]?.source, undefined)
+  const card = await call('character_card', {view: 'overview'})
+  assert.deepEqual([card.card?.race ?? null, card.card?.class, card.card?.level], [null, 'WARLOCK', 31])
+  assert.doesNotMatch(JSON.stringify(card), /Fixture Bow|Night Elf/)
+  // The Armory view and the sources summary still show the linked profile.
+  assert.equal((await call('character', {view: 'armory'})).data.gear[0].id, 123456)
+  assert.equal((await call('character', {view: 'sources'})).sources.armory.status, 'known')
+
+  save('Testy')
+  assert.equal((await call('character', {view: 'detail'})).equipment[0].source, 'armory')
+  assert.equal((await call('character', {view: 'talents'})).source, 'armory')
+})
