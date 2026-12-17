@@ -158,6 +158,26 @@ function gearRow(slot, item) {
   }
 }
 
+// The real page types every number: {type: 'WHOLE'|'DECIMAL'|'PERCENTAGE', value}, damage as
+// {type: 'RANGE', min, max}, and attributes carry details {base, bonus, effective, rating, type}.
+const typed = value => Number.isFinite(value) ? value : Number.isFinite(value?.value) ? value.value : null
+
+function statRow(stat) {
+  const row = {enum: text(stat.enum ?? stat.slug, 60)}
+  const value = stat.value, details = record(stat.details) ? stat.details : {}
+  if (!record(value)) row.value = scalar(value)
+  else if (value.type === 'RANGE') {
+    const min = typed(value.min), max = typed(value.max)
+    row.value = min !== null && max !== null ? {min, max} : null
+  } else row.value = typed(value.effective) ?? typed(value.total) ?? typed(value)
+  if (row.value === null) row.value = typed(details.effective)
+  if (value?.type === 'PERCENTAGE') row.unit = 'percent'
+  const base = typed(details.base), rating = typed(details.rating)
+  if (details.type === 'ENHANCED' && base !== null && base !== row.value) row.base = base
+  if (details.type === 'RATED' && rating > 0) row.rating = rating
+  return row
+}
+
 function isoTime(stamp) {
   if (typeof stamp?.iso8601 === 'string' && Number.isFinite(Date.parse(stamp.iso8601))) return stamp.iso8601
   return Number.isFinite(stamp?.epoch) && stamp.epoch > 0 ? new Date(stamp.epoch).toISOString() : null
@@ -180,7 +200,7 @@ export function normalizeCharacter(character) {
     })),
     stats: list(character.stats?.groups).filter(record).slice(0, 8).map(group => ({
       name: text(group.name), stats: list(group.stats).filter(record).slice(0, 32)
-        .map(stat => ({enum: text(stat.enum ?? stat.slug, 60), value: scalar(stat.value)})),
+        .map(statRow),
     })),
     // The real page nests ranks in tiers[] ({skillPoints, maxSkillPoints}); use the highest tier.
     professions: professions.filter(record).slice(0, 8).map(row => {

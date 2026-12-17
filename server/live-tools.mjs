@@ -1076,6 +1076,28 @@ function quests(live, snapChar, args, now, questdb = null) {
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
 }
 
+// Skills that can carry recipes, and those that never open a recipe window. Mining's recipes are in Smelting.
+const RECIPE_PROFS = new Set(['Alchemy', 'Blacksmithing', 'Enchanting', 'Engineering', 'Leatherworking', 'Tailoring',
+  'Jewelcrafting', 'Cooking', 'First Aid', 'Poisons', 'Mining'])
+const NO_RECIPE_WINDOW = new Set(['Fishing', 'Herbalism', 'Skinning', 'Lockpicking'])
+// Per skill: captured (even an empty list), never captured, or no recipe window at all.
+function recipeStatus(skills, sets, args, db) {
+  const out = {}
+  for (const row of skills) {
+    const prof = canonProf(row.name)
+    if (sets[prof] || !(RECIPE_PROFS.has(prof) || NO_RECIPE_WINDOW.has(prof) || row.kind === 'profession')) continue
+    const name = profName(row.name, args, db, row.skillLine)
+    out[name] = NO_RECIPE_WINDOW.has(prof)
+      ? {status: 'no_recipe_window', as_of: null, why: `${name} has no recipe window, so there are no recipes to capture.`}
+      : {status: 'not_captured', as_of: null, why: prof === 'Mining'
+        ? 'Not captured yet, not an empty list. Open Smelting in game once, then ask again.'
+        : `Not captured yet, not an empty list. Open the ${name} window in game once, then ask again.`}
+  }
+  for (const [prof, r] of Object.entries(sets)) out[profName(prof, args, db, r.data.skillLine)] = {status: 'captured',
+    count: r.data.count ?? r.data.recipes?.length ?? 0, as_of: iso(r.eventTime), source: r.source}
+  return out
+}
+
 function professions(live, snapshot, args, now, db, reference) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -1130,6 +1152,10 @@ function professions(live, snapshot, args, now, db, reference) {
       : sec ? {status: 'known', ...sectionMeta(sec, now), list: []}
       : missing(c, 'skills', 'No live skill list or dated profession rank yet. Open the profession window with ForeverLink enabled.'),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
+    ...(() => {
+      const status = recipeStatus(sec?.data?.skills ?? [], sets, args, db)
+      return Object.keys(status).length ? {recipeStatus: status} : {}
+    })(),
     ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
     ...(reference?.used ? {regionReference: reference.summary()} : {})}
 }

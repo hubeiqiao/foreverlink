@@ -142,3 +142,41 @@ test('Overview, sources and the card report experience and the live level over a
     player: {eventTime: at, source: 'general.log', data: {level: 60, xp: 0, xpMax: 217400}}}}}})
   assert.equal(read(maxed, 'character', {view: 'overview'}).characters[0].experience, undefined)
 })
+
+test('Professions say which recipe lists were never captured, apart from empty ones and skills without a recipe window', () => {
+  const skill = (name, rank, kind = 'Secondary Skills') => ({name, rank, max: 300, bonus: 0, kind})
+  const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {
+    sections: {skills: {eventTime: at - 50, source: 'general.log', data: {skills: [
+      skill('Tailoring', 210, 'Professions'), skill('Herbalism', 150, 'Professions'), skill('Cooking', 120),
+      skill('First Aid', 90), skill('Fishing', 75), skill('Alchemy', 1, 'Professions'), skill('Swords', 300, 'Weapon Skills')]}}},
+    recipes: {
+      Tailoring: {eventTime: at - 40, source: 'general.log', data: {profession: 'Tailoring', count: 1,
+        recipes: [{id: 9900001, name: 'Fixture Robe', item: 9900002, min: 1, max: 1, mats: [[9900003, 2]]}]}},
+      Alchemy: {eventTime: at - 30, source: 'general.log', data: {profession: 'Alchemy', count: 0, recipes: []}},
+    }}}}
+  const state = assembleState(snapshot, live)
+  for (const offset of [undefined, 1]) {
+    const args = {view: 'recipes', lang: 'en', ...(offset ? {offset} : {})}
+    const {recipeStatus} = read(state, 'professions', args)
+    assert.deepEqual(Object.keys(recipeStatus).filter(k => !['src', 'as_of', 'why'].includes(k)).sort(), ['Alchemy', 'Cooking', 'First Aid', 'Fishing', 'Herbalism', 'Tailoring'])
+    assert.deepEqual([recipeStatus.Tailoring.status, recipeStatus.Tailoring.count], ['captured', 1])
+    assert.equal(recipeStatus.Tailoring.as_of, new Date((at - 40) * 1000).toISOString())
+    assert.deepEqual([recipeStatus.Alchemy.status, recipeStatus.Alchemy.count], ['captured', 0])
+    for (const name of ['Cooking', 'First Aid']) {
+      assert.equal(recipeStatus[name].status, 'not_captured')
+      assert.equal(recipeStatus[name].as_of, null)
+      assert.match(recipeStatus[name].why, new RegExp(`Open the ${name} window`))
+    }
+    for (const name of ['Fishing', 'Herbalism']) {
+      assert.equal(recipeStatus[name].status, 'no_recipe_window')
+      assert.match(recipeStatus[name].why, /no recipe/)
+    }
+  }
+  // Chinese names on request; nothing captured yet still lists each skill as not captured.
+  const none = structuredClone(live)
+  none.characters[id].recipes = {}
+  const zhRead = read(assembleState(snapshot, none), 'professions', {view: 'recipes', lang: 'zh'})
+  assert.equal(zhRead.recipes.status, 'unknown')
+  assert.equal(zhRead.recipeStatus['烹饪'].status, 'not_captured')
+  assert.equal(zhRead.recipeStatus['钓鱼'].status, 'no_recipe_window')
+})

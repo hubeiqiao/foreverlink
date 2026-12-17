@@ -204,6 +204,17 @@ test('a selected Armory stat preserves the logout caveat and dated source', asyn
   assert.match(data.note, /logout/)
 })
 
+test('a selected Armory stat matches the real page enums, which have no underscores', async () => {
+  const call = synthetic(({sections, extras}) => {
+    delete sections.stats
+    extras.armory = {status: 'known', as_of: at(-3600),
+      data: {stats: [{name: 'Attack', stats: [{enum: 'ATTACKPOWER', value: 140}]}]}}
+  })
+  const {data} = await invoke(call, 'character', {...stat, stat: 'meleeAP'})
+  assert.equal(data.value, 140)
+  assert.equal(data.src, 'armory')
+})
+
 test('isolated gear hit is a dated subtotal with the other components unknown', async () => {
   const call = synthetic(({sections}) => {
     sections.stats = capture(-120, {itemHitPercent: 2})

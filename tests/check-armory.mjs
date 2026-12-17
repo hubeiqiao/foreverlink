@@ -102,6 +102,37 @@ test('fetches the official locale and extracts only normalized JSON', async () =
   assert.equal(eu.status, 'known')
 })
 
+test('reads stat values from the typed objects the real Armory page uses', async () => {
+  // Shape of character.stats on the live Forever Armory page (2026-12), with synthetic numbers.
+  const whole = value => ({type: 'WHOLE', value}), percent = value => ({type: 'PERCENTAGE', value})
+  const rated = {base: percent(0), bonus: percent(0), effective: percent(0), rating: {type: 'DECIMAL', value: 0}, type: 'RATED'}
+  const stats = {basic: {primary: []}, overview: [], groups: [
+    {name: 'General', stats: [{enum: 'HEALTH', slug: 'health', value: whole(1234)}, {enum: 'ITEMLEVEL', slug: 'item-level', value: {type: 'WHOLE'}}]},
+    {name: 'Attributes', stats: [{enum: 'STRENGTH', slug: 'strength', value: whole(40),
+      details: {base: whole(30), bonus: whole(10), effective: whole(40), rating: whole(40), type: 'ENHANCED'}},
+    {enum: 'AGILITY', slug: 'agility', value: whole(25),
+      details: {base: whole(25), bonus: whole(0), effective: whole(25), rating: whole(25), type: 'ENHANCED'}}]},
+    {name: 'Attack', stats: [{enum: 'DAMAGE', slug: 'damage', value: {type: 'RANGE', min: whole(17.5), max: whole(31.5)}},
+      {enum: 'ATTACKPOWER', slug: 'attack-power', value: whole(140)}, {enum: 'ATTACKSPEED', slug: 'attack-speed', value: {type: 'DECIMAL', value: 2}}]},
+    {name: 'Spell', stats: [{enum: 'SPELLPOWER', slug: 'spell-power', value: whole(96)}]},
+    {name: 'Defense', stats: [{enum: 'ARMOR', slug: 'armor', value: whole(368),
+      details: {base: whole(24), bonus: whole(344), effective: whole(368), rating: whole(368), type: 'ENHANCED'}},
+    {enum: 'DODGE', slug: 'dodge', value: percent(3.87), details: rated},
+    {enum: 'CRITICALSTRIKE', slug: 'critical-strike', value: percent(5.5), details: {...rated, rating: {type: 'DECIMAL', value: 12}}}]},
+  ]}
+  const {data} = await fetchArmory(link, respond(html({...profile, stats})))
+  assert.deepEqual(data.stats, [
+    {name: 'General', stats: [{enum: 'HEALTH', value: 1234}, {enum: 'ITEMLEVEL', value: null}]},
+    {name: 'Attributes', stats: [{enum: 'STRENGTH', value: 40, base: 30}, {enum: 'AGILITY', value: 25}]},
+    {name: 'Attack', stats: [{enum: 'DAMAGE', value: {min: 17.5, max: 31.5}}, {enum: 'ATTACKPOWER', value: 140},
+      {enum: 'ATTACKSPEED', value: 2}]},
+    {name: 'Spell', stats: [{enum: 'SPELLPOWER', value: 96}]},
+    {name: 'Defense', stats: [{enum: 'ARMOR', value: 368, base: 24}, {enum: 'DODGE', value: 3.87, unit: 'percent'},
+      {enum: 'CRITICALSTRIKE', value: 5.5, unit: 'percent', rating: 12}]},
+  ])
+  assert.doesNotMatch(JSON.stringify(data.stats), /WHOLE|PERCENTAGE|ENHANCED|RATED|slug/)
+})
+
 test('separates absent profiles from format, HTTP and transport failures', async () => {
   for (const status of [404, 500]) {
     assert.deepEqual(await fetchArmory(link, respond('<h1>Missing</h1>', status)), {status: 'not_found', reason: notFound})

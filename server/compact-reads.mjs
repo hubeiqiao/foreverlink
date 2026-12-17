@@ -24,7 +24,10 @@ const armoryStat = (stat, groups) => {
   if (stat.includes('.') && !stat.startsWith('attributes.') && !stat.startsWith('resistances.')) return null
   const key = Object.hasOwn(armoryKeys, stat) ? armoryKeys[stat] : stat.startsWith('resistances.')
     ? stat.split('.')[1].toUpperCase() + '_RESISTANCE' : stat.split('.').at(-1).replace(/[A-Z]/g, letter => '_' + letter).toUpperCase()
-  const rows = (groups ?? []).flatMap(group => group.stats).filter(row => row.enum?.toUpperCase() === key)
+  // The live page writes ATTACKPOWER and CRITICALSTRIKE; older shapes used ATTACK_POWER.
+  const plain = value => value.toUpperCase().replaceAll('_', '')
+  const rows = (groups ?? []).flatMap(group => group.stats)
+    .filter(row => typeof row?.enum === 'string' && plain(row.enum) === plain(key))
   if (rows.length !== 1) return null
   const {value} = rows[0]
   return scalar(value) ? value : typeof value === 'string' && /^-?\d+(?:\.\d+)?%$/.test(value) ? Number.parseFloat(value) : null
