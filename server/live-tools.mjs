@@ -128,8 +128,10 @@ export const observedCharacterName = (character, saved) =>
 // Live ForeverLink recipes per profession, else the newer DungeonsForeverProf capture from SavedVariables.
 export function recipeSets(c, snapChar) {
   const sets = {}
-  for (const [prof, r] of Object.entries(c?.recipes || {})) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
+  // Addons up to 0.4.42 could save a capture with an empty profession name while the window had no base profession.
+  for (const [prof, r] of Object.entries(c?.recipes || {})) if (prof.trim()) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
+    if (typeof p.name !== 'string' || !p.name.trim()) continue
     const prof = canonProf(p.name)
     const cur = sets[prof]
     if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
@@ -1838,7 +1840,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
     const feed = feedStatus(live, c, now)
     const sections = Object.fromEntries(Object.entries(c?.sections || {}).map(([k, s]) =>
       [k, {...sectionMeta(s, now), ...sectionFreshness(c, k, feed.confirmedAt)}]))
-    for (const [k, r] of Object.entries(c?.recipes || {})) sections['recipes:' + (zh(args) ? k : profName(k, args, questdb, r.data?.skillLine))] = sectionMeta(r, now)
+    for (const [k, r] of Object.entries(c?.recipes || {})) if (k.trim()) sections['recipes:' + (zh(args) ? k : profName(k, args, questdb, r.data?.skillLine))] = sectionMeta(r, now)
     const characterName = observedCharacterName(c, snapChar)
     return {character: cid, ...(characterName ? {characterName} : {}), feed, ...(c ? {group: groupObservation(c, now)} : {}),
       sections, unavailable: c?.unavailable || {},

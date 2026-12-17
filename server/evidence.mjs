@@ -75,6 +75,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   }
   if (name === 'craft_plan' || name === 'professions') {
     for (const [k, r] of Object.entries(c?.recipes || {})) {
+      if (!k.trim()) continue
       const profession = args?.lang === 'zh' ? k : profName(k, {lang: 'en'}, db, r.data?.skillLine)
       put((r.source || 'ForeverLink') + '/recipes/' + profession, r.eventTime)
     }

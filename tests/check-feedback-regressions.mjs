@@ -180,3 +180,17 @@ test('Professions say which recipe lists were never captured, apart from empty o
   assert.equal(zhRead.recipeStatus['烹饪'].status, 'not_captured')
   assert.equal(zhRead.recipeStatus['钓鱼'].status, 'no_recipe_window')
 })
+
+test('A recipe capture with an empty profession name is ignored', () => {
+  const recipe = {id: 9900011, name: 'Fixture Gadget', item: 9900012, min: 1, max: 1, mats: [[9900013, 1]]}
+  const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {
+    sections: {skills: {eventTime: at - 50, source: 'general.log', data: {skills: [
+      {name: '工程学', rank: 200, max: 300, bonus: 0, kind: 'Professions'}]}}},
+    recipes: {
+      '工程学': {eventTime: at - 40, source: 'general.log', data: {profession: '工程学', count: 1, recipes: [recipe]}},
+      '': {eventTime: at - 20, source: 'general.log', data: {profession: '', rank: 0, max: 0, skillLine: 0, count: 1, recipes: [recipe]}},
+    }}}}
+  const out = read(assembleState(snapshot, live), 'professions', {view: 'recipes', lang: 'en'})
+  assert.deepEqual(Object.keys(out.recipes).filter(k => !['src', 'as_of'].includes(k)), ['Engineering'])
+  assert.deepEqual(Object.keys(out.recipeStatus).filter(k => !['src', 'as_of', 'why'].includes(k)), ['Engineering'])
+})

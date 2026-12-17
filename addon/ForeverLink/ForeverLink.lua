@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.42"
+local VERSION = "0.4.43"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -592,7 +592,7 @@ local function collectRecipes()
   else
     return nil, "no trade skill API"
   end
-  if not profession then return nil, "no open profession" end
+  if not profession or profession == "" then return nil, "no open profession" end
   return { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
 end
 

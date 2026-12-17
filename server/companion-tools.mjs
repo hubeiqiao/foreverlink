@@ -76,6 +76,7 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
     [name, {as_of: iso(s.eventTime), source: s.source, ...sectionFreshness(c, name, base.feed.confirmedAt)}]))
   for (const [name, s] of Object.entries(c?.recipes || {})) {
+    if (!name.trim()) continue
     const profession = args.lang === 'en' ? profName(name, args, db, s.data?.skillLine) : name
     liveSections['recipes:' + profession] = {as_of: iso(s.eventTime), source: s.source}
   }
