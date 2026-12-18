@@ -312,8 +312,10 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const bindings = char?.context?.bindings
   const owned = item => bindings?.[item] ? Object.values(bindings[item])
     .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : null
+  const level = c?.sections?.player?.data?.level ?? char?.level ?? null
   const raids = foreverRaids.map(raid => ({
-    ...raidSummary(raid, now, owned), gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c, raid, now)),
+    ...raidSummary(raid, now, owned), meets_level: level == null || raid.level == null ? null : level >= raid.level,
+    gates: (raid.gates || []).map(g => reputationGate(g, snapshot, char, c, raid, now)),
     lockout_observed: lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name) ?? null,
   }))
   const upcoming = goalDates.map(r => typeof r === 'string' ? {date: r} : r)
@@ -338,10 +340,20 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const stats = readinessObservation('stats', state, char, data => data?.resistances ? {resistances: data.resistances} : null)
   const family = pet?.family && (FAMILY_KEYS[pet.family] ?? instanceKey(pet.family))
   const abilities = family && snapshot?.knowledge?.petAbilities?.[family]
-  const level = c?.sections?.player?.data?.level ?? char?.level ?? null
   const selected = profile ?? null
   const meetsLevel = level == null || !selected ? null : level >= selected.level
   const attunement = selected?.attunement ?? {status: 'unknown'}
+  const levelStatus = meets => meets == null ? 'unknown' : meets ? 'ready' : 'needs_level'
+  const attunementStatus = a => a?.status === 'required' && a.item
+    ? a.owned > 0 ? 'ready' : a.owned === 0 ? 'missing_item' : 'unknown' : a?.status ?? 'unknown'
+  // Without a named raid, answer each confirmed raid rather than one unknown.
+  const perRaid = (check, status) => {
+    if (selected) return {check, status: status(selected)}
+    const byRaid = raids.map(raid => ({instance: raid.name, status: status(raid)}))
+    // With no character evidence (no level), stay unknown rather than restating static raid facts.
+    return level != null && byRaid.some(row => row.status !== 'unknown') ? {check, status: 'choose_instance', byRaid}
+      : {check, status: 'unknown'}
+  }
 
   return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
     ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using examples/goals.example.json as a template.'}),
@@ -352,9 +364,8 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
     as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
     checklist: [
-      {check: 'level', status: meetsLevel == null ? 'unknown' : meetsLevel ? 'ready' : 'needs_level'},
-      {check: 'attunement', status: attunement.status === 'required' && attunement.item
-        ? attunement.owned > 0 ? 'ready' : attunement.owned === 0 ? 'missing_item' : 'unknown' : attunement.status},
+      perRaid('level', raid => levelStatus(raid === selected ? meetsLevel : raid.meets_level)),
+      perRaid('attunement', raid => attunementStatus(raid === selected ? attunement : raid.attunement)),
       {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
       {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
         ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
