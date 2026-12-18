@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.43"
+local VERSION = "0.4.44"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -1852,7 +1852,8 @@ do
 
   -- Bound JSON and log work too. Prepare every part before sending the first,
   -- then use one sequence and timestamp even if other records interleave.
-  local function publish(v, scan)
+  -- At logout no timer runs again, so `now` writes every part before returning.
+  local function publish(v, scan, now)
     if not scan or scan.at <= (db.lastAuctionScanAt or 0) or not db.sinks.clog then return end
     if v.writing then v.queued = scan; return end
     v.writing = scan.at
@@ -1901,12 +1902,13 @@ do
     end
     local function tick()
       local ok, more = pcall(step)
+      while now and ok and more do ok, more = pcall(step) end
       if ok and more then C_Timer.After(0, tick); return end
       local queued = v.queued
       v.writing, v.queued = nil, nil
-      if queued then publish(v, queued) end
+      if queued then publish(v, queued, now) end
     end
-    C_Timer.After(0, tick)
+    if now then tick() else C_Timer.After(0, tick) end
   end
 
   local function fallback(v, at)
@@ -2063,6 +2065,18 @@ do
   function auctionScan.close(at)
     visit.close = at
     finish(visit)
+  end
+
+  -- With DungeonsForeverProf loaded, a finished scan waits for the window to close. A /reload or logout
+  -- at the open auction house never closes it, so write the waiting scan before the UI goes away.
+  function auctionScan.logout()
+    local v = visit
+    if not v or v.close or v.writing or not v.ready then return end
+    local scan = v.ready
+    v.ready = nil
+    publish(v, scan, true)
+    -- The padding timer would never run: push the client's log buffer to disk now.
+    if v.sent and v.sent.at == scan.at then flushPad() end
   end
 end
 
@@ -3466,7 +3480,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "BANKFRAME_CLOSED" then
     bankOpen = false
   elseif event == "PLAYER_LOGOUT" then
-    -- nothing extra: db.last already holds the newest record of each kind
+    -- db.last already holds the newest record of each kind. Only a full scan can still be waiting.
+    pcall(auctionScan.logout)
   else
     local kind = events[event]
     if kind then

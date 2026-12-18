@@ -136,6 +136,9 @@ function mcpResponse(message, origin, call, noteResult, metric) {
 export class CloudAccount extends DurableObject {
   #state
   #pull
+  // Pulls whose deadline passed on a socket that is still open. A helper busy longer than the deadline
+  // still answers; its capture is newer than anything stored and must not be dropped.
+  #latePulls = new Map()
   #lastCombatCheck
   #craftBackoff
   #exempt
@@ -700,6 +703,7 @@ export class CloudAccount extends DurableObject {
 
   #disconnect() {
     this.#pull?.finish('no_socket')
+    this.#latePulls.clear()
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'Session ended')
   }
 
@@ -735,8 +739,9 @@ export class CloudAccount extends DurableObject {
     const status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat')
     if (craft && status === 'timeout') this.#craftBackoff = {socket, until: Date.now() + readRetryWindow}
     const waitMs = performance.now() - started
+    // A reply the account refused (an outdated capture, another character, a quota) is not a timeout.
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
-      : status === 'no_socket' ? status : 'timeout'
+      : status === 'no_socket' ? status : status === false ? 'rejected' : 'timeout'
     return {outcome, waitMs, timedOut: status === 'timeout'}
   }
 
@@ -748,8 +753,9 @@ export class CloudAccount extends DurableObject {
       const cancelDeadline = this.livePullDeadline(finish)
       this.#pull = {id, socket, done, finish, combat}
       try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish('no_socket') }
+      let status
       try {
-        const status = await done
+        status = await done
         if (status !== true && this.#account()) {
           const usage = this.#usage()
           usage.lastQuestion = Date.now()
@@ -758,7 +764,12 @@ export class CloudAccount extends DurableObject {
         return status
       } finally {
         cancelDeadline()
+        const {id: last, socket: asked} = this.#pull
         this.#pull = undefined
+        if (status === 'timeout' && asked.readyState === WebSocket.OPEN) {
+          this.#latePulls.set(last, asked)
+          for (const key of this.#latePulls.keys()) if (this.#latePulls.size > 4) this.#latePulls.delete(key)
+        }
       }
     }
     if (combat) this.#pull.combat = true
@@ -766,20 +777,26 @@ export class CloudAccount extends DurableObject {
   }
 
   async webSocketMessage(socket, message) {
-    const pending = this.#pull
-    if (pending?.socket !== socket || socket.readyState !== WebSocket.OPEN ||
+    const current = this.#pull
+    const expected = current?.socket === socket || [...this.#latePulls.values()].includes(socket)
+    if (!expected || socket.readyState !== WebSocket.OPEN ||
         typeof message !== 'string' || message.length > socketLiveLimit) return
     const size = encoder.encode(message).byteLength
     if (size > socketLiveLimit) return
     let data
     try { data = JSON.parse(message) } catch { return }
-    if (data?.type !== 'live' || pending.id !== data.id) return
-    if (!/^[\w-]{16}$/.test(data?.id ?? '')) return
+    if (data?.type !== 'live' || !/^[\w-]{16}$/.test(data?.id ?? '')) return
+    // The answer to an expired pull is stored like any other capture, but no question waits for it.
+    const late = !(current?.socket === socket && current.id === data.id) && this.#latePulls.get(data.id) === socket
+    if (!late && (current?.socket !== socket || current.id !== data.id)) return
+    if (late) this.#latePulls.delete(data.id)
+    const pending = late ? {id: data.id, followed: true, finish() {}} : current
     const {hash, keyId} = socket.deserializeAttachment() ?? {}
     if (!signingKeys(this.env).some(key => key.id === keyId)) { socket.close(1008, 'Credential expired'); return }
     const result = await this.ctx.blockConcurrencyWhile(async () => {
       const account = this.#account()
-      if (account?.upload !== hash || socket.readyState !== WebSocket.OPEN) return uploadDenied()
+      // Like HTTP uploads, accept the credential this socket opened with after another request renewed it.
+      if (!this.#owns(account, hash) || socket.readyState !== WebSocket.OPEN) return uploadDenied()
       if (this.env.CLOUD_ENABLED !== '1' || this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
       const limited = await this.#admit('upload', size)
       if (limited) return limited
@@ -806,6 +823,7 @@ export class CloudAccount extends DurableObject {
 
   webSocketClose(socket) {
     if (this.#pull?.socket === socket) this.#pull.finish('no_socket')
+    for (const [id, asked] of this.#latePulls) if (asked === socket) this.#latePulls.delete(id)
     if (socket.readyState !== WebSocket.CLOSED) socket.close(1000, 'Session ended')
   }
 

@@ -4327,11 +4327,12 @@ await test('one newest socket handles a pull and a late reply does not extend th
     assert.ok(feed.companionHeartbeatAgeSeconds >= 181)
     assert.doesNotMatch(feed.explain, /disconnected|offline|reconnect/i)
   }
-  const lateAt = Date.now() / 1000
+  // A capture taken 10 s ago that arrives after the deadline is kept, so the next question pulls again.
+  const lateAt = Date.now() / 1000 - 10
   await stub.fixtureLateReply(JSON.stringify({type: 'live', id, doc: {version: 1, updatedAt: lateAt,
     heartbeat: {at: lateAt, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
   assert.equal((await stub.readLive('s')).currentCharacter, 'fixture-a')
-  assert.equal((await stub.inspect()).data.usage.upload, 1)
+  assert.equal((await stub.inspect()).data.usage.upload, 2)
   assert.deepEqual(pulls, [id])
   answerNextPull = true
   const response = await ask('late-fixture')
@@ -4342,6 +4343,121 @@ await test('one newest socket handles a pull and a late reply does not extend th
   assert.ok(rows.some(row => row.waited && row.outcome === 'late' && row.bucket >= 1000))
   second.close()
 }, {FIXTURE_CONTROLLED_PULL: '1'}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
+
+// A helper whose capture loop takes longer than the pull deadline answers every pull late. Dropping those
+// answers froze the live capture and heartbeat for as long as the socket stayed open, while snapshots kept
+// arriving over HTTP. The late answer is stored for the next question instead.
+await test('a capture that answers after the pull deadline is stored for the next question', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const old = Date.now() / 1000 - 600
+  await f.put('/live', owner.upload_token, {version: 1, updatedAt: old, heartbeat: {at: old, gameRunning: true},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const pulls = [], acks = []
+  let pulled, acked
+  socket.addEventListener('message', event => {
+    const message = JSON.parse(event.data)
+    if (message.type === 'pull') { pulls.push(message.id); pulled?.(message.id) }
+    if (message.type === 'ack') { acks.push(message); acked?.(message) }
+  })
+  const stub = await f.account(owner.account_id)
+  const status = async () => {
+    const reads = (await stub.inspect()).data.usage?.read ?? 0
+    const pull = new Promise(resolve => { pulled = resolve })
+    const answer = f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+    const id = await pull
+    await stub.fixtureReleasePull(reads + 1)
+    return {id, feed: (await (await answer).json()).result.structuredContent.feed}
+  }
+  try {
+    const first = await status()
+    assert.equal(first.feed.uploadedAt, new Date(old * 1000).toISOString())
+    const lateAt = Math.floor(Date.now() / 1000) - 8
+    const ack = new Promise(resolve => { acked = resolve })
+    socket.send(JSON.stringify({type: 'live', id: first.id, doc: {version: 1, updatedAt: lateAt,
+      heartbeat: {at: lateAt, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
+    const reply = await Promise.race([ack, new Promise(resolve => setTimeout(() => resolve(null), 2000))])
+    assert.ok(reply, 'the late capture was dropped without an acknowledgement')
+    assert.deepEqual([reply.id, reply.ok, reply.status], [first.id, true, 204])
+    const second = await status()
+    assert.equal(second.feed.uploadedAt, new Date(lateAt * 1000).toISOString())
+    assert.equal(second.feed.companionHeartbeatAgeSeconds < 60, true)
+    // An answer to a pull that never expired, or to an unknown id, is still ignored.
+    socket.send(JSON.stringify({type: 'live', id: 'X'.repeat(16), doc: {version: 1, updatedAt: lateAt + 1,
+      heartbeat: {at: lateAt + 1, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(acks.length, 1)
+    // Each expired pull is answered at most once.
+    socket.send(JSON.stringify({type: 'live', id: first.id, doc: {version: 1, updatedAt: lateAt + 2,
+      heartbeat: {at: lateAt + 2, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(acks.length, 1)
+    const rows = await pullRows(f, 2)
+    assert.equal(rows.filter(row => row.outcome === 'timeout').reduce((sum, row) => sum + row.calls, 0), 2)
+  } finally { socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
+
+// The pull-timeout metric counted refused answers (another character's capture, an outdated capture, quota)
+// as timeouts, which hid why the live capture was not advancing.
+await test('a refused socket answer is recorded as rejected, not as a pull timeout', () => runtime(async f => {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  const socket = response.webSocket
+  socket.accept()
+  const acks = []
+  socket.addEventListener('message', event => {
+    const message = JSON.parse(event.data)
+    if (message.type === 'ack') acks.push(message)
+    if (message.type !== 'pull') return
+    const at = Date.now() / 1000
+    socket.send(JSON.stringify({type: 'live', id: message.id, doc: {version: 1, updatedAt: at,
+      heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-b', characters: {'fixture-b': {sections: {}}}}}))
+  })
+  try {
+    await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+    assert.deepEqual(acks.map(ack => [ack.ok, ack.status]), [[false, 409]])
+    const rows = await pullRows(f, 1)
+    assert.deepEqual(rows.map(row => row.outcome), ['rejected'])
+  } finally { socket.close() }
+}, {}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
+
+// A snapshot upload can renew the upload credential while the socket that opened with the earlier one stays
+// connected. HTTP uploads accept that earlier credential, so socket answers must too.
+await test('socket answers keep working after another upload renews the credential', () => runtime(async f => {
+  const id = 'R'.repeat(22)
+  const old = await credential(priorKey, 'u', id)
+  assert.ok(await (await f.account(id)).create(old.hash))
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link({upload_token: old.value}, client)
+  const response = await f.request('/live/socket', {headers: {...auth(old.value), Upgrade: 'websocket'}})
+  assert.equal(response.status, 101)
+  const socket = response.webSocket
+  socket.accept()
+  const renewed = await f.put('/snapshot', old.value, fixtures.a, {'X-ForeverLink-Key-Renewal': '1'})
+  assert.equal(renewed.status, 204)
+  assert.match(renewed.headers.get('X-ForeverLink-Upload-Token'), /\.v2\./)
+  const acks = []
+  socket.addEventListener('message', event => {
+    const message = JSON.parse(event.data)
+    if (message.type === 'ack') acks.push(message)
+    if (message.type !== 'pull') return
+    const at = Date.now() / 1000
+    socket.send(JSON.stringify({type: 'live', id: message.id, doc: {version: 1, updatedAt: at,
+      heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}}}))
+  })
+  try {
+    const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+    assert.deepEqual(acks.map(ack => [ack.ok, ack.status]), [[true, 204]])
+    assert.ok(answer.result.structuredContent.feed.companionHeartbeatAgeSeconds < 60)
+  } finally { socket.close() }
+}, afterRotation))
 
 await test('Free fallback polling observes a question without waiting for the idle upload interval', () => runtime(async f => {
   const owner = await f.signUp()

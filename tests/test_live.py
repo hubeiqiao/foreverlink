@@ -990,6 +990,13 @@ class LiveTest(unittest.TestCase):
         for key, price in [('ahScan', 9596), ('ahScanNeutral', 8100)]:
             self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
 
+    def test_scan_written_at_logout_reaches_market_history(self):
+        # /reload at an open auction house with DungeonsForeverProf loaded: the addon writes the waiting scan at logout.
+        st = self.state_from(as_general_log(addon_lines('replicate-logout')), chunks=5, now=lambda: 1796401200)
+        market = st.market_snapshot()
+        self.assertEqual(market['scans']['id-Hunterx']['ahScan']['data']['items'], [[204, 200, 2, 2, 200, [[200, 2]]]])
+        self.assertEqual(set(market['priceHistory']['id-Hunterx']['faction']), {204})
+
     def test_passive_full_scans_reach_market_history(self):
         lines = addon_lines('replicate')
         st = self.state_from(as_general_log(lines), chunks=17, now=lambda: 1796401200)

@@ -1280,6 +1280,10 @@ function vendorFlips(live, snapshot, args, now, db, reference) {
     notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Each cross-house direction ranks by profitEach times the selling-house turnover estimate when sales evidence exists.'}
 }
 
+// Forever's three legacy trees (DungeonsForeverClass TREE_NAME). The addon has no English locale for them,
+// so the helper's name catalog usually has no entry; English answers fall back to these.
+const LEGACY_TREES = {'专业': 'Professions', '冒险': 'Adventure', '充裕': 'Abundance'}
+
 function talents(live, snapshot, args, now, db) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const job = c?.sections?.player?.data?.class ?? snapshot?.characters?.find(x => x.id === id)?.job
@@ -1292,7 +1296,8 @@ function talents(live, snapshot, args, now, db) {
       const nodes = t.nodes ?? []
       const rows = [...new Set(nodes.map(n => n.y))].sort((a, b) => a - b)
       const cols = [...new Set(nodes.map(n => n.x))].sort((a, b) => a - b)
-      return {tree: (!zh(args) && byKey(db?.names?.legacyTrees, t.name)) || t.name, spent: t.spent ?? null, nodes: nodes.map(n => ({id: n.id, name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max ?? null,
+      const english = !zh(args) && (byKey(db?.names?.legacyTrees, t.name) || LEGACY_TREES[t.name])
+      return {tree: english || t.name, ...(english && english !== t.name ? {treeZh: t.name} : {}), spent: t.spent ?? null, nodes: nodes.map(n => ({id: n.id, name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max ?? null,
         row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
         effect: n.desc ?? null}))}
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')

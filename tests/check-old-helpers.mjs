@@ -8,7 +8,7 @@ import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
-  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate',
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout',
   'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
@@ -129,6 +129,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
         assert.deepEqual(result.encounters[0].threat, {maxPct: 100, aggroCount: 2, samples: 5})
       }
       if (scenario === 'replicate') assert.equal(market.scans.fixture.ahScan.data.items.length, 1000)
+      if (scenario === 'replicate-logout') assert.deepEqual(market.scans.fixture.ahScan.data.items.map(row => row[0]), [204])
       if (scenario === 'ah') assert.equal(market.scans.fixture.ahScanNeutral.data.market, 'neutral')
     }
     // Require positive evidence for every release, even if the harness changes.

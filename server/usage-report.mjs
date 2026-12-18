@@ -33,7 +33,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     if (!total) continue
     const toolView = route(tool, view)
     const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, invalidArguments: 0,
-      pullTimeouts: 0, invalidReasons: new Map(), buckets: new Map()}
+      pullTimeouts: 0, pullRejected: 0, invalidReasons: new Map(), buckets: new Map()}
     total.stats.set(toolView, stat)
     stat.calls += calls
     if (outcome === 'timeout') stat.timeouts += calls
@@ -47,9 +47,11 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
       increment(outcomes, outcome, calls)
     }
   }
-  for (const {day, tool, view, calls} of pulls) {
+  for (const {day, tool, view, outcome, calls} of pulls) {
     const stat = daily.get(day)?.stats.get(route(tool, view))
-    if (stat) stat.pullTimeouts += calls
+    // The helper answered, but the account refused the capture (another character, outdated, quota).
+    if (stat && outcome === 'rejected') stat.pullRejected += calls
+    else if (stat) stat.pullTimeouts += calls
   }
   for (const {day, tool, view, reason, calls} of invalid) {
     const stat = daily.get(day)?.stats.get(route(tool, view))
@@ -88,7 +90,8 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
     for (const stat of viewStats) {
       const reasons = stat.invalidReasons.map(([key, n]) => `${plain(key)} ${n}`).join(', ')
       lines.push(`    ${plain(stat.toolView)}  ${stat.calls} calls  p95 ${duration(stat.p95)}  ${stat.timeouts} timeouts  ` +
-        `${stat.pullTimeouts} pull timeouts  ${stat.invalidArguments} invalid (-32602)` + (reasons ? ` (${reasons})` : ''))
+        `${stat.pullTimeouts} pull timeouts  ${stat.pullRejected ? `${stat.pullRejected} pull rejections  ` : ''}` +
+        `${stat.invalidArguments} invalid (-32602)` + (reasons ? ` (${reasons})` : ''))
     }
   }
   lines.push('', 'Calls by AI client', ...(clients.length ? clients.map(([client, count]) => `  ${plain(client)}: ${count}`) : ['  None']))
@@ -131,8 +134,8 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       params: [new Date(first * dayMs).toISOString()]},
     {sql: 'SELECT day, client, SUM(calls) AS calls FROM daily_calls WHERE day BETWEEN ? AND ? GROUP BY day, client',
       params: [first, last]},
-    {sql: `SELECT day, tool, view, SUM(calls) AS calls FROM daily_pulls
-      WHERE day BETWEEN ? AND ? AND outcome='timeout' GROUP BY day, tool, view`, params: [first, last]},
+    {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
+      WHERE day BETWEEN ? AND ? AND outcome IN ('timeout', 'rejected') GROUP BY day, tool, view, outcome`, params: [first, last]},
   ]})
   if (result.error || result.results?.length !== 5) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
   const unpack = ({columns, rows}) =>

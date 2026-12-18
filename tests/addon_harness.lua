@@ -1041,7 +1041,7 @@ if scenario == "heavy" then
   io.write(table.concat(lines, "\n"), "\n")
   return
 end
-if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" then
+if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" or scenario == "replicate-logout" then
   local event = "REPLICATE_ITEM_LIST_UPDATE"
   local rows, reads, requests, count, largest, callbacks = {}, 0, 0, 0, 0, 0
   local secret = 987654321
@@ -1117,7 +1117,27 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
     fire(event)
   end
   assert(createdFrames[1].events[event], "replicate event not registered")
-  if scenario == "replicate-coverage" then
+  if scenario == "replicate-logout" then
+    -- With DungeonsForeverProf loaded a finished scan waits for the window to close. /reload at the open
+    -- auction house never closes it: the waiting scan is written during PLAYER_LOGOUT, without timers.
+    DungeonsForeverProfDB = {prof = {auctionFullScans = {}}}
+    open(false)
+    now = now + 1
+    rows = {{204, 2, 400}}
+    update(); finish()
+    assert(#records() == 0, "a scan was published before the window closed")
+    local log, pads = C_Log.LogMessage, 0
+    C_Log.LogMessage = function(text) if text:sub(1, 4) == "FLKP" then pads = pads + 1 end log(text) end
+    fire("PLAYER_LOGOUT") -- no timer runs after this: every part and the padding are already written
+    C_Log.LogMessage = log
+    assert(pads == 25, "logout scan was not flushed to disk")
+    local scans = records()
+    assert(#scans == 1 and scans[1]:find('[204,200,2,2,200,', 1, true) and scans[1]:find('"market":"faction"', 1, true),
+      "scan waiting at logout was lost")
+    assert(ForeverLinkDB.lastAuctionScanAt == now, "logout scan did not advance the timestamp")
+    fire("PLAYER_LOGOUT")
+    assert(#records() == 1, "logout repeated a written scan")
+  elseif scenario == "replicate-coverage" then
     for _, resolved in ipairs({95, 94}) do
       open(false)
       rows = {}

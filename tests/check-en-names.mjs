@@ -88,6 +88,16 @@ test('class talents by spell and old client name, class tree and legacy fallback
     [['试验交易', '商人出售物品的金币价格降低10%'], ['未知传承天赋', '未知效果']]])
 })
 
+test('legacy tree names are English by default even without a catalog entry', () => {
+  const state = structuredClone(live)
+  state.characters[id].sections.legacy = section({trees: ['专业', '冒险', '充裕', '未知传承'].map(name => ({name, nodes: []}))})
+  const trees = lang => callTool('talents', lang ? {lang} : {}, assembleState(snapshot, state, db), now).structuredContent.legacy.trees
+  const english = [['Professions', '专业'], ['Adventure', '冒险'], ['Abundance', '充裕'], ['未知传承', undefined]]
+  assert.deepEqual(trees().map(t => [t.tree, t.treeZh]), english)
+  assert.deepEqual(trees('en').map(t => [t.tree, t.treeZh]), english)
+  assert.deepEqual(trees('zh').map(t => [t.tree, t.treeZh]), [['专业', undefined], ['冒险', undefined], ['充裕', undefined], ['未知传承', undefined]])
+})
+
 test('recipe, profession and discount names in profession and economy views', () => {
   pair('professions', r => r.recipes.Engineering
     ? [r.skills.list.map(s => s.name), r.recipes.Engineering.recipes.map(x => x.name)]

@@ -145,7 +145,8 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
       {columns: ['day', 'accounts', 'hasReasons'], rows: [[day, 3, 1]]},
       {columns: ['timestamp', 'kind', 'tool', 'view', 'message'], rows: [['2026-12-12T01:00:00Z', 'missing_data', 'character', 'detail', report.message]]},
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
-      {columns: ['day', 'tool', 'view', 'calls'], rows: [[day, 'combat', 'group', 1]]},
+      {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
+        [day, 'character', 'detail', 'rejected', 3]]},
     ]}})
   }})
   assert.equal(new URL(endpoints[1]).pathname.split('/').at(-3), namespace)
@@ -159,7 +160,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
   combat/group: 1
   Views by p95 latency
     combat/group  1 calls  p95 ≤5000 ms  1 timeouts  1 pull timeouts  0 invalid (-32602)
-    character/detail  19 calls  p95 ≤50 ms  0 timeouts  0 pull timeouts  2 invalid (-32602) (character_id 2)
+    character/detail  19 calls  p95 ≤50 ms  0 timeouts  0 pull timeouts  3 pull rejections  2 invalid (-32602) (character_id 2)
 
 Calls by AI client
   chatgpt: 15
