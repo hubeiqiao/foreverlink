@@ -51,7 +51,13 @@ function addBlock(result, block) {
   const recipe = data.foreverRecipe ?? data.plans?.[0] ?? data
   const marketCosts = recipe.forever_verified ? publicRecipeCosts(recipe, block.houses) : []
   if (marketCosts.length) block = {...block, reagentEstimates: marketCosts}
-  const next = {...result, structuredContent: {...result.structuredContent, publicMarket: block},
+  // The block is added after the source table was built; name its source there so it does not inherit the root's.
+  if (data.sourceTable && !Object.hasOwn(block, 'src')) {
+    const key = 's' + (Object.keys(data.sourceTable).length + 1)
+    data.sourceTable = {...data.sourceTable, [key]: 'ForeverLink/public market'}
+    block = {src: key, ...block}
+  }
+  const next = {...result, structuredContent: {...result.structuredContent, ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block},
     content: [{...content, text: JSON.stringify({...data, publicMarket: block})}]}
   return encoder.encode(JSON.stringify(next)).byteLength + 1024 <= 48 * 1024 ? next : null
 }

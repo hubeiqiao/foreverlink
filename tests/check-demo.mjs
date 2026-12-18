@@ -6,6 +6,7 @@ import demo from '../demo/worker.mjs'
 import normal from '../server/worker.mjs'
 import {needsMarket} from '../server/mcp-core.mjs'
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
+import {assertTraceable} from './provenance.mjs'
 
 const site = 'https://demo.example'
 const env = new Proxy({DEMO_MODE: '1'}, {get(target, key) {
@@ -100,7 +101,7 @@ try {
     {view: 'raid', armory: 'other-character'}]) {
     await assert.rejects(client.callTool({name: 'character_card', arguments: args}), /Unknown tool or view/)
   }
-  const samples = {}
+  const samples = {}, textBytes = {}
   for (const tool of tools) for (const view of tool.inputSchema.properties.view.enum ?? []) {
     const args = {view, ...(view === 'raid' ? {instance: 'Onyxia'} : {}), ...(view === 'chain' ? {quest: '5121'} : {}),
       ...(['price', 'history', 'inventory'].includes(view) ? {item: '16000'} : {})}
@@ -111,8 +112,21 @@ try {
     assert.equal(JSON.parse(result.content[0].text).demo, true)
     assert.doesNotMatch(result.content[0].text, /"realm"\s*:/i)
     assert.doesNotMatch(JSON.stringify(result.structuredContent), /"realm"\s*:/i)
+    // Single-fact views (inventory) stamp each fact group themselves and have no source table.
+    if (view !== 'inventory') assertTraceable(result.structuredContent, route)
+    const {card: _card, ...shown} = result.structuredContent
+    assert.deepEqual(JSON.parse(result.content[0].text), shown, route)
+    textBytes[route] = Buffer.byteLength(result.content[0].text)
     samples[tool.name === 'character_card' ? `card_${view}` : view] = result.structuredContent
   }
+  const table = {s1: 'fixture'}, note = 'fixture'
+  assert.throws(() => assertTraceable({...samples.detail, sourceTable: {}}, 'unknown key'), /not in sourceTable/)
+  assert.throws(() => assertTraceable({src: 's1', sourceTable: table, provenance: note, rows: [{v: 1}]}, 'no time'), /no capture time/)
+  assert.throws(() => assertTraceable({src: 's1', as_of: null, sourceTable: table, provenance: note, v: 1}, 'null time'), /without a reason/)
+  assert.throws(() => assertTraceable({as_of: null, why: 'x', v: 1}, 'no source'), /no source/)
+  // Rows inherit the source and capture time of their group, so routine reads stay small.
+  assert.ok(textBytes['character/detail'] <= 10 * 1024, 'character detail ' + textBytes['character/detail'])
+  assert.ok(textBytes['journal/quests'] <= 1638, 'journal quests ' + textBytes['journal/quests'])
   assert.ok(Buffer.byteLength(JSON.stringify(samples.sources)) < 8 * 1024, 'sources structured result budget')
   const {src, as_of, why, ...availableViews} = samples.sources.tools
   assert.deepEqual(availableViews, Object.fromEntries(tools.filter(tool => tool.annotations.readOnlyHint)

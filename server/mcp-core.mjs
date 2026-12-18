@@ -1,4 +1,4 @@
-import {buildCompactResult, buildToolResult, evidenceFor} from './evidence.mjs'
+import {buildCompactResult, buildToolResult, evidenceFor, liveSectionsFor} from './evidence.mjs'
 import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError} from './tool-query.mjs'
 import {characterCard} from './character-card.mjs'
 import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
@@ -113,13 +113,19 @@ export function assembleState(snapshot, state, db = null, history = {}) {
   return {snapshot, db, gear: db?.gear, live, owner, ...history}
 }
 
-function addObservationTimes(out, input, owner, now) {
+function addObservationTimes(out, input, owner, now, name, args) {
   const feed = out.feed ?? out.live?.feed
   const character = input.live?.characters?.[owner]
   const sections = character?.sections
-  // Sources already reports per-section timestamps and has a compact response budget.
-  if (feed?.uploadedAt && !out.sources?.live && sections && Object.keys(sections).length) {
-    const observations = Object.fromEntries(Object.entries(sections).map(([section, record]) => {
+  // Sources already reports per-section timestamps and has a compact response budget. The status view
+  // is diagnostics and lists every section. Elsewhere a live feed needs no per-section ages: the evidence
+  // list dates each section this answer read. Otherwise list the ages of those sections so the answer
+  // can say how old the saved data is.
+  const diagnostics = name === 'live_status'
+  const read = !diagnostics && liveSectionsFor(name)
+  const relevant = read && new Set([...read, ...(typeof args?.section === 'string' ? [args.section] : [])])
+  if (feed?.uploadedAt && (diagnostics || feed.status !== 'live') && !out.sources?.live && sections && Object.keys(sections).length) {
+    const observations = Object.fromEntries(Object.entries(sections).filter(([section]) => !relevant || relevant.has(section)).map(([section, record]) => {
       const scanAt = section === 'ahScan' || section === 'ahScanNeutral' ? record.data?.at : null
       // Parsing a backlog can change observedAt. The game's record still dates the observation.
       const at = scanAt || record.eventTime || record.lineTime
@@ -129,7 +135,7 @@ function addObservationTimes(out, input, owner, now) {
         ...sectionFreshness(character, section, feed.confirmedAt)}]
     }))
     const newest = Object.values(observations).map(row => row.as_of).filter(Boolean).sort().at(-1)
-    feed.sectionObservations = {...observations, as_of: newest ?? null}
+    if (Object.keys(observations).length) feed.sectionObservations = {...observations, as_of: newest ?? null}
   }
   if (owner && (out.questieCompleted ?? out.questieCompletedCount) != null) {
     const at = input.snapshot?.savedUTC?.[owner.split('-')[0] + '-Questie']
@@ -209,7 +215,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const feed = out.feed ?? out.live?.feed
   reportUploadFailure(feed, input.cloudUpload)
   const compact = compactView(name, args)
-  if (!compact) addObservationTimes(out, input, input.owner, now)
+  if (!compact) addObservationTimes(out, input, input.owner, now, name, args)
   if (input.demo) {
     out.demo = true
     out.demo_note = 'Synthetic sample character and observations.'

@@ -8,8 +8,10 @@ assert.equal(expired.counts.get(101), undefined)
 assert.equal(expired.money, 0)
 assert.equal(expired.meta.as_of, new Date(1000).toISOString())
 import {test} from 'node:test'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'fixture-owner', now = 1796450000
 const at = t => new Date(t * 1000).toISOString()

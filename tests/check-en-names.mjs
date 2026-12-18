@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
+const callTool = expanded(compactCallTool)
 
 const now = 1796450000
 const id = 'fixture-owner'

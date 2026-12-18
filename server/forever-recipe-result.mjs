@@ -1,5 +1,5 @@
 import {inventoryLookup} from './compact-reads.mjs'
-import {buildCompactResult} from './evidence.mjs'
+import {buildCompactResult, expandProvenance} from './evidence.mjs'
 import {auctionCost, englishItem, priceBook, profName, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
@@ -86,7 +86,8 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   const {owner, snapshot, db} = input
   const saved = snapshot?.characters?.find(row => row.id === owner)
   const live = input.live?.characters?.[owner]
-  const out = original.structuredContent
+  // Results are rebuilt below, so read them with every source name and capture time resolved.
+  const out = expandProvenance(original.structuredContent)
   if (!eligibleForFallback(name, args, out, input, saved)) return original
   const craft = name === 'craft_plan'
   const itemLookup = (args.item != null && !itemIdOf(args.item) && !recipeIdOf(args.item))
@@ -126,7 +127,7 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
     }),
   }, options.replacer)
   const item = recipe.product?.item
-  const itemResult = item ? call(name, {...args, item}, input, now, options).structuredContent : out
+  const itemResult = item ? expandProvenance(call(name, {...args, item}, input, now, options).structuredContent) : out
   return buildCompactResult({...itemResult, ...(item ? {item, name: itemResult.name ?? recipe.product.name} : {}),
     foreverRecipe: details}, options.replacer)
 }

@@ -65,7 +65,10 @@ export function slotOptions(db, slot, itemName = () => null) {
     const {effect, effectText} = enchantEffect(db, row.enchant)
     if (!effect) { unverified.add(row.name ?? spell); continue }
     options.push({spell: Number(spell), name: row.name ?? null, ...(row.learnedAt != null ? {learnedAt: row.learnedAt} : {}),
-      effect, effectText, reagents: (row.reagents ?? []).map(([item, count]) => ({item, count, name: itemName(item) ?? null}))})
+      effect, effectText, reagents: (row.reagents ?? []).map(([item, count]) => {
+        const name = itemName(item)
+        return {item, count, ...(name != null ? {name} : {})}
+      })})
   }
   return {options, unverified: unverified.size}
 }

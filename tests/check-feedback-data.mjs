@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {normalizeCharacter} from '../server/armory.mjs'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {bare, expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'fixture-owner'
 const now = 1796410000
@@ -29,7 +31,7 @@ test('Armory-only gear enters the comparison with observed weapon data, class, l
   assert.equal(out.equipment[0].source, 'armory')
   assert.ok(out.evidence.some(row => row.src === 'armory' && row.as_of === at))
   const main = out.slots.find(row => row.slot === 'main')
-  assert.deepEqual(main.current[0].weapon, {minDamage: 32, maxDamage: 60, speedSeconds: 2.5})
+  assert.deepEqual(bare(main.current[0].weapon), {minDamage: 32, maxDamage: 60, speedSeconds: 2.5})
   assert.equal(main.current[0].as_of, at)
   assert.deepEqual(main.upgrades.map(row => [row.item, row.gain]), [[102, 6]])
   const uncatalogued = upgrades(assembleState(snapshot, null), 'finger')

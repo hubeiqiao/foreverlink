@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool, mergeMarket} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool, mergeMarket} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import {projectCatalog, projectSnapshot} from '../server/live-schema.mjs'
 import {fixture} from './eval/fixture.mjs'
+const callTool = expanded(compactCallTool)
 
 const now = 1796403000
 const at = new Date(now * 1000).toISOString()

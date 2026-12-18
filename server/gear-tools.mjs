@@ -417,7 +417,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (!r) return {item: itemId, name: displayName, itemLevel: null}
     return {item: itemId, name: displayName, itemLevel: r[2], quality: r[1], requiredLevel: r[3],
       ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}),
-      ...(owned ? {} : {source: source(itemId, r[7]) || null, ...(zh ? {} : {src: 'DungeonsForeverGear'})})}
+      // An unknown drop source is left out rather than sent as null.
+      ...(owned ? {} : {...(source(itemId, r[7]) ? {source: source(itemId, r[7])} : {}), ...(zh ? {} : {src: 'DungeonsForeverGear'})})}
   }
 
   // Current items per slot group.
@@ -433,8 +434,9 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (!g) continue
     const item = info(itemId, name)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
+    const bis = rankFor(g, itemId)
     ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(row.weapon ? {weapon: row.weapon} : {}), ...(enchant !== undefined ? {enchant} : {}),
-      bis: rankFor(g, itemId), src, as_of})
+      ...(bis ? {bis} : {}), src, as_of})
   }
   if (advice) {
     const slots = []

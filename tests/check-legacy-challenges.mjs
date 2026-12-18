@@ -5,6 +5,7 @@ import catalog from '../data/legacy-challenges.json' with {type: 'json'}
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
+import {bare, expandResult} from './provenance.mjs'
 
 const {challenges} = catalog
 const id = 'synthetic-owner'
@@ -22,8 +23,9 @@ async function invoke(live, lang = 'zh') {
     params: {name: 'character', arguments: args}}, 'https://fixture.example', {}, {state: assembleState(null, live), now})
   assert.equal(response.status, 200)
   const body = await response.text()
-  const {error, result} = JSON.parse(body)
+  const {error, result: compact} = JSON.parse(body)
   assert.equal(error, undefined)
+  const result = expandResult(compact)
   assert.deepEqual(JSON.parse(result.content[0].text).legacy.challenges, result.structuredContent.legacy.challenges)
   return {data: result.structuredContent, bytes: Buffer.byteLength(body)}
 }
@@ -86,15 +88,15 @@ test('talents merges duplicate IDs, localizes named criteria and ranks observed 
   assert.deepEqual([progress.status, progress.earned, progress.observed, progress.total], ['partial', 1, 4, 65])
   assert.equal(progress.as_of, new Date((now - 15) * 1000).toISOString())
   assert.ok(data.evidence.some(row => row.src === 'general.log/legacyChallenges' && row.as_of === progress.as_of))
-  assert.deepEqual(progress.byCategory.raid, {earned: 1, observed: 1, total: 3})
+  assert.deepEqual(bare(progress.byCategory.raid), {earned: 1, observed: 1, total: 3})
   assert.deepEqual(progress.items.map(row => row.id), [62046, 62031, 63340, 684])
   assert.deepEqual(progress.items[0].criteria.map(row => row.have), [-500, 40000])
-  assert.deepEqual(progress.items[1].criteria.slice(0, 3), [
+  assert.deepEqual(progress.items[1].criteria.slice(0, 3).map(bare), [
     {name: '怒焰裂谷或领主大厅', done: true, have: 1, need: 1},
     {name: '洛丹伦废墟', done: false, have: 2, need: 3},
     {name: '哀嚎洞穴', done: null, have: null, need: null},
   ])
-  assert.deepEqual(progress.items.at(-1), {id: 684, title: '巢穴征服者', category: 'raid', completed: true,
+  assert.deepEqual(bare(progress.items.at(-1)), {id: 684, title: '巢穴征服者', category: 'raid', completed: true,
     date: '2026-12-02', accountWide: true, wasEarnedByMe: false})
   assert.deepEqual(progress.nextEasiest.map(row => [row.id, row.progress]), [[62046, 0.952]])
   const en = (await invoke(projected, 'en')).data.legacy.challenges

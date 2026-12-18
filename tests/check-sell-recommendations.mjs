@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {bare, expanded, expandResult} from './provenance.mjs'
 import {withPublicMarket} from '../server/public-market-results.mjs'
 import {liveQuery} from '../server/live-tools.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
+const callTool = expanded(compactCallTool)
 
 const now = Date.parse('2026-12-14T12:00:00Z') / 1000
 const day = Math.floor(now / 86400)
@@ -204,7 +206,7 @@ test('MCP keeps both representations, provenance, first-page bounds and filtered
   const body = await response.text()
   assert.ok(Buffer.byteLength(body) <= 48 * 1024)
   assert.doesNotMatch(body, /SyntheticBidder/)
-  const {result} = JSON.parse(body)
+  const result = expandResult(JSON.parse(body).result)
   const data = result.structuredContent
   assert.deepEqual(JSON.parse(result.content[0].text), data)
   assert.ok(data.plans.length && data.page.nextOffset === data.plans.length)
@@ -240,7 +242,7 @@ test('a large comparison shrinks by whole rows without hiding a recipe or breaki
     params: {name: 'economy', arguments: {view: 'craft'}}}, 'https://fixture.example', {},
   {state: assembleState(f.snapshot, f.live), now})
   const body = await response.text()
-  const {result} = JSON.parse(body)
+  const result = expandResult(JSON.parse(body).result)
   const data = result.structuredContent
   assert.ok(Buffer.byteLength(body) <= 48 * 1024, 'oversized reply ' + Buffer.byteLength(body))
   assert.ok(data.plans.length && data.plans[0].shoppingList.items.length === mats.length)
@@ -365,11 +367,12 @@ async function publicCraft(f, markets, referencePrices) {
   f.char.faction = 'Alliance'
   const input = assembleState(f.snapshot, f.live, null, {referencePrices})
   const args = {limit: 1}
-  const base = callTool('craft_plan', args, input, now)
-  const result = await withPublicMarket(base, 'craft_plan', args, input, null, async request => {
+  // The sell ranking is bound to the exact result object, so expand only the final response.
+  const base = compactCallTool('craft_plan', args, input, now)
+  const result = expandResult(await withPublicMarket(base, 'craft_plan', args, input, null, async request => {
     return markets.map(market => ({...market, ...Object.fromEntries(['current', 'history'].map(field =>
       [field, Object.fromEntries(Object.entries(market[field]).filter(([id]) => request.items.includes(+id)))]))}))
-  }, now * 1000)
+  }, now * 1000))
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
   return result.structuredContent
@@ -394,7 +397,7 @@ test('new public quartiles reverse an old flip, using discounted timed removals 
   assert.equal(row.liquidity.salesBasis, 'public_removals')
   assert.equal(row.liquidity.dropsPerDay, 48)
   assert.equal(row.liquidity.salesPerDay, 3, 'limited to the first quartile on the buy side')
-  for (const quote of Object.values(row.houses)) {
+  for (const quote of Object.values(bare(row.houses))) {
     assert.equal(quote.src, 'Blizzard Game Data API')
     assert.equal(quote.ageSeconds, 3600)
     assert.equal(quote.as_of, stamp(now - 3600))

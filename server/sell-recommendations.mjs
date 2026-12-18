@@ -375,6 +375,7 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
     if (best) {
       best.vendor = {sellCopper: facts[item]?.sell ?? null, src: 'DungeonsForeverProf vendor catalog', as_of: null,
         ...facts[item]?.sellStamp}
+      if (best.vendor.as_of == null) best.vendor.why = 'Catalog price with no capture time.'
       ranked.push(best)
     }
   }

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
 import { projectLive } from '../server/live-schema.mjs'
-import { assembleState, callTool, instructions } from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool, instructions} from '../server/mcp-core.mjs'
+import {bare, expanded} from './provenance.mjs'
 import { buildToolResult } from '../server/evidence.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
+const callTool = expanded(compactCallTool)
 
 const stampOf = value => ({src: value?.src, as_of: value?.as_of})
 
@@ -272,7 +274,7 @@ test('Owned gear compares exact variants, including a lower-level piece and gear
   const input = assembleState(snapshot, projectLive({characters: {[id]: {sections}}}), db)
   const read = (tool, args) => callTool(resolveTool(tool, args), args, input, at + 1).structuredContent
   const {slots: [back]} = read('equipment', {view: 'upgrades', slot: 'back'})
-  assert.deepEqual(back.current[0].stats, {agility: 10, intellect: 6})
+  assert.deepEqual(bare(back.current[0].stats), {agility: 10, intellect: 6})
   assert.equal(back.current[0].suffixName, 'of the Falcon')
   assert.deepEqual(back.owned.map(row => [row.item, row.location, row.stats.agility, row.suffixName]), [
     [800, 'bags', 15, 'of the Monkey'], [801, 'bags', 3, 'of the Eagle'], [800, 'bank', 18, 'of the Tiger'],
@@ -280,7 +282,7 @@ test('Owned gear compares exact variants, including a lower-level piece and gear
   const {equipment: [row]} = read('character', {view: 'detail', section: 'equipment'})
   assert.equal(row.suffixID, -1)
   assert.equal(row.suffixName, 'of the Falcon')
-  assert.deepEqual(row.stats, {agility: 10, intellect: 6})
+  assert.deepEqual(bare(row.stats), {agility: 10, intellect: 6})
 })
 
 test('Owned sets count distinct pieces across equipped, bags and bank and show only verified effects', () => {

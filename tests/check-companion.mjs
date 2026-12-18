@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { companionQuery } from '../server/companion-tools.mjs'
-import { callTool } from '../server/mcp-core.mjs'
+import {callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 import { characterState, liveQuery } from '../server/live-tools.mjs'
 import { COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectLive, raidRecord } from '../server/live-schema.mjs'
+const callTool = expanded(compactCallTool)
 
 const now = 1796410000
 const id = 'synthetic-owner'

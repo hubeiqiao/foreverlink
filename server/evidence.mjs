@@ -123,6 +123,52 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   return {src: observations.length ? observations.map(r => r.src).join(' + ') : 'ForeverLink/' + name, as_of, observations}
 }
 
+// Sections a tool reads from the live capture, for trimming per-section ages from a feed that is not live.
+export const liveSectionsFor = name => liveReads[name] ?? null
+
+// One table for source names, and stamps inherited from the enclosing object, keep every value
+// traceable without repeating the same source and capture time on each row.
+export const PROVENANCE_NOTE = 'src is a key of sourceTable. An object without src or as_of inherits that field from the nearest enclosing object.'
+export function compactProvenance(data) {
+  if (!object(data)) return data
+  const table = new Map()
+  const keyOf = src => {
+    if (!table.has(src)) table.set(src, 's' + (table.size + 1))
+    return table.get(src)
+  }
+  const walk = (v, parent) => {
+    if (Array.isArray(v)) return v.map(x => walk(x, parent))
+    if (!object(v)) return v
+    const own = {src: Object.hasOwn(v, 'src') ? v.src : parent?.src, as_of: Object.hasOwn(v, 'as_of') ? v.as_of : parent?.as_of}
+    const result = {}
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'src' && parent && x === parent.src) continue
+      if (k === 'as_of' && parent && x === parent.as_of) continue
+      result[k] = k === 'src' && typeof x === 'string' ? keyOf(x) : walk(x, own)
+    }
+    return result
+  }
+  const compacted = walk(data, null)
+  if (!table.size) return compacted
+  return {...compacted, sourceTable: Object.fromEntries([...table].map(([src, key]) => [key, src])), provenance: PROVENANCE_NOTE}
+}
+
+// The inverse, for tests and diagnostics: every object gets its resolved source name and capture time.
+export function expandProvenance(data) {
+  const table = data?.sourceTable ?? {}
+  const walk = (v, parent) => {
+    if (Array.isArray(v)) return v.map(x => walk(x, parent))
+    if (!object(v)) return v
+    const src = Object.hasOwn(v, 'src') ? (typeof v.src === 'string' ? table[v.src] : v.src) : parent?.src
+    const own = {src, as_of: Object.hasOwn(v, 'as_of') ? v.as_of : parent?.as_of}
+    const result = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'src' || k === 'as_of' ? own[k] : walk(x, own)]))
+    for (const k of ['src', 'as_of']) if (!Object.hasOwn(result, k) && own[k] !== undefined) result[k] = own[k]
+    return result
+  }
+  const {sourceTable, provenance, ...rest} = data
+  return walk(rest, null)
+}
+
 const NULL_REASON = 'No supporting observation for this field'
 const MAX_RESPONSE = 48 * 1024
 const GEAR_CONTINUATION_BASE = 1_000_000
@@ -256,7 +302,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // The RPC response carries structured and text representations, including text escaping.
   const finish = data => {
     const guidance = grounding?.(data)
-    const result = guidance ? {...data, grounding: guidance} : data
+    const result = compactProvenance(guidance ? {...data, grounding: guidance} : data)
     return {content: [{type: 'text', text: JSON.stringify(result, replacer)}],
       structuredContent: card ? {...result, card} : result}
   }
@@ -502,8 +548,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (fits(summarized)) return summarized
     }
   }
-  const data = {src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
+  const data = compactProvenance({src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
     value: null, why: 'Select a narrower view or section to fit the response budget',
-    ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})}
+    ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})})
   return {structuredContent: card ? {...data, card} : data, content: [{type: 'text', text: JSON.stringify(data, replacer)}]}
 }

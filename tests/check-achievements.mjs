@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import maps from '../data/exploration.json' with {type: 'json'}
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import {projectLive} from '../server/live-schema.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'achievement-fixture'
 const now = 1796402000

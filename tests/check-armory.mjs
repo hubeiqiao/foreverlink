@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {ArmoryCache, fetchArmory, loadArmory} from '../server/armory.mjs'
 import worker from '../server/worker.mjs'
+import {expandResult} from './provenance.mjs'
 
 // Synthetic character only. Never paste a downloaded Armory page or a real character into this file.
 const link = {region: 'us', slug: 'testy-fixturewood'}
@@ -318,7 +319,7 @@ test('MCP links and serves the Armory, with addon observations taking precedence
     assert.equal(message.error, undefined)
     return message.result
   }
-  const call = async (name, view, args) => (await rpc('tools/call', {name, arguments: {view, ...args}})).structuredContent
+  const call = async (name, view, args) => expandResult(await rpc('tools/call', {name, arguments: {view, ...args}})).structuredContent
   const {tools} = await rpc('tools/list')
   assert.equal(tools.length, 10)
   const character = tools.find(tool => tool.name === 'character')
@@ -405,7 +406,7 @@ test('the linked Armory profile never fills the gaps of a differently named addo
     const response = await worker.fetch(new Request('https://fixture.invalid/mcp', {method: 'POST',
       headers: {Authorization: 'Bearer ' + environment.READ_TOKEN},
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}})}), environment)
-    return (await response.json()).result.structuredContent
+    return expandResult((await response.json()).result).structuredContent
   }
   const fetched = await fetchArmory(link, good)
   rows.set('armory', JSON.stringify({link, attemptAt: Date.now(), result: fetched}))

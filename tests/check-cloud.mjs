@@ -17,6 +17,7 @@ import demo from '../demo/character.json' with {type: 'json'}
 import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import explorationCatalog from '../data/exploration.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
+import {expandResult} from './provenance.mjs'
 import {credential, mac, redirectProvider} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
@@ -524,8 +525,9 @@ await runtime(async f => {
   const call = async (view, args = {}) => {
     const wire = await (await f.mcp(token, 'tools/call', {name: 'economy', arguments: {view, ...args}})).text()
     assert.ok(Buffer.byteLength(wire) <= 48 * 1024)
-    const {error, result} = JSON.parse(wire)
+    const {error, result: compact} = JSON.parse(wire)
     assert.equal(error, undefined, wire)
+    const result = expandResult(compact)
     assert.deepEqual(result.structuredContent.publicMarket, JSON.parse(result.content[0].text).publicMarket)
     return result.structuredContent
   }
@@ -3229,7 +3231,7 @@ await test('Cloud preserves addon equipment and bag names through upload and cap
     const call = async (name, args) => {
       const {result, error} = await (await f.mcp(tokens.access_token, 'tools/call', {name, arguments: args})).json()
       assert.equal(error, undefined)
-      return result.structuredContent
+      return expandResult(result).structuredContent
     }
     const first = await call('character', {view: 'status'})
     assert.equal(first.status, 'waiting_for_first_save')
@@ -3769,7 +3771,7 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.equal(response.status, 200)
     const body = await response.json()
     assert.ok(body.result, JSON.stringify(body.error))
-    return body.result.structuredContent
+    return expandResult(body.result).structuredContent
   }
   await ask('character', {view: 'status'})
   const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
@@ -4179,8 +4181,8 @@ await test('Cloud character views answer Legacy and zone exploration from the li
   const state = {version: 1, currentCharacter: 'fixture-a', updatedAt: at,
     characters: {'fixture-a': {sections: {legacy, exploration, achievements}}}}
   assert.equal((await f.put('/live', owner.upload_token, state)).status, 204)
-  const call = async (args = {}) => (await (await f.mcp(tokens.access_token, 'tools/call',
-    {name: 'character', arguments: args})).json()).result
+  const call = async (args = {}) => expandResult((await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'character', arguments: args})).json()).result)
   const init = (await (await f.mcp(tokens.access_token, 'initialize')).json()).result
   assert.match(init.instructions, /Legacy \(传承\).*view talents.*section exploration\.Feralas/)
   const talents = (await call({view: 'talents'})).structuredContent.legacy
@@ -4498,6 +4500,8 @@ await test('compact combat receipts preserve live sections, ownership, retention
   const capture = {version: 1, currentCharacter: id, updatedAt: at - 10, heartbeat: {gameRunning: true, at},
     characters: {[id]: {sections: {stats: {source: 'general.log', eventTime: at - 20, data: {rangedCrit: 25}}}, events: [end]}}}
   const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
+  const status = async () => expandResult((await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result).structuredContent
   const initial = await f.put('/live', owner.upload_token, capture)
   assert.equal(initial.headers.get('X-ForeverLink-Combat'), '1')
   assert.equal((await ask('encounters')).encounterSync.status, 'syncing')
@@ -4513,7 +4517,8 @@ await test('compact combat receipts preserve live sections, ownership, retention
   const result = await ask('encounters')
   assert.equal(result.encounters.length, 1)
   assert.equal(result.encounterSync, undefined)
-  assert.equal(result.feed.sectionObservations.stats.as_of, new Date((at - 20) * 1000).toISOString())
+  // A live feed lists per-section ages only in the status view.
+  assert.equal((await status()).feed.sectionObservations.stats.as_of, new Date((at - 20) * 1000).toISOString())
   assert.equal(result.feed.uploadedAt, new Date((at - 10) * 1000).toISOString())
   assert.equal((await ask('group')).encounter.key, row.key)
   assert.equal((await upload('fixture-b')).status, 409)
@@ -4628,7 +4633,7 @@ await test('switching among four characters keeps four records, each with its ow
 await test('a helper handoff keeps each character\'s own live record, bank and mail across A to B to A', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
-  const ask = async (name, args) => (await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result.structuredContent
+  const ask = async (name, args) => expandResult((await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result).structuredContent
   const base = Math.floor(Date.now() / 1000) - 600
   let generation = base - 100
   const snapshot = (id, job) => f.put('/snapshot', account.upload_token, {region: 'US', savedUTC: {}, markets: {},

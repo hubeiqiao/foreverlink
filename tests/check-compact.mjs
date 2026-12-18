@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import demo from '../demo/worker.mjs'
 import demoData from '../demo/character.json' with {type: 'json'}
-import {assembleState, callTool, mergeMarket} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool, mergeMarket} from '../server/mcp-core.mjs'
+import {expanded, expandResult} from './provenance.mjs'
 import {handleMcp} from '../server/worker.mjs'
 import {fixture} from './eval/fixture.mjs'
+const callTool = expanded(compactCallTool)
 
 const now = Date.parse('2026-12-10T00:00:00Z') / 1000
 const at = offset => new Date((now + offset) * 1000).toISOString()
@@ -35,8 +37,9 @@ const invoke = async (call, name, args) => {
   const response = await call(name, args)
   assert.equal(response.status, 200)
   const body = await response.text()
-  const {result, error} = JSON.parse(body)
+  const {result: compact, error} = JSON.parse(body)
   assert.equal(error, undefined, error?.message)
+  const result = expandResult(compact)
   assert.equal(result.content[0].type, 'text')
   return {bytes: Buffer.byteLength(body), data: result.structuredContent, text: JSON.parse(result.content[0].text)}
 }

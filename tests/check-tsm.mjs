@@ -2,13 +2,15 @@
 // The file is parsed compactly, downloaded at most once per daily update, looked up one item at a time,
 // credited wherever it appears, never replaces the player's own quote, and its absence breaks nothing.
 import assert from 'node:assert/strict'
-import {assembleState, callTool, instructions} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool, instructions} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import {resolveTool, tools} from '../server/tool-query.mjs'
 import {liveTools} from '../server/live-tools.mjs'
 import {
   MAX_REFERENCES_PER_CALL, REFERENCE_CREDIT, REFERENCE_LINK, USER_AGENT, cachedReference, clearReferenceCache,
   parseReferenceCsv, referenceRegion, referenceUrl, refreshReferencePrices,
 } from '../server/reference-prices.mjs'
+const callTool = expanded(compactCallTool)
 
 const HOUR = 3600_000
 const header = 'itemId,name,marketValue,historical,avgSalePrice,saleRate,soldPerDay,updatedAt'

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded, expandResult} from './provenance.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'fixture-recipes', now = 1797116400
 const recipes = (start, count) => Array.from({length: count}, (_, i) => ({
@@ -21,8 +23,9 @@ test('self-host snapshot pages resume at the requested recipe and cross professi
       params: {name: 'professions', arguments: {view: 'recipes', offset}}}, 'https://fixture.example', env)
     const wire = await response.text()
     assert.ok(Buffer.byteLength(wire) <= 48 * 1024)
-    const {result, error} = JSON.parse(wire)
+    const {result: compact, error} = JSON.parse(wire)
     assert.equal(error, undefined)
+    const result = expandResult(compact)
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
     return result.structuredContent
   }

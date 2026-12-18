@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {buildToolResult, evidenceFor} from '../../server/evidence.mjs'
+import {buildToolResult, compactProvenance, evidenceFor, expandProvenance} from '../../server/evidence.mjs'
 import {executeTool, resolveTool, tools} from '../../server/tool-query.mjs'
 import {fixture} from '../eval/fixture.mjs'
 import {gearUpgrades} from '../../server/gear-tools.mjs'
@@ -21,17 +21,44 @@ const sample = (seed, large = false) => {
 }
 const call = (f, name, args = {}) => executeTool(name, {id: f.id, ...args}, f, NOW)
 
-function walk(value, parent, path = '', sharedCapture = false) {
-  if (Array.isArray(value)) return value.forEach((v, i) => walk(v, parent, path + '[' + i + ']', sharedCapture))
+// A response names each source once in sourceTable, and an object without src or as_of inherits it
+// from the nearest enclosing object. Check that shape, then check every object's resolved stamp.
+function walk(value, parent, path = '') {
+  const table = value?.sourceTable
+  assert.ok(table && typeof table === 'object', path + ' sourceTable')
+  assert.equal(typeof value.provenance, 'string', path)
+  const used = new Set()
+  const keys = (v, enclosing) => {
+    if (Array.isArray(v)) return v.forEach(x => keys(x, enclosing))
+    if (!v || typeof v !== 'object') return
+    if (Object.hasOwn(v, 'src') && typeof v.src === 'string') {
+      assert.ok(Object.hasOwn(table, v.src), path + ' unknown source key ' + v.src)
+      used.add(v.src)
+    }
+    for (const field of ['src', 'as_of']) {
+      if (enclosing && Object.hasOwn(v, field)) assert.notDeepEqual(v[field], enclosing[field], path + ' repeats ' + field)
+    }
+    const own = {src: Object.hasOwn(v, 'src') ? v.src : enclosing?.src, as_of: Object.hasOwn(v, 'as_of') ? v.as_of : enclosing?.as_of}
+    for (const [k, x] of Object.entries(v)) if (k !== 'sourceTable') keys(x, own)
+  }
+  keys(value, null)
+  assert.deepEqual([...used].sort(), Object.keys(table).sort(), path + ' unused source keys')
+  const expanded = expandProvenance(value)
+  assert.deepEqual(compactProvenance(expanded), value, path + ' round trip')
+  walkStamps(expanded, parent, path)
+}
+
+function walkStamps(value, parent, path = '', sharedCapture = false) {
+  if (Array.isArray(value)) return value.forEach((v, i) => walkStamps(v, parent, path + '[' + i + ']', sharedCapture))
   if (value && typeof value === 'object') {
-    if (sharedCapture) return Object.entries(value).forEach(([k, v]) => walk(v, parent, path + '.' + k, true))
+    if (sharedCapture) return Object.entries(value).forEach(([k, v]) => walkStamps(v, parent, path + '.' + k, true))
     assert.equal(typeof value.src, 'string', path)
     assert.ok(value.src.length, path)
     assert.ok(Object.hasOwn(value, 'as_of'), path)
     if (value.as_of === null) assert.equal(typeof value.why, 'string', path)
     else assert.ok(Number.isFinite(Date.parse(value.as_of)), path)
     return Object.entries(value).filter(([k]) => !['src', 'as_of', 'why'].includes(k))
-      .forEach(([k, v]) => walk(v, value, path + '.' + k,
+      .forEach(([k, v]) => walkStamps(v, value, path + '.' + k,
         path.endsWith('.legacy.challenges') && ['items', 'byCategory', 'nextEasiest'].includes(k)))
   }
   assert.ok(parent?.src, path)

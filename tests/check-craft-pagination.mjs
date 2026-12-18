@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {assembleState, mergeMarket} from '../server/mcp-core.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 import {fixture} from './eval/fixture.mjs'
+import {expandResult} from './provenance.mjs'
 
 const now = 1797116400
 const {id, live, snapshot, db, market} = fixture(now)
@@ -16,7 +17,7 @@ const craft = async args => {
   'https://fixture.example', {}, {state: input, now})
   const text = await response.text()
   assert.ok(Buffer.byteLength(text) <= 48 * 1024)
-  const {result} = JSON.parse(text)
+  const result = expandResult(JSON.parse(text).result)
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   return result.structuredContent
 }

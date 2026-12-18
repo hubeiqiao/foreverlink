@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {companionQuery} from '../server/companion-tools.mjs'
 import {projectLive} from '../server/live-schema.mjs'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'synthetic-owner'
 const now = 1796410000

@@ -7,6 +7,7 @@ import {WuxianRecipeCache, RECIPE_TTL} from '../server/wuxian-recipes.mjs'
 import {WuxianAuctionCache} from '../server/wuxian-auctions.mjs'
 import {withForeverRecipe} from '../server/forever-recipe-result.mjs'
 import {withPublicMarket} from '../server/public-market-results.mjs'
+import {assertSourceKeys} from './provenance.mjs'
 
 const start = Date.parse('2026-12-13T12:00:00Z')
 const now = start / 1000
@@ -69,8 +70,11 @@ function fixture() {
   }
   const make = () => new WuxianRecipeCache(kv, fetchImpl, () => time)
   const cache = make()
-  const run = (args, state = input(), resolver = cache) =>
-    withForeverRecipe(callTool, request => resolver.resolve(request), resolveTool('economy', args), args, state, now)
+  const run = async (args, state = input(), resolver = cache) => {
+    const result = await withForeverRecipe(callTool, request => resolver.resolve(request), resolveTool('economy', args), args, state, now)
+    assertSourceKeys(result)
+    return result
+  }
   return {cache, calls, kv, make, run, time: value => { time = value }}
 }
 
@@ -166,6 +170,19 @@ test('US public market estimates fallback reagents alongside the owner cost', as
   }, start)
   assert.equal(enriched.structuredContent.reagentCostCopper, 225)
   assert.equal(enriched.structuredContent.publicMarket.reagentEstimates[0].reagentCostCopper, 300)
+})
+
+test('A public market block added to a full read names its own source in the source table', async () => {
+  const f = fixture()
+  const args = {view: 'price', item: '11174'}
+  const result = await f.run(args)
+  assert.ok(result.structuredContent.sourceTable, 'a full read has a source table')
+  const enriched = await withPublicMarket(result, 'price', args, input(), null, async () =>
+    [{region: 'us', house: 'faction', label: 'US PvP Alliance', selection: 'detected from your scan', observedAt: start - 30_000,
+      fetchedAt: start, current: {11174: [250, 260, 300, 8, 5, 0]}, history: {}}], start)
+  assertSourceKeys(enriched)
+  const {sourceTable, publicMarket} = enriched.structuredContent
+  assert.equal(sourceTable[publicMarket.src], 'ForeverLink/public market')
 })
 
 test('owner purchases survive ingest and never count toward sales', () => {

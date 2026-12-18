@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {projectLive} from '../server/live-schema.mjs'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {bare, expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
+const callTool = expanded(compactCallTool)
 
 const id = 'fixture-traveler'
 const captured = 1796400000
@@ -81,7 +83,7 @@ test('flight paths retain their own observation time across travel refreshes and
   const live = fixture({travel: record({options: [], flights: {at: captured - 900,
     nodes: nodes.map(row => ({...row, extra: 'drop'}))}})})
   const flights = read(live, 'flights')
-  assert.deepEqual(flights.flights.nodes, nodes)
+  assert.deepEqual(flights.flights.nodes.map(bare), nodes)
   assert.equal(flights.flights.status, 'known')
   assert.equal(flights.as_of, iso(captured - 900))
   assert.equal(flights.flights.as_of, flights.as_of)
