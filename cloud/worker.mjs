@@ -9,7 +9,7 @@ import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirectProvider, registrationProvider, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -205,12 +205,37 @@ async function recoverOwner(req, env) {
   return json(200, {upload_token: next.value})
 }
 
+function callbackForLog(value) {
+  if (typeof value !== 'string') return null
+  let url
+  try { url = new URL(value) } catch { return null }
+  // An opaque path (e.g. data: or mailto:) may contain the entire payload.
+  if (!url.host && !url.pathname.startsWith('/')) return null
+  return {scheme: url.protocol.slice(0, -1).slice(0, 32), host: url.host.slice(0, 128), path: url.pathname.slice(0, 160)}
+}
+
+// Sample once per fixed reason per minute per isolate, independently of the registration quotas.
+const registrationSamples = new Map()
+function logRegistrationRejection(data, reason, rejected = data.redirect_uris) {
+  try {
+    if (!allowQuotaSample(registrationSamples, reason)) return
+    const name = data.client_name
+    console.warn({reason,
+      client_name: typeof name === 'string' && /^[\p{L}\p{M}\p{N} _().+-]+$/u.test(name) ? name.slice(0, 80) : null,
+      count: Array.isArray(data.redirect_uris) ? data.redirect_uris.length : 0,
+      redirect_uris: Array.isArray(rejected) ? rejected.slice(0, 12).map(callbackForLog) : [],
+    })
+  } catch { /* Diagnostics must never affect the OAuth response. */ }
+}
+
 async function register(req, env, url) {
   const retry = await rate(req, env, 'register')
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
   const redirectUris = data.redirect_uris
-  if (!registrationProvider(redirectUris)) {
+  const {reason, rejected} = validateRegistrationRedirects(redirectUris)
+  if (reason) {
+    logRegistrationRejection(data, reason, rejected)
     return fail(400, 'invalid_redirect_uri',
       'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.')
   }
@@ -220,6 +245,7 @@ async function register(req, env, url) {
       data.grant_types.some(grant => !['authorization_code', 'refresh_token'].includes(grant)))) ||
     (data.response_types !== undefined && (!Array.isArray(data.response_types) ||
       data.response_types.length !== 1 || data.response_types[0] !== 'code'))) {
+    logRegistrationRejection(data, 'invalid_client_metadata', [])
     return fail(400, 'invalid_client_metadata', 'Use authorization code with PKCE and a supported client authentication method.')
   }
   const clientId = random(16)

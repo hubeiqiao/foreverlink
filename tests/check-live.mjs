@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { liveQuery, feedStatus, characterState } from '../server/live-tools.mjs'
 import { assembleState, callTool } from '../server/mcp-core.mjs'
 import { resolveTool } from '../server/tool-query.mjs'
+import { expandResult } from './provenance.mjs'
 
 const live = JSON.parse(fs.readFileSync(process.argv[2]))
 const snapshot = {characters: [{id: 'x-1', market: 'm', context: {}, questieCompleted: [1, 2, 3]}], markets: {m: {'2452': {copper: 70, scanDay: '2020-01-01'}, '9999': {copper: 5, scanDay: '2026-12-01'}}}}
@@ -27,7 +28,7 @@ assert.equal(state.played.totalSeconds, 50000)
 assert.equal(state.meta.ridingRank, 75)
 assert.ok(state.stats.eventTime)
 const input = assembleState(snapshot, structuredClone(live))
-const read = (tool, view) => callTool(resolveTool(tool, {view}), {view}, input, now).structuredContent
+const read = (tool, view) => expandResult(callTool(resolveTool(tool, {view}), {view}, input, now)).structuredContent
 const stamp = {src: state.meta.source, as_of: state.meta.eventTime}
 const currencies = {list: [{id: 7, name: 'Badge', quantity: 3, ...stamp}], source: state.meta.source, ...stamp}
 assert.deepEqual(read('economy', 'wealth').currencies, currencies)

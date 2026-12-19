@@ -40,8 +40,15 @@ const exactRedirects = new Map([
   ['https://grok.com/connectors-oauth-exchange-code/', 'Grok'],
   ['https://grok.com/connectors/oauth/callback', 'Grok'],
   ['https://console.x.ai/connectors-oauth-exchange-code/', 'Grok'],
+  // Exact callbacks published at https://www.perplexity.ai/.well-known/mcp-client.json
   ['https://www.perplexity.ai/rest/connections/oauth_callback', 'Perplexity'],
   ['https://www.perplexity.com/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://enterprise.perplexity.ai/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://enterprise.perplexity.com/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://staging.perplexity.ai/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://staging.perplexity.com/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://testing.perplexity.ai/rest/connections/oauth_callback', 'Perplexity'],
+  ['https://testing.perplexity.com/rest/connections/oauth_callback', 'Perplexity'],
   ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback', 'Le Chat'],
   ['https://www.cursor.com/agents/mcp/oauth/callback', 'Cursor'],
   ['https://www.cursor.com/bot/mcp/oauth/callback', 'Cursor'],
@@ -84,14 +91,22 @@ export function redirectProvider(value) {
   return undefined
 }
 
-export function registrationProvider(uris) {
-  if (!Array.isArray(uris) || uris.length === 0 || uris.length > 6) return undefined
+export function validateRegistrationRedirects(uris) {
+  if (!Array.isArray(uris) || uris.length === 0) return {reason: 'invalid_redirect_uris'}
+  // Above six, accept only distinct entries from Perplexity's published list. No loopbacks or other providers.
+  if (uris.length > 6 && (uris.length > 8 || new Set(uris).size !== uris.length ||
+    !uris.every(uri => exactRedirects.get(uri) === 'Perplexity'))) return {reason: 'too_many_redirect_uris'}
   const providers = uris.map(redirectProvider)
-  const provider = providers.find(name => name && name !== desktopProvider) ?? desktopProvider
+  if (providers.includes(undefined)) {
+    return {reason: 'unsupported_redirect_uri', rejected: uris.filter((_, i) => !providers[i])}
+  }
+  const provider = providers.find(name => name !== desktopProvider) ?? desktopProvider
   // Glama's reviewer-only client must use exclusively Glama callbacks.
-  if (providers.every(name => name === provider || (provider !== 'Glama' && name === desktopProvider))) return provider
-  return undefined
+  if (providers.every(name => name === provider || (provider !== 'Glama' && name === desktopProvider))) return {provider}
+  return {reason: 'mixed_providers'}
 }
+
+export const registrationProvider = uris => validateRegistrationRedirects(uris).provider
 
 // Glama only runs health checks and tool indexing, so it may only ever hold the synthetic reviewer account.
 export const reviewOnly = redirect => redirectProvider(redirect) === 'Glama'

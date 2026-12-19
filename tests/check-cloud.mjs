@@ -156,10 +156,13 @@ const options = {
           if (new URL(req.url).pathname === '/__fixture_registration_log') {
             const messages = []
             const warn = console.warn
-            console.warn = (...args) => messages.push(args)
+            console.warn = (...args) => {
+              if (req.headers.has('X-Fixture-Log-Failure')) throw Error('Synthetic logging failure')
+              messages.push(args)
+            }
             try {
               const response = await worker.fetch(new Request(new URL('/register', req.url), req), env, ctx)
-              return Response.json({status: response.status, messages})
+              return Response.json({status: response.status, messages, error: response.ok ? undefined : await response.json()})
             } finally { console.warn = warn }
           }
           if (env.FIXTURE_BLOCK_MCP === '1' && new URL(req.url).pathname === '/mcp') {
@@ -1325,6 +1328,39 @@ const grokPublishedCallbacks = [
 const geminiId = 'user_bound_custom-mcp-1a2b3c4d-mcp.wowforeverlink.com'
 const geminiCallbacks = ['', '-sandbox', '-test'].flatMap(suffix =>
   ['r', 'a'].map(path => 'https://oauth-redirect' + suffix + '.googleusercontent.com/' + path + '/' + geminiId))
+// https://www.perplexity.ai/.well-known/mcp-client.json (2026-12-19)
+const perplexityCallbacks = ['www', 'enterprise', 'staging', 'testing'].flatMap(subdomain =>
+  ['ai', 'com'].map(tld => `https://${subdomain}.perplexity.${tld}/rest/connections/oauth_callback`))
+
+await test('Perplexity can register its published callbacks and exchange only the selected callback', () => runtime(async f => {
+  const registration = await f.register(perplexityCallbacks)
+  assert.equal(registration.status, 201)
+  const client = await registration.json()
+  assert.deepEqual(client.redirect_uris, perplexityCallbacks)
+  const redirect = perplexityCallbacks[0]
+  const flow = f.flow(client, redirect)
+  const approved = await f.approve(flow, await f.pair(await f.signUp()))
+  const code = await f.callbackCode(approved)
+  assert.equal((await f.exchange(client, code, {redirect_uri: perplexityCallbacks[2]})).status, 400)
+  assert.equal((await f.exchange(client, code)).status, 200)
+
+  const subset = perplexityCallbacks.slice(1).reverse()
+  const partial = await f.register(subset)
+  assert.equal(partial.status, 201)
+  assert.equal((await f.request(f.flow(await partial.json(), redirect))).status, 400)
+  const loopback = 'http://localhost:8765/callback'
+  assert.equal((await f.register([redirect, loopback])).status, 201)
+  for (const uris of [
+    [...perplexityCallbacks, loopback], [...subset, loopback], [...subset, callbacks[0]],
+    [...subset, subset[0]], [...subset, redirect + '/'], Array(7).fill(callbacks[0]),
+    [redirect, 'perplexity://auth/callback'], [redirect, 'https://localhost:8765/callback'],
+    [redirect, 'http://localhost/callback'], [redirect, 'https://www.perplexity.ai:443/rest/connections/oauth_callback'],
+  ]) {
+    const response = await f.register(uris)
+    assert.equal(response.status, 400, JSON.stringify(uris))
+    assert.equal((await response.json()).error, 'invalid_redirect_uri')
+  }
+}))
 
 await test('published Grok and mixed Cursor callbacks complete OAuth and retain the exact consent callback', () => runtime(async f => {
   const cursorCallbacks = ['http://[::1]:7777/callback', 'https://www.cursor.com/agents/mcp/oauth/callback',
@@ -1413,7 +1449,7 @@ await test('Gemini and Grok callbacks match only their allowed HTTPS URLs', () =
 await test('named web callbacks register and display their provider while lookalikes are rejected', () => runtime(async f => {
   for (const [provider, redirects] of [
     ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
-    ['Perplexity', ['https://www.perplexity.ai/rest/connections/oauth_callback', 'https://www.perplexity.com/rest/connections/oauth_callback']],
+    ['Perplexity', perplexityCallbacks],
     ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
     ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
     ['VS Code', ['https://vscode.dev/redirect']],
@@ -1435,8 +1471,8 @@ await test('named web callbacks register and display their provider while lookal
       }
     }
   }
-  for (const host of ['perplexity.ai', 'perplexity.com', 'staging.perplexity.ai', 'testing.perplexity.com',
-    'enterprise.perplexity.ai']) {
+  for (const host of ['perplexity.ai', 'perplexity.com', 'beta.perplexity.ai', 'test.perplexity.com',
+    'enterprise.perplexity.ai.evil.example']) {
     const redirect = 'https://' + host + '/rest/connections/oauth_callback'
     assert.equal((await f.register(redirect)).status, 400, redirect)
   }
@@ -3275,14 +3311,52 @@ await test('browser link GET previews both characters and only same-origin confi
   assert.equal((await confirm(host)).status, 403)
 }))
 
-await test('rejected OAuth metadata records only the rejection category', () => runtime(async f => {
-  const response = await f.post('/__fixture_registration_log', JSON.stringify({
-    redirect_uris: ['https://callback.fixture.example/synthetic-path?sample=synthetic-value'],
-    client_name: 'Fixture Client',
-  }), {}, 'application/json')
-  const report = await response.json()
+const registrationLog = async (f, data, headers) =>
+  (await f.post('/__fixture_registration_log', JSON.stringify(data), headers, 'application/json')).json()
+
+await test('rejected OAuth registrations log only safe URI components and bounded metadata', () => runtime(async f => {
+  const accepted = await registrationLog(f, {redirect_uris: [perplexityCallbacks[0]], client_name: 'Perplexity'})
+  assert.deepEqual(accepted, {status: 201, messages: []})
+  const data = {
+    client_name: 'Perplexity', client_secret: 'synthetic-secret', scope: 'synthetic-scope',
+    redirect_uris: [perplexityCallbacks[0], 'https://user:password@callback.fixture.example:8443/path?code=private#fragment',
+      'perplexity://user:password@auth/callback?state=private#fragment', 'not a URL?secret', {raw: 'private'},
+      'data:text/plain,private'],
+  }
+  const report = await registrationLog(f, data, {Authorization: 'Bearer synthetic', 'CF-Connecting-IP': '192.0.2.1'})
   assert.equal(report.status, 400)
-  assert.deepEqual(report.messages, [])
+  assert.deepEqual(report.error, {error: 'invalid_redirect_uri',
+    error_description: 'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.'})
+  assert.deepEqual(report.messages, [[{client_name: 'Perplexity', count: 6, reason: 'unsupported_redirect_uri',
+    redirect_uris: [
+      {scheme: 'https', host: 'callback.fixture.example:8443', path: '/path'},
+      {scheme: 'perplexity', host: 'auth', path: '/callback'}, null, null, null,
+    ]}]])
+  const repeated = await registrationLog(f, {...data, client_name: 'Different', redirect_uris: ['https://other.example/']})
+  assert.deepEqual(repeated, {...report, messages: []})
+  const mixed = await registrationLog(f, {redirect_uris: [perplexityCallbacks[0], callbacks[1]], client_name: 'Bad\nname?private'})
+  assert.deepEqual(mixed.messages, [[{client_name: null, reason: 'mixed_providers', count: 2, redirect_uris: [
+    {scheme: 'https', host: 'www.perplexity.ai', path: '/rest/connections/oauth_callback'},
+    {scheme: 'https', host: 'claude.ai', path: '/api/mcp/auth_callback'},
+  ]}]])
+  const wrongType = await registrationLog(f, {redirect_uris: 'private', client_name: {raw: 'private'}})
+  assert.deepEqual(wrongType.messages, [[{client_name: null, reason: 'invalid_redirect_uris', count: 0, redirect_uris: []}]])
+  const invalid = await registrationLog(f, {redirect_uris: [callbacks[0]], grant_types: ['private']})
+  assert.equal(invalid.error.error, 'invalid_client_metadata')
+  assert.deepEqual(invalid.messages, [[{client_name: null, reason: 'invalid_client_metadata', count: 1, redirect_uris: []}]])
+}))
+
+await test('rejected OAuth registrations bound oversized lists and survive logging failures', () => runtime(async f => {
+  const long = 'x'.repeat(250)
+  const report = await registrationLog(f, {client_name: long, redirect_uris: Array(14).fill(
+    `${'a'.repeat(40)}://${long}/${long}?secret`)})
+  assert.equal(report.status, 400)
+  assert.deepEqual(report.messages, [[{reason: 'too_many_redirect_uris', client_name: 'x'.repeat(80), count: 14,
+    redirect_uris: Array(12).fill({scheme: 'a'.repeat(32), host: 'x'.repeat(128), path: '/' + 'x'.repeat(159)})}]])
+  const failed = await registrationLog(f, {redirect_uris: ['https://fixture.example/']}, {'X-Fixture-Log-Failure': '1'})
+  assert.equal(failed.status, 400)
+  assert.deepEqual(failed.error, report.error)
+  assert.deepEqual(failed.messages, [])
 }))
 
 await test('hosted professions pages continue across live recipe sets', () => runtime(async f => {
