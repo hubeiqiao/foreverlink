@@ -902,7 +902,8 @@ export class CloudAccount extends DurableObject {
       callTool: async (name, args, {renderCard}) => {
         await beforeTool(name)
         const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
-        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, renderCard, cloudUpload})
+        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
+          renderCard, cloudUpload})
       },
     })}}
   }

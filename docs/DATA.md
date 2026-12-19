@@ -14,6 +14,12 @@ Every field reaches the companion by one of five paths:
 
 Live fields fall back to the last capture in ForeverLink's own SavedVariables when the game is closed. With a self-hosted Cloudflare Worker, the helper uploads live state at most once every 2 seconds. ForeverLink Cloud requests fresh live data on demand when your assistant asks. If the live connection is unavailable, it serves the latest upload while the helper sends changes at the service’s fallback interval. Saved snapshots upload when they change.
 
+## When the helper logs `NoCharacterSave`
+
+On Windows and macOS, log in with ForeverLink enabled and type `/reload`. Check which file just changed under the active game installation at `_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua`. A readable account-wide `ForeverLinkDB.last.player` record is sufficient. If `/reload` updates this file but your account still does not appear, older helpers may be unable to read a UTF-8 BOM. Check your helper version before repeating approval. The `characters` list alone does not identify the last player. A separate `<group>/<character>/SavedVariables/ForeverLink.lua` can also supply a character, but you do not need to create one or copy files between folders.
+
+Older helpers log the same wait before approval and when no save matches the selected account. In the AI app, click **Connect**, then **Approve on this computer**, choose the account whose file changed and click **Allow and connect**. If that option is unavailable, use **Get pairing code** in **ForeverLink Pairing**. An Armory-only connection uses a separate account and cannot receive these uploads. Reconnect through the companion approval flow above to sync the game. Check `character` → `status` for a heartbeat after connecting. Keep saves, logs and pairing codes private.
+
 ## Switching characters
 
 The `character` overview and status views list `knownCharacters` for the connected account. Omit `id` to read the active character. Pass a listed ID to read that character’s last retained data. Check `characterObservation.as_of` and `ageSeconds` for the record and the individual timestamps for bags, ranks and prices. A fresh upload can contain older observations.

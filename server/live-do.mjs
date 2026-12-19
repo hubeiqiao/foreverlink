@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
-import {assembleState, callTool, cleanLive, mergeMarket, needsMarket, reportUploadFailure} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, mergeMarket, needsMarket, reportSaveWait, reportUploadFailure} from './mcp-core.mjs'
 import {characterCard} from './character-card.mjs'
 import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
 import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
@@ -346,7 +346,7 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args, {waitForFirstSave = false, renderCard = false, cloudUpload} = {}) {
+  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload} = {}) {
     const scalar = compactScalar(name, args)
     const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
@@ -364,6 +364,7 @@ export class LiveState extends DurableObject {
       : undefined
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
+      reportSaveWait(feed)
       reportUploadFailure(feed, cloudUpload)
       const message = 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
         '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed ? '\n' + feed.explain : '')
@@ -424,7 +425,7 @@ export class LiveState extends DurableObject {
       }
     }
     const input = assembleState(snapshot, state, db, {
-      armory, referencePrices, cloudUpload, current, knownCharacters,
+      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters,
       news: await news,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,

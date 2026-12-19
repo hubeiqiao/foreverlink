@@ -171,6 +171,22 @@ function addObservationTimes(out, input, owner, now, name, args) {
   }
 }
 
+// A helper waiting locally cannot report which check failed. Only the authenticated
+// Cloud account can tell us that this connection uses the public Armory.
+export function reportSaveWait(feed, armoryOnly) {
+  if (feed?.status !== 'no_live_data') return
+  if (armoryOnly) feed.connectionMode = 'armory_only'
+  const mode = armoryOnly ? 'This Armory-only connection cannot receive uploads. Reconnect through companion approval to sync your game. ' : ''
+  feed.explain = mode + 'If companion.log repeats NoCharacterSave, check account approval and the save location. ' +
+    'Log in with ForeverLink enabled and type /reload. On Windows or macOS, check which account folder just updated ' +
+    '_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua. ' +
+    'A readable ForeverLinkDB.last.player record is sufficient. If /reload updates the file but your account ' +
+    'still does not appear, older helpers may be unable to read a UTF-8 BOM. Check your helper version before repeating approval. ' +
+    'For Cloud, click Connect in your AI app, choose Approve on this computer, ' +
+    'select that account and click Allow and connect. Older helpers can use a code from ForeverLink Pairing. ' +
+    feed.explain
+}
+
 export function reportUploadFailure(feed, cloudUpload) {
   if (feed && cloudUpload) {
     feed.cloudUpload = cloudUpload
@@ -241,6 +257,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const notice = notLiveNotice(name, result0, input, now)
   const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
+  if (name === 'live_status' || name === 'whoami') reportSaveWait(feed, input.armoryOnly)
   reportUploadFailure(feed, input.cloudUpload)
   const compact = compactView(name, args)
   if (!compact) addObservationTimes(out, input, input.owner, now, name, args)

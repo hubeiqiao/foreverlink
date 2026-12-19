@@ -105,6 +105,24 @@ test('Missing heartbeat guides the player in both diagnostic views', () => {
   }
 })
 
+test('No live uploads explains the account save and approval without inferring local state', () => {
+  for (const view of ['status', 'sources']) {
+    const ask = live => read(assembleState(snapshot, live), 'character', {view}).feed
+    const feed = ask(null)
+    assert.equal(feed.status, 'no_live_data')
+    assert.match(feed.explain, /NoCharacterSave/)
+    assert.ok(feed.explain.includes('_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua'))
+    assert.match(feed.explain, /readable ForeverLinkDB\.last\.player/i)
+    assert.match(feed.explain, /older helpers.*UTF-8 BOM.*helper version before repeating approval/i)
+    assert.doesNotMatch(feed.explain, /This account-wide save is sufficient/)
+    assert.match(feed.explain, /\/reload/)
+    assert.match(feed.explain, /Approve on this computer.*Allow and connect/)
+    assert.doesNotMatch(feed.explain, /Armory-only connection/)
+    assert.doesNotMatch(ask({currentCharacter: id, heartbeat: {at}, characters: {[id]: {sections: {}}}}).explain,
+      /NoCharacterSave/)
+  }
+})
+
 test('Invalid routes give valid choices without echoing the input', async () => {
   const invalid = async (name, args) => {
     const req = {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}}

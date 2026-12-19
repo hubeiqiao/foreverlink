@@ -3217,6 +3217,12 @@ await test('an unused companion account can link and answer tools before its fir
   })
   assert.match(waiting.content[0].text, /Log in.*\/reload/)
   assert.match(waiting.content[0].text, /登录.*\/reload/)
+  const status = (await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result
+  assert.equal(status.structuredContent.status, 'waiting_for_first_save')
+  assert.match(status.structuredContent.feed.explain, /NoCharacterSave/)
+  assert.match(status.content[0].text, /SavedVariables\/ForeverLink.lua/)
+  assert.doesNotMatch(status.content[0].text, /Armory-only connection/)
 
   const snapshot = {...fixtures.a, characters: [{...fixtures.a.characters[0], name: 'Fixturehunter'}]}
   assert.equal((await f.put('/snapshot', account.upload_token, snapshot)).status, 204)
@@ -3674,6 +3680,16 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   assert.equal(sources.sources.armory.status, 'known')
   assert.equal(sources.sources.addon.status, 'not_connected')
   assert.match(sources.sources.addon.reason, /run setup with ForeverLink Cloud/)
+  const status = (await call('character', {view: 'status'})).structuredContent
+  for (const {feed} of [status, sources]) {
+    assert.equal(feed.status, 'no_live_data')
+    assert.equal(feed.connectionMode, 'armory_only')
+    assert.match(feed.explain, /Armory-only connection.*reconnect.*companion/i)
+    assert.match(feed.explain, /older helpers.*UTF-8 BOM/i)
+    assert.match(feed.explain, /Approve on this computer.*Allow and connect/)
+    assert.match(feed.explain, /NoCharacterSave/)
+    assert.ok(feed.explain.includes('_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua'))
+  }
   const quests = await call('journal', {view: 'quests'})
   assert.notEqual(quests.isError, true)
   assert.deepEqual(requests, ['/en-us/forever/us/armory/character/testy-fixturewood'], 'the preview fetch is reused')
