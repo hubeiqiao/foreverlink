@@ -93,7 +93,9 @@ for (const [lang, home, guide, expected] of [
   items.forEach((item, i) => assert.match(item, expected[i], lang))
 }
 const mainlandApps = /Doubao|Qwen|Kimi|WorkBuddy|CodeBuddy/i
-for (const html of [en, guideEn]) assert.doesNotMatch(html, mainlandApps)
+assert.doesNotMatch(en, mainlandApps)
+// Only the paste destination in the English guide mentions a Doubao agent.
+assert.doesNotMatch(guideEn.replace('a Doubao agent', ''), mainlandApps)
 for (const html of [zh, guideZh]) {
   for (const name of ['豆包', '千问办公', 'Kimi 工作']) assert.ok(html.includes(name), name)
 }
@@ -301,13 +303,30 @@ for (const [lang, home, guide, anchors] of [
   }
 }
 const remoteUrls = Array(5).fill(['url', MCP_URL])
+const shortcutPrompts = {}
+for (const [lang, html] of [['en', guideEn], ['zh', guideZh]]) {
+  const ask = html.split('id="guide-ask">')[1].split('</section>')[0]
+  const text = ask.match(/class="copy-value copy-shortcuts"><pre>([^<]+)<\/pre>/)?.[1]
+  assert.ok(text, lang + ' guide needs copyable custom instructions in the ask step')
+  assert.match(ask, lang === 'en' ? /ChatGPT Custom Instructions.*Claude Project instructions.*a Doubao agent/ :
+    /ChatGPT 自定义指令.*Claude 项目指令.*豆包智能体/)
+  assert.match(text, /ForeverLink/)
+  for (const [words, tool, view] of [
+    ['卖什么 / 市场 / market', 'economy', 'craft'], ['今天做什么 / today', 'journal', 'next'],
+    ['角色 / me', 'character_card', 'overview'], ['团本 / raid', 'character_card', 'raid'],
+  ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view})), words)
+  assert.match(text, lang === 'en'
+    ? /craft.*no filters.*journal \{"view":"news"\}.*Blizzard.*community.*2–3 numbered.*digit.*last/s
+    : /craft.*不加筛选.*journal \{"view":"news"\}.*暴雪.*社区.*2–3.*编号.*数字.*上次/s)
+  shortcutPrompts[lang] = text
+}
 const zhSetupCopies = [['url', MCP_URL], ['name', 'ForeverLink'], ['url', MCP_URL], ['name', 'foreverlink'], ['kimi', null], ...remoteUrls, ['json', config]]
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
   ['/', en, 'en', [...remoteUrls, ...hostingSnippets]],
   ['/zh', zh, 'zh', [...zhSetupCopies, ...hostingSnippets]],
-  ['/guide', guideEn, 'en', [['mac', mac], ...remoteUrls]],
-  ['/zh/guide', guideZh, 'zh', [['mac', mac], ...zhSetupCopies]],
+  ['/guide', guideEn, 'en', [['mac', mac], ...remoteUrls, ['shortcuts', shortcutPrompts.en]]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ...zhSetupCopies, ['shortcuts', shortcutPrompts.zh]]],
   [macStart, downloadMacEn, 'en', [['mac', mac]]],
   ['/zh' + macStart, downloadMacZh, 'zh', [['mac', mac]]],
 ]) {
@@ -738,6 +757,17 @@ async function checkSetupInChrome() {
             return availableHeight <= parseFloat(style.lineHeight) + 1 && address.scrollWidth <= address.clientWidth
           })), path)
         if (path === '/guide' || path === '/zh/guide') {
+          const shortcuts = rendered.locator('#guide-ask details:has(.copy-shortcuts)')
+          await shortcuts.locator('summary').click()
+          const copy = shortcuts.locator('.copy-button')
+          assert.ok((await copy.boundingBox()).height >= hit, path)
+          assert.ok(await shortcuts.locator('pre').evaluate(el => el.scrollWidth <= el.clientWidth), path)
+          if (viewportWidth === 375) assert.ok(await copy.evaluate(button =>
+            button.getBoundingClientRect().top >= button.previousElementSibling.getBoundingClientRect().bottom - 1), path)
+          assert.equal(await rendered.evaluate(() => document.documentElement.scrollWidth), viewportWidth)
+          await copy.click()
+          assert.equal(await rendered.evaluate(() => window.copyValue), shortcutPrompts[path === '/guide' ? 'en' : 'zh'])
+          assert.equal(await copy.textContent(), path === '/guide' ? 'Copied' : '已复制')
           // The addon steps keep the page's side padding on phones.
           const insets = await rendered.locator('#addon .block-title, #addon .block-line, #addon .addon-head h2').evaluateAll(nodes =>
             nodes.map(node => [node.getBoundingClientRect().left, innerWidth - node.getBoundingClientRect().right]))

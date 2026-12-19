@@ -63,6 +63,37 @@ try {
   const bad = {name: 'whoami', arguments: {id: 'other'}}
   await assert.rejects(client.callTool(bad))
   assert.equal((await worker('tools/call', bad)).error.code, -32602)
+  // S8 local craft uses the regional cache and observes corrections between reads.
+  async function localCraftReadsRegionalNews() {
+    const region = 'EU', when = new Date().toISOString().slice(0,10)
+    const flask = 13510, herb = 8846
+    const savedRecipes = {itemNames:{[flask]:'Flask of the Titans',[herb]:'Gromsblood'},
+      vendor:{[flask]:[3000,null,0],[herb]:[1,100,0]},
+      professions:{Alchemy:{name:'Alchemy',learnedCount:1,observedAt:Math.floor(Date.now()/1000),
+        recipes:[{item:flask,spell:17626,name:'Flask of the Titans',min:1,max:1,mats:[[herb,20]]}]}}}
+    await writeFile(join(stateDir,'latest.json'),JSON.stringify({...snapshot,region,characters:[{...snapshot.characters[0],savedRecipes}]}))
+    const url = 'https://eu.forums.blizzard.com/en/wow/t/639885/77'
+    for (const count of [20,15]) {
+      const note = {region,date:when,section:'Alchemy',raw:'Synthetic correction',url,
+        kind:'reagent_quantity',item:'Flask of the Titans',reagent:'Gromsblood',old:30,new:count}
+      await writeFile(join(stateDir,'forever-news-EU.json'),JSON.stringify({market:[note]}))
+      const result = await client.callTool({name:'economy',arguments:{view:'craft'}})
+      const r = result.structuredContent.sellRecommendations
+      assert.equal(r.changesBasis,'cached_official_notes')
+      assert.equal(r.impactChains[0].url,url)
+      assert.equal(r.impactChains[0].inputs[0].new,count)
+      assert.equal(r.risks.some(row=>row.reason==='recipe_changed'),count===15)
+      const exact = await client.callTool({name:'economy',arguments:{view:'craft',focus:'cost',item:flask}})
+      assert.equal(exact.structuredContent.warnings.includes('recipe_changed'),count===15,
+        'B2 local exact costs follow the same regional cache as the report')
+      const flips = await client.callTool({name:'economy',arguments:{view:'flips'}})
+      assert.equal(flips.structuredContent.craftAndVendor.length,Number(count===20),'local flips follow EU corrections')
+      const roster = await client.callTool({name:'professions',arguments:{view:'recipes',lang:'en'}})
+      assert.equal(roster.structuredContent.recipes.Alchemy.recipes[0].reagentCostCopper,count===20 ? 2000 : null)
+    }
+    await writeFile(join(stateDir,'latest.json'),JSON.stringify(snapshot))
+  }
+  await localCraftReadsRegionalNews()
   const message = 'Some captured observations are unavailable.'
   const feedback = await client.callTool({name: 'send_feedback', arguments: {message, kind: 'missing_data', tool: 'character'}})
   assert.match(feedback.content[0].text, /accepted/)

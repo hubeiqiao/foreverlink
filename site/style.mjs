@@ -368,6 +368,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .guide-step { padding-top: 32px; }
 .guide-step + .guide-step { box-shadow: 0 -1px 0 var(--edge); margin-top: 24px; }
 .guide-step .ask { border-top: 0; padding-top: 0; }
+.copy-shortcuts { margin-top: 10px; padding-block: 10px; }
 .guide-step > .os { margin-bottom: 4px; }
 .guide-code, .guide-prompt { user-select: all; -webkit-user-select: all; }
 .guide + footer { margin-top: 64px; }
@@ -446,8 +447,8 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .quiet-links a { font-size: .8125rem; }
   .guide-intro h1 { text-align: center; font-size: clamp(1.45rem, 6.9vw, 2rem); }
   .download-page { padding-top: 36px; }
-  .download-page .copy-value { display: grid; }
-  .download-page .copy-button { justify-self: end; }
+  .download-page .copy-value, .copy-shortcuts { display: grid; }
+  .download-page .copy-button, .copy-shortcuts .copy-button { justify-self: end; }
   .btn { min-height: 48px; padding: 0 18px; }
   section { padding-top: 72px; }
   .head { margin-bottom: 20px; }

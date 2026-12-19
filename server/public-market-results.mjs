@@ -129,33 +129,48 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
   const header = {source: CN_AUCTION_SOURCE, credit: CN_AUCTION_CREDIT, link: houses[0].link ?? 'https://wuxianwow.com/ah',
     unofficial: true, estimates: true,
     note: 'Daily recorded listings in copper per unit. Median is the source’s quantity-weighted guidance price. Cite the source and collection time. Prefer a newer own scan for the same house.'}
+  const query = sellQuery(result)
+  if (query) {
+    const listingTrends = new Map(houses.flatMap(h => (h.items ?? []).filter(r => r.listingTrend)
+      .map(r => [r.item, {...r.listingTrend, stale: r.stale}])))
+    return query.render(await query.rank([], now, {news: input.news, marketRegion: 'CN', listingTrends}), {...header, houses})
+  }
   const complete = addBlock(result, {...header, houses})
   if (complete) return complete
   const bounded = houses.map(house => house.items ? {...house, items: house.items.slice(0, 1)} : house)
   return addBlock(result, {...header, houses: bounded, truncated: true}) ?? result
 }
 
-export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now()) {
+export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate) {
   const char = input.snapshot?.characters?.[0]
   const live = input.live?.characters?.[input.owner]
   const region = input.snapshot?.region || input.live?.region || armory?.link?.region
   const faction = live?.sections?.player?.data?.faction ?? char?.faction ?? armory?.result?.data?.faction
+  const query = sellQuery(result)
+  const research = {news: input.news, marketRegion: region?.toUpperCase(), referencePrices: input.referencePrices, inspectCandidate}
+  const reportOnly = async () => query ? query.render(await query.rank([], now, research)) : result
+  if (!load) return reportOnly()
   let items = resultItems(name, args, result.structuredContent, live, char)
   if (region?.toLowerCase?.() === 'cn') return withWuxianMarket(result, args, input, load, char, live, faction, items, now)
   const keys = auctionDemand(region, faction)
-  if (!keys.length) return result
+  if (!keys.length) return reportOnly()
+  const tsm = referenceLookup(input.referencePrices, now / 1000)
 
   const days = name === 'price_history' ? Math.max(1, Math.min(60, Number.isFinite(args.days) ? Math.floor(args.days) : 14)) : 0
   const scans = Object.fromEntries(['faction', 'neutral'].map(house => [house, fullScan(live, input.snapshot, char, house)]))
   // Rank every eligible item before selecting the small public display block.
-  const query = sellQuery(result)
-  const quotes = await load({keys, items: query?.ids ?? items, days, owner: input.owner, market: char?.auctionMarket,
-    ...(query ? {sell: true} : {}),
-    scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
-  const sell = query && quotes.length ? query.rank(quotes, now) : null
+  let quotes
+  try {
+    quotes = await load({keys, items: query?.ids ?? items, days, owner: input.owner, market: char?.auctionMarket,
+      ...(query ? {sell: true} : {}),
+      scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
+  } catch (error) {
+    if (!query) throw error
+    return reportOnly()
+  }
+  const sell = query ? await query.rank(quotes, now, research) : null
   if (sell) items = [...new Set([...sell.items.map(row => row.item), ...items])].slice(0, AUCTION_ITEM_LIMIT)
   const sources = []
-  const tsm = referenceLookup(input.referencePrices, now / 1000)
   let tsmUsed = false, historyUsed = false
   for (const market of quotes) {
     if (['faction', 'neutral'].includes(args.house) && args.house !== market.house) continue

@@ -8,5 +8,24 @@
     "changes": [
       {"heading": "Hunter", "text": "Arcane Shot damage fell about 30% across ranks. At max rank, Hunter’s Mark went from 143 to 90 ranged attack power, and Trueshot Aura from 100 to 90. Lone Wolf fell from 20% to 15%. Volley has a 30-second cooldown. Strider Kick shares a cooldown with Aimed Shot and Multi-Shot. Summon Hawk damage fell about 25%.", "tags": ["hunter"]}
     ]
+  },
+  {
+    "author_role": "blue",
+    "urls": {
+      "US": "https://us.forums.blizzard.com/en/wow/t/2403040/1",
+      "EU": "https://eu.forums.blizzard.com/en/wow/t/639885/1"
+    },
+    "market": [
+      {
+        "date": "2026-12-17",
+        "section": "Professions / Reagents",
+        "raw": "The average number of herbs harvested per node has been increased by 100%. This does not apply to scarce resources or special resources that are specific to a zone or quest."
+      },
+      {
+        "date": "2026-12-11",
+        "section": "Professions / Alchemy",
+        "raw": "Flask of the Titans now requires 20 Gromsblood (was 30) and 6 Stonescale Oil (was 10)."
+      }
+    ]
   }
 ]

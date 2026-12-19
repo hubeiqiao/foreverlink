@@ -26,7 +26,9 @@ const state = assembleState(d, null)
 for(const name of ['summary','character','price']){
  const args={id:c.id,item}
  const result = await rpc('tools/call', {name, arguments: args})
- const actual = JSON.parse(result.content[0].text)
+ const {followUp, ...actual} = JSON.parse(result.content[0].text)
+ assert.ok(followUp.endWith.length >= 2 && followUp.endWith.length <= 3)
+ assert.deepEqual(followUp, result.structuredContent.followUp)
  const expected = JSON.parse(JSON.stringify(executeTool(name, args, state)))
  assert.deepEqual(strip(actual), strip(expected))
 }

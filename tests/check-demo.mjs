@@ -148,9 +148,10 @@ try {
   assert.equal(samples.raid.pet.happiness, 3)
   assert.equal(samples.raid.resistances.fire, 0)
   assert.deepEqual(samples.card_overview, samples.overview)
-  const {card: raidCard, ...raidData} = samples.card_raid
+  const {card: raidCard, followUp: {guide, ...choices}, ...raidData} = samples.card_raid
   assert.ok(raidCard.raid.checklist.some(row => row.status === 'missing_fire_resistance'))
-  assert.deepEqual(raidData, samples.raid)
+  assert.equal(guide, samples.card_overview.followUp.guide)
+  assert.deepEqual({...raidData, followUp: choices}, samples.raid)
   assert.match(samples.raid.resistance_note, /Fix before raid/)
   const plan = samples.raid.resistance_plan
   assert.deepEqual(plan.owned_swaps.map(row => [row.item, row.location, row.fire_resistance]),

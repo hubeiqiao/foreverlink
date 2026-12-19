@@ -1,6 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
+import {newsRegion, refreshNews} from '../server/forever-news.mjs'
 import {allowedOrigins, clientTTL, connectTTL, day, globalByteLimit, globalRequestLimit, integer, pairTTL, random, reviewOnly, sameSecret, signingKeys, unusedClientTTL} from './protocol.mjs'
-import {referenceRegion, refreshReferencePrices} from '../server/reference-prices.mjs'
+import {readReferenceHistory, referenceRegion, refreshReferencePrices, saveReferenceDay} from '../server/reference-prices.mjs'
 
 const minute = 60_000
 const pairingFailureCeiling = 300
@@ -268,10 +269,11 @@ export class CloudRegistry extends DurableObject {
     this.ctx.storage.sql.exec('DELETE FROM records WHERE account = ?', account)
   }
 
-  // Shared TradeSkillMaster region prices (public data, no account data): keys reference:US, reference:EU and
-  // their reference-meta: entries in this object's key-value storage.
-  referencePrices(region) {
-    return this.ctx.storage.kv.get('reference:' + referenceRegion(region)) ?? null
+  // Shared TradeSkillMaster prices, daily history and refresh metadata. No account data.
+  referencePrices(region, items) {
+    const {kv, sql} = this.ctx.storage
+    const key = referenceRegion(region)
+    return items === undefined ? kv.get('reference:' + key) ?? null : readReferenceHistory(sql, key, items)
   }
 
   refreshReferencePrices() {
@@ -279,17 +281,39 @@ export class CloudRegistry extends DurableObject {
     this.referenceRefresh ??= refreshReferencePrices({log: () => {}, store: {
       meta: region => kv.get('reference-meta:' + region) ?? null,
       mark: (region, meta) => kv.put('reference-meta:' + region, meta),
-      save: (region, json, meta) => this.ctx.storage.transactionSync(() => {
+      save: (region, json, meta, daily) => this.ctx.storage.transactionSync(() => {
         kv.put('reference:' + region, json)
         kv.put('reference-meta:' + region, meta)
+        saveReferenceDay(this.ctx.storage.sql, region, daily)
       }),
     }}).finally(() => { this.referenceRefresh = null })
     return this.referenceRefresh
   }
 
+  officialNews(region) {
+    return this.ctx.storage.kv.get('official-news:' + newsRegion(region)) ?? null
+  }
+
+  // Hosted accounts have no LIVE binding. Share one regional document between
+  // journal and craft. Only cron contacts the forums and persists a checkpoint.
+  async refreshOfficialNews() {
+    const refresh = async region => {
+      const previous = this.officialNews(region)
+      const state = previous ? JSON.parse(previous) : {}
+      const cache = await refreshNews({region, state, save: () => {}, fetcher: (url, init) => fetch(url, {...init, redirect: 'manual'})})
+      if (!cache.checkedAt) delete cache.market
+      const json = JSON.stringify(cache)
+      if (json !== previous && new TextEncoder().encode(json).length < 1_900_000) {
+        this.ctx.storage.kv.put('official-news:' + region, json)
+      }
+    }
+    this.newsRefresh ??= Promise.allSettled(['US', 'EU'].map(refresh)).finally(() => { this.newsRefresh = null })
+    await this.newsRefresh
+  }
+
   async runCron() {
     this.cleanup()
-    await this.refreshReferencePrices()
+    await Promise.all([this.refreshReferencePrices(), this.refreshOfficialNews()])
     const now = Date.now()
     const fresh = ['US', 'EU'].every(region => {
       const meta = this.ctx.storage.kv.get('reference-meta:' + region)

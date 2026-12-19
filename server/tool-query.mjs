@@ -469,7 +469,7 @@ function queryTool(name, args, input, now, reference = null) {
   if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory)
   if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
-  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference)
+  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference, input.news)
   if (name === 'summary') {
     const current = live?.characters?.[id]
     const player = current?.sections?.player?.data

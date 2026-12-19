@@ -354,6 +354,11 @@ async function pullRows(f, count) {
 
 async function runtime(run, vars = {}, extra = {}) {
   const config = {...options, ...extra, bindings: {...options.bindings, ...vars}}
+  // All forum traffic is synthetic, including scheduled refreshes in unrelated suites.
+  const outbound = config.outboundService
+  config.outboundService = request => new URL(request.url).hostname.endsWith('.forums.blizzard.com')
+    ? (extra.forumFixture?.(request) ?? new Response(null, {status: 503})) : outbound(request)
+  delete config.forumFixture
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
   const at = (origin, path, init) => mf.dispatchFetch(origin + path, {redirect: 'manual', ...init})
   const request = (path, init) => at(host, path, init)
@@ -531,6 +536,46 @@ await test('a split market capture prices profession reagents even without anoth
   const {result} = await (await f.mcp(token, 'tools/call', {name: 'professions', arguments: {view: 'recipes'}})).json()
   assert.equal(result.structuredContent.recipes.Alchemy.recipes[0].reagentCostCopper, 27)
 }))
+
+await test('cloud craft and journal read one scheduled regional document without a foreground fetch', async () => {
+  const requests = []
+  const forumFixture = request => {
+    const {hostname, pathname} = new URL(request.url)
+    requests.push(hostname + pathname)
+    if (pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /')
+    if (pathname !== '/en/wow/t/2403040.json') return Response.json({})
+    const date = i => new Date(Date.now() - i * day).toLocaleDateString('en-US',
+      {timeZone:'UTC', year:'numeric', month:'long', day:'numeric'})
+    const cooked = '<h2>' + date(2) + '</h2><h3>Alchemy</h3><ul><li>Fixture Brew now requires 20 Gromsblood (was 30).</li></ul>' +
+      '<h2>' + date(1) + '</h2><h3>Professions</h3><ul><li>The average number of herbs harvested per node has been increased by 100%.</li></ul>'
+    const created_at = new Date(Date.now()-day).toISOString()
+    return Response.json({id:2403040,title:'WoW: Forever Hotfixes',post_stream:{posts:[
+      {id:11,post_number:1,staff:true,created_at,cooked:'<p>Updated notes below.</p>'},
+      {id:12,post_number:77,staff:true,created_at,cooked}]}})
+  }
+  await runtime(async f => {
+    const account = await f.signUp()
+    const savedRecipes = {itemNames:{8846:'Gromsblood',91000:'Fixture Brew'},professions:{Alchemy:{
+      name:'Alchemy',observedAt:Math.floor(Date.now()/1000),learnedCount:1,recipes:[
+        {name:'Fixture Brew',spell:90001,item:91000,min:1,max:1,mats:[[8846,20]]}]}}}
+    assert.equal((await f.put('/snapshot',account.upload_token,{...fixtures.a,characters:[{...fixtures.a.characters[0],savedRecipes}]})).status,204)
+    const app = await (await f.register(callbacks[0])).json()
+    const {access_token: token} = await f.link(account, app)
+    const ask = async (name,view) => (await (await f.mcp(token,'tools/call',{name,arguments:{view}})).json()).result.structuredContent
+    assert.equal((await f.request('/__fixture_cron')).status,204)
+    const before = requests.length
+    const doc = JSON.parse(await (await f.registry()).officialNews('US'))
+    assert.ok(doc?.checkedAt && doc.market.some(c => c.url.endsWith('/2403040/77')))
+    assert.deepEqual(Object.keys(doc.marketCheckedAt),['https://us.forums.blizzard.com/en/wow/t/2403040/1'])
+    const report = (await ask('economy','craft')).sellRecommendations
+    assert.equal(report.changesBasis,'cached_official_notes')
+    const chains = report.impactChains.filter(c => c.url.endsWith('/2403040/77'))
+    assert.deepEqual(chains.map(c => c.kind).sort(),['reagent_quantity','supply'])
+    assert.ok((await ask('journal','news')).feed_as_of)
+    assert.equal(requests.length,before)
+    assert.equal(requests.filter(r => r.endsWith('/t/2403040.json')).length,1)
+  }, {}, {forumFixture, outboundService: () => new Response(tsmCsv)})
+})
 
 const auctionBindings = {...options.durableObjects, PUBLIC_AUCTIONS: {className: 'PublicAuctionMarket', useSQLite: true}}
 await test('public demand timestamps are written at most once in five minutes per key', () => runtime(async f => {

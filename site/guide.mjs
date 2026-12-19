@@ -3,8 +3,8 @@ import {player} from './player.mjs'
 export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
-  zh: {copy: '复制', copied: '已复制', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
+  en: {copy: 'Copy', copied: 'Copied', shortcuts: 'custom instructions', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
+  zh: {copy: '复制', copied: '已复制', shortcuts: '自定义指令', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
@@ -227,6 +227,27 @@ export function askBlock(lang, {tag = 'h3', chips = []} = {}) {
   return block({tag, title: c.ask, line: c.askLine, aside: examples, visual: askShot(lang, c.askAlt), cls: 'ask'})
 }
 
+function chatShortcuts(lang) {
+  const zh = lang === 'zh'
+  const paste = zh ? '粘贴到 ChatGPT 自定义指令、Claude 项目指令或豆包智能体的提示词中。'
+    : 'Paste into ChatGPT Custom Instructions, Claude Project instructions, or a Doubao agent.'
+  const instructions = [
+    zh ? '当我只发以下关键词时，请用 ForeverLink 查询。' : 'When I send just one of these shortcuts, use ForeverLink.',
+    '角色 / me → character_card {"view":"overview"}',
+    '团本 / raid → character_card {"view":"raid"}',
+    '今天做什么 / today → journal {"view":"next"}',
+    '卖什么 / 市场 / market → economy {"view":"craft"} ' + (zh
+      ? '（不加筛选）→ journal {"view":"news"} 查看暴雪改动 → 能联网时再搜索《魔兽世界：无限》社区讨论。'
+      : '(no filters) → journal {"view":"news"} for Blizzard changes → search WoW Forever community posts if available.'),
+    zh ? '搜索时不带玩家数据。分列近 7 天稳定畅销的物品、机会和风险。数字注明来源和时间，缺数据时说明。'
+      : 'Keep player data out of searches. List stable picks over 7 days, opportunities and risks. Cite dated sources or flag gaps.',
+    zh ? '每次用 ForeverLink 回答后，列出 2–3 个带编号的下一步。我只发一个数字时，按上次列表选择对应项。'
+      : 'End each ForeverLink answer with 2–3 numbered next steps. A lone digit selects from the last list.',
+  ].join('\n')
+  return `<details class="more-line" id="shortcuts"><summary>${zh ? '设置快捷提问' : 'Set up chat shortcuts'}</summary>
+    <p>${paste}</p>${copyValue(lang, 'shortcuts', instructions, 'pre')}</details>`
+}
+
 // Assistants whose setup asks you to paste the server URL get it next to their steps.
 const needsUrl = new Set(['chatgpt', 'gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
 
@@ -419,6 +440,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
   </section>
   <section class="guide-step" id="guide-ask">
     ${askBlock(lang, {tag: 'h2', chips: [firstQuestion[lang], g.craft]})}
+    ${chatShortcuts(lang)}
   </section>
   ${addonFlow(lang, {home: t.path, ...addon})}
   <section class="guide-step" id="guide-trouble">

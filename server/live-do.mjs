@@ -3,12 +3,13 @@ import { FARM_DAYS } from './farm-tools.mjs'
 import {assembleState, callTool, cleanLive, mergeMarket, needsMarket, reportUploadFailure} from './mcp-core.mjs'
 import {characterCard} from './character-card.mjs'
 import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
-import {newsRegion, refreshNews} from './forever-news.mjs'
+import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
 import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectMarket, raidRecord} from './live-schema.mjs'
-import {REFERENCE_OBJECT, cachedReference, needsReference, referenceRegion, refreshReferencePrices} from './reference-prices.mjs'
+import {REFERENCE_OBJECT, cachedReference, needsReference, readReferenceHistory, referenceRegion, refreshReferencePrices,
+  saveReferenceDay, withReferenceHistory} from './reference-prices.mjs'
 import {publicAuctionTools} from './public-auctions.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
@@ -16,7 +17,7 @@ import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {describeCharacter, withMarketCapture} from './character-records.mjs'
-import {feedStatus} from './live-tools.mjs'
+import {craftReportRequested, feedStatus, inventoryNames, marketNotesRequested} from './live-tools.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
@@ -314,6 +315,8 @@ export class LiveState extends DurableObject {
   async refreshOfficialNews(region) {
     if (!this.newsRefresh) {
       this.newsRefresh = refreshNews({region, state: JSON.parse(this.officialNews() ?? '{}'),
+        // Workers supports manual redirects. A1 rejects the resulting 3xx.
+        fetcher: (url, init) => fetch(url, {...init, redirect: 'manual'}),
         save: cache => this.ctx.storage.transactionSync(() => this.replace('n', JSON.stringify(cache))),
       })
     }
@@ -324,18 +327,20 @@ export class LiveState extends DurableObject {
     }
   }
 
-  // Region reference prices live in one object per Worker (keys tUS*, tEU* and their small rUS*, rEU* metadata).
-  referencePrices(region) {
-    return this.read('t' + referenceRegion(region) + '*')
+  // One object per Worker. Preserve the original snapshot and metadata keys, with indexed history in SQLite.
+  referencePrices(region, items) {
+    const key = referenceRegion(region)
+    return items === undefined ? this.read('t' + key + '*') : readReferenceHistory(this.ctx.storage.sql, key, items)
   }
 
   async refreshReferencePrices() {
     this.referenceRefresh ??= refreshReferencePrices({store: {
       meta: region => JSON.parse(this.read('r' + region + '*') ?? 'null'),
       mark: (region, meta) => this.ctx.storage.transactionSync(() => this.replace('r' + region, JSON.stringify(meta))),
-      save: (region, json, meta) => this.ctx.storage.transactionSync(() => {
+      save: (region, json, meta, daily) => this.ctx.storage.transactionSync(() => {
         this.replace('t' + region, json)
         this.replace('r' + region, JSON.stringify(meta))
+        saveReferenceDay(this.ctx.storage.sql, region, daily)
       }),
     }}).finally(() => { this.referenceRefresh = null })
     return this.referenceRefresh
@@ -372,10 +377,19 @@ export class LiveState extends DurableObject {
       const events = this.recentHistory(owner, since, live.events ?? [])
       state = {...state, characters: {...state.characters, [owner]: {...live, events}}}
     }
-    const region = newsRegion(snapshot?.region ?? state?.region)
-    const newsDocument = !scalar && needsNews.has(name) && this.env.LIVE
-      ? await this.env.LIVE.get(this.env.LIVE.idFromName('official-news-' + region)).officialNews().catch(() => null)
-      : null
+    const report = name === 'craft_plan' && craftReportRequested(args)
+    const area = (snapshot?.region ?? state?.region ?? 'US').toUpperCase()
+    const region = newsRegion(area)
+    const loadNews = this.env.officialNews ?? (this.env.LIVE
+      ? key => this.env.LIVE.get(this.env.LIVE.idFromName('official-news-' + key)).officialNews() : null)
+    // Market relevance is resolved later against the entire learned graph,
+    // independently of the journal's character and profession filters.
+    const journal = this.env.hosted ? name === 'official_news' : needsNews.has(name)
+    const loadMarketNotes = () => loadNews ? cachedMarketNews(area, loadNews, Date.now(), job => this.ctx.waitUntil(job)) : null
+    // Start a cold market read alongside reference prices. Journal reads
+    // always use the current document, independent of the five-minute memo.
+    const news = !loadNews || scalar ? null : journal ? loadNews(region).then(JSON.parse).catch(() => null)
+      : marketNotesRequested(name, snapshot, state) ? loadMarketNotes() : null
     // The linked Armory character and its last result live in this object's storage, one per owner or Cloud account.
     this.armory ??= new ArmoryCache({
       read: () => JSON.parse(this.read('a*') ?? 'null'),
@@ -384,18 +398,34 @@ export class LiveState extends DurableObject {
     const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE
-      ? region => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region) : null)
+      ? (region, items) => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region, items) : null)
     const loadPublic = publicAuctionTools.has(name) ? this.env.publicMarket : null
     const savedArmory = (needsReference.has(name) && loadReference) || loadPublic
       ? JSON.parse(this.read('a*') ?? 'null') : null
     let referencePrices = null
     if (needsReference.has(name) && loadReference) {
       const region = referenceRegion(snapshot?.region, state?.region, savedArmory?.link?.region)
-      referencePrices = {region, doc: await cachedReference(region, loadReference)}
+      if (region !== 'CN') {
+        const doc = await cachedReference(region, loadReference)
+        referencePrices = {region, doc, load: loadReference}
+        // A one-day request is a current quote. Resolve names locally before sending only the
+        // single unambiguous public ID to the shared object, never the user's search text.
+        if (doc && name === 'price_history') {
+          const days = Number.isFinite(args.days) ? Math.max(1, Math.floor(args.days)) : 14
+          if (days > 1) {
+            const term = String(args.item ?? '').trim().toLowerCase()
+            const matches = /^\d+$/.test(term) ? [Number(term)] : term
+              ? [...inventoryNames(snapshot, snapshot?.characters?.[0], state?.characters?.[owner], db, args.lang).matches(term)] : []
+            if (matches.length === 1 && doc.items[matches[0]]) {
+              referencePrices = await withReferenceHistory({...referencePrices, days}, matches)
+            }
+          }
+        }
+      }
     }
     const input = assembleState(snapshot, state, db, {
       armory, referencePrices, cloudUpload, current, knownCharacters,
-      news: newsDocument ? JSON.parse(newsDocument) : null,
+      news: await news,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
@@ -403,8 +433,8 @@ export class LiveState extends DurableObject {
     })
     const loadRecipe = this.env.foreverRecipe ?? (this.env.hosted ? null : request => this.#foreverRecipe(request))
     const result = await withForeverRecipe(callTool, loadRecipe, name, args, input, undefined,
-      {renderCard, replacer: this.env.discardIdentifiers})
-    if (!loadPublic) return result
+      {renderCard, replacer: this.env.discardIdentifiers, loadMarketNotes})
+    if (!loadPublic && !report) return result
     return withPublicMarket(result, name, args, input, savedArmory, loadPublic).catch(() => result)
   }
 

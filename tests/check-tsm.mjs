@@ -8,7 +8,7 @@ import {resolveTool, tools} from '../server/tool-query.mjs'
 import {liveTools} from '../server/live-tools.mjs'
 import {
   MAX_REFERENCES_PER_CALL, REFERENCE_CREDIT, REFERENCE_LINK, USER_AGENT, cachedReference, clearReferenceCache,
-  parseReferenceCsv, referenceRegion, referenceUrl, refreshReferencePrices,
+  parseReferenceCsv, referenceLookup, referenceRegion, referenceUrl, refreshReferencePrices,
 } from '../server/reference-prices.mjs'
 const callTool = expanded(compactCallTool)
 
@@ -36,12 +36,37 @@ assert.ok(!JSON.stringify(parsed).includes('Fixture'), 'names are not stored')
 assert.equal(parseReferenceCsv('itemId,price\n1,2\n'), null)
 assert.equal(parseReferenceCsv(''), null)
 assert.equal(parseReferenceCsv(header + '\n'), null)
+const invalidStamp = parseReferenceCsv(sample + '9001,Undated,200,190,180,0.5,4,invalid\n')
+assert.equal(invalidStamp.items[9001], undefined, 'an undated price cannot inherit another item’s scan time')
+const missingSales = parseReferenceCsv(csv(day1, [[1, '', 200, 190, 180, ' ', ' ']]))
+assert.deepEqual(missingSales.items[1].slice(3), [null, null])
+
+// Trends work immediately, even on a pre-history cached file. No inferred prices or sales.
+const clock = Date.parse(day1) / 1000
+const reader = referenceLookup({region: 'EU', doc: parsed}, clock, 1)
+const trend = reader.regionTrend(ORE)
+assert.deepEqual([trend.source, trend.as_of, trend.region, trend.marketValue, trend.historical, trend.vsHistoricalPercent,
+  trend.soldPerDay, trend.saleRate], ['TradeSkillMaster', parsed.updatedAt, 'EU', 120, 110, 9.09, 40.25, 0.5])
+assert.equal(trend.change7d, null)
+assert.equal(reader.regionTrend(BOOK), null, 'trends share the per-call item cap')
+assert.equal(reader.full(ORE).marketValue, 120)
+assert.equal(referenceLookup({region: 'EU', doc: parsed}, clock + 15 * 86400).regionTrend(ORE), null)
+assert.equal(referenceLookup({region: 'CN', doc: parsed}, clock).regionTrend(ORE), null)
+const sparse = referenceLookup({doc: parseReferenceCsv(csv(day1, [
+  [1, '', 150, 0, 10, '', ''], [2, '', 0, 100, 10, 0, 0], [3, '', 100, 200, 10, 0, 0],
+]))}, clock)
+assert.equal(sparse.regionTrend(1).vsHistoricalPercent, null)
+assert.equal(sparse.regionTrend(1).soldPerDay, null)
+assert.equal(sparse.regionTrend(2).vsHistoricalPercent, null)
+assert.equal(sparse.regionTrend(3).vsHistoricalPercent, -50)
+assert.equal(sparse.regionTrend(3).soldPerDay, 0)
 
 // --- Region: the uploaded region decides, then the Armory link; US by default.
 assert.equal(referenceRegion(undefined, null), 'US')
 assert.equal(referenceRegion('EU'), 'EU')
 assert.equal(referenceRegion(null, 'eu'), 'EU')
 assert.equal(referenceRegion('US', 'EU'), 'US')
+assert.equal(referenceRegion(null, 'cn'), 'CN')
 assert.equal(referenceUrl('EU'), 'https://public-data.tradeskillmaster.com/forever/eu/region/items.csv')
 
 // --- Download gating with a counting mock fetch and an in-memory store.
@@ -171,6 +196,10 @@ const fresh = run('price_history', {item: String(ORE)})
 assert.equal(fresh.series.faction.quote.copper, 100)
 assert.equal(fresh.series.faction.quote.kind, 'lowest')
 credited(fresh.regionReference)
+assert.equal(fresh.regionReference.trend.vsHistoricalPercent, 9.09)
+assert.match(fresh.regionReference.trend.basis, /60-day.*percent.*coefficient of variation.*seven/i)
+assert.equal(fresh.regionReference.trend.as_of, bigDoc.updatedAt)
+assert.equal(fresh.regionReference.trend.src, 'TradeSkillMaster')
 assert.deepEqual([fresh.regionReference.region, fresh.regionReference.marketValue, fresh.regionReference.soldPerDay], ['US', 120, 40.25])
 assert.equal(fresh.regionReference.note, undefined)
 assert.ok(fresh.regionReference.ageHours >= 0)

@@ -187,7 +187,7 @@ export function buildCompactResult(out, replacer) {
     ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})})
 }
 
-export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding} = {}) {
+export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp} = {}) {
   let truncated = false
   let hasMore = false
   const encoder = new TextEncoder()
@@ -199,9 +199,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const addonRows = new Set([optional, out.addonHint, ...(out.additionalAddonHints ?? [])])
   const armoryEquipment = out.sources?.equipment?.src === 'armory' ? out.sources.equipment : null
   const completeRows = new Set([armoryEquipment, ...addonRows, ...Object.values(optional ?? {}),
-    ...saleRows, ...saleRows.map(row => row.deposit).filter(Boolean),
+    ...(out.craftAndVendor ?? []), ...saleRows, ...saleRows.map(row => row.deposit).filter(Boolean),
     ...Object.values(out.deposits ?? {}), ...(out.factions ?? []).flatMap(row => row.vendors ?? [])])
   const achievementList = out.achievements?.open ?? out.achievements?.achievement?.criteria ?? out.exploration?.achievement?.criteria
+  const priceDays = new Set(Object.values(out.series ?? {}).map(s => s?.days).filter(Array.isArray))
+  if (priceDays.size && out.regionReference?.history) priceDays.add(out.regionReference.history)
   // Page candidates independently of the equipped items and enchant summary.
   const gearSlots = Array.isArray(out.slots) && (out.enchants || out.slots.some(slot => Array.isArray(slot.owned))) ? out.slots : []
   const upgradeLists = gearSlots.map(slot => slot.upgrades).filter(Array.isArray)
@@ -258,6 +260,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         return v.slice(start, start + cap)
       }
       if (gearPage?.has(v)) return gearPage.get(v).map(x => visit(x, inherited, cap, depth + 1))
+      // Auction series are chronological and have no continuation cursor.
+      if (priceDays.has(v) && v.length > cap) {
+        truncated = true
+        return v.slice(-cap).map(x => visit(x, inherited, cap, depth + 1))
+      }
       if (inventory.has(v) || v === out.additionalAddonHints) return v.map(x => visit(x, inherited, cap, depth + 1))
       const pageable = !craft && offset !== null && !gearLists.length && depth === 1
       const start = pageable ? offset : 0
@@ -288,7 +295,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if ((['stats', 'weapon'].includes(k) && (v.item != null || v.id != null && v.slot != null) && object(v[k])) ||
           (k === 'args' && v === out.history)) return [k, v[k]]
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
-      return [k, visit(v[k], localTime ? {...stamp, as_of: localTime} : stamp, cap, depth + 1)]
+      // A short page must not cut off a later warning or the house it applies to.
+      const childCap = k === 'warnings' && completeRows.has(v) ? Infinity : cap
+      return [k, visit(v[k], localTime ? {...stamp, as_of: localTime} : stamp, childCap, depth + 1)]
     })
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
@@ -303,13 +312,14 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const finish = data => {
     const guidance = grounding?.(data)
     const result = compactProvenance(guidance ? {...data, grounding: guidance} : data)
+    if (followUp) result.followUp = followUp
     return {content: [{type: 'text', text: JSON.stringify(result, replacer)}],
       structuredContent: card ? {...result, card} : result}
   }
   const fits = result => {
     // Leave room for grounding on a full gear page. 832 bytes cover the RPC envelope,
     // including a 128-character request ID escaped at up to six bytes per character.
-    const envelope = result.structuredContent.grounding ? 832 : 1024
+    const envelope = !craft && result.structuredContent.grounding ? 832 : 1024
     return encoder.encode(JSON.stringify(result)).byteLength + envelope <= MAX_RESPONSE
   }
   // One offset spans the captured lists in response order. The reported recipe counts
@@ -387,12 +397,18 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const start = offset ?? 0
     const page = (end, why) => ({src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
       ...(end < plans.length ? {nextOffset: end} : {}), why})
+    let reportFocus = false
     const buildPage = (count, list = plans) => {
       const end = start + count
-      const selected = craftPageReferences(list.slice(start, end), referenceLookup(craft.referencePrices, craft.now))
+      const selected = reportFocus ? {plans: list.slice(start, end)} :
+        craftPageReferences(list.slice(start, end), referenceLookup(craft.referencePrices, craft.now))
       const reference = selected.regionReference
-      const observations = reference ? [{src: REFERENCE_SOURCE, as_of: reference.as_of}, ...evidence.observations] : evidence.observations
-      const stamp = {...evidence, observations}
+      // Row-level stamps survive even when the same provenance does not fit
+      // a second time in the summary. Keep a representative recipe source.
+      const plan = list[start]
+      const rows = reportFocus ? [{src: plan.recipeSource + '/recipes/' + plan.profession, as_of: plan.as_of}] : evidence.observations
+      const observations = reference ? [{src: REFERENCE_SOURCE, as_of: reference.as_of}, ...rows] : rows
+      const stamp = {...evidence, observations, src: normalized.src}
       const data = withEvidence({...normalized, plans: selected.plans.map(row => visit(row, stamp, Infinity, 2)),
         ...(reference ? {regionReference: visit(reference, stamp, Infinity, 1)} : {})}, observations)
       if (start || end < plans.length) data.page = page(end, end < plans.length
@@ -421,16 +437,16 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
       if (craft.publicMarket && !fits(buildPage(first))) {
         normalized.publicMarket = {...craft.publicMarket, truncated: true,
-          houses: craft.publicMarket.houses.map(h => ({...h, items: h.items.slice(0, 1)}))}
+          houses: craft.publicMarket.houses.map(h => h.items ? {...h, items: h.items.slice(0, 1)} : h)}
       }
     }
     const trimSell = () => {
       sell.items.pop()
       sell.truncated = true
-      if (!sell.items.length) delete normalized.sellRecommendations
     }
     if (!first) {
       while (sell?.items.length && !fits(buildPage(0))) trimSell()
+      if (sell && !fits(buildPage(0))) normalized.sellRecommendations = compactSell(sellRecommendations, 12_000)
       return buildPage(0)
     }
     let best
@@ -448,7 +464,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const slim = [
       plan => { const {rawMaterials, ...rest} = plan; return rest },
       plan => ({...plan, reagents: plan.reagents?.map(({auction, have, ...row}) => row)}),
-      plan => { const {warnings, stalePrices, product: {auction, neutralAuction, sellThrough, ...product}, ...rest} = plan; return {...rest, product} },
+      plan => { const {stalePrices, product: {auction, neutralAuction, sellThrough, ...product}, ...rest} = plan; return {...rest, product} },
     ]
     let reduced = plans[start]
     const trimmed = plans.slice()
@@ -458,12 +474,42 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const result = buildPage(1, trimmed)
       if (fits(result)) return result
     }
-    // Only drop whole recommendations after trying the smallest complete plan.
+    // Keep the ranked research ahead of duplicate legacy detail. Only a
+    // very large first plan should require trimming whole research entries.
     while (sell?.items.length) {
       trimSell()
       const result = buildPage(1, trimmed)
       if (fits(result)) return result
     }
+    if (sell) {
+      reportFocus = true
+      // The report already cites each price, rate and margin. Keep the
+      // first plan's source and replace the long all-professions root label.
+      normalized.src = 'ForeverLink/captured craft data'
+      for (const group of Object.values(normalized)) {
+        if (group?.src === evidence.src) delete group.src
+      }
+      if (normalized.feed) {
+        const {status, confirmedAt, as_of, src} = normalized.feed
+        normalized.feed = {status, ...(confirmedAt ? {confirmedAt} : {}), ...(as_of ? {as_of} : {}), ...(src ? {src} : {})}
+      }
+      if (normalized.assumptions) {
+        const {prices, reagents, shoppingList, ...required} = normalized.assumptions
+        normalized.assumptions = required
+      }
+      normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, 19_900, true)
+      const result = buildPage(1, trimmed)
+      if (fits(result)) return result
+    }
+    if (sell) for (const limit of [16_000, 14_000, 10_000, 6000]) {
+      normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, limit)
+      const result = buildPage(1, trimmed)
+      if (fits(result)) return result
+    }
+    // The decisions still quote each alternative. Keep line totals and all warnings.
+    trimmed[start] = {...trimmed[start], reagents: reduced.reagents.map(({unitCost, ...line}) => line)}
+    const totals = buildPage(1, trimmed)
+    if (fits(totals)) return totals
     const {recipe, recipeId, product} = plans[start]
     return finish(withEvidence({...normalized, status: 'truncated', plans: [],
       oversizedRecipe: {recipe, recipeId, item: product.item, src: normalized.src, as_of: plans[start].as_of},
@@ -523,6 +569,29 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       why: hasMore ? 'Response capped by size. Pass nextOffset as offset for more records.' : 'Response capped by size. Select a narrower view or section.'}
     const result = finish(data)
     if (fits(result)) return result
+    if (priceDays.size && data.regionReference) {
+      // Preserve owner observations before spending space on the optional
+      // archive. Keep the latest regional suffix that fits, in date order.
+      const {history = [], trend, ...quote} = data.regionReference
+      const compact = rows => finish({...data, regionReference:{...quote, trend,
+        ...(rows ? {history:history.slice(-rows)} : {}), historyTruncated:true}})
+      let best = compact(0)
+      if (fits(best)) {
+        let low = 1, high = history.length - 1
+        while (low <= high) {
+          const middle = Math.floor((low + high) / 2)
+          const candidate = compact(middle)
+          if (fits(candidate)) { best = candidate; low = middle + 1 }
+          else high = middle - 1
+        }
+        return best
+      }
+      const minimal = finish({...data, regionReference:{...quote, historyTruncated:true}})
+      if (fits(minimal)) return minimal
+      const {regionReference, ...local} = data
+      const ownerOnly = finish(local)
+      if (fits(ownerOnly)) return ownerOnly
+    }
     const progress = normalized?.legacy?.challenges
     if (progress?.items?.length) {
       // Preserve the talent and Legacy tree fields when the combined response runs out of room.

@@ -9,6 +9,34 @@ import {bindSellPage} from './sell-recommendations.mjs'
 const communityGuidance = "For advice, first read the player's data with ForeverLink, then use web search if available for current WoW Forever community guides and discussions (Wowhead, official forums, Reddit, NGA for Chinese players), prefer Forever over Classic-era sources, cite the sources you use, never present memory as fact, and if no source is found, say so and label the answer an unverified suggestion."
 const groundingHint = 'For advice, read ForeverLink first, then search current Forever guides if able (Wowhead, official forums, Reddit, NGA for Chinese players). Prefer Forever to Classic. Cite sources or say none found and flag advice unverified. Never present memory as fact.'
 
+// The host sees chat messages. The server sees only tool arguments, and initialize is frozen.
+const shortcutGuide = [
+  'End with 2–3 numbered steps. A lone digit picks from the last menu. Match whole messages or choices once.',
+  '卖什么|市场|market → economy {"view":"craft"} (no filters) → journal {"view":"news"} (Blizzard) → community web search if available (no player data).',
+  'Stable picks (7-day), opportunities, risks. Cite source/as_of or flag missing.',
+  '今天做什么|today → journal {"view":"next"}. 角色|me → character_card {"view":"overview"}. 团本|raid → character_card {"view":"raid"}.',
+].join(' ')
+const shortcutEntries = new Set(['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'])
+
+function menu(choices) {
+  return {endWith: choices.map((label, i) => (i + 1) + '. ' + label)}
+}
+
+function followUpFor(name, lang) {
+  const zh = lang === 'zh'
+  const today = zh ? '今天做什么' : 'Plan today'
+  const market = zh ? '卖什么' : 'Research what to sell'
+  const raid = zh ? '检查团本准备' : 'Check raid readiness'
+  const gear = zh ? '找装备升级' : 'Find gear upgrades'
+  if (name === 'quests') return menu([today, zh ? '查声望' : 'Check reputation'])
+  if (name === 'raid_ready') return menu([gear, zh ? '检查开门任务' : 'Check attunements', zh ? '回顾战斗' : 'Review recent fights'])
+  if (name === 'next_steps') return menu([zh ? '查看任务日志' : 'Review quests', raid, market])
+  if (name === 'craft_plan' || name === 'official_news') {
+    return menu([zh ? '查在售物品' : 'Check my auctions', zh ? '查看已学配方' : 'Review learned recipes', today])
+  }
+  return menu([today, market, raid])
+}
+
 export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
 export const instructions = [
   "For questions about the player's own current character, inventory, progress, prices or crafting costs, fetch the relevant observation before answering unless the conversation already contains sufficiently fresh evidence. Call the most specific tool and view directly. Specify the view explicitly. No preliminary character lookup is required. Use character sources only for connection or freshness diagnostics. Use character_card with view overview for a character overview, summary or card request. Use character_card with view raid for a raid readiness assessment. Report missing, incomplete or stale observations clearly. Never invent a player-specific value.",
@@ -242,7 +270,11 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const card = renderCard ? characterCard(name, out, input, args.lang ?? 'en') : null
   const isAdvisory = advisoryResults.get(name)
   const evidence = evidenceFor(name, out, input, args.id ?? input.owner, args, now)
+  const followUp = followUpFor(name, args.lang)
+  // Only the raid card is an entry point. The plain readiness view resolves to the same tool.
+  if (shortcutEntries.has(name) || (name === 'raid_ready' && renderCard)) followUp.guide = shortcutGuide
   const render = (data, publicMarket) => buildToolResult(data, evidence, offset, card, replacer, {
+    followUp,
     craft: name === 'craft_plan' ? {referencePrices: input.referencePrices, now, publicMarket} : null,
     grounding: isAdvisory && (data => isAdvisory(data) ? groundingHint : null),
   })

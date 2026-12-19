@@ -1,6 +1,7 @@
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE,
   validAuctionItem} from './public-auctions.mjs'
 import {WUXIAN_ORIGIN as origin, WUXIAN_SOURCE, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
+import {REFERENCE_HISTORY_DAYS, TREND_BASIS, regionMetrics} from './reference-prices.mjs'
 
 export const CN_AUCTION_SOURCE = WUXIAN_SOURCE
 export const CN_AUCTION_CREDIT = 'Auction data from 无限图鉴 wuxianwow.com'
@@ -60,6 +61,32 @@ function quoteOf(row, item, supply) {
 const publicSnapshot = stamp => ({day: stamp.day, collected_at: stamp.collected_at})
 const inWindow = (stamp, now) => stamp && now - stamp.observedAt <= CN_AUCTION_MAX_AGE
 
+// The existing single-house item response includes daily listing medians, not completed sales.
+// Price-only snapshots and house comparisons can extend the same curve in the existing quote write.
+function listingDays(stamp, quote, days, previous) {
+  const start = new Date(Date.parse(stamp.day) - (REFERENCE_HISTORY_DAYS - 1) * AUCTION_DAY).toISOString().slice(0, 10)
+  const values = new Map(previous?.daily)
+  if (Array.isArray(days)) for (const row of days) {
+    const day = row?.day
+    if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) || day < start || day >= stamp.day ||
+        !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) continue
+    if (row.reliable === false || !validPrice(row.guidance)) values.delete(day)
+    else values.set(day, row.guidance)
+  }
+  if (quote) values.set(stamp.day, quote.median)
+  else values.delete(stamp.day)
+  return [...values].filter(([day]) => day >= start && day <= stamp.day).sort(([a], [b]) => a.localeCompare(b))
+}
+
+function listingTrend(record, rejected, single) {
+  const daily = record.daily?.filter(([day]) => !rejected[day])
+  if (!daily?.length) return {}
+  const series = daily.map(([day, marketValue]) => ({day, marketValue}))
+  return {listingTrend: {source: CN_AUCTION_SOURCE, as_of: new Date(record.stamp.observedAt).toISOString(),
+    basis: 'House listing median, Beijing days. ' + TREND_BASIS, ...regionMetrics(series),
+    ...(single ? {columns: ['day', 'medianCopper'], daily} : {})}}
+}
+
 // Used by a single named Durable Object. Reservations, demand and cache writes are synchronous KV operations,
 // so concurrent requests share one Beijing-day budget without holding an input gate over vendor I/O.
 export class WuxianAuctionCache {
@@ -82,7 +109,9 @@ export class WuxianAuctionCache {
 
   #recordStamp(key, stamp) {
     const state = this.#meta(key)
-    const rejected = Object.fromEntries(Object.entries(state.rejected).filter(([, at]) => this.clock() - at <= CN_AUCTION_MAX_AGE))
+    // A rejected date can appear again in another item's curve long after the live quote expires.
+    const rejected = Object.fromEntries(Object.entries(state.rejected)
+      .filter(([, at]) => this.clock() - at <= REFERENCE_HISTORY_DAYS * AUCTION_DAY))
     let good = state.good
     if (stamp.reliable) {
       if (rejected[stamp.day] >= stamp.observedAt) return false
@@ -105,13 +134,14 @@ export class WuxianAuctionCache {
 
   #records(key, item) { return this.kv.get(this.#itemKey(key, item)) ?? [] }
 
-  #saveItem(key, item, stamp, quote) {
+  #saveItem(key, item, stamp, quote, days) {
     if (!this.#good(key, stamp, this.clock())) return
     const old = this.#records(key, item)
     const sameDay = old.find(row => row.stamp.day === stamp.day)
     if (sameDay?.stamp.observedAt > stamp.observedAt || (sameDay?.quote?.sourceTurnover &&
         sameDay.stamp.observedAt === stamp.observedAt && !quote?.sourceTurnover)) return
-    const next = [{stamp, quote}, ...old.filter(row => row.stamp.day !== stamp.day)]
+    const daily = listingDays(stamp, quote, days, old.find(row => row.stamp.day <= stamp.day))
+    const next = [{stamp, quote, daily}, ...old.filter(row => row.stamp.day !== stamp.day)]
       .sort((a, b) => b.stamp.observedAt - a.stamp.observedAt).slice(0, 2)
     this.kv.put(this.#itemKey(key, item), next)
   }
@@ -171,7 +201,7 @@ export class WuxianAuctionCache {
       if (!updated.reliable) { this.#recordStamp(slot.key, updated); return }
       const quote = quoteOf(payload.today, item, payload.sell?.days_of_supply)
       if (!quote && payload.today !== null) throw Error('Unrecognized auction price')
-      if (this.#recordStamp(slot.key, updated)) this.#saveItem(slot.key, item, updated, quote)
+      if (this.#recordStamp(slot.key, updated)) this.#saveItem(slot.key, item, updated, quote, payload.days)
     })
   }
 
@@ -249,12 +279,13 @@ export class WuxianAuctionCache {
     const slot = wuxianAuctionSlot(key)
     if (!slot) return null
     const current = {}, pendingItems = [], unlistedItems = []
-    const latest = this.#meta(key).good.find(stamp => this.#good(key, stamp, now))
+    const {good, rejected} = this.#meta(key)
+    const latest = good.find(stamp => this.#good(key, stamp, now))
     const active = this.#active(key, now)
     for (const item of [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)) {
       const found = this.#records(key, item).find(row => this.#good(key, row.stamp, now))
       if (found?.quote) current[item] = {...found.quote, observedAt: found.stamp.observedAt, fetchedAt: found.stamp.fetchedAt,
-        snapshot: publicSnapshot(found.stamp)}
+        snapshot: publicSnapshot(found.stamp), ...listingTrend(found, rejected, items.length === 1)}
       if (!found || (active && found.stamp.observedAt !== active.observedAt)) pendingItems.push(item)
       else if (!found.quote) unlistedItems.push(item)
     }

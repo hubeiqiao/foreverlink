@@ -13,6 +13,8 @@ import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsR
 import {assembleState, callTool, instructions, needsMarket, serverInfo} from './mcp-core.mjs'
 import {describeCharacter, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
+import {craftReportRequested, marketNotesRequested} from './live-tools.mjs'
+import {withPublicMarket} from './public-market-results.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
@@ -131,6 +133,8 @@ async function localSelection(name, args, saved, live, market) {
   return {...(alt ?? selected), current, knownCharacters}
 }
 
+const readNews = region => readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null)
+
 async function readState(name, now, args = {}, renderCard = false) {
   const lang = args.lang ?? 'zh'
   const scalar = compactScalar(name, args)
@@ -156,9 +160,11 @@ async function readState(name, now, args = {}, renderCard = false) {
   const histories = Object.fromEntries([['farm', farm.events], ['combat', combat.encounters]].map(([kind, rows]) => [
     kind, {count: rows.length, as_of: rows.length ? new Date(rows.at(-1).eventTime * 1000).toISOString() : null},
   ]))
-  const region = newsRegion(snapshot?.region ?? live?.region)
-  const news = !scalar && needsNews.has(name) ? await readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null) : null
-  const needsNames = !scalar && lang !== 'zh' && needsCatalog(name) && !catalog?.names
+  const area = (snapshot?.region ?? live?.region ?? 'US').toUpperCase()
+  const region = newsRegion(area)
+  const craft = marketNotesRequested(name,snapshot,live) && ['US', 'EU'].includes(area)
+  const news = !scalar && (needsNews.has(name) || craft) ? await readNews(region) : null
+  const needsNames = !scalar && (lang !== 'zh' || craft) && needsCatalog(name) && !catalog?.names
   const needsEnchants = !scalar && needsEquipmentNames.has(name) && !catalog?.names?.enchants
   const names = needsNames || needsEnchants ? await readLocalNames() : null
   const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
@@ -253,7 +259,14 @@ async function main() {
       const renderCard = !compactView(name, args) && returnsCharacterCard(params.name)
       const input = await readState(name, now, {lang: 'en', ...args}, renderCard)
       input.armory = input.current !== input.owner ? undefined : await loadArmory(name, args, armory, {hasAddon: Boolean(input.owner), renderCard})
-      const result = await withForeverRecipe(callTool, request => recipes.resolve(request), name, args, input, now, {renderCard})
+      const loadMarketNotes = () => {
+        const area = (input.snapshot?.region ?? input.live?.region ?? 'US').toUpperCase()
+        return ['US','EU'].includes(area) ? readNews(area) : null
+      }
+      const base = await withForeverRecipe(callTool, request => recipes.resolve(request), name, args, input, now, {renderCard, loadMarketNotes})
+      // Reuse the journal file without a public-market fetcher on stdio.
+      const result = name === 'craft_plan' && craftReportRequested(args) && input.news
+        ? await withPublicMarket(base, name, args, input, null, null, now * 1000) : base
       metric.finish(outcomeOf({result}), byteLength(JSON.stringify(result)))
       return result
     } catch (error) {

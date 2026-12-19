@@ -100,6 +100,7 @@ test('same-house prior 14-day medians exclude today, old observations, future da
   f.recipes[0].mats = [[202, 1]]
   f.faction.push(lot(202, 50))
   f.series.faction[202] = history(100)
+  f.series.faction[202].at(-2)[1] = 50 // today's half-price input confirms yesterday's drop
   f.series.faction[101] = [[day - 15, 500, 500, 100], ...history(100), [day + 1, 800, 800, 1]]
   f.series.faction[101][3][1] = 900
   f.series.neutral[101] = history(1000)
@@ -165,7 +166,7 @@ test('missing reagent or turnover evidence stays unknown, with no fabricated ret
   assert.equal(row.action, 'verify')
   f.faction.push(lot(202, 80))
   const [trial] = f.ranked()
-  assert.equal(trial.action, 'test_batch')
+  assert.equal(trial.action, 'compare', 'no turnover evidence')
   assert.equal(trial.liquidity.salesPerDay, null)
 })
 
@@ -248,6 +249,11 @@ test('a large comparison shrinks by whole rows without hiding a recipe or breaki
   assert.ok(data.plans.length && data.plans[0].shoppingList.items.length === mats.length)
   assert.ok(data.sellRecommendations.items.length > 0)
   assert.equal(data.sellRecommendations.items[0].reagents.length, mats.length)
+  const original = f.ranked()
+  for (const row of data.sellRecommendations.items) {
+    const before = original.find(r => r.item === row.item)
+    assert.deepEqual([row.action,row.warnings,row.reason],[before.action,before.warnings,before.reason])
+  }
   assert.deepEqual(JSON.parse(result.content[0].text), data)
 })
 
@@ -288,7 +294,7 @@ test('flat total supply cannot erase actual sales, and repeatable volume respect
   f.faction.push(lot(202, 40, 6))
   f.recipes[0].mats = [[202, 2]]
   const [row] = f.ranked()
-  assert.equal(row.action, 'post')
+  assert.equal(row.action, 'compare', 'a price comparison below the profit floor is not posting advice')
   assert.equal(row.liquidity.salesBasis, 'own_sales')
   assert.equal(row.liquidity.salesPerDay, 3)
   assert.equal(row.profitPerDayCopper, 330)
@@ -390,7 +396,7 @@ test('new public quartiles reverse an old flip, using discounted timed removals 
     publicHouse('neutral', {101: publicLot(990)})])
   const [row] = data.sellRecommendations.items
   assert.deepEqual([row.source, row.buyHouse, row.bestHouse, row.unitCostCopper], ['flip', 'faction', 'neutral', 400])
-  assert.equal(row.action, 'post')
+  assert.equal(row.action, 'compare', 'a price comparison below the profit floor is not posting advice')
   assert.ok(row.warnings.includes('bait_listing'))
   assert.equal(row.houses.neutral.totalUnits, 40)
   assert.equal(row.houses.neutral.unitPriceCopper, 990)
@@ -500,7 +506,7 @@ test('unknown and zero public movement stay distinct, and no supply is inferred 
   single.history[101].hourly = single.history[101].hourly.slice(-1)
   const [unknown] = (await publicCraft(f, [single])).sellRecommendations.items
   assert.equal(unknown.liquidity.salesPerDay, null)
-  assert.equal(unknown.action, 'test_batch')
+  assert.equal(unknown.action, 'compare', 'no turnover evidence')
   const zero = publicHouse('faction', {101: publicLot(230, 10, 0)})
   const [flat] = (await publicCraft(f, [zero])).sellRecommendations.items
   assert.equal(flat.liquidity.salesPerDay, 0)

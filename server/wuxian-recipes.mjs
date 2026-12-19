@@ -23,6 +23,7 @@ const slotPattern = Object.keys(slots).sort((a, b) => b.length - a.length).join(
 const englishEnchant = new RegExp('^(?:enchant )?(' + slotPattern + ')(?:\\s*-\\s*|\\s+)(.+)$')
 const knownRecipes = new Map([[13419, 'Enchant Cloak - Minor Agility'], [13882, 'Enchant Cloak - Lesser Agility'],
   [13941, 'Enchant Chest - Stats'], [1219587, 'Enchant Cloak - Agility']])
+export const knownRecipeName = spell => knownRecipes.get(spell)
 const disputed = 7376 // See enchant 247 in data/enchant_effects.json for the conflicting in-game observation.
 
 const remoteId = (value, kind) => {

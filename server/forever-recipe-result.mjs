@@ -1,7 +1,8 @@
 import {inventoryLookup} from './compact-reads.mjs'
 import {buildCompactResult, expandProvenance} from './evidence.mjs'
-import {auctionCost, englishItem, priceBook, profName, recipeSets, vendorFacts} from './live-tools.mjs'
+import {auctionCost, englishItem, priceBook, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
+import {recipeKey} from './market-impact.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
 
 const fold = value => String(value ?? '').normalize('NFKC').trim().toLowerCase()
@@ -11,10 +12,13 @@ const recipeIdOf = value => /^recipe:\d{1,9}$/.test(fold(value)) ? itemIdOf(fold
 const enchants = prof => prof === 333
 const isRecipeRead = name => ['craft_plan', 'price', 'inventory_lookup'].includes(name)
 
-function ownerRecipe(sets, recipe) {
-  return Object.values(sets).some(set => set.data.recipes?.some(row =>
-    (row.spell ?? row.id) === recipe.spell || (recipe.product?.item && row.item === recipe.product.item &&
-      [row.name, row.nameZh].some(name => name && [recipe.name, recipe.nameEn].includes(name)))))
+function ownerRecipe(sets, recipe, saved, db) {
+  const rows = Object.values(sets).flatMap(set => set.data.recipes ?? [])
+  const exact = rows.find(row => (row.spell ?? row.id) === recipe.spell)
+  if (exact || !recipe.product?.item) return exact
+  const englishRecipe = recipeNamer(saved, {lang:'en'}, db)
+  return rows.find(row => row.item === recipe.product.item &&
+    [row.name, row.nameZh, englishRecipe(row)].some(name => name && [recipe.name, recipe.nameEn].includes(name)))
 }
 
 function catalogName(input, id) {
@@ -49,6 +53,17 @@ function availability(recipe, live, sets, lang, db) {
 function craftDetails(recipe, sets, live, saved, input, args, now) {
   const {snapshot, db, owner} = input
   const quantity = Number.isFinite(args.quantity) && args.quantity >= 1 ? Math.floor(args.quantity) : 1
+  const {name, nameEn, ...record} = recipe
+  const identity = {...record, recipe:args.lang === 'en' ? nameEn ?? name : name, name, ...(nameEn ? {nameEn} : {}), quantity,
+    ...availability(recipe, live, sets, args.lang ?? 'zh', db)}
+  // A provider page can predate a regional correction. Do not expose its
+  // old counts to either the owner price book or the public median estimator.
+  const row = {item:recipe.product?.item, spell:recipe.spell, name:nameEn ?? name, mats:recipe.reagents.map(r => [r.item,r.qty])}
+  const change = recipeReview([row],input,now).outdated.get(recipeKey(row))
+  if (change) return {...identity, status:'partial', forever_verified:false, change, warnings:['recipe_changed'],
+    reagents:[], reagentsComplete:false, reagentCostCopper:null, missingReagentCostCopper:null,
+    why:args.lang === 'zh' ? '外部配方与官方改动不一致，请先核对材料。' :
+      'The external recipe conflicts with an official change. Verify its ingredients before buying.'}
   const book = priceBook(live, snapshot, saved, now, 'faction', recipe.reagents.map(row => row.item))
   const vendors = vendorFacts(live, saved, snapshot)
   const cost = (item, count) => {
@@ -72,10 +87,8 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
   })
   const total = field => reagents.every(row => row[field] !== null) ? reagents.reduce((sum, row) => sum + row[field], 0) : null
   const reagentCostCopper = total('costForNeed'), missingReagentCostCopper = total('costForMissing')
-  const {name, nameEn, ...record} = recipe
   return {status: reagentCostCopper === null || reagents.some(row => row.stockStatus !== 'known') ? 'partial' : 'known',
-    ...record, recipe: args.lang === 'en' ? nameEn ?? name : name, name, ...(nameEn ? {nameEn} : {}), quantity,
-    ...availability(recipe, live, sets, args.lang ?? 'zh', db), reagentsComplete: true, reagents,
+    ...identity, reagentsComplete: true, reagents,
     reagentCostCopper, missingReagentCostCopper, copper: {allReagentsCost: reagentCostCopper, buyMissingReagents: missingReagentCostCopper}}
 }
 
@@ -113,21 +126,28 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
     return buildCompactResult(craft ? ambiguous : {...out, foreverRecipe: ambiguous}, options.replacer)
   }
   const {recipe, siblings} = selected
-  const details = craftDetails(recipe, sets, live, saved, input, args, now)
-  details.siblings = siblings
-  if (ownerRecipe(sets, recipe)) {
-    if (!craft) return original
+  const known = ownerRecipe(sets, recipe, saved, db)
+  if (known) {
+    if (!craft) return !out.item && known.item ? call(name, {...args, item:known.item}, input, now, options) : original
     // A translated or effect-based selector can identify an already captured recipe.
-    const captured = call(name, {...args, recipe: String(recipe.spell),
-      ...(recipe.product?.item && args.focus === 'cost' ? {item: recipe.product.item} : {})}, input, now, options)
+    const item = known.item || (args.focus === 'cost' ? known.name : undefined)
+    const captured = call(name, {...args, item, recipe:String(known.id ?? known.spell ?? known.name)},
+      input, now, options)
     if (captured.structuredContent.status !== 'unknown' || !args.focus && captured.structuredContent.plans?.length) return captured
+  }
+  // Ordinary price and inventory reads never need market notes. Load them
+  // only if an external recipe was actually selected for a cost estimate.
+  const news = !craft && !input.news ? await options.loadMarketNotes?.() : input.news
+  const details = craftDetails(recipe, sets, live, saved, {...input, news}, args, now)
+  details.siblings = siblings
+  if (known) {
     details.canCraft = null
     details.craftNote = 'This recipe is present in the owner’s capture. Check skill and materials before crafting.'
   }
   if (craft) return buildCompactResult({
     ...(out.characterObservation ? {characterObservation: out.characterObservation} : {}),
     ...(args.focus === 'cost' ? details : {
-      character: owner ?? null, quantity: details.quantity, status: details.status, forever_verified: true, plans: [details],
+      character: owner ?? null, quantity: details.quantity, status: details.status, forever_verified: details.forever_verified, plans: [details],
     }),
   }, options.replacer)
   const item = recipe.product?.item

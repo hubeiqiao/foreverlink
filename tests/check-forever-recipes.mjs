@@ -71,8 +71,8 @@ function fixture(beforeFetch = async () => {}) {
   }
   const make = () => new WuxianRecipeCache(kv, fetchImpl, () => time)
   const cache = make()
-  const run = async (args, state = input(), resolver = cache) => {
-    const result = await withForeverRecipe(callTool, request => resolver.resolve(request), resolveTool('economy', args), args, state, now)
+  const run = async (args, state = input(), resolver = cache, options = {}) => {
+    const result = await withForeverRecipe(callTool, request => resolver.resolve(request), resolveTool('economy', args), args, state, now, options)
     assertSourceKeys(result)
     return result
   }
@@ -123,6 +123,28 @@ test('chest +3, scroll inventory and price resolve the same recipe through exist
   assert.equal(byId.structuredContent.recipeId, 7681)
   const notARecipe = await f.run({view: 'craft', recipe: 'Unknown English recipe'})
   assert.equal(notARecipe.structuredContent.status, 'unknown')
+})
+
+test('B1 captured costs bypass Wuxian and only current skills can exclude a market recipe', async () => {
+  for (const skew of [-1, 0, 1]) {
+    const f = fixture(), state = input(), c = state.live.characters[owner]
+    c.sections.skills.eventTime = now - 10 + skew
+    c.sections.skills.data.skills[0].kind = 'profession'
+    c.sections.ahScan.data.items.push([8846,10,200,200,10,[[10,200]]],[13510,6000,20,20,6000,[[6000,20]]])
+    c.recipes = {Alchemy:{eventTime:now-10,data:{recipes:[
+      {item:13510,id:17626,name:'Flask of the Titans',min:1,max:1,mats:[[8846,1]]},
+    ]}}}
+    const cost = (await f.run({view:'craft',focus:'cost',item:13510},state)).structuredContent
+    assert.deepEqual([cost.reagentCostCopper,f.calls.length,f.kv.list({prefix:''}).size],[10,0,0])
+    assert.ok(cost.warnings.includes('recipe_changed'))
+    assert.equal(cost.shoppingList.totalCopper,null,'a title-only match cannot authorize buying unverified inputs')
+    const filtered = (await f.run({view:'craft',recipe:'Flask of the Titans'},state)).structuredContent
+    assert.equal(filtered.plans[0].reagentCostCopper,10)
+    assert.ok(!filtered.plans[0].copper && !filtered.plans[0].shoppingList.items.length)
+    const market = (await f.run({view:'craft'},state)).structuredContent
+    assert.equal(market.plans.length,skew < 0 ? 1 : 0)
+    assert.deepEqual([f.calls.length,f.kv.list({prefix:''}).size],[0,0])
+  }
 })
 
 test('a learned recipe uses the owner capture without an upstream request', async () => {
@@ -185,6 +207,124 @@ test('cloud recipe resolution has one foreground deadline and completes the cach
   const calls = f.calls.length
   assert.equal((await f.run(args, input(), resolver)).structuredContent.plans[0].recipeId, 7667)
   assert.equal(f.calls.length, calls, 'the complete recipe and sibling pages were cached')
+})
+
+for (const lang of ['en','zh']) for (const view of ['price','inventory','craft','cost']) {
+  test(`localized effect queries use the owner scroll and captured spell for ${view} (${lang})`, async () => {
+    const f = fixture(), state = input(), c = state.live.characters[owner]
+    const spell = 98765
+    state.db = {names:{recipes:{[spell]:'Enchant Cloak - Lesser Agility'}}}
+    c.sections.bags = {eventTime:now-20,data:{items:[[273528,3]]}}
+    c.sections.ahScan.data.items.push([273528,3000,10,10,3000,[[3000,10]]])
+    c.recipes = {Enchanting:{eventTime:now-10,data:{recipes:[
+      {id:spell,name:'测试披风附魔',item:273528,min:1,max:1,mats:[[11174,2]]},
+    ]}}}
+    const args = view === 'cost' ? {view:'craft',focus:'cost'} : {view}
+    const result = await f.run({...args,item:'+3 敏捷 披风',lang},state)
+    const out = result.structuredContent
+    assert.deepEqual(JSON.parse(result.content[0].text),JSON.parse(JSON.stringify(out)))
+    assert.ok(!out.foreverRecipe)
+    if (view === 'price') assert.deepEqual([out.item,out.houses?.faction?.copper],[273528,3000])
+    else if (view === 'inventory') assert.deepEqual([out.item,out.observedTotal],[273528,3])
+    else {
+      const plan = out.plans?.[0] ?? out
+      assert.deepEqual([plan.recipeId,plan.recipe,plan.reagentCostCopper,plan.shoppingList?.totalCopper],
+        [spell,lang === 'zh' ? '测试披风附魔' : 'Enchant Cloak - Lesser Agility',525,525])
+    }
+  })
+}
+
+const enchantNews = {market:[{region:'US',date:'2026-12-12',url:'https://example.invalid/1',raw:'Synthetic change',
+  section:'Enchanting',kind:'reagent_quantity',item:'Enchant Cloak - Lesser Agility',
+  reagent:'Lesser Nether Essence',old:1,new:2}]}
+
+for (const lang of ['en','zh']) for (const item of ['+3 敏捷 披风','附魔披风 - 次级敏捷','Enchant Cloak - Lesser Agility']) {
+  test(`itemless spell corrections without a translation catalog block the ${item} cart (${lang})`, async () => {
+    const f = fixture(), state = input()
+    const cloak = {id:13882,name:'附魔披风 - 次级敏捷',min:1,max:1,mats:[[11174,1]]}
+    state.snapshot.auctionItems = {itemNames:{11174:'Lesser Nether Essence'}}
+    state.live.characters[owner].recipes = {Enchanting:{eventTime:now-10,data:{recipes:[cloak]}}}
+    state.news = enchantNews
+    const read = async () => (await f.run({view:'craft',focus:'cost',item,lang},state)).structuredContent
+    const stale = await read()
+    assert.deepEqual([stale.recipeId,stale.reagentCostCopper,stale.shoppingList?.totalCopper,stale.change?.reason],
+      [13882,null,null,'recipe_changed'])
+    assert.deepEqual(stale.shoppingList.items,[])
+    cloak.mats[0][1] = 2
+    const current = await read()
+    assert.deepEqual([current.recipeId,current.reagentCostCopper,current.shoppingList.totalCopper],[13882,525,525])
+  })
+}
+
+for (const product of ['itemless','scroll']) for (const view of ['professions','craft','cost']) {
+  test(`corrected ${product} enchant in ${view} stays unpriced until recapture`, async () => {
+    const f = fixture(), state = input(), spell = 13882
+    const cloak = {id:spell,name:'测试披风附魔',min:1,max:1,mats:[[11174,1]]}
+    if (product === 'scroll') cloak.item = 273528
+    state.snapshot.auctionItems = {itemNames:{11174:'Lesser Nether Essence',273528:'Scroll of Enchant Cloak - Lesser Agility'}}
+    state.db = {names:{recipes:{[spell]:'Enchant Cloak - Lesser Agility'}}}
+    state.live.characters[owner].recipes = {Enchanting:{eventTime:now-10,data:{recipes:[
+      cloak,{id:90001,name:'Unrelated Enchant',min:1,max:1,mats:[[11174,1]]},
+    ]}}}
+    state.news = enchantNews
+    for (const lang of ['en','zh']) for (const units of [1,2]) {
+      cloak.mats[0][1] = units
+      const result = view === 'professions' ? callTool(view,{lang},state,now) :
+        await f.run({view:'craft',lang,...(view==='cost' ? {focus:'cost',item:'+3 敏捷 披风'} : {})},state)
+      const out = result.structuredContent
+      assert.deepEqual(JSON.parse(result.content[0].text),JSON.parse(JSON.stringify(out)))
+      const rows = out.recipes ? Object.values(out.recipes)[0].recipes : out.plans ?? [out]
+      const row = rows.find(r => r.recipeId === spell)
+      // The roster shows quantity × unit quote. Craft uses the full depth.
+      const cost = units === 1 ? null : view === 'professions' ? 450 : 525
+      assert.deepEqual([row?.recipeId,row?.reagentCostCopper],[spell,cost])
+      if (view !== 'cost') assert.equal(rows.find(r => r.recipeId === 90001).reagentCostCopper,225)
+      if (view !== 'professions') assert.equal(row.shoppingList.totalCopper,cost)
+      if (units === 1) {
+        assert.equal((row.change ?? row.warnings[0]).reason,'recipe_changed')
+        if (view === 'craft') {
+          assert.equal(row.verdict,'verify_recipe')
+          assert.equal(out.counts.priced,1)
+          assert.equal(out.counts.profitableBuyingAll,0)
+          assert.deepEqual(row.shoppingList.items,[])
+        }
+      }
+    }
+  })
+}
+
+for (const product of ['standard','missing','scroll']) test(`outdated external recipe with ${product} product cannot restore owner or public costs`, async () => {
+  const f = fixture(), state = input(), news = enchantNews
+  state.snapshot.auctionItems = {itemNames:{11174:'Lesser Nether Essence'}}
+  if (product === 'scroll') state.snapshot.auctionItems.itemNames[273528] = 'Scroll of Enchant Cloak - Lesser Agility'
+  const resolver = {resolve:async request => {
+    const selected = await f.cache.resolve(request)
+    return product === 'missing' ? {...selected,recipe:{...selected.recipe,product:null}} : selected
+  }}
+  let reads = 0
+  const options = {loadMarketNotes:async () => { reads++; return news }}
+  for (const view of ['price','inventory']) await f.run({view,item:'11174'},state,f.cache,options)
+  assert.equal(reads,0,'ordinary price and inventory reads must skip market notes')
+  for (const args of [{view:'craft',focus:'cost',item:'Cloak - Lesser Agility'},
+    {view:'craft',recipe:'Cloak - Lesser Agility'}, {view:'price',item:'附魔披风 - 次级敏捷'},
+    {view:'inventory',item:'附魔披风 - 次级敏捷'}]) {
+    state.news = args.view==='craft' ? news : null
+    const result = await f.run(args,state,resolver,options)
+    const enriched = await withPublicMarket(result,resolveTool('economy',args),args,state,null,async () => [
+      {region:'us',house:'faction',label:'US Alliance',selection:'detected',mapping:'fixture',observedAt:start-30000,
+        fetchedAt:start,current:{11174:[250,260,300,8,5,0],273528:[500,510,520,9,5,0]},history:{}}],start)
+    const out = enriched.structuredContent
+    assert.deepEqual(JSON.parse(enriched.content[0].text),JSON.parse(JSON.stringify(out)))
+    const detail = out.foreverRecipe ?? out.plans?.[0] ?? out
+    assert.equal(detail.forever_verified,false)
+    assert.equal(detail.reagentCostCopper,null)
+    assert.equal(detail.missingReagentCostCopper,null)
+    assert.equal(detail.change.reason,'recipe_changed')
+    assert.equal(detail.change.as_of,'2026-12-12')
+    assert.deepEqual(detail.reagents,[])
+    assert.ok(!detail.copper && !out.publicMarket?.reagentEstimates)
+  }
+  assert.equal(reads,2,'only selected external recipes need a lazy read')
 })
 
 test('US public market estimates fallback reagents alongside the owner cost', async () => {
