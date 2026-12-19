@@ -27,6 +27,14 @@ class CompanionLogTests(unittest.TestCase):
         self.assertTrue(all(re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', line) for line in lines))
         self.assertTrue(lines[1].endswith(' second'))
 
+    def test_waiting_for_a_character_logs_the_reason_not_the_class_name(self):
+        from forever_config import NoCharacterSave
+        reason = 'No matching character save. Log in with ForeverLink enabled, then run /reload.'
+        self.assertEqual(companion.waiting_status(NoCharacterSave(reason)), reason)
+        self.assertEqual(companion.waiting_status(ValueError('Choose a WoW account folder in setup.')),
+                         'Choose a WoW account folder in setup.')
+        self.assertEqual(companion.waiting_status(TimeoutError()), 'TimeoutError')
+
     def test_startup_snapshot_retries_in_parent_and_defers_health(self):
         # Run each spawned job inline, still using its pipe and the actual publish/receipt path.
         with tempfile.TemporaryDirectory() as tmp:

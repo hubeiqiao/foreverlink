@@ -41,6 +41,11 @@ class Stamped:
         self.stream.flush()
 
 
+def waiting_status(error):
+    """Name why no character is selected yet; a bare class name says nothing to the player."""
+    return str(error) if isinstance(error, ValueError) and str(error) else upload_status(error)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
@@ -225,7 +230,7 @@ def run(args):
                 try:
                     return first_player(load_config(args.config, local=args.local))
                 except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-                    print(str(error) if type(error) is ValueError else upload_status(error), file=sys.stderr)
+                    print(waiting_status(error), file=sys.stderr)
                     if args.once:
                         return None, None
                     time.sleep(10)
