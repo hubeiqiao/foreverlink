@@ -110,7 +110,7 @@ export class LiveState extends DurableObject {
 
   #foreverRecipe(request) {
     this.#recipes ??= new WuxianRecipeCache(this.ctx.storage.kv)
-    return this.#recipes.resolve(request)
+    return this.#recipes.resolve(request, pending => this.ctx.waitUntil(pending))
   }
 
   #usage() { return this.#usageStore ??= new UsageStore(this.ctx.storage) }
@@ -380,7 +380,7 @@ export class LiveState extends DurableObject {
     this.armory ??= new ArmoryCache({
       read: () => JSON.parse(this.read('a*') ?? 'null'),
       write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
-    })
+    }, {waitUntil: pending => this.ctx.waitUntil(pending)})
     const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE

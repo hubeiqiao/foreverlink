@@ -4,13 +4,14 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {test} from 'node:test'
+import {DatabaseSync} from 'node:sqlite'
 import demo from '../demo/worker.mjs'
 import {feedbackInput} from '../server/feedback.mjs'
 import {localUsage} from '../server/local-usage.mjs'
 import {metricRoute, toolNames, tools} from '../server/tool-query.mjs'
 import {accountHash, clientFamily, latencyBucket, startMetric, utcDay} from '../server/usage-metrics.mjs'
-import {formatReport, readCloudUsage} from '../server/usage-report.mjs'
-import {reserveFeedback} from '../server/usage-store.mjs'
+import {aggregateReport, formatReport, readCloudUsage} from '../server/usage-report.mjs'
+import {reserveFeedback, UsageStore} from '../server/usage-store.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 
 const report = {kind: 'missing_data', tool: 'character', view: 'detail', message: 'The requested section was unavailable.'}
@@ -127,6 +128,12 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
     const {queries, durable_object_name: name, jurisdiction} = JSON.parse(init.body)
     assert.equal(name, 'usage')
     assert.equal(jurisdiction, 'none')
+    if (queries.length === 1 && queries[0].sql.includes('SUM(question_limited)')) {
+      assert.doesNotMatch(queries[0].sql, /account_hash/)
+      return Response.json({success: true, result: {results: [
+        {columns: ['day', 'questionLimitedAccounts'], rows: [[day, 1]]},
+      ]}})
+    }
     if (queries.length === 1) {
       assert.match(queries[0].sql, /^SELECT .* FROM daily_invalid/)
       return Response.json({success: true, result: {results: [
@@ -142,7 +149,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
         [day, 'character', 'detail', 'ok', 10, 12], [day, 'character', 'detail', 'ok', 25, 5],
         [day, 'character', 'detail', '-32602', 50, 2], [day, 'combat', 'group', 'timeout', 5000, 1],
       ]},
-      {columns: ['day', 'accounts', 'hasReasons'], rows: [[day, 3, 1]]},
+      {columns: ['day', 'accounts', 'hasReasons', 'hasQuestionLimited'], rows: [[day, 3, 1, 1]]},
       {columns: ['timestamp', 'kind', 'tool', 'view', 'message'], rows: [['2026-12-12T01:00:00Z', 'missing_data', 'character', 'detail', report.message]]},
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
       {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
@@ -156,6 +163,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
 
 2026-12-11  0 distinct accounts  0 calls  0.0% errors  p50 —  p95 —  p99 —
 2026-12-12  3 distinct accounts  20 calls  15.0% errors  p50 ≤10 ms  p95 ≤50 ms  p99 ≤5000 ms
+  1 distinct accounts hit the daily question limit
   character/detail: 19
   combat/group: 1
   Views by p95 latency
@@ -173,6 +181,76 @@ Top error outcomes across the selected UTC days
 
 Latest feedback
   2026-12-12T01:00:00Z  missing_data  character/detail  The requested section was unavailable.`)
+})
+
+test('usage migration keeps old rows and marks each question-limited account once per day', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    db.exec('CREATE TABLE daily_accounts (day INTEGER, account_hash TEXT, PRIMARY KEY (day, account_hash)) WITHOUT ROWID')
+    db.prepare('INSERT INTO daily_accounts VALUES (?, ?)').run(day, 'fixture-a')
+    const storage = {sql, transactionSync: work => work()}
+    const store = new UsageStore(storage)
+    const row = {day, tool: 'character', view: 'detail', outcome: '429:daily_read', client: 'other', durationMs: 1, resultBytes: 0}
+    assert.equal(db.prepare('SELECT SUM(question_limited) AS n FROM daily_accounts').get().n, 0)
+    store.record(row, 'fixture-a')
+    store.record(row, 'fixture-a')
+    store.record({...row, outcome: 'ok'}, 'fixture-a')
+    store.record({...row, outcome: '429:daily_protocol'}, 'fixture-b')
+    store.record(row, 'fixture-c')
+    store.record({...row, day: day + 1}, 'fixture-a')
+    store.record({...row, outcome: '429:edge'}, null)
+    assert.deepEqual(db.prepare('SELECT day, SUM(question_limited) AS n FROM daily_accounts GROUP BY day').all()
+      .map(({day, n}) => [day, n]), [[day, 2], [day + 1, 1]])
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM daily_accounts').get().n, 4)
+    new UsageStore(storage)
+    assert.equal(db.prepare('SELECT SUM(question_limited) AS n FROM daily_accounts').get().n, 3)
+  } finally { db.close() }
+})
+
+test('quota samples are isolated by key, renew after 60 seconds and bound memory', async () => {
+  const {allowQuotaSample} = await import('../server/usage-metrics.mjs')
+  const samples = new Map()
+  assert.equal(allowQuotaSample(samples, 'a', 0), true)
+  assert.equal(allowQuotaSample(samples, 'a', 59_999), false)
+  assert.equal(allowQuotaSample(samples, 'b', 59_999), true)
+  assert.equal(allowQuotaSample(samples, 'a', 60_000), true)
+  assert.equal(allowQuotaSample(samples, 'a', 60_001), false)
+  for (let i = 0; i < 1000; i++) assert.equal(allowQuotaSample(samples, 'fixture-' + i, 60_001), true)
+  assert.equal(samples.size, 1000)
+  assert.equal(samples.has('a'), false)
+  assert.equal(samples.has('b'), false)
+})
+
+test('daily report emits only nonzero quota lines', () => {
+  const metric = (day, outcome) => ({day, tool: 'mcp', view: '-', outcome, bucket: 10, calls: 1})
+  const data = aggregateReport([metric(day, '429:edge'), metric(day + 2, '503:global')],
+    [{day: day + 1, accounts: 1, questionLimitedAccounts: 1}], [], day - 1, day + 2)
+  const output = formatReport(data)
+  assert.equal((output.match(/^  429:/gm) ?? []).length, 2) // daily detail plus overall error outcome
+  assert.equal((output.match(/distinct accounts hit the daily question limit/g) ?? []).length, 1)
+  assert.equal((output.match(/^  503:/gm) ?? []).length, 2)
+  assert.doesNotMatch(output, /0 distinct accounts hit the daily question limit|503: 0 global pool/)
+  assert.match(output, /Repeated refusals are omitted from call and error totals/)
+  assert.doesNotMatch(formatReport(aggregateReport([], [], [], day, day)), /sampled per account/)
+})
+
+test('daily quota breakdown preserves old 429 rows and actual global 503 outcomes', () => {
+  const metrics = [['429', 2], ['429:edge', 14], ['429:daily_read', 9],
+    ['429:daily_protocol', 3], ['429:other', 1], ['503:global', 4]].map(([outcome, calls]) =>
+    ({day, tool: 'character', view: 'detail', outcome, bucket: 10, calls}))
+  const data = aggregateReport(metrics, [{day, accounts: 3, questionLimitedAccounts: 2}], [], day - 1, day)
+  assert.deepEqual(data.daily[1].quota429, {edge: 14, daily_read: 9, daily_protocol: 3, global: 0, other: 1, unknown: 2})
+  assert.equal(data.daily[1].questionLimitedAccounts, 2)
+  assert.equal(data.daily[1].global503, 4)
+  assert.deepEqual(data.outcomes, [['429', 29], ['503', 4]])
+  assert.match(formatReport(data), /429: 14 per-minute \(accounts-minutes\), 9 daily question limit, 3 daily protocol limit, 0 global, 1 other, 2 unknown/)
+  assert.match(formatReport(data), /2 distinct accounts hit the daily question limit/)
+  assert.match(formatReport(data), /503: 4 global pool/)
 })
 
 test('metrics add less than 2 ms locally, including result sizing and scheduling a stalled sink', async () => {

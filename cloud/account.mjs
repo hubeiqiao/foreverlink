@@ -3,9 +3,9 @@ import {LiveState} from '../server/live-do.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
-import {background, clientFamily, startMetric} from '../server/usage-metrics.mjs'
+import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
-import {usageWriter} from './usage.mjs'
+import {usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
@@ -143,6 +143,7 @@ export class CloudAccount extends DurableObject {
   #craftBackoff
   #exempt
   #recentReads = new Map()
+  #quotaSamples = new Map()
 
   constructor(ctx, env) {
     super(ctx, env)
@@ -167,14 +168,16 @@ export class CloudAccount extends DurableObject {
   }
 
   async #publicMarket(request) {
-    const cn = request.region === 'cn'
-    const pending = (cn ? this.#readCnPublicMarket(request) : this.#readPublicMarket(request)).catch(() => [])
+    if (request.region === 'cn') {
+      const cached = await this.#cachedCnPublicMarket(request).catch(() => [])
+      this.ctx.waitUntil(this.#readCnPublicMarket(request).catch(() => []))
+      return cached
+    }
+    const pending = this.#readPublicMarket(request).catch(() => [])
     this.ctx.waitUntil(pending)
-    const cached = cn ? this.#cachedCnPublicMarket(request).catch(() => []) : []
     let timer
     try {
-      return await Promise.race([pending.then(rows => cn && !rows.length ? cached : rows),
-        new Promise(resolve => { timer = setTimeout(() => resolve(cached), cn ? 3000 : 750) })])
+      return await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve([]), 750) })])
     } finally { clearTimeout(timer) }
   }
 
@@ -954,6 +957,7 @@ export class CloudAccount extends DurableObject {
   }
 
   async #mcp(req, url, account, message) {
+    const started = Date.now()
     const call = message?.method === 'tools/call'
     const params = message?.params
     const args = params?.arguments
@@ -992,7 +996,20 @@ export class CloudAccount extends DurableObject {
       return {entry, cache}
     })
     if (admission instanceof Response) {
-      metric?.finish(String(admission.status))
+      const status = String(admission.status)
+      const quotaLane = admission.headers.get('X-Cloud-Quota-Lane')
+      const reason = quotaLane && (await admission.clone().json().catch(() => null))?.error
+      const outcome = status === '429'
+        ? reason === 'daily_request_quota' && quotaLane === 'read' ? '429:daily_read'
+          : reason === 'daily_request_quota' && quotaLane === 'protocol' ? '429:daily_protocol' : '429:other'
+        : status === '503' && reason === 'global_daily_requests' ? '503:global' : status
+      if (metric) metric.finish(outcome)
+      else if (this.env.USAGE && (status === '429' || outcome === '503:global') &&
+        allowQuotaSample(this.#quotaSamples, outcome)) {
+        // Sample protocol-only refusals once per outcome per account per minute.
+        background(waitUntil, () => usageStub(this.env).recordCall({day: utcDay(started), tool: 'mcp', view: '-',
+          outcome, client: client ?? 'other', durationMs: Math.max(0, Date.now() - started), resultBytes: 0}, null))
+      }
       return admission
     }
     if (admission.hit) {

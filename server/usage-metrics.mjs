@@ -22,6 +22,16 @@ export function clientFamily(name) {
   return 'other'
 }
 
+// Limit best-effort refusal telemetry without touching shared storage.
+export function allowQuotaSample(samples, key, now = Date.now()) {
+  const previous = samples.get(key)
+  if (previous !== undefined && now - previous < 60_000) return false
+  samples.delete(key)
+  if (samples.size >= 1000) samples.delete(samples.keys().next().value)
+  samples.set(key, now)
+  return true
+}
+
 export function background(waitUntil, work) {
   const pending = Promise.resolve().then(work).catch(() => {})
   try { waitUntil?.(pending) } catch { /* The write must never affect the caller. */ }

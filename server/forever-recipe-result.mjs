@@ -103,6 +103,10 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   const selected = await load({query: recipeId || itemIdOf(query) ? null : query, recipeId, itemId,
     ...(profession ? {profession: profName(profession, {lang: 'zh'}, db)} : {})}).catch(() => null)
   if (!selected) return original
+  if (selected.pending) {
+    const pending = {status: 'pending', why: 'The Forever recipe lookup is still refreshing. Ask again shortly for verified recipe details.'}
+    return buildCompactResult({...out, foreverRecipe: pending}, options.replacer)
+  }
   if (!selected.recipe) {
     const ambiguous = {...(out.characterObservation ? {characterObservation: out.characterObservation} : {}), status: 'ambiguous', candidates: selected.candidates,
       why: 'Choose the recipe by exact rank or ID after checking its effect.'}

@@ -19,18 +19,26 @@ const route = (tool, view) => view === '-' ? tool : `${tool}/${view}`
 const timing = ({buckets, calls}) => ({p50: percentile(buckets, calls, 0.5),
   p95: percentile(buckets, calls, 0.95), p99: percentile(buckets, calls, 0.99)})
 const latency = value => value === -1 ? Infinity : value
+const quotaLabels = {edge: 'per-minute (accounts-minutes)', daily_read: 'daily question limit', daily_protocol: 'daily protocol limit',
+  global: 'global', other: 'other', unknown: 'unknown'}
+const emptyQuota = () => Object.fromEntries(Object.keys(quotaLabels).map(reason => [reason, 0]))
 
 export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = []) {
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
+    quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
     toolViews: new Map(), buckets: new Map(), stats: new Map()})
-  for (const {day, accounts: count} of accounts) {
-    if (daily.has(day)) daily.get(day).accounts = count
+  for (const {day, accounts: count, questionLimitedAccounts = 0} of accounts) {
+    if (daily.has(day)) Object.assign(daily.get(day), {accounts: count, questionLimitedAccounts})
   }
   const outcomes = new Map()
-  for (const {day, tool, view, outcome, bucket, calls} of metrics) {
+  for (const {day, tool, view, outcome: storedOutcome, bucket, calls} of metrics) {
     const total = daily.get(day)
     if (!total) continue
+    const [outcome, reason] = storedOutcome.split(':', 2)
+    if (outcome === '429') total.quota429[Object.hasOwn(quotaLabels, reason) ? reason : 'unknown'] += calls
+    if (outcome === '503' && reason === 'global') total.global503 += calls
+    if (tool === 'mcp' && (outcome === '429' || storedOutcome === '503:global')) total.sampledQuota = true
     const toolView = route(tool, view)
     const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, invalidArguments: 0,
       pullTimeouts: 0, pullRejected: 0, invalidReasons: new Map(), buckets: new Map()}
@@ -82,9 +90,17 @@ const plain = value => stripVTControlCharacters(String(value ?? '')).replace(/[\
 
 export function formatReport({daily, outcomes, feedback, clients = []}) {
   const lines = ['ForeverLink Cloud usage (UTC)', '']
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = []} of daily) {
+  if (daily.some(row => row.sampledQuota)) {
+    lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
+  }
+  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
+    if (Object.values(quota429).some(Boolean)) {
+      lines.push('  429: ' + Object.entries(quotaLabels).map(([reason, label]) => `${quota429[reason]} ${label}`).join(', '))
+    }
+    if (questionLimitedAccounts) lines.push(`  ${questionLimitedAccounts} distinct accounts hit the daily question limit`)
+    if (global503) lines.push(`  503: ${global503} global pool`)
     for (const [toolView, count] of toolViews) lines.push(`  ${toolView}: ${count}`)
     if (viewStats.length) lines.push('  Views by p95 latency')
     for (const stat of viewStats) {
@@ -128,7 +144,9 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     {sql: `SELECT day, tool, view, outcome, bucket, SUM(calls) AS calls FROM daily_calls
       WHERE day BETWEEN ? AND ? GROUP BY day, tool, view, outcome, bucket`, params: [first, last]},
     {sql: `SELECT day, COUNT(*) AS accounts,
-      EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_invalid') AS hasReasons
+      EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_invalid') AS hasReasons,
+      EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_accounts'
+        AND instr(sql, 'question_limited') > 0) AS hasQuestionLimited
       FROM daily_accounts WHERE day BETWEEN ? AND ? GROUP BY day`, params: [first, last]},
     {sql: 'SELECT timestamp, kind, tool, view, message FROM feedback WHERE timestamp >= ? ORDER BY timestamp DESC, id DESC LIMIT 50',
       params: [new Date(first * dayMs).toISOString()]},
@@ -148,6 +166,14 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       queries: [{sql: 'SELECT day, tool, view, reason, calls FROM daily_invalid WHERE day BETWEEN ? AND ?', params: [first, last]}]})
     if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query invalid argument counts.')
     invalid = unpack(result.results[0])
+  }
+  if (accounts.some(row => row.hasQuestionLimited)) {
+    const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none',
+      queries: [{sql: 'SELECT day, SUM(question_limited) AS questionLimitedAccounts FROM daily_accounts WHERE day BETWEEN ? AND ? GROUP BY day',
+        params: [first, last]}]})
+    if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query question-limited account counts.')
+    const limited = new Map(unpack(result.results[0]).map(row => [row.day, row.questionLimitedAccounts]))
+    for (const row of accounts) row.questionLimitedAccounts = limited.get(row.day) ?? 0
   }
   return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid)
 }

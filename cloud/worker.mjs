@@ -14,7 +14,8 @@ export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
 export {CloudUsage} from './usage.mjs'
-import {clientFamily} from '../server/usage-metrics.mjs'
+import {allowQuotaSample, background, clientFamily, utcDay} from '../server/usage-metrics.mjs'
+import {usageStub} from './usage.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 export {PublicAuctionMarket} from './public-auctions.mjs'
 
@@ -931,7 +932,10 @@ function staticMcp(wire, agent) {
     headers: {...noStore, 'Content-Type': 'application/json; charset=utf-8'}})
 }
 
-async function data(req, env, url) {
+const edgeQuotaSamples = new Map()
+
+async function data(req, env, url, ctx) {
+  const started = Date.now()
   const isMcp = url.pathname === '/mcp'
   const socket = url.pathname === '/live/socket'
   const status = url.pathname === '/live/status'
@@ -947,6 +951,13 @@ async function data(req, env, url) {
   const progress = socket ? 'socket' : status ? 'status' : isMcp ? 'read' : 'upload'
   const edge = socket ? env.SOCKET_RATE : isMcp ? env.MCP_RATE : env.UPLOAD_RATE
   if (edge && !(await edge.limit({key: progress + ':' + proof.account})).success) {
+    if (isMcp && env.USAGE && allowQuotaSample(edgeQuotaSamples, proof.account)) {
+      // The account never sees this refusal. Sample once per account per minute in this isolate.
+      background(pending => ctx?.waitUntil(pending), () => usageStub(env).recordCall({
+        day: utcDay(started), tool: 'mcp', view: '-', outcome: '429:edge', client: clientFamily(req.headers.get('User-Agent')),
+        durationMs: Math.max(0, Date.now() - started), resultBytes: 0,
+      }, null))
+    }
     return rateLimited('edge_rate_limit', isMcp
       ? 'ForeverLink received too many requests in one minute. Do not retry before the Retry-After time.'
       : 'Too many requests. Try again in a minute.', 60)
@@ -1038,10 +1049,10 @@ export default {
     }
   },
 
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const started = Date.now()
     const path = new URL(req.url).pathname
-    const raw = await route(req, env)
+    const raw = await route(req, env, ctx)
     const response = new Response(raw.body, {status: raw.status, statusText: raw.statusText, headers: raw.headers,
       ...(raw.status === 101 ? {webSocket: raw.webSocket} : {})})
     for (const [name, value] of Object.entries(secure)) {
@@ -1067,7 +1078,7 @@ export default {
   },
 }
 
-async function route(req, env) {
+async function route(req, env, ctx) {
   const url = new URL(req.url)
   if (!allowedOrigins(env).has(url.origin)) return empty(404)
   const path = url.pathname
@@ -1114,7 +1125,7 @@ async function route(req, env) {
       const document = metadata(path, url.origin)
       if (document) return document
     }
-    if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url)
+    if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url, ctx)
     if (connectRoutes.has(path)) return path === '/connect/finish' ? await connectFinish(req, env, url) : await companionConnect(req, env, url)
     if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
     if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)

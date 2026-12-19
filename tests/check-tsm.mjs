@@ -109,6 +109,37 @@ assert.equal(loads, 2)
 assert.equal((await cachedReference('EU', async () => { throw Error('offline') }, t0)), null)
 clearReferenceCache()
 
+// Concurrent cold reads share one storage load per region.
+const coldReads = []
+let releaseCold
+const blocked = new Promise(resolve => { releaseCold = resolve })
+const coldLoader = async region => { coldReads.push(region); await blocked; return before }
+const parallel = ['US', 'US', 'EU', 'EU'].map(region => cachedReference(region, coldLoader, t0))
+await Promise.resolve()
+try { assert.deepEqual(coldReads, ['US', 'EU']) }
+finally { releaseCold(); await Promise.all(parallel) }
+clearReferenceCache()
+
+// A timeout keeps the old document and the existing retry window. Shorten the real abort signal for the fixture.
+const originalTimeout = AbortSignal.timeout
+let timeoutMs, sawAbort = false
+AbortSignal.timeout = ms => { timeoutMs = ms; return originalTimeout(5) }
+const storedBeforeTimeout = store.docs.get('US')
+const keepAlive = setTimeout(() => {}, 100)
+try {
+  assert.deepEqual(await refreshReferencePrices({store, now: t0 + 70 * HOUR, regions: ['US'], log,
+    fetchImpl: async (url, init) => {
+      assert.ok(init.signal instanceof AbortSignal)
+      await new Promise((resolve, reject) => init.signal.addEventListener('abort', () => {
+        sawAbort = true; reject(init.signal.reason)
+      }, {once: true}))
+    }}), {US: 'failed'})
+  assert.ok(timeoutMs > 0 && timeoutMs <= 30_000)
+  assert.equal(sawAbort, true)
+  assert.equal(store.docs.get('US'), storedBeforeTimeout)
+  assert.equal(store.metas.get('US').ok, false)
+} finally { AbortSignal.timeout = originalTimeout; clearTimeout(keepAlive) }
+
 // --- Tools: the reference sits beside the player's own quote, never replaces it, and always carries the credit.
 const DAY = 86400
 const now = Date.parse('2026-12-09T20:00:00Z') / 1000

@@ -255,14 +255,16 @@ export class ArmoryCache {
   #store
   #fetch
   #now
+  #waitUntil
   #queue = Promise.resolve()
   #pending = null
   #lookupPending = null
 
-  constructor(store, {fetchImpl, now = () => Date.now()} = {}) {
+  constructor(store, {fetchImpl, now = () => Date.now(), waitUntil} = {}) {
     this.#store = store
     this.#fetch = fetchImpl
     this.#now = now
+    this.#waitUntil = waitUntil
   }
 
   #locked(work) {
@@ -285,7 +287,14 @@ export class ArmoryCache {
 
   #view(saved) {
     if (!saved) return null
-    if (saved.result) return saved.error ? {...saved.result, refresh_error: saved.error} : saved.result
+    if (saved.result) {
+      const result = saved.error ? {...saved.result, refresh_error: saved.error} : saved.result
+      if (this.#waitUntil && result.status === 'known') {
+        const at = Date.parse(result.as_of)
+        return {...result, ageHours: Number.isFinite(at) ? round(Math.max(0, this.#now() - at) / 3600_000) : null}
+      }
+      return result
+    }
     return {status: 'unavailable', retry_after: new Date((saved.attemptAt ?? 0) + ARMORY_WINDOW_MS).toISOString(),
       reason: 'The Armory is read at most once every 30 minutes per account. Ask again after retry_after.'}
   }
@@ -315,13 +324,18 @@ export class ArmoryCache {
       }
       if (!saved) return {done: null}
       const key = linkKey(saved.link)
-      if (this.#pending?.key === key) return {wait: this.#pending.promise}
+      const cached = this.#waitUntil && saved.result?.status === 'known'
+      if (this.#pending?.key === key) return cached ? {done: this.#view(saved)} : {wait: this.#pending.promise}
       const now = this.#now()
       if (Number.isFinite(saved.attemptAt) && now - saved.attemptAt < ARMORY_WINDOW_MS) return {done: this.#view(saved)}
       await this.#store.write({...saved, attemptAt: now})
       const pending = {key}
       pending.promise = this.#refresh(pending, saved.link)
       this.#pending = pending
+      if (cached) {
+        this.#waitUntil(pending.promise.catch(() => {}))
+        return {done: this.#view(saved)}
+      }
       return {wait: pending.promise}
     })
     return step.wait ?? step.done
@@ -333,14 +347,16 @@ export class ArmoryCache {
       if (this.#pending === pending) this.#pending = null
       const saved = await this.#raw()
       if (!sameLink(saved?.link, link)) return unavailable('The linked Armory character changed while its page was loading. Ask again.')
-      if (fresh.status === 'unavailable' && saved.result?.status === 'known') {
+      if (saved.result?.status === 'known' && (fresh.status === 'unavailable' ||
+          (this.#waitUntil && fresh.status === 'not_found'))) {
         const kept = {...saved, error: fresh.reason}
         await this.#store.write(kept)
         return this.#view(kept)
       }
       const {error, ...rest} = saved
-      await this.#store.write({...rest, result: fresh})
-      return fresh
+      const updated = {...rest, result: fresh}
+      await this.#store.write(updated)
+      return this.#view(updated)
     })
   }
 
@@ -414,6 +430,7 @@ export const addonMissing = {status: 'not_connected',
 export function armorySummary(armory) {
   if (!armory) return {...notLinked}
   return {status: armory.status, source: 'armory', as_of: armory.as_of ?? null,
+    ...(Object.hasOwn(armory, 'ageHours') ? {ageHours: armory.ageHours} : {}),
     ...(armory.url ? {url: armory.url} : {}), ...(armory.retry_after ? {retry_after: armory.retry_after} : {}),
     ...(armory.reason ? {reason: armory.reason} : {}), ...(armory.refresh_error ? {refresh_error: armory.refresh_error} : {})}
 }

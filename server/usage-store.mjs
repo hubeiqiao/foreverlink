@@ -12,6 +12,10 @@ export class UsageStore {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_accounts (
       day INTEGER, account_hash TEXT, PRIMARY KEY (day, account_hash)
     ) WITHOUT ROWID`)
+    // Migrate existing usage objects in place. The flag shares the existing daily account row.
+    if (!this.sql.exec('PRAGMA table_info(daily_accounts)').toArray().some(column => column.name === 'question_limited')) {
+      this.sql.exec('ALTER TABLE daily_accounts ADD COLUMN question_limited INTEGER NOT NULL DEFAULT 0')
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_invalid (
       day INTEGER, tool TEXT, view TEXT, reason TEXT, calls INTEGER NOT NULL,
       PRIMARY KEY (day, tool, view, reason)
@@ -41,7 +45,12 @@ export class UsageStore {
         this.sql.exec('INSERT INTO daily_pulls VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET calls = calls + 1',
           row.day, row.tool, row.view, Number(waited), outcome, bucket)
       }
-      this.sql.exec('INSERT OR IGNORE INTO daily_accounts VALUES (?, ?)', row.day, hash)
+      if (hash) {
+        this.sql.exec(`INSERT INTO daily_accounts (day, account_hash, question_limited) VALUES (?, ?, ?)
+          ON CONFLICT DO UPDATE SET question_limited = 1
+          WHERE excluded.question_limited = 1 AND daily_accounts.question_limited = 0`,
+        row.day, hash, Number(row.outcome === '429:daily_read'))
+      }
     })
   }
 

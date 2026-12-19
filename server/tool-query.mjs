@@ -12,7 +12,7 @@ import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
 import {companionNames, companionQuery, companionTools} from './companion-tools.mjs'
 import {cardTool} from './character-card.mjs'
-import {applyArmory, armoryView} from './armory.mjs'
+import {applyArmory, armorySummary, armoryView} from './armory.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {referenceLookup} from './reference-prices.mjs'
 import {raidRecord} from './live-schema.mjs'
@@ -325,6 +325,10 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   else delete input.referenceAsOf
   if (!compact && (applyArmory(name, out, input.armory, args) || (name === 'armory' && input.armory?.status === 'known'))) input.armoryUsed = true
   const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
+  if (name !== 'armory' && name !== 'whoami' && input.armory?.status === 'known' &&
+      Object.hasOwn(input.armory, 'ageHours') && (input.armoryUsed || out.src === 'armory')) {
+    result.armory = armorySummary(input.armory)
+  }
   if (name === 'summary' || name === 'live_status') {
     const records = input.knownCharacters ?? [describeCharacter(input.snapshot, input.live)].filter(Boolean)
     if (records.length) {

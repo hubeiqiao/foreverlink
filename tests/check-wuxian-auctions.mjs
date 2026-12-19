@@ -15,8 +15,8 @@ const quote = (item = 2589, min = 90) => ({item_id: item, min, q1: min + 5, guid
 const itemDoc = (item, house, day, reliable) => ({...stamp(house, day, reliable), view: 'item',
   item_id: item, today: quote(item), sell: {days_of_supply: 1.5}})
 const fixture = (options = {}) => {
-  const map = new Map()
-  const kv = {get: key => map.get(key), put: (key, value) => map.set(key, value), delete: key => map.delete(key),
+  const map = new Map(), writes = []
+  const kv = {get: key => map.get(key), put: (key, value) => { writes.push(key); map.set(key, value) }, delete: key => map.delete(key),
     list: ({prefix}) => new Map([...map].filter(([key]) => key.startsWith(prefix)))}
   let now = start
   const calls = []
@@ -26,7 +26,7 @@ const fixture = (options = {}) => {
       ? {...stamp(args.house), view: 'prices', results: [quote()]}
       : itemDoc(args.item_id, args.house)
   }, () => now)
-  return {cache, calls, map, time: at => { now = at }}
+  return {cache, calls, map, writes, time: at => { now = at }}
 }
 
 test('the MCP client reads JSON and SSE and sends only a numeric item ID and a public house', async () => {
@@ -65,6 +65,44 @@ test('CN caches a reliable quote, caps upstream requests, and retains the last g
   await f.cache.market(key, [2589])
   assert.equal(f.calls.length, 11, 'an unreliable current day does not trigger item retries')
   assert.equal(f.cache.cachedMarket(key, [2589], start + 8 * 24 * AUCTION_HOUR).observedAt, undefined)
+})
+
+test('cold concurrent CN demand shares the house refresh and fills all requested items once', async () => {
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  const f = fixture({reply: async args => {
+    if (args.view === 'prices') {
+      await blocked
+      return {...stamp(args.house), view: 'prices', results: []}
+    }
+    return itemDoc(args.item_id, args.house)
+  }})
+  const first = f.cache.market(key, [2589])
+  const second = f.cache.market(key, [2589, 2590])
+  const cold = f.cache.cachedMarket(key, [2589, 2590])
+  assert.deepEqual(cold.current, {})
+  assert.deepEqual(cold.pendingItems, [2589, 2590])
+  release()
+  await Promise.all([first, second])
+  assert.deepEqual(f.calls.map(call => call.item_id ?? 'house'), ['house', 2589, 2590])
+  assert.deepEqual(f.cache.cachedMarket(key, [2589, 2590]).pendingItems, [])
+  assert.equal(f.map.get('budget').count, 3)
+})
+
+test('CN demand records at most once in five minutes, including detected-house selection', async () => {
+  const f = fixture()
+  await f.cache.market(key, [])
+  const writes = f.writes.length
+  f.time(start + 5 * 60_000 - 1)
+  await f.cache.market(key, [])
+  f.cache.selectMarket(key, [])
+  assert.equal(f.writes.length, writes)
+  assert.equal(f.map.get('house:' + key).demandAt, start)
+  f.time(start + 5 * 60_000)
+  f.cache.selectMarket(key, [])
+  assert.equal(f.writes.length, writes + 1)
+  assert.equal(f.map.get('house:' + key).demandAt, start + 5 * 60_000)
+  assert.equal(f.calls.length, 1)
 })
 
 test('the shared CN budget stops at 300 calls in a Beijing day', async () => {

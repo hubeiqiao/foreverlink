@@ -4,6 +4,7 @@ import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianR
 export const RECIPE_TTL = 30 * AUCTION_DAY
 const prefix = 'recipe-cache:'
 const retryDelay = 15 * 60_000
+const foregroundMs = 2000
 const profession = '附魔'
 const enchantSkill = 333
 const ranks = /^(?:劣质|初级|次级|强效|超强|极效|特效|卓越)/
@@ -205,7 +206,18 @@ export class WuxianRecipeCache {
     })
   }
 
-  async resolve({query, itemId, recipeId, profession: requestedProfession}) {
+  async resolve(request, waitUntil) {
+    const pending = this.#resolve(request)
+    if (!waitUntil) return pending
+    waitUntil(pending)
+    let timer
+    try {
+      return await Promise.race([pending,
+        new Promise(resolve => { timer = setTimeout(() => resolve({pending: true}), foregroundMs) })])
+    } finally { clearTimeout(timer) }
+  }
+
+  async #resolve({query, itemId, recipeId, profession: requestedProfession}) {
     const term = spaces(query)
     const intent = enchantIntent(term)
     if (!itemId && !recipeId && !queryIsPublicName(intent?.query ?? term)) return null

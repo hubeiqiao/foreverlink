@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {ArmoryCache, fetchArmory, loadArmory} from '../server/armory.mjs'
 import worker from '../server/worker.mjs'
+import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {expandResult} from './provenance.mjs'
 
 // Synthetic character only. Never paste a downloaded Armory page or a real character into this file.
@@ -225,6 +226,51 @@ test('caches a missing character for the throttle window', async () => {
   now += windowMs
   assert.equal((await cache.get()).status, 'not_found')
   assert.equal(requests, 2)
+})
+
+test('cloud reads return an aged stored Armory profile while one refresh runs', async () => {
+  const initial = await fetchArmory(link, async () => good())
+  let now = Date.parse(asOf) + windowMs
+  let stored = {link, attemptAt: now - windowMs, result: initial, error: 'Prior refresh failed'}
+  let requests = 0, writes = 0, finish
+  const jobs = []
+  const cache = new ArmoryCache({read: () => stored, write: value => { writes++; stored = value }}, {
+    now: () => now, waitUntil: job => jobs.push(job),
+    fetchImpl: () => { requests++; return new Promise(resolve => { finish = resolve }) },
+  })
+  // Race with a short fixture deadline so the old foreground implementation fails without hanging.
+  const results = await Promise.race([Promise.all([cache.get(), cache.get()]),
+    new Promise(resolve => setTimeout(() => resolve(null), 100))])
+  try {
+    assert.ok(results, 'cached reads must finish even while upstream is blocked')
+    assert.deepEqual(results.map(row => [row.as_of, row.ageHours, row.refresh_error]),
+      Array(2).fill([asOf, 0.5, 'Prior refresh failed']))
+    assert.deepEqual([requests, writes, jobs.length], [1, 1, 1])
+  } finally { finish(new Response('', {status: 503})); await Promise.all(jobs) }
+  const failed = await cache.get()
+  assert.equal(failed.as_of, asOf)
+  assert.match(failed.refresh_error, /HTTP 503/)
+  for (const [name, args] of [['armory', {}], ['whoami', {}], ['character', {section: 'equipment'}]]) {
+    const result = expandResult(callTool(name, args, assembleState(null, null, null, {armory: failed}), now / 1000)).structuredContent
+    const summary = name === 'armory' ? result : name === 'whoami' ? result.sources.armory : result.armory
+    assert.equal(summary.ageHours, 0.5)
+    assert.match(summary.refresh_error, /HTTP 503/)
+  }
+  now += windowMs
+  const stale = await cache.get()
+  assert.equal(stale.ageHours, 1)
+  assert.match(stale.refresh_error, /HTTP 503/)
+  finish(good())
+  await Promise.all(jobs)
+  assert.equal((await cache.get()).refresh_error, undefined)
+  assert.deepEqual([requests, writes], [2, 4])
+  now += windowMs
+  await cache.get()
+  finish(new Response('', {status: 500}))
+  await Promise.all(jobs)
+  const unavailable = await cache.get()
+  assert.equal(unavailable.as_of, asOf)
+  assert.equal(unavailable.refresh_error, notFound)
 })
 
 test('coalesces concurrent cache reads and discards an old response after replacement', async () => {

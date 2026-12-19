@@ -18,6 +18,7 @@ const DROP_AFTER_HOURS = 14 * 24 // a file this old means the source stopped; sh
 const MAX_CSV_BYTES = 8 << 20
 const MAX_STORED_CHARS = 1_800_000 // under the 2 MB Durable Object value limit
 const MEMORY_TTL = HOUR
+const FETCH_TIMEOUT_MS = 15_000
 export const MAX_REFERENCES_PER_CALL = 40
 export const needsReference = new Set(['price', 'price_history', 'professions', 'craft_plan', 'vendor_flips', 'inventory_lookup'])
 const COLUMNS = ['itemId', 'marketValue', 'historical', 'avgSalePrice', 'saleRate', 'soldPerDay', 'updatedAt']
@@ -83,7 +84,8 @@ export async function refreshReferencePrices({store, fetchImpl = (...args) => fe
       if (Number.isFinite(meta.checkedAt) && now - meta.checkedAt < wait) { outcome[region] = 'fresh'; continue }
       let doc = null
       try {
-        const response = await fetchImpl(referenceUrl(region), {headers: {'User-Agent': USER_AGENT, Accept: 'text/csv'}})
+        const response = await fetchImpl(referenceUrl(region), {signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          headers: {'User-Agent': USER_AGENT, Accept: 'text/csv'}})
         if (!response.ok) throw Error('HTTP ' + response.status)
         if (Number(response.headers.get('Content-Length')) > MAX_CSV_BYTES) throw Error('file too large')
         const text = await response.text()
@@ -121,21 +123,29 @@ export async function refreshReferencePrices({store, fetchImpl = (...args) => fe
 
 // One parsed copy per region per isolate, re-read from storage at most once an hour.
 const memory = new Map()
+const inFlight = new Map()
 export async function cachedReference(region, load, now = Date.now()) {
   const held = memory.get(region)
   if (held && now - held.at < MEMORY_TTL) return held.doc
-  let doc = held?.doc ?? null
-  try {
-    const raw = await load(region)
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-    doc = parsed?.items && parsed.updatedAt ? parsed : null
-  } catch {
-    // Keep the copy already in memory, if any.
+  if (inFlight.has(region)) return inFlight.get(region)
+  const pending = Promise.resolve().then(async () => {
+    let doc = held?.doc ?? null
+    try {
+      const raw = await load(region)
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+      doc = parsed?.items && parsed.updatedAt ? parsed : null
+    } catch {
+      // Keep the copy already in memory, if any.
+    }
+    if (inFlight.get(region) === pending) memory.set(region, {at: now, doc})
+    return doc
+  })
+  inFlight.set(region, pending)
+  try { return await pending } finally {
+    if (inFlight.get(region) === pending) inFlight.delete(region)
   }
-  memory.set(region, {at: now, doc})
-  return doc
 }
-export const clearReferenceCache = () => memory.clear()
+export const clearReferenceCache = () => { memory.clear(); inFlight.clear() }
 
 const fresh = quote => quote && quote.kind !== 'last_seen' && quote.current !== false && quote.stale !== true
 

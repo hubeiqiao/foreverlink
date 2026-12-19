@@ -10,6 +10,7 @@ import {WuxianRecipeCache} from '../server/wuxian-recipes.mjs'
 
 const indexInterval = AUCTION_DAY
 const historyHours = 24
+const demandInterval = 5 * 60_000
 const indexKey = region => 'market-index:' + region
 const emptyRun = () => ({attempted: 0, refreshed: 0, unchanged: 0, failed: 0, unmapped: 0,
   oldestAgeMinutes: null, newestAgeMinutes: null})
@@ -25,12 +26,13 @@ export class PublicAuctionMarket extends DurableObject {
   #cron
   #cn
   #recipes
+  #historySql
 
   #wuxian() { return this.#cn ??= new WuxianAuctionCache(this.ctx.storage.kv) }
 
   foreverRecipe(request) {
     this.#recipes ??= new WuxianRecipeCache(this.ctx.storage.kv)
-    return this.#recipes.resolve(request)
+    return this.#recipes.resolve(request, pending => this.ctx.waitUntil(pending))
   }
 
   cnMarket(key, items, scan) {
@@ -64,7 +66,7 @@ export class PublicAuctionMarket extends DurableObject {
       const old = kv.get(stored)
       const mapping = kv.get(indexKey(slot.region))?.houses
       const id = mapping?.[slot.ruleset + '/' + slot.side] ?? null
-      if (!old || old.id !== id || old.demandAt !== now) kv.put(stored, {...old, demandAt: now, id})
+      if (!(old?.demandAt > now - demandInterval)) kv.put(stored, {...old, demandAt: now, id})
       if (id && items.length) reads.push(this.#house(slot.region, id).quotes(items, days, now, sell)
         .then(quotes => quotes && {...slot, ...quotes}))
     }
@@ -171,13 +173,14 @@ export class PublicAuctionMarket extends DurableObject {
   }
 
   #initHistory() {
+    if (this.#historySql) return this.#historySql
     const {sql} = this.ctx.storage
     sql.exec(`CREATE TABLE IF NOT EXISTS auction_snapshots (
       observed INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, modified INTEGER, daily INTEGER NOT NULL)`)
     sql.exec(`CREATE TABLE IF NOT EXISTS auction_summaries (
       observed INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY (observed, first)) WITHOUT ROWID`)
-    return sql
+    return this.#historySql = sql
   }
 
   #prune(now) {

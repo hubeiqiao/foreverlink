@@ -94,6 +94,28 @@ const options = {
           return JSON.stringify({cache: Object.fromEntries(kv.list()), snapshots: sql.exec('SELECT * FROM auction_snapshots').toArray(),
             summary: sql.exec('SELECT data FROM auction_summaries').toArray()})
         }
+        async fixtureDemandThrottle(at) {
+          const originalNow = Date.now
+          const key = 'us/pvp/alliance'
+          try {
+            const snapshots = []
+            for (const time of [at, at + 1, at + 299999, at + 300000]) {
+              Date.now = () => time
+              await this.market([key], [], 1)
+              snapshots.push(this.ctx.storage.kv.get('d:' + key).demandAt)
+            }
+            return snapshots
+          } finally { Date.now = originalNow }
+        }
+        fixtureHistorySetup() {
+          const statements = []
+          const fake = new AuctionMarket(this.ctx, this.env)
+          Object.defineProperty(fake, 'ctx', {value: {storage: {kv: {get: () => undefined},
+            sql: {exec: statement => { statements.push(statement); return {toArray: () => []} }}}}})
+          fake.quotes([2], 1)
+          fake.quotes([2], 1)
+          return statements.filter(statement => statement.startsWith('CREATE TABLE')).length
+        }
         fixtureAuctionDemand() {
           return JSON.stringify(Object.fromEntries([...this.ctx.storage.kv.list({prefix: 'd:'})].map(([key, value]) => [key.slice(2), value])))
         }
@@ -116,7 +138,7 @@ const options = {
         pullRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_pulls').toArray() }
         seedExpired() {
           const old = Math.floor(Date.now() / 86400000) - 31
-          this.ctx.storage.sql.exec('INSERT INTO daily_accounts VALUES (?, ?)', old, 'expired')
+          this.ctx.storage.sql.exec('INSERT INTO daily_accounts (day, account_hash) VALUES (?, ?)', old, 'expired')
           this.ctx.storage.sql.exec("INSERT INTO daily_pulls VALUES (?, 'character', 'detail', 1, 'timeout', 2500, 1)", old)
         }
         pruneForTest() { return super.alarm() }
@@ -139,6 +161,9 @@ const options = {
               const response = await worker.fetch(new Request(new URL('/register', req.url), req), env, ctx)
               return Response.json({status: response.status, messages})
             } finally { console.warn = warn }
+          }
+          if (env.FIXTURE_BLOCK_MCP === '1' && new URL(req.url).pathname === '/mcp') {
+            return worker.fetch(req, {...env, ACCOUNTS: null, MCP_RATE: {limit: async () => ({success: false})}}, ctx)
           }
           if (env.FIXTURE_BLOCK_CONNECT === '1') {
             return worker.fetch(req, {...env, ACCOUNTS: null, REGISTRY: null, CONNECT_RATE: {limit: async () => ({success: false})}}, ctx)
@@ -508,6 +533,16 @@ await test('a split market capture prices profession reagents even without anoth
 }))
 
 const auctionBindings = {...options.durableObjects, PUBLIC_AUCTIONS: {className: 'PublicAuctionMarket', useSQLite: true}}
+await test('public demand timestamps are written at most once in five minutes per key', () => runtime(async f => {
+  const at = Date.now()
+  const coordinator = await f.auction('fixture-demand-throttle')
+  assert.deepEqual(await coordinator.fixtureDemandThrottle(at), [at, at, at, at + 300000])
+}, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {durableObjects: auctionBindings}))
+
+await test('public history tables initialize once per object instance', () => runtime(async f => {
+  const house = await f.auction('fixture-history-setup')
+  assert.equal(await house.fixtureHistorySetup(), 2, 'two table statements once per instance')
+}, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {durableObjects: auctionBindings}))
 await runtime(async f => {
   const account = await f.signUp()
   const put = (scanAt, generation) => f.put('/snapshot', account.upload_token, {
@@ -701,6 +736,7 @@ await runtime(async f => {
 console.log('Public auction OAuth, demand cron, retention, pricing views, and feature-off behavior passed.')
 
 const cnCalls = []
+const cnGate = Promise.withResolvers()
 const cnCollected = new Date(Date.now() - 2 * 60_000 + 8 * 3600_000).toISOString().slice(0, 16)
 const cnDay = cnCollected.slice(0, 10)
 const cnCollection = '北京时间 ' + cnCollected.replace('T', ' ')
@@ -730,16 +766,34 @@ await runtime(async f => {
   const neutral = await call(tokens.access_token, {item: '500', house: 'neutral'})
   assert.equal(neutral.houses[0].status, 'unavailable')
   assert.equal(cnCalls.length, 0)
-  const first = await call(tokens.access_token, {item: '500'})
+  const cold = call(tokens.access_token, {item: '500'})
+  let first
+  try {
+    first = await Promise.race([cold, new Promise(resolve => setTimeout(() => resolve(null), 1200))])
+    assert.ok(first, 'CN cold read must return while provider refresh is blocked')
+    assert.deepEqual(first.houses[0].pendingItems, [500])
+    assert.deepEqual(first.houses[0].items, [])
+  } finally { cnGate.resolve(); await cold }
   assert.equal(first.source, '无限图鉴 wuxianwow.com')
   assert.equal(first.link, 'https://wuxianwow.com/ah?h=pvp-alliance')
   assert.equal(first.houses[0].label, 'PvP · Alliance (assumed)')
-  assert.equal(first.houses[0].items[0].preferred, 'ownScan')
-  assert.equal(first.houses[0].items[0].sourceTurnover.daysOfSupply, 1.5)
+  const coordinator = await f.auction('wuxian-auctions')
+  // Poll shared storage, not repeated user calls, until the queued quote finishes.
+  for (let i = 0; i < 100; i++) {
+    if ((await coordinator.cnCachedMarket('cn/pvp/alliance', [500])).current[500]) break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  const warm = await call(tokens.access_token, {item: '500', days: 6})
+  assert.equal(warm.houses[0].items[0].preferred, 'ownScan')
+  assert.equal(warm.houses[0].items[0].sourceTurnover.daysOfSupply, 1.5)
   assert.equal(first.houses[1].reason, 'Not available from public source')
   assert.equal((await f.request('/__fixture_cron')).status, 204)
   let detected
-  for (let i = 0; i < 4; i++) detected = await call(tokens.access_token, {item: '500', days: i + 1})
+  for (let i = 0; i < 8; i++) {
+    detected = await call(tokens.access_token, {item: '500', days: i + 10})
+    if (detected.link.includes('normal-alliance') && detected.houses[0].items.length) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
   assert.equal(detected.link, 'https://wuxianwow.com/ah?h=normal-alliance')
   assert.equal(detected.houses[0].label, 'Normal · Alliance (detected from your scan)')
   assert.equal(detected.houses[0].items[0].min, 100)
@@ -762,6 +816,7 @@ await runtime(async f => {
     assert.equal(rpc.params.name, 'auction_house')
     const args = rpc.params.arguments
     cnCalls.push(args)
+    await cnGate.promise
     const price = house => house === 'normal-alliance' ? 100 : 300
     const stamp = {outcome: 'ok', house: cnHouse(args.house), reliable: true, snapshot_day: cnDay,
       snapshot: {day: cnDay, collected_at: cnCollection, listings: 100, items_on_sale: 16}}
@@ -1818,6 +1873,51 @@ async function seedExemptAccount(f) {
   return {upload_token: upload.value}
 }
 
+const quotaUsageBindings = {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}
+async function quotaRows(f, count) {
+  const stub = await f.usage()
+  for (let i = 0; i < 50; i++) {
+    const rows = await stub.usageRows()
+    if (rows.daily_calls.filter(row => /^(429|503)/.test(row.outcome)).reduce((n, row) => n + row.calls, 0) === count) return rows
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.fail('Missing quota metrics')
+}
+
+await test('edge MCP refusal floods record one sample per account without account access', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  for (let i = 0; i < 2; i++) {
+    const owner = await f.signUp()
+    const tokens = await f.link(owner, client)
+    for (let j = 0; j < 10; j++) {
+      assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 429)
+    }
+  }
+  await new Promise(resolve => setTimeout(resolve, 100))
+  const rows = await quotaRows(f, 2)
+  assert.equal(rows.daily_calls.find(row => row.outcome === '429:edge')?.calls, 2)
+  assert.equal(rows.daily_accounts.length, 0)
+}, {FIXTURE_BLOCK_MCP: '1'}, quotaUsageBindings))
+
+await test('daily quota reasons include protocol methods and deduplicate limited accounts', () => runtime(async f => {
+  const client = await (await f.register(callbacks[0])).json()
+  for (let i = 0; i < 2; i++) {
+    const owner = await f.signUp()
+    const tokens = await f.link(owner, client)
+    const stub = await f.account(owner.account_id)
+    await stub.expire('usage', {day: Math.floor(Date.now() / day), read: 1, protocol: 1})
+    for (let j = 0; j < 2; j++) {
+      assert.equal((await f.mcp(tokens.access_token, 'tools/call', sources)).status, 429)
+      assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 429)
+    }
+  }
+  await new Promise(resolve => setTimeout(resolve, 100))
+  const rows = await quotaRows(f, 6)
+  assert.equal(rows.daily_calls.filter(row => row.outcome === '429:daily_read').reduce((n, row) => n + row.calls, 0), 4)
+  assert.equal(rows.daily_calls.filter(row => row.outcome === '429:daily_protocol').reduce((n, row) => n + row.calls, 0), 2)
+  assert.equal(rows.daily_accounts.filter(row => row.question_limited === 1).length, 2)
+}, {CLOUD_DAILY_QUESTIONS: '1', CLOUD_DAILY_PROTOCOL: '1'}, quotaUsageBindings))
+
 await test('only tool calls spend questions and protocol has its own daily limit', () => runtime(async f => {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
@@ -1913,6 +2013,11 @@ await test('free accounts share each service-wide budget and other plans are not
   const protocolQuota = await protocolCapped.json()
   assert.equal(protocolQuota.error, 'global_daily_requests')
   assert.match(protocolQuota.error_description, /ForeverLink daily service-wide protocol request limit/)
+  for (let i = 0; i < 5; i++) assert.equal((await f.mcp(c, 'ping')).status, 503)
+  // The same account can still record a different refusal outcome within the window.
+  await (await f.account(other.account_id)).expire('usage', {day: Math.floor(Date.now() / day), protocol: 2000})
+  assert.equal((await f.mcp(c, 'ping')).status, 429)
+  assert.equal((await f.mcp(c, 'ping')).status, 429)
   assert.equal((await f.mcp(a, 'ping')).status, 200)
 
   assert.equal((await f.mcp(b, 'tools/call', sources)).status, 200)
@@ -1923,7 +2028,12 @@ await test('free accounts share each service-wide budget and other plans are not
   assert.equal(questionQuota.error, 'global_daily_requests')
   assert.match(questionQuota.error_description, /service-wide question limit.*Do not retry before the Retry-After time/)
   assert.equal((await f.mcp(a, 'tools/call', sources, exemptId)).status, 200)
-}, {...exemptVars, CLOUD_GLOBAL_DAILY_QUESTIONS: '1', CLOUD_GLOBAL_DAILY_PROTOCOL: '1', CLOUD_GLOBAL_DAILY_UPLOADS: '1'}))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  const rows = await quotaRows(f, 3)
+  assert.equal(rows.daily_calls.filter(row => row.outcome === '429:daily_protocol').reduce((n, row) => n + row.calls, 0), 1)
+  assert.equal(rows.daily_calls.filter(row => row.outcome === '503:global').reduce((n, row) => n + row.calls, 0), 2)
+  assert.equal(rows.daily_accounts.filter(row => row.question_limited === 1).length, 0)
+}, {...exemptVars, CLOUD_GLOBAL_DAILY_QUESTIONS: '1', CLOUD_GLOBAL_DAILY_PROTOCOL: '1', CLOUD_GLOBAL_DAILY_UPLOADS: '1'}, quotaUsageBindings))
 
 await test('global byte budget is shared across free accounts', async () => {
   const bytes = Buffer.byteLength(JSON.stringify(fixtures.a))

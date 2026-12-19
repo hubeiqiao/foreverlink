@@ -37,7 +37,7 @@ const input = () => assembleState({region: 'US', characters: [{id: owner, factio
   }}},
 })
 const mcp = input => ({jsonrpc: '2.0', id: 1, result: {content: [{type: 'text', text: JSON.stringify(input)}]}})
-function fixture() {
+function fixture(beforeFetch = async () => {}) {
   const map = new Map()
   const kv = {get: key => map.get(key), put: (key, value) => map.set(key, value), delete: key => map.delete(key),
     list: ({prefix}) => new Map([...map].filter(([key]) => key.startsWith(prefix)))}
@@ -46,6 +46,7 @@ function fixture() {
   const fetchImpl = async (url, req) => {
     assert.equal(req.headers['User-Agent'], 'ForeverLink (+https://github.com/hubeiqiao/foreverlink)')
     const path = new URL(url).pathname
+    await beforeFetch(path)
     calls.push(path === '/mcp' ? JSON.parse(req.body).params : path)
     if (path === '/mcp') {
       const {name, arguments: args} = calls.at(-1)
@@ -156,6 +157,34 @@ test('the catalog and recipe pages coalesce, survive cache recreation and obey t
   f.time(start + RECIPE_TTL + 1)
   await f.run({view: 'craft', recipe: 'Cloak - Lesser Agility'})
   assert.equal(f.calls.length, first + 5)
+})
+
+test('cloud recipe resolution has one foreground deadline and completes the cache in the background', async () => {
+  let release, entered
+  const blocked = new Promise(resolve => { release = resolve })
+  const secondPage = new Promise(resolve => { entered = resolve })
+  let catalogPages = 0
+  const f = fixture(async path => {
+    if (path !== '/mcp') return
+    if (++catalogPages === 1) await new Promise(resolve => setTimeout(resolve, 1100))
+    if (catalogPages === 2) { entered(); await blocked }
+  })
+  const jobs = []
+  const resolver = {resolve: request => f.cache.resolve(request, job => jobs.push(job))}
+  const args = {view: 'craft', recipe: 'Cloak - Lesser Agility'}
+  const answer = f.run(args, input(), resolver)
+  const deadline = new Promise(resolve => setTimeout(() => resolve(null), 2600))
+  await secondPage
+  try {
+    const result = await Promise.race([answer, deadline])
+    assert.ok(result, 'the foreground must finish before the second page returns')
+    assert.equal(result.structuredContent.foreverRecipe.status, 'pending')
+    assert.equal(result.structuredContent.status, 'unknown')
+    assert.equal(jobs.length, 1)
+  } finally { release(); await Promise.all(jobs) }
+  const calls = f.calls.length
+  assert.equal((await f.run(args, input(), resolver)).structuredContent.plans[0].recipeId, 7667)
+  assert.equal(f.calls.length, calls, 'the complete recipe and sibling pages were cached')
 })
 
 test('US public market estimates fallback reagents alongside the owner cost', async () => {

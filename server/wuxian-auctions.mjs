@@ -8,6 +8,7 @@ export const CN_AUCTION_STALE = 36 * AUCTION_HOUR
 export const CN_AUCTION_MAX_AGE = 7 * AUCTION_DAY
 export const CN_MATCH_ITEMS = 24
 const refreshInterval = 6 * AUCTION_HOUR
+const demandInterval = 5 * 60_000
 const rulesets = ['pvp', 'normal', 'rp']
 const factions = ['alliance', 'horde']
 const validCount = value => Number.isSafeInteger(value) && value >= 0
@@ -63,6 +64,7 @@ const inWindow = (stamp, now) => stamp && now - stamp.observedAt <= CN_AUCTION_M
 // so concurrent requests share one Beijing-day budget without holding an input gate over vendor I/O.
 export class WuxianAuctionCache {
   #cooldown = new Map()
+  #houseRefreshes = new Map()
 
   constructor(kv, fetchAuction = readWuxianAuction, clock = Date.now) {
     this.kv = kv
@@ -73,6 +75,10 @@ export class WuxianAuctionCache {
   #meta(key) { return this.kv.get('house:' + key) ?? {good: [], rejected: {}} }
 
   #mark(key, fields) { this.kv.put('house:' + key, {...this.#meta(key), ...fields}) }
+
+  #demand(key, now) {
+    if (!(this.#meta(key).demandAt > now - demandInterval)) this.#mark(key, {demandAt: now})
+  }
 
   #recordStamp(key, stamp) {
     const state = this.#meta(key)
@@ -133,8 +139,10 @@ export class WuxianAuctionCache {
 
   async #refresh(slot, permit) {
     const now = this.clock()
+    const pending = this.#houseRefreshes.get(slot.key)
+    if (pending) { await pending; return false }
     if (this.#meta(slot.key).checkedAt > now - refreshInterval) return false
-    return this.#request('house:' + slot.key, permit, async () => {
+    const refresh = this.#request('house:' + slot.key, permit, async () => {
       this.#mark(slot.key, {checkedAt: now})
       const payload = await this.fetchAuction({house: slot.vendor, view: 'prices', limit: 1})
       const stamp = snapshotOf(payload, slot, this.clock())
@@ -146,6 +154,8 @@ export class WuxianAuctionCache {
         if (quote) this.#saveItem(slot.key, top.item_id, stamp, quote)
       }
     })
+    this.#houseRefreshes.set(slot.key, refresh)
+    try { return await refresh } finally { this.#houseRefreshes.delete(slot.key) }
   }
 
   async #readItem(slot, item, permit) {
@@ -211,7 +221,7 @@ export class WuxianAuctionCache {
     const slot = wuxianAuctionSlot(key)
     if (!slot) return {}
     const now = this.clock()
-    this.#mark(key, {demandAt: now})
+    this.#demand(key, now)
     const permit = {remaining: 10}
     await this.#refresh(slot, permit)
     const wanted = [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
@@ -254,7 +264,7 @@ export class WuxianAuctionCache {
 
   selectMarket(key, items) {
     if (!wuxianAuctionSlot(key)) return null
-    this.#mark(key, {demandAt: this.clock()})
+    this.#demand(key, this.clock())
     return this.cachedMarket(key, items)
   }
 
