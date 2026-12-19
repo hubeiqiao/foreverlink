@@ -14,7 +14,7 @@ from snapshot import snapshot
 import live
 
 root = Path(sys.argv[1])
-commit = '288412e39082c34d2d19fbccf83a8df4a5c32520'
+commit = '11e0da1811c1c067bdda24469dcd65f35db720a6'
 archive = subprocess.check_output(['git', 'archive', '--format=zip', commit, 'server', 'data'],
                                   cwd=pinned_repo(commit, root))
 with zipfile.ZipFile(io.BytesIO(archive)) as files:
