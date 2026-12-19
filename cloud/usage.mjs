@@ -14,6 +14,12 @@ export function usageWriter(env, account, feedback = false) {
   }
 }
 
+// A distinct daily salt keeps upload counters separate from questions and feedback.
+export async function recordUpload(env, identity, kind, bytes = 0, day = utcDay()) {
+  const hash = await accountHash(env.CLOUD_USAGE_SALT ?? env.CLOUD_SIGNING_KEY, identity, 'uploads:' + day)
+  await usageStub(env).recordUpload({day, kind, bytes}, hash)
+}
+
 export class CloudUsage extends DurableObject {
   #store = new UsageStore(this.ctx.storage)
   #day
@@ -29,6 +35,11 @@ export class CloudUsage extends DurableObject {
   async recordCall(row, hash) {
     await this.#retain()
     this.#store.record(row, hash)
+  }
+
+  async recordUpload(row, hash) {
+    await this.#retain()
+    this.#store.recordUpload(row, hash)
   }
 
   async saveFeedback(row, hash) {

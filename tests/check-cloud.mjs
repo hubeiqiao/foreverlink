@@ -18,7 +18,8 @@ import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import explorationCatalog from '../data/exploration.json' with {type: 'json'}
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 import {expandResult} from './provenance.mjs'
-import {credential, mac, redirectProvider} from '../cloud/protocol.mjs'
+import {pythonWithInput} from './python-input.mjs'
+import {byteLimit, credential, mac, redirectProvider} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
@@ -28,6 +29,7 @@ const folder = resolve(project, '.wrangler/cloud/dry-run')
 const host = 'https://cloud.fixture.example'
 const callbacks = ['https://chatgpt.com/connector_platform_oauth_redirect', 'https://claude.ai/api/mcp/auth_callback']
 const day = 86400_000
+const fixedLimits = {FIXTURE_FIXED_LIMITS: '1'}
 const verifier = 'Z'.repeat(55)
 const sha = value => createHash('sha256').update(value).digest('base64url')
 const auth = token => ({Authorization: 'Bearer ' + token})
@@ -135,6 +137,7 @@ const options = {
           return Object.fromEntries(['daily_calls', 'daily_accounts', 'daily_invalid', 'feedback'].map(table =>
             [table, this.ctx.storage.sql.exec('SELECT * FROM ' + table).toArray()]))
         }
+        uploadRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_uploads').toArray() }
         pullRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_pulls').toArray() }
         seedExpired() {
           const old = Math.floor(Date.now() / 86400000) - 31
@@ -171,12 +174,24 @@ const options = {
           if (env.FIXTURE_BLOCK_CONNECT === '1') {
             return worker.fetch(req, {...env, ACCOUNTS: null, REGISTRY: null, CONNECT_RATE: {limit: async () => ({success: false})}}, ctx)
           }
-          return worker.fetch(req, env, ctx)
+          const response = await worker.fetch(req, env, ctx)
+          // A Content-Length rejection can close workerd's loopback socket mid-upload (EPIPE).
+          if (response.status === 413 && !req.bodyUsed) await req.arrayBuffer()
+          return response
         },
       }
       export class CloudAccount extends Account {
-        livePullDeadline(finish) {
-          if (this.env.FIXTURE_CONTROLLED_PULL !== '1') return super.livePullDeadline(finish)
+        liveReconnectDeadline(finish, budget) {
+          this.reconnects = (this.reconnects ?? 0) + 1
+          this.reconnectBudget = budget
+          return super.liveReconnectDeadline(finish, budget)
+        }
+        fixtureDeadlines() {
+          return {waits: this.reconnects ?? 0, wait: this.reconnectBudget, pull: this.pullBudget}
+        }
+        livePullDeadline(finish, budget) {
+          this.pullBudget = budget
+          if (this.env.FIXTURE_CONTROLLED_PULL !== '1') return super.livePullDeadline(finish, budget)
           this.expirePull = finish
           return () => { this.expirePull = null }
         }
@@ -339,13 +354,32 @@ const options = {
           const rows = this.ctx.storage.sql.exec('SELECT v FROM live WHERE k GLOB ? ORDER BY k', prefix + '*').toArray()
           return JSON.parse(rows.map(row => row.v).join(''))
         }
+        legacyCaptureMarker() {
+          // Keep the heavy legacy capture inside the object instead of proxying it all over RPC.
+          return JSON.stringify(this.readLive('s')).match(/!FLK[12]:|PrivatePlayer|999002|888001/)?.[0] ?? null
+        }
       }
       export class CloudRegistry extends Registry {
+        // Keep seeds, attempts and assertions in one quota window, even across a minute boundary.
+        // These registry operations are synchronous. Restore the clock before yielding to other work.
+        #limitTime = Date.now()
+        #withLimitTime(run) {
+          if (!this.env.FIXTURE_FIXED_LIMITS) return run()
+          const now = Date.now
+          try {
+            Date.now = () => this.#limitTime
+            return run()
+          } finally { Date.now = now }
+        }
+        limit(...args) { return this.#withLimitTime(() => super.limit(...args)) }
+        probePair(...args) { return this.#withLimitTime(() => super.probePair(...args)) }
+        createConnect(...args) { return this.#withLimitTime(() => super.createConnect(...args)) }
+
         expireConnect(id) { this.ctx.storage.sql.exec('UPDATE connect_transactions SET expires = 0, retain_until = 0 WHERE id = ?', id) }
         connectCount() { return this.ctx.storage.sql.exec('SELECT count(*) AS n FROM connect_transactions').one().n }
         connectRecord(id) { return this.ctx.storage.sql.exec('SELECT * FROM connect_transactions WHERE id = ?', id).toArray()[0] }
         seedConnectLimit(key, count) {
-          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO connect_limits VALUES (?, ?, ?)', key, Math.floor(Date.now() / 60000), count)
+          this.ctx.storage.sql.exec('INSERT OR REPLACE INTO connect_limits VALUES (?, ?, ?)', key, Math.floor(this.#limitTime / 60000), count)
         }
         dropNextConnectConfirmation() { this.dropConfirm = true }
         confirmConnect(...args) {
@@ -370,21 +404,21 @@ const options = {
           return this.ctx.storage.sql.exec('SELECT expires FROM records WHERE key = ?', 'client:' + id).one().expires
         }
         seedPairFailures(count) {
-          const minute = Math.floor(Date.now() / 60000)
+          const minute = Math.floor(this.#limitTime / 60000)
           this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
             'limit:pair:' + minute, (minute + 1) * 60000, count)
         }
         pairFailures() {
-          const key = 'limit:pair:' + Math.floor(Date.now() / 60000)
+          const key = 'limit:pair:' + Math.floor(this.#limitTime / 60000)
           return this.ctx.storage.sql.exec('SELECT value FROM records WHERE key = ?', key).one().value
         }
         seedSignupTotal(count) {
-          const day = Math.floor(Date.now() / 86400000)
+          const day = Math.floor(this.#limitTime / 86400000)
           this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
             'limit:signup:' + day, (day + 1) * 86400000, count)
         }
         seedRegistrationTotal(count) {
-          const minute = Math.floor(Date.now() / 60000)
+          const minute = Math.floor(this.#limitTime / 60000)
           this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records VALUES (?, ?, ?, NULL)',
             'limit:register:' + minute, (minute + 1) * 60000, count)
         }
@@ -424,7 +458,12 @@ async function runtime(run, vars = {}, extra = {}) {
     ? (extra.forumFixture?.(request) ?? new Response(null, {status: 503})) : outbound(request)
   delete config.forumFixture
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config)
-  const at = (origin, path, init) => mf.dispatchFetch(origin + path, {redirect: 'manual', ...init})
+  const at = async (origin, path, init) => {
+    const response = await mf.dispatchFetch(origin + path, {redirect: 'manual', ...init})
+    // Miniflare wraps Undici's stream. Its original Response can be collected and cancel
+    // the stream during an unrelated await. Read it now, preserving bodyless responses and sockets.
+    return response.body === null ? response : new Response(await response.arrayBuffer(), response)
+  }
   const request = (path, init) => at(host, path, init)
   const post = (path, body, headers = {}, type = 'application/x-www-form-urlencoded') =>
     request(path, {method: 'POST', body, headers: {'Content-Type': type, ...headers}})
@@ -510,7 +549,8 @@ async function runtime(run, vars = {}, extra = {}) {
     const reconfigure = overrides => mf.setOptions(convertV4MiniflareOptions({
       ...config, bindings: {...config.bindings, ...overrides},
     }))
-    await run({at, request, reconfigure, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry, usage, auction})
+    const {origin} = await mf.ready
+    await run({origin, at, request, reconfigure, post, fieldPost, signUp, pair, put, mcp, register, flow, submit, preview, confirm, approve, callbackCode, exchange, refresh, link, account, registry, usage, auction})
   } finally { await mf.dispose() }
 }
 
@@ -1843,7 +1883,7 @@ await test('registration limits IPv6 /64, preserves IPv4 addresses and ignores t
   assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '2001:db8:0:2::1'})).status, 201)
   assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '192.0.2.1'})).status, 201)
   assert.equal((await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '192.0.2.2'})).status, 201)
-}))
+}, fixedLimits))
 
 await test('signup combines a /64 limit with a higher global ceiling', () => runtime(async f => {
   await (await f.registry()).seedSignupTotal(500)
@@ -1851,7 +1891,7 @@ await test('signup combines a /64 limit with a higher global ceiling', () => run
   for (let i = 1; i <= 5; i++) assert.equal((await f.post('/v1/accounts', undefined, address(i))).status, 201)
   assert.equal((await f.post('/v1/accounts', undefined, address(6))).status, 429)
   assert.equal((await f.post('/v1/accounts', undefined, {'CF-Connecting-IP': '2001:db8:321:2::1'}, {CLOUD_SIGNUP_DAILY: '1500'})).status, 201)
-}, {CLOUD_SIGNUP_DAILY: '1500'}))
+}, {...fixedLimits, CLOUD_SIGNUP_DAILY: '1500'}))
 
 await test('global pairing failure backoff preserves valid attempts from another prefix', () => runtime(async f => {
   const account = await f.signUp()
@@ -1870,7 +1910,7 @@ await test('global pairing failure backoff preserves valid attempts from another
   assert.ok(Number(capped.headers.get('Retry-After')) > 0)
   const good = await f.approve(flow, code, {'CF-Connecting-IP': '2001:db8:40:2::1'})
   assert.equal(good.status, 302)
-}))
+}, fixedLimits))
 
 const reviewCode = 'REVW2345'
 const reviewAccountId = 'review-fixture-account'
@@ -2013,7 +2053,7 @@ await test('wrong reviewer codes fail and count toward the pairing limit', () =>
   // A forged ticket for the reviewer hash is refused, and requests from another origin are rejected.
   assert.equal((await f.confirm(flow, 'A'.repeat(43) + '.' + 'B'.repeat(43))).status, 403)
   assert.equal((await f.submit(flow, reviewCode, 'https://evil.example')).status, 403)
-}, reviewVars))
+}, {...reviewVars, ...fixedLimits}))
 
 await test('Meta AI clients get hour-long access tokens; other clients keep fifteen minutes', () => runtime(async f => {
   for (const [redirect, seconds] of [['https://platform.muse.ai/oauth/credential-test/callback', 3600],
@@ -2051,7 +2091,7 @@ await test('reviewer code is disabled unless both values are set and the account
       const client = await (await f.register(callbacks[0])).json()
       assert.equal((await f.preview(f.flow(client), reviewCode)).status, 403)
       assert.equal(await (await f.registry()).pairFailures(), 1)
-    }, vars)
+    }, {...vars, ...fixedLimits})
   }
   await runtime(async f => {
     const client = await (await f.register(callbacks[0])).json()
@@ -2060,14 +2100,14 @@ await test('reviewer code is disabled unless both values are set and the account
 })
 
 await test('review-account script creates an isolated account, uploads the fixture and prints only its ID', async () => {
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const origin = 'http://127.0.0.1:' + port
   const dir = await mkdtemp(join(tmpdir(), 'foreverlink-review-'))
   const config = join(dir, 'review.config.json')
-  const script = (...args) => run(process.execPath, ['scripts/review-account.mjs', '--origin', origin, '--config', config, ...args],
-    {cwd: project, encoding: 'utf8'}).catch(error => error)
   try {
     await runtime(async f => {
+      const {origin} = f
+      await f.reconfigure({CLOUD_ORIGIN: origin})
+      const script = () => run(process.execPath, ['scripts/review-account.mjs', '--origin', origin, '--config', config],
+        {cwd: project, encoding: 'utf8'}).catch(error => error)
       const created = await script()
       assert.equal(created.stderr, '')
       const id = created.stdout.trim()
@@ -2084,7 +2124,7 @@ await test('review-account script creates an isolated account, uploads the fixtu
       const again = await script()
       assert.notEqual(again.code ?? 0, 0, 'an existing config is never overwritten')
       assert.equal(JSON.parse(await readFile(config, 'utf8')).cloud_token, saved.cloud_token)
-    }, {CLOUD_ORIGIN: origin}, {port, host: '127.0.0.1'})
+    }, {}, {port: 0, host: '127.0.0.1'})
   } finally { await rm(dir, {recursive: true, force: true}) }
   const refused = await run(process.execPath, ['scripts/review-account.mjs', '--origin', 'https://mcp.wowforeverlink.com',
     '--config', resolve(project, 'cloud.forever.config.json')], {cwd: project, encoding: 'utf8'}).catch(error => error)
@@ -2165,7 +2205,7 @@ await test('edge MCP refusal floods record one sample per account without accoun
   }
   await new Promise(resolve => setTimeout(resolve, 100))
   const rows = await quotaRows(f, 2)
-  assert.equal(rows.daily_calls.find(row => row.outcome === '429:edge')?.calls, 2)
+  assert.equal(rows.daily_calls.filter(row => row.outcome === '429:edge').reduce((n, row) => n + row.calls, 0), 2)
   assert.equal(rows.daily_accounts.length, 0)
 }, {FIXTURE_BLOCK_MCP: '1'}, quotaUsageBindings))
 
@@ -2245,7 +2285,7 @@ await test('only the allowlisted account exceeds the normal question, upload and
   for (const [account, id, elevated] of [[normal, normal.account_id, false], [owner, exemptId, true]]) {
     assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, 204)
     const stub = await f.account(id)
-    await stub.expire('usage', {read: 239, upload: 360, bytes: 16 << 20})
+    await stub.expire('usage', {read: 239, upload: 8192, bytes: 448 << 20})
     const tokens = await f.link(account, client)
     const call = view => f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view}}, exemptId)
     assert.equal((await call('sources')).status, 200)
@@ -2254,11 +2294,11 @@ await test('only the allowlisted account exceeds the normal question, upload and
     assert.equal((await stub.inspect()).data.usage.read, elevated ? 241 : 240)
   }
   const stub = await f.account(exemptId)
-  await stub.expire('usage', {upload: 5000})
+  await stub.expire('usage', {upload: 16384})
   const countCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
   assert.equal(countCapped.status, 429)
   assert.equal((await countCapped.json()).error, 'daily_request_quota')
-  await stub.expire('usage', {upload: 4999, bytes: 256 << 20})
+  await stub.expire('usage', {upload: 16383, bytes: 2 ** 31})
   const bytesCapped = await f.put('/snapshot', owner.upload_token, fixtures.a)
   assert.equal(bytesCapped.status, 429)
   assert.equal((await bytesCapped.json()).error, 'daily_upload_bytes')
@@ -2316,11 +2356,18 @@ await test('global byte budget is shared across free accounts', async () => {
   }, {CLOUD_GLOBAL_DAILY_BYTES: String(bytes)})
 })
 
-await test('default account upload quota is capped at 16 MiB', () => runtime(async f => {
+await test('default account upload quota protects normal long play and caps runaway bytes', () => runtime(async f => {
   const a = await f.signUp()
   const stub = await f.account(a.account_id)
   assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
-  await stub.expire('usage', {bytes: 16 << 20})
+  await stub.expire('usage', {bytes: 256 << 20, upload: 3000, status: 719})
+  assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
+  assert.equal((await f.request('/live/status', {headers: auth(a.upload_token)})).status, 200)
+  const cap = 448 << 20
+  const size = Buffer.byteLength(JSON.stringify(fixtures.a))
+  await stub.expire('usage', {bytes: cap - size})
+  assert.equal((await f.put('/snapshot', a.upload_token, fixtures.a)).status, 204)
+  assert.equal((await stub.inspect()).data.usage.bytes, cap)
   const capped = await f.put('/snapshot', a.upload_token, fixtures.a)
   assert.equal(capped.status, 429)
   assert.equal((await capped.json()).error, 'daily_upload_bytes')
@@ -3346,7 +3393,7 @@ await test('connect creation has client, browser, network and global budgets, an
     assert.doesNotMatch(await response.text(), /47615\/connect/)
   }
   assert.equal(await registry.connectCount(), 1)
-}, connectVars))
+}, {...connectVars, ...fixedLimits}))
 
 await test('edge limiter rejects each enabled connect route before Durable Object access', () => runtime(async f => {
   for (const path of ['/v1/connect/request', '/v1/connect/approve', '/connect/finish']) {
@@ -3631,8 +3678,7 @@ await test('Cloud reads the active spec shortlist from a pre-catalog helper with
   const owner = await f.signUp()
   const tokens = await f.link(owner, client)
   assert.equal((await f.put('/live', owner.upload_token, capture)).status, 204)
-  const stored = await (await f.account(owner.account_id)).readLive('s')
-  assert.doesNotMatch(JSON.stringify(stored), /!FLK[12]:|PrivatePlayer|999002|888001/)
+  assert.equal(await (await f.account(owner.account_id)).legacyCaptureMarker(), null)
   const ask = async (name, args) => (await (await f.mcp(tokens.access_token, 'tools/call',
     {name, arguments: args})).json()).result.structuredContent
   const result = await ask('equipment', {view: 'upgrades', slot: 'head', perSlot: 2})
@@ -3882,7 +3928,7 @@ await test('Armory enrollment stays available when the companion signup pool is 
   const allowed = await f.confirm(flow, await ticketOf(other))
   assert.equal(allowed.status, 200)
   assert.match(await allowed.text(), /Save your deletion receipt/)
-}))
+}, fixedLimits))
 
 await test('Armory confirmation refuses tampered, replayed and rebound tickets', () => armoryRuntime(async f => {
   const client = await (await f.register(callbacks[0])).json()
@@ -4199,7 +4245,6 @@ await test('only live views pull and section timestamps survive a new capture', 
         {npc: 'Fixture Whelp', spell: 'Fixture Fire', total: 90, hits: 2, lastAt: bagsAt - 1},
       ]}},
     }}}})
-  assert.equal((await f.put('/live', owner.upload_token, capture(captured, captured))).status, 204)
   const ask = async (name, args = {}) => {
     const response = await f.mcp(token, 'tools/call', {name, arguments: args})
     assert.equal(response.status, 200)
@@ -4208,6 +4253,8 @@ await test('only live views pull and section timestamps survive a new capture', 
     return expandResult(body.result).structuredContent
   }
   await ask('character', {view: 'status'})
+  // Satisfy the disconnected question over HTTP before connecting. Only live views should pull now.
+  assert.equal((await f.put('/live', owner.upload_token, capture(captured, captured))).status, 204)
   const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
   assert.equal(response.status, 101)
   const socket = response.webSocket
@@ -4843,6 +4890,28 @@ await test('a capture that answers after the pull deadline is stored for the nex
   } finally { socket.close() }
 }, {FIXTURE_CONTROLLED_PULL: '1'}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
 
+// HTTP completion and socket delivery are independent. Exercise HTTP-first ordering even
+// when an ack arrives early, and bound the wait so a missing ack still fails the test.
+function socketAcknowledgments() {
+  const acks = []
+  const responseRead = Promise.withResolvers()
+  const acknowledged = Promise.withResolvers()
+  return {
+    record(message) {
+      responseRead.promise.then(() => {
+        acks.push([message.ok, message.status])
+        acknowledged.resolve()
+      })
+    },
+    async afterResponse() {
+      responseRead.resolve()
+      const timer = setTimeout(() => acknowledged.reject(new Error('No socket acknowledgment')), 2000)
+      await acknowledged.promise.finally(() => clearTimeout(timer))
+      return acks
+    },
+  }
+}
+
 // The pull-timeout metric counted refused answers (another character's capture, an outdated capture, quota)
 // as timeouts, which hid why the live capture was not advancing.
 await test('a refused socket answer is recorded as rejected, not as a pull timeout', () => runtime(async f => {
@@ -4853,10 +4922,10 @@ await test('a refused socket answer is recorded as rejected, not as a pull timeo
   const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
   const socket = response.webSocket
   socket.accept()
-  const acks = []
+  const acks = socketAcknowledgments()
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data)
-    if (message.type === 'ack') acks.push(message)
+    if (message.type === 'ack') acks.record(message)
     if (message.type !== 'pull') return
     const at = Date.now() / 1000
     socket.send(JSON.stringify({type: 'live', id: message.id, doc: {version: 1, updatedAt: at,
@@ -4864,7 +4933,7 @@ await test('a refused socket answer is recorded as rejected, not as a pull timeo
   })
   try {
     await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
-    assert.deepEqual(acks.map(ack => [ack.ok, ack.status]), [[false, 409]])
+    assert.deepEqual(await acks.afterResponse(), [[false, 409]])
     const rows = await pullRows(f, 1)
     assert.deepEqual(rows.map(row => row.outcome), ['rejected'])
   } finally { socket.close() }
@@ -4885,16 +4954,10 @@ await test('socket answers keep working after another upload renews the credenti
   const renewed = await f.put('/snapshot', old.value, fixtures.a, {'X-ForeverLink-Key-Renewal': '1'})
   assert.equal(renewed.status, 204)
   assert.match(renewed.headers.get('X-ForeverLink-Upload-Token'), /\.v2\./)
-  const acks = []
-  // Exercise the ordering where HTTP completes before the socket delivers its ack.
-  const responseRead = Promise.withResolvers()
-  const acknowledged = Promise.withResolvers()
+  const acks = socketAcknowledgments()
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data)
-    if (message.type === 'ack') responseRead.promise.then(() => {
-      acks.push(message)
-      acknowledged.resolve()
-    })
+    if (message.type === 'ack') acks.record(message)
     if (message.type !== 'pull') return
     const at = Date.now() / 1000
     socket.send(JSON.stringify({type: 'live', id: message.id, doc: {version: 1, updatedAt: at,
@@ -4902,13 +4965,450 @@ await test('socket answers keep working after another upload renews the credenti
   })
   try {
     const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
-    responseRead.resolve()
-    const timer = setTimeout(() => acknowledged.reject(new Error('No socket acknowledgment after credential renewal')), 2000)
-    await acknowledged.promise.finally(() => clearTimeout(timer))
-    assert.deepEqual(acks.map(ack => [ack.ok, ack.status]), [[true, 204]])
+    assert.deepEqual(await acks.afterResponse(), [[true, 204]])
     assert.ok(answer.result.structuredContent.feed.companionHeartbeatAgeSeconds < 60)
   } finally { socket.close() }
 }, afterRotation))
+
+async function reconnectFixture(f) {
+  const owner = await f.signUp()
+  const client = await (await f.register(callbacks[0])).json()
+  const tokens = await f.link(owner, client)
+  const stub = await f.account(owner.account_id)
+  const capture = (at, gameRunning = true) => ({version: 1, updatedAt: at, heartbeat: {at, gameRunning},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+  const put = doc => f.put('/live', owner.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})
+  const ask = async (lang = 'en') => (await (await f.mcp(tokens.access_token, 'tools/call',
+    {name: 'character', arguments: {view: 'status', lang}})).json()).result.structuredContent.feed
+  const connect = async () => {
+    const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+    assert.equal(response.status, 101)
+    const socket = response.webSocket
+    const pulls = []
+    const ack = Promise.withResolvers()
+    const pong = Promise.withResolvers()
+    socket.addEventListener('message', event => {
+      if (event.data === 'pong') return pong.resolve()
+      const msg = JSON.parse(event.data)
+      if (msg.type === 'pull') pulls.push(msg.id)
+      if (msg.type === 'ack') ack.resolve(msg)
+    })
+    socket.accept()
+    // A round trip observes frames queued on upgrade without triggering another tool call.
+    socket.send('ping')
+    await pong.promise
+    return {socket, pulls, reply: doc => {
+      socket.send(JSON.stringify({type: 'live', id: pulls[0], doc}))
+      return ack.promise
+    }}
+  }
+  return {stub, capture, put, ask, connect}
+}
+
+await test('upload rate guard shares one durable budget across HTTP paths and refills', () => runtime(async f => {
+  const owner = await f.signUp()
+  const stub = await f.account(owner.account_id)
+  const save = () => f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal((await save()).status, 204)
+  for (const [requests, bytes] of [[0, 48 << 20], [40, 0]]) {
+    await stub.expire('usage', {uploadRate: {at: Date.now() + 1000, requests, bytes}})
+    const blocked = await save()
+    assert.equal(blocked.status, 429)
+    assert.equal((await blocked.json()).error, 'upload_rate')
+    assert.ok(Number(blocked.headers.get('Retry-After')) <= 60)
+    assert.equal((await stub.inspect()).data.usage.upload, 1)
+  }
+  await stub.expire('usage', {uploadRate: {at: Date.now() - 60_000, requests: 0, bytes: 0}})
+  assert.equal((await save()).status, 204)
+  assert.equal((await stub.inspect()).data.usage.upload, 2)
+}))
+
+await test('upload rate bucket survives UTC rollover while daily counters and reservations reset', () => runtime(async f => {
+  const owner = await f.signUp()
+  const stub = await f.account(owner.account_id)
+  const save = () => f.put('/snapshot', owner.upload_token, fixtures.a)
+  assert.equal((await save()).status, 204)
+  const yesterday = (await stub.inspect()).data.usage.day - 1
+  const uploadRate = {at: (yesterday + 1) * day - 1, requests: 0, bytes: 0}
+  await stub.expire('usage', {day: yesterday, upload: 8192, bytes: 448 << 20, uploadRate})
+  // An unrelated status request can be the first write on a new day.
+  assert.equal((await f.request('/live/status', {headers: auth(owner.upload_token)})).status, 200)
+  const usage = (await stub.inspect()).data.usage
+  assert.deepEqual([usage.upload, usage.bytes, usage.leases.upload], [0, 0, undefined])
+  assert.deepEqual(usage.uploadRate, uploadRate)
+  // Or an upload can arrive before even a single request has refilled.
+  await stub.expire('usage', {day: yesterday, uploadRate: {...uploadRate, at: Date.now() + 1000}})
+  const blocked = await save()
+  assert.equal(blocked.status, 429)
+  assert.equal((await blocked.json()).error, 'upload_rate')
+  await stub.expire('usage', {uploadRate: {...uploadRate, at: Date.now() - 60_000}})
+  assert.equal((await save()).status, 204)
+  const next = (await stub.inspect()).data.usage
+  assert.equal(next.upload, 1)
+  assert.ok(next.uploadRate.requests >= 19 && next.uploadRate.requests < 40)
+  assert.ok(next.uploadRate.bytes > 0 && next.uploadRate.bytes < (48 << 20))
+}))
+
+await test('upload metrics separate acknowledged helper bytes, socket traffic, saves and quota hits', () => runtime(async f => {
+  const owner = await f.signUp()
+  const stub = await f.account(owner.account_id)
+  const put = (path, doc, checkpoint = false) => f.request(path, {method: 'PUT', body: gzipSync(JSON.stringify(doc)),
+    headers: {...auth(owner.upload_token), 'Content-Encoding': 'gzip',
+      ...(checkpoint ? {'X-ForeverLink-Live-Checkpoint': '1'} : {})}})
+  const at = Date.now() / 1000 - 60
+  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {}}}}
+  const market = {version: 1, generation: 1, scans: {}, priceHistory: {}}
+  assert.equal((await put('/snapshot', fixtures.a)).status, 204)
+  assert.equal((await put('/live', live, true)).status, 204)
+  assert.equal((await put('/live', {...live, updatedAt: at - 10, heartbeat: {at: at - 10}}, true)).status, 409)
+  assert.equal((await put('/live/market', market)).status, 204)
+  await stub.expire('usage', {upload: 8192})
+  for (let i = 0; i < 2; i++) assert.equal((await put('/snapshot', fixtures.a)).status, 429)
+  const usage = await f.usage()
+  const until = Date.now() + 3000
+  let row
+  do {
+    row = (await usage.uploadRows())[0]
+    if (row?.limited && row.market_puts && row.live_puts && row.saved_bytes) break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  } while (Date.now() < until)
+  assert.equal(row.limited, 1)
+  assert.equal(row.live_puts, 1)
+  assert.equal(row.checkpoints, 1)
+  assert.equal(row.market_puts, 1)
+  assert.equal(row.live_bytes, gzipSync(JSON.stringify(live)).length)
+  assert.equal(row.market_bytes, gzipSync(JSON.stringify(market)).length)
+  assert.equal(row.saved_bytes, gzipSync(JSON.stringify(fixtures.a)).length)
+  assert.equal(row.socket_bytes, 0)
+  assert.match(row.account_hash, /^[0-9a-f]{64}$/)
+  assert.equal((await usage.usageRows()).daily_accounts.length, 0)
+}, {}, quotaUsageBindings))
+
+async function activePolicy(f, version) {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  const doc = capture(Date.now() / 1000 - 300)
+  doc.heartbeat.companionVersion = version
+  await ask()
+  const receipt = await put(doc)
+  assert.equal(receipt.status, 204)
+  assert.equal(receipt.headers.get('X-ForeverLink-Live-Checkpoint'), '1')
+  const first = await connect()
+  try {
+    assert.deepEqual(first.pulls, [])
+    const sent = new Promise(resolve => first.socket.addEventListener('message', resolve, {once: true}))
+    const answer = ask('zh')
+    await sent
+    const delta = capture(Date.now() / 1000)
+    delta.heartbeat.companionVersion = version
+    const ack = await first.reply(delta)
+    await answer
+    assert.equal(ack.status, 204)
+    const policy = {hint: Number(receipt.headers.get('X-ForeverLink-Live-Interval')), checkpoint: ack.checkpoint}
+    return {policy, stub}
+  } finally { first.socket.close() }
+}
+
+for (const version of ['0.4.36', '0.4.44']) {
+  await test('frozen ' + version + ' matches main for gold, auctions and the first upload after disconnect', () => runtime(async f => {
+    const {policy} = await activePolicy(f, version)
+    const {fallback, healthy, drop} = JSON.parse(pythonWithInput(['tests/long_play.py', 'v' + version, 'freshness'], policy))
+    const client = await (await f.register(callbacks[0])).json()
+    // Rehydrate exactly what the tagged uploader delivered by each deadline. Use separate accounts
+    // so a gold question cannot make a subsequent price-only replay hot or populate its retry cache.
+    async function reader(docs) {
+      const owner = await f.signUp()
+      const tokens = await f.link(owner, client)
+      assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+      for (const [path, doc] of Object.entries(docs)) {
+        assert.equal((await f.put(path, owner.upload_token, doc)).status, 204)
+      }
+      const read = async args => {
+        const {result} = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'economy', arguments: args})).json()
+        assert.ok(!result.isError)
+        return result.structuredContent
+      }
+      return {price: async () => (await read({view: 'price', item: '101'})).houses.faction.copper,
+        cash: async () => (await read({view: 'wealth', focus: 'cash'})).cash_copper}
+    }
+    const early = await reader(fallback.answers[45])
+    const values = {price45: await early.price(), gold45: await early.cash(),
+      price590: await (await reader(fallback.answers[590])).price(),
+      socketPrice45: await (await reader(healthy.answers[45])).price(),
+      dropPuts: drop.livePuts, gold620: await (await reader(drop.answers[620])).cash()}
+    console.log('Freshness replay', version, JSON.stringify({policy, values}))
+    assert.deepEqual(values, {gold45: 20000, price45: 27, price590: 27, socketPrice45: 27, dropPuts: [0, 610], gold620: 20000})
+    assert.deepEqual(policy, {hint: 30, checkpoint: false})
+  }))
+}
+
+await test('frozen 0.4.44 preserves the eight-hour upload schedule and the new cap covers heavy play', async () => {
+  // Finish the local RPCs before the synchronous Python replays outlive the idle connection.
+  let policy
+  await runtime(async f => {
+    const active = await activePolicy(f, '0.4.44')
+    policy = active.policy
+    const usage = await f.usage()
+    const end = Date.now() + 3000
+    let rows
+    do {
+      rows = await usage.uploadRows()
+      if (rows[0]?.socket_bytes && rows[0].live_puts) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    } while (Date.now() < end)
+    assert.equal(rows.length, 1)
+    assert.ok(rows[0].socket_bytes > 0)
+    assert.equal(rows[0].live_puts, 1)
+    assert.equal((await active.stub.inspect()).data.usage.upload, 2)
+  }, {}, quotaUsageBindings)
+  const costs = JSON.parse(pythonWithInput(['tests/long_play.py', 'v0.4.44'], policy))
+  console.log('Eight-hour v0.4.44 replay', JSON.stringify(costs))
+  assert.deepEqual(costs.after, costs.before)
+  assert.deepEqual(costs.marketHeavy, costs.marketBefore)
+  assert.ok(costs.before.bytes > 6 * 2 ** 20)
+  assert.ok(costs.marketBefore.bytes >= 12 * 2 ** 20)
+  assert.ok(costs.marketBefore.market < 60 && costs.marketBefore.combat < 480)
+  const current = JSON.parse(pythonWithInput(['tests/long_play.py', 'current'], policy))
+  console.log('Current helper heavy replay', JSON.stringify(current))
+  for (const [run, sessions] of [[current.eightHours, 1], [current.fullDay, 3]]) {
+    assert.deepEqual([run.market, run.combat, run.pulls], [60 * sessions, 480 * sessions, 96 * sessions])
+    // Include the representative uncompressed socket reply in the server estimate.
+    const daily = (run.bytes + run.pulls * 356_000) * 3 / sessions
+    assert.ok(byteLimit({}) >= 3 * daily)
+  }
+})
+
+await test('reconnect pulls once for a missed question and refreshes the cached answer', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600, false))).status, 204)
+  assert.equal((await ask()).status, 'game_closed')
+  const {socket, pulls, reply} = await connect()
+  try {
+    assert.equal(pulls.length, 1, 'the missed read must refresh without another question')
+    assert.equal((await stub.inspect()).data.usage.read, 1)
+    const at = Date.now() / 1000
+    assert.equal((await reply(capture(at))).status, 204)
+    assert.equal((await ask()).uploadedAt, new Date(at * 1000).toISOString())
+    assert.equal((await stub.inspect()).data.usage.upload, 2)
+    assert.equal(pulls.length, 1)
+  } finally { socket.close() }
+}))
+
+await test('reconnect shares a foreground pull deadline and accepts its late answer only once', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  const old = Date.now() / 1000 - 600
+  assert.equal((await put(capture(old))).status, 204)
+  await ask()
+  const {socket, pulls, reply} = await connect()
+  try {
+    assert.equal(pulls.length, 1)
+    const concurrent = ask('zh')
+    await stub.fixtureReleasePull(2)
+    assert.equal((await concurrent).uploadedAt, new Date(old * 1000).toISOString())
+    assert.equal(pulls.length, 1)
+    const late = capture(Date.now() / 1000 - 10)
+    assert.equal((await reply(late)).status, 204)
+    await stub.fixtureLateReply(JSON.stringify({type: 'live', id: pulls[0], doc: late}))
+    assert.equal((await stub.inspect()).data.usage.upload, 2)
+    const next = await connect()
+    try { assert.deepEqual(next.pulls, [], 'accepted late answers settle demand even after the freshness window') }
+    finally { next.socket.close() }
+  } finally { socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
+
+async function dropSocket(connection) {
+  const closed = new Promise(resolve => connection.socket.addEventListener('close', resolve, {once: true}))
+  connection.socket.close(1000, 'network changed')
+  await closed
+}
+
+async function admittedReads(stub, count) {
+  const end = Date.now() + 2500
+  while (((await stub.inspect()).data.usage.read ?? 0) < count) {
+    assert.ok(Date.now() < end, 'concurrent reads were not admitted')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+await test('reconnect coalesces the wait and pull across questions within the original deadline', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600, false))).status, 204)
+  await dropSocket(await connect())
+  const answers = Promise.all([ask(), ask('zh')])
+  await admittedReads(stub, 2)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const next = await connect()
+  try {
+    assert.equal(next.pulls.length, 1)
+    const at = Date.now() / 1000
+    assert.equal((await next.reply(capture(at))).status, 204)
+    for (const feed of await answers) assert.equal(feed.uploadedAt, new Date(at * 1000).toISOString())
+    const {waits, wait, pull} = await stub.fixtureDeadlines()
+    assert.equal(waits, 1)
+    assert.ok(wait > 0 && wait <= 2100 && pull > 0 && pull < 2500)
+    assert.equal(next.pulls.length, 1)
+    assert.equal((await stub.inspect()).data.usage.read, 2)
+  } finally { next.socket.close() }
+}))
+
+await test('reconnect timeout dates saved data, expires and yields to an explicit game close', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  const old = Date.now() / 1000 - 600
+  assert.equal((await put(capture(old, false))).status, 204)
+  await dropSocket(await connect())
+  const feed = await ask()
+  assert.equal(feed.status, 'reconnecting')
+  assert.match(feed.explain, /connected recently.*again in a few seconds/i)
+  assert.equal(feed.uploadedAt, new Date(old * 1000).toISOString())
+  await stub.expire('socketContact', {at: Date.now() - 60_000})
+  assert.equal((await ask()).status, 'game_closed', 'expired contact also invalidates cached reconnect advice')
+  assert.equal((await ask('zh')).status, 'game_closed')
+  assert.equal((await stub.fixtureDeadlines()).waits, 1)
+  assert.equal((await put(capture(Date.now() / 1000 - 15, false))).status, 204)
+  await dropSocket(await connect())
+  assert.equal((await ask()).status, 'game_closed')
+  assert.equal((await stub.fixtureDeadlines()).waits, 1)
+}))
+
+await test('reconnect wait yields to a new HTTP capture before the next upgrade', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600))).status, 204)
+  await dropSocket(await connect())
+  const answer = ask()
+  await admittedReads(stub, 1)
+  const end = Date.now() + 2000
+  while (!(await stub.fixtureDeadlines()).waits) {
+    assert.ok(Date.now() < end, 'expected the read to wait for a reconnect')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  const at = Date.now() / 1000
+  assert.equal((await put(capture(at))).status, 204)
+  const feed = await answer
+  assert.equal(feed.uploadedAt, new Date(at * 1000).toISOString())
+  assert.equal(feed.status, 'addon_silent')
+  const next = await connect()
+  try { assert.deepEqual(next.pulls, []) } finally { next.socket.close() }
+}))
+
+await test('reconnect bypasses the disconnected retry cache and joins a pending pull for free', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600, false))).status, 204)
+  assert.equal((await ask()).status, 'game_closed')
+  const next = await connect()
+  try {
+    assert.equal(next.pulls.length, 1)
+    const retry = ask()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const at = Date.now() / 1000
+    assert.equal((await next.reply(capture(at))).status, 204)
+    assert.equal((await retry).uploadedAt, new Date(at * 1000).toISOString())
+    assert.equal((await stub.inspect()).data.usage.read, 1)
+    assert.equal(next.pulls.length, 1)
+  } finally { next.socket.close() }
+}))
+
+await test('reconnect replaces a cached timeout only when the socket changes', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600))).status, 204)
+  const first = await connect()
+  const sent = new Promise(resolve => first.socket.addEventListener('message', resolve, {once: true}))
+  const slow = ask()
+  await sent
+  await stub.fixtureReleasePull(1)
+  assert.equal((await slow).status, 'capture_stale')
+  assert.equal((await ask()).status, 'capture_stale')
+  assert.equal(first.pulls.length, 1)
+  const next = await connect()
+  try {
+    assert.equal(next.pulls.length, 1)
+    const retry = ask()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const at = Date.now() / 1000
+    assert.equal((await next.reply(capture(at))).status, 204)
+    assert.equal((await retry).uploadedAt, new Date(at * 1000).toISOString())
+    assert.equal((await stub.inspect()).data.usage.read, 1)
+    assert.equal(next.pulls.length, 1)
+  } finally { next.socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
+
+await test('reconnect with a slow first reply keeps an old close provisional until a late capture arrives', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600, false))).status, 204)
+  assert.equal((await ask()).status, 'game_closed')
+  const next = await connect()
+  try {
+    assert.equal(next.pulls.length, 1)
+    const during = ask('zh')
+    await stub.fixtureReleasePull(2)
+    const feed = await during
+    assert.equal(feed.status, 'reconnecting')
+    assert.match(feed.explain, /connected recently.*again in a few seconds/i)
+    assert.equal((await ask('zh')).status, 'reconnecting')
+    assert.equal(next.pulls.length, 1)
+    const at = Date.now() / 1000
+    assert.equal((await next.reply(capture(at))).status, 204)
+    assert.equal((await ask('zh')).uploadedAt, new Date(at * 1000).toISOString())
+  } finally { next.socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
+
+await test('reconnect takes over an interrupted read within its original deadline', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600))).status, 204)
+  const first = await connect()
+  assert.deepEqual(first.pulls, [])
+  const sent = new Promise(resolve => first.socket.addEventListener('message', resolve, {once: true}))
+  const answer = ask()
+  await sent
+  const replacement = await connect()
+  try {
+    assert.equal(replacement.pulls.length, 1)
+    assert.notEqual(replacement.pulls[0], first.pulls[0])
+    const at = Date.now() / 1000
+    assert.equal((await replacement.reply(capture(at))).status, 204)
+    assert.equal((await answer).uploadedAt, new Date(at * 1000).toISOString())
+    assert.equal((await stub.inspect()).data.usage.read, 1)
+  } finally { replacement.socket.close() }
+}))
+
+await test('reconnect does not retry the same unanswered background demand on every upgrade', () => runtime(async f => {
+  const {stub, capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000 - 600))).status, 204)
+  await ask()
+  const replacement = await connect()
+  assert.equal(replacement.pulls.length, 1)
+  const question = (await stub.inspect()).data.usage.lastQuestion
+  await stub.fixtureReleasePull(1)
+  const next = await connect()
+  try {
+    assert.deepEqual(next.pulls, [])
+    assert.equal((await stub.inspect()).data.usage.lastQuestion, question)
+  } finally { next.socket.close() }
+}, {FIXTURE_CONTROLLED_PULL: '1'}))
+
+await test('reconnect skips fresh and expired demand and preserves upload quotas', () => runtime(async f => {
+  const {capture, put, ask, connect} = await reconnectFixture(f)
+  assert.equal((await put(capture(Date.now() / 1000))).status, 204)
+  await ask()
+  const fresh = await connect()
+  assert.deepEqual(fresh.pulls, [])
+  fresh.socket.close()
+  const second = await reconnectFixture(f)
+  assert.equal((await second.put(capture(Date.now() / 1000 - 600))).status, 204)
+  await second.ask()
+  await second.stub.expire('usage', {lastQuestion: Date.now() - 16 * 60_000})
+  const expired = await second.connect()
+  assert.deepEqual(expired.pulls, [])
+  expired.socket.close()
+  const third = await reconnectFixture(f)
+  assert.equal((await third.put(capture(Date.now() / 1000 - 600))).status, 204)
+  await third.ask()
+  const limited = await third.connect()
+  try {
+    assert.equal(limited.pulls.length, 1)
+    assert.equal((await limited.reply(capture(Date.now() / 1000))).status, 429)
+    assert.equal((await third.stub.inspect()).data.usage.upload, 1)
+  } finally { limited.socket.close() }
+}, {CLOUD_DAILY_UPLOADS: '1'}))
 
 await test('Free fallback polling observes a question without waiting for the idle upload interval', () => runtime(async f => {
   const owner = await f.signUp()
@@ -5093,7 +5593,7 @@ await test('compact combat receipts preserve live sections, ownership, retention
   assert.equal((await upload(id)).status, 429)
 }, {CLOUD_DAILY_UPLOADS: '4'}))
 
-await test('latest group read drains a released helper batch hiding a newer fight, once after ACK', () => runtime(async f => {
+async function latestGroupRead(f, reconnect) {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
   const token = (await f.link(owner, client)).access_token
@@ -5103,30 +5603,62 @@ await test('latest group read drains a released helper batch hiding a newer figh
     data: {profession: name, count: 1, recipes: [{name: JSON.stringify({id: 55})}]}}
   const capture = {version: 1, currentCharacter: id, updatedAt: at, heartbeat: {gameRunning: true, at, companionVersion: '0.4.32'},
     characters: {[id]: {sections: {}, recipes: {[name]: marker}}}}
+  const older = {key: 'older', eventTime: at - 200, kind: 'death', data: {}}
+  const fight = {id: 55, key: '55:9:1234', duration: 20, eventTime: at - 12, encounter: 'Fixture', abilities: [],
+    raid: {players: [{self: true, damage: 20}], totals: {damage: 20}}}
+  const [first, second] = JSON.parse(pythonWithInput(['tests/legacy_combat.py'], [capture, older, fight]))
+  assert.equal(first.farm.events[0].key, older.key)
+  assert.equal(first.combat, undefined)
+  assert.equal(second.combat.encounters[0].key, fight.key)
+  if (reconnect) {
+    assert.equal((await f.put('/live', owner.upload_token, {version: 1, currentCharacter: id, updatedAt: at - 600,
+      heartbeat: {at: at - 600, gameRunning: false}, characters: {[id]: {sections: {}}}})).status, 204)
+    const missed = await (await f.mcp(token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+    assert.equal(missed.result.structuredContent.feed.status, 'game_closed')
+  }
   const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  assert.equal(response.status, 101)
   const socket = response.webSocket
-  socket.accept()
   const messages = []
+  const drained = Promise.withResolvers()
   socket.addEventListener('message', event => {
+    if (event.data === 'pong') {
+      if (messages.at(-1) === 'ack') drained.resolve()
+      return
+    }
     const msg = JSON.parse(event.data)
     messages.push(msg.type)
+    if (reconnect && msg.type === 'ack') socket.send('ping')
     if (msg.type !== 'pull') return
-    const doc = messages.includes('ack') ? {...capture, combat: {id, encounters: [
-      {id: 55, key: '55:9:1234', duration: 20, eventTime: at - 12, encounter: 'Fixture', abilities: [],
-        raid: {players: [{self: true, damage: 20}], totals: {damage: 20}}}]}} :
-      {...capture, farm: {id, events: [{key: 'older', eventTime: at - 200, kind: 'death', data: {}}]}}
+    const doc = messages.includes('ack') ? second : first
+    // The pinned release can take longer to extract than the five-second freshness window.
+    doc.updatedAt = doc.heartbeat.at = Math.floor(Date.now() / 1000)
     socket.send(JSON.stringify({type: 'live', id: msg.id, doc}))
   })
+  socket.accept()
   try {
+    if (reconnect) {
+      // Observe any follow-up queued after the ACK before a foreground read can join the pull.
+      const timer = setTimeout(() => drained.reject(new Error('reconnect pull did not finish')), 5000)
+      await drained.promise.finally(() => clearTimeout(timer))
+    }
     const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
+    const beforeRead = messages.slice()
     const group = await ask('group')
-    assert.equal(group.encounter?.key, '55:9:1234')
+    assert.equal(group.encounter?.key, fight.key, `first group read after ${beforeRead} returned ${group.encounterSync?.status}`)
     assert.equal(group.encounterSync, undefined)
+    if (reconnect) assert.deepEqual(beforeRead, ['pull', 'ack', 'pull', 'ack'])
     assert.equal((await ask('encounters')).encounters.length, 1)
     assert.deepEqual(messages.slice(0, 3), ['pull', 'ack', 'pull'])
     assert.equal(messages.filter(x => x === 'pull').length, 2)
   } finally { socket.close() }
-}))
+}
+
+await test('latest group read drains a released helper batch hiding a newer fight, once after ACK',
+  () => runtime(f => latestGroupRead(f, false)))
+
+await test('reconnect drains a confirmed encounter before the first combat question',
+  () => runtime(f => latestGroupRead(f, true)))
 
 await test('one missing combat log entry cannot double every subsequent pull', () => runtime(async f => {
   const owner = await f.signUp()

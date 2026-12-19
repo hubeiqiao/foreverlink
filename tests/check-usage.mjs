@@ -10,7 +10,7 @@ import {feedbackInput} from '../server/feedback.mjs'
 import {localUsage} from '../server/local-usage.mjs'
 import {metricRoute, toolNames, tools} from '../server/tool-query.mjs'
 import {accountHash, clientFamily, latencyBucket, startMetric, utcDay} from '../server/usage-metrics.mjs'
-import {aggregateReport, formatReport, readCloudUsage} from '../server/usage-report.mjs'
+import {aggregateReport, formatReport, readCloudUsage, uploadReportSql} from '../server/usage-report.mjs'
 import {reserveFeedback, UsageStore} from '../server/usage-store.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 
@@ -128,6 +128,12 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
     const {queries, durable_object_name: name, jurisdiction} = JSON.parse(init.body)
     assert.equal(name, 'usage')
     assert.equal(jurisdiction, 'none')
+    if (queries.length === 1 && queries[0].sql.includes('FROM daily_uploads')) {
+      assert.equal(queries[0].sql, uploadReportSql)
+      return Response.json({success: true, result: {results: [
+        {columns: ['day', 'below6', 'from6To12', 'atLeast12', 'limited'], rows: [[day, 4, 2, 1, 1]]},
+      ]}})
+    }
     if (queries.length === 1 && queries[0].sql.includes('SUM(question_limited)')) {
       assert.doesNotMatch(queries[0].sql, /account_hash/)
       return Response.json({success: true, result: {results: [
@@ -140,7 +146,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
         {columns: ['day', 'tool', 'view', 'reason', 'calls'], rows: [[day, 'character', 'detail', 'character_id', 2]]},
       ]}})
     }
-    assert.equal(queries.length, 5)
+    assert.equal(queries.length, 6)
     assert.ok(queries.every(({sql}) => sql.startsWith('SELECT ')))
     assert.deepEqual(queries[0].params, [day - 1, day])
     assert.doesNotMatch(queries.map(({sql}) => sql).join('\n'), /account_hash/)
@@ -154,6 +160,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
       {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
         [day, 'character', 'detail', 'rejected', 3]]},
+      {columns: ['hasUploads'], rows: [[1]]},
     ]}})
   }})
   assert.equal(new URL(endpoints[1]).pathname.split('/').at(-3), namespace)
@@ -164,6 +171,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
 2026-12-11  0 distinct accounts  0 calls  0.0% errors  p50 —  p95 —  p99 —
 2026-12-12  3 distinct accounts  20 calls  15.0% errors  p50 ≤10 ms  p95 ≤50 ms  p99 ≤5000 ms
   1 distinct accounts hit the daily question limit
+  Helper HTTP accounts  <6 MiB 4  6–12 MiB 2  ≥12 MiB 1  upload quota hits 1
   character/detail: 19
   combat/group: 1
   Views by p95 latency
@@ -209,6 +217,39 @@ test('usage migration keeps old rows and marks each question-limited account onc
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM daily_accounts').get().n, 4)
     new UsageStore(storage)
     assert.equal(db.prepare('SELECT SUM(question_limited) AS n FROM daily_accounts').get().n, 3)
+  } finally { db.close() }
+})
+
+test('upload buckets count distinct accounts, ignore other traffic and expire with daily usage', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    const store = new UsageStore({sql, transactionSync: work => work()})
+    const push = (hash, kind, bytes, at = day) => store.recordUpload({day: at, kind, bytes}, hash)
+    push('a', 'live', (6 << 20) - 1)
+    push('a', 'socket', 8 << 20)
+    push('b', 'market', 5 << 20)
+    push('b', 'combat', 1 << 20)
+    push('c', 'checkpoint', 12 << 20)
+    push('c', 'limited', 0)
+    push('c', 'limited', 0)
+    push('d', 'saved', 1 << 20)
+    push('a', 'live', 8, day - 31)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM daily_uploads').get().n, 5)
+    store.prune(day * 86400_000)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM daily_uploads').get().n, 4)
+    const [row] = db.prepare(uploadReportSql).all(day, day)
+    assert.deepEqual([row.below6, row.from6To12, row.atLeast12, row.limited], [1, 1, 1, 1])
+    assert.equal(row.marketBytes, 5 << 20)
+    assert.equal(row.checkpoints, 1)
+    assert.equal(row.socketBytes, 8 << 20)
+    assert.doesNotMatch(uploadReportSql, /account_hash/)
+    const report = aggregateReport([], [], [], day, day, [], [], [], [row])
+    assert.match(formatReport(report), /<6 MiB 1.*6–12 MiB 1.*≥12 MiB 1.*quota hits 1/)
   } finally { db.close() }
 })
 

@@ -215,9 +215,16 @@ item level. IDs and counts still pass. These are the only inventory exceptions i
 
 ### Account budget
 
-The defaults in `cloud/protocol.mjs:133–134` are 360 uploads and 16,777,216 bytes per UTC day.
-`cloud/account.mjs:737,776–789,1018` charges the WebSocket message or HTTP body received.
-The test advances the helper clock by 600 seconds per batch and intercepts the actual released
+The historical comparison below used 360 uploads and 16,777,216 bytes per UTC day.
+The ordinary account limits are 8,192 uploads and 448 MiB per UTC day. The server charges
+the WebSocket message or HTTP body received. The 0.4.44 helper separately counts successful
+live, combat and market HTTP bodies. It still slows at 6 MiB and stops at 12 MiB.
+The [eight-hour replay](DIRECTORY.md#eight-hour-upload-replay-and-cost-estimate) runs the tagged
+uploader with current server hints and receipts. Both v0.4.36 and v0.4.44 need the active interval
+for prompt market updates and a checkpoint flag only on full checkpoints. Changed market selections
+can resend a whole scan every minute, even when the scan itself is unchanged.
+
+The historical carrier test advances the helper clock by 600 seconds per batch and intercepts the actual released
 CloudUploader PUTs. Each HTTP run made 13 live uploads and one market upload, **14/360 (3.89%)**
 with and without the carrier. Warm runs start with gzip enabled. Cold runs negotiate gzip after
 the first PUT. The comparison removes only reserved log records from the same session.

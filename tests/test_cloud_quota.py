@@ -16,8 +16,8 @@ from sync import http_detail, refresh
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
 DAY = 86400
-DAILY_BYTES = 16 << 20  # Cloud's default per-account upload bytes (cloud/protocol.mjs byteLimit)
-DAILY_REQUESTS = 3600  # Cloud's default per-account requests (cloud/protocol.mjs requestLimit)
+DAILY_BYTES = 448 << 20  # Cloud's default per-account wire budget
+DAILY_REQUESTS = 8192
 
 
 def quota_error(url, code='daily_upload_bytes', wait='3600'):
@@ -97,9 +97,25 @@ class CloudQuotaTests(unittest.TestCase):
 
     def test_a_day_with_the_game_open_never_reaches_the_daily_quota(self):
         opener = self.play(DAY)
-        # Live uploads stop at 12 MiB a day, leaving the rest of the quota for snapshot uploads.
-        self.assertLess(opener.wire, 13 << 20)
+        self.assertLess(opener.wire, live.LIVE_SOFT_BYTES)
+        self.assertLess(opener.wire, DAILY_BYTES)
         self.assertLess(len(opener.requests), DAILY_REQUESTS // 2)
+        self.assertGreaterEqual(len(opener.requests), DAY // 30)
+
+    def test_only_runaway_traffic_changes_the_ordinary_schedule(self):
+        self.assertEqual((live.LIVE_SOFT_BYTES, live.LIVE_HARD_BYTES), (512 << 20, 1 << 30))
+        opener = Recorder()
+        uploader = self.uploader(opener)
+        with patch('live.time.monotonic', return_value=100) as clock, redirect_stderr(io.StringIO()):
+            uploader.used_today()
+            for i, (sent, wait) in enumerate([(12 << 20, 30), (256 << 20, 30), (512 << 20, 120)]):
+                uploader.usage['bytes'] = sent
+                self.assertTrue(uploader.send(synthetic_live(i), b'{}', None))
+                self.assertEqual(uploader.next_attempt, clock.return_value + wait)
+                clock.return_value += wait
+            uploader.usage['bytes'] = live.LIVE_HARD_BYTES
+            self.assertIsNone(uploader.send(synthetic_live(4), b'{}', None))
+            self.assertEqual(len(opener.requests), 3)
 
     def test_heartbeat_only_changes_upload_often_enough_to_stay_online(self):
         opener = self.play(3600, changing=False)

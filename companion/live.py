@@ -902,8 +902,10 @@ class Uploader:
 
 
 HEARTBEAT_UPLOAD = 90  # Compatibility with older Workers before they advertise the fallback policy.
-LIVE_SOFT_BYTES = 6 << 20  # after this much in a UTC day, upload at most every SLOW_INTERVAL
-LIVE_HARD_BYTES = 12 << 20  # then stop until midnight UTC, leaving room for snapshot uploads
+# Last-resort loop guards. A 153 KiB market every minute alone can use 216 MiB per day.
+# The server enforces account-wide burst and byte limits across devices and transports.
+LIVE_SOFT_BYTES = 512 << 20
+LIVE_HARD_BYTES = 1 << 30
 SLOW_INTERVAL = 120
 COMBAT_PUSH_SECONDS = 30
 

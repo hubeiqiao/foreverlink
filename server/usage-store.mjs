@@ -16,6 +16,11 @@ export class UsageStore {
     if (!this.sql.exec('PRAGMA table_info(daily_accounts)').toArray().some(column => column.name === 'question_limited')) {
       this.sql.exec('ALTER TABLE daily_accounts ADD COLUMN question_limited INTEGER NOT NULL DEFAULT 0')
     }
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_uploads (
+      day INTEGER, account_hash TEXT, live_bytes INTEGER, market_bytes INTEGER, combat_bytes INTEGER,
+      socket_bytes INTEGER, saved_bytes INTEGER, live_puts INTEGER, market_puts INTEGER, combat_puts INTEGER,
+      checkpoints INTEGER, limited INTEGER, PRIMARY KEY (day, account_hash)
+    ) WITHOUT ROWID`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_invalid (
       day INTEGER, tool TEXT, view TEXT, reason TEXT, calls INTEGER NOT NULL,
       PRIMARY KEY (day, tool, view, reason)
@@ -54,6 +59,22 @@ export class UsageStore {
     })
   }
 
+  recordUpload({day, kind, bytes}, hash) {
+    const live = kind === 'live' || kind === 'checkpoint'
+    const market = kind === 'market'
+    const combat = kind === 'combat'
+    this.sql.exec(`INSERT INTO daily_uploads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET live_bytes = live_bytes + excluded.live_bytes,
+      market_bytes = market_bytes + excluded.market_bytes, combat_bytes = combat_bytes + excluded.combat_bytes,
+      socket_bytes = socket_bytes + excluded.socket_bytes, saved_bytes = saved_bytes + excluded.saved_bytes,
+      live_puts = live_puts + excluded.live_puts, market_puts = market_puts + excluded.market_puts,
+      combat_puts = combat_puts + excluded.combat_puts, checkpoints = checkpoints + excluded.checkpoints,
+      limited = MAX(limited, excluded.limited)`,
+    day, hash, live ? bytes : 0, market ? bytes : 0, combat ? bytes : 0, kind === 'socket' ? bytes : 0,
+    kind === 'saved' ? bytes : 0, Number(live), Number(market), Number(combat), Number(kind === 'checkpoint'),
+    Number(kind === 'limited'))
+  }
+
   save(row, hash) {
     this.sql.exec(`INSERT INTO feedback (timestamp, kind, tool, view, message, server_version, account_hash)
       VALUES (?, ?, ?, ?, ?, ?, ?)`, row.timestamp, row.kind, row.tool, row.view, row.message, row.serverVersion, hash)
@@ -77,6 +98,7 @@ export class UsageStore {
       this.sql.exec('DELETE FROM daily_invalid WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_pulls WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_accounts WHERE day < ?', oldest)
+      this.sql.exec('DELETE FROM daily_uploads WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM feedback WHERE timestamp < ?', new Date(oldest * dayMs).toISOString())
     })
   }

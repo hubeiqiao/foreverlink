@@ -147,7 +147,8 @@ export function renderCloudConfig(accountId, env = process.env, staging = false)
         'CLOUD_REGISTER_DAILY', 'CLOUD_ENROLLMENT_PAUSED', 'CLOUD_ENROLLMENT_CUTOFF_PERCENT', 'CLOUD_TURNSTILE_SITE_KEY', 'CLOUD_ENROLLMENT_CHALLENGE']
         .filter(key => env[key] !== undefined).map(key => [key, env[key]])),
     },
-    durable_objects: {bindings: [
+    // Let active objects hibernate with their sockets before switching code, up to 15 minutes.
+    durable_objects: {code_update_strategy: {mode: 'deferred', max_delay: 900}, bindings: [
       {name: 'ACCOUNTS', class_name: 'CloudAccount'},
       {name: 'REGISTRY', class_name: 'CloudRegistry'},
       {name: 'USAGE', class_name: 'CloudUsage'},

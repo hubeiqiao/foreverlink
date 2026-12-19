@@ -3,7 +3,7 @@ import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError
 import {canonicalClass, capturedIdentity, classConflict, normalizedLabel, reconcileRace} from './character-records.mjs'
 import {linkedLookup, parseArmoryName} from './armory.mjs'
 import {characterCard} from './character-card.mjs'
-import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
+import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
@@ -276,15 +276,18 @@ const isoTime = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000
 export function notLiveNotice(name, out, input, now) {
   if (!playerStateTools.has(name) || input.demo || !input.live || out?.status === 'unknown') return null
   const feed = out.feed ?? out.live?.feed ?? feedStatus(input.live, input.live.characters?.[input.owner], now)
-  if (feed?.status !== 'companion_offline' && feed?.status !== 'game_closed') return null
+  if (!['companion_offline', 'game_closed', 'reconnecting'].includes(feed?.status)) return null
   const at = input.live.updatedAt
   const hours = Number.isFinite(at) && at > 0 && at <= now ? Math.round((now - at) / 360) / 10 : null
   const when = isoTime(at) ? `${isoTime(at)}${hours === null ? '' : ` (${hours} hours ago)`}` : 'an unknown time'
+  if (feed.status === 'reconnecting') return {live: false, status: feed.status, lastCaptureAt: isoTime(at),
+    ...(hours === null ? {} : {ageHours: hours}),
+    say: `${reconnectMessage} Last capture at ${when}. Open the answer with this, then give the values with their time.`}
   return {live: false, status: feed.status, lastCaptureAt: isoTime(at), ...(hours === null ? {} : {ageHours: hours}),
     say: `Saved data from the last capture at ${when}, not live. ` + (feed.status === 'game_closed'
       ? (helperReporting(input.live, now)
         ? 'The helper is running and reports that the game is not running, so this is from the last play session.'
-        : 'The helper last reported that the game was closed. If the player is in game now, the ForeverLink helper on that computer is not running.')
+        : lastClosedReport)
       : 'The ForeverLink helper is not reporting, so nothing has updated since then.') +
       ' Open the answer with this, then give the values with their time. For the fix, read character status.'}
 }

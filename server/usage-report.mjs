@@ -23,7 +23,17 @@ const quotaLabels = {edge: 'per-minute (accounts-minutes)', daily_read: 'daily q
   global: 'global', other: 'other', unknown: 'unknown'}
 const emptyQuota = () => Object.fromEntries(Object.keys(quotaLabels).map(reason => [reason, 0]))
 
-export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = []) {
+// Only acknowledged live HTTP bodies count toward the frozen helper's local thresholds.
+export const uploadReportSql = `SELECT day,
+  SUM(http > 0 AND http < 6291456) AS below6, SUM(http >= 6291456 AND http < 12582912) AS from6To12,
+  SUM(http >= 12582912) AS atLeast12, SUM(limited) AS limited, SUM(live_bytes) AS liveBytes,
+  SUM(market_bytes) AS marketBytes, SUM(combat_bytes) AS combatBytes, SUM(socket_bytes) AS socketBytes,
+  SUM(saved_bytes) AS savedBytes, SUM(live_puts) AS livePuts, SUM(market_puts) AS marketPuts,
+  SUM(combat_puts) AS combatPuts, SUM(checkpoints) AS checkpoints
+  FROM (SELECT *, live_bytes + market_bytes + combat_bytes AS http FROM daily_uploads
+    WHERE day BETWEEN ? AND ?) GROUP BY day`
+
+export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = []) {
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
@@ -31,6 +41,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
   for (const {day, accounts: count, questionLimitedAccounts = 0} of accounts) {
     if (daily.has(day)) Object.assign(daily.get(day), {accounts: count, questionLimitedAccounts})
   }
+  for (const {day, ...row} of uploads) if (daily.has(day)) daily.get(day).uploads = row
   const outcomes = new Map()
   for (const {day, tool, view, outcome: storedOutcome, bucket, calls} of metrics) {
     const total = daily.get(day)
@@ -93,13 +104,17 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
   }
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0} of daily) {
+  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     if (Object.values(quota429).some(Boolean)) {
       lines.push('  429: ' + Object.entries(quotaLabels).map(([reason, label]) => `${quota429[reason]} ${label}`).join(', '))
     }
     if (questionLimitedAccounts) lines.push(`  ${questionLimitedAccounts} distinct accounts hit the daily question limit`)
+    if (uploads) {
+      lines.push(`  Helper HTTP accounts  <6 MiB ${uploads.below6}  6–12 MiB ${uploads.from6To12}  ≥12 MiB ${uploads.atLeast12}  upload quota hits ${uploads.limited}`)
+      if (uploads.livePuts != null) lines.push(`  Successful PUTs  live ${uploads.livePuts} (${uploads.checkpoints} explicit checkpoints, ${uploads.liveBytes} B)  market ${uploads.marketPuts} (${uploads.marketBytes} B)  combat ${uploads.combatPuts} (${uploads.combatBytes} B)  socket ${uploads.socketBytes} B  saves ${uploads.savedBytes} B`)
+    }
     if (global503) lines.push(`  503: ${global503} global pool`)
     for (const [toolView, count] of toolViews) lines.push(`  ${toolView}: ${count}`)
     if (viewStats.length) lines.push('  Views by p95 latency')
@@ -154,11 +169,19 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       params: [first, last]},
     {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
       WHERE day BETWEEN ? AND ? AND outcome IN ('timeout', 'rejected') GROUP BY day, tool, view, outcome`, params: [first, last]},
+    {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads", params: []},
   ]})
-  if (result.error || result.results?.length !== 5) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
+  if (result.error || result.results?.length !== 6) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
   const unpack = ({columns, rows}) =>
     rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
-  const [metrics, accounts, feedback, clients, pulls] = result.results.map(unpack)
+  const [metrics, accounts, feedback, clients, pulls, schema] = result.results.map(unpack)
+  let uploads = []
+  if (schema[0]?.hasUploads) {
+    const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none',
+      queries: [{sql: uploadReportSql, params: [first, last]}]})
+    if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query upload counts.')
+    uploads = unpack(result.results[0])
+  }
   // Reports must also work before the first post-upgrade usage write creates this table.
   let invalid = []
   if (accounts.some(row => row.hasReasons)) {
@@ -175,7 +198,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     const limited = new Map(unpack(result.results[0]).map(row => [row.day, row.questionLimitedAccounts]))
     for (const row of accounts) row.questionLimitedAccounts = limited.get(row.day) ?? 0
   }
-  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid)
+  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid, uploads)
 }
 
 async function main(args, env) {

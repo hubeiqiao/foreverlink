@@ -169,6 +169,18 @@ const startHelper = 'On the computer where you play, start the ForeverLink helpe
   'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +
   'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
 
+export const lastClosedReport = 'The game was closed at the helper’s last report. Data is from the last play session. ' +
+  'If you’re in game now, syncing may still be catching up. Ask again in a minute. ' +
+  'If nothing updates after several minutes, check the ForeverLink helper on the computer where you play.'
+
+export const reconnectMessage = 'Saved data only. The ForeverLink helper was connected recently and may be reconnecting. Try again in a few seconds.'
+
+export function recentGameClose(live, now) {
+  const hb = live?.heartbeat
+  const seconds = age(hb?.at, now)
+  return hb?.gameRunning === false && seconds !== null && seconds <= HEARTBEAT_OK
+}
+
 export function feedStatus(live, c, now) {
   if (live?.archived) return {status: 'capture_stale', uploadedAt: iso(live.updatedAt),
     explain: 'Last recorded data for this character. It is not confirmed by the active session.'}
@@ -181,11 +193,14 @@ export function feedStatus(live, c, now) {
   const addonAge = age(lastAddonRecord(c), now)
   const captureAge = age(live.updatedAt, now)
   let status, explain
-  if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
+  if (live.reconnecting && !recentGameClose(live, now)) {
+    status = 'reconnecting'
+    explain = reconnectMessage
+  } else if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
     // The companion's last report said the game had closed. Cloud uploads stop then to save quota, so the
     // heartbeat ages without anything being wrong.
     status = 'game_closed'
-    explain = 'The game was closed at the companion\'s last report. Data is from the last play session. The companion reports again when the game starts; if the player is in game now and nothing updates, the ForeverLink helper is not running on that computer.'
+    explain = lastClosedReport
   } else if (hbAge === null) {
     status = 'companion_offline'
     explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper
@@ -214,14 +229,14 @@ export function feedStatus(live, c, now) {
       if (section.explain) explain += ` ${kind}: ${section.explain}.`
     }
   }
-  if (addonVersion && companionVersion && versionOrder(addonVersion, companionVersion) < 0) {
+  if (status !== 'reconnecting' && addonVersion && companionVersion && versionOrder(addonVersion, companionVersion) < 0) {
     const features = addonUpdates.filter(([version]) => versionOrder(addonVersion, version) < 0 &&
       versionOrder(version, companionVersion) <= 0).map(([, list]) => list)
     explain += ` The game has not loaded the new addon. It last reported ${addonVersion}; the helper is ${companionVersion}. ` +
       'Fully quit World of Warcraft and restart it. A /reload is not enough when addon files were added.' +
       (features.length ? ` This is needed for ${features.join('; ')}.` : '')
   }
-  if (!companionVersion || companionVersion.localeCompare(helperRelease.version, 'en', {numeric: true}) < 0) {
+  if (status !== 'reconnecting' && (!companionVersion || companionVersion.localeCompare(helperRelease.version, 'en', {numeric: true}) < 0)) {
     explain += ' Suggest downloading the latest ForeverLink helper from https://wowforeverlink.com.'
   }
   return {status, explain, companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge,

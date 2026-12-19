@@ -6,10 +6,11 @@ import {resolveTool} from '../server/tool-query.mjs'
 const id = 'synthetic-owner'
 const now = 1796410000
 const sec = (data, t) => ({data, eventTime: t, source: 'general.log'})
-const read = (heartbeat, at, tool = 'character', view = 'detail') => {
+const read = (heartbeat, at, tool = 'character', view = 'detail', reconnecting = false) => {
   const live = {currentCharacter: id, updatedAt: at, ...(heartbeat ? {heartbeat} : {}),
     characters: {[id]: {sections: {player: sec({class: 'HUNTER', level: 60}, at)}}}}
   const input = assembleState({characters: [{id, job: 'HUNTER', level: 60}]}, live)
+  if (reconnecting) input.live.reconnecting = true
   const result = callTool(resolveTool(tool, {view}), {view}, input, now)
   return {data: result.structuredContent, text: result.content[0].text}
 }
@@ -25,10 +26,31 @@ test('a read while the helper is silent opens with a saved-data notice', () => {
   assert.ok(text.startsWith('{"notLive":{"live":false'))
 })
 
-test('a read after the game closed says the data is from the last session', () => {
-  const {data} = read({at: now - 3600, gameRunning: false}, now - 3600)
-  assert.equal(data.notLive.status, 'game_closed')
-  assert.match(data.notLive.say, /game was closed.*helper on that computer is not running/)
+for (const view of ['detail', 'status']) {
+  test(`an old game-closed report allows for a delayed login sync in ${view}`, () => {
+    const {data, text} = read({at: now - 3600, gameRunning: false}, now - 3600, 'character', view)
+    const notice = view === 'detail' ? data.notLive : data.feed
+    assert.equal(notice.status, 'game_closed')
+    assert.equal(notice.lastCaptureAt ?? notice.uploadedAt, new Date((now - 3600) * 1000).toISOString())
+    assert.match(notice.say ?? notice.explain, /game was closed.*last (?:report|session).*if .*in game.*ask again in a minute.*check the ForeverLink helper/i)
+    assert.doesNotMatch(text, /helper.*is not running|game is not running/i)
+  })
+}
+
+test('reconnect notices date saved data and do not override a recent explicit close', () => {
+  const old = now - 600
+  for (const view of ['detail', 'status']) {
+    for (const gameRunning of [false, true]) {
+      const {data, text} = read({at: old, gameRunning}, old, 'character', view, true)
+      const notice = view === 'detail' ? data.notLive : data.feed
+      assert.equal(notice.status, 'reconnecting')
+      assert.equal(notice.lastCaptureAt ?? notice.uploadedAt, new Date(old * 1000).toISOString())
+      assert.match(notice.say ?? notice.explain, /saved.*connected recently.*reconnect.*again in a few seconds/i)
+      assert.doesNotMatch(text, /game (?:is not running|was closed)|start the ForeverLink helper/i)
+    }
+    const {data} = read({at: now - 30, gameRunning: false}, old, 'character', view, true)
+    assert.equal((data.notLive ?? data.feed).status, 'game_closed')
+  }
 })
 
 test('a closed game with a running helper does not blame the helper', () => {

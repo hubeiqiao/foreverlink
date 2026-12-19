@@ -1,11 +1,12 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
+import {recentGameClose} from '../server/live-tools.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
 import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
-import {usageStub, usageWriter} from './usage.mjs'
+import {recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
@@ -27,6 +28,9 @@ const deadline = account => account.armory
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 const liveFresh = 5_000
+const pullBudget = 2500
+const reconnectWait = 2100 // One normal 1–2 s retry, inside the existing tool deadline.
+const recentContact = 45_000
 // The candidate budget from the latency audit; keep the full deadline while measuring late successes.
 const livePullTarget = 600
 const recentQuestion = 15 * 60_000
@@ -42,15 +46,29 @@ const captureReads = new Set(['whoami', 'summary', 'character', 'live_status', '
   'dungeon_log', 'raid_ready', 'loadout_audit', 'my_combat', 'raid_combat', 'professions'])
 const orderedKeys = (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value
-const batchSize = {read: 8, protocol: 8, upload: 4, status: 12}
+// Reserve at most 32 uploads per registry round trip. Actual requests and bytes are
+// still charged individually in the account, including after a cold wake.
+const batchSize = {read: 8, protocol: 8, upload: 32, status: 12}
 // Daily allowance per account, by plan. Only tools/call spends the read (question) lane, so that is the
 // unit a plan sells. Free accounts also draw on the service-wide pool; every other plan (exempt today,
 // paid later) is bounded by its own allowance only, so free traffic can never lock a paying account out.
 const planAllowance = {
-  free: {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 120, bytes: byteLimit},
+  free: {read: questionLimit, protocol: protocolLimit, upload: uploadLimit, status: () => 1024, bytes: byteLimit},
   exempt: {read: env => Math.max(questionLimit(env), 5_000), protocol: protocolLimit,
-    upload: env => Math.max(uploadLimit(env), 5_000), status: () => 120, bytes: env => Math.max(byteLimit(env), 256 << 20)},
+    upload: env => Math.max(uploadLimit(env), 16_384), status: () => 1024, bytes: env => Math.max(byteLimit(env), 2 ** 31)},
 }
+// The edge rate binding is local to a Cloudflare location. This bucket is shared across locations,
+// HTTP paths and socket replies. Allow login bursts (snapshot, catalogs, live and market together).
+function spendUpload(usage, size, now) {
+  const prior = usage.uploadRate
+  const minutes = Math.max(0, now - (prior?.at ?? now)) / 60_000
+  const requests = Math.min(40, (prior?.requests ?? 40) + minutes * 20) - 1
+  const bytes = Math.min(48 << 20, (prior?.bytes ?? (48 << 20)) + minutes * (16 << 20)) - size
+  if (requests < 0 || bytes < 0) return Math.ceil(60 * Math.max(-requests / 20, -bytes / (16 << 20)))
+  usage.uploadRate = {at: now, requests, bytes}
+  return 0
+}
+
 function mcpQuotaMessage(lane, seconds, shared = false) {
   const hours = Math.ceil(seconds / 3600)
   const wait = `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`
@@ -136,6 +154,7 @@ function mcpResponse(message, origin, call, noteResult, metric) {
 export class CloudAccount extends DurableObject {
   #state
   #pull
+  #reconnect
   // Pulls whose deadline passed on a socket that is still open. A helper busy longer than the deadline
   // still answers; its capture is newer than anything stored and must not be dropped.
   #latePulls = new Map()
@@ -705,7 +724,13 @@ export class CloudAccount extends DurableObject {
     if (grant?.client === proof.client && issuedBy(grant, proof.origin) && grant[proof.kind === 'a' ? 'access' : 'refresh'] === proof.hash) this.#kv.delete(key)
   }
 
-  #disconnect() {
+  #forgetContact() {
+    this.#kv.delete('socketContact')
+    this.#reconnect?.finish()
+  }
+
+  #disconnect(replacing = false) {
+    if (!replacing) this.#forgetContact()
     this.#pull?.finish('no_socket')
     this.#latePulls.clear()
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'Session ended')
@@ -715,54 +740,127 @@ export class CloudAccount extends DurableObject {
     const account = this.#account()
     if (!this.#owns(account, hash) || account.armory) return uploadDenied()
     if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
-    this.#disconnect()
+    const foreground = this.#reconnect || (this.#pull && !this.#pull.background)
+    this.#disconnect(true)
+    // Keep timeout deduplication on the same socket, but let a retry join the replacement.
+    for (const entry of this.#recentReads.values()) if (entry.timedOut) entry.disconnected = true
     const {0: client, 1: server} = new WebSocketPair()
+    const session = random(12)
     const renewal = this.#renew(req, account, hash)
-    server.serializeAttachment({hash: account.upload, keyId: renewal['X-ForeverLink-Upload-Token'] ? signingKeys(this.env)[0].id : req.headers.get('X-Cloud-Key-ID')})
+    server.serializeAttachment({session, hash: account.upload, keyId: renewal['X-ForeverLink-Upload-Token'] ? signingKeys(this.env)[0].id : req.headers.get('X-Cloud-Key-ID')})
     this.ctx.acceptWebSocket(server)
+    this.#kv.put('socketContact', {session, at: Date.now()})
+    // Foreground reads own the remaining deadline and must not race a new background pull.
+    this.#reconnect?.finish(server)
+    if (!foreground) this.ctx.waitUntil(this.#resumePull(server))
     return new Response(null, {status: 101, webSocket: client, headers: renewal})
   }
 
-  livePullDeadline(finish) {
-    const timer = setTimeout(() => finish('timeout'), 2500)
+  async #resumePull(socket) {
+    // A replacement can arrive while the old socket's question is still unwinding.
+    if (this.#pull) await this.#pull.done
+    if (socket.readyState !== WebSocket.OPEN || this.#pull) return
+    const usage = this.#usage()
+    // Earlier Workers only tracked HTTP cadence. Keep that demand across an upgrade.
+    const pending = usage.reconnectPending ?? (usage.lastQuestion > (usage.lastLive ?? 0))
+    if (!pending || Date.now() - usage.lastQuestion > recentQuestion) return
+    // Claim once, even on timeout. Fallback polling still uses the original question time.
+    usage.reconnectPending = false
+    this.#kv.put('usage', usage)
+    if (this.#live().captureAge() > liveFresh) await this.#requestPull(socket, false, true)
+  }
+
+  livePullDeadline(finish, budget) {
+    const timer = setTimeout(() => finish('timeout'), budget)
     return () => clearTimeout(timer)
   }
 
+  liveReconnectDeadline(finish, budget) {
+    const timer = setTimeout(finish, budget)
+    return () => clearTimeout(timer)
+  }
+
+  #openSocket() {
+    return this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
+  }
+
+  #recentContact() {
+    const contact = this.#kv.get('socketContact')
+    if (!contact) return false
+    const at = Math.max(contact.at, this.#usage().lastSocketAt ?? 0)
+    return at > Date.now() - recentContact && !recentGameClose(this.#live().get(false), Date.now() / 1000)
+  }
+
+  #waitForSocket(deadline) {
+    if (!this.#reconnect) {
+      const {promise, resolve} = Promise.withResolvers()
+      const finish = socket => {
+        cancel()
+        this.#reconnect = undefined
+        resolve(socket)
+      }
+      const cancel = this.liveReconnectDeadline(finish, Math.min(reconnectWait, deadline - Date.now()))
+      this.#reconnect = {promise, finish, deadline}
+    }
+    return this.#reconnect.promise
+  }
+
   async #freshLive(name) {
-    const socket = this.ctx.getWebSockets().find(ws => ws.readyState === WebSocket.OPEN)
-    if (!socket || this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
+    if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
+    let socket = this.#openSocket()
     const age = this.#live().captureAge()
-    if (age <= liveFresh) return {outcome: 'fresh'}
+    if (!socket && !this.#recentContact()) return {outcome: 'no_socket'}
+    if (age <= liveFresh) return {outcome: socket ? 'fresh' : 'no_socket'}
     // A burst of different recipe queries otherwise waits 2.5 s on the same
     // unresponsive socket each time. Reuse the dated capture for one retry window.
     const craft = name === 'craft_plan' && Number.isFinite(age)
-    if (craft && !this.#pull && this.#craftBackoff?.socket === socket && this.#craftBackoff.until > Date.now()) {
+    if (craft && socket && !this.#pull && this.#craftBackoff?.socket === socket && this.#craftBackoff.until > Date.now()) {
       return {outcome: 'backoff'}
     }
     const started = performance.now()
-    const status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat')
+    const deadline = this.#pull?.deadline ?? this.#reconnect?.deadline ?? Date.now() + pullBudget
+    let status = 'no_socket'
+    let interrupted = !socket
+    // Never hold the admission gate while waiting. A read interrupted mid-pull can transfer once
+    // to the replacement socket. All participants share the original deadline.
+    for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+      if (!socket && this.#recentContact()) socket = await this.#waitForSocket(deadline)
+      if (this.#live().captureAge() <= liveFresh) return {outcome: 'fresh', waitMs: performance.now() - started}
+      if (!socket || Date.now() >= deadline) break
+      status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat', false, deadline)
+      if (status !== 'no_socket') break
+      interrupted = true
+      const replacement = this.#openSocket()
+      if (replacement === socket) break
+      socket = replacement
+    }
     if (craft && status === 'timeout') this.#craftBackoff = {socket, until: Date.now() + readRetryWindow}
     const waitMs = performance.now() - started
     // A reply the account refused (an outdated capture, another character, a quota) is not a timeout.
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
       : status === 'no_socket' ? status : status === false ? 'rejected' : 'timeout'
-    return {outcome, waitMs, timedOut: status === 'timeout'}
+    // A new authenticated session may still be preparing its first capture. An old close
+    // cannot establish that the game is closed now, even if the handshake already succeeded.
+    const syncing = status === 'timeout' && (interrupted || this.#live().get(false)?.heartbeat?.gameRunning === false)
+    return {outcome, waitMs, timedOut: status === 'timeout',
+      reconnecting: (status === 'no_socket' || syncing) && this.#recentContact()}
   }
 
-  async #requestPull(socket, combat) {
+  async #requestPull(socket, combat, background = false, deadline = Date.now() + pullBudget) {
     if (!this.#pull) {
       const id = random(12)
       let finish
       const done = new Promise(resolve => { finish = resolve })
-      const cancelDeadline = this.livePullDeadline(finish)
-      this.#pull = {id, socket, done, finish, combat}
+      const cancelDeadline = this.livePullDeadline(finish, Math.max(0, deadline - Date.now()))
+      this.#pull = {id, socket, done, finish, combat, background, deadline}
       try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish('no_socket') }
       let status
       try {
         status = await done
-        if (status !== true && this.#account()) {
+        if (status !== true && !this.#pull.background && this.#account()) {
           const usage = this.#usage()
           usage.lastQuestion = Date.now()
+          usage.reconnectPending = true
           this.#kv.put('usage', usage)
         }
         return status
@@ -776,6 +874,7 @@ export class CloudAccount extends DurableObject {
         }
       }
     }
+    if (!background) this.#pull.background = false
     if (combat) this.#pull.combat = true
     return this.#pull.done
   }
@@ -802,9 +901,13 @@ export class CloudAccount extends DurableObject {
       // Like HTTP uploads, accept the credential this socket opened with after another request renewed it.
       if (!this.#owns(account, hash) || socket.readyState !== WebSocket.OPEN) return uploadDenied()
       if (this.env.CLOUD_ENABLED !== '1' || this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
-      const limited = await this.#admit('upload', size)
+      // This authenticated response proves contact even if the capture is stale.
+      // Record it with the upload charge instead of writing another row per pull.
+      const limited = await this.#admit('upload', size, {...this.#usage(), lastSocketAt: Date.now()})
       if (limited) return limited
-      return this.#upload('/live', data.doc, account, false, pending)
+      const response = await this.#upload('/live', data.doc, account, false, pending)
+      if (response.status === 204) this.#measureUpload('socket', size)
+      return response
     })
     const ok = result.status === 204
     const retry = Number(result.headers.get('Retry-After')) || undefined
@@ -826,6 +929,11 @@ export class CloudAccount extends DurableObject {
   }
 
   webSocketClose(socket) {
+    // Only the current session may record a drop. A replaced or revoked socket can close late.
+    const session = socket.deserializeAttachment()?.session
+    if (session && this.#kv.get('socketContact')?.session === session) {
+      this.#kv.put('socketContact', {session, at: Date.now()})
+    }
     if (this.#pull?.socket === socket) this.#pull.finish('no_socket')
     for (const [id, asked] of this.#latePulls) if (asked === socket) this.#latePulls.delete(id)
     if (socket.readyState !== WebSocket.CLOSED) socket.close(1000, 'Session ended')
@@ -836,8 +944,16 @@ export class CloudAccount extends DurableObject {
   #usage() {
     const today = Math.floor(Date.now() / day)
     const saved = this.#kv.get('usage')
-    return saved?.day === today ? saved : {day: today, read: 0, upload: 0, bytes: 0,
-      lastQuestion: saved?.lastQuestion, lastLive: saved?.lastLive}
+    // Midnight resets daily allowances and leases. The burst bucket refills only with elapsed time.
+    return saved?.day === today ? saved : {day: today, read: 0, upload: 0, bytes: 0, uploadRate: saved?.uploadRate,
+      lastQuestion: saved?.lastQuestion, lastLive: saved?.lastLive, lastSocketAt: saved?.lastSocketAt,
+      reconnectPending: saved?.reconnectPending}
+  }
+
+  #measureUpload(kind, bytes = 0) {
+    if (!this.env.USAGE || (kind === 'limited' && !allowQuotaSample(this.#quotaSamples, 'upload:' + utcDay()))) return
+    const day = utcDay()
+    background(job => this.ctx.waitUntil(job), () => recordUpload(this.env, this.ctx.id.toString(), kind, bytes, day))
   }
 
   #noteUploadFailure(status, error, retryAt) {
@@ -857,7 +973,10 @@ export class CloudAccount extends DurableObject {
     const remaining = limit - (usage[lane] ?? 0)
     const mcpLane = lane === 'read' || lane === 'protocol'
     const quota = (error, message) => {
-      if (lane === 'upload') this.#noteUploadFailure(429, error, (usage.day + 1) * day / 1000)
+      if (lane === 'upload') {
+        this.#measureUpload('limited')
+        this.#noteUploadFailure(429, error, (usage.day + 1) * day / 1000)
+      }
       return rateLimited(error, message, reset, {'X-Cloud-Quota-Lane': lane})
     }
     if (remaining < 1) {
@@ -868,6 +987,14 @@ export class CloudAccount extends DurableObject {
     if (lane === 'upload' && usage.bytes + bytes > allowance.bytes(this.env)) {
       return quota('daily_upload_bytes', 'Daily upload byte quota reached. It resets at midnight UTC.')
     }
+    if (lane === 'upload') {
+      const retry = spendUpload(usage, bytes, Date.now())
+      if (retry) {
+        this.#measureUpload('limited')
+        return rateLimited('upload_rate', 'Upload burst limit reached. Retry after the indicated delay.', retry,
+          {'X-Cloud-Quota-Lane': lane})
+      }
+    }
     const leases = usage.leases ??= {}
     const lease = leases[lane] ??= {requests: 0, bytes: 0}
     if (plan === 'free' && (lease.requests < 1 || lease.bytes < bytes)) {
@@ -876,6 +1003,7 @@ export class CloudAccount extends DurableObject {
       const target = needed ? Math.max(needed, 512 << 10) : 0
       const budget = await registry(this.env).reserveData(lane, wanted, needed, target)
       if (budget.error) {
+        if (lane === 'upload') this.#measureUpload('limited')
         const message = mcpLane ? mcpQuotaMessage(lane, budget.retry, true)
           : 'ForeverLink Cloud reached its daily capacity. Try again after midnight UTC.'
         return fail(503, budget.error, message, {'Retry-After': String(budget.retry), 'X-Cloud-Quota-Lane': lane})
@@ -893,17 +1021,20 @@ export class CloudAccount extends DurableObject {
       usage.bytes += bytes
       delete usage.uploadFailure
     }
-    if (question) usage.lastQuestion = Date.now()
+    if (question) {
+      usage.lastQuestion = Date.now()
+      usage.reconnectPending = true
+    }
     this.#kv.put('usage', usage)
   }
 
   #adapter(beforeTool, companionAccount) {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
-        await beforeTool(name)
+        const reconnecting = await beforeTool(name)
         const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
         return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
-          renderCard, cloudUpload})
+          renderCard, cloudUpload, reconnecting})
       },
     })}}
   }
@@ -938,9 +1069,21 @@ export class CloudAccount extends DurableObject {
       this.#kv.put('account', account)
     }
     const headers = saved?.history ? {'X-ForeverLink-History-Excluded': String(saved.history.excluded)} : {}
+    // A delta is acknowledged normally. Only a full checkpoint may postpone the helper's
+    // first fallback upload after a socket drop.
     if (saved?.checkpoint) headers['X-ForeverLink-Live-Checkpoint'] = '1'
-    if (pull || path !== '/live') return empty(204, {...acceptGzip, ...headers})
-    const interval = fallbackInterval(this.env, this.#usage())
+    if (path !== '/live') return empty(204, {...acceptGzip, ...headers})
+    if (this.#reconnect && !pull && state.captureAge() <= liveFresh) this.#reconnect.finish()
+    if (doc.heartbeat?.gameRunning === false) this.#forgetContact()
+    // Only an accepted capture (including a late reply) can settle a missed question.
+    const usage = this.#usage()
+    if (usage.lastQuestion && usage.reconnectPending !== false) {
+      usage.reconnectPending = false
+      this.#kv.put('usage', usage)
+    }
+    if (pull) return empty(204, {...acceptGzip, ...headers})
+    // The helper also uses this interval for market changes while the socket is healthy.
+    const interval = fallbackInterval(this.env, usage)
     return empty(204, {...acceptGzip, ...headers, 'X-ForeverLink-Live-Interval': String(interval), 'X-ForeverLink-Pull': '1',
       'X-ForeverLink-Combat': '1'})
   }
@@ -980,19 +1123,23 @@ export class CloudAccount extends DurableObject {
       (id === null || Number.isFinite(id) || (typeof id === 'string' && id.length <= 128)) &&
       captureReads.has(name)
     const key = retryable ? await digest(JSON.stringify([url.origin, req.headers.get('X-Cloud-Hash'), params], orderedKeys)) : null
-    const connected = pullNeeded && this.env.CLOUD_LIVE_MODE !== 'polling' &&
-      this.ctx.getWebSockets().some(socket => socket.readyState === WebSocket.OPEN)
     const admission = await this.ctx.blockConcurrencyWhile(async () => {
       if (!this.#mcpAccount(req, url)) return mcpDenied(url.origin)
       const cache = this.#recentReads
       const now = Date.now()
       const usage = this.#usage()
       const hit = key && cache.get(key)
-      if (hit && hit.expires > now && hit.day === usage.day) return {hit}
-      const limited = await this.#admit(read ? 'read' : 'protocol', 0, usage, pullNeeded && !connected)
-      if (limited) return limited
+      const connected = pullNeeded && this.env.CLOUD_LIVE_MODE !== 'polling' && this.#openSocket()
+      const retry = hit && hit.expires > now && hit.day === usage.day
+      // A cached disconnected answer must not hide the new socket. Reuse the paid admission
+      // and original expiry, then let concurrent identical retries join the replacement promise.
+      if (retry && !(connected && hit.disconnected) && !(hit.reconnecting && !this.#recentContact())) return {hit}
+      if (!retry) {
+        const limited = await this.#admit(read ? 'read' : 'protocol', 0, usage, pullNeeded && !connected)
+        if (limited) return limited
+      }
       if (!key) return {}
-      const entry = {...Promise.withResolvers(), expires: now + readRetryWindow, day: usage.day}
+      const entry = {...Promise.withResolvers(), expires: retry ? hit.expires : now + readRetryWindow, day: usage.day}
       if (cache.size >= maxRecentReads) cache.delete(cache.keys().next().value)
       cache.set(key, entry)
       return {entry, cache}
@@ -1036,8 +1183,13 @@ export class CloudAccount extends DurableObject {
     let cache = admission.cache
     let reply
     const adapter = this.#adapter(async () => {
+      let pull
       if (pullNeeded) {
-        const pull = await this.#freshLive(name)
+        pull = await this.#freshLive(name)
+        if (entry) {
+          entry.disconnected = pull.outcome === 'no_socket'
+          entry.reconnecting = pull.reconnecting
+        }
         metric?.pull(pull)
         if (pull.timedOut) {
           metric?.timedOut()
@@ -1050,6 +1202,7 @@ export class CloudAccount extends DurableObject {
         cache = this.#recentReads
         cache.set(key, entry)
       }
+      return pull?.reconnecting
     }, !account.armory)
     try {
       const response = await dispatchMcp(message, url.origin, adapter, undefined, (result, observer) => {
@@ -1123,6 +1276,9 @@ export class CloudAccount extends DurableObject {
         const response = await this.#upload(url.pathname, input, account, final, null,
           req.headers.get('X-Cloud-Checkpoint') === '1')
         if (response.status !== 204) return response
+        const kind = live ? (req.headers.get('X-Cloud-Checkpoint') === '1' ? 'checkpoint' : 'live')
+          : url.pathname === '/live/market' ? 'market' : url.pathname === '/live/combat' ? 'combat' : 'saved'
+        this.#measureUpload(kind, wire.byteLength)
         for (const [key, value] of Object.entries(this.#renew(req, account, hash))) response.headers.set(key, value)
         return response
       })
