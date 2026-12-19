@@ -10,7 +10,7 @@ const id = 'fixture-owner'
 const now = 1796410000
 const at = new Date((now - 3600) * 1000).toISOString()
 const snapshot = {characters: [{id, market: 'test'}], markets: {test: {6358: {copper: 123, scanDay: at.slice(0, 10)}}}}
-const armory = {status: 'known', as_of: at, source: 'armory', data: normalizeCharacter({
+const armory = {status: 'known', url: 'https://fixture.invalid/testy-fixturewood', as_of: at, source: 'armory', data: normalizeCharacter({
   class: 'Warrior', level: 42, gear: {
     mainHand: {id: 101, name: 'Fixture blade', level: {value: 40},
       weapon: {damage: {min_value: 32, max_value: 60}, attack_speed: {value: 2500}}},
@@ -34,18 +34,30 @@ test('Armory-only gear enters the comparison with observed weapon data, class, l
   assert.deepEqual(bare(main.current[0].weapon), {minDamage: 32, maxDamage: 60, speedSeconds: 2.5})
   assert.equal(main.current[0].as_of, at)
   assert.deepEqual(main.upgrades.map(row => [row.item, row.gain]), [[102, 6]])
-  const uncatalogued = upgrades(assembleState(snapshot, null), 'finger')
+  const uncatalogued = upgrades(assembleState({characters: [{id, name: 'Testy Fixturewood'}]}, null), 'finger')
   assert.equal(uncatalogued.upgradeStatus, 'unknown')
   assert.equal(uncatalogued.slots[0].current[0].item, 104)
 })
 
+test('localized and unidentified labels allow linked Armory gear comparisons', () => {
+  for (const label of ['Krieger', 'Guerrière', '未知', 'Unlisted']) {
+    for (const [job, profileClass] of [[label, 'Warrior'], ['WARRIOR', label]]) {
+      const input = assembleState({characters: [{id, name: 'Testy Fixturewood', job}]}, null, {gear},
+        {armory: {...armory, data: {...armory.data, class: profileClass}}})
+      const out = read('equipment', {view: 'upgrades', slot: 'weapon'}, input)
+      assert.equal(out.equipment?.[0]?.source, 'armory', label)
+      assert.equal(out.slots[0].current[0].item, 101)
+    }
+  }
+})
+
 test('addon gear wins and a different linked class cannot supply equipment', () => {
-  const addon = {characters: [{id, job: 'WARRIOR', equipment: [{slot: 16, id: 105, itemLevel: 44}]}]}
+  const addon = {characters: [{id, name: 'Testy Fixturewood', job: 'WARRIOR', equipment: [{slot: 16, id: 105, itemLevel: 44}]}]}
   const out = upgrades(assembleState(addon, null, {gear}))
   assert.equal(out.slots[0].current[0].item, 105)
   assert.ok(!out.evidence.some(row => row.src === 'armory'))
   assert.equal(upgrades(assembleState(addon, null, {gear}), 'finger').equipment, undefined)
-  const other = upgrades(assembleState({characters: [{id, job: 'MAGE'}]}, null, {gear}))
+  const other = upgrades(assembleState({characters: [{id, name: 'Testy Fixturewood', job: 'MAGE'}]}, null, {gear}))
   assert.equal(other.status, 'unknown')
   assert.equal(other.equipment, undefined)
 })

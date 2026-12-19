@@ -1,5 +1,7 @@
 import {buildCompactResult, buildToolResult, evidenceFor, liveSectionsFor} from './evidence.mjs'
 import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError} from './tool-query.mjs'
+import {canonicalClass, capturedIdentity, classConflict, normalizedLabel, reconcileRace} from './character-records.mjs'
+import {linkedLookup, parseArmoryName} from './armory.mjs'
 import {characterCard} from './character-card.mjs'
 import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
@@ -147,7 +149,9 @@ export function assembleState(snapshot, state, db = null, history = {}) {
     characters: character ? {[owner]: character} : {},
     currentCharacter: owner ?? null,
   })
-  return {snapshot, db, gear: db?.gear, live, owner, ...history}
+  const player = character?.sections?.player
+  const identity = reconcileRace(history.identity ?? capturedIdentity(snapshot, player), snapshot?.characters?.[0], player?.data)
+  return {snapshot, db, gear: db?.gear, live, owner, ...history, identity}
 }
 
 function addObservationTimes(out, input, owner, now, name, args) {
@@ -205,26 +209,59 @@ export function reportUploadFailure(feed, cloudUpload) {
   }
 }
 
-// The connected character's id, name, or name with a surname or realm suffix, in any case.
+// Released helpers omit the realm. Preserve main's qualified forms as a way to
+// address the active record, never as proof of a surname or an Armory link.
+const alias = name => name.trim().normalize('NFC').toLowerCase().replace(/[- ]+/g, ' ')
 function ownerNamed(id, input) {
   if (typeof id !== 'string') return false
-  const wanted = id.trim().normalize('NFC').toLowerCase()
-  if (input.owner && wanted === input.owner.toLowerCase()) return true
-  if (/^[0-9a-f]{8}-[0-9a-f]{8}$/.test(wanted)) return false
-  const name = observedCharacterName(input.live?.characters?.[input.owner],
-    input.snapshot?.characters?.find(row => row.id === input.owner))?.normalize('NFC').toLowerCase()
-  return Boolean(name) && (wanted === name || wanted.startsWith(name + '-') || wanted.startsWith(name + ' '))
+  const requested = id.trim().normalize('NFC').toLowerCase()
+  if (input.owner && requested === input.owner.toLowerCase()) return true
+  if (/^[0-9a-f]{8}-[0-9a-f]{8}$/.test(requested)) return false
+  const observed = observedCharacterName(input.live?.characters?.[input.owner],
+    input.snapshot?.characters?.find(row => row.id === input.owner))
+  if (!observed) return false
+  const wanted = alias(requested), name = alias(observed)
+  if (wanted !== name && !wanted.startsWith(name + ' ')) return false
+  const others = (input.otherNames ?? []).filter(Boolean).map(alias)
+  if (others.some(other => other === wanted || other === name)) return false
+  if (!name.includes(' ') && others.some(other => other.startsWith(name + ' '))) return false
+  return true
 }
 
-// The linked Armory profile is one named character ("name-surname"). After a switch to an alt, its class,
-// race, level, gear and talents must not fill the gaps of a differently named addon character.
-function armoryForOwner(input) {
-  if (input.armory?.status !== 'known' || !input.owner) return input.armory
-  const slug = typeof input.armory.url === 'string' ? decodeURIComponent(input.armory.url.split('/').at(-1) ?? '') : ''
-  const name = observedCharacterName(input.live?.characters?.[input.owner],
-    input.snapshot?.characters?.find(row => row.id === input.owner))
-  if (!slug || !name) return input.armory
-  return slug.normalize('NFC').toLowerCase().split('-')[0] === name.normalize('NFC').toLowerCase() ? input.armory : undefined
+// Compare each known source independently. A caller-supplied qualifier is never evidence.
+function armoryMismatch(input, lookup) {
+  const armory = input.armory
+  if (armory?.status !== 'known' || !input.owner) return
+  if (classConflict(input.identity)) return 'The character record has conflicting observations.'
+  const saved = input.snapshot?.characters?.[0]
+  const player = input.live?.characters?.[input.owner]?.sections?.player?.data
+  const url = typeof armory.url === 'string' ? armory.url : ''
+  let slug
+  try { slug = decodeURIComponent(url.split('/').at(-1)).normalize('NFC').toLowerCase() } catch {}
+  const names = [player?.name, saved?.name].filter(name => typeof name === 'string' && name.trim())
+  const first = slug?.split('-')[0]
+  const full = names.some(name => parseArmoryName(name)?.slug === slug)
+  const oneCall = lookup && !armory[linkedLookup]
+  const profile = oneCall ? 'The requested Armory profile' : 'The linked Armory profile'
+  if (!parseArmoryName(slug) || !names.length || (oneCall && !full) ||
+      names.some(name => parseArmoryName(name)?.slug !== slug && alias(name) !== first)) {
+    return profile + ' could not be verified against the character’s full name.'
+  }
+  // Released helpers usually supply just the first name. Only a linked profile
+  // can use that match, and another registered namesake makes it ambiguous.
+  const others = (input.otherNames ?? []).filter(Boolean).map(alias)
+  if (others.some(name => name === first || name === alias(slug) || (!full && name.startsWith(first + ' ')))) {
+    return 'Another registered character has the same first name. The Armory match is uncertain.'
+  }
+  const region = url.match(/\/forever\/([a-z]+)\/armory\//i)?.[1] ?? armory.region
+  const regions = [input.snapshot?.region, input.live?.region, [null, 'US', 'KR', 'EU', 'TW', 'CN'][player?.region]]
+  if (region && regions.some(value => value && normalizedLabel(value) !== normalizedLabel(region))) {
+    return profile + ' is in a different region.'
+  }
+  const job = canonicalClass(armory.data?.class)
+  if (job && [saved?.job, player?.class].map(canonicalClass).some(value => value && value !== job)) {
+    return profile + ' has a different class.'
+  }
 }
 
 // Reads of the player's own state. When the helper is not reporting, these lead with a notice so the
@@ -258,12 +295,16 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     args = {...args}
     delete args.id
   }
-  // The armory view itself and the sources summary still report the linked profile.
-  if (name !== 'armory' && name !== 'whoami') {
-    const armory = armoryForOwner(input)
-    if (armory !== input.armory) input = {...input, armory}
-  }
+  // The public profile and source summary remain readable. Their cached character widgets
+  // still represent the addon owner and must obey the same match as every other card.
+  const mismatch = armoryMismatch(input, args.armory != null)
+  const ownerInput = mismatch ? {...input, armory: undefined} : input
+  if (name !== 'armory' && name !== 'whoami') input = ownerInput
   const result0 = executeTool(name, args, input, now)
+  if (mismatch && !compactView(name, args) && (name === 'talents' || name === 'summary' ||
+      (name === 'character' && (!args.section || ['equipment', 'stats'].includes(args.section))))) {
+    result0.armoryWithheld = mismatch
+  }
   const notice = notLiveNotice(name, result0, input, now)
   const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
@@ -294,7 +335,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   }
   const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail'].includes(args.section))
   const offset = paged ? null : Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
-  const card = renderCard ? characterCard(name, out, input, args.lang ?? 'en') : null
+  const card = renderCard ? characterCard(name, out, ownerInput, args.lang ?? 'en') : null
   const isAdvisory = advisoryResults.get(name)
   const evidence = evidenceFor(name, out, input, args.id ?? input.owner, args, now)
   const followUp = followUpFor(name, args.lang)

@@ -434,7 +434,7 @@ test('MCP links and serves the Armory, with addon observations taking precedence
   assert.equal(addonRaid.stats, undefined)
   assert.equal(addonRaid.level, 49)
   assert.equal((await call('character', 'detail', {section: 'stats'})).stats.hitModifier, 4)
-  assert.equal((await call('character', 'talents')).source, 'armory')
+  assert.notEqual((await call('character', 'talents')).source, 'armory', 'unnamed addon record')
   assert.equal(requests, 1)
   assert.equal((await call('character', 'armory')).data.gear[0].id, 123456)
   assert.equal(requests, 2)
@@ -472,7 +472,94 @@ test('the linked Armory profile never fills the gaps of a differently named addo
   assert.equal((await call('character', {view: 'armory'})).data.gear[0].id, 123456)
   assert.equal((await call('character', {view: 'sources'})).sources.armory.status, 'known')
 
-  save('Testy')
-  assert.equal((await call('character', {view: 'detail'})).equipment[0].source, 'armory')
-  assert.equal((await call('character', {view: 'talents'})).source, 'armory')
+  for (const name of ['Testy', 'Testy Other']) {
+    save(name)
+    for (const view of ['sources', 'armory']) {
+      const out = await call('character', {view})
+      assert.equal((view === 'sources' ? out.sources.armory : out).status, 'known')
+      assert.doesNotMatch(JSON.stringify(out.card), /Fixture Bow|Night Elf/, view + ' card')
+    }
+    assert.doesNotMatch(JSON.stringify(await call('character', {view: 'detail'})), /Fixture Bow|Night Elf/)
+    assert.notEqual((await call('character', {view: 'talents'})).source, 'armory')
+    assert.doesNotMatch(JSON.stringify(await call('character_card', {view: 'overview'})), /Fixture Bow|Night Elf/)
+  }
+  for (const name of ['Testy', 'Testy Fixturewood']) {
+    rows.set('latest', JSON.stringify({savedUTC: {}, markets: {},
+      region: 'US', characters: [{id: 'fixture-alt', name, job: '猎人'}]}))
+    const {card} = await call('character_card', {view: 'overview'})
+    assert.equal(card.equipment.length, 3)
+    for (const linkArgs of [{}, {armory: 'Testy Fixturewood'}, {armory: 'TESTY-FIXTUREWOOD', region: 'us'}]) {
+      const read = args => call('character', {...args, ...linkArgs})
+      assert.deepEqual((await read({view: 'overview'})).card.equipment, card.equipment)
+      assert.equal((await read({view: 'detail', section: 'equipment'})).equipment[0].source, 'armory')
+      assert.equal((await read({view: 'detail', section: 'stats'})).stats.source, 'armory')
+      assert.equal((await read({view: 'talents'})).source, 'armory')
+    }
+  }
+  for (const [name, region, job, reason] of [
+    ['Testy Fixturewood', 'EU', 'HUNTER', /region/i],
+    ['Testy Fixturewood', 'US', 'MAGE', /class/i],
+    ['Testy', 'EU', 'HUNTER', /region/i],
+    ['Testy', 'US', 'MAGE', /class/i],
+  ]) {
+    rows.set('latest', JSON.stringify({savedUTC: {}, region, markets: {}, characters: [{id: 'fixture-alt', name, job}]}))
+    for (const args of [{view: 'detail', section: 'equipment'}, {view: 'detail', section: 'stats'}, {view: 'talents'}]) {
+      const answer = await call('character', args)
+      assert.doesNotMatch(JSON.stringify(answer), /Fixture Bow|blizzard-armory|"source":"armory"/)
+      assert.match(answer.armoryWithheld, reason)
+      assert.match(answer.armoryWithheld, /^The linked Armory profile/)
+      assert.equal((await call('character', {...args, armory: 'Testy Fixturewood'})).armoryWithheld, answer.armoryWithheld)
+    }
+    assert.doesNotMatch(JSON.stringify((await call('character_card', {view: 'overview'})).card), /Fixture Bow/)
+  }
+})
+
+test('linked Armory compares only recognized classes on either side of the match', async () => {
+  const profile = await fetchArmory(link, good)
+  const read = (job, label) => {
+    const armory = {...profile, data: {...profile.data, class: label}}
+    const input = assembleState({region: 'US', markets: {}, characters: [{id: 'fixture', name: 'Testy', job}]},
+      null, null, {armory})
+    return callTool('character', {section: 'equipment'}, input).structuredContent
+  }
+  for (const label of ['Jäger', 'Jägerin', 'Chasseur', 'Cazadora', 'Охотница', '猎人', '獵人', '사냥꾼', '未知', 'Unlisted']) {
+    assert.equal(read(label, 'Hunter').equipment?.length, 3, label)
+    assert.equal(read('HUNTER', label).equipment?.length, 3, label)
+  }
+  assert.match(read('Krieger', 'Hunter').armoryWithheld, /different class/)
+})
+
+test('a race-only warning leaves verified equipment, stats and talents available', async () => {
+  const armory = await fetchArmory(link, good)
+  const input = assembleState({region: 'US', markets: {}, characters: [
+    {id: 'fixture', name: 'Testy', job: 'HUNTER', race: 'NightElf'}]},
+  {currentCharacter: 'fixture', characters: {fixture: {sections: {player: {eventTime: Date.now() / 1000,
+    data: {name: 'Testy', class: 'HUNTER', race: 'Dwarf'}}}}}}, null, {armory})
+  const read = (name, args = {}) => expandResult(callTool(name, args, input, undefined, {renderCard: true})).structuredContent
+  const overview = read('summary')
+  assert.match(overview.identityConflict, /race change/)
+  assert.equal(overview.card.equipment.length, 3)
+  assert.equal(read('character', {section: 'equipment'}).equipment[0].source, 'armory')
+  assert.equal(read('character', {section: 'stats'}).stats.source, 'armory')
+  assert.equal(read('talents').trees[0].name, 'Marksmanship')
+})
+
+test('a one-call Armory lookup cannot claim a bare name, even when the first name, class and region match', async () => {
+  const saved = {link: {region: 'us', slug: 'testy-other'}}
+  const args = {armory: 'Testy Fixturewood', section: 'equipment'}
+  const armory = await loadArmory('character', args, {read: () => saved, write: row => Object.assign(saved, row)},
+    {hasAddon: true, fetchImpl: good})
+  assert.equal(armory.status, 'known')
+  for (const [name, region, job, reason] of [
+    ['Testy', 'US', 'HUNTER', /full name/],
+    ['Testy Fixturewood', 'EU', 'HUNTER', /region/],
+    ['Testy Fixturewood', 'US', 'MAGE', /class/],
+  ]) {
+    const input = assembleState({region, markets: {}, characters: [{id: 'fixture', name, job}]}, null, null, {armory})
+    const answer = callTool('character', args, input, undefined, {renderCard: true}).structuredContent
+    assert.match(answer.armoryWithheld, /^The requested Armory profile/)
+    assert.match(answer.armoryWithheld, reason)
+    assert.doesNotMatch(JSON.stringify(answer), /Fixture Bow/)
+  }
+  assert.equal(saved.link.slug, 'testy-other')
 })

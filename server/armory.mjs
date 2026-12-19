@@ -239,6 +239,8 @@ export async function fetchArmory(link, fetchImpl = (...args) => fetch(...args))
 
 const sameLink = (a, b) => a?.region === b?.region && a?.slug === b?.slug
 const linkKey = link => link.region + '/' + link.slug
+// Carry the cache's decision for this request only. Symbols stay out of JSON and stored profiles.
+export const linkedLookup = Symbol('linked Armory lookup')
 
 export function migrateArmoryRecord(value) {
   if (!record(value) || !Object.hasOwn(value, 'lookup')) return value
@@ -386,7 +388,9 @@ export class ArmoryCache {
       this.#lookupPending = pending
       return {wait: pending.promise}
     })
-    return step.linked ? this.get() : step.wait ?? step.done
+    if (!step.linked) return step.wait ?? step.done
+    const result = await this.get()
+    return result && {...result, [linkedLookup]: true}
   }
 }
 

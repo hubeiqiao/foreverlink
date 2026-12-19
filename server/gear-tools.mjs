@@ -1,4 +1,5 @@
 import {activeGearAdvice} from './live-schema.mjs'
+import {canonicalClass} from './character-records.mjs'
 import {enchantName, english, gearSource} from './name-catalog.mjs'
 import {ENCHANT_RULE, enchantEffect, orderEnchantOptions, slotOptions} from './enchant-effects.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
@@ -360,8 +361,9 @@ const armorySlots = {head: 1, neck: 2, shoulder: 3, shoulders: 3, shirt: 4, ches
 function armoryLoadout(armory, job, now) {
   if (armory?.status !== 'known') return null
   const profile = armory.data
-  const profileClass = profile.class?.toUpperCase()
-  if (job && profileClass && job.toUpperCase() !== profileClass) return null
+  const profileClass = canonicalClass(profile.class)
+  const addonClass = canonicalClass(job)
+  if (addonClass && profileClass && addonClass !== profileClass) return null
   const at = armory.as_of ?? null
   const captured = Date.parse(at) / 1000
   const stamp = {src: 'armory', as_of: at}
@@ -371,7 +373,7 @@ function armoryLoadout(armory, job, now) {
     return [{...row, slot, ...stamp, enchant: row.enchant ? {...row.enchant, ...stamp} : undefined}]
   })
   if (!items.length) return null
-  return {items, job: profileClass, level: profile.level, source: {...stamp, from: 'Blizzard Armory', at,
+  return {items, job: (profileClass ?? addonClass)?.toUpperCase(), level: profile.level, source: {...stamp, from: 'Blizzard Armory', at,
     ageSeconds: captured > 0 && captured <= now ? Math.round(now - captured) : null,
     note: 'The linked Armory profile updates after logout. Gear may have changed since then.'}}
 }

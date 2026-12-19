@@ -197,6 +197,19 @@ const options = {
           sql.exec('CREATE TABLE IF NOT EXISTS live (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
           sql.exec("INSERT INTO live VALUES ('000000', ?)", JSON.stringify(doc))
         }
+        beforeIdentityTracking(id) {
+          this.ctx.storage.sql.exec("DELETE FROM live_meta WHERE k = ?", "identity:" + id)
+        }
+        expireIdentityWarning(id) {
+          const {sql} = this.ctx.storage
+          const key = "identity:" + id
+          const row = JSON.parse(sql.exec("SELECT v FROM live_meta WHERE k = ?", key).one().v)
+          row.jobUntil = row.raceUntil = Date.now() - 1
+          sql.exec("UPDATE live_meta SET v = ? WHERE k = ?", JSON.stringify(row), key)
+        }
+        seedLinkedProfile(value) {
+          new LiveState(this.ctx, {hosted: true}).replace('a', JSON.stringify(value))
+        }
         inspect() {
           const {sql, kv} = this.ctx.storage
           const tables = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('live', 'farm_event', 'combat_event')").toArray()
@@ -502,6 +515,134 @@ async function runtime(run, vars = {}, extra = {}) {
 }
 
 if (!process.argv.includes('--review-only')) {
+await test('an archived namesake makes only the ambiguous aliases fail, even after restart', () => runtime(async f => {
+  const acc = await f.signUp()
+  const token = (await f.link(acc, await (await f.register(callbacks[0])).json())).access_token
+  const call = async id => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'detail', id}})).json())
+  const save = async (id, name, generation) => assert.equal((await f.put('/snapshot', acc.upload_token,
+    {generation, markets: {}, characters: [{id, name, job: 'MAGE'}]})).status, 204)
+  await save('first', 'Hunterx Willow', 1)
+  await save('second', 'Othersynth', 2)
+  await save('current', 'Hunterx', 3)
+  await f.reconfigure({FIXTURE_RESTART: 'selectors'})
+  for (const id of ['Hunterx', 'Hunterx Willow', ' Hunterx - Willow ', 'Hunterx-Other']) {
+    assert.equal((await call(id)).error?.code, -32602, id)
+  }
+  for (const id of [undefined, 'current', 'first', 'second']) {
+    assert.equal((await call(id)).result.structuredContent.id, id ?? 'current')
+  }
+  await save('deadbeef-aabbccdd', 'Another', 4)
+  await save('deadbeef-01020304', 'Deadbeef', 5)
+  assert.equal((await call(' DEADbeef-AABBCCDD ')).result.structuredContent.id, 'deadbeef-aabbccdd')
+  assert.equal((await call('Deadbeef-Other')).result.structuredContent.id, 'deadbeef-01020304')
+}))
+
+await test('linked gear works for a unique bare name until a namesake is archived', () => runtime(async f => {
+  const acc = await f.signUp()
+  const token = (await f.link(acc, await (await f.register(callbacks[0])).json())).access_token
+  const gear = async (id, armory) => (await (await f.mcp(token, 'tools/call', {name: 'character',
+    arguments: {view: 'detail', section: 'equipment', id, armory}})).json()).result.structuredContent
+  const save = async (id, name, generation) => assert.equal((await f.put('/snapshot', acc.upload_token,
+    {generation, region: 'US', markets: {}, characters: [{id, name, job: 'HUNTER'}]})).status, 204)
+  await save('first', 'Testy', 1)
+  await (await f.account(acc.account_id)).seedLinkedProfile({link: {region: 'us', slug: 'testy-fixturewood'},
+    attemptAt: Date.now(), result: {status: 'known', url: 'https://fixture.invalid/forever/us/armory/testy-fixturewood',
+      data: {class: 'Hunter', gear: [{id: 123456, name: 'Fixture Bow'}]}}})
+  assert.equal((await gear()).equipment?.[0]?.source, 'armory')
+  assert.equal((await gear(undefined, 'Testy Fixturewood')).equipment?.[0]?.source, 'armory')
+  await save('second', 'Testy Other', 2)
+  await save('first', 'Testy', 3)
+  await f.reconfigure({FIXTURE_RESTART: 'armory'})
+  for (const id of [undefined, 'first']) for (const armory of [undefined, 'Testy Fixturewood']) {
+    const out = await gear(id, armory)
+    assert.doesNotMatch(JSON.stringify(out), /Fixture Bow/)
+    assert.match(out.armoryWithheld, /same first name/)
+  }
+}))
+
+await test('matching live and saved races clear the warning across cold reads and switches', () => runtime(async f => {
+  const acc = await f.signUp()
+  const token = (await f.link(acc, await (await f.register(callbacks[0])).json())).access_token
+  const status = async () => (await (await f.mcp(token, 'tools/call', {name: 'character',
+    arguments: {view: 'status'}})).json()).result.structuredContent
+  const save = async (generation, race, id = 'one') => assert.equal((await f.put('/snapshot', acc.upload_token,
+    {generation, markets: {}, characters: [{id, job: 'Jäger', race}]})).status, 204)
+  const at = Math.floor(Date.now() / 1000) - 10
+  await save(1, 'NightElf')
+  assert.equal((await f.put('/live', acc.upload_token, {version: 1, updatedAt: at, currentCharacter: 'one',
+    characters: {one: {sections: {player: {source: 'general.log', eventTime: at,
+      data: {name: 'Testy', class: 'HUNTER', race: 'Dwarf'}}}}}}, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  assert.match((await status()).identityConflict, /race change/)
+  await save(2, 'Dwarf')
+  await f.reconfigure({FIXTURE_RESTART: 'agreed'})
+  assert.equal((await status()).identityConflict, undefined)
+  await save(3, 'Human', 'other')
+  assert.equal((await status()).knownCharacters.find(row => row.id === 'one').identityConflict, undefined)
+}))
+
+await test('MCP reads and repeated uploads do not refresh an expired conflict', () => runtime(async f => {
+  const acc = await f.signUp()
+  const token = (await f.link(acc, await (await f.register(callbacks[0])).json())).access_token
+  const warning = async () => (await (await f.mcp(token, 'tools/call', {name: 'character',
+    arguments: {view: 'status'}})).json()).result.structuredContent.identityConflict
+  const at = Math.floor(Date.now() / 1000) - 10
+  const live = async (updatedAt, job = 'MAGE') => assert.equal((await f.put('/live', acc.upload_token,
+    {version: 1, updatedAt, currentCharacter: 'one', characters: {one: {sections: {player:
+      {source: 'general.log', eventTime: at, data: {name: 'Testy', class: job}}}}}},
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  const save = async (generation, id = 'one') => assert.equal((await f.put('/snapshot', acc.upload_token,
+    {generation, markets: {}, characters: [{id, job: 'HUNTER'}]})).status, 204)
+  await save(1)
+  await live(at)
+  assert.match(await warning(), /same first name/)
+  await (await f.account(acc.account_id)).expireIdentityWarning('one')
+  await f.reconfigure({FIXTURE_RESTART: 'expired'})
+  assert.equal(await warning(), undefined)
+  await live(at + 1)
+  await save(2)
+  assert.equal(await warning(), undefined)
+  await save(3, 'other')
+  await save(4)
+  assert.equal(await warning(), undefined)
+  await live(at + 2, 'PRIEST')
+  assert.match(await warning(), /same first name/)
+}))
+
+await test('identity warnings survive accepted uploads, cold reads and switches, scoped by ID', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const ask = async (view, id) => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view, id}})).json()).result.structuredContent
+  const put = async (path, doc) => assert.equal((await f.put(path, account.upload_token, doc,
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  const snapshot = (id, generation, job) => put('/snapshot', {generation, markets: {}, characters: [{id, job}]})
+  const at = Math.floor(Date.now() / 1000) - 5
+  const live = (id, t, race) => put('/live', {version: 1, updatedAt: t, currentCharacter: id, characters: {[id]: {
+    sections: {player: {source: 'general.log', eventTime: t, data: {name: 'Deadbeef', race}}}}}})
+  await snapshot('one', 1, 'MAGE')
+  await live('one', at, 'Human')
+  await live('one', at + 1, 'human')
+  assert.equal((await ask('status')).identityConflict, undefined)
+  await live('one', at + 2, 'Orc')
+  await live('one', at + 3, 'Human')
+  await snapshot('two', 2, 'PRIEST')
+  await f.reconfigure({FIXTURE_RESTART: 'identity'})
+  const other = await ask('overview')
+  assert.equal(other.identityConflict, undefined)
+  assert.match(other.knownCharacters.find(r => r.id === 'one').identityConflict, /same first name/)
+  assert.match((await ask('status', 'one')).identityConflict, /same first name/)
+  await snapshot('two', 3, 'MAGE')
+  assert.match((await ask('overview')).identityConflict, /same first name/)
+  await snapshot('one', 4, 'MAGE')
+  assert.match((await ask('status')).identityConflict, /same first name/)
+  await snapshot('legacy', 5, 'HUNTER')
+  await snapshot('one', 6, 'MAGE')
+  await (await f.account(account.account_id)).beforeIdentityTracking('legacy')
+  await snapshot('legacy', 7, 'PRIEST')
+  assert.match((await ask('status')).identityConflict, /same first name/)
+}))
+
 await test('account-scoped character records survive snapshot and live switches and cold reads', () => runtime(async f => {
   const account = await f.signUp()
   const other = await f.signUp()
@@ -4745,9 +4886,15 @@ await test('socket answers keep working after another upload renews the credenti
   assert.equal(renewed.status, 204)
   assert.match(renewed.headers.get('X-ForeverLink-Upload-Token'), /\.v2\./)
   const acks = []
+  // Exercise the ordering where HTTP completes before the socket delivers its ack.
+  const responseRead = Promise.withResolvers()
+  const acknowledged = Promise.withResolvers()
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data)
-    if (message.type === 'ack') acks.push(message)
+    if (message.type === 'ack') responseRead.promise.then(() => {
+      acks.push(message)
+      acknowledged.resolve()
+    })
     if (message.type !== 'pull') return
     const at = Date.now() / 1000
     socket.send(JSON.stringify({type: 'live', id: message.id, doc: {version: 1, updatedAt: at,
@@ -4755,6 +4902,9 @@ await test('socket answers keep working after another upload renews the credenti
   })
   try {
     const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
+    responseRead.resolve()
+    const timer = setTimeout(() => acknowledged.reject(new Error('No socket acknowledgment after credential renewal')), 2000)
+    await acknowledged.promise.finally(() => clearTimeout(timer))
     assert.deepEqual(acks.map(ack => [ack.ok, ack.status]), [[true, 204]])
     assert.ok(answer.result.structuredContent.feed.companionHeartbeatAgeSeconds < 60)
   } finally { socket.close() }

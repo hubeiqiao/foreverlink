@@ -2,6 +2,7 @@ import {assembleState, callTool, instructions, serverInfo} from './mcp-core.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, normalizeArguments, query, resolveTool, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
 import {cardResources, readCardResource, returnsCharacterCard} from './character-card.mjs'
 import {iconResponse, serverIcons} from './icons.mjs'
+import {observeIdentity} from './character-records.mjs'
 import {loadArmory} from './armory.mjs'
 import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
 import {mergeSavedBank} from './bank.mjs'
@@ -33,6 +34,21 @@ const validLive = d => record(d.characters) && Object.entries(d.characters).leng
   Object.entries(d.characters).every(([id, c]) => idKey(id) && record(c) && record(c.sections))
 const validCatalog = d => record(d.quests) && Object.values(d.quests).every(record) && record(d.npcs) &&
   optional(d.gear, gear => record(gear) && record(gear.items) && Object.values(gear.items).every(Array.isArray))
+
+// Legacy snapshot-only deployments lack a Durable Object. Keep diagnostics separate
+// from the uploaded document, and never fail an upload because the side record is unavailable.
+async function snapshotIdentity(store, id, ...rows) {
+  if (!idKey(id)) return
+  try {
+    const key = 'identity:' + id
+    const previous = await store.get(key, 'json')
+    if (!rows.length) return previous
+    const identity = observeIdentity(previous, ...rows)
+    if (JSON.stringify(identity) !== JSON.stringify(previous ?? {})) {
+      await store.put(key, JSON.stringify(identity))
+    }
+  } catch { /* An unavailable diagnostic must not interfere with a character read or write. */ }
+}
 
 export {query}
 
@@ -78,6 +94,11 @@ export default {async fetch(req, env, ctx) {
       try { previous = await env.DATA.get('latest', 'json') }
       catch (error) { if (!(error instanceof SyntaxError)) throw error }
       mergeSavedBank(doc, previous)
+      const next = doc.characters[0]
+      // Preserve the last pre-upgrade observation even if the first upload switches characters.
+      const saved = previous?.characters?.length === 1 ? previous.characters[0] : null
+      if (saved && saved.id !== next.id) await snapshotIdentity(env.DATA, saved.id, saved)
+      await snapshotIdentity(env.DATA, next.id, saved?.id === next.id ? saved : null, next)
     }
     await env.DATA.put(kind === 'snapshot' ? 'latest' : 'catalog', JSON.stringify(doc))
   }
@@ -193,7 +214,9 @@ export async function dispatchMcp(m, origin, env, demo, format, {metric, saveFee
         const armory = await loadArmory(name, args, {
           read: () => env.DATA.get('armory', 'json'), write: value => env.DATA.put('armory', JSON.stringify(value)),
         }, {hasAddon: Boolean(snapshot?.characters?.length), renderCard})
-        result = callTool(name, args, {...assembleState(snapshot, null, catalog), armory}, undefined, {renderCard})
+        const identity = armory || name === 'summary' || name === 'live_status'
+          ? await snapshotIdentity(env.DATA, snapshot?.characters?.[0]?.id) : undefined
+        result = callTool(name, args, assembleState(snapshot, null, catalog, {armory, identity}), undefined, {renderCard})
       }
     } catch (error) {
       if (timeoutError(error)) {

@@ -16,9 +16,9 @@ import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
-import {describeCharacter, withMarketCapture} from './character-records.mjs'
+import {describeCharacter, identityWarning, observeChanges, withMarketCapture} from './character-records.mjs'
+import {craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
-import {craftReportRequested, feedStatus, inventoryNames, marketNotesRequested} from './live-tools.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
   : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
@@ -248,9 +248,10 @@ export class LiveState extends DurableObject {
     const current = this.documents.get(kind)
     const version = generation(doc, kind), prior = generation(current, kind)
     if (current && version < prior) return false
+    let previous
     if (kind === 'snapshot') {
       const next = doc.characters[0].id
-      const previous = next !== current?.characters?.[0]?.id && this.hasAlt(next)
+      previous = next !== current?.characters?.[0]?.id && this.hasAlt(next)
         ? JSON.parse(this.read('z' + next + ':p*')) : current
       mergeSavedBank(doc, previous)
     }
@@ -262,11 +263,29 @@ export class LiveState extends DurableObject {
       primeGearIndex(doc.gear)
     }
     this.ctx.storage.transactionSync(() => {
-      if (kind === 'snapshot') this.#switchCharacter(current, doc.characters[0].id)
+      if (kind === 'snapshot') {
+        const next = doc.characters[0]
+        this.#switchCharacter(current, next.id)
+        const sameOwner = previous?.characters?.[0]?.id === next.id ? previous : undefined
+        this.#observe(next.id, sameOwner, this.get(false)?.characters?.[next.id]?.sections?.player, next)
+      }
       this.replace(kind === 'snapshot' ? 'p' : 'q', JSON.stringify(doc))
     })
     this.documents.set(kind, doc)
     return true
+  }
+
+  #identity(id) {
+    const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'identity:' + id).toArray()[0]
+    return row ? JSON.parse(row.v) : undefined
+  }
+
+  #observe(id, snapshot, player, nextSaved, nextPlayer) {
+    const previous = this.#identity(id)
+    const next = observeChanges(previous, snapshot, player, nextSaved, nextPlayer)
+    if (JSON.stringify(next) !== JSON.stringify(previous ?? {})) {
+      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'identity:' + id, JSON.stringify(next))
+    }
   }
 
   // A validated single-character snapshot is the switch boundary. Keep the same
@@ -282,9 +301,12 @@ export class LiveState extends DurableObject {
     // is still this character's capture: archive it instead of losing its live sections.
     const owned = live && Object.hasOwn(live.characters ?? {}, id) && (live.currentCharacter ?? id) === id
     const state = owned ? {...live, currentCharacter: id, characters: {[id]: live.characters[id]}} : null
+    this.#observe(id, snapshot, state?.characters?.[id]?.sections?.player)
     const record = describeCharacter(snapshot, state)
     if (!record) return
-    sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'alt:' + id, JSON.stringify(record))
+    const observedName = observedCharacterName(state?.characters?.[id], snapshot?.characters?.[0]) ?? null
+    sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'alt:' + id,
+      JSON.stringify({...record, observedName, identity: this.#identity(id)}))
     this.replace('z' + id + ':s', JSON.stringify(state))
     // Archive the filtered snapshot, never the raw multi-character legacy document.
     if (snapshot) this.replace('z' + id + ':p', JSON.stringify(snapshot))
@@ -365,10 +387,7 @@ export class LiveState extends DurableObject {
       state: !market ? activeLive : activeLive?.characters?.[current] ? this.get(true)
         : withMarketCapture(activeLive, this.market()?.value, current)}
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
-    const knownCharacters = name === 'summary' || name === 'live_status'
-      ? [describeCharacter(activeSnapshot, activeLive), ...this.ctx.storage.sql.exec(
-        "SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray().map(row => JSON.parse(row.v))].filter(Boolean)
-      : undefined
+    const identity = owner && this.#identity(owner)
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
       reportSaveWait(feed)
@@ -404,6 +423,24 @@ export class LiveState extends DurableObject {
       write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
     }, {waitUntil: pending => this.ctx.waitUntil(pending)})
     const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
+    const list = name === 'summary' || name === 'live_status'
+    const knownCharacters = list
+      ? [describeCharacter(activeSnapshot, activeLive, alt ? this.#identity(current) : identity)].filter(Boolean) : undefined
+    const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
+    if (list || otherNames) {
+      for (const {v} of this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray()) {
+        const {observedName, identity: prior, identityConflict, ...record} = JSON.parse(v)
+        if (list) {
+          const warning = identityWarning(prior)
+          knownCharacters.push(warning ? {identityConflict: warning, ...record} : record)
+        }
+        if (otherNames && observedName === undefined) {
+          // Only older archive indexes need a document read to check for namesakes.
+          const old = this.#alt(record.id, false)
+          otherNames.push(observedCharacterName(old.state?.characters?.[record.id], old.snapshot?.characters?.[0]))
+        } else if (otherNames) otherNames.push(observedName)
+      }
+    }
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE
       ? (region, items) => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region, items) : null)
@@ -432,7 +469,7 @@ export class LiveState extends DurableObject {
       }
     }
     const input = assembleState(snapshot, state, db, {
-      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters,
+      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, identity, otherNames,
       news: await news,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
@@ -516,6 +553,9 @@ export class LiveState extends DurableObject {
       for (const [id, row] of Object.entries(doc.characters)) {
         restoreCraftCooldowns(row, previous?.characters?.[id])
         const prior = previous?.characters?.[id]?.sections
+        if (row.sections?.player || prior?.player) {
+          this.#observe(id, snapshot, prior?.player, undefined, row.sections?.player?.data)
+        }
         if (prior?.mail && row.sections && !row.sections.mail) row.sections.mail = prior.mail
       }
       const character = doc.characters[doc.currentCharacter]

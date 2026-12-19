@@ -1,4 +1,4 @@
-import {describeCharacter, characterObservation} from './character-records.mjs'
+import {describeCharacter, characterObservation, identityWarning} from './character-records.mjs'
 import {addAddonHints} from './addon-hints.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
@@ -254,6 +254,8 @@ export function normalizeArguments(name, args) {
       out[key] = choices.includes(choice) ? choice : value
     } else out[key] = value
   }
+  // Resolve a listed helper ID before considering legacy name aliases (e.g. Deadbeef-...).
+  if (typeof out.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{8}$/i.test(out.id.trim())) out.id = out.id.trim().toLowerCase()
   // A character id is a string with a dash. A bare number can only be an item ID.
   if (out.id !== undefined && (typeof out.id !== 'string' || /^\s*\d+\s*$/.test(out.id))) {
     const number = typeof out.id === 'string' || typeof out.id === 'number' ? Number(out.id) : NaN
@@ -332,10 +334,15 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     result.armory = armorySummary(input.armory)
   }
   if (name === 'summary' || name === 'live_status') {
+    const warning = identityWarning(input.identity)
+    if (warning) result.identityConflict = warning
     const records = input.knownCharacters ?? [describeCharacter(input.snapshot, input.live)].filter(Boolean)
     if (records.length) {
-      result.knownCharacters = records.map(row => characterObservation(row, current, now))
-      result.knownCharactersNote = 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.'
+      result.knownCharacters = records.map(row => characterObservation(row.id === input.owner && warning
+        ? {identityConflict: warning, ...row} : row, current, now))
+      result.knownCharactersNote = warning
+        ? 'Characters appear after this account uploads them. Pass a listed ID to read that record. The job field shows the latest captured class. The current helper may combine characters that share a first name.'
+        : 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.'
     }
   }
   if (observation) result.characterObservation = observation

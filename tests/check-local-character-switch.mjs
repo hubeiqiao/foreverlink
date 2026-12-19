@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -252,6 +252,70 @@ try {
     savedUTC: {'00112233-BagBrother': new Date(now * 1000).toISOString()}, markets: {}})
   const retained = await stock()
   assert.deepEqual([retained.count, retained.as_of], [7, savedAt])
+
+  // Start with only the warlock's save again for the identity and Armory checks.
+  await rm(join(stateDir, 'live-state.json'))
+  await write('latest.json', {characters: [{id: warlock, job: 'MAGE'}], markets: {}, savedUTC: {}})
+  assert.match((await ask({view: 'status'})).identityConflict, /same first name/)
+  await write('latest.json', {characters: [{id: warlock, job: 'WARLOCK'}], markets: {}, savedUTC: {}})
+  await write('live-state.json', capture(druid, 'DRUID', 40, 112))
+  const roster = await ask({view: 'overview'})
+  assert.equal(roster.identityConflict, undefined)
+  assert.match(roster.knownCharacters.find(row => row.id === warlock).identityConflict, /same first name/)
+  assert.match((await ask({view: 'status', id: warlock})).identityConflict, /same first name/)
+  for (const [id, job] of [[warlock, 'WARLOCK'], [druid, 'DRUID']]) {
+    const record = capture(id, job, 40, 112)
+    record.characters[id].sections.player.data.name = 'Hunterx'
+    await write('live-state.json', record)
+    assert.equal((await ask({view: 'detail'})).id, id)
+  }
+  await assert.rejects(ask({view: 'detail', id: 'Hunterx'}), /Unknown character id/)
+  await assert.rejects(ask({view: 'detail', id: 'Hunterx Willow'}), /Unknown character id/)
+  assert.equal((await ask({view: 'detail', id: warlock})).id, warlock)
+  await write('armory.json', {link: {region: 'us', slug: 'hunterx-fixturewood'}, attemptAt: Date.now(),
+    result: {status: 'known', url: 'https://fixture.invalid/forever/us/armory/hunterx-fixturewood',
+      data: {class: 'Druid', gear: [{id: 123456, name: 'Fixture Bow'}]}}})
+  const saved = {region: 'US', markets: {}, savedUTC: {}, characters: [{id: druid, job: 'DRUID'}]}
+  await write('latest.json', saved)
+  const gear = armory => ask({view: 'detail', section: 'equipment', armory})
+  assert.match((await gear()).armoryWithheld, /same first name/)
+  assert.match((await gear('Hunterx Fixturewood')).armoryWithheld, /same first name/)
+  const other = capture(warlock, 'WARLOCK', 40, 112)
+  other.characters[warlock].sections.player.data.name = 'Otherx'
+  await write('live-state.json', other)
+  await ask({view: 'status'})
+  const back = capture(druid, 'DRUID', 40, 112)
+  back.characters[druid].sections.player.data.name = 'Hunterx'
+  await write('live-state.json', back)
+  assert.equal((await gear()).equipment?.[0]?.source, 'armory')
+  assert.equal((await gear('Hunterx Fixturewood')).equipment?.[0]?.source, 'armory')
+
+  saved.characters[0].race = 'NightElf'
+  back.characters[druid].sections.player.data.race = 'Dwarf'
+  await write('latest.json', saved)
+  await write('live-state.json', back)
+  assert.match((await ask({view: 'status'})).identityConflict, /race change/)
+  const file = 'character-' + druid + '.json'
+  assert.equal((await gear()).equipment?.[0]?.source, 'armory')
+  saved.characters[0].race = 'Dwarf'
+  await write('latest.json', saved)
+  const agreed = await ask({view: 'status'})
+  assert.equal(agreed.identityConflict, undefined)
+  assert.equal(agreed.knownCharacters.find(row => row.id === druid).identityConflict, undefined)
+  assert.equal(JSON.parse(await readFile(join(stateDir, file), 'utf8')).identity.raceUntil, undefined)
+  saved.characters[0].race = 'NightElf'
+  await write('latest.json', saved)
+  assert.match((await ask({view: 'status'})).identityConflict, /race change/)
+  const archive = JSON.parse(await readFile(join(stateDir, file), 'utf8'))
+  archive.identity.raceUntil = Date.now() - 1
+  await write(file, archive)
+  assert.equal((await ask({view: 'status'})).identityConflict, undefined)
+  assert.equal((await gear()).equipment?.[0]?.source, 'armory')
+  // The first read on an installation without an archive must date old evidence from the captures.
+  await rm(join(stateDir, file))
+  back.characters[druid].sections.player.eventTime = now - 2 * 86400
+  await write('live-state.json', back)
+  assert.equal((await ask({view: 'status'})).identityConflict, undefined)
   console.log('Local MCP follows the active character on the same connection while the snapshot is still stale')
 } finally {
   await client.close()

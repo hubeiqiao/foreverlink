@@ -197,7 +197,8 @@ test('cash works with a live capture before an owner context snapshot exists', a
 test('a selected Armory stat preserves the logout caveat and dated source', async () => {
   const call = synthetic(({sections, extras}) => {
     delete sections.stats
-    extras.armory = {status: 'known', as_of: at(-3600),
+    sections.player.data.name = 'Testy Fixturewood'
+    extras.armory = {status: 'known', url: 'https://fixture.invalid/testy-fixturewood', as_of: at(-3600),
       data: {stats: [{name: 'Attack', stats: [{enum: 'RANGED_CRIT', value: '6%'}]}]}}
   })
   const {data} = await invoke(call, 'character', stat)
@@ -210,7 +211,8 @@ test('a selected Armory stat preserves the logout caveat and dated source', asyn
 test('a selected Armory stat matches the real page enums, which have no underscores', async () => {
   const call = synthetic(({sections, extras}) => {
     delete sections.stats
-    extras.armory = {status: 'known', as_of: at(-3600),
+    sections.player.data.name = 'Testy Fixturewood'
+    extras.armory = {status: 'known', url: 'https://fixture.invalid/testy-fixturewood', as_of: at(-3600),
       data: {stats: [{name: 'Attack', stats: [{enum: 'ATTACKPOWER', value: 140}]}]}}
   })
   const {data} = await invoke(call, 'character', {...stat, stat: 'meleeAP'})
