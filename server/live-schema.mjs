@@ -1,5 +1,7 @@
 // The live wire format comes from companion/live.py, including records produced by the addon.
 // Project at the Worker boundary before writing state, market observations, or activity history.
+import {mergeBank} from './bank.mjs'
+
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const number = value => Number.isFinite(value) ? value : undefined
 const text = value => typeof value === 'string' && !/^Player-\d+-[0-9a-f]+$/i.test(value) ? value : undefined
@@ -204,7 +206,7 @@ const sections = {
   skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
   bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
     ammo: shape({id: number, count: number, usesAmmo: boolean})}),
-  bank: shape({items: list(stack), gear: inventoryGear}),
+  bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive}),
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
@@ -438,6 +440,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
+  bank: ['emptySlots'],
   encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
   travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
@@ -447,7 +450,7 @@ const supplements = {
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player'}
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
@@ -506,6 +509,7 @@ function restoreSupplement(c, kind, row) {
   }
   const section = carrierSection[kind] ?? kind
   const base = kind === 'hello' ? c.client : c.sections?.[section]
+  if (kind === 'bank' && (base?.source !== 'general.log' || base.data?.items?.length !== 0)) return
   // A partial capture can only extend its matching native record. Never revive stale data.
   if (base ? base.eventTime !== meta.eventTime || base.lineTime > meta.lineTime : !standalone.has(kind)) return
   if (c.unavailable?.[section]?.eventTime >= meta.eventTime) return
@@ -538,9 +542,175 @@ function restoreSupplement(c, kind, row) {
   base.data = {...extra, ...base.data}
 }
 
+// One carrier, one complete observation per covered profession. Closed
+// windows and the independent bag-tool list can have different clocks.
+const craftKey = '!FLK2:craftCooldowns'.padEnd(121, '_')
+const craftLabel = value => text(value) && value.length <= 120 && !/[\p{Cc}\p{Cf}|]/u.test(value) ? value : undefined
+const craftRow = shape({spell: positive, item: oneOf(15846, 17716), profession: craftLabel, name: craftLabel, remainingSeconds: whole})
+const craftScope = row => row.item ? '@tools' : row.profession
+const craftLine = row => row.spell === 18560 ? 197 : [11479,11480,17187,25146,1317279].includes(row.spell) ||
+  (row.spell >= 17559 && row.spell <= 17566) ? 171 : undefined
+
+// Stamp at the first server boundary. Only server storage can supply a receipt
+// on a later read. The addon's FLK1 ordering field is never a timer date.
+function craftSnapshot(input, now, stored = false) {
+  const {installationId, sequence, complete, rows, coverage} = input?.data ?? {}
+  if (installationId !== undefined && (typeof installationId !== 'string' || !/^[a-f0-9]{24}$/.test(installationId))) return
+  if (complete !== true || !positive(sequence) || input.source !== 'general.log' ||
+      !Array.isArray(rows) || rows.length > 128) return
+  if (coverage !== undefined && (!record(coverage) || Object.keys(coverage).length > 16)) return
+  const received = stored && input.receipts ? positiveNumber(input.eventTime) : now
+  if (!received) return
+  const lineTime = positiveNumber(input.lineTime) ?? positiveNumber(input.observedAt) ?? positiveNumber(input.eventTime)
+  const receipts = {}, clocks = {}
+  for (const [name, clock] of Object.entries(coverage ?? {})) {
+    const saved = stored && input.receipts?.[name]
+    if (!craftLabel(name) || Object.hasOwn(Object.prototype, name) || !Array.isArray(clock) ||
+      !positive(clock[0]) || (!saved && clock[0] > sequence) || clock.length > 3 || (clock[1] != null && !positive(clock[1]))) return
+    // The third field is either a reload gap or the original sequence of
+    // unchanged rows carried through a targeted cast invalidation.
+    if (clock.length === 3 && (!positive(clock[1]) || name === '@tools' ||
+      (clock[2] !== 'unknown' && !(positive(clock[2]) && clock[2] < clock[0])))) return
+    clocks[name] = clock.slice()
+    receipts[name] = {at: positiveNumber(saved?.at) ?? received, lineTime: positiveNumber(saved?.lineTime) ?? lineTime,
+      ...(saved?.localEpoch && {localEpoch: saved.localEpoch})}
+  }
+  const safe = []
+  for (const raw of rows) {
+    const row = craftRow(raw)
+    if (!row || row.remainingSeconds == null || row.remainingSeconds > 30 * 86400 ||
+      (raw.item != null ? !row.item || raw.spell != null : !row.profession || !row.spell) ||
+      (coverage && (!Object.hasOwn(clocks, craftScope(row)) || clocks[craftScope(row)][2] === 'unknown'))) return
+    safe.push(row)
+  }
+  const data = {complete, sequence, rows: safe}
+  if (installationId) data.installationId = installationId
+  if (coverage) data.coverage = clocks
+  const section = {source: input.source, eventTime: received, lineTime, receipts, data}
+  if (stored && input.receipts) {
+    if (input.sequences) section.sequences = input.sequences
+    if (input.localEpoch) section.localEpoch = input.localEpoch
+  }
+  return section
+}
+
+function craftCarrier(row, now) {
+  const parts = row?.data?.recipes
+  if (row?.data?.profession !== craftKey || !Array.isArray(parts) || parts.length !== row.data.count ||
+      !parts.length || parts.length > 33 || !parts.every(p => typeof p?.name === 'string' && p.name.length <= 500)) return
+  try { return craftSnapshot({...header(row), data: JSON.parse(parts.map(p => p.name).join(''))}, now) } catch { return }
+}
+
+// Only compare counters from the same SavedVariables store. Keep the prior
+// high-water marks across PC switches so A → B → replay A cannot reset the date.
+function lastSequence(prior, id) {
+  return id === prior?.data?.installationId ? prior?.data?.sequence ?? 0 : prior?.sequences?.[id ?? ''] ?? 0
+}
+export function newerCraftSequence(entry, prior) {
+  return entry?.data?.sequence > lastSequence(prior, entry?.data?.installationId)
+}
+
+// A closed window may travel in many newer envelopes. A repeated sequence
+// keeps both the original measurement and the time we first received it.
+function retainUncovered(next, prior) {
+  const coverage = next.data.coverage
+  if (!coverage) return true
+  const old = prior.data.coverage ?? Object.fromEntries(prior.data.rows.map(row => {
+    const line = craftLine(row)
+    return [craftScope(row), line ? [prior.data.sequence, line] : [prior.data.sequence]]
+  }))
+  const seen = lastSequence(prior, next.data.installationId)
+  for (const [name, clock] of Object.entries(old)) {
+    const key = Object.keys(coverage).find(k => k === name || (clock[1] && coverage[k][1] === clock[1]))
+    // A tools-only upload cannot acknowledge a missing profession measurement.
+    const sameStore = prior.data.installationId === next.data.installationId
+    const cutoff = sameStore && coverage[key]?.[2] === 'unknown' ? clock[0] : seen
+    if (key && coverage[key][0] > cutoff) {
+      const carried = positive(coverage[key][2])
+      if (carried && sameStore && carried === (clock[2] ?? clock[0])) {
+        next.receipts[key] = prior.receipts[name]
+      }
+      continue
+    }
+    const keep = prior.data.rows.filter(row => craftScope(row) === name)
+    const rows = key ? next.data.rows.filter(row => craftScope(row) !== key) : next.data.rows
+    if (rows.length + keep.length > 128 || (!key && Object.keys(coverage).length >= 16)) return false
+    if (key) {
+      delete coverage[key]
+      delete next.receipts[key]
+    }
+    coverage[name] = clock
+    next.receipts[name] = prior.receipts[name] ?? {at: prior.eventTime, lineTime: prior.lineTime, localEpoch: prior.localEpoch}
+    next.data.rows = rows.concat(keep)
+  }
+  return true
+}
+
+export function restoreCraftCooldowns(character, previous, raw, local = false) {
+  const now = (local ? performance.timeOrigin + performance.now() : Date.now()) / 1000
+  const prior = previous?.sections?.craftCooldowns
+  const native = (raw ?? character).sections?.craftCooldowns
+  let best = craftSnapshot(prior, now, true)
+  for (const entry of [craftSnapshot(native, now, !raw), craftCarrier((raw ?? character).recipes?.[craftKey], now)]) {
+    if (!newerCraftSequence(entry, best)) continue
+    if (local) {
+      entry.localEpoch = performance.timeOrigin
+      for (const receipt of Object.values(entry.receipts)) receipt.localEpoch = entry.localEpoch
+    }
+    if (best) {
+      const oldId = best.data.installationId ?? '', id = entry.data.installationId ?? ''
+      if (id !== oldId && entry.eventTime < best.eventTime) continue
+      if (!retainUncovered(entry, best)) continue
+      if (id === oldId) {
+        if (best.sequences) entry.sequences = best.sequences
+      } else {
+        const history = new Map(Object.entries(best.sequences ?? {}))
+        history.delete(id)
+        history.set(oldId, best.data.sequence)
+        entry.sequences = Object.fromEntries([...history].slice(-32))
+      }
+    }
+    best = entry
+  }
+  if (best) {
+    const {skills, bags} = character.sections ?? {}
+    const skillsList = skills?.data?.skills
+    const roster = Array.isArray(skillsList) && skillsList.filter(s => s?.kind === 'profession')
+    // Log order is only for comparing ownership evidence within the same feed.
+    // It never affects elapsed seconds or the server receipt date.
+    const removed = new Map()
+    const remove = (id, time) => {
+      if (positiveNumber(time)) removed.set(id, Math.max(removed.get(id) ?? 0, time))
+    }
+    for (const source of [prior, !raw && native]) {
+      for (const [id, time] of Object.entries(source?.removed ?? {})) {
+        if (removed.size < 18 && craftLabel(id)) remove(id, time)
+      }
+    }
+    best.data.rows = best.data.rows.filter(row => {
+      const line = best.data.coverage?.[craftScope(row)]?.[1] ?? craftLine(row)
+      const id = row.item ? 'item:' + row.item : 'profession:' + (line ?? row.profession)
+      const at = best.receipts[craftScope(row)]?.lineTime ?? best.lineTime ?? best.eventTime
+      if (row.item) {
+        if ((bags?.lineTime ?? bags?.eventTime) >= at && Array.isArray(bags.data?.items) &&
+          !bags.data.items.some(stack => stack?.[0] === row.item && stack[1] > 0)) remove(id, bags.lineTime ?? bags.eventTime)
+      } else if (roster && (skills.lineTime ?? skills.eventTime) > at && (!skillsList.length || roster.length) &&
+        !roster.some(s => s.rank !== 0 && (line && s.skillLine ? s.skillLine === line : s.name === row.profession))) {
+        remove(id, skills.lineTime ?? skills.eventTime)
+      }
+      return at > (removed.get(id) ?? 0)
+    })
+    if (removed.size) best.removed = Object.fromEntries(removed)
+    character.sections ??= {}
+    character.sections.craftCooldowns = best
+  } else if (character.sections) delete character.sections.craftCooldowns
+  if (character.recipes) delete character.recipes[craftKey]
+}
+
 // Local MCP reads the helper's unprojected recipes. Consume the same reserved
 // record there, too, so it cannot appear as a profession.
 export function restoreLocalGearAdvice(character) {
+  restoreCraftCooldowns(character)
   for (const kind of secondCarrier) {
     const key = supplementName(kind)
     const row = character?.recipes?.[key]
@@ -561,10 +731,16 @@ export function projectLive(value) {
   const doc = liveDocument(value)
   for (const [id, c] of Object.entries(doc?.characters ?? {})) {
     const raw = value.characters[id]
+    restoreCraftCooldowns(c, null, raw)
     for (const kind of Object.keys(supplements)) {
       if ((kind === 'player' || kind === 'group' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
+    }
+    if (c.sections?.bank) {
+      // Filtering malformed pairs must never manufacture a verified empty bank.
+      if (raw.sections.bank.data.items?.length !== c.sections.bank.data.items?.length) delete c.sections.bank
+      else mergeBank(c.sections)
     }
     // Before 0.4.10 the owner summary arrives as a section. The combat log can flush separately.
     const summary = raw.sections?.threat

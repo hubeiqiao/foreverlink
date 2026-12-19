@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.44"
+local VERSION = "0.4.45"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -206,18 +206,22 @@ end
 
 local function publish(kind, body, now, targets)
   seq = seq + 1
+  local written = true
   for _, sinkName in ipairs(targets) do
     local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
     for part, chunk in ipairs(list) do
-      writePart(sinkName, seq, kind, part, #list, now, chunk)
+      if not writePart(sinkName, seq, kind, part, #list, now, chunk) then written = false end
     end
   end
+  return written
 end
 
 -- Released helpers index recipes by profession and preserve each name up to 512 characters.
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
+  bank = {"emptySlots"},
+  craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
@@ -270,7 +274,7 @@ local function packSupplement(key, extra)
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
-local supplementKiB = {travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
+local supplementKiB = {craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
   auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
@@ -286,10 +290,11 @@ local function supplement(kind, payload, now, targets)
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
-  -- Helpers 0.4.35+ strip !FLK1: because they know its native twins. Gear advice and key
-  -- bindings have no native twin in any released helper. Group status rides beside the player record:
-  -- its own key keeps the !FLK1:player name carrier that pre-0.4.35 helpers need.
-  local name = ((key == "gearAdvice" or key == "actionbars" or key == "pet" or key == "pvp" or key == "group") and "!FLK2:" or "!FLK1:") .. key
+  -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
+  -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
+  local second = key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
+    or key == "pet" or key == "pvp" or key == "group"
+  local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   local function carrier(body)
     local rows = {}
@@ -298,11 +303,12 @@ local function supplement(kind, payload, now, targets)
   end
   local body = carrier(missing and "false" or json(extra))
   if #body > (supplementKiB[key] or 1) * 1024 then
+    if key == "craftCooldowns" then return end
     -- Clear the previous supplement, preserving all native fields. Never imply a partial list is complete.
     body = carrier(key == "achievements" and '{"openTruncated":true}' or "false")
   end
   -- Log only. Do not replace db.last.recipes or a learned profession's dedupe state.
-  publish("recipes", body, now, targets)
+  return publish("recipes", body, now, targets)
 end
 
 local function emit(kind, payload, force)
@@ -527,19 +533,44 @@ local function reagentCount(n)
   if type(n) == "number" and n > 0 and n == math.floor(n) then return n end
 end
 
+local crafting = {maxDuration = 30 * 86400}
+function crafting.foreignWindow()
+  local ui = C_TradeSkillUI or {}
+  if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return "linked" end
+  if (ui.IsTradeSkillGuild and ui.IsTradeSkillGuild()) or (ui.IsTradeSkillGuildMember and ui.IsTradeSkillGuildMember()) then return "guild" end
+  if ui.IsNPCCrafting and ui.IsNPCCrafting() then return "npc" end
+end
+
+-- Trade skill cooldowns are seconds left, not GetTime() timestamps. A
+-- partially recharged recipe can already be used if it has a charge.
+function crafting.trade(read, index)
+  local seconds, _, charges, maximum = api(read, index)
+  if api(issecretvalue, seconds) or api(issecretvalue, charges) or api(issecretvalue, maximum) then return end
+  local charged = type(maximum) == "number" and maximum > 0 and type(charges) == "number" and charges > 0
+  if charged then seconds = 0 end
+  if type(seconds) == "number" and seconds >= 0 and seconds <= crafting.maxDuration then
+    return math.ceil(seconds), charged
+  end
+end
+
 local function collectRecipes()
   local ui = C_TradeSkillUI
   local profession, rank, maxRank, skillLine
-  local recipes = {}
+  local recipes, listed, readable = {}, {}, false
+  local foreign = crafting.foreignWindow()
+  if foreign then return nil, foreign end
   if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
-    if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return nil, "linked" end
-    if ui.IsTradeSkillGuild and ui.IsTradeSkillGuild() then return nil, "guild" end
     local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
     if type(base) == "table" then
       profession, rank, maxRank, skillLine = base.professionName, base.skillLevel, base.maxSkillLevel, base.professionID
     end
-    for _, rid in ipairs(ui.GetAllRecipeIDs() or {}) do
+    local ids = ui.GetAllRecipeIDs()
+    if not ids then return nil, "no recipe list" end
+    readable = #ids > 0
+    for _, rid in ipairs(ids) do
+      listed[rid] = true
       local info = ui.GetRecipeInfo(rid)
+      if not info or type(info.learned) ~= "boolean" then readable = false end
       if info and info.learned then
         local r = { id = rid, name = info.name, mats = {} }
         local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
@@ -593,7 +624,10 @@ local function collectRecipes()
     return nil, "no trade skill API"
   end
   if not profession or profession == "" then return nil, "no open profession" end
-  return { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
+  local data = { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
+  -- Legacy APIs expose visible rows only. They never establish cooldown ownership.
+  if skillLine then crafting.roster(data, listed, readable) end
+  return data
 end
 
 local function containerSlots(bag)
@@ -687,11 +721,16 @@ local function itemDetail(link, id, gearOnly)
   return detail, equipLoc, classID, subclass
 end
 
-local function containerItem(bag, slot)
+local function containerItem(bag, slot, strict)
   if C_Container and C_Container.GetContainerItemInfo then
     local info = C_Container.GetContainerItemInfo(bag, slot)
-    if info then return info.itemID, info.stackCount, info.hyperlink end
+    if info then return info.itemID, info.stackCount, info.hyperlink, true end
     return nil
+  end
+  if strict then
+    -- Let the collector's pcall handle a missing or failing reader, just like C_Container.
+    local icon, count, _, _, _, _, link, _, _, id = GetContainerItemInfo(bag, slot)
+    return id or itemIDFromLink(link), count, link, icon or link
   end
   local _, count, _, _, _, _, link, _, _, id = api(GetContainerItemInfo, bag, slot)
   return id or itemIDFromLink(link), count, link
@@ -699,11 +738,18 @@ end
 
 local bagNames = {}
 
-local function countBags(list, includeGear, previousNames)
+local function countBags(list, includeGear, previousNames, bankSizes)
   local counts, links, names = {}, {}, {}
   for _, bag in ipairs(list) do
-    for slot = 1, containerSlots(bag) or 0 do
-      local id, count, link = containerItem(bag, slot)
+    local size, occupied = bankSizes and bankSizes[bag] or containerSlots(bag) or 0, 0
+    for slot = 1, size do
+      local id, count, link, present = containerItem(bag, slot, bankSizes)
+      if bankSizes then
+        if present and not id then return nil end
+        if id and (not itemNumber(id, 0, math.huge) or id % 1 ~= 0) then return nil end
+        if count ~= nil and (not itemNumber(count, 0, math.huge) or count % 1 ~= 0) then return nil end
+        if id then occupied = occupied + 1 end
+      end
       if id then counts[id] = (counts[id] or 0) + (count or 1) end
       if previousNames and id and not names[id] then
         names[id] = previousNames[id]
@@ -715,6 +761,10 @@ local function countBags(list, includeGear, previousNames)
         local row = links[link]
         if row then row[2] = row[2] + (count or 1) else links[link] = {id, count or 1} end
       end
+    end
+    if bankSizes and size > 0 then
+      local free = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
+      if free and free(bag) ~= size - occupied then return nil end
     end
   end
   local out = {}
@@ -745,20 +795,32 @@ local function containerLists()
   end
   add(bags, index.Backpack or BACKPACK_CONTAINER or 0)
   for i = 1, 4 do add(bags, index["Bag_" .. i] or i) end
-  add(bags, index.ReagentBag)
+  local tabbed = index.CharacterBankTab_1 or index.ReagentBag or select(4, api(GetBuildInfo)) == 16001
+  if tabbed then add(bags, index.ReagentBag or 5) end
   local bank = {}
   if index.CharacterBankTab_1 then
-    local i = 1
-    while index["CharacterBankTab_" .. i] do add(bank, index["CharacterBankTab_" .. i]); i = i + 1 end
+    for key, id in pairs(index) do
+      if type(key) == "string" and key:match("^CharacterBankTab_%d+$") then add(bank, id) end
+    end
+    table.sort(bank)
+  elseif tabbed then
+    -- If the tab enum is unavailable, use Forever's nine tabs, never Era's bank bag 5.
+    for b = 6, 14 do add(bank, b) end
   else
     add(bank, index.Bank or BANK_CONTAINER or -1)
     local first = (NUM_BAG_SLOTS or 4) + 1
     for b = first, first + (NUM_BANKBAGSLOTS or 7) - 1 do add(bank, b) end
   end
-  return bags, bank
+  return bags, bank, tabbed
 end
 
 local function collectBags()
+  if not ((C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots)
+    or not ((C_Container and C_Container.GetContainerItemInfo) or GetContainerItemInfo) then
+    return nil, "no bag API"
+  end
+  -- An initialized backpack has slots even when every slot is empty.
+  if (containerSlots(0) or 0) <= 0 then return nil, "backpack not initialized" end
   local items, gear, names = countBags((containerLists()), true, bagNames)
   bagNames = names
   local itemNames = {}
@@ -778,12 +840,63 @@ local function collectBags()
   return { money = GetMoney(), items = items, ammo = ammo, gear = gear, itemNames = next(itemNames) and itemNames or nil }
 end
 
-local bankOpen -- nil until a bank frame event says otherwise
+local bankOpen, bankRetries = false, 0
+local function vacantBankBag(kind, index)
+  -- Forever's first tab is the built-in bank. The remaining purchased slots can be unequipped.
+  if not (kind and C_Bank and C_Bank.ShouldUsePlayerBagsInBank and C_Bank.ShouldUsePlayerBagsInBank()) then return false end
+  local parent = Enum.BagIndex and Enum.BagIndex.Characterbanktab
+  if parent and ItemLocation and C_Item and C_Item.DoesItemExist then
+    return C_Item.DoesItemExist(ItemLocation:CreateFromBagAndSlot(parent, index)) == false
+  end
+  -- Same one-based inventory slot conversion as BankItemButtonBagMixin:BagInventorySlot().
+  local slot = C_Bank.BankBagTypeAndIDToInvSlot and C_Bank.BankBagTypeAndIDToInvSlot(kind, index)
+  return slot and GetInventoryItemID and GetInventoryItemID("player", slot + 1) == nil
+end
+
 local function collectBank()
-  if bankOpen == false then return nil, "bank closed" end
-  local _, list = containerLists()
-  local items, gear = countBags(list, true)
-  return { items = items, gear = gear }
+  if not bankOpen then return end
+  local _, list, tabbed = containerLists()
+  local kind = Enum and Enum.BankType and Enum.BankType.Character
+  local base, required = list[1], nil
+  if tabbed and kind and C_Bank then
+    if C_Bank.CanViewBank and not C_Bank.CanViewBank(kind) then return end
+    if C_Bank.FetchNumPurchasedBankTabs then
+      required = C_Bank.FetchNumPurchasedBankTabs(kind)
+      if not itemNumber(required, 0, #list + 1) or required % 1 ~= 0 then return end
+    end
+    if C_Bank.FetchPurchasedBankTabIDs then
+      local purchased = C_Bank.FetchPurchasedBankTabIDs(kind)
+      if type(purchased) ~= "table" or #purchased == 0 or required and #purchased ~= required then return end
+      local allowed = {}
+      for _, id in ipairs(list) do allowed[id] = true end
+      for i = 1, #purchased do
+        local id = purchased[i]
+        if not allowed[id] then return end
+        allowed[id] = nil
+      end
+      if allowed[base] then return end
+      list, required = purchased, #purchased
+    end
+  end
+  local sizes, total, loaded = {}, 0, 0
+  for i, bag in ipairs(list) do
+    local size = containerSlots(bag)
+    if not itemNumber(size, -1, math.huge) or size % 1 ~= 0 then return end
+    if size > 0 then
+      loaded = loaded + 1
+    elseif bag == base or required and i <= required and not vacantBankBag(kind, bag - base + 1) then
+      return
+    end
+    sizes[bag], total = size, total + size
+  end
+  -- Without purchase APIs, a missing container is ambiguous. A smaller equipped bag is still readable.
+  if total == 0 or tabbed and not required and loaded < (chardb.bankTabCount or 0) then return end
+  local items, gear = countBags(list, true, nil, sizes)
+  if not items then return end
+  -- Nil item info alone cannot distinguish a free slot from an item that hasn't loaded.
+  if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
+  if tabbed then chardb.bankTabCount = loaded end
+  return { items = items, gear = gear, emptySlots = #items == 0 and total or nil }
 end
 
 local function collectLockouts()
@@ -1413,20 +1526,35 @@ local function collectAuras()
   return { buffs = buffs }
 end
 
-local function cooldownRemaining(start, duration, enabled, clock)
-  if api(issecretvalue, start) or api(issecretvalue, duration) then return end
+local function cooldownRemaining(start, duration, enabled, clock, craft)
+  if api(issecretvalue, start) or api(issecretvalue, duration) or api(issecretvalue, enabled) then return end
   if type(start) ~= "number" or type(duration) ~= "number" or type(clock) ~= "number"
     or enabled == 0 or enabled == false then return end
+  -- The shared global cooldown does not establish a profession timer.
+  if craft then
+    if duration > 0 and duration <= 2 then return nil, "gcd" end
+    if not (duration >= 0 and duration <= crafting.maxDuration
+      and math.abs(start) < math.huge and math.abs(clock) < math.huge) then return end
+    -- After a clock reset an active cooldown can start in the previous
+    -- 32-bit millisecond interval. A start still in the future is invalid.
+    local wrap = 4294967.296
+    if start > clock then
+      start = start - wrap
+      -- A valid start must lie within this cooldown's own duration. A
+      -- 30-day timer can span more than half a client clock interval.
+      if start > clock or clock - start > duration then return end
+    end
+  end
   -- Round up so a positive fraction of a second still counts as a cooldown.
   return duration == 0 and 0 or math.max(0, math.ceil(start + duration - clock))
 end
 
-local function itemCooldown(id, clock, slot)
+local function itemCooldown(id, clock, slot, craft)
   local start, duration, enabled = api(C_Container and C_Container.GetItemCooldown, id)
-  if type(start) ~= "number" or type(duration) ~= "number" then
+  if not craft and (type(start) ~= "number" or type(duration) ~= "number") then
     start, duration, enabled = api(GetItemCooldown, id)
   end
-  local remaining = cooldownRemaining(start, duration, enabled, clock)
+  local remaining = cooldownRemaining(start, duration, enabled, clock, craft)
   if slot then
     local equippedStart, equippedDuration, equippedEnabled = api(GetInventoryItemCooldown, "player", slot)
     local equipped = cooldownRemaining(equippedStart, equippedDuration, equippedEnabled, clock)
@@ -2378,11 +2506,341 @@ end
 
 -- Reuse the regular ownership captures. Cooldown events only read cooldowns for matching IDs.
 local travelInputs = { bags = false, equip = false, spellbook = false }
-local function spellCooldown(id, clock)
+local function spellCooldown(id, clock, craft)
   local info = api(C_Spell and C_Spell.GetSpellCooldown, id)
-  if type(info) == "table" then return cooldownRemaining(info.startTime, info.duration, info.isEnabled, clock) end
+  if type(info) == "table" then
+    if craft and api(issecretvalue, info.isOnGCD) then return end
+    if craft and info.isOnGCD then return nil, "gcd" end
+    return cooldownRemaining(info.startTime, info.duration, info.isEnabled, clock, craft)
+  end
+  if craft then return end
   local start, duration, enabled = api(GetSpellCooldown, id)
   return cooldownRemaining(start, duration, enabled, clock)
+end
+
+-- Only spell IDs and the opaque counter identity persist, never timer readings.
+do
+  local lines = {[18560] = 197}
+  for _, id in ipairs({11479,11480,17187,17559,17560,17561,17562,17563,17564,17565,17566,25146,1317279}) do lines[id] = 171 end
+  -- Fishing, Herbalism, Skinning and Lockpicking have no recipe window.
+  local noWindow = {[356]=true, [182]=true, [393]=true, [633]=true}
+  local jobs, watch, owners = {}, {}, {}
+  local previous, published, tools, cleared
+
+  local function nextSequence()
+    local id, n = chardb.installationId, chardb.craftSequence
+    if type(id) ~= "string" or #id ~= 24 or not id:match("^[0-9a-f]+$") or
+        type(n) ~= "number" or n < 0 or n % 1 ~= 0 or n >= 2147483647 then
+      -- No character, account, machine or clock inputs. Rotate before signed integer overflow.
+      local parts = {}
+      for i = 1, 6 do parts[i] = string.format("%04x", math.random(0, 65535)) end
+      chardb.installationId, chardb.craftSequence = table.concat(parts), 0
+      chardb.craftPublished = {}
+      for _, p in pairs(owners) do p.rows = nil end
+      previous, tools, cleared = nil, nil, nil
+    end
+    chardb.craftPublished = chardb.craftPublished or {}
+    return chardb.craftSequence + 1
+  end
+
+  function crafting.skills(data)
+    if not GetProfessions or not GetProfessionInfo then return end
+    -- Slots can load one at a time. Validate the whole read before changing
+    -- any owner or interpreting an absent profession as an unlearn.
+    local roster = {}
+    for _, s in ipairs(data and data.skills or {}) do
+      if s.kind == "profession" then
+        if not s.name or s.name == "" or not s.rank or s.rank <= 0 or not s.skillLine or s.skillLine <= 0 then return end
+        roster[s.skillLine] = s
+      end
+    end
+    if not next(roster) then return end
+    if not crafting.synced then
+      for line in pairs(chardb.craftPublished or {}) do if not roster[line] then return end end
+    end
+    local active, changed = {}, false
+    chardb.craftSpells = chardb.craftSpells or {}
+    for line, s in pairs(roster) do
+      if not noWindow[line] then
+        local owner = owners[line]
+        if not owner or s.rank < owner.rank then
+          owner, changed = {name = s.name, line = line, recipes = {},
+            known = not owner and chardb.craftSpells[line] or {}}, true
+        end
+        owner.rank, active[line] = s.rank, owner
+      end
+    end
+    for line, old in pairs(owners) do
+      if active[line] ~= old then
+        -- A verified replacement or rank reset supersedes the old roster.
+        -- Cover it with an empty list in the next successful publication.
+        if chardb.craftPublished and chardb.craftPublished[line] then
+          cleared = cleared or {}
+          cleared[boundedText(old.name, 64)] = line
+          chardb.craftPublished[line] = nil
+        end
+        chardb.craftSpells[line] = nil
+        for key in pairs(old.recipes) do watch[key] = nil end
+        old.recipes, changed = {}, true
+      end
+    end
+    owners, crafting.ready = active, true
+    if not next(owners) then crafting.window, crafting.opening, crafting.unreadable = nil, nil, nil end
+    return changed
+  end
+
+  -- Only a readable owner window establishes membership in this session.
+  function crafting.roster(data, listed, readable)
+    local owner = owners[data.skillLine]
+    if not owner then return end
+    owner.discovered = nil
+    if not readable then return end
+    local current = {}
+    for _, row in ipairs(data.recipes) do
+      current[row.id] = owner.recipes[row.id] or {owner = owner, id = row.id, name = row.name}
+    end
+    for id in pairs(owner.known) do if not listed[id] then return end end
+    for id in pairs(owner.recipes) do if not listed[id] then return end end
+    owner.unresolved = nil
+    for id, line in pairs(lines) do
+      if line == owner.line and not listed[id] then
+        local info = api(C_TradeSkillUI.GetRecipeInfo, id)
+        if info and info.learned then return end
+        if line == 171 and id > 11480 and (not info or info.learned ~= false) then owner.unresolved = true end
+      end
+    end
+    for key in pairs(owner.recipes) do if not current[key] then watch[key] = nil end end
+    owner.incomplete = nil
+    for key, r in pairs(current) do
+      if lines[r.id] or owner.known[key] then watch[key] = r
+      elseif not owner.recipes[key] or (crafting.opening and r.failed) then
+        r.failed = nil
+        jobs[#jobs + 1] = r
+      elseif r.failed then owner.incomplete = true
+      end
+    end
+    owner.recipes, owner.discovered = current, true
+    crafting.window, crafting.opening, crafting.unreadable = owner, nil, nil
+  end
+
+  local function shared(id) return lines[id] == 171 and id > 11480 end
+  local function affected(a, b) return a == b or (shared(a) and shared(b)) end
+
+  function crafting.used(id)
+    if not id or api(InCombatLockdown) then return end
+    for _, owner in pairs(owners) do
+      local r = owner.recipes[id]
+      if r or (not owner.rows and owner.known[id]) then
+        if r then
+          r.cast = true
+          if not watch[id] then r.first, watch[id] = true, r end
+        end
+        -- Close or logout can precede the callback. Try one bounded read for
+        -- a published clock, then fall back to invalidation without API reads.
+        local seen = not owner.rows and owner.known[id]
+        for _, row in ipairs(owner.rows or {}) do
+          if affected(row.spell, id) then seen = true; break end
+        end
+        if seen then
+          local trigger = r or {id = id, owner = owner}
+          if not api(crafting.collect, true, trigger) then crafting.collect(true, trigger, true) end
+        end
+        return true
+      end
+    end
+  end
+
+  local function read(r, ui, clock)
+    local trade, charged = crafting.trade(ui.GetRecipeCooldown, r.id)
+    if trade then r.trade, r.charged = true, charged end
+    -- A generic recharge clock cannot tell us whether a usable charge remains.
+    if r.charged or (trade and trade > 0) then return trade end
+    local seconds, reason = spellCooldown(r.id, clock, true)
+    if seconds and seconds > 0 then return seconds end
+    if trade then return trade end
+    -- Generic spell zero can classify an ordinary recipe during discovery.
+    -- It cannot establish a zero for a watched profession clock.
+    if not r.trade and (not watch[r.id] or r.first) then return seconds, reason end
+  end
+
+  local function discover(ui)
+    for _ = 1, 40 do
+      local r = table.remove(jobs)
+      if not r then break end
+      local p = r.owner
+      if p.recipes[r.id] == r then
+        local seconds, reason
+        if p == crafting.window then seconds, reason = read(r, ui, api(GetTime)) end
+        if seconds == nil and reason ~= "gcd" then
+          -- Retry this recipe on reopen without blocking independent clocks.
+          r.failed, p.incomplete = true, true
+        elseif r.trade or (seconds and seconds > 0) then
+          watch[r.id] = r
+        end
+      end
+    end
+    return #jobs > 0
+  end
+
+  local function readTools(flushing, clock)
+    if not travelInputs.bags then return end
+    local rows = {}
+    for _, id in ipairs({15846, 17716}) do
+      local count = 0
+      if crafting.dirtyBags then
+        if not flushing then return end
+        count = api(C_Item and C_Item.GetItemCount or GetItemCount, id, false)
+        if type(count) ~= "number" then return end
+      else
+        for _, stack in ipairs(travelInputs.bags.items) do if stack[1] == id then count = stack[2] end end
+      end
+      if count > 0 then
+        crafting.active = true
+        local seconds = itemCooldown(id, clock, nil, true)
+        if not seconds then return end
+        rows[#rows + 1] = {item = id, remainingSeconds = seconds}
+      end
+    end
+    return rows
+  end
+
+  function crafting.collect(flushing, trigger, invalidate)
+    local ui, owner = C_TradeSkillUI, crafting.window
+    if trigger and (invalidate or trigger.owner ~= owner or #jobs > 0 or #(trigger.owner.rows or {}) > 40) then ui = nil end
+    if not crafting.ready or crafting.unreadable or crafting.opening or (ui and crafting.foreignWindow()) then ui = nil end
+    if flushing and #jobs > 0 and not trigger then return end
+    if ui and #jobs > 0 and discover(ui) then return true end
+    if next(watch) then crafting.active = true end
+    local clock, rows, coverage, origins = api(GetTime), {}, {}, {}
+    local sequence = nextSequence()
+    local budget = flushing and 40 or 128
+    -- Off-window calls can return a plausible zero. Read only the verified owner window.
+    local base = ui and owner and api(ui.GetBaseProfessionInfo)
+    local candidate, replaced
+    if base and owners[base.professionID] == owner and owner.discovered then
+      local batch, known, missing, cast, unresolved, active = {}, {}, owner.incomplete, false, owner.unresolved
+      for key, r in pairs(watch) do
+        if r.owner == owner then
+          if budget == 0 then
+            if not trigger then return end
+            replaced = false
+            break
+          end
+          budget = budget - 1
+          local seconds = read(r, ui, clock)
+          if trigger and affected(trigger.id, key) and seconds and (seconds > 0 or r.charged) then replaced = true end
+          if r.cast and seconds == 0 and not r.charged and not r.first then seconds = nil end
+          cast = cast or r.cast
+          if r.first and seconds == 0 and not r.trade then watch[key] = nil
+          else
+            known[key] = true
+            if seconds then
+              r.first = nil
+              if shared(key) and seconds > 0 then active = true end
+              batch[#batch + 1] = {spell = r.id, name = boundedText(r.name, 120),
+                profession = boundedText(owner.name, 64), remainingSeconds = seconds}
+            else
+              missing = true
+              if shared(key) then unresolved = true end
+            end
+          end
+        end
+      end
+      -- A missing member cannot prove a shared zero or veto a readable positive.
+      if unresolved and not active then
+        for i = #batch, 1, -1 do
+          if shared(batch[i].spell) and batch[i].remainingSeconds == 0 then table.remove(batch, i); missing = true end
+        end
+      end
+      -- A partial re-read of unchanged clocks adds no evidence. Keep their
+      -- original sequence when the only new observation is a tool refresh.
+      local observed = not missing or cast
+      if not observed then
+        local prior = {}
+        for _, row in ipairs(owner.rows or {}) do prior[row.spell] = row.remainingSeconds end
+        local elapsed = math.floor(clock or 0) - math.floor(owner.clock or 0)
+        for _, row in ipairs(batch) do
+          local expected = row.remainingSeconds > 0 and row.remainingSeconds + elapsed or 0
+          if prior[row.spell] ~= expected or elapsed >= 900 then observed = true; break end
+        end
+      end
+      if observed then candidate = {rows = batch, sequence = sequence, known = known, clock = clock} end
+    end
+    if trigger and not replaced then
+      -- Drop the affected category only. The other rows retain their original receipt.
+      owner = trigger.owner
+      candidate = {rows = {}, sequence = sequence, carried = owner.carried or owner.sequence or "unknown", clock = owner.clock}
+      for _, row in ipairs(owner.rows or {}) do
+        if not affected(row.spell, trigger.id) then candidate.rows[#candidate.rows + 1] = row end
+      end
+    end
+    -- Stage changes until all parts have been written. A suppressed or failed
+    -- write must never lend its sequence to the next profession or bag refresh.
+    local items = not (trigger and not replaced) and readTools(flushing, clock)
+    local noTools = items and #items == 0 and (not tools or #tools.rows == 0)
+    local reload = not previous and crafting.ready and next(chardb.craftPublished)
+    if not candidate and not reload and not cleared and (not items or (noTools and (next(owners) or not ui))) then return end
+    for name, line in pairs(cleared or {}) do coverage[name] = {sequence, line} end
+    -- A bag upload can precede discovery. Use only the saved window's label
+    -- to repeat the missing sequence, never its recipes as ownership evidence.
+    for line, saved in pairs(chardb.craftPublished) do
+      if not owners[line] then
+        for name, prof in pairs(chardb.recipes or {}) do
+          if prof.skillLine == line then
+            coverage[boundedText(name, 64)] = {saved, line, "unknown"}
+            break
+          end
+        end
+      end
+    end
+    local bag = items and {rows = items, sequence = sequence, clock = clock} or tools
+    if bag then
+      coverage["@tools"], origins["@tools"] = {bag.sequence}, bag.clock
+      for _, row in ipairs(bag.rows) do rows[#rows + 1] = row end
+    end
+    for _, p in pairs(owners) do
+      local name = boundedText(p.name, 64)
+      local batch = p == owner and candidate or p
+      local saved = chardb.craftPublished[p.line]
+      if batch.rows then
+        coverage[name], origins[name] = {batch.sequence, p.line, batch.carried}, batch.clock
+        for _, row in ipairs(batch.rows) do rows[#rows + 1] = row end
+      elseif saved then
+        -- The helper keeps only one carrier. A server that missed this sequence
+        -- must discard older estimates, while one that received it keeps its date.
+        coverage[name] = {saved, p.line, "unknown"}
+      end
+    end
+    if #rows > 128 then return end
+    crafting.active = #rows > 0 or next(watch) ~= nil
+    table.sort(rows, function(a, b)
+      return (a.item or a.spell) < (b.item or b.spell)
+    end)
+    -- Use the session clock only for local write coalescing. Neither clock
+    -- nor absolute expiry travels in the cooldown payload.
+    local signature = {}
+    for name, scope in pairs(coverage) do signature[name] = scope[3] or true end
+    for i, row in ipairs(rows) do
+      local origin = origins[row.profession or "@tools"] or clock
+      signature[i] = {row.spell or row.item, row.remainingSeconds > 0 and math.floor(origin or 0) + row.remainingSeconds or 0}
+    end
+    local body = json(signature)
+    if not trigger and previous == body and clock and published and clock - published < 900 then return end
+    -- Equal FLK1 headers let released helpers follow log order across counter resets.
+    if not supplement("craftCooldowns", {complete = true, installationId = chardb.installationId,
+      sequence = sequence, coverage = coverage, rows = rows}, 1, {"clog"}) then return end
+    if candidate then
+      owner.rows, owner.sequence, owner.clock, owner.carried = candidate.rows, sequence, candidate.clock, candidate.carried
+      chardb.craftPublished[owner.line] = sequence
+      if candidate.known then
+        -- Missing clocks remain guarded against delayed zeros.
+        for _, row in ipairs(candidate.rows) do watch[row.spell].cast = nil end
+        owner.known, chardb.craftSpells[owner.line] = candidate.known, candidate.known
+      end
+    end
+    chardb.craftSequence, tools, previous, published, cleared = sequence, bag, body, clock, nil
+    if trigger then return true end
+  end
 end
 
 local function travelReady(remaining, requirementMet)
@@ -3007,6 +3465,7 @@ local function collectCombatIdentity()
 end
 
 local collectors = {
+  craftCooldowns = crafting.collect,
   player = function()
     local data = collectPlayer()
     data.group = collectGroup()
@@ -3027,26 +3486,48 @@ local function achievementLocked() return achievementCombat or api(InCombatLockd
 local function achievementClock() return api(GetTime) or time() end
 local function run(kind)
   if kind == "mail" and not mailboxOpen then return end -- read only while the mailbox is open
+  if kind == "bank" and not bankOpen then return end
   if (kind == "achievements" or kind == "legacyChallenges") and achievementLocked() then
     pending[kind] = true
     return
   end
   if kind == "achievements" or kind == "legacyChallenges" then pending[kind] = nil end
   if kind == "legacy" then schedule("legacyChallenges", 5) end
-  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros")
+  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "craftCooldowns" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros")
     and api(InCombatLockdown) then
     pending[kind] = true
     return
   end
   if kind == "achievements" then lastAchievementScan = achievementClock() end
+  if kind == "recipes" and not api(crafting.foreignWindow) then crafting.unreadable = true end
+  if kind == "skills" then crafting.ready = false end
+  if kind == "bags" then crafting.dirtyBags = true end
   local ok, data, reason = pcall(collectors[kind])
+  if kind == "bank" and (not ok or not data) then
+    -- Older helpers can clear the last bank on bank.unavailable. Leave both sinks untouched.
+    if bankRetries > 0 then bankRetries = bankRetries - 1; schedule("bank", 1) end
+    return
+  end
   if not ok then
     -- Values can be restricted in combat on newer clients: retry afterwards.
     if kind ~= "repair" then pending[kind] = true end
     emit("error", { kind = kind, err = "collector_failed", combat = api(InCombatLockdown) }, true)
     return
   end
+  if kind == "craftCooldowns" then
+    if data then schedule(kind, 0) end -- continue a large roster on the next frame
+    return
+  end
   if kind == "talents" then refreshGearAdvice(data) end
+  if kind == "skills" then
+    if crafting.skills(data) then schedule("craftCooldowns", 1) end
+    -- A partial startup roster would also look like removal to the server.
+    if not crafting.ready and GetProfessions and GetProfessionInfo and next(chardb.craftPublished or {}) then return end
+  elseif kind == "recipes" and data then schedule("craftCooldowns", 1)
+  elseif kind == "bags" then
+    crafting.dirtyBags = nil
+    schedule("craftCooldowns", 1)
+  end
   if travelInputs[kind] ~= nil then
     travelInputs[kind] = data or false
     schedule("travel")
@@ -3115,7 +3596,7 @@ local events = {
   TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
   NEW_RECIPE_LEARNED = "recipes",
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
-  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank",
+  BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank", BAG_UPDATE = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
   GROUP_ROSTER_UPDATE = "player", PARTY_LEADER_CHANGED = "player", PLAYER_ROLES_ASSIGNED = "player",
@@ -3213,6 +3694,7 @@ local function fullSync(skipAchievements)
     "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections" }) do
     if kind ~= "achievements" or not skipAchievements then run(kind) end
   end
+  crafting.synced = true
   schedule("exploration", 2)
   if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
   if chardb.pendingAuctions then emitAuctionPending(time()) end
@@ -3327,12 +3809,16 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     db.sinks = db.sinks or { clog = true }
     if db.combatlog == nil then db.combatlog = true end
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
+    local ok, registered = pcall(frame.RegisterUnitEvent, frame, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    if not ok or registered == false then
+      pcall(frame.RegisterEvent, frame, "UNIT_SPELLCAST_SUCCEEDED")
+    end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
       "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
-      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
@@ -3347,6 +3833,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if db and arg1 == "DungeonsForeverGear" then schedule("talents") end
     if db then hookHonorFrames() end
   elseif event == "PLAYER_ENTERING_WORLD" then
+    crafting.synced = nil
     setCombatLogging()
     hookHonorFrames()
     run("combatIdentity")
@@ -3377,6 +3864,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("stats", 0.5)
     schedule("auras", 0.5)
     schedule("pet", 0.5)
+  elseif event == "TRADE_SKILL_CLOSE" then
+    crafting.opening, crafting.window = nil, nil
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 == "player" then
+    local _, id = ...
+    if not api(issecretvalue, id) and api(crafting.used, id) then schedule("craftCooldowns", 1) end
   elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
     schedule("equip", 1)
     schedule("stats", 1)
@@ -3477,20 +3969,47 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("mail", 1) -- one inbox read per burst of updates
   elseif event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
     pcall(recordOffers, event)
-  elseif event == "BANKFRAME_CLOSED" then
-    bankOpen = false
-  elseif event == "PLAYER_LOGOUT" then
-    -- db.last already holds the newest record of each kind. Only a full scan can still be waiting.
-    pcall(auctionScan.logout)
+  elseif event == "BANKFRAME_CLOSED" or event == "PLAYER_LOGOUT" then
+    bankOpen, scheduled.bank, pending.bank = false, nil, nil
+    if event == "PLAYER_LOGOUT" then
+      -- Logout can precede the delayed cooldown read after a successful cast.
+      local due = scheduled.craftCooldowns or pending.craftCooldowns or crafting.dirtyBags
+      scheduled.craftCooldowns, pending.craftCooldowns = nil, nil
+      if due and not scheduled.skills and not scheduled.recipes and not api(InCombatLockdown) then
+        pcall(crafting.collect, true)
+      end
+      pcall(auctionScan.logout)
+    end
   else
     local kind = events[event]
     if kind then
       if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
+      if event == "TRADE_SKILL_SHOW" then crafting.opening = true end
+      if kind == "skills" or event == "SPELLS_CHANGED" then crafting.ready = false end
+      if event == "BAG_UPDATE_DELAYED" then crafting.dirtyBags = true end
+      if event == "SPELLS_CHANGED" then
+        schedule("skills")
+        if crafting.window then schedule("recipes", 1) end
+      end
       if kind == "player" then setCombatLogging() end
       if event == "TRAIT_CONFIG_UPDATED" then schedule("talents") end
       if event == "BANKFRAME_OPENED" then bankOpen = true end
-      -- Bank bags and bank tabs report item moves through the generic bag events.
-      if event == "BAG_UPDATE_DELAYED" and bankOpen then schedule("bank", 0.5) end
+      if kind == "bank" and not bankOpen then return end
+      if event == "BAG_UPDATE" then
+        local _, bank = containerLists()
+        local match = false
+        for _, bag in ipairs(bank) do if arg1 == bag then match = true; break end end
+        if not match then return end
+      end
+      -- A close can precede the next timer tick. Read mutations now, while the bank is accessible.
+      -- run() retries incomplete reads and emit() deduplicates the follow-up bag notifications.
+      if bankOpen and (kind == "bank" or event == "BAG_UPDATE_DELAYED") then
+        bankRetries = 2
+        if event ~= "BANKFRAME_OPENED" then
+          run("bank")
+          if kind == "bank" then return end
+        end
+      end
       if kind == "achievements" then
         scheduleAchievements(0.5)
       else
@@ -3507,6 +4026,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       end
       if kind == "skills" then schedule("meta", 1) end
       if event == "BAG_UPDATE_COOLDOWN" or event == "HEARTHSTONE_BOUND" then schedule("travel") end
+      if crafting.active and (event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN") then
+        schedule("craftCooldowns", 2)
+      end
       if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end
       if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
         schedule("exploration", 2)

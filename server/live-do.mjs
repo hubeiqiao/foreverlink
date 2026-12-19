@@ -7,7 +7,7 @@ import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
 import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
-import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, projectMarket, raidRecord} from './live-schema.mjs'
+import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, newerCraftSequence, projectMarket, raidRecord, restoreCraftCooldowns} from './live-schema.mjs'
 import {REFERENCE_OBJECT, cachedReference, needsReference, readReferenceHistory, referenceRegion, refreshReferencePrices,
   saveReferenceDay, withReferenceHistory} from './reference-prices.mjs'
 import {publicAuctionTools} from './public-auctions.mjs'
@@ -17,6 +17,7 @@ import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {describeCharacter, withMarketCapture} from './character-records.mjs'
+import {mergeSavedBank} from './bank.mjs'
 import {craftReportRequested, feedStatus, inventoryNames, marketNotesRequested} from './live-tools.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
@@ -247,6 +248,12 @@ export class LiveState extends DurableObject {
     const current = this.documents.get(kind)
     const version = generation(doc, kind), prior = generation(current, kind)
     if (current && version < prior) return false
+    if (kind === 'snapshot') {
+      const next = doc.characters[0].id
+      const previous = next !== current?.characters?.[0]?.id && this.hasAlt(next)
+        ? JSON.parse(this.read('z' + next + ':p*')) : current
+      mergeSavedBank(doc, previous)
+    }
     if (current && version && version === prior && doc.generation != null && current.generation != null) {
       return JSON.stringify(doc) === JSON.stringify(current)
     }
@@ -485,18 +492,31 @@ export class LiveState extends DurableObject {
         // or advance its freshness just because a fight arrived.
         return {history: this.#storeHistory({characters: doc.characters, combat: doc.combat})}
       }
-      const embedded = takeMarket(doc)
       const previous = this.get(false)
-      if (latestAt(doc) < latestAt(previous)) return false
-      cleanLive(doc)
+      // A future upload, including a player-only heartbeat, cannot lock out later captures.
+      const received = Date.now() / 1000
+      if (latestAt(doc) > received) doc.updatedAt = received
+      if (latestAt(doc) < latestAt(previous)) {
+        // A delayed helper envelope can still contain a new measurement. Keep
+        // the previous character and feed metadata, accepting only that sequence.
+        const row = previous.characters?.[owner]
+        const timer = doc.characters[owner]?.sections?.craftCooldowns
+        if (!row || !newerCraftSequence(timer, row.sections?.craftCooldowns)) return false
+        doc = {...previous, characters: {[owner]: {...row, sections: {...row.sections, craftCooldowns: timer}}}}
+      }
+      const embedded = takeMarket(doc)
+      // Heartbeats can arrive before a helper has re-read its character row.
+      if (!ids.length && owner && previous?.characters?.[owner] && (!doc.currentCharacter || doc.currentCharacter === owner)) {
+        doc.currentCharacter = owner
+        doc.characters[owner] = previous.characters[owner]
+      }
+      cleanLive(doc, previous, owner)
       if (embedded) this.putMarket(embedded)
-      // Bank and mail change only while open, and helpers keep the last read for one character only.
-      // After switching back, keep this character's own earlier read until the game sends a new one.
+      // cleanLive merged the bank by observation time. Mail still uses the last present section.
       for (const [id, row] of Object.entries(doc.characters)) {
+        restoreCraftCooldowns(row, previous?.characters?.[id])
         const prior = previous?.characters?.[id]?.sections
-        for (const kind of ['bank', 'mail']) {
-          if (prior?.[kind] && row.sections && !row.sections[kind]) row.sections[kind] = prior[kind]
-        }
+        if (prior?.mail && row.sections && !row.sections.mail) row.sections.mail = prior.mail
       }
       const character = doc.characters[doc.currentCharacter]
       if (this.env.hosted && character && !Object.hasOwn(character, 'events')) {
@@ -722,7 +742,7 @@ export class LiveState extends DurableObject {
     const doc = warm ? {...warm, characters: Object.fromEntries(Object.entries(warm.characters)
       .map(([id, character]) => [id, {...character}]))}
       : cleanLive({...applyCaptureDelta(JSON.parse(json), recovered?.delta ?? []),
-        ...(recovered ? recovered.freshness : state && this.capture)})
+        ...(recovered ? recovered.freshness : state && this.capture)}, recovered ? this.checkpointContent : null)
     delete doc.persistedAt
     const market = includeMarket ? this.market()?.value : null
     if (market) {

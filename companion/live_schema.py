@@ -200,7 +200,7 @@ SECTIONS = {
     'skills': fields(skills=[fields(numbers='rank max bonus skillLine', strings='name kind')]),
     'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], itemNames=bag_item_names,
                    ammo=fields(numbers='id count', flags='usesAmmo')),
-    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)]),
+    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive),
     'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),
     'prices': PRICES, 'pricesSaved': PRICES, 'pricesNeutral': PRICES,
@@ -343,6 +343,9 @@ def events(rows, schemas):
     return clean_rows
 
 
+BANK_SUPPLEMENT = '!FLK2:bank'.ljust(121, '_')
+
+
 def character(value):
     out = {}
     if isinstance(value.get('sections'), dict):
@@ -352,7 +355,7 @@ def character(value):
         for row in value['recipes'].values():
             projected = project(row, {**META, 'data': RECIPE})
             if projected is not DROP and (name := projected.get('data', {}).get('profession')):
-                if not name.startswith('!FLK1:'):
+                if not name.startswith('!FLK1:') and name != BANK_SUPPLEMENT:
                     out['recipes'][name] = projected
     if isinstance(value.get('unavailable'), dict):
         out['unavailable'] = {

@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {pythonWithInput} from './python-input.mjs'
 import {byteLimit, uploadLimit, socketLiveLimit} from '../cloud/protocol.mjs'
 
-const capture = mode => execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'heavy', mode],
+const capture = (mode, scenario = 'heavy') => execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario, mode],
   {encoding: 'utf8'})
 const log = capture('normal')
 const full = log.trimEnd().split('\nBATCH\n').map(block => block.split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line)))
@@ -50,8 +50,26 @@ console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
 // Keep the existing 11-key socket budget independently enforced. Each pull repeats the
 // whole recipes dictionary, even when the addon only emitted gear advice once.
 const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
+// Add only the last complete addon carrier to the heavy login. A single log
+// write is repeated in all thirteen full snapshots by the released uploaders.
+function withTimers(mode, scenario, minBytes) {
+  const lines = capture(mode, scenario).trimEnd().split('\n')
+  const start = lines.findLast(line => line.includes('!FLK2:craftCooldowns'))
+  const prefix = start.split(' ').slice(0, 3).join(' ') + ' recipes '
+  const record = lines.filter(line => line.startsWith(prefix))
+  const body = record.map(line => line.split(' ').slice(6).join(' ')).join('')
+  const {complete, sequence, rows} = JSON.parse(JSON.parse(body).recipes.map(r => r.name).join(''))
+  assert.equal(complete, true)
+  assert.ok(sequence > 0)
+  assert.ok(rows.length >= 6 && rows.length <= 128)
+  assert.ok(Buffer.byteLength(body) >= minBytes && Buffer.byteLength(body) <= 16384)
+  const header = full[0][0].split(' ').slice(0, 2).join(' ') + ' 90001 recipes '
+  return [[...full[0], ...record.map(line => line.replace(prefix, header))], ...full.slice(1)]
+}
+const ordinary = withTimers('capture', 'craft-cooldowns', 780)
+const near = withTimers('near', 'craft-scale', 16000)
 for (const tag of ['v0.4.25', 'v0.4.31']) {
-  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full}))
+  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, ordinary, near}))
   console.log(tag, JSON.stringify(cost))
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
@@ -60,6 +78,14 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
     assert.ok(cost.withoutGear[i].socket - cost.native[i].socket < 352 * 1024, '13 pulls without gear')
     assert.ok(row.socket - cost.withoutGear[i].socket < 56 * 1024, 'gear overhead across 13 pulls')
     assert.ok(row.maxSocket < socketLiveLimit)
+    for (const [name, socketKiB, warmKiB, coldKiB] of [['ordinary', 18, 5, 7], ['near', 220, 24, 44]]) {
+      const withTimers = cost[name][i]
+      const delta = withTimers.socket - row.socket
+      assert.equal(withTimers.requests, row.requests)
+      assert.ok(withTimers.maxSocket < socketLiveLimit)
+      assert.ok(delta >= 13 * (name === 'near' ? 16000 : 900) && delta < socketKiB * 1024, name + ' repeated socket cost')
+      assert.ok(withTimers.bytes - row.bytes < (i ? coldKiB : warmKiB) * 1024, name + ' HTTP cost')
+    }
   }
 }
 assert.ok(bytes < 32 * 1024, 'avoid repeating large compatibility copies')

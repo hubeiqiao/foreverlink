@@ -344,7 +344,10 @@ def build_snapshot(config, player, folder, addons):
         if done is not None else None,
         savedRecipes=recipes, market=mid, auctionMarket=alias + faction if faction else None, postingAccount=alias,
     )
-    if bank:
+    # BagBrother dates the file, not an open-bank read. Old servers treat even {6: []}
+    # as a complete inventory. Only the native addon can establish an empty bank.
+    if any(0 < (row['id'] or 0) < 2**53 and 0 < (row['count'] or 0) < 2**53
+           for rows in bank.values() for row in rows):
         character['bank'] = bank
     if type(level) is int and level > 0:
         if newer_level or 'level' not in c:

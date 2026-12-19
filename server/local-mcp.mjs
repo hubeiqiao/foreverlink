@@ -10,7 +10,9 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError,
   ReadResourceRequestSchema} from '@modelcontextprotocol/sdk/types.js'
-import {assembleState, callTool, instructions, needsMarket, serverInfo} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, instructions, needsMarket, serverInfo} from './mcp-core.mjs'
+import {mergeSavedBank, readableBank, savedBank} from './bank.mjs'
+import {restoreCraftCooldowns} from './live-schema.mjs'
 import {describeCharacter, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {craftReportRequested, marketNotesRequested} from './live-tools.mjs'
@@ -100,29 +102,43 @@ async function localSelection(name, args, saved, live, market) {
     characters: owned ? {[current]: live.characters[current]} : {}}
   const selected = {snapshot, live: state, market}
   if (!scope || options.health) return {...selected, current}
-  // The helper keeps bank and mail for its last character only. After switching back, keep this
-  // character's own archived read until the game sends a new one.
-  const sections = owned ? state.characters[current]?.sections : null
-  if (sections && !(sections.bank && sections.mail)) {
-    const archived = await readJson(archivePath(current))
-    const prior = archived?.id === current ? archived.live?.characters?.[current]?.sections : null
-    for (const kind of ['bank', 'mail']) if (!sections[kind] && prior?.[kind]) sections[kind] = prior[kind]
-  }
-  await saveLocal(current, {id: current, snapshot, live: state})
-  if (market?.scans?.[current] || market?.priceHistory?.[current]) {
-    await saveLocal(current + '-market', {scans: {[current]: market.scans?.[current]},
-      priceHistory: {[current]: market.priceHistory?.[current]}, historyCoverage: {[current]: market.historyCoverage?.[current]}})
-  }
   const load = async id => {
     const row = await readJson(archivePath(id))
     return row?.id === id && (!row.snapshot || row.snapshot.characters?.[0]?.id === id) &&
       (!row.live || row.live.currentCharacter === id) ? row : null
   }
+  // Even a present bank can be an old helper's unreadable or out-of-order capture.
+  const archived = await load(current)
+  const previous = archived?.live?.characters?.[current]
+  const prior = previous?.sections
+  const row = owned ? state.characters[current] : {}
+  restoreCraftCooldowns(row, previous, row, true)
+  if (owned && row.sections) {
+    cleanLive(state, archived?.live)
+    if (!row.sections.mail && prior?.mail) row.sections.mail = prior.mail
+  } else if (readableBank(prior?.bank)) {
+    // Preserve a fresh heartbeat when restoring this owner's bank and any saved timers.
+    row.sections ??= {}
+    row.sections.bank = prior.bank
+    selected.live = {...state, currentCharacter: current, characters: {[current]: row}}
+  } else if (!owned && row.sections?.craftCooldowns) {
+    selected.live = {currentCharacter: current, characters: {[current]: row}, archived: true}
+  }
+  if (!snapshot && savedBank(archived?.snapshot?.characters?.[0])) {
+    // latest.json still belongs to another character. Retain only this owner's bank.
+    selected.snapshot = {characters: [{id: current}], savedUTC: {}, markets: {}}
+  }
+  if (selected.snapshot) mergeSavedBank(selected.snapshot, archived?.snapshot)
+  await saveLocal(current, {id: current, snapshot: selected.snapshot, live: selected.live})
+  if (market?.scans?.[current] || market?.priceHistory?.[current]) {
+    await saveLocal(current + '-market', {scans: {[current]: market.scans?.[current]},
+      priceHistory: {[current]: market.priceHistory?.[current]}, historyCoverage: {[current]: market.historyCoverage?.[current]}})
+  }
   const alt = args.id !== current && localScope(args.id) === scope ? await load(args.id) : null
   if (alt && needsMarket.has(name)) alt.market = await readJson(archivePath(args.id + '-market'))
   let knownCharacters
   if (name === 'summary' || name === 'live_status') {
-    knownCharacters = [describeCharacter(snapshot, state)]
+    knownCharacters = [describeCharacter(selected.snapshot, selected.live)]
     for (const file of (await readdir(stateDir)).sort()) {
       const id = /^character-([a-f0-9]{8}-[a-f0-9]{8})\.json$/.exec(file)?.[1]
       if (localScope(id) !== scope || id === current) continue

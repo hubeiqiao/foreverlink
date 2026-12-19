@@ -260,6 +260,8 @@ export function normalizeArguments(name, args) {
     delete out.id
     if (out.item === undefined && Number.isSafeInteger(number) && number > 0 && itemReads.has(resolveTool(name, out))) out.item = String(number)
   }
+  // Never turn an explicit, invalid recipe owner into a request for the active character.
+  if (name === 'professions' && args.id != null) out.id ??= ''
   if (out.stat !== undefined && resolveTool(name, out) === 'character' &&
       (out.section === undefined || (typeof out.section === 'string' && /^\s*stats?\s*$/i.test(out.section)))) out.section = 'stats'
   if (Number.isSafeInteger(out.recipe) && out.recipe > 0) out.recipe = String(out.recipe)

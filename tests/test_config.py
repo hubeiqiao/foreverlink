@@ -189,6 +189,27 @@ class SetupTests(unittest.TestCase):
                 6: [],
             })
 
+    def test_bagbrother_omits_unreadable_bank_from_snapshots_for_old_servers(self):
+        from snapshot import snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            config = Config(game, game / 'state', name='Oak', realm='Realm')
+            for rows in ('', '"unsupported"', '"2589;0"', '"0;5"', '"2589;9007199254740992"'):
+                with self.subTest(rows=rows):
+                    (saved / 'BagBrother.lua').write_text('BrotherBags = {Realm = {Oak = {level=60, '
+                        '[5]={items={"2589;9"}}, [6]={items={' + rows + '}}, [7]={items={}}}}}')
+                    character, = snapshot(config)['characters']
+                    self.assertNotIn('bank', character)
+                    self.assertEqual(character['bags'][5][0]['count'], 9)
+            # Preserve the old helper's positive evidence and unsupported-row warning together.
+            (saved / 'BagBrother.lua').write_text('BrotherBags = {Realm = {Oak = {level=60, '
+                '[6]={items={"2589;4","unsupported"}}}}}')
+            character, = snapshot(config)['characters']
+            self.assertEqual([row['count'] for row in character['bank'][6]], [4, None])
+
     def test_bagbrother_bank_tabs_snapshot(self):
         from snapshot import snapshot
 

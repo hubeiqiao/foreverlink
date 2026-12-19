@@ -3,6 +3,7 @@ import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError
 import {characterCard} from './character-card.mjs'
 import {feedStatus, observedCharacterName, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
+import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
@@ -87,10 +88,18 @@ function capQuestText(row, field) {
   } else delete row[field]
 }
 
-export function cleanLive(doc) {
+export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previous?.currentCharacter) {
+  // A heartbeat can arrive before the helper has rebuilt any rows. This also happens
+  // when replaying a pre-upgrade delta that removed the checkpoint's only character.
+  if (previous && doc?.characters && !Object.keys(doc.characters).length) {
+    const ids = Object.keys(previous.characters ?? {})
+    const id = owner ?? (ids.length === 1 ? ids[0] : null)
+    if (id && readableBank(previous.characters?.[id]?.sections?.bank)) doc.characters = {[id]: {sections: {}}}
+  }
   for (const [id, c] of Object.entries(doc?.characters || {})) {
     restoreLocalGearAdvice(c)
     const sections = c?.sections || {}
+    mergeBank(sections, previous?.characters?.[id]?.sections?.bank)
     const player = sections.player?.data
     if (player) {
       delete player.realm
@@ -201,6 +210,7 @@ function ownerNamed(id, input) {
   if (typeof id !== 'string') return false
   const wanted = id.trim().normalize('NFC').toLowerCase()
   if (input.owner && wanted === input.owner.toLowerCase()) return true
+  if (/^[0-9a-f]{8}-[0-9a-f]{8}$/.test(wanted)) return false
   const name = observedCharacterName(input.live?.characters?.[input.owner],
     input.snapshot?.characters?.find(row => row.id === input.owner))?.normalize('NFC').toLowerCase()
   return Boolean(name) && (wanted === name || wanted.startsWith(name + '-') || wanted.startsWith(name + ' '))
@@ -243,7 +253,7 @@ export function notLiveNotice(name, out, input, now) {
 }
 
 export function callTool(name, args, input, now = Date.now() / 1000, {renderCard = false, replacer} = {}) {
-  if (args.id && args.id !== input.owner) {
+  if ((args.id || (name === 'professions' && args.id != null)) && args.id !== input.owner) {
     if (!ownerNamed(args.id, input)) throw unknownCharacterError(args.id)
     args = {...args}
     delete args.id

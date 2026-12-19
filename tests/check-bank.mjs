@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool as compactCallTool, cleanLive} from '../server/mcp-core.mjs'
 import {expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
+import {projectLive} from '../server/live-schema.mjs'
+import {mergeSavedBank} from '../server/bank.mjs'
+import worker from '../server/worker.mjs'
 const callTool = expanded(compactCallTool)
 
 const id = 'fixture-owner', now = 1796450000
@@ -22,6 +25,157 @@ const fixture = () => ({
   }, recipes: {'First Aid': {source: 'general.log', eventTime: now - 15, data: {
     recipes: [{name: 'Linen Bandage', item: 1251, min: 1, max: 1, mats: [[2589, 2]]}],
   }}}}}},
+})
+
+const detail = {view: 'detail', section: 'bank'}
+const lookup = {view: 'inventory', item: '2589'}
+
+test('self-hosted snapshot storage retains only the same owner’s bank at its original save time', async () => {
+  let saved
+  const env = {WRITE_TOKEN: 'w'.repeat(32), DATA: {
+    get: () => saved && structuredClone(saved), put: (_, value) => { saved = JSON.parse(value) },
+  }}
+  const upload = async (owner, t, bank) => {
+    const result = await worker.fetch(new Request('https://fixture.invalid/snapshot', {
+      method: 'PUT', headers: {Authorization: 'Bearer ' + env.WRITE_TOKEN},
+      body: JSON.stringify({markets: {}, savedUTC: {'fixture-BagBrother': at(t)}, characters: [{id: owner, bank}]}),
+    }), env)
+    assert.equal(result.status, 204)
+  }
+  await upload(id, now - 300, {6: [{id: 2589, count: 5}]})
+  await upload(id, now - 200, {6: []})
+  await upload(id, now - 100, undefined)
+  const kept = read('character', detail, saved, null).bank
+  assert.deepEqual([kept.items[0]?.count, kept.as_of], [5, at(now - 300)])
+  assert.equal(saved.savedUTC['fixture-BagBrother'], at(now - 100))
+  await upload('fixture-alt', now - 1, {6: []})
+  assert.equal(read('character', detail, saved, null).bank.count, null)
+})
+
+test('unread banks are unknown in both views, even in legacy stored documents', () => {
+  for (const data of [{items: []}, {items: [], emptySlots: 0}, {items: [], emptySlots: true},
+    {items: [[0, 1]]}, {items: [[2589, 0]]}, {items: [['bad', 1]], emptySlots: 98}, {}]) {
+    for (const saved of [undefined, {}, {6: [], 7: []}, {6: [{slot: 1, id: null, count: null}]}]) {
+      const {snapshot, live} = fixture()
+      snapshot.characters[0].bank = saved
+      live.characters[id].sections.bank = {source: 'savedvariables', eventTime: now - 2, data}
+      for (const input of [projectLive(live), live]) {
+        const {bank} = read('character', detail, snapshot, input)
+        assert.deepEqual([bank.status, bank.count, bank.as_of], ['unknown', null, null])
+        assert.match(bank.why, /bank/i)
+        const stock = read('economy', lookup, snapshot, input)
+        assert.deepEqual([stock.status, stock.bank.count, stock.bank.as_of, stock.observedTotal],
+          ['partial', null, null, 3])
+        assert.equal(read('character', {view: 'detail'}, snapshot, input).bank.count, null)
+      }
+    }
+  }
+})
+
+test('an empty BagBrother save cannot displace a live bank, and vice versa', () => {
+  const {snapshot, live} = fixture()
+  snapshot.savedUTC['fixture-BagBrother'] = at(now - 1)
+  snapshot.characters[0].bank = {6: [], 7: []}
+  const kept = read('character', detail, snapshot, live).bank
+  assert.deepEqual([kept.items[0]?.count, kept.as_of], [10, at(now - 30)])
+  assert.equal(read('economy', lookup, snapshot, live).bank.count, 10)
+  snapshot.characters[0].bank = {6: [{slot: 1, id: 2589, count: 2}]}
+  snapshot.savedUTC['fixture-BagBrother'] = at(now - 100)
+  live.characters[id].sections.bank = capture([])
+  const saved = read('economy', lookup, snapshot, live).bank
+  assert.deepEqual([saved.count, saved.as_of], [2, at(now - 100)])
+})
+
+test('pre-tab helpers can put the reagent bag in saved bank slot 5, while Era has a base container', () => {
+  const {snapshot, live} = fixture()
+  const reagent = [{slot: 1, id: 2589, count: 80}]
+  const bank = snapshot.characters[0].bank = {5: reagent, 6: []}
+  snapshot.savedUTC['fixture-BagBrother'] = at(now - 1)
+  assert.equal(read('character', detail, snapshot, null).bank.count, null)
+  assert.equal(read('economy', lookup, snapshot, live).bank.count, 10)
+  bank[6] = [{slot: 1, id: 2589, count: 9}]
+  assert.equal(read('economy', lookup, snapshot, null).bank.count, 9)
+  assert.equal(read('economy', {...lookup, item: '4306'}, snapshot, null).bank.count, null)
+  assert.equal(read('character', detail, snapshot, null).bank.status, 'partial')
+  bank[-1] = []
+  assert.equal(read('economy', lookup, snapshot, null).bank.count, 89)
+})
+
+test('a confirmed empty bank survives projection and its timestamp survives a later file save', () => {
+  for (const source of ['general.log', 'savedvariables']) {
+    const {snapshot, live} = fixture()
+    const original = structuredClone(snapshot)
+    snapshot.savedUTC['fixture-BagBrother'] = at(now - 1)
+    mergeSavedBank(snapshot, original)
+    live.characters[id].sections.bank = {source, eventTime: now - 10, data: {items: [], emptySlots: 196}}
+    const projected = projectLive(live)
+    const bank = read('character', detail, snapshot, projected).bank
+    assert.deepEqual([bank.items, bank.count, bank.src, bank.as_of], [[], 0, source + '/bank', at(now - 10)])
+    const stock = read('economy', lookup, snapshot, projected).bank
+    assert.deepEqual([stock.count, stock.src, stock.as_of], [0, source + '/bank', at(now - 10)])
+  }
+})
+
+test('an unchanged file keeps its own date, but a subsequent deposit supersedes a verified empty bank', () => {
+  const {live} = fixture()
+  live.characters[id].sections.bank = {...capture([]), data: {items: [], emptySlots: 40}}
+  const save = (bank, age, previous) => {
+    const doc = {characters: [{id, bank}], savedUTC: {'fixture-BagBrother': at(now - age)}}
+    mergeSavedBank(doc, previous)
+    return doc
+  }
+  const original = save({6: [{slot: 1, id: 2589, count: 2}]}, 100)
+  const rewrite = save({6: [{slot: 1, id: 2589, count: 2}]}, 20, original)
+  assert.equal(read('economy', lookup, rewrite, live).bank.count, 0)
+  const changed = save({6: [{slot: 1, id: 2589, count: 10}]}, 10, rewrite)
+  for (const doc of [changed, save({6: [{count: 10, id: 2589, slot: 1}], 7: []}, 1, changed)]) {
+    const bank = read('character', detail, doc, live).bank
+    assert.deepEqual([bank.count, bank.items[0]?.count, bank.as_of], [1, 10, at(now - 10)])
+    assert.equal(read('economy', lookup, doc, live).bank.count, 10)
+  }
+})
+
+test('an early helper scanning only through tab 11 never erases tab 14 or overrides a complete read', () => {
+  const {live, snapshot} = fixture()
+  snapshot.characters[0].bank = {14: [{id: 2589, count: 3}]}
+  const partial = () => ({characters: [{id, bank: {5: [{id: 2589, count: 99}], 6: [{id: 4306, count: 1}]}}],
+    savedUTC: {'fixture-BagBrother': at(now - 1)}})
+  const next = partial()
+  mergeSavedBank(next, snapshot)
+  assert.equal(read('economy', lookup, next, null).bank.count, 3)
+  const first = partial()
+  mergeSavedBank(first)
+  for (const doc of [partial(), JSON.parse(JSON.stringify(first))]) {
+    assert.equal(read('economy', lookup, doc, live).bank.count, 10)
+    assert.deepEqual(read('character', detail, doc, null).bank.items.map(row => row.id), [4306])
+  }
+})
+
+test('same-second moves require ordered log lines, and logout cannot restamp them', () => {
+  const {snapshot, live} = fixture()
+  live.characters[id].sections.bank.lineTime = now - 29.9
+  const next = (source, lineTime, items) => ({characters: {[id]: {sections: {
+    bank: {...capture(items), source, lineTime},
+  }}}})
+  const moved = cleanLive(next('general.log', now - 29.8, [[2589, 7]]), live)
+  const replayed = cleanLive(next('savedvariables', null, [[2589, 10]]), moved)
+  const stock = read('economy', lookup, snapshot, replayed).bank
+  assert.deepEqual([stock.count, stock.as_of, stock.src], [7, at(now - 30), 'general.log/bank'])
+})
+
+test('only the matching bank log can use a released helper’s empty slot supplement', () => {
+  const key = '!FLK2:bank'.padEnd(121, '_')
+  for (const offset of [0, -1, 1]) {
+    const {snapshot, live} = fixture()
+    delete snapshot.characters[0].bank
+    const c = live.characters[id]
+    c.sections.bank = capture([])
+    c.recipes[key] = {source: 'general.log', eventTime: now - 30 + offset,
+      data: {profession: key, count: 1, recipes: [{name: '{"emptySlots":98,"items":[[2589,99]]}'}]}}
+    const projected = projectLive(live)
+    assert.equal(projected.characters[id].recipes[key], undefined)
+    assert.equal(read('character', detail, snapshot, projected).bank.count, offset ? null : 0)
+  }
 })
 
 test('craft counts observed bags and bank separately and cites the selected bank capture', () => {

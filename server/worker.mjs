@@ -4,6 +4,7 @@ import {cardResources, readCardResource, returnsCharacterCard} from './character
 import {iconResponse, serverIcons} from './icons.mjs'
 import {loadArmory} from './armory.mjs'
 import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
+import {mergeSavedBank} from './bank.mjs'
 import {feedbackName, submitFeedback} from './feedback.mjs'
 import {accountHash, byteLength, clientFamily, outcomeOf, startMetric, timeoutError, usageObject} from './usage-metrics.mjs'
 
@@ -70,7 +71,16 @@ export default {async fetch(req, env, ctx) {
     const stub = liveStub(env)
     const result = kind ? await stub.putDocument(kind, doc) : await stub.put(doc, market)
     if (result === false) return new Response(null, {status: 409})
-  } else await env.DATA.put(kind === 'snapshot' ? 'latest' : 'catalog', JSON.stringify(doc))
+  } else {
+    if (kind === 'snapshot') {
+      let previous
+      // A corrupt legacy KV document must not prevent its replacement by a valid snapshot.
+      try { previous = await env.DATA.get('latest', 'json') }
+      catch (error) { if (!(error instanceof SyntaxError)) throw error }
+      mergeSavedBank(doc, previous)
+    }
+    await env.DATA.put(kind === 'snapshot' ? 'latest' : 'catalog', JSON.stringify(doc))
+  }
   return new Response(null, {status: 204})
 }}
 

@@ -18,7 +18,7 @@ const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
 const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
   iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
-  quests: ['quests'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills'],
+  quests: ['quests'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
   craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
   my_auctions: ['auctions', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults'],
@@ -250,6 +250,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
       // The flight list shares one source and capture time, even after a cooldown refresh.
       if (v === out.flights?.nodes) return v
+      // Only the recipe lists use the profession cursor. The short timer summary spans every page.
+      if (v === out.cooldowns) return v.map(x => visit(x, inherited, cap, depth + 1))
       // Key bindings are one capture of [key, command] pairs. Keep the whole list to answer "is X free".
       if (v === out.actionbars?.bindings || v === out.live?.actionbars?.bindings) return v
       // Open summaries and criteria inherit their group's source and timestamp.
@@ -342,8 +344,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         const rows = group.recipes.slice(Math.max(0, start - group.startOffset), Math.max(0, end - group.startOffset))
         if (onlyActive && !rows.length) continue
         if (compact && rows.length) {
-          const {name, recipeId, item, makes} = rows[0]
-          rows[0] = {name, recipeId, item, makes, reagents: [], reagentsComplete: false, reagentCostCopper: null,
+          const {name, recipeId, item, makes, cooldown} = rows[0]
+          rows[0] = {name, recipeId, item, makes, cooldown, reagents: [], reagentsComplete: false, reagentCostCopper: null,
             warning: 'Recipe details exceed the response budget. Reagents omitted.'}
         }
         if (regionReference) for (const row of rows) {

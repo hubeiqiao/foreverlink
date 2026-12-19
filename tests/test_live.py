@@ -427,6 +427,54 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual('old' in sections, change in ('rotation', 'version', 'missing-state'))
                 self.assertEqual('new' in sections, change == 'rewrite')
 
+    def test_bank_mutations_capacity_and_purchased_slots(self):
+        for scenario in ('bank-deposit', 'bank-withdraw', 'bank-immediate', 'bank-resize',
+                         'bank-bag-slot', 'bank-truncated'):
+            with self.subTest(scenario=scenario):
+                addon_lines(scenario)
+
+    def test_legacy_bank_checkpoint_replays_identical_log_once(self):
+        now = 1796400300
+        (self.dir / 'Logs').mkdir()
+        (self.dir / 'Logs/General.log').write_text(as_general_log([
+            f'FLK1 live 1 player 1/1 {now - 10} {{"name":"Hunterx"}}',
+            f'FLK1 live 2 bank 1/1 {now - 9} {{"items":[[2589,40]]}}',
+            f'FLK1 live 3 bank 1/1 {now - 1} {{"items":[]}}',
+        ]))
+        # Reproduce the old parser's persisted cursor, deduplication keys and last empty section.
+        with patch.object(live, 'readable_bank', return_value=True):
+            _, old, _ = self.capture(self.dir, now)
+        def bank(doc):
+            return doc['characters']['id-Hunterx']['sections'].get('bank', {})
+        self.assertEqual(bank(old)['data']['items'], [])
+        checkpoint = live.read_json(self.dir / 'live-state.json.checkpoint.gz', compressed=True)
+        parser = live.State(fake_alias, farm_owner='id-Hunterx', checkpoint=checkpoint['state'])
+        live.feed(parser.feed_general, (self.dir / 'Logs/General.log').read_text().splitlines())
+        self.assertEqual(bank(parser.snapshot()).get('data'), {'items': [[2589, 40]]})
+        _, restored, _ = self.capture(self.dir, now)
+        self.assertEqual(bank(restored).get('data'), {'items': [[2589, 40]]})
+        self.assertEqual(bank(restored)['eventTime'], now - 9)
+        _, resumed, lines = self.capture(self.dir, now)
+        self.assertEqual(lines, [])
+        self.assertEqual(bank(resumed), bank(restored))
+
+    def test_native_helper_never_exposes_bank_supplement_as_a_profession(self):
+        key = '!FLK2:bank'.ljust(121, '_')
+        state = self.state_from(as_general_log(addon_lines('bank-readability')))
+        def check(st):
+            raw = st.snapshot(include_market=False)
+            for doc in (raw, live.project_upload(raw)):
+                row = doc['characters']['id-Hunterx']
+                self.assertNotIn(key, row['recipes'])
+                self.assertEqual(row['sections']['bank']['data']['emptySlots'], 196)
+        with self.subTest(source='log'):
+            check(state)
+        old = state.checkpoint()
+        old['data']['characters']['id-Hunterx']['recipes'][key] = {
+            'source': 'general.log', 'eventTime': 1796400001, 'data': {'profession': key, 'recipes': []}}
+        with self.subTest(source='checkpoint'):
+            check(live.State(fake_alias, checkpoint=old))
+
     def test_bank_survives_sessions_and_companion_restart(self):
         now = 1796400010
         state = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture')
@@ -472,7 +520,26 @@ class LiveTest(unittest.TestCase):
             bank = {{t={now - 1}, owner="Fixture-Realm", body="{{\\"items\\":[]}}"}},
         }}}}''')
         live.apply_saved(restarted, saved)
+        self.assertEqual(bank(restarted), original, 'legacy empty lists do not prove the bank was readable')
+        emit(restarted, 'C', 1, 'player', -1, {'name': 'Fixture'})
+        for seq, bad in enumerate([{'items': []}, {'items': [], 'emptySlots': True},
+                                   {'items': [[2589, 0]]}, {'items': [[2589, 2], [None, 3]]}], 2):
+            emit(restarted, 'C', seq, 'bank', -1, bad)
+            self.assertEqual(bank(restarted), original)
+        saved.write_text(saved.read_text().replace(r'\"items\":[]', r'\"items\":[],\"emptySlots\":98'))
+        live.apply_saved(restarted, saved)
         self.assertEqual(bank(restarted)['data']['items'], [])
+
+        # Old local files and checkpoints may already contain false zeros newer than a usable log.
+        for key, value in [('saved_state', restarted.snapshot()), ('checkpoint', restarted.checkpoint())]:
+            raw = json.loads(json.dumps(value))
+            (raw['data'] if key == 'checkpoint' else raw)['characters']['id-Fixture']['sections']['bank']['data'] = {'items': []}
+            recovered = live.State(fake_alias, now=lambda: now, farm_owner='id-Fixture', **{key: raw})
+            emit(recovered, 'E', 1, 'player', 0, {'name': 'Fixture'})
+            emit(recovered, 'E', 2, 'bank', -2, {'items': [[2589, 2]]})
+            self.assertEqual(bank(recovered)['data']['items'], [[2589, 2]])
+        self.assertEqual(live.project_upload(restarted.snapshot())['characters']['id-Fixture']
+                         ['sections']['bank']['data'], {'items': [], 'emptySlots': 98})
         self.assertEqual(bank(restarted)['eventTime'], now - 1)
         self.assertEqual(bank(restarted)['source'], 'savedvariables')
         emit(restarted, 'D', 1, 'player', 0, {'name': 'Fixture'})

@@ -4,12 +4,13 @@ import {pythonWithInput} from './python-input.mjs'
 import {test} from 'node:test'
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
+import {liveQuery} from '../server/live-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
-const scenarios = ['travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
+const scenarios = ['craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -103,6 +104,28 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
       assert.doesNotMatch(JSON.stringify(live), /!FLK[12]:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
       assert.doesNotMatch(JSON.stringify(requests), /PartyOtherguy|OtherRealm/, 'a group member name left the PC')
       const expected = expectedSections(raw.sections, version)
+      const key = '!FLK2:craftCooldowns'.padEnd(121, '_')
+      if (scenario === 'travel-mage') assert.equal(raw.recipes?.[key], undefined, 'no owner discovery')
+      if (scenario === 'craft-cooldowns') {
+        const carrier = requests['/live'].characters.fixture.recipes[key]
+        assert.ok(carrier, 'released helper dropped crafting timers')
+        expected.craftCooldowns = advice(raw.recipes[key].data)
+        assert.deepEqual(advice(carrier.data), expected.craftCooldowns)
+        assert.equal(expected.craftCooldowns.complete, true)
+        assert.equal(expected.craftCooldowns.sequence, 3)
+        const rows = expected.craftCooldowns.rows
+        assert.ok(rows.every(r => !Object.hasOwn(r, 'at')))
+        assert.equal(rows.find(r => r.spell === 17187)?.remainingSeconds, 172795)
+        assert.equal(rows.find(r => r.spell === 18560)?.remainingSeconds, 345599)
+        assert.equal(rows.find(r => r.spell === 990111)?.remainingSeconds, 12346)
+        assert.equal(rows.find(r => r.spell === 990112)?.remainingSeconds, 0, 'available charge')
+        assert.equal(rows.find(r => r.item === 15846)?.remainingSeconds, 259190)
+        assert.equal(rows.find(r => r.item === 17716)?.remainingSeconds, 0)
+        assert.ok(!rows.some(r => [3171, 9999].includes(r.spell)))
+        const view = liveQuery(null, live, 'professions', {lang: 'en'}, character.sections.craftCooldowns.eventTime + 10)
+        assert.equal(view.recipes.Alchemy.recipes[1].cooldown.remainingSecondsNow, 172785)
+        assert.equal(view.cooldowns.find(row => row.item === 15846).remainingSecondsNow, 259180)
+      }
       if (scenario === 'heavy' || scenario === 'gear-advice') {
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
         assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
@@ -134,6 +157,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.10', 'v0.4.31', 'v0.4.32
     }
     // Require positive evidence for every release, even if the harness changes.
     const {basic, sales, mail, heavy} = captures
+    assert.deepEqual(captures['bank-readability'].bank, {items: [], emptySlots: 196})
     assert.equal(heavy.bags.items.length, 120)
     assert.equal(heavy.bank.items.length, 882)
     assert.equal(heavy.travel.flights.nodes.length, 25)

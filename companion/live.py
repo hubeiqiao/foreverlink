@@ -30,7 +30,7 @@ from character_context import character_matches, number, split_character_key
 from forever_config import (DEFAULT_CONFIG, REGIONS, bag_keys, discover, discover_live, identity, load_config,
                             player_body, saved_body, saved_records)
 import processes
-from live_schema import DROP, FARM_DAYS, SECTIONS, THREAT, project, project_market, project_upload
+from live_schema import BANK_SUPPLEMENT, DROP, FARM_DAYS, SECTIONS, THREAT, project, project_market, project_upload
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -49,6 +49,20 @@ COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements'
 OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults', 'auctionPending'} | COMPANION_SECTIONS
 # Storage seen only while its window is open: the last capture survives sessions and restarts.
 OPENED_STORAGE = ('bank', 'mail')
+
+
+def readable_bank(record):
+    """An unmarked empty list from a legacy log or save can mean zero readable containers."""
+    if not isinstance(record, dict) or type(record.get('eventTime')) not in (int, float) or not 0 < record['eventTime'] < 1e11:
+        return False
+    data = record.get('data')
+    items = data.get('items') if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return False
+    if not items:
+        return type(data.get('emptySlots')) is int and 0 < data['emptySlots'] < 2**53 and not data.get('gear')
+    return all(isinstance(row, list) and len(row) == 2 and all(type(n) is int and 0 < n < 2**53 for n in row)
+               for row in items)
 
 
 def line_time(line, now):
@@ -181,6 +195,7 @@ class State:
         self.session_char = {}            # session -> character id
         self.pending = {}                 # session -> [record] waiting for a player record
         self.seen = {}                 # (session, seq) already applied
+        self.rebuild_banks = set()     # owners whose legacy checkpoint lost a readable bank
         self.current = None               # character id of the newest session
         self.active_at = float("-inf")
         self.active_session = None
@@ -211,7 +226,8 @@ class State:
                 for kind, rows in zip(OPENED_STORAGE, ('items', 'mails')):
                     sec = sections.get(kind) if isinstance(sections, dict) else None
                     if (isinstance(sec, dict) and type(sec.get('eventTime')) in (int, float)
-                            and isinstance(sec.get('data'), dict) and isinstance(sec['data'].get(rows), list)):
+                            and isinstance(sec.get('data'), dict) and isinstance(sec['data'].get(rows), list)
+                            and (kind != 'bank' or readable_bank(sec))):
                         self.char(cid)['sections'][kind] = sec
                         if saved_state.get('currentCharacter') == cid:
                             self.current = cid
@@ -263,6 +279,12 @@ class State:
 
     def restore(self, checkpoint, combat_streams):
         self.data = {**checkpoint['data'], 'probe': {}}
+        for cid, character in self.data['characters'].items():
+            character.get('recipes', {}).pop(BANK_SUPPLEMENT, None)
+            sections = character.get('sections', {})
+            if 'bank' in sections and not readable_bank(sections['bank']):
+                del sections['bank']
+                self.rebuild_banks.add(cid)
         self.current, self.active_session = checkpoint['current'], checkpoint['activeSession']
         at = checkpoint['activeAt']
         self.active_at = float('-inf') if at is None else at
@@ -456,7 +478,7 @@ class State:
         if not 1 <= part <= total <= max_parts or len(chunk) > 1600 or len(session) > 64 or len(kind) > 40:
             return
         key = (session, int(seq))
-        if key in self.seen:
+        if key in self.seen and not (kind == 'bank' and self.session_char.get(session) in self.rebuild_banks):
             return
         cutoff = now - 60
         self.parts = {k: r for k, r in self.parts.items() if r[0] >= cutoff}
@@ -554,6 +576,8 @@ class State:
         c = self.char(cid)
         if kind in ('bank.unavailable', 'mail.unavailable'):  # A failed read leaves the last capture usable.
             return
+        if kind == 'bank' and not readable_bank(rec):
+            return
         if kind == 'mail':
             if not isinstance(body.get('mails'), list):
                 return
@@ -601,7 +625,7 @@ class State:
             c['unavailable'][section] = {'reason': 'collector_unavailable', **meta}
         elif kind == 'recipes' and body.get('profession'):
             key = str(body['profession'])
-            if key.startswith('!FLK1:'):  # Old-helper supplement. This helper reads the native record.
+            if key.startswith('!FLK1:') or key == BANK_SUPPLEMENT:  # This helper reads the native record.
                 return
             if newer(c['recipes'].get(key)):
                 return
@@ -1228,7 +1252,25 @@ def restore_checkpoint(path, scope, logs, alias, options):
                 combat[name] = tails[name].path
         if not isinstance(checkpoint['state'], dict):
             return None
+        owner = options.get('farm_owner')
         state = State(alias, **options, checkpoint=checkpoint['state'], combat_streams=combat)
+        if owner in state.rebuild_banks:
+            # A legacy empty overwrote a readable bank before the saved cursor. Rebuild just
+            # this owner's bank with fresh deduplication keys, leaving all other streams intact.
+            replay = State(alias, farm_owner=owner, saved_state=options.get('saved_state'))
+            general = tails.get('General.log')
+            if general:
+                history = Tail(general.path)
+                while (history.offset or 0) < general.offset:
+                    lines = history.read()
+                    feed(replay.feed_general, (line for line in lines if ' player ' in line or ' bank ' in line))
+                    if not history.has_more:
+                        break
+            bank = replay.char(owner)['sections'].get('bank')
+            if bank:
+                state.char(owner)['sections']['bank'] = bank
+            state.rebuild_banks.discard(owner)
+            checkpoint['savedMtime'] = None  # also reconsider the addon's owner-matched fallback
         if checkpoint.get('companionVersion') != COMPANION_VERSION:
             # A different companion parsed the combat logs so far, possibly without newer sections such as the
             # group breakdown. Read the newest combat log again (the run loop's usual first-read rule) so its

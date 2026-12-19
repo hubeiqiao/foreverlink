@@ -55,10 +55,99 @@ Helpers 0.4.35+ drop the `!FLK1:` keys and send native fields. Cloud removes the
 accepts only named fields through the normal section validators and prefers native values. Owner threat
 uses the early helper's existing section and the combat encounter ID and time window.
 
+An empty bank carries a positive `emptySlots` count after the addon checks the open bank's
+capacity and free slots. The `!FLK2:bank` log supplement carries only this number for helpers
+that drop the native field. The Worker requires a matching empty bank log at the same event time.
+An unmarked empty list, including a SavedVariables-only replay through a strict older helper,
+leaves the last bank and timestamp intact. Without a prior read the count stays unknown.
+The native helper removes this supplement from professions and omits BagBrother banks
+without any usable item counts, including when paired with a pre-fix server. The server
+independently filters these saves. A legacy tab-5 bank without an Era base is partial
+because helpers 0.4.2 and 0.4.4 stopped at tab 11. Its positive counts are a fallback
+only when no complete inventory exists. Missing items in that fallback have unknown counts.
+
+`node tests/check-bank-compat.mjs` runs the working helper against server `288412e` and
+checks cold recovery of a heartbeat-only delta written by that server.
+
 `node tests/check-old-helpers.mjs` replays the Lua harness through pinned releases 2, 4, 10, 25, 31,
 32, 34, 35, 36 and the working helper. It compares Worker output with native observations before projection.
 A shallow checkout needs access to the public pinned commits. `tests/check-cloud.mjs` also reads the
 flight map back from the hosted Worker fixture through the existing character travel query.
+
+## Profession cooldowns
+
+The addon sends owner observations through the existing General.log `recipes` stream.
+A reserved `!FLK2:craftCooldowns` profession key padded to 121 characters carries JSON in
+recipe names of up to 500 UTF-8 bytes. Only the General.log sink receives this record.
+The addon sends `complete: true`, an opaque `installationId`, an increasing `sequence` and
+rows with `remainingSeconds`. Each profession and the bag tools have their own sequence in
+`coverage`. The per-character SavedVariables store generates a random 96-bit ID without
+player, account or hardware inputs. It rotates the ID before signed 32-bit overflow or
+when the counter is missing or invalid. The reserved FLK1 header stays constant so old
+helpers follow General.log order even after a reset. The server orders new observations
+from different installations by receipt time and remembers counters for the current
+store and 32 previous stores. The ID is omitted from MCP timer responses.
+
+Legacy trade APIs supply recipe lists only. Open each crafting profession to refresh its timers. Only a matching owner window in
+`C_TradeSkillUI` can supply a recipe observation, with `C_Spell` for active spell clocks.
+An unavailable trade clock cannot turn a generic spell zero into an observation. Carried tools
+use `C_Container` independently. Discovery checks new recipes in slices of 40 and retries
+interrupted discovery on reopening. Logout reads at most 40 watched spells and two tools.
+Captures above 128 rows or 16 KiB are skipped. The server rejects durations above 30 days.
+
+A confirmed player cast triggers a bounded read of a previously observed clock. If the
+read cannot replace the estimate, the addon immediately drops that timer or shared group.
+The third coverage field records the original sequence for unrelated rows kept in that
+profession. The addon commits sequence changes only after every log part was written.
+
+SavedVariables retains the last published sequence per skill line without the readings.
+After reload, a scope like `[3, 171, "unknown"]` tells the server that Alchemy sequence 3
+is unavailable. A server that received 3 keeps it. A server that missed it discards the
+older estimate and dates `unknownSince` at first receipt of the marker.
+
+The latest carrier repeats closed windows and unreadable tool batches with their original
+sequences. The server dates each sequence at first receipt. Equal and lower sequences from
+that store cannot refresh it. A covered empty list clears that profession. Category 310
+shares the longest reading in the collection. Missing members cannot establish a shared
+zero or suppress a readable positive. Iron to Gold and Mithril to Truesilver stay independent.
+
+`lastSeen.capturedAt` means first server receipt. The server adds `lastSeen.remainingSeconds`
+to that time for `estimatedReadyAt` and recomputes `remainingSecondsNow` at read time. Buffering
+can delay the estimate. A positive observation is `cooling` until its estimate passes, then
+`likely_ready` with an in-game verification warning. An observed zero is `was_ready_at_capture`.
+Missing observations and captures at least 24 hours old are `unknown`. The stdio server
+uses monotonic process time. After restart it retains the original receipt and reports
+`unknown` until a new reading establishes elapsed time. Always date the answer.
+
+**Follow-up on removal evidence.** After a tool or profession is removed, repeated evidence
+of absence does not advance its removal cutoff once its rows are gone. Absence before the
+first timer is also not retained. An unseen intermediate observation can therefore restore
+an obsolete timer. Track negative bag and skill evidence independently of timer rows.
+
+**Follow-up on multiple installations.** An older reading arriving for the first time
+from another installation can replace a newer one. Receipt order cannot establish which
+PC observed the timer first.
+
+**Other follow-ups.** Verify positive `C_Spell` fallback readings in game when the trade
+clock is missing or zero. A previously observed available charge still requires the trade
+API. Character-name aliases with an unverified suffix can still select the current name.
+Use a registered character ID for an unambiguous selection.
+
+### Cooldown cost over 13 pulls
+
+The heavy replay in `tests/check-helper-cost.mjs` adds one real addon log record to the initial
+synthetic batch and replays the entire session with released helpers 0.4.25 and 0.4.31. Each
+subsequent snapshot repeats the recipe dictionary. These are additional bytes above the same
+heavy session including gear advice, measured locally with 0.4.31.
+
+| Synthetic cooldown capture | Socket bytes over 13 pulls | Warm HTTP bytes | Cold HTTP bytes | Extra HTTP requests |
+|---|---:|---:|---:|---:|
+| Ordinary | 15,119 | 3,645 | 4,530 | 0 |
+| 128 multilingual rows, 16,288 encoded bytes | 214,617 | 21,209 | 39,544 | 0 |
+
+The largest measured socket message was 144,240 bytes. The 16 KiB per-record limit does
+not reserve space in the aggregate upload. A nearly full document can still exceed the 1 MiB
+socket limit. The self-hosted Worker returns HTTP 413 for a `/live` body above 4 MiB.
 
 ## In-game gear advice
 

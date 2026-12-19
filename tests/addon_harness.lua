@@ -65,6 +65,12 @@ function CreateFrame(kind, name)
   local f = { events = {} }
   createdFrames[#createdFrames + 1] = f
   function f:RegisterEvent(e) self.events[e] = true end
+  if scenario == "craft-cooldowns" and (arg[3] == "unit-event" or arg[3] == "unit-fallback") then
+    function f:RegisterUnitEvent(e, unit)
+      if arg[3] == "unit-fallback" then return false end
+      self.events[e] = unit
+    end
+  end
   function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
   function f:SetSize() end
   function f:SetMaxLines() end
@@ -635,6 +641,7 @@ if scenario == "bags-forever" then
       { itemID = 10249, hyperlink = bankCape } },
     [-1] = { { itemID = 9999, stackCount = 1 } }, [-2] = { { itemID = 9998, stackCount = 1 } } }
 elseif scenario == "bags-era" then
+  function GetBuildInfo() return "1.15.0", "99999", "Nov 25 2026", 11500 end
   NUM_BAG_SLOTS, NUM_BANKBAGSLOTS = 4, 6
   containers = { [0] = { { itemID = 2453, stackCount = 7 } }, [4] = { { itemID = 3030, stackCount = 70 } },
     [-1] = { { itemID = 4306, stackCount = 20 } }, [5] = { { itemID = 8831, stackCount = 12 } },
@@ -983,12 +990,1022 @@ if scenario == "heavy" then
   end
   for i = 1, 3 do ForeverLinkCharDB.pendingAuctions.notices[i] = {at = now - i, item = 11000 + i, name = name(11000 + i)} end
 end
+local craftFixture
+if scenario == "craft-sequence" then
+  local mode, epoch = arg[3], now
+  local f = {reads = 0, clocks = 0, ids = {}, names = {}, open = false, epoch = epoch}
+  craftFixture = f
+  local extra = ({fishing={"Fishing",356},herbalism={"Herbalism",182},skinning={"Skinning",393},
+    ["tool-fishing"]={"Fishing",356},["second-profession"]={"Tailoring",197},
+    ["modern-off-zero"]={"Tailoring",197},modernPair={"Tailoring",197}})[mode]
+  local transition = mode:match("^cast%-close") or mode:match("^missed%-") or mode:match("^tool%-missed") or mode == "dedupe" or mode == "failed-write"
+  if transition then extra = {"Tailoring",197} end
+  if extra then profs[2] = {extra[1], 75, 150, extra[2]} end
+  function GetProfessions()
+    if f.startup == "partial" then return 2 end
+    if f.startup then return end
+    if mode == "tool-fishing" then return 2 end
+    if mode:match("^sold") or mode == "zero-slots" or mode == "long-wrap" or f.none then return end
+    if extra then return 1, 2 end
+    return 1
+  end
+  local size = tonumber(mode:match("logout%-(%d+)")) or tonumber(mode:match("closed%-(%d+)")) or (mode:match("^drop") and 40 or 500)
+  for i = 1, size do
+    local id = 800000 + i
+    f.ids[i], f.names[id] = id, "Study " .. i
+  end
+  if extra or mode == "rollback" or mode == "invalid-trade" or mode:match("^group") or mode:match("^alternate") or mode == "cast-unreadable" or mode == "partial"
+    or mode == "empty" or mode == "clock-conflict" or mode == "roster-recover" or mode == "linked-close"
+    or mode == "last-profession" or mode == "second-profession" or mode:match("^logout%-pending") then
+    f.ids[1], f.ids[2] = 17187, 17562
+    f.names[17187], f.names[17562] = "Transmute: Arcanite", "Transmute: Water to Air"
+    if mode ~= "group-slices" then f.ids = {17187, 17562} end
+  elseif mode == "linked" or mode:match("^reload") or mode == "unlearned" or mode == "removed" or mode == "relearn" then
+    f.ids, f.names, f.open = {17187}, {[17187] = "Transmute: Arcanite"}, true
+  end
+  if mode:match("^install") or mode == "tool-refresh" or mode == "tool-unreadable" or mode == "independent" or mode == "unreadable-cast" then
+    f.ids, f.names = {17187}, {[17187]="Transmute: Arcanite"}
+    if mode:match("^install") then
+      ForeverLinkCharDB = {craftSequence = 41, installationId = string.rep("a", 24)}
+    elseif mode == "independent" then
+      f.ids[2], f.names[11479] = 11479, "Transmute: Iron to Gold"
+    end
+  end
+  if transition then
+    f.transition = true
+    if mode:match("^cast%-close") or mode == "dedupe" or mode == "failed-write" then
+      f.ids[3], f.names[11479] = 11479, "Transmute: Iron to Gold"
+    end
+  end
+  function GetTime() return now - epoch + 100 end
+  function IsPlayerSpell(id) return false end
+  if transition or mode == "modernPair" or mode == "modern-off-zero" then
+    f.names[18560] = "Mooncloth"
+    C_TradeSkillUI.GetBaseProfessionInfo = function()
+      return f.tailoring and {professionName="Tailoring",professionID=197} or {professionName="Alchemy",professionID=171}
+    end
+  end
+  C_TradeSkillUI.GetAllRecipeIDs = function() f.reads = f.reads + 1; return f.ids end
+  C_TradeSkillUI.GetRecipeInfo = function(id)
+    f.reads = f.reads + 1
+    if f.open and f.names[id] then return {name = f.names[id], learned = id ~= f.unlearned} end
+    if f.open and id ~= f.missing then return {learned=false} end
+  end
+  C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetRecipeNumReagents = nil, nil
+  C_TradeSkillUI.GetRecipeCooldown = function(id)
+    f.reads, f.clocks = f.reads + 1, f.clocks + 1
+    if mode == "linked-close" and id == 17562 then return 0 end
+    if not f.open then return end
+    if transition then
+      if id == 3171 then f.potionReads = f.potionReads + 1; return end
+      if id == 18560 then return 342000 end
+      if id == 11479 then return 3600 - (now - epoch) end
+      if id == 17562 then return 0 end
+      if f.cast then
+        if f.delayed then return 0 end
+        if f.pending then return end
+        return 169200 - (GetTime() - f.cast)
+      end
+      if mode == "failed-write" and f.changed then return 7200 end
+      if mode == "cast-close-tailor" or mode == "dedupe" then return 0 end
+      return math.max(0, 10 - (now - epoch))
+    end
+    if mode == "modernPair" or mode == "modern-off-zero" then
+      if f.tailoring then if id == 18560 then return 342000 end; if mode == "modern-off-zero" then return 0 end; return end
+      return id == 17187 and 169200 or 0
+    end
+    if mode:match("^install") then return f.cast and 169200 or 0 end
+    if mode == "tool-refresh" or mode == "tool-unreadable" then return f.cast and 169200 or 10 end
+    if mode == "independent" or mode == "unreadable-cast" then
+      if id == 11479 then return f.cast and 3600 or 10 end
+      if not f.cast then return 5 end
+      return
+    end
+    if mode == "invalid-trade" and id == 17187 then return 2592001 end
+    if mode == "clock-conflict" then return 0 end
+    if mode == "reload-zero" or mode == "reload-global" then return 169200 end
+    if mode == "cast-unreadable" and id == 17562 and f.cast then return end
+    if mode == "logout-cast-slice" and id == 800001 then return 3600 end
+    if mode:match("^logout%-%d") then return id == f.used and 4500 or 0 end
+    if mode:match("^alternate") then
+      local active = mode == "alternate" and 17187 or 17562
+      if id == active and now ~= epoch + 60 then return 169200 - (now - epoch) end
+      if id ~= active and now ~= epoch + 120 then return 0 end
+    elseif mode == "group-slices" and (id == 17187 or id == 17562) then
+      if not f.first then f.first = id end
+      if id == f.first then return 169200 - (now - epoch) end
+      now = epoch + 1; return 0
+    elseif id == 17562 or id == 17187 and not f.cast then return 0
+    elseif (mode:match("^closed") or mode:match("^drop") or mode == "interrupted") and id == 800001 then return 3600 end
+  end
+  C_Spell.GetSpellCooldown = function(id)
+    f.reads, f.clocks = f.reads + 1, f.clocks + 1
+    if mode == "cast-unreadable" and id == 17562 and f.cast then return end
+    if mode:match("^alternate") or mode == "group-slices" and id < 800000 then return end
+    if id == 3171 and f.potionReads then return end
+    if id == 17187 then
+      if transition or mode:match("^install") or mode == "independent" or mode == "unreadable-cast" or f.zero or mode == "invalid-trade" or mode == "modernPair" or mode == "modern-off-zero" or mode == "reload-zero" or (mode == "rollback" or mode == "group-refresh" or mode == "cast-unreadable" or mode == "roster-recover"
+        or mode == "linked-close" or mode:match("^logout%-pending")) and not f.cast then return {startTime = 0, duration = 0} end
+      return {startTime = f.cast or 100, duration = 169200}
+    end
+    if id == f.used then return {startTime = 100, duration = 4500} end
+    if f.open or mode == "closed-zero" or mode == "linked-close" then return {startTime = 0, duration = 0} end
+  end
+  if mode:match("^tool%-") or mode == "zero-slots" or mode == "long-wrap" or mode == "sold" or mode == "sold-unreadable" then
+    C_Container.GetContainerNumSlots = function(bag) return bag == 0 and not f.unavailable and 16 or 0 end
+    C_Container.GetContainerItemInfo = function(_, slot)
+      if slot == 1 and not f.empty then return {itemID = 15846, stackCount = 1} end
+    end
+    C_Container.GetItemCooldown = function(id)
+      if id ~= 15846 then return end
+      if mode == "long-wrap" then return GetTime() + 4294967.296 - 25 * 86400, 30 * 86400, 1 end
+      if not f.noClock then return f.toolStart or 100, 255600, 1 end
+    end
+    if mode == "sold" then function GetItemCount(id) return id == 15846 and not f.empty and 1 or 0 end end
+  end
+  if mode == "tool-no-trade" then
+    C_TradeSkillUI, GetProfessions, GetProfessionInfo = nil, nil, nil
+  elseif mode == "tool-no-skills" then
+    GetProfessions, GetProfessionInfo = nil, nil
+  elseif mode == "tool-no-container" then
+    GetItemCooldown, C_Container.GetItemCooldown = C_Container.GetItemCooldown, nil
+  end
+  if mode:match("^legacy") then
+    f.ui, C_TradeSkillUI = C_TradeSkillUI, nil
+    f.ids, f.names = {17187,17562}, {[17187]="Transmute: Arcanite",[17562]="Transmute: Water to Air"}
+    ForeverLinkCharDB = {craftSources = {[171] = {["Alchemy:Transmute: Arcanite"]=true}}}
+    function GetNumTradeSkills() f.legacyRead = true; return f.filtered and 1 or 2 end
+    function GetTradeSkillLine() return "Alchemy", 150, 225 end
+    function GetTradeSkillInfo(i) return (i == 1 and not f.filtered) and "Transmute: Arcanite" or "Transmute: Water to Air", "optimal" end
+    function GetTradeSkillNumMade() return 1, 1 end
+    function GetTradeSkillNumReagents() return 0 end
+    function GetTradeSkillItemLink() end
+    function GetTradeSkillCooldown(i) f.legacyCooldown = true; return (i == 1 and not f.filtered) and 169199 or 0 end
+  end
+end
+if scenario == "craft-scale" or (scenario == "craft-cooldowns" and arg[3] == "discovery") then
+  local mode = arg[3]
+  function IsPlayerSpell() return false end
+  function GetTime() return 100 end
+  local size = mode == "discovery" and 500 or mode == "over-count" and 129 or 128
+  local rows = {}
+  for i = 1, size do
+    local prefix = mode == "over-bytes" and string.rep("精", 20) or mode == "near" and string.rep("精", 9) or ""
+    rows[i] = {id = 800000 + i, name = prefix .. "Study " .. i}
+  end
+  function GetProfessions() return 1 end
+  local ids = {}
+  for i, row in ipairs(rows) do ids[i] = row.id end
+  C_TradeSkillUI.GetAllRecipeIDs = function() return ids end
+  C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetRecipeNumReagents = nil, nil
+  local stats = {calls = 0, peak = 0}
+  craftFixture = stats
+  local function probe(id)
+    if id > 800000 and id <= 800000 + size then stats.calls = stats.calls + 1; return true end
+  end
+  C_TradeSkillUI.GetRecipeInfo = function(id)
+    if rows[id - 800000] then return {name = rows[id - 800000].name, learned = true} end
+    stats.other = (stats.other or 0) + 1
+  end
+  C_TradeSkillUI.GetRecipeCooldown = function(id)
+    if probe(id) and (mode ~= "discovery" or id == 800500) then return id - 790000 end
+  end
+  C_Spell.GetSpellCooldown = function(id) probe(id); return {startTime=0,duration=0} end
+end
+if scenario == "craft-cooldowns" and arg[3] ~= "discovery" then
+  local f = {bags = {15846, 17716, 2453}, calls = {}, saltDuration = 259200, arcDuration = 172800}
+  craftFixture = f
+  function IsPlayerSpell(id) return id == 18560 end
+  profs[2] = {"Tailoring", 300, 300, 197}
+  function GetProfessions() return 1, 2 end
+  ForeverLinkCharDB = {recipes = {Tailoring = {profession = "Tailoring", skillLine = 197,
+    recipes = {{id = 18560, name = "Mooncloth"}}}}}
+  if arg[3] == "sinks" then
+    ForeverLinkDB = {sinks = {clog = true, whisper = true}}
+    function SendChatMessage(line)
+      if line:find("!FLK2:craftCooldowns", 1, true) then f.whisper = true end
+    end
+  end
+  if arg[3] == "evidence" then
+    f.bags, f.arcDuration, f.saltDuration = {15846}, 169200, 255600
+    function GetSpellInfo(id) if id == 18560 then return "Mooncloth" end end
+  end
+  function GetTime() return now - 1796400000 + 100.6 end
+  C_Container.GetContainerNumSlots = function(bag) return bag == 0 and #f.bags or 0 end
+  C_Container.GetContainerItemInfo = function(_, slot) return {itemID = f.bags[slot], stackCount = 1} end
+  C_Container.GetItemCooldown = function(id)
+    if id == 15846 then return 90, f.saltDuration, 1 end
+    if id == 17716 then return 0, 0, 1 end
+    if id == 2453 then f.unrelated = true end
+  end
+  local names = {[17187] = "Transmute: Arcanite", [17562] = "Transmute: Water to Air",
+    [990111] = "Fixture Refining", [990114] = "Fixture Research", [990112] = "Fixture Study", [3171] = "Mana Potion", [9999] = "PrivatePlayer"}
+  C_TradeSkillUI.GetAllRecipeIDs = function() return {17187, 17562, 990111, 990112, 990114, 3171, 9999} end
+  if arg[3] == "evidence" or arg[3] == "legionite" then
+    names[11479], names[1317279] = "Transmute: Iron to Gold", "Transmute: Legionite"
+    C_TradeSkillUI.GetAllRecipeIDs = function() return {17187, 17562, 11479, 1317279} end
+  end
+  local alchemy = C_TradeSkillUI.GetAllRecipeIDs
+  C_TradeSkillUI.GetBaseProfessionInfo = function()
+    return f.tailoring and {professionName="Tailoring",professionID=197} or {professionName="Alchemy",professionID=171}
+  end
+  C_TradeSkillUI.GetAllRecipeIDs = function() return f.tailoring and {18560} or alchemy() end
+  names[18560] = "Mooncloth"
+  C_TradeSkillUI.GetRecipeInfo = function(id) if names[id] then return {name = names[id], learned = id ~= 9999} end end
+  C_TradeSkillUI.GetRecipeCooldown = function(id)
+    if id == 17562 or id == 11479 or id == 1317279 then return 0 end
+    if id == 990111 then return f.refining or 12345.2, false end
+    if id == 990112 then return 6000, false, 1, 2 end
+    if id == 9999 then f.unrelated = true end
+  end
+  C_Spell = { GetSpellCooldown = function(id)
+    f.calls[id] = (f.calls[id] or 0) + 1
+    if id == 18560 and arg[3] == "evidence" then return {startTime = 99, duration = 342000} end
+    if id == 18560 then return {startTime = 99, duration = 345600, isEnabled = true} end
+    if id == 3171 then return {startTime = GetTime(), duration = 1.5, isEnabled = true} end
+    if id == 990112 then return {startTime=100,duration=6000} end -- an available charge still wins
+    if id == 990114 and f.firstUse then return {startTime = 100, duration = 4500, isEnabled = true} end
+    if id == 990114 then return {startTime = 0, duration = 0} end
+    if id == 17187 then return {startTime=95,duration=f.arcDuration} end
+    if id == 17562 or id == 990111 or id == 11479 or id == 1317279 then return {startTime=0,duration=0} end
+  end }
+end
 chunk("ForeverLink", addon)
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
+if scenario == "craft-cooldowns" and arg[3] == "discovery" then
+  local function measure()
+    local f = craftFixture
+    f.calls, f.peak = 0, 0
+    while #timers > 0 do
+      local before = f.calls
+      table.remove(timers, 1)()
+      f.peak = math.max(f.peak, f.calls - before)
+    end
+    return f.calls, f.peak
+  end
+  drain()
+  fire("TRADE_SKILL_SHOW")
+  local calls, peak = measure()
+  assert(table.concat(lines):find("10500", 1, true), "scan never reached the final recipe")
+  assert(peak <= 200, "unbounded discovery callback: " .. peak)
+  local other = craftFixture.other
+  profs[1][2] = profs[1][2] + 1
+  fire("SKILL_LINES_CHANGED")
+  local again = measure()
+  assert(again <= 5, "unchanged membership repeated discovery: " .. again .. " of " .. calls)
+  assert(craftFixture.other == other, "unchanged skill roster re-probed known membership")
+  io.write("500 recipes: " .. calls .. " reads, peak " .. peak .. " per callback, " .. again .. " on rank change\n")
+  return
+end
 drain()
+if scenario == "bank-deposit" or scenario == "bank-withdraw" or scenario == "bank-resize"
+    or scenario == "bank-bag-slot" or scenario == "bank-truncated" or scenario == "bank-immediate" then
+  Enum = {BagIndex = {ReagentBag = 5, CharacterBankTab_1 = 6, CharacterBankTab_2 = 7},
+    BankType = {Character = 0}}
+  local count = (scenario == "bank-deposit" or scenario == "bank-immediate") and 0 or 5
+  local capacity, equipped, visible = 16, true, true
+  C_Bank = {
+    CanViewBank = function() return visible end,
+    FetchPurchasedBankTabIDs = function() return {6, 7} end,
+    FetchNumPurchasedBankTabs = function() return 2 end,
+    ShouldUsePlayerBagsInBank = function() return true end,
+    BankBagTypeAndIDToInvSlot = function(kind, index) assert(kind == 0 and index == 2); return 77 end,
+  }
+  function GetInventoryItemID(unit, slot)
+    if unit == "player" and slot == 78 and equipped then return 12345 end
+  end
+  C_Container = {
+    GetContainerNumSlots = function(bag) return bag == 6 and 28 or bag == 7 and capacity or 0 end,
+    GetContainerNumFreeSlots = function(bag) return bag == 6 and 28 or capacity - (count > 0 and 1 or 0) end,
+    GetContainerItemInfo = function(bag, slot)
+      if bag == 7 and slot == 1 and count > 0 then return {itemID = 2589, stackCount = count} end
+    end,
+  }
+  local function bank() return ForeverLinkDB.last.bank end
+  local function check(expected)
+    local body = expected > 0 and ('"items":[[2589,' .. expected .. ']]') or ('"emptySlots":' .. (28 + capacity))
+    assert(bank() and bank().body:find(body, 1, true), scenario .. " expected " .. body .. ", got " .. tostring(bank() and bank().body))
+  end
+  if scenario == "bank-truncated" then
+    C_Bank.FetchPurchasedBankTabIDs = function() return {6} end
+    fire("BANKFRAME_OPENED"); drain()
+    assert(not bank(), "certified empty despite missing purchased ID")
+  else
+    fire("BANKFRAME_OPENED"); drain(); check(count)
+    local before = bank()
+    now = now + 2
+    if scenario == "bank-resize" then
+      capacity, count = 12, 0
+      fire("BANK_TABS_CHANGED"); drain(); check(0)
+      fire("BANKFRAME_CLOSED"); now = now + 1
+      count = 8
+      fire("BANKFRAME_OPENED"); drain(); check(8)
+    elseif scenario == "bank-bag-slot" then
+      capacity, count = 0, 0
+      fire("PLAYERBANKSLOTS_CHANGED"); drain()
+      assert(bank() == before, "equipped bag still loading")
+      equipped = false
+      fire("PLAYERBANKSLOTS_CHANGED"); drain(); check(0)
+      Enum.BagIndex.Characterbanktab = -5
+      ItemLocation = {CreateFromBagAndSlot = function(_, parent, index)
+        assert(parent == -5 and index == 2); return {slot = index}
+      end}
+      C_Item.DoesItemExist = function(location) assert(location.slot == 2); return equipped end
+      capacity, count, equipped = 12, 8, true
+      fire("BANK_TABS_CHANGED"); drain(); check(8)
+      capacity, count = 0, 0
+      fire("BANK_TABS_CHANGED"); drain(); check(8)
+      equipped = false
+      fire("BANK_TABS_CHANGED"); drain(); check(0)
+    else
+      count = count == 0 and 5 or 0
+      local event = scenario == "bank-immediate" and "BAG_UPDATE"
+        or scenario == "bank-deposit" and "BAG_UPDATE_DELAYED" or "PLAYERBANKSLOTS_CHANGED"
+      fire(event, 7)
+      visible = false
+      fire("BANKFRAME_CLOSED"); fire("PLAYER_LOGOUT"); drain()
+      check(count)
+      assert(bank().t == now and table.concat(lines, "\n"):find(bank().body, 1, true), "save and log must match")
+    end
+  end
+  return
+end
+if scenario == "bank-readability" then
+  Enum = {BagIndex = {ReagentBag = 5, CharacterBankTab_1 = 6, CharacterBankTab_2 = 7, CharacterBankTab_3 = 8},
+    BankType = {Character = 0}}
+  local visible, loaded, occupied = false, false, true
+  C_Bank = {
+    CanViewBank = function(kind) assert(kind == 0); return visible end,
+    FetchPurchasedBankTabIDs = function(kind) assert(kind == 0); return {6, 7} end,
+  }
+  local reads = 0
+  local function slots(bag)
+    reads = reads + 1
+    if bag == 5 then return 20 end
+    return loaded and (bag == 6 or bag == 7) and 98 or 0
+  end
+  local function item(bag, slot)
+    if bag == 5 and slot == 1 then return {itemID = 8831, stackCount = 7} end
+    if occupied and bag == 7 and slot == 3 then return {itemID = 2589, stackCount = 5} end
+  end
+  C_Container = {GetContainerNumSlots = slots, GetContainerItemInfo = item,
+    GetContainerNumFreeSlots = function(bag) return occupied and bag == 7 and 97 or 98 end}
+  local saved = {owner = "Hunterx-Dawnbringer", t = now - 50, body = '{"items":[[2589,40]]}'}
+  ForeverLinkDB.last.bank = saved
+  local function unchanged(reason)
+    assert(ForeverLinkDB.last.bank == saved, "replaced SavedVariables bank " .. reason)
+    assert(not table.concat(lines, "\n"):find(" bank ", 1, true), "published a bank " .. reason)
+  end
+  fire("PLAYERBANKSLOTS_CHANGED"); fire("BANK_TABS_CHANGED"); drain()
+  unchanged("before first open")
+  assert(reads == 0, "queried closed containers")
+  visible = true
+  fire("BANKFRAME_OPENED"); drain()
+  unchanged("before containers loaded")
+  loaded = true
+  C_Container.GetContainerNumSlots = function(bag) return bag == 6 and 98 or 0 end
+  fire("BANK_TABS_CHANGED"); drain()
+  unchanged("with a missing purchased tab")
+  local purchased = C_Bank.FetchPurchasedBankTabIDs
+  C_Bank.FetchPurchasedBankTabIDs = nil
+  C_Bank.FetchNumPurchasedBankTabs = function() return 2 end
+  fire("BANK_TABS_CHANGED"); drain()
+  unchanged("with only one of two tabs loaded")
+  C_Bank.FetchPurchasedBankTabIDs = purchased
+  C_Container.GetContainerNumSlots = slots
+  C_Container.GetContainerItemInfo = nil
+  fire("PLAYERBANKSLOTS_CHANGED"); drain()
+  unchanged("with no item reader")
+  C_Container.GetContainerItemInfo = function() end
+  fire("PLAYERBANKSLOTS_CHANGED"); drain()
+  unchanged("with an occupied slot still loading")
+  C_Container.GetContainerItemInfo = item
+  visible = false
+  fire("PLAYERBANKSLOTS_CHANGED"); drain()
+  unchanged("without bank access")
+  fire("BANKFRAME_CLOSED")
+  visible, loaded = true, false
+  fire("BANKFRAME_OPENED")
+  table.remove(timers, 1)() -- first attempt before either tab is ready
+  unchanged("during open")
+  loaded = true
+  drain()
+  local full = ForeverLinkDB.last.bank
+  assert(full.body:find("[2589,5]", 1, true), "bank did not retry after loading")
+  Enum.BagIndex = {CharacterBankTab_1 = 6, CharacterBankTab_3 = 8}
+  C_Bank.FetchPurchasedBankTabIDs = function() return {6, 8} end
+  C_Container.GetContainerNumSlots = function(bag) return (bag == 6 or bag == 8) and 98 or 0 end
+  C_Container.GetContainerItemInfo = function(bag, slot)
+    if bag == 8 and slot == 1 then return {itemID = 2589, stackCount = 6} end
+  end
+  C_Container.GetContainerNumFreeSlots = function(bag) return bag == 8 and 97 or 98 end
+  now = now + 1
+  fire("BANK_TABS_CHANGED"); drain()
+  full = ForeverLinkDB.last.bank
+  assert(full.body:find("[2589,6]", 1, true), "stopped at a missing enum entry")
+  C_Bank = nil
+  C_Container.GetContainerItemInfo = item
+  C_Container.GetContainerNumFreeSlots = function(bag) return occupied and bag == 7 and 97 or 98 end
+  C_Container.GetContainerNumSlots = function(bag) return bag == 6 and 98 or 0 end
+  fire("BANK_TABS_CHANGED"); drain()
+  assert(ForeverLinkDB.last.bank == full, "a previously readable tab disappeared")
+  C_Container.GetContainerNumSlots = slots
+  now = now + 10
+  occupied = false
+  local free = C_Container.GetContainerNumFreeSlots
+  C_Container.GetContainerNumFreeSlots = nil
+  fire("BAG_UPDATE_DELAYED"); drain()
+  assert(ForeverLinkDB.last.bank == full, "nil item info alone was treated as proof")
+  C_Container.GetContainerNumFreeSlots = free
+  Enum.BagIndex = nil -- Forever interface fallback must still exclude reagent container 5
+  fire("BAG_UPDATE_DELAYED"); drain()
+  local empty = ForeverLinkDB.last.bank
+  assert(empty.t == now and empty.body == '{"emptySlots":196,"items":[]}', "missing verified empty bank")
+  assert(table.concat(lines, "\n"):find(" bank 1/1 " .. now .. " " .. empty.body, 1, true), "log and save disagree")
+  occupied, loaded = true, false
+  fire("PLAYERBANKSLOTS_CHANGED"); fire("PLAYER_LOGOUT"); loaded = true; drain()
+  assert(ForeverLinkDB.last.bank == empty, "deferred bank read at logout")
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "craft-sequence" then
+  local f, mode = craftFixture, arg[3]
+  local function writes() return select(2, table.concat(lines, "\n"):gsub("!FLK2:craftCooldowns", "")) end
+  local function cast(id)
+    f.used = id
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "own", id)
+  end
+  local function open()
+    f.open = true
+    fire("TRADE_SKILL_SHOW")
+  end
+  local function close()
+    f.open = false
+    fire("TRADE_SKILL_CLOSE")
+  end
+  local function firstSlice()
+    table.remove(timers, 1)()
+    local before = f.reads
+    repeat table.remove(timers, 1)() until f.reads > before
+  end
+  if mode == "linked" or mode:match("^reload") or mode == "unlearned" or mode == "removed" or mode == "relearn" then
+    open(); drain()
+    assert(writes() > 0, "no owner observation")
+    local before = writes()
+    now = now + 30
+    if mode:match("^reload") then
+      handlers, timers = {}, {}
+      local lastSequence = ForeverLinkCharDB.craftSequence
+      if mode == "reload-zero" then C_TradeSkillUI.GetRecipeCooldown = nil
+      elseif mode == "reload-global" then
+        C_TradeSkillUI.GetRecipeCooldown, C_Spell.GetSpellCooldown = nil, nil
+        function GetSpellCooldown(id) if id == 17187 then return GetTime(), 120, 1 end end
+      elseif mode == "reload-filtered" then
+        f.ids, f.names[17187], f.names[17562], f.missing = {17562}, nil, "Transmute: Water to Air", 17187
+      else C_TradeSkillUI, C_Spell, IsPlayerSpell = nil, nil, nil end
+      chunk("ForeverLink", addon)
+      fire("ADDON_LOADED", "ForeverLink")
+      fire("PLAYER_ENTERING_WORLD", false, true); drain()
+      assert(writes() == before + 1 and table.concat(lines):find("unknown",1,true), "missing reload marker")
+      before = writes()
+      if mode == "reload-zero" or mode == "reload-global" or mode == "reload-filtered" then
+        open(); drain()
+        assert(writes() == before, "reload replaced active clock with a generic or unresolved zero")
+        if mode ~= "reload-filtered" then
+          now = now + 30
+          C_TradeSkillUI.GetRecipeCooldown = function() return 169140 end
+          fire("SPELL_UPDATE_COOLDOWN"); drain()
+          assert(writes() > before, "trade clock recovery was ignored")
+          assert(ForeverLinkCharDB.craftSequence > lastSequence, "sequence went backwards on reload")
+        end
+      elseif mode == "reload-recover" then
+        C_TradeSkillUI = {GetBaseProfessionInfo = function() return {professionName = "Alchemy", professionID = 171} end,
+          GetAllRecipeIDs = function() return {17187} end, GetRecipeInfo = function(id) return {learned = id == 17187, name = f.names[id]} end}
+        C_Spell = {GetSpellCooldown = function(id) if id == 17187 then return {startTime=GetTime(),duration=169200} end end}
+        open(); drain()
+        assert(writes() > before, "owner window did not recover")
+      end
+    elseif mode == "removed" or mode == "relearn" then
+      close()
+      f.none = true
+      fire("SKILL_LINES_CHANGED"); drain()
+      f.none = false
+      profs[1] = {"Tailoring", 1, 75, 197}
+      fire("SKILL_LINES_CHANGED"); drain()
+      if mode == "relearn" then
+        profs[1] = {"Alchemy", 1, 75, 171}
+        fire("SKILL_LINES_CHANGED"); drain()
+      end
+      now = f.epoch + 901
+      fire("SPELL_UPDATE_COOLDOWN"); drain()
+      now, f.zero = f.epoch + 180000, true
+      fire("SPELL_UPDATE_COOLDOWN"); drain()
+    else
+      if mode == "linked" then C_TradeSkillUI.IsTradeSkillLinked = function() return true end
+      else f.unlearned = 17187 end
+      fire("SPELLS_CHANGED"); drain()
+      if mode == "linked" then assert(writes() == before, "linked window published a snapshot") end
+    end
+  elseif mode == "tool-no-trade" or mode == "tool-no-skills" then
+    open(); drain()
+    assert(writes() > 0, "C_Container tool lost without profession API")
+  elseif mode == "tool-no-container" then
+    assert(writes() == 0, "used global item cooldown")
+  elseif mode == "tool-fishing" then
+    assert(writes() > 0, "Fishing blocked a carried tool")
+  elseif mode == "zero-slots" or mode:match("^sold") then
+    local before = writes()
+    assert(before > 0)
+    now = now + 90
+    if mode == "zero-slots" then
+      f.unavailable, f.noClock = true, true
+      fire("BAG_UPDATE_DELAYED"); drain()
+      assert(writes() == before, "zero capacity replaced a complete snapshot")
+      f.unavailable = false
+      fire("BAG_UPDATE_DELAYED"); drain()
+      assert(writes() == before, "missing clock replaced a complete snapshot")
+    end
+    f.empty = true
+    fire("BAG_UPDATE_DELAYED")
+    if mode == "zero-slots" then drain() else fire("PLAYER_LOGOUT") end
+    if mode == "sold-unreadable" then assert(writes() == before, "unreadable sale published") end
+  elseif mode ~= "long-wrap" then
+    open()
+    if f.transition then
+      drain()
+      local first = writes()
+      local function tailoring()
+        f.tailoring, f.ids = true, {18560}
+        open(); drain()
+      end
+      local function reload()
+        handlers, timers = {}, {}
+        chunk("ForeverLink", addon)
+        fire("ADDON_LOADED", "ForeverLink")
+        local startup = mode:match("startup%-(.+)")
+        if not startup then fire("PLAYER_ENTERING_WORLD", false, true); drain(); return end
+        -- Run the early skill callback at +0.5 s, before the normal +3 s sync.
+        C_Timer.After = function(delay, fn) timed[#timed+1] = {at = now + delay, run = fn} end
+        fire("PLAYER_ENTERING_WORLD", false, true)
+        f.startup = startup ~= "healthy" and startup or nil
+        if startup == "line" then f.startup, profs[1][4] = nil, nil end
+        fire(startup == "spells" and "SPELLS_CHANGED" or "SKILL_LINES_CHANGED")
+        if startup == "bags" then fire("BAG_UPDATE_DELAYED") end
+        local published = ForeverLinkCharDB.craftPublished[171]
+        if startup == "slow" then
+          C_Timer.After(4, function() f.startup = "partial"; fire("SKILL_LINES_CHANGED") end)
+        end
+        C_Timer.After(startup == "slow" and 6 or 1, function()
+          assert(ForeverLinkCharDB.craftPublished[171] == published and ForeverLinkCharDB.craftSpells[171][17187],
+            "startup erased the last Alchemy sequence or membership")
+          f.startup, profs[1][4] = nil, 171
+          if startup == "slow" then fire("SKILL_LINES_CHANGED") end
+        end)
+        while #timed > 0 do
+          table.sort(timed, function(a,b) return a.at < b.at end)
+          local job = table.remove(timed,1)
+          now = job.at
+          job.run()
+        end
+        if startup == "tailor" then
+          f.tailoring, f.ids = true, {18560}
+          C_Timer.After = function(_, fn) timers[#timers+1] = fn end
+          open(); drain()
+        end
+      end
+      if mode == "dedupe" or mode == "cast-close-tailor" or mode == "failed-write" then
+        now = f.epoch + 5
+        local log = C_Log.LogMessage
+        if mode == "failed-write" then
+          f.changed = true
+          C_Log.LogMessage = function(line) if line:find("!FLK2:craftCooldowns",1,true) then error("unwritable") end log(line) end
+        end
+        fire("SPELL_UPDATE_COOLDOWN"); drain()
+        C_Log.LogMessage = log
+        assert(writes() == first, "unexpected successful write")
+      end
+      if mode == "missed-before-roster" then
+        close(); now = f.epoch + 5; reload()
+        now = f.epoch + 11; f.cast = GetTime()
+        open(); cast(17187); close(); drain()
+      elseif mode == "dedupe" or mode == "failed-write" then
+        close(); tailoring()
+      else
+        now = f.epoch + (mode == "cast-close-tailor" and 60 or 11)
+        f.cast, f.pending = GetTime(), mode:match("^cast%-close")
+        if mode == "cast-close-write" then
+          local log = C_Log.LogMessage
+          C_Log.LogMessage = function(line)
+            if line:find("!FLK2:craftCooldowns",1,true) then C_Log.LogMessage = log; error("first write failed") end
+            log(line)
+          end
+        end
+        f.delayed = mode:match("^tool%-missed%-delay")
+        cast(17187)
+        if f.delayed then
+          now = now + 1; drain()
+          now, f.toolStart = now + 1, 101
+          fire("BAG_UPDATE_COOLDOWN"); drain()
+          if mode == "tool-missed-delay-recover" then
+            now, f.delayed = now + 1, nil
+            fire("SPELL_UPDATE_COOLDOWN"); drain()
+          end
+        elseif f.pending then
+          assert(writes() == first + 1, "cast was not invalidated synchronously")
+          close() -- deliberately close between the confirmed cast and the deferred read
+          if mode == "cast-close-logout" then fire("PLAYER_LOGOUT")
+          elseif mode == "cast-close-reload" then reload()
+          else drain() end
+          if mode == "cast-close-tailor" then now = now + 5; tailoring() end
+          if mode == "cast-close-reopen" then now = now + 10; f.pending = nil; open(); drain() end
+        else
+          drain(); close()
+          now = f.epoch + 20
+          if mode == "tool-missed-unreadable" then f.noClock = true end
+          reload()
+          if mode == "missed-tailor" then tailoring() end
+          if mode == "missed-reopen" then open(); drain() end
+          if mode == "tool-missed-potion" then
+            f.ids[3], f.names[3171], f.potionReads = 3171, "Mana Potion", 0
+            open(); drain()
+            fire("TRADE_SKILL_LIST_UPDATE"); drain()
+            assert(f.potionReads == 1, "unchanged window retried the failed recipe")
+            for i = 1, 5 do
+              close(); now = f.epoch + 24 + i * 1000; open(); drain()
+            end
+            assert(f.potionReads == 6, "failed recipe did not retry on reopen")
+          end
+        end
+      end
+    elseif mode:match("^install") then
+      drain(); close()
+      handlers, timers = {}, {}
+      if mode == "install-reset" then ForeverLinkCharDB = nil
+      elseif mode == "install-overflow" then ForeverLinkCharDB.craftSequence = 2^53 - 1
+      elseif mode == "install-invalid" then ForeverLinkCharDB.craftSequence = "invalid" end
+      now = now + 5; f.cast = GetTime()
+      chunk("ForeverLink", addon)
+      fire("ADDON_LOADED", "ForeverLink")
+      fire("PLAYER_ENTERING_WORLD", false, true); drain()
+      open(); drain()
+    elseif mode == "tool-refresh" or mode == "tool-unreadable" or mode == "independent" or mode == "unreadable-cast" then
+      drain()
+      now = now + 11; f.cast = GetTime()
+      f.noClock = mode == "tool-unreadable"
+      cast(mode == "independent" and 11479 or 17187); drain()
+      if mode == "tool-refresh" then
+        now, f.toolStart = now + 1, 101
+        C_TradeSkillUI.IsTradeSkillLinked = function() return true end
+        fire("TRADE_SKILL_SHOW"); fire("BAG_UPDATE_COOLDOWN"); drain()
+      end
+    elseif mode == "invalid-trade" then
+      drain()
+      assert(writes() == 0, "invalid trade clock manufactured a generic zero")
+    elseif mode == "legacy-list" then
+      function GetTradeSkillRecipeLink(i) return "enchant:" .. (i == 1 and 17187 or 17562) end
+      function GetTradeSkillNumReagents(i) return i == 1 and 1 or 0 end
+      function GetTradeSkillReagentInfo() return "Thorium Bar", nil, 1 end
+      function GetTradeSkillReagentItemLink() return "item:12359" end
+      drain()
+      assert(not f.legacyCooldown and writes() == 0, "legacy clock used")
+    elseif mode == "legacy-first-filtered" or mode == "legacy-identity" then
+      now = f.epoch + 60
+      f.cast, f.filtered = GetTime(), mode == "legacy-first-filtered"
+      drain()
+      assert(writes() == 0, "used a legacy roster for cooldowns")
+      f.filtered, now = false, now + 1
+      function GetTradeSkillRecipeLink(i) return "enchant:" .. (i == 1 and 17187 or 17562) end
+      fire("TRADE_SKILL_UPDATE"); drain()
+      assert(writes() == 0 and not f.legacyCooldown, "legacy links created a timer")
+      close()
+      C_TradeSkillUI = f.ui
+      open(); drain()
+      assert(writes() == 1, "obsolete localized keys blocked modern discovery")
+    elseif mode == "modernPair" or mode == "modern-off-zero" then
+      f.cast = 100; drain(); close()
+      now, f.tailoring, f.ids = now + 60, true, {18560}
+      open(); drain()
+    elseif mode == "cast-unreadable" or mode == "roster-recover" or mode == "linked-close" then
+      drain()
+      local before = writes()
+      assert(before > 0)
+      now = now + 60
+      f.cast = GetTime()
+      if mode == "cast-unreadable" then
+        cast(17187); drain(); fire("PLAYER_LOGOUT")
+        assert(writes() > before, "readable shared positive suppressed by missing sibling")
+      else
+        if mode == "linked-close" then
+          C_TradeSkillUI.IsTradeSkillLinked = function() return true end
+          fire("TRADE_SKILL_SHOW"); drain(); close()
+          C_TradeSkillUI.IsTradeSkillLinked = nil
+          fire("SPELL_UPDATE_COOLDOWN"); drain()
+          assert(writes() == before, "closed window refreshed a shared timer")
+          open()
+        else
+          local ids = f.ids
+          f.ids = nil; fire("TRADE_SKILL_LIST_UPDATE"); drain(); f.ids = ids
+          fire("TRADE_SKILL_LIST_UPDATE"); drain()
+        end
+        now = f.epoch + 1000
+        fire("SPELL_UPDATE_COOLDOWN"); drain()
+        assert(writes() > before, "transient failure blocked recovery")
+      end
+    elseif mode == "partial" or mode == "empty" then
+      f.cast = 100; drain()
+      local before = writes()
+      assert(before > 0)
+      now = now + 1000
+      f.ids = mode == "partial" and {17562} or {}
+      fire("TRADE_SKILL_LIST_UPDATE")
+      drain()
+      assert(writes() == before, "incomplete roster replaced prior snapshot")
+    elseif mode == "last-profession" then
+      drain(); close()
+      f.none, now = true, now + 1
+      fire("SKILL_LINES_CHANGED"); drain()
+      f.none, now, profs[1][2] = false, f.epoch + 901, 1
+      fire("SKILL_LINES_CHANGED"); fire("SPELL_UPDATE_COOLDOWN"); drain()
+    elseif mode == "second-profession" or mode == "fishing" or mode == "herbalism" or mode == "skinning" then
+      drain()
+      now, f.cast = now + 60, GetTime() + 60
+      cast(17187); drain()
+      assert(writes() >= 2, "other profession blocked Alchemy")
+    elseif mode == "rollback" then
+      drain()
+      function time() return f.epoch - 300 end
+      now = now + 4
+      f.cast = GetTime()
+      cast(17187); drain()
+      assert(writes() == 2, "rollback lost the cast")
+    elseif mode == "clock-conflict" then drain()
+    elseif mode:match("^logout%-%d") or mode:match("^logout%-pending") then
+      drain()
+      local before, reads = writes(), f.reads
+      now = now + 60; f.cast = GetTime()
+      cast(f.ids[1])
+      if mode:match("pending") then fire(mode:match("skill") and "SKILL_LINES_CHANGED" or "SPELLS_CHANGED") end
+      fire("PLAYER_LOGOUT")
+      assert(writes() == before + 1 and f.reads - reads <= 120, "cast not resolved within logout budget")
+    elseif mode:match("^alternate") then
+      drain()
+      local before = writes()
+      for _, elapsed in ipairs({60, 120}) do
+        now = f.epoch + elapsed
+        fire("SPELL_UPDATE_COOLDOWN"); drain()
+      end
+      assert(writes() == before, "partial sibling reads published")
+    elseif mode:match("^group") then
+      drain()
+      if mode ~= "group-slices" then
+        now = f.epoch + 60
+        f.cast = GetTime()
+        cast(17187)
+        drain()
+        now = f.epoch + 900
+        fire("SPELL_UPDATE_COOLDOWN"); drain()
+      end
+    elseif mode == "missing-skills" then
+      drain()
+      local before = writes()
+      GetProfessions = function() error("not readable") end
+      now = now + 1000
+      fire("SKILL_LINES_CHANGED"); fire("BAG_UPDATE_DELAYED"); drain()
+      assert(writes() == before, "unreadable skills published")
+      return
+    elseif mode == "unreadable-roster" then
+      drain()
+      local before = writes()
+      C_TradeSkillUI.GetAllRecipeIDs = function() return nil end
+      now = now + 1000
+      fire("TRADE_SKILL_UPDATE"); fire("BAG_UPDATE_DELAYED"); drain()
+      assert(writes() == before, "unreadable profession roster published")
+    elseif mode == "updates" then
+      drain()
+      local before = f.clocks
+      for _ = 1, 10 do fire("TRADE_SKILL_LIST_UPDATE"); drain() end
+      assert(f.clocks == before, "unchanged roster repeated " .. (f.clocks - before) .. " probes")
+      f.ids[501], f.names[800501] = 800501, "Study 501"
+      fire("TRADE_SKILL_LIST_UPDATE"); drain()
+      assert(f.clocks > before and f.clocks - before <= 4, "new recipe was not targeted")
+    elseif mode:match("^closed") or mode == "interrupted" then
+      local before = writes()
+      if mode == "interrupted" then firstSlice() else table.remove(timers, 1)() end
+      if mode == "closed-zero" then now = now + 901 end
+      close(); drain()
+      assert(writes() == before, "incomplete scan published")
+      open(); drain()
+    elseif mode == "ordinary-cast" then
+      drain()
+      fire("UNIT_SPELLCAST_SUCCEEDED", "player", "own", 800500)
+      fire("PLAYER_LOGOUT")
+    elseif mode == "unlearned-window" or mode:match("^drop") then
+      drain()
+      if mode == "unlearned-window" then cast(800500); drain() end
+      f.unlearned = mode:match("^drop") and 800001 or 800500
+      now = now + 90
+      fire("TRADE_SKILL_UPDATE")
+      if mode == "drop" then table.remove(timers, 1)(); fire("PLAYER_LOGOUT")
+      elseif mode == "drop-pending" then
+        local before = writes()
+        fire("PLAYER_LOGOUT")
+        assert(writes() == before, "unverified pending roster published")
+      else drain() end
+    else
+      if mode == "logout-slice" or mode == "logout-cast-slice" then firstSlice() end
+      if mode == "logout-after-close" then table.remove(timers, 1)(); close() end
+      local before, written = f.reads, writes()
+      if mode == "logout-foreign" then C_TradeSkillUI.IsTradeSkillLinked = function() return true end end
+      if mode == "logout-unlearned" then f.unlearned = 800500 end
+      if mode ~= "logout-slice" then cast(800500) end
+      if mode == "logout-close-first" then close() end
+      fire("PLAYER_LOGOUT")
+      local reads = f.reads - before
+      assert(reads <= 12, "logout performed " .. reads .. " synchronous reads")
+      io.write(mode .. " reads: " .. reads .. "\n")
+      assert(writes() == written, "unverified or interrupted read published")
+    end
+  end
+  assert(not table.concat(lines, "\n"):find(" error 1/", 1, true), "collector failed")
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "craft-scale" then
+  fire("TRADE_SKILL_SHOW"); drain()
+  local seq
+  for _, line in ipairs(lines) do
+    local n = line:match("^FLK1 %S+ (%d+) recipes ")
+    if line:find("!FLK2:craftCooldowns", 1, true) then seq = n end
+    if seq and seq == n then io.write(line, "\n") end
+  end
+  return
+end
+if scenario == "craft-cooldowns" then
+  local f = craftFixture
+  local function latest()
+    local body, count = "", 0
+    for _, line in ipairs(lines) do
+      if line:find("!FLK2:craftCooldowns", 1, true) then body, count = line, count + 1
+      elseif line:find(" recipes ", 1, true) and not line:find(" recipes 1/", 1, true) then body = body .. line end
+    end
+    return body, count
+  end
+  local mode = arg[3]
+  assert(not latest():find("Mooncloth", 1, true), "saved hints counted as discovery")
+  f.tailoring = true; fire("TRADE_SKILL_SHOW"); drain()
+  assert(latest():find("Mooncloth", 1, true) and not latest():find("Arcanite", 1, true), "Tailoring requires its own observation")
+  f.tailoring = false; fire("TRADE_SKILL_SHOW"); drain()
+  local observed = latest()
+  if mode == "unit-fallback" then
+    for _, frame in ipairs(createdFrames) do
+      if frame.events.UNIT_SPELLCAST_SUCCEEDED == true then return end
+    end
+    error("missing generic fallback when RegisterUnitEvent returned false")
+  elseif mode == "unit-event" then
+    for _, frame in ipairs(createdFrames) do
+      if frame.events.UNIT_SPELLCAST_SUCCEEDED == "player" then return end
+    end
+    error("unfiltered cast registration")
+  elseif mode == "sinks" then
+    assert(not f.whisper and observed:find("!FLK2:craftCooldowns", 1, true), "timer sent to optional whisper sink")
+    return
+  elseif mode == "legionite" then
+    assert(observed:find("1317279", 1, true), "learned Legionite missing after discovery")
+    return
+  end
+  if mode ~= "capture" and mode ~= "evidence" then
+    assert(observed:find("345599", 1, true), "missing learned Mooncloth duration")
+    assert(observed:find("172795", 1, true), "missing learned transmute")
+    assert(observed:find("259190", 1, true) and observed:find("17716", 1, true), "missing owned tools")
+  end
+  if mode == "capture" or mode == "evidence" then io.write(table.concat(lines, "\n"), "\n"); return end
+  if mode == "logout-unavailable" or mode == "logout-combat" then
+    local original = select(2, latest())
+    now = now + 1000
+    local reads = f.calls[17187]
+    if mode == "logout-combat" then
+      function InCombatLockdown() return true end
+    else
+      C_Spell.GetSpellCooldown = nil
+    end
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "own", 17187)
+    fire("PLAYER_LOGOUT")
+    if mode == "logout-combat" then assert(f.calls[17187] == reads, "read cooldown during combat") end
+    if mode == "logout-combat" then assert(select(2, latest()) == original) end
+    if mode == "logout-unavailable" then
+      assert(not latest():find("17187", 1, true) and not latest():find("17562", 1, true),
+        "unreadable cast retained an old estimate or a sibling zero")
+      assert(latest():find("990111", 1, true), "independent clock disappeared at logout")
+    end
+    return
+  elseif mode == "logout" or mode == "cast-after-window" then
+    if mode == "cast-after-window" then
+      local trade = C_TradeSkillUI.GetRecipeCooldown
+      C_TradeSkillUI.GetRecipeCooldown = function(id) if id == 990114 and not f.firstUse then return 0 end return trade(id) end
+      fire("TRADE_SKILL_UPDATE"); table.remove(timers, 1)()
+    end
+    f.firstUse = true
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "own", 990114)
+    fire("PLAYER_LOGOUT")
+    assert(latest():find("4500", 1, true), "pending craft lost at logout")
+    local _, writes = latest()
+    drain()
+    assert(select(2, latest()) == writes, "delayed callback wrote twice")
+    return
+  elseif mode == "early-bags" or mode == "early-skills" or mode == "clock-wrap" or mode == "invalid-clock" or mode == "missing-bags" then
+    local original = select(2, latest())
+    local alchemy, tailoring = ForeverLinkCharDB.craftPublished[171], ForeverLinkCharDB.craftPublished[197]
+    now = now + 7200
+    function GetTime() return 10.6 end
+    handlers, timers = {}, {}
+    C_TradeSkillUI, C_Spell, GetSpellCooldown, GetItemCooldown, C_Container.GetItemCooldown = nil, nil, nil, nil, nil
+    if mode == "missing-bags" then
+      C_Container.GetContainerNumSlots, GetContainerNumSlots = nil, nil
+    end
+    if mode == "clock-wrap" or mode == "invalid-clock" then
+      f.bags = {15846}
+      ForeverLinkCharDB.recipes.Alchemy = nil
+      local delta = mode == "clock-wrap" and 4294967.296 - 7190 or 600
+      C_Spell = {GetSpellCooldown = function(id) if id == 18560 then return {startTime=delta-1,duration=345600} end end}
+      C_Container.GetItemCooldown = function(id) if id == 15846 then return delta - 10, 259200, 1 end end
+    end
+    chunk("ForeverLink", addon)
+    fire("ADDON_LOADED", "ForeverLink")
+    if mode == "early-bags" or mode == "early-skills" then
+      fire(mode == "early-bags" and "BAG_UPDATE_DELAYED" or "SKILL_LINES_CHANGED"); drain()
+      assert(select(2, latest()) == original + (mode == "early-skills" and 1 or 0), "unexpected startup publication")
+    end
+    fire("PLAYER_ENTERING_WORLD", false, true); drain()
+    if mode ~= "clock-wrap" then
+      -- Before any confirmed change, only the two saved sequences can be sent.
+      local body, count = latest()
+      assert(count == original + 1 and body:find('\\"rows\\":[]', 1, true) and not body:find("@tools", 1, true))
+      assert(body:find('Alchemy\\":[' .. alchemy .. ',171,\\"unknown\\"]', 1, true))
+      assert(body:find('Tailoring\\":[' .. tailoring .. ',197,\\"unknown\\"]', 1, true))
+    end
+    if mode == "clock-wrap" or mode == "invalid-clock" then
+      function GetProfessions() return 2 end
+      fire("SKILL_LINES_CHANGED"); drain()
+      C_TradeSkillUI = {GetBaseProfessionInfo=function() return {professionName="Tailoring",professionID=197} end,
+        GetAllRecipeIDs=function() return {18560} end, GetRecipeInfo=function() return {name="Mooncloth", learned=true} end}
+      fire("TRADE_SKILL_SHOW"); drain()
+    end
+    local body, count = latest()
+    if mode == "clock-wrap" then
+      assert(count > original and body:find("338399", 1, true) and body:find("251990", 1, true), "bad wrapped expiry")
+    elseif mode == "invalid-clock" then
+      -- The Tailoring-only roster clears Alchemy but cannot validate either clock.
+      assert(count == original + 2 and body:find('\\"rows\\":[]', 1, true) and not body:find("@tools", 1, true))
+      assert(body:find('Alchemy\\":[' .. ForeverLinkCharDB.craftSequence .. ',171]', 1, true))
+      assert(body:find('Tailoring\\":[' .. tailoring .. ',197,\\"unknown\\"]', 1, true))
+    end
+    return
+  end
+  local opened, writes = latest()
+  assert(opened:find("172795", 1, true) and opened:find("12346", 1, true), "spell or trade skill expiry")
+  assert(not f.unrelated and not f.calls[9999] and not opened:find("Mana Potion", 1, true), "unlearned recipe, unrelated item or GCD")
+  assert(not ForeverLinkDB.last.recipes.body:find("!FLK", 1, true))
+  local reads = f.calls[17187]
+  for _ = 1, 20 do fire("SPELL_UPDATE_COOLDOWN"); fire("BAG_UPDATE_COOLDOWN") end
+  assert(f.calls[17187] == reads, "cooldown read in event handler")
+  drain()
+  assert(f.calls[17187] == reads + 1 and select(2, latest()) == writes, "burst not coalesced or duplicate written")
+  now, f.arcDuration, f.refining = now + 15, 172900, 3333
+  fire("SPELL_UPDATE_COOLDOWN"); drain()
+  assert(latest():find("172880", 1, true), "spell update did not refresh timer")
+  assert(latest():find("3333", 1, true), "trade timer did not refresh on spell update")
+  local trade, before = C_TradeSkillUI.GetRecipeCooldown, select(2, latest())
+  local seen = latest():match('Alchemy\\":%[(%d+),171%]')
+  assert(seen)
+  C_TradeSkillUI.GetRecipeCooldown = function() error("window closed") end
+  f.saltDuration = 259250
+  fire("BAG_UPDATE_COOLDOWN"); drain()
+  assert(select(2, latest()) > before and latest():match('Alchemy\\":%[(%d+),171%]') == seen
+    and latest():find("259225",1,true), "tool refresh changed unreadable Alchemy")
+  C_TradeSkillUI.GetRecipeCooldown = trade
+  fire("BAG_UPDATE_COOLDOWN"); drain()
+  assert(latest():find("259225", 1, true), "bag cooldown update missing")
+  assert(latest():find("3333", 1, true), "generic spell zero erased trade observation")
+  f.firstUse = true
+  fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "other", 990114); drain()
+  assert(not latest():find("Fixture Research", 1, true), "another player's cast activated a timer")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "own", 990114)
+  fire("SPELL_UPDATE_COOLDOWN"); drain()
+  assert(latest():find("4485", 1, true), "first use of a recipe without a base cooldown missed")
+  f.bags = {2453}
+  fire("BAG_UPDATE_DELAYED"); drain()
+  assert(not latest():find("15846", 1, true) and not latest():find("17716", 1, true), "removed tools lingered")
+  C_TradeSkillUI.IsTradeSkillLinked = function() return true end
+  C_TradeSkillUI.GetAllRecipeIDs = function() f.unrelated = true; return {} end
+  fire("TRADE_SKILL_UPDATE"); drain()
+  assert(not f.unrelated, "inspected a linked profession")
+  assert(ForeverLinkCharDB.craftCooldowns == nil, "addon persisted timer state")
+  assert(not table.concat(lines, "\n"):find(" error 1/", 1, true), "optional API failure escaped")
+  return
+end
 if scenario == "gear-advice" then
   local function writes()
     local _, count = table.concat(lines, "\n"):gsub("!FLK2:gearAdvice", "")

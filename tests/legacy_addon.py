@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import Mock
 import zipfile
 
@@ -28,8 +29,7 @@ RELEASES = {
 }
 
 
-def extract(tag, temp):
-    commit = RELEASES[tag]
+def pinned_repo(commit, temp):
     repo = Path.cwd()
     if subprocess.run(['git', 'cat-file', '-e', commit], stderr=subprocess.DEVNULL).returncode:
         assert subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository']).strip() == b'true'
@@ -37,6 +37,12 @@ def extract(tag, temp):
         subprocess.run(['git', 'init', '--bare', '-q', repo], check=True)
         subprocess.run(['git', 'fetch', '-q', '--no-tags', '--depth=1',
                         'https://github.com/hubeiqiao/foreverlink.git', commit], cwd=repo, check=True)
+    return repo
+
+
+def extract(tag, temp):
+    commit = RELEASES[tag]
+    repo = pinned_repo(commit, temp)
     paths = ['*.py'] if tag == 'v0.4.2' else ['companion', 'data']
     archive = subprocess.check_output(['git', 'archive', '--format=zip', commit, *paths], cwd=repo)
     with zipfile.ZipFile(io.BytesIO(archive)) as files:
@@ -62,12 +68,19 @@ def replay(root, temp, scenarios):
     assert Path(live.__file__).resolve().is_relative_to(root.resolve())
     observed = set()
     for scenario, lines in scenarios.items():
-        state = live.State(lambda name, realm: 'fixture', now=lambda: 1796404000, farm_owner='fixture')
+        uploaded = {'old-pc': 1796400000, 'reset': 1796400005, 'cast': 1796400011, 'tool': 1796400012,
+                    'cast-unreadable': 1796400060, 'legacy-filtered': 1796400060,
+                    'cast-close': 1796400060, 'tailoring': 1796400065, 'reloaded': 1796400020,
+                    'startup': 1796400038,
+                    'modern-full': 1796400061, 'cast-before': 1796400000}.get(scenario, 1796404000)
+        state = live.State(lambda name, realm: 'fixture', now=lambda: uploaded, farm_owner='fixture')
         if scenario == 'threat':
             # Supply the separately parsed combat-log encounter to the addon's threat join.
             state.combat.pending['boss'] = dict(key='boss', id=1084, eventTime=1796400000, duration=20, abilities=[])
+        stamp = (time.strftime('%m/%d/%Y %H:%M:%S', time.localtime(1796400000))
+                 if uploaded < 1796404000 else '12/04/2026 12:00:00')
         for line in lines:
-            state.feed_general('12/04/2026 12:00:00.123  [N][Lua] ' + line)
+            state.feed_general(stamp + '.123  [N][Lua] ' + line)
         snap = state.snapshot(include_market=False)
         snap['heartbeat'] = {'at': state.now(), 'gameRunning': True}
         if hasattr(live, 'COMPANION_VERSION'):

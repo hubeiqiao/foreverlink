@@ -73,7 +73,8 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const captureBags = inventoryCapture(snapshot, char, current, 'bags', now, confirmedAt)
   const captureBank = inventoryCapture(snapshot, char, current, 'bank', now)
   const captureMail = mailboxCapture(current, now)
-  const location = capture => ({count: capture ? capture.counts.get(item) ?? 0 : null, ...inventoryStamp(capture)})
+  const location = capture => ({count: capture?.counts.get(item) ?? (capture && !capture.partial ? 0 : null),
+    ...inventoryStamp(capture)})
   const bags = location(captureBags), bank = location(captureBank), mail = location(captureMail)
   if (captureMail?.notRead) mail.unreadLetters = captureMail.notRead
   if (captureMail?.uncertain) mail.note = 'Reopen mailbox to verify stock.'
@@ -86,7 +87,7 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const quote = ref?.marketValue > 0 ? {copper: ref.marketValue, kind: 'reference', region: ref.region,
     src: ref.source, as_of: ref.as_of, stale: ref.stale ?? false, note: REFERENCE_NOTE, credit: ref.credit, link: ref.link}
     : own ?? {copper: null, src: null, as_of: null}
-  const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain ? 'partial' : 'known'
+  const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain || captureBank?.partial ? 'partial' : 'known'
   return {status, item, name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
     observedTotal, bags, bank, mail, quote}
 }

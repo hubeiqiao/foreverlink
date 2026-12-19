@@ -253,15 +253,63 @@ const options = {
             if (previous) kv.put('usage', previous)
           }
         }
-        async fixtureColdLive() {
+        async fixtureColdLive(heartbeatOnly = false) {
           const now = Date.now() / 1000
           const doc = (money, at) => ({version: 1, updatedAt: at, currentCharacter: 'fixture-a',
             heartbeat: {at, gameRunning: true}, characters: {'fixture-a': {sections: {player: {eventTime: at, data: {money}}}}}})
           const warm = new LiveState(this.ctx, {hosted: true})
-          await warm.put(doc(100, now - 1))
+          const first = doc(100, now - 1)
+          const capturedAt = Math.floor(now - 1)
+          first.characters['fixture-a'].sections.craftCooldowns = {source:'general.log',eventTime:capturedAt,
+            data:{complete:true,sequence:1,rows:[{spell:17187,profession:'Alchemy',remainingSeconds:169200}]}}
+          await warm.put(first)
           const saved = await warm.put(doc(200, now))
+          if (heartbeatOnly) await warm.put({...doc(0,now),characters:{},currentCharacter:null})
           const cold = new LiveState(this.ctx, {hosted: true})
-          return {checkpoint: saved.checkpoint, age: cold.captureAge(), money: cold.get(false).characters['fixture-a'].sections.player.data.money}
+          const result = {timer:cold.get(false).characters['fixture-a'].sections.craftCooldowns?.data.rows[0].spell,
+            checkpoint: saved.checkpoint, age: cold.captureAge(), money: cold.get(false).characters['fixture-a'].sections.player.data.money}
+          if (heartbeatOnly) {
+            const upload = async (at,sequence,seconds,installationId,coverage) => {
+              const d = doc(200,at)
+              const rows = seconds == null ? [] : [{spell:17187,profession:'Alchemy',remainingSeconds:seconds}]
+              d.characters['fixture-a'].sections.craftCooldowns = {source:'general.log',eventTime:at,
+                data:{complete:true,sequence,installationId,rows,coverage}}
+              await new LiveState(this.ctx, {hosted:true}).put(d)
+              return new LiveState(this.ctx, {hosted:true}).get(false).characters['fixture-a'].sections.craftCooldowns
+            }
+            const epoch = Date.now
+            try {
+              const t = Math.ceil(now)
+              Date.now = () => t * 1000
+              await upload(t+12,2,0)
+              Date.now = () => (t+4) * 1000
+              await upload(t+16,3,169200)
+              Date.now = () => (t+5) * 1000
+              const replay = await upload(t+12,2,0)
+              result.replayAge = t+5 - replay.eventTime
+              result.seconds = replay.data.rows[0].remainingSeconds
+              const future = new LiveState(this.ctx, {hosted:true})
+              await future.put({...doc(0,t+300),characters:{},currentCharacter:null})
+              await future.put(doc(200,t+301))
+              Date.now = () => (t+20) * 1000
+              const slow = await upload(t-300,4,120)
+              result.slow = [slow.eventTime-t, slow.data.rows[0].remainingSeconds]
+              result.rows = (await upload(t+20,5,null)).data.rows
+              result.pcs = []
+              for (const [pc,seq,seconds] of [['a',42,0],['b',1,169200],['a',42,0],['a',43,10],['b',2,169190]]) {
+                Date.now = () => (t+21+result.pcs.length)*1000
+                const saved = await upload(t-300,seq,seconds,pc.repeat(24))
+                result.pcs.push(saved.data.rows[0]?.remainingSeconds)
+              }
+              const store = 'b'.repeat(24)
+              const seen = await upload(t+24,3,null,store,{Alchemy:[2,171,'unknown']})
+              result.received = seen.data.rows[0]?.remainingSeconds
+              Date.now = () => (t+30)*1000
+              const gap = await upload(t+30,5,null,store,{Alchemy:[4,171,'unknown']})
+              result.skipped = [gap.data.rows.length,gap.receipts.Alchemy.at-t,gap.data.coverage.Alchemy[2]]
+            } finally { Date.now = epoch }
+          }
+          return result
         }
         seedActiveConnectGrants(count) {
           for (let i = 0; i < count; i++) this.ctx.storage.kv.put('grant:fixture-' + i, {refreshUntil: Date.now() + 600000})
@@ -4493,9 +4541,17 @@ await test('probe-sized reads survive cold starts throughout a UTC day', () => r
 
 await test('an acknowledged non-checkpoint capture is recovered cold', () => runtime(async f => {
   const owner = await f.signUp()
-  const saved = await (await f.account(owner.account_id)).fixtureColdLive()
+  const saved = await (await f.account(owner.account_id)).fixtureColdLive(true)
   assert.equal(saved.checkpoint, false)
   assert.equal(saved.money, 200)
+  assert.equal(saved.timer, 17187)
+  assert.deepEqual(saved.rows, [])
+  assert.equal(saved.replayAge, 1)
+  assert.equal(saved.seconds, 169200)
+  assert.deepEqual(saved.slow, [20,120])
+  assert.deepEqual(saved.pcs, [0,169200,169200,10,169190])
+  assert.equal(saved.received,169190)
+  assert.deepEqual(saved.skipped,[0,30,'unknown'])
   assert.ok(saved.age < 1000)
 }))
 
@@ -4986,6 +5042,51 @@ await test('switching among four characters keeps four records, each with its ow
     }
     assert.equal(known.size, Math.min(step, 4))
   }
+}))
+
+await test('bank reads survive older helpers, logout, snapshot updates and cold storage', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const id = 'fixture-a', base = Math.floor(Date.now() / 1000) - 600
+  const stamp = t => new Date((base + t) * 1000).toISOString()
+  const ask = async (name, args) => expandResult((await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result).structuredContent
+  const put = async (path, doc) => assert.equal((await f.put(path, account.upload_token, doc,
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  const snapshot = (t, rows) => put('/snapshot', {markets: {}, generation: base + t,
+    savedUTC: {'fixture-BagBrother': stamp(t)}, characters: [{id, bank: {6: rows}}]})
+  const upload = (t, data, at = t, source = 'general.log') => put('/live', {
+    version: 1, currentCharacter: id, updatedAt: base + t, heartbeat: {at: base + t, gameRunning: source !== 'savedvariables'},
+    characters: {[id]: {sections: {bank: {eventTime: base + at, source, data}}}},
+  })
+  const check = async (count, at) => {
+    const bank = (await ask('character', {view: 'detail', section: 'bank'})).bank
+    assert.deepEqual([bank.items[0]?.count ?? bank.count, bank.as_of], [count, stamp(at)])
+    const stock = (await ask('economy', {view: 'inventory', item: '2589'})).bank
+    assert.deepEqual([stock.count, stock.as_of], [count, stamp(at)])
+  }
+  await snapshot(1, [{id: 2589, slot: 1, count: 3}])
+  await snapshot(2, [])
+  await check(3, 1)
+  await upload(3, {items: [[2589, 40]]})
+  await upload(4, {items: []}, 4, 'savedvariables')
+  await snapshot(5, [])
+  await f.reconfigure({FIXTURE_RESTART: '1'})
+  await check(40, 3)
+  await upload(6, {items: [[2589, 1]]}, 2)
+  await upload(7, {items: [[2589, 0]]})
+  await check(40, 3)
+  await upload(8, {items: [], emptySlots: 98})
+  await upload(9, {items: []})
+  await check(0, 8)
+  await put('/live', {version: 1, updatedAt: base + 10, characters: {}})
+  await check(0, 8)
+  await snapshot(11, [{id: 2589, slot: 1, count: 3}])
+  await check(0, 8)
+  await snapshot(12, [{id: 2589, slot: 1, count: 10}])
+  await f.reconfigure({FIXTURE_RESTART: '2'})
+  await check(10, 12)
+  await snapshot(13, [{id: 2589, slot: 1, count: 10}])
+  await check(10, 12)
 }))
 
 // Replays the upload order of every released helper around a switch: once another character's player record

@@ -9,6 +9,7 @@ import {craftShopping} from './craft-shopping.mjs'
 import {recipeKey, reviewRecipes} from './market-impact.mjs'
 import {knownRecipeName} from './wuxian-recipes.mjs'
 import {companionReleaseVersion, playerName} from './live-schema.mjs'
+import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
 import {masterChef, sellRecommendations} from './sell-recommendations.mjs'
@@ -131,7 +132,13 @@ export const observedCharacterName = (character, saved) =>
 export function recipeSets(c, snapChar) {
   const sets = {}
   // Addons up to 0.4.42 could save a capture with an empty profession name while the window had no base profession.
-  for (const [prof, r] of Object.entries(c?.recipes || {})) if (prof.trim()) sets[canonProf(prof)] = {...r, source: r.source || 'general.log'}
+  for (const [name, row] of Object.entries(c?.recipes || {})) {
+    const prof = canonProf(name)
+    const current = sets[prof]
+    if (!name.trim() || (current && ((current.eventTime ?? 0) - (row.eventTime ?? 0) ||
+      (current.lineTime ?? 0) - (row.lineTime ?? 0)) >= 0)) continue
+    sets[prof] = {...row, source: row.source || 'general.log'}
+  }
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
     if (typeof p.name !== 'string' || !p.name.trim()) continue
     const prof = canonProf(p.name)
@@ -1123,6 +1130,72 @@ export function recipeReview(captured, {snapshot, live, owner, db, news}, now) {
     ...reviewRecipes(captured, englishName, englishRecipe, region, news, now * 1000)}
 }
 
+// Forever category 310. The two lesser transmutes are independent.
+const transmuteSpells = new Set([17187,17559,17560,17561,17562,17563,17564,17565,17566,25146,1317279])
+const craftingTools = {
+  15846: ['Leatherworking', 'Salt Shaker'],
+  17716: ['Engineering', 'Snowmaster 9000'],
+}
+const cooldownProf = name => name === '煉金術' ? 'Alchemy' : canonProf(name)
+const cooldownKey = id => transmuteSpells.has(id) ? 'transmute' : id
+function professionCooldowns(c, now, args, db, recipeName, itemName) {
+  const sec = c?.sections?.craftCooldowns
+  const rows = sec?.data?.complete ? sec.data.rows : []
+  const src = 'general.log/craftCooldowns'
+  const unknown = {status: 'unknown', lastSeen: null, estimatedReadyAt: null, remainingSecondsNow: null, src, as_of: null, why: 'No cooldown observed.'}
+  const gaps = new Map()
+  for (const [name, scope] of Object.entries(sec?.data?.coverage ?? {})) {
+    if (scope[2] !== 'unknown') continue
+    const unknownSince = iso(sec.receipts[name].at)
+    gaps.set(cooldownProf(name), {...unknown, as_of: unknownSince, unknownSince,
+      why: 'The last measurement was missed before reload. Reopen the profession in game.'})
+  }
+  const timers = new Map()
+  for (const row of rows) {
+    const receipt = sec.receipts?.[row.item ? '@tools' : row.profession] ?? sec
+    const at = receipt.at ?? sec.eventTime
+    const tool = craftingTools[row.item]
+    const prof = tool?.[0] ?? cooldownProf(row.profession)
+    const key = tool ? 'item:' + row.item : cooldownKey(row.spell)
+    // Only the used member may report the active category clock.
+    const prior = timers.get(key)
+    if (!prior || at > prior.at || (at === prior.at && row.remainingSeconds > prior.remainingSeconds)) {
+      timers.set(key, {...row, prof, tool, at, localEpoch: receipt.localEpoch})
+    }
+  }
+  const order = (a, b) => (b.status === 'cooling') - (a.status === 'cooling') || a.remainingSecondsNow - b.remainingSecondsNow
+  const byRecipe = new Map(), highlights = new Map(), summary = []
+  for (const [key, row] of timers) {
+    const {at} = row
+    const lastSeen = {remainingSeconds: row.remainingSeconds, capturedAt: iso(at)}
+    const estimated = at + row.remainingSeconds
+    // A host wall-clock correction must not consume a local timer. After
+    // restart we can still quote the observation, but cannot prove elapsed time.
+    const continuous = !row.localEpoch || row.localEpoch === performance.timeOrigin
+    const elapsed = row.localEpoch ? (row.localEpoch + performance.now()) / 1000 - at : now - at
+    const remainingSecondsNow = continuous ? Math.max(0, Math.ceil(row.remainingSeconds - Math.max(0, elapsed))) : null
+    const status = !continuous || elapsed >= 86400 ? 'unknown' : !lastSeen.remainingSeconds ? 'was_ready_at_capture'
+      : remainingSecondsNow ? 'cooling' : 'likely_ready'
+    const cooldown = {status, lastSeen, estimatedReadyAt: iso(estimated), remainingSecondsNow, src, as_of: iso(at),
+      ...(status === 'unknown' ? {why: continuous ? 'Last observed at least 24 hours ago.' : 'Local server restarted. Verify the timer in game.'} : {}),
+      ...(status === 'likely_ready' ? {note: "verify in game; a craft after capturedAt isn't seen"} : {}),
+      ...(key === 'transmute' ? {group: key} : {})}
+    byRecipe.set(key, cooldown)
+    const name = row.tool ? itemName(row.item) || row.tool[1] : recipeName(row)
+    const entry = {...cooldown, profession: profName(row.prof, args, db), name,
+      ...(row.tool ? {item: row.item} : {recipeId: row.spell ?? null})}
+    summary.push(entry)
+    if (!highlights.has(row.prof) || order(entry, highlights.get(row.prof)) < 0) highlights.set(row.prof, entry)
+  }
+  summary.sort(order)
+  return {
+    recipe: (row, prof) => byRecipe.get(cooldownKey(row.id ?? row.spell)) ?? gaps.get(cooldownProf(prof)) ?? unknown,
+    profession: prof => highlights.get(cooldownProf(prof)) ?? gaps.get(cooldownProf(prof)) ?? unknown,
+    summary: {cooldownGuidance: 'Phrase cooldown answers as "as of <capturedAt>". Estimates cannot confirm current readiness. Verify in game.',
+      cooldowns: summary.slice(0, 12), ...(summary.length > 12 ? {cooldownsTruncated: true} : {})},
+  }
+}
+
 function professions(live, snapshot, args, now, db, reference, news) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -1168,11 +1241,13 @@ function professions(live, snapshot, args, now, db, reference, news) {
     return best ? {rank: best.data.rank, max: best.data.max ?? null, rank_as_of: iso(best.eventTime),
       rank_source: best.source ?? 'ForeverLink'} : {rank: null, max: roster.data.max ?? null}
   }
+  const timers = professionCooldowns(c, now, args, db, rname, itemName)
   const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
+    cooldown: timers.profession(prof),
     ...sectionMeta(r, now), ...skillRank(prof, r), count: r.data.count,
     recipes: (r.data.recipes ?? []).map(x => ({name: rname(x), recipeId: x.id ?? x.spell ?? null,
       item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
-      ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
+      cooldown: timers.recipe(x, prof), ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
   }]))
   const ranks = Object.entries(recipes).filter(([, row]) => row.rank != null)
     .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
@@ -1181,6 +1256,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
       : ranks.length ? {status: 'known', partial: true, list: ranks}
       : sec ? {status: 'known', ...sectionMeta(sec, now), list: []}
       : missing(c, 'skills', 'No live skill list or dated profession rank yet. Open the profession window with ForeverLink enabled.'),
+    ...timers.summary,
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
     ...(() => {
       const status = recipeStatus(sec?.data?.skills ?? [], sets, args, db)
@@ -1408,13 +1484,16 @@ function reputation(live, snapshot, args, now, db) {
 }
 
 export function inventoryCapture(snapshot, snapChar, liveChar, kind, now, confirmedAt) {
-  const sec = liveChar?.sections?.[kind]
-  const saved = snapChar?.[kind]
-  const savedAt = saved ? snapshot?.savedUTC?.[snapChar.id.split('-')[0] + '-BagBrother'] ?? null : null
+  const section = liveChar?.sections?.[kind]
+  const sec = kind === 'bank' && !readableBank(section) ? null : section
+  const saved = kind === 'bank' ? savedBank(snapChar) : snapChar?.[kind]
+  const savedAt = !saved ? null : kind === 'bank' ? savedBankAt(snapshot, snapChar)
+    : snapshot?.savedUTC?.[snapChar.id.split('-')[0] + '-BagBrother'] ?? null
   const eventTime = iso(sec?.eventTime)
-  // BagBrother dates the save file as a whole. Keep the live capture on a tie.
+  // mergeSavedBank dates unchanged saves at the original read. Complete captures win over truncated saves.
+  const partial = kind === 'bank' && partialBank(saved)
   const useLive = Array.isArray(sec?.data?.items) &&
-    (kind === 'bags' || !saved || compareInstants(eventTime, savedAt) >= 0)
+    (kind === 'bags' || !saved || partial || compareInstants(eventTime, savedAt) >= 0)
   if (!useLive && !saved) return null
   const savedRows = useLive ? [] : Object.values(saved).flat()
   const rows = useLive ? sec.data.items : savedRows.map(row => [row.id, row.count])
@@ -1432,7 +1511,7 @@ export function inventoryCapture(snapshot, snapChar, liveChar, kind, now, confir
     : {source: 'savedvariables:BagBrother', savedAt, src: 'SavedVariables:BagBrother/' + kind, as_of: savedAt}
   const freshness = useLive ? sectionFreshness(liveChar, kind, confirmedAt) : {}
   const observedGear = sec?.data?.gear
-  return {counts, meta, freshness, gearMeta,
+  return {counts, meta, freshness, gearMeta, partial: !useLive && partial,
     gear: useLive || !observedGear?.length ? observedGear : matchingGear(observedGear, savedRows)}
 }
 
@@ -1457,6 +1536,7 @@ function matchingGear(gear, saved) {
 }
 
 export const inventoryStamp = capture => ({src: capture?.meta.src ?? null, as_of: capture?.meta.as_of ?? null,
+  ...(capture?.partial ? {status: 'partial'} : {}),
   ...(capture?.meta.unresolvedAttachments ? {unresolvedAttachments: capture.meta.unresolvedAttachments} : {}),
   ...capture?.freshness})
 
