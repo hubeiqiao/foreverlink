@@ -237,15 +237,14 @@ export function cachedMarketNews(region, load, now = Date.now(), waitUntil) {
   const read = Promise.resolve().then(async () => {
     try {
       const raw = await load(region)
-      const doc = typeof raw === 'string' ? JSON.parse(raw) : raw
+      const doc = typeof raw === 'string' ? JSON.parse(raw.trim() || 'null') : raw
       // Update only this attempt's entry. A late success cannot overwrite a newer refresh.
-      if (Array.isArray(doc?.market)) {
-        entry.value = {market:doc.market, marketCheckedAt:doc.marketCheckedAt}
-        entry.until = now + marketTTL
-        return
-      }
-    } catch { /* Treat failed reads and malformed documents as unavailable. */ }
-    entry.until = now + marketRetry
+      // A missing registry or legacy journal uses bundled notes. An explicit [] supersedes them.
+      entry.value = Array.isArray(doc?.market) ? {market:doc.market, marketCheckedAt:doc.marketCheckedAt} : {}
+      entry.until = now + marketTTL
+    } catch {
+      entry.until = now + marketRetry
+    }
   })
   entry.pending = marketDeadline(read, marketTimeout).then(result => {
     delete entry.pending

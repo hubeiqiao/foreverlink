@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {cachedMarketNews, clearMarketNewsCache, marketChanges, refreshNews, relevantNews} from '../server/forever-news.mjs'
+import {cachedMarketNews, clearMarketNewsCache, marketBasis, marketChanges, refreshNews, relevantNews} from '../server/forever-news.mjs'
 
 const now = Date.parse('2026-12-19T12:00:00Z')
 const period = 30 * 60_000
@@ -260,11 +260,21 @@ console.log('Offline market seed and flat profession headings passed.')
   assert.deepEqual(unavailable,{...refreshed,marketUnavailable:true})
   assert.equal(await cachedMarketNews('US',load,now+2*ttl+1),unavailable)
   assert.equal(reads,3,'a failed refresh must not create a request storm')
+  const bundled = marketChanges({region:'EU',now})
+  assert.ok(bundled.length)
+  for (const raw of [null,undefined,'','   ','null','{}',JSON.stringify({posts:[{title:'Legacy'}],checkedAt:now})]) {
+    clearMarketNewsCache()
+    let loads = 0
+    const initial = async () => { loads++; return raw }
+    const fallback = await cachedMarketNews('EU',initial,now)
+    assert.equal(marketBasis(fallback,'EU'),'bundled_official_notes')
+    assert.deepEqual(marketChanges({cache:fallback,region:'EU',now}),bundled)
+    assert.equal(fallback.posts,undefined)
+    assert.equal(await cachedMarketNews('EU',initial,now+ttl-1),fallback)
+    assert.equal(loads,1)
+    const current = await cachedMarketNews('EU',async () => ({market:[]}),now+ttl)
+    assert.deepEqual(marketChanges({cache:current,region:'EU',now}),[])
+  }
   clearMarketNewsCache()
-  let misses = 0
-  for (let i=0;i<3;i++) assert.deepEqual(await cachedMarketNews('EU',async () => {misses++; return null},now+i),
-    {marketUnavailable:true})
-  assert.equal(misses,1)
-  clearMarketNewsCache()
-  console.log('Market-only memo expires at five minutes, caches misses and retains corrections on transient failure.')
+  console.log('Market memo caches bundled fallbacks for five minutes and retains corrections on transient failure.')
 }

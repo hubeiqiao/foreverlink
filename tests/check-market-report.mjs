@@ -408,7 +408,7 @@ test('unavailable notes keep market estimates visible without endorsing a craft 
   clearMarketNewsCache()
   const f = fixture(), start = now*1000
   f.snapshot.auctionItems.vendor[oil] = [40,null,0]
-  const missing = await cachedMarketNews('US',async () => null,start)
+  const missing = await cachedMarketNews('US',async () => '{invalid',start)
   const empty = await cachedMarketNews('US',async () => ({market:[]}),start+1000)
   for (const lang of ['en','zh']) {
     const report = (await f.wire([],missing,{lang})).sellRecommendations
@@ -431,10 +431,10 @@ test('market memo retains warm corrections on unavailable reads but accepts an e
   const news = {market:[change(elixir,herb,20,40)],marketCheckedAt:{fixture:start}}
   const read = (n,value) => cachedMarketNews('EU',async () => value,start+n*ttl)
   assert.deepEqual(await read(0,news),news)
-  for (const [i,unavailable] of [null,undefined,'{}','invalid'].entries()) {
+  for (const [i,unavailable] of ['invalid','{"market":'].entries()) {
     assert.deepEqual(await read(i+1,unavailable),{...news,marketUnavailable:true})
   }
-  assert.deepEqual((await read(5,{market:[]})).market,[])
+  assert.deepEqual((await read(3,{market:[]})).market,[])
 })
 
 test('market memo bounds stalled reads and ignores completions superseded by a newer correction', async t => {

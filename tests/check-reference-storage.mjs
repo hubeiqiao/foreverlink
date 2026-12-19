@@ -16,6 +16,30 @@ import {clearReferenceCache, refreshReferencePrices, saveReferenceDay, readRefer
   withReferenceHistory, referenceLookup} from './server/reference-prices.mjs'
 
 export class Probe extends DurableObject {
+  async initialCraft() {
+    clearReferenceCache()
+    const now = Math.floor(Date.now()/1000)
+    const capture = data => ({eventTime:now-60,source:'fixture',data})
+    const live = {currentCharacter:'fixture',characters:{fixture:{sections:{
+      ahScan:capture({market:'faction',at:now-60,items:[[1,9000,10,10,9000,[[9000,10]]],[2,100,100,100,100,[[100,100]]]]}),
+      bags:capture({items:[]}), auctionResults:capture({items:[{item:1,house:'faction',quantity:3,at:now-86400,status:'sold'}]})
+    },recipes:{Alchemy:capture({recipes:[{id:123,item:1,name:'Fixture Brew',min:1,max:1,mats:[[2,2]]}]})}}}}
+    const results = []
+    for (const raw of [JSON.stringify({checkedAt:Date.now(),posts:[]}),null,'',JSON.stringify({market:[]})]) {
+      clearMarketNewsCache()
+      const registry = {ctx:{storage:{kv:{get:() => raw}}}}
+      const player = new LiveState(this.ctx,{hosted:true,
+        officialNews:async region => CloudRegistry.prototype.officialNews.call(registry,region),
+        referencePrices:async (region,ids) => ids ? {} : JSON.stringify({region,updatedAt:new Date().toISOString(),
+          items:{1:[9000,9000,9000,0.2,3]}})})
+      player.documents.set('snapshot',{region:'US',characters:[{id:'fixture',faction:'Alliance'}],
+        auctionItems:{itemNames:{1:'Fixture Brew',2:'Fixture Herb'},vendor:{1:[10,null,0],2:[1,null,0]}}})
+      player.liveCache.set(false,live)
+      results.push(await player.callTool('craft_plan',{lang:'zh'}))
+    }
+    return results
+  }
+
   async filteredReads() {
     clearMarketNewsCache()
     clearReferenceCache()
@@ -240,6 +264,7 @@ export default {async fetch(req,env) {
     return Response.json(await probe.measure(Number(url.searchParams.get('size'))))
   }
   const id = env.PROBE.idFromName('synthetic')
+  if (url.pathname === '/initial') return Response.json(await env.PROBE.get(id).initialCraft())
   if (url.pathname === '/filtered') return Response.json(await env.PROBE.get(id).filteredReads())
   return Response.json(await env.PROBE.get(id).run(req.url.endsWith('/hosted')))
 }}
@@ -250,6 +275,15 @@ const mf = new Miniflare(convertV4MiniflareOptions({script:bundle.outputFiles[0]
   compatibilityDate:'2025-06-01', durableObjects:{PROBE:{className:'Probe',useSQLite:true}},
   outboundService: () => { throw Error('unexpected upstream request') }}))
 try {
+  const initial = await (await mf.dispatchFetch('https://fixture.invalid/initial')).json()
+  assert.deepEqual(initial.map(({content,structuredContent:craft}) => {
+    assert.deepEqual(JSON.parse(content[0].text),craft)
+    const {changesBasis,stable} = craft.sellRecommendations
+    const pick = stable.find(row => row.item===1)
+    return [changesBasis,pick?.verdict,pick?.recommendBuy!==false,craft.plans[0].verdict,craft.counts.profitableBuyingAll]
+  }), ['bundled_official_notes','bundled_official_notes','bundled_official_notes','cached_official_notes']
+    .map(basis => [basis,'先少量试做。',true,'buy_craft_auction',1]),
+    'legacy, null and empty hosted registries should allow actionable craft verdicts alongside an explicit empty market')
   const memo = await (await mf.dispatchFetch('https://fixture.invalid/filtered')).json()
   assert.deepEqual(memo.rows, [
     {region:'US',cold:[1,1],total:[1,1],costs:[null,null],flips:0},
