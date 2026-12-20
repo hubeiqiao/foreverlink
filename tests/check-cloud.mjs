@@ -1795,6 +1795,35 @@ await test('cloud OAuth binds Gemini and Grok to their registered callbacks with
   }
 }))
 
+await test('Gemini sign-in accepts long state, extra requested scopes and a slash-terminated resource (#13)', () => runtime(async f => {
+  const account = await f.signUp()
+  const pairing = await f.pair(account)
+  const client = await (await f.register(geminiCallbacks)).json()
+  const redirect = geminiCallbacks[0]
+  const state = 'synthetic-google-state-' + 'x'.repeat(2000)
+  const flow = f.flow(client, redirect, {state, scope: 'mcp:read offline_access', resource: host + '/mcp/'})
+  const page = await f.request(flow)
+  assert.equal(page.status, 200)
+  assert.ok((await page.text()).includes('Connect ForeverLink to Gemini'))
+  const approved = await f.approve(flow, pairing)
+  const destination = new URL(approved.headers.get('Location'))
+  assert.equal(destination.origin + destination.pathname, redirect)
+  assert.equal(destination.searchParams.get('state'), state)
+  const code = destination.searchParams.get('code')
+  const tokens = await f.exchange(client, code, {redirect_uri: redirect, scope: 'mcp:read offline_access', resource: host + '/mcp/'})
+  assert.equal(tokens.status, 200)
+  assert.equal((await tokens.json()).scope, 'mcp:read')
+
+  for (const extra of [{resource: host + '/other'}, {scope: 'mcp:read  bad'}, {state: 'x'.repeat(4097)}]) {
+    assert.equal((await f.request(f.flow(client, redirect, extra))).status, 400, JSON.stringify(extra).slice(0, 60))
+  }
+  const stale = await f.request(f.flow({...client, client_id: 'A'.repeat(22)}, redirect))
+  assert.equal(stale.status, 400)
+  const text = await stale.text()
+  assert.match(text, /This sign-in request could not be used[\s\S]*Remove ForeverLink from your AI app, add it again/)
+  assert.ok(!text.includes('This sign-in expired'), 'an unusable request is not reported as an expired one')
+}))
+
 await test('legacy client records retain their single callback through consent and token exchange', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()
   await (await f.registry()).useLegacyClientRecord(client.client_id)

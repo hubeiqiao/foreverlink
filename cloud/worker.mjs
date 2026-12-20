@@ -9,7 +9,7 @@ import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -305,6 +305,7 @@ const strings = {
     expiredTitle: 'This link has expired',
     expiredBody: 'Start a new connection in your AI app. If you need a pairing code, open ForeverLink Pairing on the computer where you play.',
     signInExpired: ['This sign-in expired', 'Go back to your AI app and click Connect again.'],
+    signInInvalid: ['This sign-in request could not be used', 'Remove ForeverLink from your AI app, add it again, then connect.'],
     signInLimited: ['Too many tries', 'Wait a minute, then click Connect again in your AI app.'],
     signInConnections: ['This account already has 16 connected apps', 'Remove ForeverLink from an app you no longer use, then try again.'],
     signInUnavailable: ['ForeverLink is temporarily unavailable', 'Try again later from your AI app.'],
@@ -344,6 +345,7 @@ const strings = {
     expiredTitle: '链接已过期',
     expiredBody: '请在 AI 应用里重新发起连接。如果需要配对码，请在玩游戏的电脑上打开 ForeverLink Pairing。',
     signInExpired: ['授权已过期', '请回到 AI 应用，重新点「连接」。'],
+    signInInvalid: ['无法使用这个授权请求', '请在 AI 应用里移除 ForeverLink，重新添加后再连接。'],
     signInLimited: ['尝试次数过多', '请等一分钟，再回 AI 应用重新点「连接」。'],
     signInConnections: ['这个账号已连接 16 个应用', '请先在不用的应用里移除 ForeverLink，再重试。'],
     signInUnavailable: ['ForeverLink 暂时无法使用', '请稍后回到 AI 应用重试。'],
@@ -620,22 +622,38 @@ async function connectFinish(req, env, url) {
   return authorizationResponse(flow.origin, flow.redirect, flow.state, 'code', code.value)
 }
 
+// Sample once per reason per minute per isolate. Logs carry the reason and provider only, never query values.
+const authorizeSamples = new Map()
+function rejectAuthorize(req, reason, redirect) {
+  try {
+    if (allowQuotaSample(authorizeSamples, reason)) console.warn({route: '/authorize', reason, provider: redirectProvider(redirect) ?? null})
+  } catch { /* Diagnostics must never affect the OAuth response. */ }
+  return signInPage(req, 400, 'signInInvalid')
+}
+
 async function authorize(req, env, url) {
   const post = req.method === 'POST'
   if (post && req.headers.get('Origin') !== url.origin) return signInPage(req)
-  if (url.search.length > 4096) return signInPage(req, 400)
   const query = url.searchParams
   const id = query.get('client_id'), redirect = query.get('redirect_uri'), state = query.get('state')
+  // Some hosts (Google's OAuth redirect service among them) send long opaque state values.
+  if (url.search.length > 8192) return rejectAuthorize(req, 'query_too_long', redirect)
   const callbackProvider = redirectProvider(redirect)
-  if (new Set(query.keys()).size !== query.size || !validId(id) || !callbackProvider ||
-      (state !== null && state.length > 1024)) return signInPage(req, 400)
+  if (new Set(query.keys()).size !== query.size) return rejectAuthorize(req, 'duplicate_parameter', redirect)
+  if (!validId(id)) return rejectAuthorize(req, 'invalid_client_id', redirect)
+  if (!callbackProvider) return rejectAuthorize(req, 'unsupported_redirect_uri', redirect)
+  if (state !== null && state.length > 4096) return rejectAuthorize(req, 'state_too_long', redirect)
   const client = await registry(env).client(id)
-  if (!registeredRedirect(client, redirect) || !sameIssuer(client, url)) return signInPage(req, 400)
+  if (!client) return rejectAuthorize(req, 'unknown_client', redirect)
+  if (!registeredRedirect(client, redirect)) return rejectAuthorize(req, 'unregistered_redirect_uri', redirect)
+  if (!sameIssuer(client, url)) return rejectAuthorize(req, 'other_issuer', redirect)
   const challenge = query.get('code_challenge')
-  if (query.get('response_type') !== 'code' || query.get('code_challenge_method') !== 'S256' ||
-    !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
-    (query.has('scope') && query.get('scope') !== scope) ||
-    (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return signInPage(req, 400)
+  if (query.get('response_type') !== 'code') return rejectAuthorize(req, 'response_type', redirect)
+  if (query.get('code_challenge_method') !== 'S256' || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+    return rejectAuthorize(req, 'pkce', redirect)
+  }
+  if (!acceptableScope(query.get('scope'))) return rejectAuthorize(req, 'scope', redirect)
+  if (!acceptableResource(query.get('resource'), url.origin)) return rejectAuthorize(req, 'resource', redirect)
   const lang = language(req)
   const provider = registrationProvider(client.redirectUris) ?? callbackProvider
   const renderConsent = consent.bind(null, lang, redirect, provider)
@@ -881,8 +899,8 @@ async function token(req, env, url) {
   if (!proof) return invalidCode()
   const client = await authenticatedClient(req, env, url, fields)
   if (!client) return invalidClient()
-  if (fields.scope !== undefined && fields.scope !== scope) return fail(400, 'invalid_scope', 'Only mcp:read is supported.')
-  if (fields.resource !== undefined && fields.resource !== url.origin + '/mcp') {
+  if (!acceptableScope(fields.scope)) return fail(400, 'invalid_scope', 'Only mcp:read is supported.')
+  if (!acceptableResource(fields.resource, url.origin)) {
     return fail(400, 'invalid_target', 'The only OAuth resource is this server’s /mcp endpoint.')
   }
   if ((kind === 'c' || fields.redirect_uri !== undefined) && !registeredRedirect(client, fields.redirect_uri)) return invalidCode()
