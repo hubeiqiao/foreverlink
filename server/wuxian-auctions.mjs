@@ -275,6 +275,25 @@ export class WuxianAuctionCache {
     return {market: this.cachedMarket(key, wanted), candidates}
   }
 
+  // The CN provider is a partial item cache. Only use quotes (or explicit
+  // absences) from its latest reliable collection. No additional upstream reads.
+  cachedGear(key, items, now = this.clock()) {
+    const slot = wuxianAuctionSlot(key)
+    if (!slot) return null
+    const latest = this.#meta(key).good.find(stamp => this.#good(key, stamp, now))
+    if (!latest) return null
+    const current = {}, unlistedItems = [], ids = new Set(items.filter(validAuctionItem))
+    const prefix = this.#itemKey(key, '')
+    for (const [entry, records] of this.kv.list({prefix})) {
+      const item = Number(entry.slice(prefix.length))
+      if (!ids.has(item)) continue
+      const found = records.find(row => row.stamp.observedAt === latest.observedAt)
+      if (found?.quote) current[item] = {...found.quote, observedAt: latest.observedAt}
+      else if (found) unlistedItems.push(item)
+    }
+    return {...slot, house: 'faction', region: 'cn', current, unlistedItems, observedAt: latest.observedAt}
+  }
+
   cachedMarket(key, items, now = this.clock()) {
     const slot = wuxianAuctionSlot(key)
     if (!slot) return null

@@ -9,7 +9,7 @@ import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from 
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { characterLevelObservation, englishItem, fullScan, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -278,13 +278,14 @@ function rankedOptions(advice, group, current, owned, name, source, args, eligib
     const have = owned.get(item)
     const from = source(item, label) || null
     const kind = sourceKind(label || '')
-    if (eligible && !have && !eligible(item, label)) continue
+    const route = eligible && !have && eligible(item, label)
+    if (eligible && !have && !route) continue
     if (!have && (blockedInstance(label) || (args.source && args.source !== 'any' && kind !== args.source) ||
         (where && !label?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
     upgrades.push({item, name: have?.name ?? name(item), slot: group, bis: {[spec]: rank}, gain: null,
       itemLevel: have?.itemLevel ?? null, ...classicOrigin,
       ...(have ? {owned: true, location: have.location, sourceKind: 'owned', src: have.src, as_of: have.as_of,
-        ...itemAttributes(have)} : {sourceKind: kind, source: from, src: IN_GAME_GEAR})})
+        ...itemAttributes(have)} : {sourceKind: kind, source: from, ...(route ? {route} : {}), src: IN_GAME_GEAR})})
     if (upgrades.length >= Math.max(1, Math.floor(args.perSlot || 3))) break
   }
   return upgrades
@@ -394,7 +395,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const addonJob = p?.class ?? snapChar?.job
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
-  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar)
+  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar, snapChar)
   const advice = !gear?.items && !listings && activeGearAdvice(liveChar, addonJob)
   const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang, false, !preRaid)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
@@ -472,7 +473,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand') ||
     (preRaid && eq.items.some(x => x.slot === 16 && (x.equipLoc === 'INVTYPE_2HWEAPON' || gear.items[x.id]?.[6] === 'Two-Hand')))
 
-  const maxReq = args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
+  const maxReq = preRaid ? Math.min(level ?? 0, args.maxRequiredLevel ?? Infinity)
+    : args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
   const where = preRaid ? '' : String(args.where || '').trim()
   const kind = args.source && args.source !== 'any' ? args.source : null
   const done = new Set(snapChar?.questieCompleted || [])
@@ -490,7 +492,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const baseBySlot = Object.fromEntries(Object.keys(SLOT_ZH).map(g => [g, worst(g)]))
   const perSlot = Math.max(1, Math.min(10, Math.floor(args.perSlot || 3)))
   const ownedUpgrade = item => Number(Boolean(item.owned && item.gain > 0))
-  const order = (a, b) => (preRaid ? b.gain - a.gain : ownedUpgrade(b) - ownedUpgrade(a)) ||
+  const order = (a, b) => ownedUpgrade(b) - ownedUpgrade(a) ||
     Number(a.gain === null) - Number(b.gain === null) ||
     a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || ownedUpgrade(b) - ownedUpgrade(a) || b.quality - a.quality
   // Quest follow-up and auction rankings use acquisition candidates.
@@ -506,9 +508,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (ownedItem && r[3] > (level ?? 0)) continue
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === item)) continue
+    const base = baseBySlot[g]
+    const itemLevel = ownedItem?.itemLevel ?? r[2]
+    const gain = base === null || !Number.isFinite(itemLevel) ? null : itemLevel - base
+    if (preRaid && (ownedItem || !(gain > 0) || !(level > 0) || !Number.isFinite(r[3]))) continue
     let quest = null
     if (!ownedItem) {
-      if (eligible && !eligible(item, r[7], r[8])) continue
       if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
       if (kind && k !== kind) continue
       // The catalog can index a shared reward under the other faction's quest.
@@ -517,9 +522,16 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
       if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     }
-    const base = baseBySlot[g]
-    const itemLevel = ownedItem?.itemLevel ?? r[2]
-    const gain = base === null || !Number.isFinite(itemLevel) ? null : itemLevel - base
+    // Keep every measurable candidate until the auction join. The ordinary
+    // spec shortlist and value view each have their own unrelated display caps.
+    if (preRaid) {
+      const route = eligible(item, r[7], quest)
+      if (!route) continue
+      const candidates = bySlot[g] ??= []
+      candidates.push({item, itemLevel, gain, name: name(item), source: source(itemId, r[7]), route,
+        sourceKind: route === 'market' ? k : route, ...(quest ? {quest} : {})})
+      continue
+    }
     if (listings) {
       if (gain > 0) {
         const p = listings[itemId]
@@ -529,7 +541,6 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       }
       continue
     }
-    if (preRaid && !(gain > 0)) continue
     const bis = bisRank(gear, job, g, item)
     if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
@@ -553,12 +564,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (wantSlots && !wantSlots.includes(g)) continue
     const list = bySlot[g] || []
     if (!list.length && !current[g]?.length && !ownedBySlot[g]?.length) continue
-    slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: list.map(({_rank, ...x}) => x)})
+    slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: preRaid ? list : list.map(({_rank, ...x}) => x)})
   }
 
   // Chain progress and pickup place for the quest rewards shown (at most 20 chains).
   const chains = {}
-  if (db?.quests) {
+  if (!preRaid && db?.quests) {
     const quests = [...new Set(slots.flatMap(s => s.upgrades.map(u => u.quest)).filter(Boolean))].slice(0, 20)
     for (const q of quests) {
       const c = questChain(db, snapshot, live, {id, quest: String(q), lang: args.lang}, now, defaultId)
@@ -599,9 +610,7 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   // A current auction listing proves the item is not soulbound, so catalogued gear needs no bind fact; DungeonsForeverProf
   // only knows bind types for profession items. Skip only items known to bind on pickup.
   const wanted = Object.keys(gear?.items || {}).filter(item => facts[item]?.bind !== 1)
-  const listings = Object.fromEntries(Object.entries(priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) =>
-    facts[item]?.bind !== 1 && p.house === 'faction' && p.kind === 'lowest' && p.unitsAtLowest > 0 &&
-    p.ageSeconds != null && p.ageSeconds <= 86400))
+  const {listings} = factionListings(c, snapshot, char, now, wanted)
   // Without a recent ForeverLink full scan, use today's Auctionator lowest prices. They carry no
   // quantity and may not name the house, so each row says where its price came from.
   const auctionator = Object.keys(listings).length ? null : Object.fromEntries(Object.entries(

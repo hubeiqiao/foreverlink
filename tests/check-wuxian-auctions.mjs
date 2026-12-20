@@ -157,3 +157,15 @@ test('CN publicMarket credits and links the source, keeps own scan precedence, a
     () => assert.fail('CN neutral must not contact a provider'), start)
   assert.equal(neutral.structuredContent.publicMarket.houses[0].reason, 'Not available from public source')
 })
+
+test('gear joins all matching cached CN listings with no extra upstream requests', async () => {
+  const f = fixture()
+  await f.cache.market(key, [2589])
+  const items = [...Array.from({length: 50}, (_, i) => 1000 + i), 2589]
+  const count = f.calls.length
+  const result = f.cache.cachedGear(key, items)
+  assert.equal(result.current[2589].min, 90)
+  assert.equal(result.current[2589].observedAt, result.observedAt)
+  assert.equal(f.calls.length, count)
+  assert.deepEqual(f.cache.cachedGear(key, [1000]).current, {})
+})

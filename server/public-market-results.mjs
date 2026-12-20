@@ -1,5 +1,6 @@
 import {fullScan, priceBook, recipeSets} from './live-tools.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
+import {preRaidQuery} from './pre-raid.mjs'
 import {sellQuery} from './sell-recommendations.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup} from './reference-prices.mjs'
 import {
@@ -144,6 +145,35 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
   return addBlock(result, {...header, houses: bounded, truncated: true}) ?? result
 }
 
+// A pre-raid answer joins eligible gear against one cached faction snapshot.
+// Never use a regional reference, an assumed house or an old listing median.
+async function withListedGear(query, result, input, char, live, region, faction, load, now) {
+  const cn = region?.toLowerCase() === 'cn'
+  const keys = cn ? wuxianAuctionDemand(faction) : auctionDemand(region, faction).filter(key => !key.endsWith('/neutral'))
+  const items = query.ids.filter(validAuctionItem)
+  if (!keys.length || !items.length) return result
+  const scan = fullScan(live, input.snapshot, char, 'faction')
+  const markets = await load({keys, items, gear: true, days: 0, ...(cn ? {region: 'cn'} : {}),
+    owner: input.owner, market: char?.auctionMarket, scans: {faction: auctionScanSample(scan, now)}})
+  const market = markets.find(m => m.house === 'faction' && m.selection === 'detected from your scan' &&
+    m.ownScanAgrees !== false && m.region?.toLowerCase() === region.toLowerCase())
+  if (!market || !(market.observedAt <= now && now - market.observedAt < (cn ? CN_AUCTION_STALE : AUCTION_STALE))) return result
+  const {observedAt, selection} = market
+  const source = cn ? CN_AUCTION_SOURCE : PUBLIC_AUCTION_SOURCE
+  const seen = new Date(observedAt).toISOString()
+  const prices = {}, absent = new Set(market.unlistedItems)
+  for (const item of items) {
+    const row = market.current?.[item]
+    if (!row || (cn && row.observedAt !== observedAt)) continue
+    const [copper, quantity, listings] = cn ? [row.min, row.quantity, row.listings] : [row[0], row[3], row[4]]
+    if (copper > 0 && quantity > 0 && listings > 0) prices[item] = {copper, selection, source, seen}
+    else absent.add(item)
+  }
+  const stamp = {src: source, as_of: seen, selection, label: market.label, house: 'faction',
+    credit: cn ? CN_AUCTION_CREDIT : PUBLIC_AUCTION_CREDIT, ...(cn ? {link: market.link, partial: true} : {})}
+  return query.render(query.rank({prices, absent, at: observedAt / 1000, complete: !cn && market.complete, stamp}))
+}
+
 export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate) {
   const char = input.snapshot?.characters?.[0]
   const live = input.live?.characters?.[input.owner]
@@ -153,6 +183,9 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   const research = {news: input.news, marketRegion: region?.toUpperCase(), referencePrices: input.referencePrices, inspectCandidate}
   const reportOnly = async () => query ? query.render(await query.rank([], now, research)) : result
   if (!load) return reportOnly()
+  const gear = preRaidQuery(result)
+  if (gear) return withListedGear(gear, result, input, char, live, region, faction, load, now)
+  if (name === 'gear_upgrades') return result
   const plan = priceRequest(result)
   let items = plan ? plan.ids.filter(validAuctionItem).slice(0, AUCTION_ITEM_LIMIT)
     : resultItems(name, args, result.structuredContent, live, char)

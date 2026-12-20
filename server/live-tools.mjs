@@ -550,6 +550,21 @@ function scanPrices(scan, house, now) {
   return book
 }
 
+// Value and pre-raid compare buyouts with observed supply. A newer day-only
+// reference must not mask a listing or substitute for a full scan.
+export function factionListings(c, snapshot, char, now, wanted) {
+  const scan = fullScan(c, snapshot, char, 'faction')
+  const at = scan?.at
+  const listings = {}
+  if (!(at > 0 && at <= now && now - at <= 86400) || scan.market === 'neutral' || scan.house === 'neutral') return {listings}
+  const book = scanPrices(scan, 'faction', now)
+  for (const item of wanted) {
+    const p = book[item]
+    if (p?.kind === 'lowest' && p.unitsAtLowest > 0 && p.totalUnits > 0) listings[item] = p
+  }
+  return {at, listings}
+}
+
 function auctionatorBook(sec, house, now) {
   const book = {}
   for (const p of sec?.data?.prices || []) if (p.min > 0) {

@@ -14,11 +14,28 @@ Costs use the faction house and available vendor prices. A single existing publi
 
 ## Pre-raid upgrades
 
-Call `equipment` with `{"view":"upgrades","where":"pre-raid"}`. The existing `slot`, `source` and `maxRequiredLevel` filters narrow the budget. This estimate reuses the class, quest and equipment checks. It filters raid sources before ranking, including world bosses, cataloged raid loot, quest objectives, starting items, turn-ins and required prerequisite paths. A boss drop needs dungeon evidence from the instance registry, the character’s captures or the private loot index. Boss drops with ambiguous locations can therefore be absent. With item levels available, larger positive gains take priority over specialization rank. With in-game advice only, it uses the recorded specialization ranks. Check the actual stats, source and weapon combination in game.
+Call `equipment` with `{"view":"upgrades","where":"pre-raid"}`. The existing `slot`, `source` and `maxRequiredLevel` arguments can narrow the result. The character's level is always the ceiling. This is ForeverLink's item-level estimate. Check stats and availability in game.
 
-Each position contributes at most one missing piece. Owned options can fill positions without a purchase. The gear catalog has no binding field. The estimate uses the character's item observations from prices, loot and saved vendor data. Known BoP and restricted items cannot get a finished auction quote. A recent faction listing can establish availability when binding is unknown. Such a piece keeps `binding: "unknown"` and adds `buyableFromListing: true`. Full scans need positive supply within 24 hours. House-tagged Auctionator minima can price one piece from today or the preceding UTC day. Public quotes require a detected faction house and use the existing snapshot and supply limits.
+- `preRaid.pieces` contains only listed upgrades. The planner uses the same faction scan, equipment comparison, class mask and proficiencies as `equipment/value`. It checks every usable, unowned positive gain against listings before choosing the largest gain per position. Lower buyout breaks a tie. Each distinct ring or trinket must improve a different position. A selected two-handed weapon suppresses an off-hand purchase. A confirmed binding restriction overrides conflicting listings. A listing can establish availability while leaving `binding` unknown.
+- `totalCopper` sums just the displayed auction choices across all pages. It stays null with a reason if no purchase can be verified. `pricedPieces` counts those purchases. Check each quote's observation time. A day-only minimum, a regional reference and an assumed or neutral house cannot establish availability.
+- `farmInstead` ranks the best non-raid dungeon, quest and vendor alternatives per slot by gain. A captured vendor buy cost appears as `vendorCopper`, including when the item is resold on the AH. Vendor sell values and unverified costs are omitted. `vendorPieces` counts gold quotes and `unpricedPieces` counts alternatives without a gold quote.
+- `requiresPvpRank` lists rank rewards separately. Neither alternative group contributes to the auction total. An in-game shortlist with no measured levels can supply alternatives only. Pass `page.nextOffset` as `offset` with the same arguments for more rows.
 
-Craft quotes require an observed recipe in the player's own profession window. Without one, a crafted source has an unknown material cost. Reagent costs cover one craft at vendor or faction prices, without labor or inventory discounts. The estimate reserves auction depth across selected purchases in slot order. The lower of the finished price and quoted craft enters the total. Non-market drops and quests remain listed separately. Both `totalCopper` and `pricedSubtotalCopper` sum only the `pricedPieces`. The count in `unpricedPieces` includes `missingPrices` and `nonMarketPieces`. If nothing can be priced, the total stays null unless there are no upgrades or unresolved positions. Check `unknownSlots` for positions whose current level could not be compared.
+A full faction scan needs positive supply within 24 hours. The detected Blizzard house uses the latest cached buyouts less than three hours old, with no extra scans or history reads. A newer complete snapshot supersedes older listings, including items that sold out. The detected CN house uses the latest reliable cached collection under 36 hours old. CN coverage is partial, so only an explicit quote or absence supersedes an own observation. Its upstream request limits are unchanged.
+
+### Dependency evidence
+
+Use the project's instance registry and the character's instance types, loot, quest objectives, turn-ins, prerequisite paths, drop NPCs and captured recipe materials. Raid pattern names are matched to exact product names. Raid dependencies propagate through intermediate crafts even if a recipe cycle is present. A boss drop needs positive dungeon evidence. A reputation reward alone does not establish a reputation prerequisite. Missing recipe or quest links can leave other dependencies unknown.
+
+The following exceptions come from the owner's ForeverLink in-game review of build `916a714`. They cover source details missing from the uploaded gear tuple, including captures without quest IDs. The implementation is in `server/pre-raid-sources.mjs`.
+
+| Evidence from the review | Missing dependency or restriction |
+| --- | --- |
+| Item 19019, quest 7787 | Thunderfury requires Molten Core bindings. |
+| Items 21200 and 21205, quests 8751 and 8756 | Bronze Dragonflight rings require Brood of Nozdormu standing earned in Ahn'Qiraj raids. |
+| Items 22652, 22654, 22655 and 22658 | The Glacial crafts require Naxxramas recipes and Frozen Runes. |
+| Item 19162 | The belt requires a Molten Core recipe and Core Leather. |
+| Items 16468, 16467, 16462 and 18833 | The vendor requires PvP rank. A gold field cannot establish eligibility. |
 
 ## Official events alongside prices
 

@@ -8,7 +8,7 @@ import {relevantNews} from './forever-news.mjs'
 import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
-import {preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
+import {bindPreRaid, preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
@@ -349,6 +349,7 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   }
   if (observation) result.characterObservation = observation
   addAddonHints(result, name, args, input, id)
+  if (result.preRaid) bindPreRaid(out.preRaid, result.preRaid)
   if (result.sellRecommendations) bindSellPage(out.sellRecommendations, result.sellRecommendations)
   if (result.leveling && alternativeItems.has(out.leveling)) alternativeItems.set(result.leveling, alternativeItems.get(out.leveling))
   return {...result, ...(!capturedProgress && (!compact || compact === 'cost') && classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),

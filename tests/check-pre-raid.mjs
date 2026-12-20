@@ -36,53 +36,52 @@ test('pre-raid estimates skip raids, unusable and owned gear, and count one acqu
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   const plan = result.structuredContent.preRaid
   assert.equal(plan?.estimate, true)
-  assert.deepEqual(plan.pieces.map(row => row.item), [70101, 70102, 70103, 70104])
-  const [head, neck, chest, hands] = plan.pieces
+  assert.deepEqual(plan.pieces.map(row => row.item), [70101, 70103])
+  const [head, chest] = plan.pieces
+  const [hands, neck] = plan.farmInstead
   assert.equal(head.buyCopper, 900)
   assert.equal(head.auction.ageSeconds, 600)
   assert.equal(neck.binding, 'BoP')
-  assert.equal(neck.buyCopper, null)
+  assert.equal(neck.buyCopper, undefined)
   assert.equal(neck.sourceKind, 'drop')
   assert.equal(hands.sourceKind, 'quest')
   assert.equal(chest.buyCopper, 9000)
-  assert.equal(chest.craftCopper, 200)
-  assert.equal(chest.choice, 'craft')
-  assert.equal(plan.totalCopper, 1100)
-  assert.equal(plan.nonMarketPieces, 2)
+  assert.equal(chest.craftCopper, undefined)
+  assert.equal(chest.choice, 'auction')
+  assert.equal(plan.totalCopper, 9900)
+  assert.equal(plan.unpricedPieces, 2)
   assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
 })
-test('a listing proves market availability without proving BoE, and separate crafts share supply', () => {
+
+test('a listing proves availability without proving BoE and a recipe alone is not a listing', () => {
   const state = fixture()
   delete state.snapshot.auctionItems.vendor[70101]
   const plan = read(state).structuredContent.preRaid
   assert.equal(plan?.pieces[0].binding, 'unknown')
   assert.equal(plan.pieces[0].buyCopper, 900)
   assert.equal(plan.pieces[0].buyableFromListing, true)
-  assert.equal(plan.totalCopper, 1100)
+  assert.equal(plan.totalCopper, 9900)
   assert.equal(plan.pricedPieces, 2)
   assert.equal(plan.unpricedPieces, 2)
-  // Catalog objects are immutable and indexed by identity.
   state.gear = {...state.gear, items: {...state.gear.items, 70110: row('Wrist', 64, '专业制作')}}
   state.live.characters[id].recipes.Tailoring.data.recipes.push({id: 70203, item: 70110, min: 1, mats: [[70201, 1]]})
   const more = read(state).structuredContent.preRaid
-  assert.equal(more.pieces.find(r => r.item === 70110).craftCopper, null)
-  assert.equal(more.pricedSubtotalCopper, 1100)
-  assert.equal(more.totalCopper, 1100)
-  assert.equal(more.missingPrices, 1)
-  assert.equal(more.unpricedPieces, 3)
+  assert.deepEqual(more.pieces, plan.pieces)
+  assert.equal(more.pricedSubtotalCopper, 9900)
 })
-test('a public refresh requests only BoE targets and recipe inputs and ignores assumed houses', async () => {
+
+test('a public refresh requests all eligible finished items and ignores assumed houses', async () => {
   const state = fixture()
   delete state.live.characters[id].sections.ahScan
   const missing = read(state)
   assert.equal(missing.structuredContent.preRaid?.totalCopper, null)
   for (const selection of ['assumed', 'detected from your scan']) {
     const result = await withPublicMarket(missing, 'gear_upgrades', args, state, null, async request => {
-      assert.deepEqual(request.items.sort(), [70101, 70103, 70201])
+      assert.deepEqual(request.items.sort(), [70101, 70103, 70109])
       return [{region: 'us', house: 'faction', selection, observedAt: now * 1000, fetchedAt: now * 1000,
         current: Object.fromEntries(request.items.map(item => [item, [50, 60, 70, 10, 3, 0, false]]))}]
     }, now * 1000)
-    assert.equal(result.structuredContent.preRaid.totalCopper, selection === 'assumed' ? null : 140)
+    assert.equal(result.structuredContent.preRaid.totalCopper, selection === 'assumed' ? null : 100)
   }
 })
 
@@ -96,16 +95,18 @@ test('paired slots, two-handed weapons, missing equipment and no recipe fallback
     71006: row('Held In Off-hand', 63, '世界掉落', 0),
     9998: row('Legs', 60, '专业制作'),
   })
+  for (const item of [71002, 71003, 71004, 71005, 71006]) {
+    state.live.characters[id].sections.ahScan.data.items.push([item, 100, 1, 1, 100])
+  }
   state.snapshot.auctionItems.vendor[4291] = [1, 50, 0]
   state.snapshot.auctionItems.vendor[4339] = [1, 100, 0]
   const plan = read(state).structuredContent.preRaid
   assert.deepEqual(plan.pieces.filter(r => r.slot === 'finger').map(r => r.item), [71002])
   assert.ok(!plan.pieces.some(r => r.item === 71006))
-  const unknown = plan.pieces.find(r => r.item === 9998)
-  assert.equal(unknown.craftCopper, null)
-  assert.equal(unknown.recipeUnavailable, true)
-  assert.equal(plan.totalCopper, 1100)
-  assert.equal(plan.pricedPieces + plan.unpricedPieces, plan.pieces.length)
+  assert.ok(plan.pieces.some(r => r.item === 71005))
+  assert.ok(!plan.pieces.some(r => r.item === 9998))
+  assert.equal(plan.totalCopper, 10100)
+  assert.equal(plan.pricedPieces, plan.pieces.length)
   assert.doesNotMatch(JSON.stringify(plan), /DungeonsForeverProf/)
   equip.items = []
   assert.equal(read(state).structuredContent.status, 'unknown')
@@ -124,6 +125,9 @@ test('pre-raid filters raid aliases, world bosses and zone-qualified bosses befo
   state.gear.items[77102] = row('Head', 81, '掉落|测试区')
   state.snapshot.knowledge = {raids: {TheTempleofAhnQiraj: {items: [77101]}, UpperBlackrockSpire: {items: [77100]}}}
   state.db.names = {gearSources: {77102: 'Drop|Zul\'Gurub'}}
+  for (const item of Object.keys(state.gear.items).map(Number).filter(n => n >= 77000)) {
+    state.live.characters[id].sections.ahScan.data.items.push([item, 100, 1, 1, 100])
+  }
   for (const lang of ['en', 'zh']) {
     const plan = read(state, {slot: 'head', lang}).structuredContent.preRaid
     assert.deepEqual(plan.pieces.map(p => p.item), [77100])
@@ -151,7 +155,7 @@ test('quest rewards follow raid objectives, starting drops, requirements and man
   add(77207, 90507, {o: 'Collect a Hakkari Bijou.'})
   add(77208, 90508, {o: 'Bring a Zulian Coin, a Razzashi Coin and a Hakkari Coin.'})
   add(77209, 90509, {z: 'Silithus', p1: [90301, 90302]}, 70)
-  assert.deepEqual(read(state, {slot: 'head'}).structuredContent.preRaid.pieces.map(p => p.item), [77209])
+  assert.deepEqual(read(state, {slot: 'head'}).structuredContent.preRaid.farmInstead.map(p => p.item), [77209])
 })
 
 test('in-game ranks apply the same exclusions even without a gear catalog', () => {
@@ -164,7 +168,9 @@ test('in-game ranks apply the same exclusions even without a gear catalog', () =
   state.snapshot.quest_rewards = {88002: {items: [78003]}}
   state.db.quests = {88002: {n: 'Fixture exchange', o: 'A Hakkari Bijou'}}
   const plan = read(state).structuredContent.preRaid
-  assert.deepEqual(plan.pieces.map(p => p.item), [78004])
+  assert.deepEqual(plan.farmInstead.map(p => p.item), [78004])
+  assert.equal(plan.pieces.length, 0)
+  assert.match(plan.comparison, /lack item levels/)
 })
 
 test('a ranked +1 cannot displace a larger measurable pre-raid upgrade', () => {
@@ -184,8 +190,9 @@ test('hosted item observations preserve bind without a vendor price and explicit
   const projected = normalizeUpload('/live', {version: 1, ...state.live}, {hosted: true}).doc
   projected.characters[id].sections.ahScan = c.sections.ahScan
   const data = read(assembleState(state.snapshot, projected, state.db)).structuredContent.preRaid
-  const [head, neck, chest] = data.pieces
-  assert.deepEqual([head.binding, head.buyCopper, neck.binding, neck.buyCopper, chest.binding], ['BoE', 900, 'BoP', null, 'BoE'])
+  const [head, chest] = data.pieces
+  const neck = data.farmInstead.find(r => r.item === 70102)
+  assert.deepEqual([head.binding, head.buyCopper, neck.binding, neck.buyCopper, chest.binding], ['BoE', 900, 'BoP', undefined, 'BoE'])
   assert.equal(neck.buyableFromListing, undefined)
 })
 
@@ -195,23 +202,23 @@ test('a detected public house prices unknown gear but never overrides a confirme
   state.snapshot.auctionItems.vendor = {70102: [0, null, 1], 70104: [0, null, 4]}
   const base = read(state)
   for (const [house, selection, expected] of [['neutral', 'detected from your scan', null],
-    ['faction', 'assumed', null], ['faction', 'detected from your scan', 700]]) {
+    ['faction', 'assumed', null], ['faction', 'detected from your scan', 650]]) {
     const result = await withPublicMarket(base, 'gear_upgrades', args, state, null, async req => {
-      assert.deepEqual(req.items.sort(), [70101, 70103, 70201])
+      assert.deepEqual(req.items.sort(), [70101, 70103, 70109])
       return [{region: 'us', house, selection, label: 'Fixture', mapping: 'fixture', observedAt: (now - 120) * 1000, fetchedAt: now * 1000,
         current: {70101: [650, 680, 700, 2, 2, 0, false], 70102: [1, 1, 1, 1, 1, 0, false],
           70103: [1, 1, 1, 0, 0, 0, false]}}]
     }, now * 1000)
     const plan = result.structuredContent.preRaid
     assert.equal(plan.totalCopper, expected)
-    assert.equal(plan.pieces[0].buyCopper, expected)
+    assert.equal(plan.pieces[0]?.buyCopper ?? null, expected)
     assert.ok(plan.pieces.slice(1).every(row => row.buyCopper == null))
     if (expected) {
       assert.equal(plan.pieces[0].auction.ageSeconds, 120)
       assert.equal(plan.pieces[0].buyableFromListing, true)
-      assert.equal(plan.unpricedPieces, 3)
+      assert.equal(plan.unpricedPieces, 2)
       assert.equal(plan.pricedPieces, 1)
-      assert.match(plan.note, /priced pieces/i)
+      assert.match(plan.note, /listed upgrade/i)
     }
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   }
@@ -229,21 +236,218 @@ test('neutral, stale, reference-only and zero-quantity scans do not establish cu
     delete state.snapshot.auctionItems.vendor
     change(state.live.characters[id].sections)
     const plan = read(state, {slot: 'head'}).structuredContent.preRaid
-    assert.equal(plan.pieces[0].buyCopper, null)
-    assert.equal(plan.unpricedPieces, 1)
+    assert.deepEqual(plan.pieces, [])
+    assert.match(plan.reason, /faction/i)
     assert.equal(plan.totalCopper, null)
   }
 })
 
-test('a tagged day-only minimum can price one item, while an unknown house cannot', () => {
+test('day-only minima cannot prove listing supply, even if the house is tagged', () => {
   const state = fixture()
   const c = state.live.characters[id]
   delete c.sections.ahScan
   delete state.snapshot.auctionItems.vendor
   c.sections.prices = capture({market: 'faction', prices: [{id: 70101, min: 450, ageDays: 0}]})
-  const piece = () => read(state, {slot: 'head'}).structuredContent.preRaid.pieces[0]
-  assert.equal(piece().buyCopper, 450)
-  assert.equal(piece().auction.ageDays, 0)
-  c.sections.prices.data.market = 'saved'
-  assert.equal(piece().buyCopper, null)
+  for (const market of ['faction', 'saved']) {
+    c.sections.prices.data.market = market
+    assert.equal(read(state, {slot: 'head'}).structuredContent.preRaid.totalCopper, null)
+  }
+})
+
+test('listed upgrades survive higher unlisted gear, raid gates, raid crafts and PvP rank vendors', async () => {
+  const state = fixture()
+  const gear = state.gear.items
+  const scan = state.live.characters[id].sections.ahScan.data.items
+  const post = (item, price = 10) => scan.push([item, price, 1, 1, price])
+  // Synthetic slot, quality, level, prices and names. Only the reported dependency IDs are significant.
+  for (const [item, quest] of [[19019, 7787], [21200, 8751], [21205, 8756]]) {
+    gear[item] = [...row('Head', 91, '任务奖励|测试营地'), quest, 0]
+    post(item)
+  }
+  for (const item of [22652, 22654, 22655, 22658, 19162]) {
+    gear[item] = row('Head', 90, '专业制作')
+    post(item)
+  }
+  for (const [i, slot] of ['Head', 'Neck', 'Chest', 'Hands'].entries()) {
+    const item = [16468, 16467, 16462, 18833][i]
+    gear[item] = row(slot, 89, '商人出售|测试营地')
+    state.snapshot.auctionItems.vendor[item] = [25, 100, 2]
+    post(item)
+  }
+  for (let i = 0; i < 25; i++) gear[73000 + i] = row('Head', 80, '世界掉落')
+  gear[73040] = row('Head', 75, '首领掉落|黑石深渊')
+  gear[73041] = row('Head', 63)
+  gear[73042] = row('Head', 63)
+  gear[73043] = row('Wrist', 65, '商人出售|测试营地')
+  state.snapshot.auctionItems.vendor[73043] = [9, 125, 1]
+  post(73041, 600)
+  post(73042, 700)
+  const response = await dispatchMcp({jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: {name: 'equipment', arguments: args}}, 'https://fixture.example', {}, {state, now})
+  const {result} = await response.json()
+  const plan = result.structuredContent.preRaid
+  assert.deepEqual(plan.pieces.map(r => r.item), [73041, 70103])
+  assert.deepEqual(plan.pieces.map(r => r.buyCopper), [600, 9000])
+  assert.equal(plan.totalCopper, 9600)
+  assert.deepEqual(plan.requiresPvpRank.map(r => r.item).sort(), [16462, 16467, 16468, 18833])
+  assert.ok(plan.requiresPvpRank.every(r => !r.vendorCopper && !r.buyCopper))
+  assert.deepEqual(plan.farmInstead.map(r => r.item), [73043, 73040, 70104, 70102])
+  assert.equal(plan.farmInstead[0].vendorCopper, 125)
+  assert.ok(plan.farmInstead.every(r => !r.buyCopper))
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
+})
+
+test('unseen IDs follow raid recipe drops, nested reagents, rep objectives and rank names', () => {
+  const state = fixture()
+  const c = state.live.characters[id]
+  const items = state.gear.items
+  const add = (item, source = '专业制作') => {
+    items[item] = row('Head', 80, source)
+    c.sections.ahScan.data.items.push([item, 42, 1, 1, 42])
+  }
+  for (const item of [74001, 74002, 74003, 74004]) add(item)
+  items[74001][0] = 'Fixture Ice Cowl'
+  state.snapshot.knowledge = {raids: {Naxxramas: {items: [74101]}, MoltenCore: {items: [74102]}}}
+  state.db.items = {74101: {n: 'Pattern: Fixture Ice Cowl'}, 74104: {n: 'Core Leather'}}
+  c.recipes.Tailoring.data.recipes.push(
+    {item: 74002, mats: [[74103, 1]]}, {item: 74103, mats: [[74102, 3]]},
+    {item: 74003, mats: [[74104, 1]]}, {item: 74004, mats: [[74105, 1]]},
+    {item: 74105, mats: [[74004, 1], [74102, 1]]})
+  add(74005, '任务奖励|测试营地')
+  items[74005][8] = 74205
+  state.db.quests = {74205: {n: 'Fixture Ring', o: 'Earn standing with the Brood of Nozdormu.'}}
+  add(74006, '商人出售|测试营地')
+  state.db.names = {items: {74006: "Field Marshal's Fixture Cap"}}
+  add(74007, '商人出售|军衔奖励')
+  add(74008, '任务奖励|测试营地')
+  items[74008][8] = 74208
+  state.snapshot.rep_quests = [{ids: [74208], requirements: [{item: 74103, qty: 1}]}]
+  const plan = read(state, {slot: 'head'}).structuredContent.preRaid
+  assert.deepEqual(plan.pieces.map(p => p.item), [70101])
+  assert.deepEqual(plan.requiresPvpRank.map(p => p.item), [74006, 74007])
+  assert.deepEqual(plan.farmInstead, [])
+})
+
+test('public listing search crosses both old limits, and only the detected faction minimum counts', async () => {
+  const state = fixture()
+  for (let i = 0; i < 50; i++) state.gear.items[75000 + i] = row('Head', 74 - Math.floor(i / 4))
+  let requested
+  const result = await withPublicMarket(read(state, {slot: 'head'}), 'gear_upgrades', args, state, null, async request => {
+    requested = request
+    const market = {region: 'us', house: 'faction', label: 'Fixture', selection: 'detected from your scan',
+      observedAt: (now - 120) * 1000, fetchedAt: now * 1000, complete: true}
+    return [{...market, house: 'neutral', current: {75000: [1, 1, 1, 1, 1]}},
+      {...market, current: {75047: [423, 500, 690, 3, 3], 75001: [10, 10, 10, 0, 0]}}]
+  }, now * 1000)
+  const plan = result.structuredContent.preRaid
+  assert.equal(plan.totalCopper, 423)
+  assert.ok(requested.items.includes(75047))
+  assert.deepEqual(requested.keys, ['us/normal/alliance'])
+  assert.equal(plan.pieces[0].item, 75047)
+  assert.equal(plan.pieces[0].auction.ageSeconds, 120)
+  assert.equal(plan.pieces[0].buyableFromListing, true)
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
+})
+
+test('pre-raid cannot buy above level, unusable, owned, non-improving or unknown-level gear', () => {
+  const state = fixture()
+  const gear = state.gear.items
+  for (const item of [76001, 76002, 76003, 76004, 76005, 76006]) {
+    gear[item] = row('Head', 75)
+    state.live.characters[id].sections.ahScan.data.items.push([item, 15, 1, 1, 15])
+  }
+  gear[76001][3] = 61
+  gear[76002][5] = 4
+  gear[76003][2] = 50
+  gear[76004][3] = null
+  gear[76005].push(0, 1)
+  state.live.characters[id].sections.bags.data.items.push([76006, 1])
+  const plan = read(state, {slot: 'head', maxRequiredLevel: 99}).structuredContent.preRaid
+  assert.deepEqual(plan.pieces.map(p => p.item), [70101])
+  assert.equal(read(state, {slot: 'head', maxRequiredLevel: 59}).structuredContent.preRaid.pieces.length, 0)
+})
+
+test('a more recent complete house snapshot wins even when the item sold out', async () => {
+  const state = fixture()
+  const base = read(state, {slot: 'head'})
+  const quote = async (age, current, extra = {}) => (await withPublicMarket(base, 'gear_upgrades', args, state, null,
+    async () => [{house: 'faction', region: 'us', selection: 'detected from your scan', complete: true,
+      observedAt: (now - age) * 1000, current, ...extra}], now * 1000)).structuredContent.preRaid
+  const listed = {70101: [210, 230, 240, 2, 2]}
+  assert.equal((await quote(100, {})).totalCopper, null)
+  assert.equal((await quote(700, listed)).totalCopper, 900)
+  assert.equal((await quote(-10, listed)).totalCopper, 900)
+  assert.equal((await quote(100, listed, {ownScanAgrees: false})).totalCopper, 900)
+  assert.equal((await quote(100, listed, {region: 'eu'})).totalCopper, 900)
+  assert.equal((await quote(100, listed)).totalCopper, 210)
+  delete state.live.characters[id].sections.ahScan
+  const stale = await withPublicMarket(read(state), 'gear_upgrades', args, state, null, async () => [{
+    house: 'faction', region: 'us', selection: 'detected from your scan', observedAt: (now - 11000) * 1000,
+    current: listed}], now * 1000)
+  assert.deepEqual(stale.structuredContent.preRaid.pieces, [])
+})
+
+test('partial CN snapshots replace only observed IDs and preserve other own listings', async () => {
+  const state = fixture()
+  state.snapshot.region = 'CN'
+  const at = (now - 90) * 1000
+  const query = async unlistedItems => (await withPublicMarket(read(state), 'gear_upgrades', args, state, null,
+    async request => {
+      assert.equal(request.region, 'cn')
+      return [{house: 'faction', region: 'cn', selection: 'detected from your scan', observedAt: at, unlistedItems,
+        current: {70101: {observedAt: at, min: 123, median: 456, quantity: 1, listings: 1}}}]
+    }, now * 1000)).structuredContent.preRaid
+  assert.equal((await query([])).totalCopper, 9123)
+  const plan = await query([70103])
+  assert.equal(plan.totalCopper, 123)
+  assert.equal(plan.market.partial, true)
+})
+
+test('all three lists fit the wire budget across pages with a stable purchase total', () => {
+  const state = fixture()
+  for (let i = 0; i < 120; i++) {
+    state.gear.items[86000 + i] = row('Head', 60 + i, '商人出售|军衔奖励')
+  }
+  const shown = []
+  let offset = 0
+  do {
+    const result = read(state, {offset})
+    const {preRaid, page} = result.structuredContent
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
+    assert.equal(preRaid.totalCopper, 9900)
+    shown.push(...preRaid.requiresPvpRank.map(row => row.item))
+    if (page?.nextOffset) assert.ok(page.nextOffset > offset)
+    offset = page?.nextOffset
+  } while (offset)
+  assert.equal(new Set(shown).size, 120)
+})
+
+test('raid drops identified by an NPC, owner loot or a captured reagent name taint their products', () => {
+  const state = fixture()
+  const c = state.live.characters[id]
+  state.db.items = {82001: {n: 'Plans: Fixture Helm', d: [82002]}}
+  state.db.npcs = {82002: {n: 'Fixture Boss', at: ['Hyjal Summit', 40, 50]}}
+  c.events = [{kind: 'loot', ...capture({id: 82003, instance: 'Barrow Deeps'})}]
+  c.sections.prices = capture({market: 'faction', prices: [{id: 82004, name: 'Frozen Rune'}]})
+  for (const item of [81001, 81002, 81003, 81004]) {
+    state.gear.items[item] = row('Head', 70, '专业制作')
+    c.sections.ahScan.data.items.push([item, 600, 1, 1, 600])
+  }
+  state.gear.items[81001][0] = 'Fixture Helm'
+  c.recipes.Tailoring.data.recipes.push({item: 81002, mats: [[82003, 1]]}, {item: 81003, mats: [[82004, 1]]})
+  state.gear.items[81004] = [...row('Head', 70, '任务奖励|测试营地'), 8751, 0]
+  const plan = read(state, {slot: 'head'}).structuredContent.preRaid
+  assert.deepEqual(plan.pieces.map(r => r.item), [70101])
+  assert.deepEqual(plan.farmInstead, [])
+})
+
+test('a vendor alternative keeps its gold cost even when the same item is resold on the house', () => {
+  const state = fixture()
+  state.gear.items[83001] = row('Head', 75, '商人出售|测试营地')
+  state.snapshot.auctionItems.vendor[83001] = [5, 200, 2]
+  state.live.characters[id].sections.ahScan.data.items.push([83001, 500, 1, 1, 500])
+  const plan = read(state, {slot: 'head'}).structuredContent.preRaid
+  assert.equal(plan.totalCopper, 500)
+  assert.deepEqual(plan.farmInstead.map(r => [r.item, r.vendorCopper]), [[83001, 200]])
 })

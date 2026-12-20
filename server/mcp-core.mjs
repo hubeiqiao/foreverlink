@@ -7,7 +7,7 @@ import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, s
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
-import {canQuoteGear} from './pre-raid.mjs'
+import {bindPreRaid} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
@@ -77,7 +77,7 @@ const advisoryResults = new Map([
   ['craft_plan', data => data.plans?.length || data.sellRecommendations?.items?.length],
   ['vendor_flips', data => data.buyAndVendor?.items?.length || data.buyAtNeutralAndVendor?.items?.length ||
     data.crossHouse?.length || data.craftAndVendor?.length],
-  ['gear_upgrades', data => data.preRaid?.pieces?.length || data.slots?.some(slot => slot.upgrades?.length)],
+  ['gear_upgrades', data => data.preRaid?.pieces?.length || data.preRaid?.farmInstead?.length || data.preRaid?.requiresPvpRank?.length || data.slots?.some(slot => slot.upgrades?.length)],
   ['upgrade_per_gold', data => data.upgrades?.length],
   ['my_combat', data => data.encounters?.length],
   ['raid_combat', data => data.players?.length],
@@ -352,15 +352,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     grounding: isAdvisory && (data => isAdvisory(data) ? groundingHint : null),
   })
   const result = render(out)
-  if (out.preRaid && !input.planPrices) {
-    // A listing may be the only evidence for an unobserved item's tradability.
-    // Give missing finished quotes priority within the existing one-request cap.
-    const eligible = out.preRaid.pieces.filter(row => canQuoteGear(row.binding))
-    const ids = [...eligible.filter(row => row.buyCopper == null).map(row => row.item),
-      ...out.preRaid.pieces.flatMap(row => (row.reagents ?? []).map(m => m.item)),
-      ...eligible.filter(row => row.buyCopper != null).map(row => row.item)]
-    return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}))
-  }
+  if (out.preRaid) return bindPreRaid(out.preRaid, result, preRaid => render({...out, preRaid: guardForever(preRaid)}))
   if (out.leveling && out.shoppingList && !input.planPrices) {
     const ids = [...(out.shoppingList.unpriced ?? []), ...out.shoppingList.items.filter(row => row.source === 'auction')].map(row => row.item)
     ids.push(...(alternativeItems.get(out.leveling) ?? []))

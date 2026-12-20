@@ -1,70 +1,7 @@
-import {auctionCost, priceBook, reagentQuantity, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
-import {planBook, priceAge} from './plan-prices.mjs'
+import {factionListings, vendorFacts} from './live-tools.mjs'
+import {priceAge} from './plan-prices.mjs'
 
 export const preRaidRequest = (name, args) => name === 'gear_upgrades' && typeof args.where === 'string' && /^(pre[ -]?raid|团本前)$/i.test(args.where.trim())
-
-// Preserve the upgrade comparison's order, including class/spec ranks. Count
-// two rings or trinkets only when both improve distinct equipped positions.
-function targets(slots, ranked, gear) {
-  const result = []
-  let twoHand = false
-  for (const {slot, group, current, upgrades} of slots) {
-    if (group === 'off' && twoHand) continue
-    const size = group === 'finger' || group === 'trinket' ? 2 : 1
-    const value = x => ranked ? -(Object.values(x.bis ?? {})[0] ?? Infinity) : x.itemLevel
-    const baseline = [...current]
-    while (baseline.length < size) baseline.push({itemLevel: 0})
-    baseline.sort((a, b) => value(a) - value(b))
-    for (const candidate of upgrades) {
-      // A superior owned piece fills the slot without a purchase.
-      const index = baseline.findIndex(row => value(row) < value(candidate))
-      if (index < 0) continue
-      const [before] = baseline.splice(index, 1)
-      if (gear?.items?.[candidate.item]?.[6] === 'Two-Hand') twoHand = true
-      if (candidate.owned) continue
-      result.push({...candidate, slot, replaces: before.item ?? null,
-        gain: ranked ? null : candidate.itemLevel - before.itemLevel})
-    }
-  }
-  return result
-}
-
-function recipesForPieces(pieces, input, now) {
-  const {live, owner} = input
-  const sets = recipeSets(live?.characters?.[owner])
-  const captured = Object.values(sets).flatMap(r => r.data.recipes ?? [])
-  const recipes = new Map()
-  for (const {item, sourceKind} of pieces) {
-    const known = captured.filter(r => r.item === item)
-    if (known.length || sourceKind === 'crafted') recipes.set(item, known)
-  }
-  const {outdated} = recipeReview([...recipes.values()].flat(), input, now)
-  for (const [item, rows] of recipes) recipes.set(item, outdated.has(item) ? [] : rows.filter(r =>
-    r.mats?.length && r.mats.every(m => m?.[0] > 0 && reagentQuantity(m) !== null)))
-  return recipes
-}
-
-// Marginal prices include earlier selected purchases. An alternative that
-// was merely quoted must never reserve stock from a later slot.
-function craftQuote(recipe, book, facts, reserved, now) {
-  const amounts = new Map()
-  for (const [item, n] of recipe.mats) amounts.set(item, (amounts.get(item) ?? 0) + n)
-  let cost = 0
-  const reagents = []
-  for (const [item, quantity] of amounts) {
-    const p = book[item], used = reserved.get(item) ?? 0
-    const full = auctionCost(p, quantity + used)
-    const auction = full === null ? null : full - auctionCost(p, used)
-    const vendor = facts[item]?.buy * quantity
-    const buyVendor = vendor > 0 && (auction === null || vendor <= auction)
-    const totalCopper = buyVendor ? vendor : auction
-    if (totalCopper === null) cost = null
-    else if (cost !== null) cost += totalCopper
-    reagents.push({item, quantity, totalCopper, ...(buyVendor ? {src: 'Owner vendor observations', as_of: null}
-      : p ? {src: p.source, house: p.house, ...priceAge(p, now)} : {})})
-  }
-  return {recipeId: recipe.id ?? recipe.spell, cost, reagents}
-}
 
 // The gear tuple has no bind column. ItemInfo can arrive independently of
 // vendor price in a price read or an owner loot event. A bound inventory copy
@@ -91,64 +28,103 @@ function gearBindings(items, character, saved, snapshot) {
   return observations
 }
 
-export const canQuoteGear = binding => binding !== 'BoP' && binding !== 'restricted'
+const canQuoteGear = binding => binding !== 'BoP' && binding !== 'restricted'
 
-function gearListing(price, now) {
-  if (!(price?.copper > 0) || !(Date.parse(price.seen) <= now * 1000)) return false
-  // The public adapter already checked house selection, freshness and supply.
-  if (price.estimate === 'public_median') return true
-  if (price.ageSeconds != null) return price.ageSeconds <= 86400 && price.unitsAtLowest > 0 && price.totalUnits > 0
-  // Auctionator's house-tagged reads supply a day and a minimum, without depth.
-  return price.ageDays != null && price.ageDays >= 0 && price.ageDays <= 1
+// Carry candidates only across this request's asynchronous public cache read.
+// Only the selected upgrades enter the response.
+const queries = new WeakMap()
+export const preRaidQuery = result => queries.get(result)
+export function bindPreRaid(from, to, render) {
+  const query = queries.get(from)
+  if (query) queries.set(to, render ? {...query, render} : query)
+  return to
+}
+
+const byGain = (a, b) => b.gain - a.gain || a.item - b.item
+
+function selectUpgrades(slots, gear, bindings, facts, listings, ranked, now) {
+  const pieces = [], farmInstead = [], requiresPvpRank = []
+  let twoHand = false
+  for (const {group, slot, current, upgrades} of slots) {
+    const baseline = [...current]
+    const paired = group === 'finger' || group === 'trinket'
+    while (baseline.length < (paired ? 2 : 1)) baseline.push({itemLevel: 0})
+    baseline.sort((a, b) => a.itemLevel - b.itemLevel)
+    const detail = ({item, name, gain, sourceKind, source, quest}) => ({slot, item, name, gain, sourceKind,
+      ...(source ? {source} : {}), ...(quest ? {quest} : {}), ...bindings.get(item)})
+    if (!ranked && !(twoHand && group === 'off')) {
+      const listed = upgrades.filter(r => listings[r.item]).sort((a, b) =>
+        b.gain - a.gain || listings[a.item].copper - listings[b.item].copper || a.item - b.item)
+      for (const row of listed) {
+        const before = baseline.shift()
+        if (!before || !(row.itemLevel > before.itemLevel)) break
+        const p = listings[row.item]
+        if (gear.items[row.item][6] === 'Two-Hand') twoHand = true
+        pieces.push({...detail(row), replaces: before.item ?? null, gain: row.itemLevel - before.itemLevel,
+          ...(bindings.has(row.item) ? {} : {binding: 'unknown', buyableFromListing: true}),
+          buyCopper: p.copper, choice: 'auction', auction: {src: p.source, house: 'faction', ...priceAge(p, now),
+            ...(p.selection ? {selection: p.selection} : {})}})
+      }
+    }
+    // Alternative acquisitions do not consume a purchase slot. Keep the best
+    // dungeon, quest and vendor option independently so one cannot hide another.
+    const routes = new Set()
+    for (const row of [...upgrades].sort((a, b) => b.gain - a.gain)) {
+      if (row.owned || row.route === 'market') continue
+      if (row.route === 'pvp') {
+        requiresPvpRank.push(detail(row))
+        continue
+      }
+      if (routes.has(row.route)) continue
+      routes.add(row.route)
+      const cost = row.route === 'vendor' && facts[row.item]?.buy
+      farmInstead.push({...detail(row), ...(cost > 0 ? {vendorCopper: cost} : {})})
+    }
+  }
+  return {pieces, farmInstead: farmInstead.sort(byGain), requiresPvpRank: requiresPvpRank.sort(byGain)}
 }
 
 export function preRaidEstimate(out, input, now) {
   if (out.status === 'unknown' || out.upgradeStatus === 'unknown' || !out.slots) return out
-  const {snapshot, live, owner, gear, planPrices} = input
+  const {snapshot, live, owner, gear} = input
   const c = live?.characters?.[owner], saved = snapshot?.characters?.find(row => row.id === owner)
+  const {character, level, sources, slots} = out
+  const ranked = !!sources.items.spec
   const facts = vendorFacts(c, saved, snapshot)
-  const ranked = !!out.sources.items.spec
-  const selected = targets(out.slots, ranked, gear)
-  const recipes = recipesForPieces(selected, input, now)
-  const wanted = selected.map(row => row.item)
-  const bindings = gearBindings(new Set(wanted), c, saved, snapshot)
-  for (const rows of recipes.values()) for (const x of rows) for (const [item] of x.mats) wanted.push(item)
-  const book = planBook(priceBook(c, snapshot, saved, now, 'faction', wanted), planPrices)
-  const reserved = new Map()
-  let subtotal = 0, missing = 0, nonMarketPieces = 0
-  const pieces = selected.map(row => {
-    const {item, name, slot, replaces, gain, sourceKind, source, quest, needsLevel} = row
-    const evidence = bindings.get(item) ?? {binding: 'unknown'}
-    const price = canQuoteGear(evidence.binding) && gearListing(book[item], now) ? book[item] : null
-    const used = reserved.get(item) ?? 0
-    const full = auctionCost(price, used + 1)
-    const buyCopper = full === null ? null : full - auctionCost(price, used)
-    const craft = recipes.get(item)?.map(recipe => craftQuote(recipe, book, facts, reserved, now))
-      .sort((a, b) => (a.cost ?? Infinity) - (b.cost ?? Infinity))[0]
-    const craftCopper = craft?.cost ?? null
-    const choice = craftCopper !== null && (buyCopper === null || craftCopper < buyCopper) ? 'craft'
-      : buyCopper !== null ? 'auction' : null
-    if (choice === 'craft') {
-      subtotal += craftCopper
-      for (const m of craft.reagents) if (m.house) reserved.set(m.item, (reserved.get(m.item) ?? 0) + m.quantity)
-    } else if (choice === 'auction') {
-      subtotal += buyCopper
-      reserved.set(item, (reserved.get(item) ?? 0) + 1)
-    } else if (canQuoteGear(evidence.binding) || recipes.has(item)) missing++
-    else nonMarketPieces++
-    return {slot, replaces, item, name, gain, ...evidence,
-      ...(evidence.binding === 'unknown' && buyCopper !== null ? {buyableFromListing: true} : {}), sourceKind, source, ...(quest ? {quest} : {}),
-      ...(needsLevel ? {needsLevel} : {}), buyCopper, ...(price ? {auction: {src: price.source, house: price.house, ...priceAge(price, now)}} : {}),
-      ...(recipes.has(item) ? {craftCopper, ...(craft ? {recipeId: craft.recipeId, reagents: craft.reagents} : {recipeUnavailable: true})} : {}), choice}
-  })
-  const {character, level, sources} = out
-  const unknownSlots = ranked ? [] : out.slots.filter(s => s.current.some(x => !(x.itemLevel > 0))).map(s => s.slot)
-  const unpricedPieces = missing + nonMarketPieces
-  const pricedPieces = pieces.length - unpricedPieces
-  return {character, level, sources, preRaid: {estimate: true, pieces, ...(unknownSlots.length ? {unknownSlots} : {}),
-    totalCopper: pricedPieces || (!pieces.length && !unknownSlots.length) ? subtotal : null,
-    pricedSubtotalCopper: subtotal, pricedPieces, unpricedPieces, missingPrices: missing, nonMarketPieces,
-    recipeSource: 'Owner profession window',
-    ...(ranked ? {comparison: 'Captured spec ranks only. Check required levels and weapon compatibility.'} : {}),
-    note: 'ForeverLink estimate for priced pieces only. Each uses the cheaper of an auction listing and one craft, excluding labor. Unpriced pieces include non-market rewards. A listing shows availability without confirming bind type. Check stats and availability in game.'}}
+  const items = new Set(slots.flatMap(s => s.upgrades.map(r => r.item)))
+  const bindings = gearBindings(items, c, saved, snapshot)
+  const ids = ranked ? [] : slots.flatMap(s => s.upgrades)
+    .filter(r => r.route !== 'pvp' && canQuoteGear(bindings.get(r.item)?.binding))
+    .sort((a, b) => Number(b.route === 'market') - Number(a.route === 'market') || byGain(a, b))
+    .map(r => r.item)
+  const own = factionListings(c, snapshot, saved, now, ids)
+  const unknownSlots = ranked ? [] : slots.filter(s => s.current.some(x => !(x.itemLevel > 0))).map(s => s.slot)
+
+  function rank(market) {
+    // A newer complete snapshot also supersedes an older positive observation
+    // when an item has sold out. A partial cache can only supersede known IDs.
+    const newer = market && market.at > (own.at ?? 0)
+    const listings = newer && market.complete ? {} : {...own.listings}
+    if (newer) for (const id of ids) {
+      if (market.absent?.has(id)) delete listings[id]
+      if (market.prices[id]) listings[id] = market.prices[id]
+    }
+    const groups = selectUpgrades(slots, gear, bindings, facts, listings, ranked, now)
+    const {pieces, farmInstead} = groups
+    const subtotal = pieces.reduce((sum, row) => sum + row.buyCopper, 0)
+    const vendorPieces = farmInstead.filter(row => row.vendorCopper > 0).length
+    return {estimate: true, ...groups, ...(unknownSlots.length ? {unknownSlots} : {}),
+      totalCopper: pieces.length ? subtotal : null, pricedSubtotalCopper: subtotal,
+      pricedPieces: pieces.length, vendorPieces, unpricedPieces: farmInstead.length - vendorPieces,
+      ...(newer ? {market: market.stamp} : own.at ? {market: {src: 'Owner faction scan', as_of: new Date(own.at * 1000).toISOString()}} : {}),
+      ...(!(level > 0) && !ranked ? {reason: 'The character level is missing. Cannot verify which upgrades are equippable.'}
+        : ranked ? {comparison: 'Captured ranks lack item levels and level requirements. No purchase can be verified.'}
+        : !pieces.length ? {reason: own.at || newer ? 'No eligible upgrades were listed in the latest available faction data.'
+          : 'No recent faction listings available. Check the faction auction house or capture a full scan.'} : {}),
+      note: 'ForeverLink estimate. The total covers one listed upgrade per equipped position at the observed minimum buyout. ' +
+        'Check listing age and stats before buying. Farm or quest instead where shown. Vendor costs and PvP rank rewards are separate.'}
+  }
+  const preRaid = rank()
+  if (ids.length) queries.set(preRaid, {ids, rank})
+  return {character, level, sources, preRaid}
 }

@@ -956,7 +956,7 @@ await runtime(async f => {
   outboundService: (request) => fakeBlizzard(request),
 })
 
-await runtime(async f => {
+await test('a detected faction snapshot prices pre-raid upgrades beyond the display limit', () => runtime(async f => {
   const account = await f.signUp()
   const scanAt = Math.floor(Date.now() / 1000) - 2
   const prices = Object.fromEntries(Array.from({length: 20}, (_, i) => [500 + i, [100 + i, 1, 1, 100 + i]]))
@@ -995,6 +995,21 @@ await runtime(async f => {
   assert.equal(busy.listingCount, 185_000)
   assert.equal(busy.totalQuantity, 255_000)
   assert.equal(busy.commodity, true)
+  // The only public upgrade is below both the slot shortlist and normal quote limit.
+  const gear = Object.fromEntries(Array.from({length: 36}, (_, i) =>
+    [865 + i, ['Fixture Hat', 3, 80 - i, 40, 4, 1, 'Head', '世界掉落', 0, 0]]))
+  assert.equal((await f.put('/questdb', account.upload_token, {quests: {}, npcs: {},
+    gear: {version: 7, items: gear, rank: {}}})).status, 204)
+  const id = fixtures.a.characters[0].id
+  const sec = data => ({eventTime: scanAt, source: 'general.log', data})
+  assert.equal((await f.put('/live', account.upload_token, {version: 1, currentCharacter: id,
+    updatedAt: scanAt, characters: {[id]: {sections: {player: sec({level: 40, class: 'HUNTER'}),
+      equip: sec({items: [[1, 101, {itemLevel: 30}]]})}}}})).status, 204)
+  const {result} = await (await f.mcp(token, 'tools/call', {name: 'equipment',
+    arguments: {view: 'upgrades', where: 'pre-raid', slot: 'head'}})).json()
+  assert.deepEqual(result.structuredContent.preRaid.pieces.map(p => p.item), [900])
+  assert.equal(result.structuredContent.preRaid.totalCopper, 75)
+  assert.deepEqual(result.structuredContent.preRaid, JSON.parse(result.content[0].text).preRaid)
 }, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {
   durableObjects: auctionBindings,
   outboundService: async request => {
@@ -1019,7 +1034,7 @@ await runtime(async f => {
     }
     return Response.json(commodity ? {auctions} : {id, auctions})
   },
-})
+}))
 
 await runtime(async f => {
   const account = await f.signUp()

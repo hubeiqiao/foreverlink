@@ -210,7 +210,7 @@ export class CloudAccount extends DurableObject {
 
   async #cachedCnPublicMarket(request) {
     const {key, selection} = this.#cnSelection(request)
-    const row = await cnAuctionCoordinator(this.env).cnCachedMarket(key, request.items)
+    const row = await cnAuctionCoordinator(this.env).cnCachedMarket(key, request.items, false, request.gear)
     return row ? [{...row, selection}] : []
   }
 
@@ -236,7 +236,7 @@ export class CloudAccount extends DurableObject {
     return row ? [{...row, selection: next.selection}] : []
   }
 
-  async #readPublicMarket({keys, items, days, owner, market: realm, scans, sell}) {
+  async #readPublicMarket({keys, items, days, owner, market: realm, scans, sell, gear}) {
     if (!publicAuctionsEnabled(this.env)) return []
     const market = auctionCoordinator(this.env)
     const selected = await Promise.all(keys.map(async fallback => {
@@ -262,7 +262,7 @@ export class CloudAccount extends DurableObject {
       }
       return {key: stored?.detected ?? fallback, selection: stored?.detected ? 'detected from your scan' : 'assumed'}
     }))
-    const quotes = await market.market(selected.map(row => row.key), items, days, sell)
+    const quotes = await market.market(selected.map(row => row.key), items, days, gear ? 'gear' : sell)
     return quotes.map(row => ({...row, selection: selected.find(choice => choice.key === row.key)?.selection ?? 'assumed'}))
   }
 

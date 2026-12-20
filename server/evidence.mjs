@@ -331,7 +331,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   if (out.preRaid || (out.leveling && out.shoppingList)) {
     const normalized = visit(out, evidence, Infinity)
     const {leveling, shoppingList} = normalized
-    const fields = normalized.preRaid ? [[normalized.preRaid, 'pieces']] : [[leveling, 'steps'], [shoppingList, 'items'], [shoppingList, 'unpriced'],
+    const fields = normalized.preRaid ? ['pieces', 'farmInstead', 'requiresPvpRank']
+      .filter(key => Array.isArray(normalized.preRaid[key])).map(key => [normalized.preRaid, key])
+      : [[leveling, 'steps'], [shoppingList, 'items'], [shoppingList, 'unpriced'],
       [shoppingList, 'stockUsed'], [normalized, 'intermediates']].filter(([group, key]) => Array.isArray(group[key]))
     const lists = fields.map(([group, key]) => group[key])
     const total = lists.reduce((sum, rows) => sum + rows.length, 0)
