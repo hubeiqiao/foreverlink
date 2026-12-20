@@ -144,7 +144,7 @@ export const rateLimited = (error, message, seconds, headers) => fail(429, error
 export const liveInterval = env => integer(env.CLOUD_LIVE_INTERVAL_SECONDS, 30, 600, 30)
 export const idleLiveInterval = 600
 export const socketLiveLimit = (1 << 20) - 1
-export const questionLimit = env => integer(env.CLOUD_DAILY_QUESTIONS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 240)
+export const questionLimit = env => integer(env.CLOUD_DAILY_QUESTIONS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 600)
 export const protocolLimit = env => integer(env.CLOUD_DAILY_PROTOCOL, 1, 100_000, 2_000)
 export const uploadLimit = env => integer(env.CLOUD_DAILY_UPLOADS ?? env.CLOUD_DAILY_REQUESTS, 1, 100_000, 8192)
 // Three times the 138 MiB heavy-day estimate, rounded up to the next 64 MiB.

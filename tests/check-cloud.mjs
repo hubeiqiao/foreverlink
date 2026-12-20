@@ -2298,13 +2298,13 @@ await test('only the allowlisted account exceeds the normal question, upload and
   for (const [account, id, elevated] of [[normal, normal.account_id, false], [owner, exemptId, true]]) {
     assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, 204)
     const stub = await f.account(id)
-    await stub.expire('usage', {read: 239, upload: 8192, bytes: 448 << 20})
+    await stub.expire('usage', {read: 599, upload: 8192, bytes: 448 << 20})
     const tokens = await f.link(account, client)
     const call = view => f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view}}, exemptId)
     assert.equal((await call('sources')).status, 200)
     assert.equal((await call('status')).status, elevated ? 200 : 429)
     assert.equal((await f.put('/snapshot', account.upload_token, fixtures.a)).status, elevated ? 204 : 429)
-    assert.equal((await stub.inspect()).data.usage.read, elevated ? 241 : 240)
+    assert.equal((await stub.inspect()).data.usage.read, elevated ? 601 : 600)
   }
   const stub = await f.account(exemptId)
   await stub.expire('usage', {upload: 16384})
