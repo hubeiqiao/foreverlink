@@ -10,14 +10,23 @@ const token = /\b(?:hakkari bijous?|(?:zulian|razzashi|hakkari|gurubashi|vilebra
 const raidQuests = new Set([7787, 8751, 8756]) // MC bindings and two AQ reputation turn-ins
 const raidRewards = [19019, 21200, 21205] // rank-only captures omit the quest ID
 const raidCrafts = [22652, 22654, 22655, 22658, 19162] // Naxx recipes/runes and MC leather
-const rankRewards = new Set([16468, 16467, 16462, 18833]) // rank vendor without a currency field
+const allianceRewards = new Set([16468, 16467, 16462, 18833]) // rank vendor without a currency field
+const raidOnly = [22736] // Naxxramas, per the owner's 60773d8 review of an unidentified drop
 const raidGate = /\b(?:brood of nozdormu|signet ring of the bronze dragonflight|bindings of the windseeker|frozen runes?|core leather)\b|诺兹多姆的子嗣|青铜龙军团的徽记之戒|逐风者禁锢之颅|冰冻符文|熔火犬皮/i
-const rankLabel = /\b(?:(?:field )?marshal|grand marshal|high warlord|warlord|general|lieutenant commander|blood guard|knight[- ](?:captain|lieutenant)|legionnaire|champion)(?:['’]s)\s|\bpvp\s+rank\b|军衔|軍銜|(?:大元帅|元帅|高阶督军|督军|将军|少校|骑士队长|中尉|勇士|军团士兵|血卫士)的/i
+// Match possessive item names and standalone vendor titles. A title inside
+// a longer boss name (e.g. a name ending in 将军) does not identify a reward.
+const allianceRank = /(?:^|[|·])\s*(?:(?:(?:field |grand )?marshal|lieutenant commander|knight[- ](?:captain|lieutenant))(?:['’]s\s|$)|(?:大?元[帅帥]|少校|[骑騎]士[队隊][长長]|中尉)(?:的|$))/i
+const hordeRank = /(?:^|[|·])\s*(?:(?:(?:high )?warlord|general|blood guard|legionnaire|champion)(?:['’]s\s|$)|(?:(?:高[阶階])?督[军軍]|[将將][军軍]|勇士|[军軍][团團]士兵|血[卫衛]士)(?:的|$))/i
+const rankLabel = /\bpvp\s+rank\b|[军軍][衔銜]/i
+const side = value => /^(?:alliance|联盟|聯盟|ally|a)$/i.test(value) ? 'alliance'
+  : /^(?:horde|部落|h)$/i.test(value) ? 'horde' : null
+const unknownDrop = /^(?:(?:boss\s*)?(?:drop|loot)|(?:首[领領]|物品)?掉落|(?:unknown(?: source| drop| boss)?|no source|n\/a)|未知(?:[来來]源|掉落|首[领領])?|[来來]源未知|[?？-]+)$/i
 const pattern = /^(?:pattern|plans|schematic|design|recipe|formula|图样|设计图|结构图|配方|公式)\s*[:：]\s*(.+)$/i
 const normalized = value => value.trim().toLowerCase()
 
-export function preRaidSources(db, gear, snapshot, character, saved) {
+export function preRaidSources(db, gear, snapshot, character, saved, armoryFaction) {
   const sections = character?.sections
+  const faction = side(sections?.player?.data?.faction) ?? side(saved?.faction) ?? side(armoryFaction)
   const raids = new Set(), dungeons = new Set()
   for (const {name, raid} of sections?.lockouts?.data?.lockouts ?? []) {
     if (name && typeof raid === 'boolean') (raid ? raids : dungeons).add(name)
@@ -31,7 +40,7 @@ export function preRaidSources(db, gear, snapshot, character, saved) {
   const raid = value => raidSource(value) || observed(value, raids)
   const dungeon = value => dungeonSource(value) || observed(value, dungeons)
   // Despite its name, knowledge.raids also contains dungeon loot tables.
-  const raidItems = new Set([...raidRewards, ...raidCrafts]), dungeonItems = new Set()
+  const raidItems = new Set([...raidRewards, ...raidCrafts, ...raidOnly]), dungeonItems = new Set()
   for (const [name, row] of Object.entries(snapshot?.knowledge?.raids ?? {})) {
     const index = raid(name) ? raidItems : dungeon(name) ? dungeonItems : null
     if (index) for (const item of row.items ?? []) index.add(item)
@@ -116,9 +125,20 @@ export function preRaidSources(db, gear, snapshot, character, saved) {
     if (labels.some(raidText)) return null
     const ids = rewards.get(item)
     if (quest ? raidQuest(quest) : ids?.length && ids.every(id => raidQuest(id))) return null
-    if (rankRewards.has(item) || [...labels, ...names(item)].some(s => rankLabel.test(s))) return 'pvp'
+    const text = [...labels, ...names(item)]
+    const alliance = allianceRewards.has(item) || text.some(s => allianceRank.test(s))
+    const horde = text.some(s => hordeRank.test(s))
+    if (alliance || horde || text.some(s => rankLabel.test(s))) {
+      // Unresolved or contradictory rank labels must not fall through to a
+      // gold vendor, an auction listing or the opposite faction's shortlist.
+      const a = alliance || text.some(s => /\balliance\b|[联聯]盟/i.test(s))
+      const h = horde || text.some(s => /\bhorde\b|部落/i.test(s))
+      return a !== h && (a ? 'alliance' : 'horde') === faction ? 'pvp' : null
+    }
     if (quest || labels.some(s => /任务奖励|任務獎勵|\bquest\b/i.test(s))) return 'quest'
     if (labels.some(s => /商人|商店|\bvendor\b/i.test(s))) return 'vendor'
+    // The mixed loot index alone does not establish a named acquisition source.
+    if (!labels.some(s => s.split(/[|·]/).some(part => part.trim() && !unknownDrop.test(part.trim())))) return null
     if (dungeonItems.has(item) || labels.some(dungeon)) return 'drop'
     // A bare zone and boss is not enough to establish a dungeon source.
     if (labels.some(s => /首领掉落|首領掉落|boss\s*(?:drop|loot)/i.test(s))) return null

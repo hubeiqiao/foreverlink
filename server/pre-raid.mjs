@@ -41,47 +41,53 @@ export function bindPreRaid(from, to, render) {
 }
 
 const byGain = (a, b) => b.gain - a.gain || a.item - b.item
+const byValue = (a, b) => b.gainPerGold - a.gainPerGold || byGain(a, b)
+const byArmor = (a, b) => Number(!!a.armorFallback) - Number(!!b.armorFallback)
+const pvpLimit = 5
 
-function selectUpgrades(slots, gear, bindings, facts, listings, ranked, now) {
+function selectUpgrades(slots, gear, bindings, facts, listings, ranked, level, now) {
   const pieces = [], farmInstead = [], requiresPvpRank = []
   let twoHand = false
   for (const {group, slot, current, upgrades} of slots) {
-    const baseline = [...current]
-    const paired = group === 'finger' || group === 'trinket'
-    while (baseline.length < (paired ? 2 : 1)) baseline.push({itemLevel: 0})
-    baseline.sort((a, b) => a.itemLevel - b.itemLevel)
-    const detail = ({item, name, gain, sourceKind, source, quest}) => ({slot, item, name, gain, sourceKind,
-      ...(source ? {source} : {}), ...(quest ? {quest} : {}), ...bindings.get(item)})
+    const detail = ({item, name, gain, armor, armorFallback, preferredArmor, sourceKind, source, quest}) => ({
+      slot, item, name, gain, ...(armor ? {armor} : {}), ...(armorFallback ? {armorFallback, preferredArmor} : {}),
+      sourceKind, ...(source ? {source} : {}), ...(quest ? {quest} : {}), ...bindings.get(item)})
     if (!ranked && !(twoHand && group === 'off')) {
-      const listed = upgrades.filter(r => listings[r.item]).sort((a, b) =>
-        b.gain - a.gain || listings[a.item].copper - listings[b.item].copper || a.item - b.item)
-      for (const row of listed) {
-        const before = baseline.shift()
-        if (!before || !(row.itemLevel > before.itemLevel)) break
+      // gearUpgrades measures rings and trinkets against the weaker position.
+      // Keep one purchase for the named slot, even if both positions are weak.
+      const paired = group === 'finger' || group === 'trinket'
+      const before = current.length < (paired ? 2 : 1) ? null : [...current].sort((a, b) => a.itemLevel - b.itemLevel)[0]
+      const weak = !before || before.itemLevel <= level / 2
+      let best
+      for (const row of upgrades) {
         const p = listings[row.item]
-        if (gear.items[row.item][6] === 'Two-Hand') twoHand = true
-        pieces.push({...detail(row), replaces: before.item ?? null, gain: row.itemLevel - before.itemLevel,
-          ...(bindings.has(row.item) ? {} : {binding: 'unknown', buyableFromListing: true}),
+        if (!p || (!weak && row.gain < 3)) continue
+        const candidate = {...row, gainPerGold: row.gain * 10000 / p.copper}
+        if (!best || (byArmor(candidate, best) || byValue(candidate, best)) < 0) best = candidate
+      }
+      if (best) {
+        const p = listings[best.item]
+        if (gear.items[best.item][6] === 'Two-Hand') twoHand = true
+        pieces.push({...detail(best), replaces: before?.item ?? null, gainPerGold: best.gainPerGold,
+          ...(bindings.has(best.item) ? {} : {binding: 'unknown', buyableFromListing: true}),
           buyCopper: p.copper, choice: 'auction', auction: {src: p.source, house: 'faction', ...priceAge(p, now),
             ...(p.selection ? {selection: p.selection} : {})}})
       }
     }
-    // Alternative acquisitions do not consume a purchase slot. Keep the best
-    // dungeon, quest and vendor option independently so one cannot hide another.
-    const routes = new Set()
-    for (const row of [...upgrades].sort((a, b) => b.gain - a.gain)) {
-      if (row.owned || row.route === 'market') continue
-      if (row.route === 'pvp') {
-        requiresPvpRank.push(detail(row))
-        continue
-      }
-      if (routes.has(row.route)) continue
-      routes.add(row.route)
-      const cost = row.route === 'vendor' && facts[row.item]?.buy
-      farmInstead.push({...detail(row), ...(cost > 0 ? {vendorCopper: cost} : {})})
+    // Compare all farm sources together. Preserve the captured spec order
+    // when the in-game shortlist has no measured item levels.
+    const alternatives = upgrades.filter(r => !r.owned && r.route !== 'market')
+    if (!ranked) alternatives.sort((a, b) => byArmor(a, b) || byGain(a, b))
+    const farm = alternatives.find(r => r.route !== 'pvp')
+    if (farm) {
+      const cost = farm.route === 'vendor' && facts[farm.item]?.buy
+      farmInstead.push({...detail(farm), ...(cost > 0 ? {vendorCopper: cost} : {})})
     }
+    const pvp = alternatives.find(r => r.route === 'pvp')
+    if (pvp) requiresPvpRank.push(detail(pvp))
   }
-  return {pieces, farmInstead: farmInstead.sort(byGain), requiresPvpRank: requiresPvpRank.sort(byGain)}
+  return {pieces: pieces.sort(byValue), farmInstead: farmInstead.sort(byGain),
+    requiresPvpRank: requiresPvpRank.sort(byGain).slice(0, pvpLimit)}
 }
 
 export function preRaidEstimate(out, input, now) {
@@ -109,7 +115,7 @@ export function preRaidEstimate(out, input, now) {
       if (market.absent?.has(id)) delete listings[id]
       if (market.prices[id]) listings[id] = market.prices[id]
     }
-    const groups = selectUpgrades(slots, gear, bindings, facts, listings, ranked, now)
+    const groups = selectUpgrades(slots, gear, bindings, facts, listings, ranked, level, now)
     const {pieces, farmInstead} = groups
     const subtotal = pieces.reduce((sum, row) => sum + row.buyCopper, 0)
     const vendorPieces = farmInstead.filter(row => row.vendorCopper > 0).length
@@ -121,8 +127,9 @@ export function preRaidEstimate(out, input, now) {
         : ranked ? {comparison: 'Captured ranks lack item levels and level requirements. No purchase can be verified.'}
         : !pieces.length ? {reason: own.at || newer ? 'No eligible upgrades were listed in the latest available faction data.'
           : 'No recent faction listings available. Check the faction auction house or capture a full scan.'} : {}),
-      note: 'ForeverLink estimate. The total covers one listed upgrade per equipped position at the observed minimum buyout. ' +
-        'Check listing age and stats before buying. Farm or quest instead where shown. Vendor costs and PvP rank rewards are separate.'}
+      note: 'ForeverLink estimate. One listed upgrade per slot, preferring class armor then item levels per gold. ' +
+        'Minimum +3 unless empty or equipped item level is at most half the character level. Check quote age and stats. ' +
+        'Farm alternatives and the top five eligible PvP rank rewards are outside the auction total.'}
   }
   const preRaid = rank()
   if (ids.length) queries.set(preRaid, {ids, rank})

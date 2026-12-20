@@ -107,6 +107,24 @@ function usable(row, job) {
   return cls === 4 ? can.a.includes(sub) : can.w.includes(sub)
 }
 
+// Apply proficiency changes to body armor only. Weapon subclasses share
+// numeric IDs with armor, so they must stay on the class's weapon table.
+const bodyArmor = new Set(['Head', 'Shoulder', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands'])
+const weaponSlots = new Set(['One-Hand', 'Two-Hand', 'Main Hand', 'Off Hand', 'Ranged', 'Thrown'])
+function preRaidFit(row, job, level, zh) {
+  const [, , , , cls, sub, slot] = row
+  // usable() already checked the class mask and subclass proficiency.
+  if (weaponSlots.has(slot)) return cls === 2 ? {} : null
+  if (cls !== 4) return null
+  if (!bodyArmor.has(slot)) return {}
+  const preferred = job === 'WARRIOR' || job === 'PALADIN' ? (level >= 40 ? 4 : 3)
+    : job === 'HUNTER' || job === 'SHAMAN' ? (level >= 40 ? 3 : 2)
+    : job === 'ROGUE' || job === 'DRUID' ? 2 : 1
+  if (!(sub >= 1 && sub <= preferred)) return null
+  const types = zh ? ARMOR_ZH : ARMOR_EN
+  return {armor: types[sub], ...(sub < preferred ? {armorFallback: true, preferredArmor: types[preferred]} : {})}
+}
+
 const gearIndexes = new WeakMap()
 
 export function primeGearIndex(gear) {
@@ -267,6 +285,8 @@ export const IN_GAME_GEAR = 'DungeonsForeverGear (in game)'
 function rankedOptions(advice, group, current, owned, name, source, args, eligible) {
   const {spec, slots} = advice.data
   const rows = slots[group] ?? []
+  // The short in-game ranking lacks the weapon subclass needed to verify proficiency.
+  if (eligible && ['main', 'off', 'ranged'].includes(group)) return []
   const equipped = current.map(item => item.item)
   const capacity = group === 'finger' || group === 'trinket' ? 2 : 1
   const worst = current.length < capacity ? Infinity : Math.max(...current.map(item => item.bis?.[spec] ?? Infinity))
@@ -395,7 +415,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const addonJob = p?.class ?? snapChar?.job
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
-  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar, snapChar)
+  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar, snapChar, armory?.data?.faction)
   const advice = !gear?.items && !listings && activeGearAdvice(liveChar, addonJob)
   const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang, false, !preRaid)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
@@ -525,10 +545,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     // Keep every measurable candidate until the auction join. The ordinary
     // spec shortlist and value view each have their own unrelated display caps.
     if (preRaid) {
+      const fit = preRaidFit(r, job, level, zh)
+      if (!fit) continue
       const route = eligible(item, r[7], quest)
       if (!route) continue
       const candidates = bySlot[g] ??= []
-      candidates.push({item, itemLevel, gain, name: name(item), source: source(itemId, r[7]), route,
+      candidates.push({item, itemLevel, gain, ...fit, name: name(item), source: source(itemId, r[7]), route,
         sourceKind: route === 'market' ? k : route, ...(quest ? {quest} : {})})
       continue
     }

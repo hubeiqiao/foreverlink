@@ -16,18 +16,22 @@ Costs use the faction house and available vendor prices. A single existing publi
 
 Call `equipment` with `{"view":"upgrades","where":"pre-raid"}`. The existing `slot`, `source` and `maxRequiredLevel` arguments can narrow the result. The character's level is always the ceiling. This is ForeverLink's item-level estimate. Check stats and availability in game.
 
-- `preRaid.pieces` contains only listed upgrades. The planner uses the same faction scan, equipment comparison, class mask and proficiencies as `equipment/value`. It checks every usable, unowned positive gain against listings before choosing the largest gain per position. Lower buyout breaks a tie. Each distinct ring or trinket must improve a different position. A selected two-handed weapon suppresses an off-hand purchase. A confirmed binding restriction overrides conflicting listings. A listing can establish availability while leaving `binding` unknown.
-- `totalCopper` sums just the displayed auction choices across all pages. It stays null with a reason if no purchase can be verified. `pricedPieces` counts those purchases. Check each quote's observation time. A day-only minimum, a regional reference and an assumed or neutral house cannot establish availability.
-- `farmInstead` ranks the best non-raid dungeon, quest and vendor alternatives per slot by gain. A captured vendor buy cost appears as `vendorCopper`, including when the item is resold on the AH. Vendor sell values and unverified costs are omitted. `vendorPieces` counts gold quotes and `unpricedPieces` counts alternatives without a gold quote.
-- `requiresPvpRank` lists rank rewards separately. Neither alternative group contributes to the auction total. An in-game shortlist with no measured levels can supply alternatives only. Pass `page.nextOffset` as `offset` with the same arguments for more rows.
+Each group keeps one choice per named slot. Within a group, prefer the best armor type the class can wear at its current level. Warriors and paladins move from mail to plate at 40, hunters and shamans from leather to mail. Rogues and druids prefer leather. Priests, mages and warlocks wear cloth. A lower type appears only if there is no eligible preferred choice in that group. Check `armor`, `armorFallback: true` and `preferredArmor`. Cloaks, necklaces, rings and trinkets are neutral. Weapons use the same class mask and weapon proficiencies as `equipment/value`.
+
+- `preRaid.pieces` contains listed upgrades in descending `gainPerGold` order. Compare item-level gain divided by the buyout in gold after checking listings and armor type. A tie favors the larger gain. Require at least +3 except for an empty position or an equipped item level at most half the character's level. A ring or trinket replaces the weaker position. A selected two-handed weapon suppresses an off-hand purchase. A confirmed binding restriction overrides conflicting listings. A listing can establish availability while leaving `binding` unknown.
+- `totalCopper` sums only the selected auction choices. It stays null with a reason if no purchase can be verified. `pricedPieces` counts those purchases. Check each quote's observation time. A day-only minimum, a regional reference and an assumed or neutral house cannot establish availability.
+- `farmInstead` compares non-raid dungeon, quest and vendor alternatives by gain. A captured vendor buy cost appears as `vendorCopper`, including when the item is resold on the AH. Vendor sell values and unverified costs are omitted. `vendorPieces` counts gold quotes and `unpricedPieces` counts alternatives without a gold quote.
+- `requiresPvpRank` shows up to five of the character's faction rewards, ranked by gain. Use `slot` to focus on a particular slot. Exclude rewards with unresolved or conflicting faction evidence. Both alternative groups stay outside the auction total.
+
+An in-game shortlist without measured levels supplies alternatives in captured rank order. It lacks weapon subclasses, so it cannot verify weapon choices. For unusually long results pass `page.nextOffset` as `offset` with the same arguments.
 
 A full faction scan needs positive supply within 24 hours. The detected Blizzard house uses the latest cached buyouts less than three hours old, with no extra scans or history reads. A newer complete snapshot supersedes older listings, including items that sold out. The detected CN house uses the latest reliable cached collection under 36 hours old. CN coverage is partial, so only an explicit quote or absence supersedes an own observation. Its upstream request limits are unchanged.
 
 ### Dependency evidence
 
-Use the project's instance registry and the character's instance types, loot, quest objectives, turn-ins, prerequisite paths, drop NPCs and captured recipe materials. Raid pattern names are matched to exact product names. Raid dependencies propagate through intermediate crafts even if a recipe cycle is present. A boss drop needs positive dungeon evidence. A reputation reward alone does not establish a reputation prerequisite. Missing recipe or quest links can leave other dependencies unknown.
+Use the project's instance registry and the character's instance types, loot, quest objectives, turn-ins, prerequisite paths, drop NPCs and captured recipe materials. Raid pattern names are matched to exact product names. Raid dependencies propagate through intermediate crafts even if a recipe cycle is present. A drop needs an identifiable source even when a mixed loot index includes it. A boss drop also needs positive dungeon evidence. A reputation reward alone does not establish a reputation prerequisite. Missing recipe or quest links can leave other dependencies unknown.
 
-The following exceptions come from the owner's ForeverLink in-game review of build `916a714`. They cover source details missing from the uploaded gear tuple, including captures without quest IDs. The implementation is in `server/pre-raid-sources.mjs`.
+The following exceptions come from the owner's ForeverLink in-game review of build `916a714` and the indicated follow-up. They cover source details missing from the uploaded gear tuple, including captures without quest IDs. The implementation is in `server/pre-raid-sources.mjs`.
 
 | Evidence from the review | Missing dependency or restriction |
 | --- | --- |
@@ -35,7 +39,8 @@ The following exceptions come from the owner's ForeverLink in-game review of bui
 | Items 21200 and 21205, quests 8751 and 8756 | Bronze Dragonflight rings require Brood of Nozdormu standing earned in Ahn'Qiraj raids. |
 | Items 22652, 22654, 22655 and 22658 | The Glacial crafts require Naxxramas recipes and Frozen Runes. |
 | Item 19162 | The belt requires a Molten Core recipe and Core Leather. |
-| Items 16468, 16467, 16462 and 18833 | The vendor requires PvP rank. A gold field cannot establish eligibility. |
+| Items 16468, 16467, 16462 and 18833 | These Alliance vendor rewards require PvP rank. A gold field cannot establish eligibility. |
+| Item 22736 (review of `60773d8`) | This Naxxramas item can appear as an unidentified drop. Exclude it even if a dungeon table includes it. |
 
 ## Official events alongside prices
 

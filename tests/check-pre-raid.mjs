@@ -17,7 +17,7 @@ function fixture() {
     70105: row('Head', 80, '首领掉落|Onyxia'), 70106: row('Neck', 77, '首领掉落|海加尔山之巅'),
     70107: row('Head', 99, '世界掉落', 4), 70108: row('Feet', 63), 70109: row('Head', 60),
   }}
-  const items = [[70101, 900], [70102, 999], [70103, 9000], [70104, 9999], [70201, 100], [70109, 100]]
+  const items = [[70101, 900], [70102, 999], [70103, 9000], [70104, 9999], [70201, 100], [70109, 1000]]
     .map(([item, p]) => [item, p, 2, 2, p, [[p, 2]]])
   const char = {id, job: 'MAGE', level: 60, faction: 'Alliance'}
   const snapshot = {region: 'US', characters: [char], auctionItems: {vendor: {
@@ -325,7 +325,7 @@ test('unseen IDs follow raid recipe drops, nested reagents, rep objectives and r
   state.snapshot.rep_quests = [{ids: [74208], requirements: [{item: 74103, qty: 1}]}]
   const plan = read(state, {slot: 'head'}).structuredContent.preRaid
   assert.deepEqual(plan.pieces.map(p => p.item), [70101])
-  assert.deepEqual(plan.requiresPvpRank.map(p => p.item), [74006, 74007])
+  assert.deepEqual(plan.requiresPvpRank.map(p => p.item), [74006])
   assert.deepEqual(plan.farmInstead, [])
 })
 
@@ -404,23 +404,26 @@ test('partial CN snapshots replace only observed IDs and preserve other own list
   assert.equal(plan.market.partial, true)
 })
 
-test('all three lists fit the wire budget across pages with a stable purchase total', () => {
+test('many eligible rank rewards in one slot reduce to a single choice without pagination', () => {
   const state = fixture()
   for (let i = 0; i < 120; i++) {
-    state.gear.items[86000 + i] = row('Head', 60 + i, '商人出售|军衔奖励')
+    state.gear.items[86000 + i] = row('Head', 60 + i, '商人出售|联盟军衔奖励')
   }
-  const shown = []
-  let offset = 0
-  do {
-    const result = read(state, {offset})
-    const {preRaid, page} = result.structuredContent
-    assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
-    assert.equal(preRaid.totalCopper, 9900)
-    shown.push(...preRaid.requiresPvpRank.map(row => row.item))
-    if (page?.nextOffset) assert.ok(page.nextOffset > offset)
-    offset = page?.nextOffset
-  } while (offset)
-  assert.equal(new Set(shown).size, 120)
+  const result = read(state)
+  const {preRaid, page} = result.structuredContent
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
+  assert.equal(preRaid.totalCopper, 9900)
+  assert.deepEqual(preRaid.requiresPvpRank.map(row => row.item), [86119])
+  assert.equal(page, undefined)
+})
+
+test('a cheaper helmet can overtake the higher-level one when the scan price changes', () => {
+  const state = fixture()
+  const items = state.live.characters[id].sections.ahScan.data.items
+  items[items.findIndex(row => row[0] === 70109)] = [70109, 100, 2, 2, 100, [[100, 2]]]
+  const result = read(state).structuredContent.preRaid
+  assert.deepEqual(result.pieces.map(row => row.item), [70109, 70103])
+  assert.equal(result.totalCopper, 9100)
 })
 
 test('raid drops identified by an NPC, owner loot or a captured reagent name taint their products', () => {
@@ -450,4 +453,211 @@ test('a vendor alternative keeps its gold cost even when the same item is resold
   const plan = read(state, {slot: 'head'}).structuredContent.preRaid
   assert.equal(plan.totalCopper, 500)
   assert.deepEqual(plan.farmInstead.map(r => [r.item, r.vendorCopper]), [[83001, 200]])
+})
+
+// Fabricated equipment, levels and prices. The four catalog columns after
+// required level are item class, subclass, equip location and source.
+function loadout(job = 'HUNTER', level = 60, faction = 'Alliance') {
+  const gear = {version: 1, items: {}}
+  const items = [], equipment = []
+  const snapshot = {region: 'US', characters: [{id, job, level, faction}]}
+  const c = {sections: {equip: capture({items: equipment}), ahScan: capture({market: 'faction', at: now - 300, items})}}
+  const equip = (slot, ilvl) => equipment.push([slot, 96000 + slot, {itemLevel: ilvl}])
+  function add(item, slot, ilvl, sub, copper, source = '世界掉落', name = 'Fixture ' + slot, cls = 4, mask = 0) {
+    gear.items[item] = [name, 3, ilvl, level, cls, sub, slot, source, 0, mask]
+    if (copper) items.push([item, copper, 1, 1, copper])
+  }
+  const state = assembleState(snapshot, {currentCharacter: id, characters: {[id]: c}}, {gear})
+  return {state, equip, add, plan: extra => read(state, extra).structuredContent.preRaid}
+}
+
+test('armor preference follows class and the level-40 proficiency change in each acquisition group', () => {
+  for (const [job, level, armor] of [
+    ['HUNTER', 60, 'mail'], ['SHAMAN', 40, 'mail'], ['HUNTER', 39, 'leather'], ['SHAMAN', 39, 'leather'],
+    ['WARRIOR', 40, 'plate'], ['PALADIN', 60, 'plate'], ['WARRIOR', 39, 'mail'], ['PALADIN', 39, 'mail'],
+    ['DRUID', 60, 'leather'], ['ROGUE', 60, 'leather'], ['PRIEST', 60, 'cloth'], ['MAGE', 60, 'cloth'], ['WARLOCK', 60, 'cloth'],
+  ]) {
+    const {equip, add, plan} = loadout(job, level)
+    equip(8, 30)
+    const sub = ['misc', 'cloth', 'leather', 'mail', 'plate'].indexOf(armor)
+    for (let i = 1; i <= 4; i++) {
+      add(91000 + i, 'Feet', 55 - i, i, 1000 * i, '专业制作')
+      add(91100 + i, 'Feet', 55 - i, i, null, '首领掉落|黑石深渊')
+      add(91200 + i, 'Feet', 55 - i, i, null, '商人出售', "Marshal's Fixture Boots")
+    }
+    const result = plan()
+    for (const [group, base] of [['pieces', 91000], ['farmInstead', 91100], ['requiresPvpRank', 91200]]) {
+      const choices = result[group]
+      assert.deepEqual(choices.map(r => r.item), [base + sub], job + ' ' + level + ' ' + group)
+      assert.equal(choices[0].armor, armor)
+      assert.ok(!choices[0].armorFallback)
+    }
+  }
+})
+
+test('only available lower armor is flagged, while accessories are neutral and a later public listing restores mail', async () => {
+  const {state, equip, add, plan} = loadout()
+  equip(8, 50)
+  add(92001, 'Feet', 68, 3, null)
+  add(92002, 'Feet', 58, 2, 20000)
+  add(92003, 'Feet', 61, 1, null, '首领掉落|黑石深渊')
+  add(92004, 'Feet', 60, 2, null, '商人出售', '元帅的测试长靴')
+  for (const [i, slot] of ['Back', 'Neck', 'Finger', 'Trinket'].entries()) {
+    add(92010 + i, slot, 55, i ? 0 : 1, 50000)
+  }
+  const result = plan()
+  for (const group of ['pieces', 'farmInstead', 'requiresPvpRank']) {
+    const boots = result[group].find(r => r.slot === 'feet')
+    assert.equal(boots.armorFallback, true)
+    assert.equal(boots.preferredArmor, 'mail')
+  }
+  assert.equal(result.pieces.length, 5)
+  assert.ok(result.pieces.filter(r => r.slot !== 'feet').every(r => !r.armor && !r.armorFallback))
+  const zh = plan({lang: 'zh', slot: 'feet'}).pieces[0]
+  assert.deepEqual([zh.armor, zh.preferredArmor], ['皮甲', '锁甲'])
+  const refreshed = await withPublicMarket(read(state), 'gear_upgrades', args, state, null, async () => [{
+    house: 'faction', region: 'us', selection: 'detected from your scan', observedAt: now * 1000,
+    current: {92001: [80000, 80000, 80000, 1, 1], 92002: [1, 1, 1, 1, 1]}}], now * 1000)
+  const pick = refreshed.structuredContent.preRaid.pieces.find(r => r.slot === 'feet')
+  assert.equal(pick.item, 92001)
+  assert.ok(!pick.armorFallback)
+})
+
+test('gain per gold determines each purchase and the overall order, with a three-level floor', () => {
+  const {equip, add, plan} = loadout()
+  equip(1, 50)
+  equip(5, 48)
+  equip(8, 52)
+  equip(9, 30)
+  add(93001, 'Head', 52, 3, 2800000)
+  add(93002, 'Chest', 50, 3, 950000)
+  add(93003, 'Feet', 69, 3, 1500000)
+  add(93004, 'Feet', 58, 3, 30000)
+  add(93005, 'Wrist', 31, 3, 10000)
+  add(93006, 'Hands', 2, 3, 4000)
+  add(93007, 'Feet', 54, 3, 1)
+  add(93008, 'Chest', 51, 3, 60000)
+  add(93009, 'Chest', 50, 3, null, '任务奖励|测试营地')
+  const result = plan()
+  assert.deepEqual(result.pieces.map(r => [r.item, r.gainPerGold]), [[93006, 5], [93004, 2], [93005, 1], [93008, 0.5]])
+  assert.equal(result.totalCopper, 104000)
+  assert.equal(result.pricedSubtotalCopper, 104000)
+  assert.equal(result.pricedPieces, 4)
+  assert.deepEqual(result.farmInstead.map(r => r.item), [93009])
+})
+
+test('unknown drops are excluded even with mixed loot membership and an apparent listing', () => {
+  const {state, equip, add, plan} = loadout()
+  equip(16, 48)
+  const sources = new Map([[22736, ''], [94001, null], [94002, '掉落|未知'], [94003, 'Unknown'],
+    [94006, '掉落|来源未知'], [94007, 'Unknown drop'], [94008, 'Boss Drop|?']])
+  for (const [item, source] of sources) {
+    add(item, 'One-Hand', 90, 7, 1, source, 'Fixture Sword', 2)
+  }
+  state.snapshot.knowledge = {raids: {UpperBlackrockSpire: {items: [...sources.keys()]}}}
+  add(94004, 'One-Hand', 60, 7, null, '首领掉落|黑石深渊', 'Fixture Sword', 2)
+  add(94005, 'One-Hand', 54, 7, 22000, '世界掉落', 'Fixture Sword', 2)
+  const result = plan()
+  assert.deepEqual(result.farmInstead.map(r => r.item), [94004])
+  assert.deepEqual(result.pieces.map(r => r.item), [94005])
+  assert.equal(result.farmInstead[0].sourceKind, 'drop')
+  assert.ok(result.farmInstead[0].source)
+  state.gear.items[22736][7] = '首领掉落|黑石深渊'
+  assert.deepEqual(plan().farmInstead.map(r => r.item), [94004])
+})
+
+test('standalone rank labels follow the current faction without mistaking a dungeon boss for a title', () => {
+  const {state, equip, add, plan} = loadout()
+  equip(1, 48)
+  add(94501, 'Head', 70, 3, 1, '商人出售|高阶督军')
+  add(94502, 'Head', 68, 3, 1, 'Vendor|Field Marshal')
+  add(94503, 'Head', 60, 3, null, '首领掉落|黑石塔上层·测试将军')
+  add(94504, 'Head', 80, 3, 1, '商人出售|部落军衔', "Marshal's Fixture Helm")
+  for (const [faction, reward] of [['联盟', 94502], ['Horde', 94501]]) {
+    state.live.characters[id].sections.player = capture({faction, class: 'HUNTER', level: 60})
+    const result = plan()
+    assert.deepEqual(result.requiresPvpRank.map(r => r.item), [reward])
+    assert.deepEqual(result.pieces, [])
+    assert.deepEqual(result.farmInstead.map(r => r.item), [94503])
+  }
+})
+
+test('PvP rewards require matching faction, mask and weapon proficiency, then one winner per slot', () => {
+  for (const [side, expected] of [['Alliance', [95005, 95009]], ['Horde', [95001, 95008]], [null, []]]) {
+    const {state, equip, add, plan} = loadout('HUNTER', 60, side)
+    equip(16, 48)
+    equip(18, 50)
+    const weapon = (item, name, ilvl, sub, slot = 'One-Hand', mask) =>
+      add(item, slot, ilvl, sub, 1, '商人出售|军衔奖励', name, 2, mask)
+    weapon(95001, '高阶督军的测试剑', 88, 7)
+    weapon(95002, '将军的测试斧', 85, 0)
+    weapon(95003, '督军的测试长柄武器', 83, 6, 'Two-Hand')
+    weapon(95004, "Grand Marshal's Fixture Mace", 91, 4)
+    weapon(95005, "Marshal's Fixture Axe", 72, 0)
+    weapon(95006, '元帅的测试匕首', 71, 15)
+    weapon(95007, "Grand Marshal's Fixture Sword", 92, 7, 'One-Hand', 1)
+    weapon(95008, "High Warlord’s Fixture Gun", 82, 3, 'Ranged')
+    weapon(95009, '大元帅的测试弓', 70, 2, 'Ranged')
+    weapon(95010, "Field Marshal's Fixture Wand", 95, 19, 'Ranged')
+    weapon(95011, 'Fixture Unknown', 98, 10, 'Two-Hand')
+    weapon(95012, 'Fixture Rapier', 69, 7)
+    state.db.names = {items: {95012: "Grand Marshal's Fixture Rapier"}}
+    const result = plan()
+    assert.deepEqual(result.requiresPvpRank.map(r => r.item), expected)
+    assert.deepEqual(result.pieces, [])
+    assert.deepEqual(result.farmInstead, [])
+  }
+})
+
+test('class proficiency applies to listed and farm weapons and unverified rank-only weapons stay out', () => {
+  for (const [job, valid, invalid] of [['HUNTER', 7, 4], ['ROGUE', 4, 10], ['WARRIOR', 0, 19], ['MAGE', 10, 0],
+    ['PALADIN', 4, 15], ['PRIEST', 15, 7], ['DRUID', 10, 7], ['SHAMAN', 13, 7], ['WARLOCK', 7, 13]]) {
+    const {equip, add, plan} = loadout(job)
+    equip(16, 40)
+    for (const [i, sub] of [valid, invalid].entries()) {
+      const type = sub === 10 ? 'Two-Hand' : 'One-Hand'
+      add(97000 + i, type, 55 + i, sub, 20000, '世界掉落', 'Fixture Weapon', 2)
+      add(97010 + i, type, 60 + i, sub, null, '首领掉落|黑石深渊', 'Fixture Weapon', 2)
+    }
+    const result = plan()
+    assert.deepEqual(result.pieces.map(r => r.item), [97000], job)
+    assert.deepEqual(result.farmInstead.map(r => r.item), [97010], job)
+  }
+  const state = fixture()
+  delete state.gear
+  delete state.db.gear
+  state.live.characters[id].sections.gearAdvice = capture({class: 'MAGE', spec: 'fire', slots: {main: [
+    [97020, 1, '商人出售|联盟军衔奖励'], [97021, 2, '首领掉落|黑石深渊']]}})
+  const result = read(state).structuredContent.preRaid
+  assert.deepEqual(result.requiresPvpRank, [])
+  assert.deepEqual(result.farmInstead, [])
+})
+
+test('a full catalog produces one default-page choice per slot and group and a short PvP list', async () => {
+  const {state, equip, add} = loadout()
+  const slots = ['Head', 'Neck', 'Shoulder', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrist', 'Hands', 'Finger', 'Trinket', 'Back',
+    'One-Hand', 'Off Hand', 'Ranged']
+  for (const [i, slot] of slots.entries()) {
+    const sub = [1, 9, 10, 11].includes(i) ? 1 : i === 14 ? 2 : i >= 12 ? 7 : 3
+    const cls = i >= 12 ? 2 : 4
+    const base = 98000 + 100 * i
+    for (let n = 0; n < 8; n++) {
+      for (const [j, src] of ['世界掉落', '任务奖励|测试营地', '首领掉落|黑石深渊', '商人出售|测试营地', '商人出售|联盟军衔奖励'].entries()) {
+        add(base + 10 * n + j, slot, 56 + n + j, sub, j ? null : 50000, src, 'Synthetic catalog ' + slot + ' ' + n, cls)
+      }
+    }
+  }
+  for (const slot of [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) equip(slot, 50)
+  const response = await dispatchMcp({jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: {name: 'equipment', arguments: args}}, 'https://fixture.example', {}, {state, now})
+  const result = (await response.json()).result
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
+  const {preRaid, page} = result.structuredContent
+  assert.equal(page, undefined)
+  assert.deepEqual([preRaid.pieces.length, preRaid.farmInstead.length, preRaid.requiresPvpRank.length], [15, 15, 5])
+  for (const group of [preRaid.pieces, preRaid.farmInstead, preRaid.requiresPvpRank]) {
+    assert.equal(new Set(group.map(r => r.slot)).size, group.length)
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
+  assert.equal(preRaid.totalCopper, 750000)
 })
