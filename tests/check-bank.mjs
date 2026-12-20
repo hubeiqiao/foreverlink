@@ -61,7 +61,7 @@ test('unread banks are unknown in both views, even in legacy stored documents', 
       live.characters[id].sections.bank = {source: 'savedvariables', eventTime: now - 2, data}
       for (const input of [projectLive(live), live]) {
         const {bank} = read('character', detail, snapshot, input)
-        assert.deepEqual([bank.status, bank.count, bank.as_of], ['unknown', null, null])
+        assert.deepEqual([bank.status, bank.count, bank.as_of, bank.verifiedEmpty], ['unknown', null, null, undefined])
         assert.match(bank.why, /bank/i)
         const stock = read('economy', lookup, snapshot, input)
         assert.deepEqual([stock.status, stock.bank.count, stock.bank.as_of, stock.observedTotal],
@@ -77,7 +77,7 @@ test('an empty BagBrother save cannot displace a live bank, and vice versa', () 
   snapshot.savedUTC['fixture-BagBrother'] = at(now - 1)
   snapshot.characters[0].bank = {6: [], 7: []}
   const kept = read('character', detail, snapshot, live).bank
-  assert.deepEqual([kept.items[0]?.count, kept.as_of], [10, at(now - 30)])
+  assert.deepEqual([kept.items[0]?.count, kept.as_of, kept.verifiedEmpty], [10, at(now - 30), undefined])
   assert.equal(read('economy', lookup, snapshot, live).bank.count, 10)
   snapshot.characters[0].bank = {6: [{slot: 1, id: 2589, count: 2}]}
   snapshot.savedUTC['fixture-BagBrother'] = at(now - 100)
@@ -110,9 +110,10 @@ test('a confirmed empty bank survives projection and its timestamp survives a la
     live.characters[id].sections.bank = {source, eventTime: now - 10, data: {items: [], emptySlots: 196}}
     const projected = projectLive(live)
     const bank = read('character', detail, snapshot, projected).bank
-    assert.deepEqual([bank.items, bank.count, bank.src, bank.as_of], [[], 0, source + '/bank', at(now - 10)])
+    assert.deepEqual([bank.items, bank.count, bank.src, bank.as_of, bank.verifiedEmpty],
+      [[], 0, source + '/bank', at(now - 10), true])
     const stock = read('economy', lookup, snapshot, projected).bank
-    assert.deepEqual([stock.count, stock.src, stock.as_of], [0, source + '/bank', at(now - 10)])
+    assert.deepEqual([stock.count, stock.src, stock.as_of, stock.verifiedEmpty], [0, source + '/bank', at(now - 10), true])
   }
 })
 

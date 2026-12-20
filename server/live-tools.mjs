@@ -1559,7 +1559,9 @@ export function inventoryCapture(snapshot, snapChar, liveChar, kind, now, confir
     : {source: 'savedvariables:BagBrother', savedAt, src: 'SavedVariables:BagBrother/' + kind, as_of: savedAt}
   const freshness = useLive ? sectionFreshness(liveChar, kind, confirmedAt) : {}
   const observedGear = sec?.data?.gear
-  return {counts, meta, freshness, gearMeta, partial: !useLive && partial,
+  // readableBank accepts an empty item list only with the addon's free-slot evidence.
+  const verifiedEmpty = kind === 'bank' && useLive && !rows.length
+  return {counts, meta, freshness, gearMeta, partial: !useLive && partial, verifiedEmpty,
     gear: useLive || !observedGear?.length ? observedGear : matchingGear(observedGear, savedRows)}
 }
 
@@ -1585,6 +1587,7 @@ function matchingGear(gear, saved) {
 
 export const inventoryStamp = capture => ({src: capture?.meta.src ?? null, as_of: capture?.meta.as_of ?? null,
   ...(capture?.partial ? {status: 'partial'} : {}),
+  ...(capture?.verifiedEmpty ? {verifiedEmpty: true} : {}),
   ...(capture?.meta.unresolvedAttachments ? {unresolvedAttachments: capture.meta.unresolvedAttachments} : {}),
   ...capture?.freshness})
 
