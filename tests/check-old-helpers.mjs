@@ -8,7 +8,7 @@ import {liveQuery} from '../server/live-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
-const scenarios = ['craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
+const scenarios = ['recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout',
   'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
 const logs = Object.fromEntries(scenarios.map(name => [name,
@@ -136,6 +136,32 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       assert.deepEqual(data(character.sections), expected, scenario)
       const recipes = data(raw.recipes)
       for (const key of Object.keys(recipes)) if (key.startsWith('!FLK2:')) delete recipes[key]
+      if (scenario === 'recipe-colors') {
+        const sent = requests['/live'].characters.fixture.recipes
+        assert.equal(sent.Foreign, undefined, 'linked trade skill captured')
+        assert.deepEqual(Object.keys(recipes).sort(), ['Alchemy', 'First Aid', '附魔'])
+        for (const [prof, colors] of [['Alchemy', 'oygt'], ['First Aid', 'oygt'], ['附魔', 'yt']]) {
+          const key = '!FLK2:recipeColors'.padEnd(121, '_') + prof
+          const carrier = sent[key]
+          assert.ok(carrier, tag + ' omitted ' + prof)
+          assert.equal(advice(carrier.data).colors, colors)
+          assert.ok(JSON.stringify(carrier.data).length < 400)
+          assert.equal(sent[prof].data.colors, undefined)
+          assert.equal(character.recipes[prof].data.colors, colors)
+          recipes[prof] = {...recipes[prof], colors}
+        }
+        assert.deepEqual(recipes['附魔'].recipes[0].mats, [[88880, 3]])
+        assert.equal(recipes['附魔'].recipes[0].id, 990102)
+        assert.deepEqual(recipes['First Aid'].recipes[0].mats, [[2589, 2]])
+        const at = character.recipes['First Aid'].eventTime
+        const plan = liveQuery(null, live, 'craft_plan', {profession:'First Aid', recipe:'leveling 30', lang:'en'}, at + 10)
+        assert.deepEqual(plan.leveling.steps.map(row => [row.color, row.crafts]), [['orange', 10]])
+        const view = liveQuery(null, live, 'professions', {lang:'en'}, at + 10)
+        assert.deepEqual(view.recipes.Alchemy.recipes.map(row => row.color), ['orange','yellow','green','grey'])
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.equal(local.recipes['附魔'].data.colors, 'yt')
+        assert.ok(!Object.keys(local.recipes).some(k => k.startsWith('!FLK2:recipeColors')))
+      }
       assert.deepEqual(data(character.recipes), recipes, scenario)
       assert.deepEqual(character.client.data, raw.client.data, scenario)
       // combatIdentity is the helper's local combat-log attribution input.
@@ -221,6 +247,18 @@ test('local reads consume the reserved recipe and a failed DFG read clears the p
   const cleared = execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'gear-advice', 'clear'],
     {encoding: 'utf8'}).split('\n').findLast(line => line.includes(gearKey))
   assert.deepEqual(JSON.parse(cleared.split(' ').slice(6).join(' ')).recipes, [{name: 'false'}])
+})
+
+test('recipe colors cannot attach to a different window, skill rank or ordered roster', () => {
+  for (const change of [r => r.eventTime--, r => r.data.rank++, r => r.data.recipes.reverse(),
+    r => { r.data.recipes[0].name = 'Other' }, r => { r.source = 'saved' }]) {
+    const wire = structuredClone(current['recipe-colors']['/live'])
+    change(wire.characters.fixture.recipes['First Aid'])
+    const character = projectLive(wire).characters.fixture
+    assert.equal(character.recipes['First Aid']?.data.colors, undefined)
+    assert.equal(character.recipes.Alchemy.data.colors, 'oygt')
+    assert.doesNotMatch(JSON.stringify(character), /!FLK2:/)
+  }
 })
 
 test('reserved records cannot override native data, inject other sections or expose unprojected text', () => {

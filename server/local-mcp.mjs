@@ -15,7 +15,9 @@ import {mergeSavedBank, readableBank, savedBank} from './bank.mjs'
 import {restoreCraftCooldowns} from './live-schema.mjs'
 import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
-import {craftReportRequested, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
+import {preRaidRequest} from './pre-raid.mjs'
+import {levelingRequest} from './leveling.mjs'
+import {archiveStock, craftReportRequested, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
@@ -140,21 +142,24 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   }
   const alt = args.id !== current && localScope(args.id) === scope ? await load(args.id) : null
   const armory = alt ? undefined : await profile()
-  if (alt && needsMarket.has(name)) alt.market = await readJson(archivePath(args.id + '-market'))
+  if (alt && (needsMarket.has(name) || preRaidRequest(name, args))) alt.market = await readJson(archivePath(args.id + '-market'))
   const knownCharacters = name === 'summary' || name === 'live_status'
     ? [describeCharacter(selected.snapshot, selected.live, selected.identity)] : undefined
   const otherNames = (args.id && args.id !== current && !alt) || armory?.status === 'known' ? [] : undefined
-  if (knownCharacters || otherNames) {
+  const altStock = levelingRequest(name, args) ? [] : null
+  if (altStock && alt) altStock.push(archiveStock(current, selected.snapshot, selected.live, selected.identity))
+  if (knownCharacters || otherNames || altStock) {
     for (const file of (await readdir(stateDir)).sort()) {
       const id = /^character-([a-f0-9]{8}-[a-f0-9]{8})\.json$/.exec(file)?.[1]
       if (localScope(id) !== scope || id === current) continue
       const row = await load(id)
       if (!row) continue
+      if (altStock && id !== alt?.id) altStock.push(archiveStock(id, row.snapshot, row.live, row.identity))
       knownCharacters?.push(describeCharacter(row.snapshot, row.live, row.identity))
       otherNames?.push(observedCharacterName(row.live?.characters?.[id], row.snapshot?.characters?.[0]))
     }
   }
-  return {...(alt ?? selected), current, knownCharacters, otherNames, armory}
+  return {...(alt ?? selected), current, knownCharacters, altStock, otherNames, armory}
 }
 
 const readNews = region => readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null)
@@ -166,11 +171,11 @@ async function readState(name, now, args = {}, renderCard = false, cache) {
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
     (renderCard || (!scalar && loadCatalog(name))) ? readJson(resolve(stateDir, 'catalog.json')) : null,
-    !scalar && needsMarket.has(name) ? readJson(resolve(stateDir, 'live-market.json')) : null,
+    !scalar && (needsMarket.has(name) || preRaidRequest(name, args)) ? readJson(resolve(stateDir, 'live-market.json')) : null,
   ])
   const cloudUpload = name === 'whoami' || name === 'live_status' ? await uploadFailure(currentLive?.cloudTarget) : undefined
   if (currentLive) delete currentLive.cloudTarget
-  const {snapshot, live, market, current, knownCharacters, identity, otherNames, armory} =
+  const {snapshot, live, market, current, knownCharacters, altStock, identity, otherNames, armory} =
     await localSelection(name, args, savedSnapshot, currentLive, currentMarket, cache, renderCard)
   const owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
   let liveState = withMarketCapture(live, market, owner)
@@ -193,7 +198,7 @@ async function readState(name, now, args = {}, renderCard = false, cache) {
   const needsEnchants = !scalar && needsEquipmentNames.has(name) && !catalog?.names?.enchants
   const names = needsNames || needsEnchants ? await readLocalNames() : null
   const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
-  const input = assembleState(snapshot, liveState, db, {farm, combat, histories, news, cloudUpload, current, knownCharacters, identity, otherNames, armory})
+  const input = assembleState(snapshot, liveState, db, {farm, combat, histories, news, cloudUpload, current, knownCharacters, altStock, identity, otherNames, armory})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm

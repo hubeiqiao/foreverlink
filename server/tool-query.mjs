@@ -3,10 +3,12 @@ import {addAddonHints} from './addon-hints.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
 import {classicOrigin, guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
+import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
+import {preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
@@ -348,6 +350,7 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   if (observation) result.characterObservation = observation
   addAddonHints(result, name, args, input, id)
   if (result.sellRecommendations) bindSellPage(out.sellRecommendations, result.sellRecommendations)
+  if (result.leveling && alternativeItems.has(out.leveling)) alternativeItems.set(result.leveling, alternativeItems.get(out.leveling))
   return {...result, ...(!capturedProgress && (!compact || compact === 'cost') && classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
     ...(news ? {recent_changes: news.changes} : {})}
 }
@@ -475,10 +478,15 @@ function queryTool(name, args, input, now, reference = null) {
     return raw
   }
   if (contextToolNames.has(name)) return contextQuery(d, live, name, args, now, db, gear)
-  if (name === 'gear_upgrades') return gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory)
+  if (name === 'gear_upgrades') {
+    const out = gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory)
+    if (preRaidRequest(name, args)) return preRaidEstimate(out, input, now)
+    if (out.slots?.length) out.preRaidGuide = 'For a pre-raid budget, use equipment view upgrades with where "pre-raid".'
+    return out
+  }
   if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
-  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference, input.news)
+  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference, input.news, input)
   if (name === 'summary') {
     const current = live?.characters?.[id]
     const player = current?.sections?.player?.data
@@ -497,7 +505,12 @@ function queryTool(name, args, input, now, reference = null) {
       })}
     }
   }
-  if (name === 'price') return priceNow(d, live, args, now, db, reference)
+  if (name === 'price') {
+    const out = priceNow(d, live, args, now, db, reference)
+    if (out.regionReference?.trend) Object.assign(out,
+      itemEvents(d, live, id, out.item ?? Number(args.item), db, input.news, now, 30))
+    return out
+  }
   if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
   return query(d, name, args)
 }
@@ -509,7 +522,7 @@ function priceNow(d, live, args, now, db, reference) {
   const deposits = item => Object.fromEntries(['faction', 'neutral'].map(house =>
     [house, auctionDeposit(facts[item]?.sell, house)]))
   const saved = character && /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
-  const history = () => liveQuery(d, live, 'price_history', {...args, days: 1}, now, db, reference)
+  const history = () => priceHistory(live, d, {...args, days: 1}, now, db, reference)
   const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
     const latest = h.series?.[house]?.latest
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,

@@ -217,6 +217,12 @@ checks cold recovery of a heartbeat-only delta written by that server.
 A shallow checkout needs access to the public pinned commits. `tests/check-cloud.mjs` also reads the
 flight map back from the hosted Worker fixture through the existing character travel query.
 
+## Recipe difficulty
+
+The native recipe rows already carry learned spells, products, yields and reagent counts. The addon adds a General.log-only `!FLK2:recipeColors` record. The prefix is padded with underscores to 121 characters and followed by the profession name so that opening a second window does not replace the first. Each 500-byte recipe-name chunk carries part of a JSON object with rank, an ordered roster checksum and one character per recipe. The codes `o`, `y`, `g`, `t` and `?` mean orange, yellow, green, grey and unknown. A color change refreshes both records even when the native rows are unchanged.
+
+The Worker and local reader require the same profession, timestamp, rank and ordered recipe identities. They discard malformed or unmatched supplements. No prices, player names or additional reagent lists travel in the vector. Legacy Craft rows without a profession difficulty, including pet-training availability, provide no skill-up estimate. The synthetic replay in `tests/check-old-helpers.mjs` covers modern and legacy trade windows, Craft, a linked window exclusion and the released helper upload path including v0.4.36 and v0.4.44.
+
 ## Profession cooldowns
 
 The addon sends owner observations through the existing General.log `recipes` stream.

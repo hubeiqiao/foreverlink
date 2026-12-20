@@ -2,7 +2,7 @@
 // price books intact for the craft plan, shopping list and exact-price reads.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {craftShopping} from './craft-shopping.mjs'
-import {impactGraph, marketImpacts} from './market-impact.mjs'
+import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
 import {REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
   referenceLookup, withReferenceHistory} from './reference-prices.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_SOURCE,
@@ -316,7 +316,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
   // conservative key length, retaining timestamps in the estimate.
   const size = row => encoder.encode(JSON.stringify(row, (k,v) => k === 'src' ? 's99999' : v)).byteLength
   const sections = ['stable', 'opportunities', 'risks', 'impactChains', 'researchHints']
-  const compact = {...block, items: []}
+  const compact = {...block, marketEvents: [], items: []}
   if (lean) {
     compact.guidance = 'Expected is hypothetical. Verify prices. Stable uses 5 profitable days in 7 or the labeled 60-day proxy.'
     compact.turnover = 'Own sales or estimated movement capped at 3/day. Removals include cancellations.'
@@ -352,6 +352,18 @@ export function compactSell(block, limit = 19_900, lean = false) {
       remaining -= bytes
     } else if (!lean) return compactSell(block, limit, true)
     else compact.researchTruncated = true
+  }
+  // Keep whole dated links after reserving the five ranked sections.
+  for (const event of block.marketEvents ?? []) {
+    const {relatedName, ...brief} = event
+    const row = lean && event.relatedItem ? brief : event
+    const bytes = size(row) + 1
+    if (bytes > remaining) {
+      compact.eventsTruncated = true
+      break
+    }
+    compact.marketEvents.push(row)
+    remaining -= bytes
   }
   const seen = new Map()
   const trend = ({direction, changePercent, as_of}) => as_of ? {direction, changePercent, as_of} : {direction}
@@ -959,7 +971,11 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate) {
     return row
   })
   const as_of = [...items, ...impactChains, ...trends.values()].map(row => row.as_of).filter(Boolean).sort().at(-1) ?? null
-  return {src: 'ForeverLink/saved sell estimates', as_of, ...(!as_of ? {why: 'No dated market observations.'} : {}),
+  const eventItems = [...checked, ...topStable, ...topOpportunities, ...topRisks].flatMap(row =>
+    [row.item, ...(row.reagents ?? []).map(r => r.item)])
+  const {marketEvents, eventsTruncated} = priceEvents({items: eventItems, captured: ctx.eventRecipes ?? [], db: ctx.db,
+    itemNames: {...ctx.eventNames, ...ctx.recipeNames}, cache: graph.cache, region, now: ctx.now, days: 30, limit: 5})
+  return {src: 'ForeverLink/saved sell estimates', as_of, marketEvents, ...(eventsTruncated ? {eventsTruncated} : {}), ...(!as_of ? {why: 'No dated market observations.'} : {}),
     guidance: 'Stable requires 5 positive days in 7 or an explicit current vs 60-day proxy. Check prices before posting. Expected effects are hypotheses. Observed changes do not establish causation.',
     basis: 'Copper per unit after cut and deposit risk. Minimum 50 silver/day. Local daily lows first, current inputs for missing days, then regional history. Recheck saved scans over 12h. Exclude at 24h.',
     turnover: 'Weekly own sales, else discounted removals or unit drops (including cancellations), then region volume. Cap non-personal estimates at 3/day.',

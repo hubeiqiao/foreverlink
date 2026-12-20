@@ -10,7 +10,7 @@ function cheaper(a, b) {
   return a.unpriced < b.unpriced || a.unpriced === b.unpriced && a.copper < b.copper
 }
 
-export function craftShopping({mats, quantity, product, recipe, makes, onlyAt, incomplete, stockIncomplete,
+export function craftShopping({basketOnly = false, mats, quantity, product, recipe, makes, onlyAt, incomplete, stockIncomplete,
   makers, stock, itemName, recipeName, recipeStamp, book, vendorPrice, vendorStamp, auctionCost, compact}) {
   const owned = new Map(), surplus = new Map(), auctions = new Map()
   const end = {copper: 0, unpriced: 0}
@@ -122,7 +122,8 @@ export function craftShopping({mats, quantity, product, recipe, makes, onlyAt, i
         via: make?.via ?? null, savingCopper: rest ? saving : Number.isFinite(paidAlternative) ? paidAlternative : null}
       return prepend({decision}, selected)
     }))
-    const resolved = fromSurplus ? prepend({usedSurplus: {item, quantity: fromSurplus}}, result) : result
+    const charged = basketOnly && fromStock ? prepend({stockItem: item, quantity: fromStock}, result) : result
+    const resolved = fromSurplus ? prepend({usedSurplus: {item, quantity: fromSurplus}}, charged) : charged
     cached.set(key, resolved)
     memo.set(task, cached)
     return resolved
@@ -138,10 +139,14 @@ export function craftShopping({mats, quantity, product, recipe, makes, onlyAt, i
   }
 
   const result = solve(needs(mats, quantity, 0, new Set(product > 0 ? [product] : []), null))
+  const used = new Map()
   const decisions = [], craftSteps = [], bought = new Map(), leftover = new Map(), unpriced = new Map()
   for (let row = result; row.event; row = row.next) {
     const {decision, finish, order, usedSurplus} = row.event
-    if (decision) {
+    if (row.event.stockItem) {
+      const {stockItem, quantity} = row.event
+      used.set(stockItem, (used.get(stockItem) ?? 0) + quantity)
+    } else if (decision) {
       decisions.push(decision)
     } else if (usedSurplus) {
       leftover.set(usedSurplus.item, (leftover.get(usedSurplus.item) ?? 0) - usedSurplus.quantity)
@@ -159,13 +164,14 @@ export function craftShopping({mats, quantity, product, recipe, makes, onlyAt, i
       unpriced.set(order.item, (unpriced.get(order.item) ?? 0) + order.need)
     }
   }
-  if (!incomplete) craftSteps.push(step(product, recipe, quantity, makes == null ? null : makes * quantity, null, onlyAt))
+  if (!incomplete && !basketOnly) craftSteps.push(step(product, recipe, quantity, makes == null ? null : makes * quantity, null, onlyAt))
   const quantities = counts => [...counts].filter(([, quantity]) => quantity > 0)
     .map(([item, quantity]) => ({item, name: name(item), quantity}))
   const items = [...bought.values()]
   const shoppingList = {totalCopper: incomplete || unpriced.size ? null : result.copper, items,
     ...(unpriced.size ? {unpriced: quantities(unpriced)} : {}), ...(stockIncomplete ? {stockIncomplete: true} : {}),
     ...(limited ? {comparisonLimitReached: true} : {})}
+  if (basketOnly) return {shoppingList, craftSteps, stockUsed: quantities(used)}
   if (compact) return {shoppingList: {...shoppingList, items: items.map(({item, name, quantity, totalCopper, source}) =>
     ({item, name, quantity, totalCopper, source}))}, decisions: decisions.filter(row => row.via).map(row => {
     const {item, name, need, fromStock, fromSurplus, buyUnitCopper, buySource, house, as_of, makeUnitCopper, chosen, via, savingCopper} = row

@@ -1,5 +1,6 @@
 // The live wire format comes from companion/live.py, including records produced by the addon.
 // Project at the Worker boundary before writing state, market observations, or activity history.
+import {restoreRecipeColors} from './recipe-colors.mjs'
 import {mergeBank} from './bank.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -710,6 +711,7 @@ export function restoreCraftCooldowns(character, previous, raw, local = false) {
 // Local MCP reads the helper's unprojected recipes. Consume the same reserved
 // record there, too, so it cannot appear as a profession.
 export function restoreLocalGearAdvice(character) {
+  restoreRecipeColors(character)
   restoreCraftCooldowns(character)
   for (const kind of secondCarrier) {
     const key = supplementName(kind)
@@ -731,6 +733,7 @@ export function projectLive(value) {
   const doc = liveDocument(value)
   for (const [id, c] of Object.entries(doc?.characters ?? {})) {
     const raw = value.characters[id]
+    restoreRecipeColors(c, raw)
     restoreCraftCooldowns(c, null, raw)
     for (const kind of Object.keys(supplements)) {
       if ((kind === 'player' || kind === 'group' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue

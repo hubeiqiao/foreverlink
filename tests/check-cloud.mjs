@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {firstAidCapture} from './recipe-colors-fixture.mjs'
 import {execFile, spawn, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -705,11 +706,12 @@ await test('account-scoped character records survive snapshot and live switches 
   const at = Math.floor(Date.now() / 1000) - 30
   const id = fixtures.a.characters[0].id
   const live = (currentCharacter, sections, updatedAt) => ({version: 1, updatedAt, currentCharacter,
-    heartbeat: {at: updatedAt, gameRunning: true}, characters: {[currentCharacter]: {sections}}})
+    heartbeat: {at: updatedAt, gameRunning: true}, characters: {[currentCharacter]: {sections, recipes: firstAidCapture(at)}}})
   const sec = data => ({eventTime: at, source: 'general.log', data})
   await put('/snapshot', {...fixtures.a, generation: 1})
   await put('/live', live(id, {player: sec({level: 40, money: 77}), bags: sec({items: [[101, 4]]}),
-    skills: sec({skills: [{name: 'Alchemy', rank: 150, max: 225}]}),
+    bank: sec({items: [[2589, 3]]}),
+    skills: sec({skills: [{name: 'Alchemy', rank: 150, max: 225}, {name: 'First Aid', rank: 20, max: 75}]}),
     equip: sec({items: [[1, 101, {itemLevel: 30}]]})}, at))
   const market = {version: 1, scans: {[id]: {ahScan: sec({market: 'faction', at, items: [[101, 9, 7, 7, 9]]})}}, priceHistory: {}}
   await put('/live/market', market)
@@ -723,8 +725,18 @@ await test('account-scoped character records survive snapshot and live switches 
   const bags = {view: 'detail', section: 'bags', id: original}
   assert.equal((await ask('character', bags)).bags.items[0].count, 4)
   assert.equal((await ask('character', {view: 'overview'})).characters[0].id, 'fixture-b')
-  await put('/live', live('fixture-b', {player: sec({level: 10, money: 99})}, at + 1))
+  await put('/live', live('fixture-b', {player: sec({level: 10, money: 99}), bags: sec({items: [[2589, 2]]}),
+    skills: sec({skills: [{name: 'First Aid', rank: 20, max: 75}]})}, at + 1))
   await f.reconfigure({FIXTURE_RESTART: '1'})
+  // Both directions must use only the registered account's selected records
+  // after a cold start. A ten-bandage route uses five captured cloth once.
+  const plan = {view: 'craft', profession: 'First Aid', recipe: 'leveling 30'}
+  for (const [target, otherCount] of [[{}, 3], [{id}, 2]]) {
+    const data = await ask('economy', {...plan, ...target})
+    assert.equal(data.shoppingList.stockUsed[0].alts, otherCount)
+    assert.equal(data.shoppingList.unpriced[0].quantity, 5)
+    assert.equal(data.shoppingList.totalCopper, null)
+  }
   for (const view of ['overview', 'status']) {
     const out = await ask('character', {view})
     assert.deepEqual(out.knownCharacters.map(c => c.id), ['fixture-b', id])

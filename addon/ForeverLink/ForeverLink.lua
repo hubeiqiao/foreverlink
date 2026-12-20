@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.46"
+local VERSION = "0.4.47"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -220,7 +220,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
-  bank = {"emptySlots"},
+  bank = {"emptySlots"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
@@ -274,7 +274,7 @@ local function packSupplement(key, extra)
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
-local supplementKiB = {craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
+local supplementKiB = {recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
   auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
@@ -292,10 +292,12 @@ local function supplement(kind, payload, now, targets)
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
   -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
-  local second = key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
+  local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
+  -- A separate key per window prevents another profession from overwriting it.
+  if key == "recipeColors" then name = name .. payload.profession end
   local function carrier(body)
     local rows = {}
     for i, piece in ipairs(chunks(body, 500)) do rows[i] = {name = piece} end
@@ -346,6 +348,7 @@ local function emit(kind, payload, force)
   supplement(kind, payload, now, targets)
   if kind == "player" then supplement("group", payload, now, targets) end
   if kind == "achievements" then db.last[kind].supplemented = true end
+  return now
 end
 
 ---------------------------------------------------------------------------
@@ -536,6 +539,7 @@ end
 local crafting = {maxDuration = 30 * 86400}
 function crafting.foreignWindow()
   local ui = C_TradeSkillUI or {}
+  if api(IsTradeSkillLinked) or api(IsTradeSkillGuild) then return "linked" end
   if ui.IsTradeSkillLinked and ui.IsTradeSkillLinked() then return "linked" end
   if (ui.IsTradeSkillGuild and ui.IsTradeSkillGuild()) or (ui.IsTradeSkillGuildMember and ui.IsTradeSkillGuildMember()) then return "guild" end
   if ui.IsNPCCrafting and ui.IsNPCCrafting() then return "npc" end
@@ -553,12 +557,75 @@ function crafting.trade(read, index)
   end
 end
 
+-- One character per learned row. Never infer difficulty from a skill threshold.
+crafting.colors = {optimal = "o", medium = "y", easy = "g", trivial = "t"}
+function crafting.color(value)
+  if type(value) == "string" then return crafting.colors[value:lower()] end
+  local names = Enum and (Enum.TradeskillRelativeDifficulty or Enum.TradeSkillRelativeDifficulty)
+  if type(value) ~= "number" or not names then return end
+  if value == names.Optimal then return "o" end
+  if value == names.Medium then return "y" end
+  if value == names.Easy then return "g" end
+  if value == names.Trivial then return "t" end
+end
+
+-- Match the exact ordered roster, even when two filtered views share a timestamp.
+function crafting.check(data)
+  local check = 0
+  for _, r in ipairs(data.recipes) do
+    local key = (r.id or 0) .. ":" .. (r.item or 0) .. ":" .. (r.name or "") .. "\n"
+    for i = 1, #key do check = (check * 31 + key:byte(i)) % 2147483647 end
+  end
+  return check
+end
+
+function crafting.publishRecipes(data, colors)
+  local previous = db.last and db.last.recipes
+  local refresh = colors ~= crafting.lastColors or (previous and time() - previous.t >= 3600)
+  local at = emit("recipes", data, refresh)
+  if not at then return end
+  crafting.lastColors = colors
+  if colors and colors:find("[oygt]") and #colors <= 4096 then
+    supplement("recipeColors", {profession = data.profession, rank = data.rank, colors = colors,
+      check = crafting.check(data)}, at, {"clog"})
+  end
+end
+
+-- Classic Enchanting can use a separate Craft window. Pet training entries
+-- such as "available" are not learned profession recipes with a difficulty.
+function crafting.craftRecipes()
+  local profession, rank, maxRank = api(GetCraftDisplaySkillLine)
+  if not profession or profession == "" then profession = api(GetCraftName) end
+  if not profession or profession == "" then return nil, "no open craft" end
+  local recipes, colors = {}, {}
+  for i = 1, api(GetNumCrafts) or 0 do
+    local name, _, kind = api(GetCraftInfo, i)
+    local color = crafting.color(kind)
+    if name and color then
+      local link = api(GetCraftRecipeLink, i) or api(GetCraftSpellLink, i) or ""
+      local id = tonumber(link:match("enchant:(%d+)") or link:match("spell:(%d+)"))
+      local r = {name = name, id = id, item = itemIDFromLink(api(GetCraftItemLink, i)), mats = {}}
+      r.min, r.max = api(GetCraftNumMade, i)
+      for j = 1, api(GetCraftNumReagents, i) or 0 do
+        local _, _, count = api(GetCraftReagentInfo, i, j)
+        local item = itemIDFromLink(api(GetCraftReagentItemLink, i, j))
+        r.mats[j] = {item or 0, reagentCount(count) or 0}
+      end
+      recipes[#recipes + 1], colors[#colors + 1] = r, color
+    end
+  end
+  if #recipes == 0 then return nil, "no learned crafts" end
+  return {profession = profession, rank = rank, max = maxRank, count = #recipes, recipes = recipes}, table.concat(colors)
+end
+
 local function collectRecipes()
   local ui = C_TradeSkillUI
   local profession, rank, maxRank, skillLine
   local recipes, listed, readable = {}, {}, false
   local foreign = crafting.foreignWindow()
   if foreign then return nil, foreign end
+  if crafting.craftOpen then return crafting.craftRecipes() end
+  local colors, visible = {}, nil
   if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
     local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
     if type(base) == "table" then
@@ -572,6 +639,16 @@ local function collectRecipes()
       local info = ui.GetRecipeInfo(rid)
       if not info or type(info.learned) ~= "boolean" then readable = false end
       if info and info.learned then
+        local color = crafting.color(info.relativeDifficulty) or crafting.color(info.skillType)
+        if not color and not visible and GetTradeSkillRecipeLink and GetTradeSkillInfo then
+          visible = {}
+          for i = 1, api(GetNumTradeSkills) or 0 do
+            local _, kind = api(GetTradeSkillInfo, i)
+            local id = tonumber((api(GetTradeSkillRecipeLink, i) or ""):match("enchant:(%d+)"))
+            if id then visible[id] = crafting.color(kind) end
+          end
+        end
+        colors[#recipes + 1] = color or (visible and visible[rid]) or "?"
         local r = { id = rid, name = info.name, mats = {} }
         local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
         -- Every required reagent is kept; an unreadable count is sent as 0 (unknown), never dropped or guessed.
@@ -609,12 +686,13 @@ local function collectRecipes()
     for i = 1, GetNumTradeSkills() or 0 do
       local name, kind = GetTradeSkillInfo(i)
       if name and kind ~= "header" and kind ~= "subheader" then
-        local r = { name = name, item = itemIDFromLink(GetTradeSkillItemLink(i)), mats = {} }
-        r.min, r.max = GetTradeSkillNumMade(i)
+        colors[#recipes + 1] = crafting.color(kind) or "?"
+        local r = { name = name, item = itemIDFromLink(api(GetTradeSkillItemLink, i)), mats = {} }
+        r.min, r.max = api(GetTradeSkillNumMade, i)
         for n = 1, GetTradeSkillNumReagents(i) or 0 do
           local _, _, count = GetTradeSkillReagentInfo(i, n)
           local id = itemIDFromLink(GetTradeSkillReagentItemLink(i, n))
-          if id then r.mats[#r.mats + 1] = { id, reagentCount(count) or 0 } end
+          r.mats[#r.mats + 1] = { id or 0, reagentCount(count) or 0 }
         end
         r.id = GetTradeSkillRecipeLink and tonumber((GetTradeSkillRecipeLink(i) or ""):match("enchant:(%d+)")) or nil
         recipes[#recipes + 1] = r
@@ -627,7 +705,7 @@ local function collectRecipes()
   local data = { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
   -- Legacy APIs expose visible rows only. They never establish cooldown ownership.
   if skillLine then crafting.roster(data, listed, readable) end
-  return data
+  return data, table.concat(colors)
 end
 
 local function containerSlots(bag)
@@ -3539,7 +3617,7 @@ local function run(kind)
   if kind == "recipes" then
     chardb.recipes = chardb.recipes or {}
     chardb.recipes[data.profession] = data
-    emit("recipes", data) -- the profession name travels in the payload (it may contain spaces)
+    crafting.publishRecipes(data, reason) -- successful collector returns the color vector second
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end
@@ -3594,7 +3672,7 @@ local events = {
   QUEST_TURNED_IN = "quests", UNIT_QUEST_LOG_CHANGED = "quests",
   SKILL_LINES_CHANGED = "skills", CHAT_MSG_SKILL = "skills",
   TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
-  NEW_RECIPE_LEARNED = "recipes",
+  NEW_RECIPE_LEARNED = "recipes", CRAFT_SHOW = "recipes", CRAFT_UPDATE = "recipes",
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
   BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank", BAG_UPDATE = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
@@ -3818,7 +3896,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
       "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
-      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE",
+      "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE", "CRAFT_CLOSE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
@@ -3864,6 +3942,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("stats", 0.5)
     schedule("auras", 0.5)
     schedule("pet", 0.5)
+  elseif event == "CRAFT_CLOSE" then
+    if crafting.craftOpen then scheduled.recipes, pending.recipes = nil, nil end
+    crafting.craftOpen = nil
   elseif event == "TRADE_SKILL_CLOSE" then
     crafting.opening, crafting.window = nil, nil
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 == "player" then
@@ -3984,7 +4065,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     local kind = events[event]
     if kind then
       if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
-      if event == "TRADE_SKILL_SHOW" then crafting.opening = true end
+      if event == "TRADE_SKILL_SHOW" then crafting.opening, crafting.craftOpen = true, nil end
+      if event == "CRAFT_SHOW" then crafting.craftOpen = true end
+      if event == "CRAFT_UPDATE" and not crafting.craftOpen then return end
       if kind == "skills" or event == "SPELLS_CHANGED" then crafting.ready = false end
       if event == "BAG_UPDATE_DELAYED" then crafting.dirtyBags = true end
       if event == "SPELLS_CHANGED" then

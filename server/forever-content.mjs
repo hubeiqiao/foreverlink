@@ -21,6 +21,16 @@ export function blockedInstance(value) {
   const words = value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
   return removed.find(({alias}) => alias.length >= 4 ? normalized.includes(alias) : words.includes(alias))?.row
 }
+// Gear sources can contain a boss, an instance alias and a difficulty.
+const raidNames = entries.filter(row => row.kind === 'raid').flatMap(row => [row.name, ...row.aliases])
+  .concat(['海加尔峰', '海加尔山之巅', '深穴', '奥妮克希亚', '团队副本', '团本']).map(key)
+export function raidSource(value) {
+  if (!value) return false
+  const normalized = key(value)
+  const tokens = value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  return tokens.includes('raid') || raidNames.some(alias => /^[a-z]{2,3}$/.test(alias)
+    ? tokens.includes(alias) : normalized.includes(alias))
+}
 export const blockedQuest = (value, name) => removedQuest.get(String(value)) ?? blockedInstance(name)
 
 export function unavailableInstance(row) {

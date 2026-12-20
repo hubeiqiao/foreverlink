@@ -3,7 +3,8 @@ import {canonicalClass} from './character-records.mjs'
 import {enchantName, english, gearSource} from './name-catalog.mjs'
 import {ENCHANT_RULE, enchantEffect, orderEnchantOptions, slotOptions} from './enchant-effects.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
-import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
+import {preRaidRequest} from './pre-raid.mjs'
+import {raidSource, blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
@@ -207,14 +208,14 @@ function itemName(gear, db, snapshot, char, id, lang, clientName) {
   return en || null
 }
 
-export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 'en', liveOnly = false) {
+export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 'en', liveOnly = false, includeEnchants = true) {
   const eq = equipped(snapChar, liveChar, snapshot, liveOnly)
   if (!eq) return null
   const stamp = {src: eq.src, as_of: eq.at}
   const items = eq.items.map(detail => {
     const {slot, id, count, cur, max, itemLevel, equipLoc, subclass, why} = detail
     const keys = enchantSlots(slot, gear?.items?.[id], detail)
-    const enchantId = detail.enchant
+    const enchantId = includeEnchants ? detail.enchant : undefined
     const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
       id: enchantId, ...enchantEffect(db, enchantId), source: eq.from, ...stamp,
     } : enchantId === null ? 'none' : undefined
@@ -268,13 +269,15 @@ function rankedOptions(advice, group, current, owned, name, source, args) {
   const equipped = current.map(item => item.item)
   const capacity = group === 'finger' || group === 'trinket' ? 2 : 1
   const worst = current.length < capacity ? Infinity : Math.max(...current.map(item => item.bis?.[spec] ?? Infinity))
-  const where = String(args.where || '').trim().toLowerCase()
+  const preRaid = preRaidRequest('gear_upgrades', args)
+  const where = preRaid ? '' : String(args.where || '').trim().toLowerCase()
   const upgrades = []
   for (const [item, rank, label] of rows) {
     if (rank >= worst || equipped.includes(item)) continue
     const have = owned.get(item)
     const from = source(item, label) || null
     const kind = sourceKind(label || '')
+    if (preRaid && !have && (!label || raidSource(label) || raidSource(from))) continue
     if (!have && (blockedInstance(label) || (args.source && args.source !== 'any' && kind !== args.source) ||
         (where && !label?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
     upgrades.push({item, name: have?.name ?? name(item), slot: group, bis: {[spec]: rank}, gain: null,
@@ -379,6 +382,8 @@ function armoryLoadout(armory, job, now) {
 }
 
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null, armory = null) {
+  const preRaid = preRaidRequest('gear_upgrades', args)
+  if (preRaid) args = {...args, perSlot: 10}
   const excluded = blockedInstance(args.where)
   if (excluded) return unavailableInstance(excluded)
   const id = args.id || defaultId
@@ -389,7 +394,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
   const advice = !gear?.items && !listings && activeGearAdvice(liveChar, addonJob)
-  const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
+  const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang, false, !preRaid)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
   const job = eq?.job ?? addonJob ?? null
   const level = characterLevelObservation(snapChar, liveChar).level ?? eq?.level ?? null
@@ -400,17 +405,17 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const bags = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bags', now) : null
   const bank = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bank', now) : null
   const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name, advice)
-  const sets = considerOwned ? ownedSets({...shippedSets, ...db?.itemSets}, eq?.items, bags, bank, name, lang) : []
+  const sets = considerOwned && !preRaid ? ownedSets({...shippedSets, ...db?.itemSets}, eq?.items, bags, bank, name, lang) : []
   const ownedInSlot = g => ownedBySlot[g]?.length ? {owned: ownedBySlot[g]} : {}
   const inventorySources = {...(bags ? {bags: bags.meta} : {}), ...(bank ? {bank: bank.meta} : {})}
-  if (!eq) {
+  if (!eq || (preRaid && !eq.items.length)) {
     const slots = Object.keys(SLOT_ZH).filter(g => (!wantSlots || wantSlots.includes(g)) && ownedBySlot[g])
       .map(g => ({slot: zh ? SLOT_ZH[g] : g, current: [], ...ownedInSlot(g)}))
     if (slots.length || sets.length) return {character: id, ...noGear, slots, ...(sets.length ? {sets} : {}), sources: inventorySources}
     return gear?.items ? {character: id, ...noGear} : noGear
   }
   const eqItems = wantSlots ? eq.items.filter(row => wantSlots.includes(INV[row.slot])) : eq.items
-  const enchants = listings ? null : {
+  const enchants = listings || preRaid ? null : {
     ...enchantSummary(eqItems, db, gear, lang, name, job, liveChar?.sections?.talents?.data), src: eq.source.src, as_of: eq.source.at}
 
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
@@ -447,7 +452,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       if (wantSlots && !wantSlots.includes(g)) continue
       const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args)
       if (upgrades.length || current[g] || ownedBySlot[g]) {
-        slots.push({slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
+        slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
       }
     }
     return {character: id, status: 'known', class: job, level, enchants, slots, ...(sets.length ? {sets} : {}),
@@ -462,10 +467,11 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
         ({slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g)}))}),
     sources: {equipment: eq.source, ...inventorySources}}
   // A two-hander in the main hand also fills the off hand.
-  const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand')
+  const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand') ||
+    (preRaid && eq.items.some(x => x.slot === 16 && (x.equipLoc === 'INVTYPE_2HWEAPON' || gear.items[x.id]?.[6] === 'Two-Hand')))
 
   const maxReq = args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
-  const where = String(args.where || '').trim()
+  const where = preRaid ? '' : String(args.where || '').trim()
   const kind = args.source && args.source !== 'any' ? args.source : null
   const done = new Set(snapChar?.questieCompleted || [])
   // Without quest data every reward is kept; with it, rewards of quests this race or class cannot take are dropped.
@@ -482,8 +488,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const baseBySlot = Object.fromEntries(Object.keys(SLOT_ZH).map(g => [g, worst(g)]))
   const perSlot = Math.max(1, Math.min(10, Math.floor(args.perSlot || 3)))
   const ownedUpgrade = item => Number(Boolean(item.owned && item.gain > 0))
-  const order = (a, b) => ownedUpgrade(b) - ownedUpgrade(a) || Number(a.gain === null) - Number(b.gain === null) ||
-    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || b.quality - a.quality
+  const order = (a, b) => (!preRaid && ownedUpgrade(b) - ownedUpgrade(a)) || Number(a.gain === null) - Number(b.gain === null) ||
+    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || ownedUpgrade(b) - ownedUpgrade(a) || b.quality - a.quality
   // Quest follow-up and auction rankings use acquisition candidates.
   const bySlot = {}
   const auctionUpgrades = []
@@ -499,6 +505,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if ((current[g] || []).some(x => x.item === item)) continue
     let quest = null
     if (!ownedItem) {
+      if (preRaid && (!r[7] || raidSource(r[7]) || raidSource(gearSource(db, itemId, r[7])))) continue
       if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
       if (kind && k !== kind) continue
       // The catalog can index a shared reward under the other faction's quest.
@@ -519,6 +526,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       }
       continue
     }
+    if (preRaid && !(gain > 0)) continue
     const bis = bisRank(gear, job, g, item)
     if (gain !== null && gain <= 0 && !bis) continue
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
@@ -542,7 +550,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (wantSlots && !wantSlots.includes(g)) continue
     const list = bySlot[g] || []
     if (!list.length && !current[g]?.length && !ownedBySlot[g]?.length) continue
-    slots.push({slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: list.map(({_rank, ...x}) => x)})
+    slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: list.map(({_rank, ...x}) => x)})
   }
 
   // Chain progress and pickup place for the quest rewards shown (at most 20 chains).

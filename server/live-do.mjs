@@ -17,7 +17,9 @@ import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {describeCharacter, identityWarning, observeChanges, withMarketCapture} from './character-records.mjs'
-import {craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
+import {preRaidRequest} from './pre-raid.mjs'
+import {levelingRequest} from './leveling.mjs'
+import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 
 const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
@@ -379,7 +381,7 @@ export class LiveState extends DurableObject {
     const scalar = compactScalar(name, args)
     const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
-    const market = !scalar && needsMarket.has(name)
+    const market = !scalar && (needsMarket.has(name) || preRaidRequest(name, args))
     const activeLive = this.get(false)
     const current = activeSnapshot?.characters?.[0]?.id ?? activeLive?.currentCharacter
     const alt = args.id && args.id !== current && this.hasAlt(args.id)
@@ -416,7 +418,7 @@ export class LiveState extends DurableObject {
     // Start a cold market read alongside reference prices. Journal reads
     // always use the current document, independent of the five-minute memo.
     const news = !loadNews || scalar ? null : journal ? loadNews(region).then(JSON.parse).catch(() => null)
-      : marketNotesRequested(name, snapshot, state) ? loadMarketNotes() : null
+      : marketNotesRequested(name, snapshot, state) || preRaidRequest(name, args) ? loadMarketNotes() : null
     // The linked Armory character and its last result live in this object's storage, one per owner or Cloud account.
     this.armory ??= new ArmoryCache({
       read: () => JSON.parse(this.read('a*') ?? 'null'),
@@ -427,9 +429,15 @@ export class LiveState extends DurableObject {
     const knownCharacters = list
       ? [describeCharacter(activeSnapshot, activeLive, alt ? this.#identity(current) : identity)].filter(Boolean) : undefined
     const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
-    if (list || otherNames) {
+    const altStock = levelingRequest(name, args) ? [] : null
+    if (altStock && alt) altStock.push(archiveStock(current, activeSnapshot, activeLive, this.#identity(current)))
+    if (list || otherNames || altStock) {
       for (const {v} of this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray()) {
         const {observedName, identity: prior, identityConflict, ...record} = JSON.parse(v)
+        if (altStock && record.id !== owner && this.hasAlt(record.id)) {
+          const old = this.#alt(record.id, false)
+          altStock.push(archiveStock(record.id, old.snapshot, old.state, prior))
+        }
         if (list) {
           const warning = identityWarning(prior)
           knownCharacters.push(warning ? {identityConflict: warning, ...record} : record)
@@ -444,7 +452,7 @@ export class LiveState extends DurableObject {
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE
       ? (region, items) => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region, items) : null)
-    const loadPublic = publicAuctionTools.has(name) ? this.env.publicMarket : null
+    const loadPublic = publicAuctionTools.has(name) || preRaidRequest(name, args) ? this.env.publicMarket : null
     const savedArmory = (needsReference.has(name) && loadReference) || loadPublic
       ? JSON.parse(this.read('a*') ?? 'null') : null
     let referencePrices = null
@@ -469,7 +477,7 @@ export class LiveState extends DurableObject {
       }
     }
     const input = assembleState(snapshot, state, db, {
-      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, identity, otherNames,
+      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
       combat: name === 'my_combat' ? this.getCombat(owner) : null,

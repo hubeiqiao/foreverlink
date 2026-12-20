@@ -1,4 +1,5 @@
 import {fullScan, priceBook, recipeSets} from './live-tools.mjs'
+import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
 import {sellQuery} from './sell-recommendations.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup} from './reference-prices.mjs'
 import {
@@ -128,6 +129,7 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
   if (!houses.length) return result
   const header = {source: CN_AUCTION_SOURCE, credit: CN_AUCTION_CREDIT, link: houses[0].link ?? 'https://wuxianwow.com/ah',
     unofficial: true, estimates: true,
+    ...(houses.some(h => h.items?.some(r => r.listingTrend)) ? {eventsBasis: 'unavailable', marketEvents: []} : {}),
     note: 'Daily recorded listings in copper per unit. Median is the source’s quantity-weighted guidance price. Cite the source and collection time. Prefer a newer own scan for the same house.'}
   const query = sellQuery(result)
   if (query) {
@@ -135,6 +137,7 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
       .map(r => [r.item, {...r.listingTrend, stale: r.stale}])))
     return query.render(await query.rank([], now, {news: input.news, marketRegion: 'CN', listingTrends}), {...header, houses})
   }
+  result = applyPlanPrices(result, header, houses)
   const complete = addBlock(result, {...header, houses})
   if (complete) return complete
   const bounded = houses.map(house => house.items ? {...house, items: house.items.slice(0, 1)} : house)
@@ -150,7 +153,10 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   const research = {news: input.news, marketRegion: region?.toUpperCase(), referencePrices: input.referencePrices, inspectCandidate}
   const reportOnly = async () => query ? query.render(await query.rank([], now, research)) : result
   if (!load) return reportOnly()
-  let items = resultItems(name, args, result.structuredContent, live, char)
+  const plan = priceRequest(result)
+  let items = plan ? plan.ids.filter(validAuctionItem).slice(0, AUCTION_ITEM_LIMIT)
+    : resultItems(name, args, result.structuredContent, live, char)
+  if (plan && !items.length) return result
   if (region?.toLowerCase?.() === 'cn') return withWuxianMarket(result, args, input, load, char, live, faction, items, now)
   const keys = auctionDemand(region, faction)
   if (!keys.length) return reportOnly()
@@ -215,6 +221,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
     ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, credit: REFERENCE_CREDIT,
       link: REFERENCE_LINK, as_of: tsm.updatedAt}} : {})}
   if (sell) return query.render(sell, {...header, houses: sources})
+  result = applyPlanPrices(result, header, sources)
   const enriched = addBlock(result, {...header, ...(historyUsed ? {historyColumns} : {}), houses: sources})
   if (enriched) return enriched
   // Make room without removing original facts or changing the pagination cursor.

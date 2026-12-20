@@ -358,6 +358,11 @@ if scenario == "legacy-state-apis" then
 end
 function GetProfessions() return 1, nil, nil, 2, 3 end
 local profs = { { "Alchemy", 150, 225, 171 }, [2] = { "Fishing", 75, 150, 356 }, [3] = { "Cooking", 120, 150, 185 } }
+if scenario == "recipe-colors" then
+  profs[4] = {"First Aid", 20, 75, 129}
+  profs[5] = {"附魔", 65, 75, 333}
+  function GetProfessions() return 1, 5, nil, 2, 3, 4 end
+end
 function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
 function GetNumSkillLines() return 2 end
 function GetSkillLineInfo(i)
@@ -2641,6 +2646,51 @@ if scenario == "guide-command" then
   function ForeverLinkGuideShow() shown = shown + 1 end
   SlashCmdList.FOREVERLINK("guide")
   assert(shown == 1 and #messages == 4, "loaded guide should open without printing")
+  return
+end
+if scenario == "recipe-colors" then
+  -- One helper must keep independent owner windows, including rows without a spell ID.
+  Enum = Enum or {}
+  Enum.TradeskillRelativeDifficulty = {Optimal=0, Medium=1, Easy=2, Trivial=3}
+  C_TradeSkillUI.GetAllRecipeIDs = function() return {3171, 990001, 990002, 990003, 9999} end
+  C_TradeSkillUI.GetRecipeInfo = function(id)
+    return {name = "Fixture " .. id, learned = id ~= 9999,
+      relativeDifficulty = id == 3171 and 0 or id - 990000}
+  end
+  fire("TRADE_SKILL_SHOW"); drain()
+  fire("TRADE_SKILL_CLOSE")
+  C_TradeSkillUI = nil
+  local foreign = false
+  function IsTradeSkillLinked() return foreign end
+  function GetTradeSkillLine() return foreign and "Foreign" or "First Aid", 20, 75 end
+  function GetNumTradeSkills() return 5 end
+  function GetTradeSkillInfo(i)
+    return "Bandage " .. i, ({"header","optimal","medium","easy","trivial"})[i]
+  end
+  function GetTradeSkillNumMade() return 1, 1 end
+  function GetTradeSkillItemLink(i) return "item:" .. (80000+i) end
+  function GetTradeSkillNumReagents() return 1 end
+  function GetTradeSkillReagentItemLink() return "item:2589" end
+  function GetTradeSkillReagentInfo() return "Cloth", nil, 2 end
+  now = now + 2
+  fire("TRADE_SKILL_SHOW"); drain()
+  foreign = true
+  fire("TRADE_SKILL_SHOW"); drain()
+  fire("TRADE_SKILL_CLOSE")
+  foreign = false
+  function GetCraftDisplaySkillLine() return "附魔", 65, 75 end
+  function GetNumCrafts() return 4 end
+  function GetCraftInfo(i)
+    return "测试 " .. i, "", ({"header","medium","trivial","unavailable"})[i]
+  end
+  function GetCraftRecipeLink(i) return "enchant:" .. (990100+i) end
+  function GetCraftNumReagents() return 1 end
+  function GetCraftReagentInfo() return "Dust", nil, 3 end
+  function GetCraftReagentItemLink() return "item:88880" end
+  now = now + 2
+  fire("CRAFT_SHOW"); drain()
+  fire("CRAFT_CLOSE")
+  io.write(table.concat(lines, "\n"), "\n")
   return
 end
 fire("TRADE_SKILL_SHOW")

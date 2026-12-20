@@ -7,6 +7,7 @@ import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, s
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
+import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
 const communityGuidance = "For advice, first read the player's data with ForeverLink, then use web search if available for current WoW Forever community guides and discussions (Wowhead, official forums, Reddit, NGA for Chinese players), prefer Forever over Classic-era sources, cite the sources you use, never present memory as fact, and if no source is found, say so and label the answer an unverified suggestion."
@@ -75,7 +76,7 @@ const advisoryResults = new Map([
   ['craft_plan', data => data.plans?.length || data.sellRecommendations?.items?.length],
   ['vendor_flips', data => data.buyAndVendor?.items?.length || data.buyAtNeutralAndVendor?.items?.length ||
     data.crossHouse?.length || data.craftAndVendor?.length],
-  ['gear_upgrades', data => data.slots?.some(slot => slot.upgrades?.length)],
+  ['gear_upgrades', data => data.preRaid?.pieces?.length || data.slots?.some(slot => slot.upgrades?.length)],
   ['upgrade_per_gold', data => data.upgrades?.length],
   ['my_combat', data => data.encounters?.length],
   ['raid_combat', data => data.players?.length],
@@ -350,6 +351,16 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     grounding: isAdvisory && (data => isAdvisory(data) ? groundingHint : null),
   })
   const result = render(out)
+  if (out.preRaid && !input.planPrices) {
+    const ids = out.preRaid.pieces.flatMap(row => [
+      ...(row.binding === 'BoE' ? [row.item] : []), ...(row.reagents ?? []).map(m => m.item)])
+    return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}))
+  }
+  if (out.leveling && out.shoppingList && !input.planPrices) {
+    const ids = [...(out.shoppingList.unpriced ?? []), ...out.shoppingList.items.filter(row => row.source === 'auction')].map(row => row.item)
+    ids.push(...(alternativeItems.get(out.leveling) ?? []))
+    return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}))
+  }
   return out.sellRecommendations ? bindSellPage(out.sellRecommendations, result,
     (sellRecommendations, market) => render({...out, sellRecommendations: guardForever(sellRecommendations)}, market)) : result
 }

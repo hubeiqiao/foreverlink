@@ -1,6 +1,6 @@
 // Official mechanics and price hypotheses have different evidence. A recipe's
 // demand here means units per craft, never total market demand or sales.
-import {marketBasis, marketChanges} from './forever-news.mjs'
+import {marketBasis, marketChanges, marketIds} from './forever-news.mjs'
 import {english, itemNameKey} from './name-catalog.mjs'
 import {AUCTION_DAY} from './public-auctions.mjs'
 
@@ -115,7 +115,7 @@ export function impactGraph(ctx, region, cache) {
   const outdated = region === ctx.region && cache === ctx.news ? ctx.outdated :
     changedRecipes(ctx.captured, requirements, names, englishName)
   return {groups: [...groups.values()], products, consumers, names, relevant, changesBasis, outdated, requirements,
-    marketUnavailable:cache?.marketUnavailable}
+    marketUnavailable:cache?.marketUnavailable, cache}
 }
 
 // A product may be unknown to the player while its inputs are relevant.
@@ -277,4 +277,73 @@ export function marketImpacts(graph, {series, trends, reprice}) {
     impactChains.push(chain)
   }
   return {impactChains, outdated, risks: [...outdated.values(), ...risks.values()], opportunities: [...opportunities.values()]}
+}
+
+// Relations run from the subject of the dated note to the queried item.
+// A product requirement can identify an affected reagent even without a
+// learned recipe. Use one hop only and never infer a price cause.
+export function priceEvents({items, captured, db, itemNames, cache, region, now, days, limit = 6}) {
+  const eventsBasis = marketBasis(cache, region)
+  const empty = {eventsBasis, marketEvents: []}
+  if (!['US', 'EU'].includes(region) || !items.length) return empty
+  const since = day(now - (days - 1) * AUCTION_DAY)
+  let index
+  const resolveItem = name => (index ??= marketIds(db, itemNames))(name)
+  const changes = marketChanges({cache, region, since, now, resolveItem})
+  if (!changes.length) return empty
+  const relations = new Map()
+  function link(subject, item, relation) {
+    if (!subject) return
+    if (!relations.has(subject)) relations.set(subject, new Map())
+    const links = relations.get(subject)
+    if (!links.has(item)) links.set(item, relation)
+  }
+  const targets = new Set(items.filter(item => item > 0))
+  for (const item of targets) link(item, item, 'direct_item')
+  for (const row of captured) {
+    if (!row.item || row.learned === false || row.known === false) continue
+    for (const mat of row.mats ?? []) {
+      const input = mat?.[0]
+      if (targets.has(row.item)) link(input, row.item, 'reagent_of')
+      if (targets.has(input)) link(row.item, input, 'product_of')
+    }
+  }
+
+  const events = new Map()
+  const words = text => ' ' + itemNameKey(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+  const label = id => english(itemNames[id], db?.items?.[id]?.n, db?.names?.items?.[id], db?.gear?.items?.[id]?.[0])
+  for (const change of changes) {
+    const {date, url, itemId, kind, raw, reagentId, oldReagentId, bonusItemId} = change
+    if (!url?.startsWith('https://' + region.toLowerCase() + '.forums.blizzard.com/')) continue
+    const add = (item, relatedItem, relation, name) => {
+      const text = String(raw || name || change.section).replace(/\s+/g, ' ').trim()
+      const title = text.length > 100 ? text.slice(0, 99) + '…' : text
+      const key = [item, date, url, relatedItem ?? name, title].join('/')
+      if (!events.has(key)) events.set(key, {item, date, title, url, relation,
+        ...(relatedItem ? {relatedItem} : {}), ...(name ? {relatedName: name} : {}), src: 'blizzard-forums', as_of: date})
+    }
+    const record = (subject, name) => {
+      for (const [item, relation] of relations.get(subject) ?? []) add(item, subject, relation, name)
+    }
+    record(itemId, change.item)
+    record(bonusItemId, change.bonusItem)
+    if (kind === 'reagent_quantity' || kind === 'reagent_swap') {
+      for (const input of [reagentId, oldReagentId]) {
+        if (targets.has(input)) add(input, itemId, 'product_of', change.item)
+      }
+    }
+    const ordinary = kind === 'supply' && itemNameKey(change.item) === 'herbs'
+    if (ordinary || kind === 'other') {
+      const text = words(raw)
+      for (const subject of relations.keys()) {
+        const name = label(subject)
+        if (!name || resolveItem(name) !== subject) continue
+        if (ordinary ? herbs.has(itemNameKey(name)) : text.includes(words(name))) record(subject, name)
+      }
+    }
+  }
+  const rows = [...events.values()].sort((a, b) => b.date.localeCompare(a.date) ||
+    Number(b.relation === 'direct_item') - Number(a.relation === 'direct_item'))
+  return {eventsBasis, marketEvents: rows.slice(0, limit), ...(rows.length > limit ? {eventsTruncated: true} : {}),
+    ...(rows.length ? {eventsNote: 'The changed item is direct, a reagent of the queried item or a product made from it. Timing alone does not establish cause.'} : {})}
 }

@@ -249,7 +249,15 @@ test('public rerank retains bounded report and first plan, and unrelated reads n
   assert.equal(find(data.sellRecommendations.stable, flask).turnover, 'public_removals')
   assert.ok(data.sellRecommendations.impactChains.length && data.page.nextOffset === data.plans.length && data.plans.length)
   assert.ok(data.publicMarket.houses.length)
-  for (const [name, args] of [['price_history', {item: String(herb)}], ['my_auctions', {}], ['craft_plan', {item: flask}]]) {
+  // History now consumes the notes. A correction may change its events only.
+  const history = news => expandResult(callTool('price_history', {item: String(herb)}, f.state(news), now)).structuredContent
+  const seeded = history(null), corrected = history({market: []})
+  assert.ok(seeded.marketEvents.length)
+  assert.deepEqual(corrected.marketEvents, [])
+  assert.deepEqual(seeded.series, corrected.series)
+  assert.equal(seeded.sellRecommendations, undefined)
+  assert.equal(corrected.sellRecommendations, undefined)
+  for (const [name, args] of [['my_auctions', {}], ['craft_plan', {item: flask}]]) {
     const before = callTool(name, args, f.state(null), now)
     assert.deepEqual(before, callTool(name, args, f.state({market: []}), now))
     assert.equal(before.structuredContent.sellRecommendations, undefined)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {firstAidCapture} from './recipe-colors-fixture.mjs'
 import {spawnSync} from 'node:child_process'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -164,6 +165,17 @@ try {
   assert.doesNotMatch(JSON.stringify(active), /DRUID|00112233-00000001/)
   const detail = await ask({view: 'detail', section: 'bags', id: warlock})
   assert.equal(detail.bags.items[0].id, 222)
+  // The authenticated archive contributes stock, not its identity or other characters in a legacy document.
+  const leveling = capture(warlock, 'WARLOCK', 32, 222)
+  leveling.characters[warlock].recipes = firstAidCapture(now, 111)
+  leveling.characters.stranger = {sections: {bags: {data: {items: [[111, 200]]}}}}
+  await write('live-state.json', leveling)
+  const cart = (await client.callTool({name: 'economy', arguments: {
+    view: 'craft', recipe: 'leveling 30', profession: 'First Aid'}})).structuredContent.shoppingList
+  assert.equal(cart.stockUsed[0].alts, 1)
+  assert.equal(cart.unpriced[0].quantity, 9)
+  assert.ok(!JSON.stringify(cart).includes(druid))
+  await write('live-state.json', capture(warlock, 'WARLOCK', 32, 222))
   const liveHealth = health()
   assert.equal(liveHealth.status, 0)
   const status = JSON.parse(liveHealth.stdout)

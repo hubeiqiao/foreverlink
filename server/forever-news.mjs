@@ -164,7 +164,7 @@ function* marketNotes(html, postedAt) {
       if (raw.length > 600) continue
       const section = bounded(path.join(' / '), 180)
       const effects = parseEffects(raw)
-      if (!effects.length && path.some(part => marketSection.test(part))) effects.push({kind: 'other'})
+      if (!effects.length && path.some(part => marketSection.test(part) || part === 'Items')) effects.push({kind: 'other'})
       for (const effect of effects) yield {date, section, raw, ...effect}
     }
   }
@@ -291,7 +291,7 @@ function limitMarket(records, now) {
 
 // Only exact, unambiguous catalog names are evidence for a market item ID.
 // Player catalogs are optional at read time and never enter shared news storage.
-function marketIds(db, itemNames) {
+export function marketIds(db, itemNames) {
   const ids = new Map()
   function add(id, name) {
     const key = itemNameKey(name)
@@ -309,7 +309,7 @@ function marketIds(db, itemNames) {
 
 // Pure regional read. now is epoch milliseconds, since is an inclusive UTC day.
 // items accepts names or IDs on either side of a change, including replaced inputs.
-export function marketChanges({cache, region = 'US', since, items, professions: jobs, db, itemNames, now = Date.now()} = {}) {
+export function marketChanges({cache, region = 'US', since, items, professions: jobs, db, itemNames, resolveItem, now = Date.now()} = {}) {
   const start = validDay(since) ? since : isoDay(now - 30 * DAY)
   const earliest = isoDay(now - 60 * DAY), today = isoDay(now)
   const wanted = new Set(items?.map(value => itemNameKey(String(value))))
@@ -317,7 +317,7 @@ export function marketChanges({cache, region = 'US', since, items, professions: 
   const rows = (cache?.market ?? marketSeed).filter(row => row.region === region && row.date >= start &&
     row.date >= earliest && row.date <= today)
   if (!rows.length) return []
-  const id = marketIds(db, itemNames)
+  const id = resolveItem ?? marketIds(db, itemNames)
   return rows.flatMap(row => {
     const {item = null, reagent = null, bonusItem} = row
     const replaced = row.kind === 'reagent_swap' ? row.old : null

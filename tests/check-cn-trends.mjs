@@ -58,6 +58,8 @@ test('CN consumes existing item days, keeps 35 Beijing dates, and never presents
     'price_history', {item: String(item), days: 35}, {snapshot: {region: 'CN', characters: [{faction: 'Horde'}]}}, null,
     async () => [market], base)
   assert.deepEqual(response.structuredContent.publicMarket.houses[0].items[0].listingTrend, trend)
+  assert.equal(response.structuredContent.publicMarket.eventsBasis, 'unavailable')
+  assert.deepEqual(response.structuredContent.publicMarket.marketEvents, [])
   assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent)
 })
 

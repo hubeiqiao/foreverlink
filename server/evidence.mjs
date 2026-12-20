@@ -248,6 +248,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         return v.map(({slot, id, name, source, as_of}) => ({slot, id, name, source, src: source, as_of,
           ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
       }
+      // The event selector limits these stamped rows. Preserve each link and relation together.
+      if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.
       if (v === out.flights?.nodes) return v
       // Only the recipe lists use the profession cursor. The short timer summary spans every page.
@@ -323,6 +325,34 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     // including a 128-character request ID escaped at up to six bytes per character.
     const envelope = !craft && result.structuredContent.grounding ? 832 : 1024
     return encoder.encode(JSON.stringify(result)).byteLength + envelope <= MAX_RESPONSE
+  }
+  // Keep totals for the full plan on every page. Never trim individual
+  // purchases or silently drop the tail of a nested shopping list.
+  if (out.preRaid || (out.leveling && out.shoppingList)) {
+    const normalized = visit(out, evidence, Infinity)
+    const {leveling, shoppingList} = normalized
+    const fields = normalized.preRaid ? [[normalized.preRaid, 'pieces']] : [[leveling, 'steps'], [shoppingList, 'items'], [shoppingList, 'unpriced'],
+      [shoppingList, 'stockUsed'], [normalized, 'intermediates']].filter(([group, key]) => Array.isArray(group[key]))
+    const lists = fields.map(([group, key]) => group[key])
+    const total = lists.reduce((sum, rows) => sum + rows.length, 0)
+    const start = Math.min(offset ?? 0, total)
+    const page = count => {
+      let index = 0
+      for (const [i, [group, key]] of fields.entries()) {
+        group[key] = lists[i].slice(Math.max(0, start - index), Math.max(0, start + count - index))
+        index += lists[i].length
+      }
+      return finish(withEvidence({...normalized, ...(start || count < total ? {page: {offset: start,
+        ...(start + count < total ? {nextOffset: start + count} : {}), truncated: true,
+        why: 'Totals cover the entire plan. Pass nextOffset as offset for remaining rows.'}} : {})}))
+    }
+    let count = total - start
+    while (count >= 1 || !total || start === total) {
+      const result = page(count)
+      if (fits(result)) return result
+      if (count <= 1) break
+      count = Math.ceil(count / 2)
+    }
   }
   // One offset spans the captured lists in response order. The reported recipe counts
   // can differ from the available rows, so only actual recipes advance the cursor.
@@ -500,8 +530,14 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         normalized.assumptions = required
       }
       normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, 19_900, true)
-      const result = buildPage(1, trimmed)
-      if (fits(result)) return result
+      const focused = normalized.sellRecommendations
+      for (;;) {
+        const result = buildPage(1, trimmed)
+        if (fits(result)) return result
+        if (!focused.marketEvents.length) break
+        focused.marketEvents.pop()
+        focused.eventsTruncated = true
+      }
     }
     if (sell) for (const limit of [16_000, 14_000, 10_000, 6000]) {
       normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, limit)
