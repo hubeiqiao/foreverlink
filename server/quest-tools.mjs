@@ -153,7 +153,7 @@ function place(db, ref, L) {
   return out.slice(0, 4)
 }
 
-const questDbHelp = 'Update to the latest ForeverLink helper (0.4.27 or later) and restart it. With Questie for Forever installed, the helper uploads QuestieDB on its next sync.'
+const questDbHelp = 'Check that Questie for Forever is installed and enabled. Run /reload in game, then check character sources for QuestieDB after the next sync.'
 const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
 const logProgress = q => ({...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}),
   progress: (q.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))})

@@ -7,6 +7,7 @@ import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, s
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
+import {canQuoteGear} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
@@ -195,7 +196,7 @@ export function reportSaveWait(feed, armoryOnly) {
     'Log in with ForeverLink enabled and type /reload. On Windows or macOS, check which account folder just updated ' +
     '_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua. ' +
     'A readable ForeverLinkDB.last.player record is sufficient. If /reload updates the file but your account ' +
-    'still does not appear, older helpers may be unable to read a UTF-8 BOM. Check your helper version before repeating approval. ' +
+    'still does not appear, older helpers may be unable to read a UTF-8 BOM. Check companion.log for a save-reading error. ' +
     'For Cloud, click Connect in your AI app, choose Approve on this computer, ' +
     'select that account and click Allow and connect. Older helpers can use a code from ForeverLink Pairing. ' +
     feed.explain
@@ -352,8 +353,12 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   })
   const result = render(out)
   if (out.preRaid && !input.planPrices) {
-    const ids = out.preRaid.pieces.flatMap(row => [
-      ...(row.binding === 'BoE' ? [row.item] : []), ...(row.reagents ?? []).map(m => m.item)])
+    // A listing may be the only evidence for an unobserved item's tradability.
+    // Give missing finished quotes priority within the existing one-request cap.
+    const eligible = out.preRaid.pieces.filter(row => canQuoteGear(row.binding))
+    const ids = [...eligible.filter(row => row.buyCopper == null).map(row => row.item),
+      ...out.preRaid.pieces.flatMap(row => (row.reagents ?? []).map(m => m.item)),
+      ...eligible.filter(row => row.buyCopper != null).map(row => row.item)]
     return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}))
   }
   if (out.leveling && out.shoppingList && !input.planPrices) {

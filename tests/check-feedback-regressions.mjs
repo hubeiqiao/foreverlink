@@ -113,7 +113,8 @@ test('No live uploads explains the account save and approval without inferring l
     assert.match(feed.explain, /NoCharacterSave/)
     assert.ok(feed.explain.includes('_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua'))
     assert.match(feed.explain, /readable ForeverLinkDB\.last\.player/i)
-    assert.match(feed.explain, /older helpers.*UTF-8 BOM.*helper version before repeating approval/i)
+    assert.match(feed.explain, /older helpers.*UTF-8 BOM/i)
+    assert.doesNotMatch(feed.explain, /check your helper version/i)
     assert.doesNotMatch(feed.explain, /This account-wide save is sufficient/)
     assert.match(feed.explain, /\/reload/)
     assert.match(feed.explain, /Approve on this computer.*Allow and connect/)
@@ -211,4 +212,20 @@ test('A recipe capture with an empty profession name is ignored', () => {
   const out = read(assembleState(snapshot, live), 'professions', {view: 'recipes', lang: 'en'})
   assert.deepEqual(Object.keys(out.recipes).filter(k => !['src', 'as_of'].includes(k)), ['Engineering'])
   assert.deepEqual(Object.keys(out.recipeStatus).filter(k => !['src', 'as_of', 'why'].includes(k)), ['Engineering'])
+})
+
+test('helper versions never trigger a download recommendation and a missing connection still has setup help', () => {
+  const unwanted = /download|(?:update|upgrade)[^.]*helper|wowforeverlink\.com/i
+  for (const companionVersion of [undefined, '0.4.2', '0.4.36', '0.4.44', '0.4.999']) {
+    const live = {currentCharacter: id, heartbeat: {at, gameRunning: true, companionVersion},
+      characters: {[id]: {sections: {}}}}
+    const state = assembleState(snapshot, live)
+    for (const view of ['sources', 'status']) {
+      const {feed} = read(state, 'character', {view})
+      assert.equal(feed.companionVersion, companionVersion ?? null)
+      assert.doesNotMatch(feed.explain, unwanted)
+    }
+    assert.doesNotMatch(read(state, 'equipment', {view: 'upgrades'}).reason, unwanted)
+  }
+  assert.match(read(assembleState(snapshot, null), 'character', {view: 'status'}).feed.explain, /helper installer/)
 })

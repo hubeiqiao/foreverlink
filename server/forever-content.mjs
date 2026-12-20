@@ -21,16 +21,26 @@ export function blockedInstance(value) {
   const words = value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
   return removed.find(({alias}) => alias.length >= 4 ? normalized.includes(alias) : words.includes(alias))?.row
 }
-// Gear sources can contain a boss, an instance alias and a difficulty.
-const raidNames = entries.filter(row => row.kind === 'raid').flatMap(row => [row.name, ...row.aliases])
-  .concat(['海加尔峰', '海加尔山之巅', '深穴', '奥妮克希亚', '团队副本', '团本']).map(key)
-export function raidSource(value) {
-  if (!value) return false
-  const normalized = key(value)
-  const tokens = value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
-  return tokens.includes('raid') || raidNames.some(alias => /^[a-z]{2,3}$/.test(alias)
-    ? tokens.includes(alias) : normalized.includes(alias))
+// Gear labels mix instance names, zones, bosses and difficulty. Match
+// abbreviations as tokens so that e.g. "MC" cannot match inside another name.
+function sourceMatcher(kind, extra) {
+  const names = entries.filter(row => row.kind === kind).flatMap(row => [row.name, ...row.aliases])
+    .concat(extra).map(key)
+  return value => {
+    if (typeof value !== 'string' || !value) return false
+    const normalized = key(value)
+    const tokens = value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+    return names.some(alias => /^[a-z]{2,3}$/.test(alias) ? tokens.includes(alias) : normalized.includes(alias))
+  }
 }
+const raidLabel = sourceMatcher('raid', ["Ahn'Qiraj", '安其拉', '海加尔峰', '海加尔山之巅', '深穴', '奥妮克希亚',
+  '团队副本', '团本', '世界首领', '世界BOSS', '世界领袖', 'world boss'])
+export function raidSource(value) {
+  return typeof value === 'string' && (raidLabel(value) || /\braid\b|\bouro\b|(?:^|[|·\s])奥罗(?:$|[|·\s])|\b(?:azuregos|lord kazzak|emeriss|lethon|taerar|ysondre)\b|艾索雷葛斯|卡扎克|艾莫莉丝|莱索恩|泰拉尔|伊森德雷/i.test(value))
+}
+// Older dungeon names and client translations absent from the release registry.
+export const dungeonSource = sourceMatcher('dungeon', ['Scholomance', 'Dire Maul', '通灵学院', '厄运之槌', '斯坦索姆',
+  '沉没的神庙', 'Sunken Temple', 'Zul\'Farrak', '祖尔法拉克', 'Maraudon', '玛拉顿'])
 export const blockedQuest = (value, name) => removedQuest.get(String(value)) ?? blockedInstance(name)
 
 export function unavailableInstance(row) {

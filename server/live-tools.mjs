@@ -18,7 +18,6 @@ import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mj
 import {masterChef, sellRecommendations} from './sell-recommendations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
-import helperRelease from '../data/helper-release.json' with {type: 'json'}
 
 export const AH_CUT = saleCutPercent.faction / 100
 const NEUTRAL_AH_CUT = saleCutPercent.neutral / 100
@@ -241,9 +240,6 @@ export function feedStatus(live, c, now) {
     explain += ` The game has not loaded the new addon. It last reported ${addonVersion}; the helper is ${companionVersion}. ` +
       'Fully quit World of Warcraft and restart it. A /reload is not enough when addon files were added.' +
       (features.length ? ` This is needed for ${features.join('; ')}.` : '')
-  }
-  if (status !== 'reconnecting' && (!companionVersion || companionVersion.localeCompare(helperRelease.version, 'en', {numeric: true}) < 0)) {
-    explain += ' Suggest downloading the latest ForeverLink helper from https://wowforeverlink.com.'
   }
   return {status, explain, companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge,
     uploadedAt: iso(live.updatedAt), ...(confirmedAt ? {confirmedAt} : {})}

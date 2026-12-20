@@ -90,10 +90,10 @@ for (const gameRunning of [true, undefined]) {
   assert.equal(feedStatus({...live, heartbeat: {at: now, gameRunning}}, c1, now + 400).status, 'capture_stale')
 }
 assert.equal(feedStatus({...live, heartbeat: {gameRunning: false}}, c1, now).status, 'companion_offline')
-for (const [version, needsUpdate] of [[undefined, true], ['0.4.9', true], ['0.4.100', false], ['untrusted text', true]]) {
+for (const version of [undefined, '0.4.9', '0.4.100', 'untrusted text']) {
   const feed = feedStatus({...live, heartbeat: {...live.heartbeat, companionVersion: version}}, c1, now)
   assert.equal(feed.companionVersion, version === 'untrusted text' ? null : version ?? null)
-  assert.equal(feed.explain.includes('https://wowforeverlink.com'), needsUpdate)
+  assert.doesNotMatch(feed.explain, /download|update.*helper|wowforeverlink\.com/i)
 }
 assert.equal(liveQuery(snapshot, null, 'quests', {id: 'x-1'}, now).status, 'unknown')
 

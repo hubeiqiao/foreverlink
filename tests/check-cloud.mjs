@@ -713,7 +713,8 @@ await test('account-scoped character records survive snapshot and live switches 
     bank: sec({items: [[2589, 3]]}),
     skills: sec({skills: [{name: 'Alchemy', rank: 150, max: 225}, {name: 'First Aid', rank: 20, max: 75}]}),
     equip: sec({items: [[1, 101, {itemLevel: 30}]]})}, at))
-  const market = {version: 1, scans: {[id]: {ahScan: sec({market: 'faction', at, items: [[101, 9, 7, 7, 9]]})}}, priceHistory: {}}
+  const market = {version: 1, scans: {[id]: {ahScan: sec({market: 'faction', at,
+    items: [[101, 9, 7, 7, 9], [102, 321, 1, 1, 321]]})}}, priceHistory: {}}
   await put('/live/market', market)
   await put('/questdb', {quests: {}, npcs: {}, gear: {version: 7, as_of: new Date(at * 1000).toISOString(),
     items: {102: ['Hat', 3, 45, 40, 4, 1, 'Head', 'Fixture dungeon', 0, 0]},
@@ -761,6 +762,10 @@ await test('account-scoped character records survive snapshot and live switches 
     }
   }
   assert.equal((await ask('economy', {view: 'price', id, item: '101'})).houses.faction.copper, 9)
+  const estimate = (await ask('equipment', {view: 'upgrades', where: 'pre-raid', id})).preRaid
+  assert.equal(estimate.pieces[0].item, 102)
+  assert.equal(estimate.pieces[0].buyableFromListing, true)
+  assert.equal(estimate.totalCopper, 321)
   assert.equal((await ask('economy', {view: 'wealth', focus: 'cash'})).cash_copper, 99)
   assert.equal((await rpc('character', {...bags, id: 'unknown-character'})).error.code, -32602)
   await f.put('/snapshot', other.upload_token, fixtures.b)
@@ -4625,12 +4630,12 @@ await test('active question changes the fallback cadence and a real game close c
   const answer = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
   assert.equal(answer.result.structuredContent.feed.status, 'game_closed')
   assert.equal(answer.result.structuredContent.feed.companionVersion, null)
-  assert.match(answer.result.structuredContent.feed.explain, /Suggest downloading the latest ForeverLink helper from https:\/\/wowforeverlink\.com/)
+  assert.doesNotMatch(answer.result.structuredContent.feed.explain, /download|update.*helper|wowforeverlink\.com/i)
   const versioned = {...live, updatedAt: at + 1, heartbeat: {at: at + 1, gameRunning: false, companionVersion: '0.4.13'}}
   assert.equal((await f.put('/live', owner.upload_token, versioned, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
   const updated = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()
   assert.equal(updated.result.structuredContent.feed.companionVersion, '0.4.13')
-  assert.match(updated.result.structuredContent.feed.explain, /Suggest downloading the latest ForeverLink helper from https:\/\/wowforeverlink\.com/)
+  assert.doesNotMatch(updated.result.structuredContent.feed.explain, /download|update.*helper|wowforeverlink\.com/i)
 }))
 
 const priorKey = 'fixture-previous-signing-key-for-rotation-only'
