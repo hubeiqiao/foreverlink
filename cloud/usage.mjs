@@ -15,9 +15,16 @@ export function usageWriter(env, account, feedback = false) {
 }
 
 // A distinct daily salt keeps upload counters separate from questions and feedback.
+const uploadHash = (env, identity, day) => accountHash(env.CLOUD_USAGE_SALT ?? env.CLOUD_SIGNING_KEY, identity, 'uploads:' + day)
+
 export async function recordUpload(env, identity, kind, bytes = 0, day = utcDay()) {
-  const hash = await accountHash(env.CLOUD_USAGE_SALT ?? env.CLOUD_SIGNING_KEY, identity, 'uploads:' + day)
+  const hash = await uploadHash(env, identity, day)
   await usageStub(env).recordUpload({day, kind, bytes}, hash)
+}
+
+// Best-effort carry-in for accounts already playing when the pacer ships.
+export async function earlierHelperBytes(env, identity, day) {
+  return usageStub(env).helperBytes(day, await uploadHash(env, identity, day))
 }
 
 export class CloudUsage extends DurableObject {
@@ -40,6 +47,11 @@ export class CloudUsage extends DurableObject {
   async recordUpload(row, hash) {
     await this.#retain()
     this.#store.recordUpload(row, hash)
+  }
+
+  helperBytes(day, hash) {
+    return this.ctx.storage.sql.exec(`SELECT live_bytes + market_bytes + combat_bytes AS bytes
+      FROM daily_uploads WHERE day = ? AND account_hash = ?`, day, hash).toArray()[0]?.bytes ?? 0
   }
 
   async saveFeedback(row, hash) {

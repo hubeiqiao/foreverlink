@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os'
 import {promisify} from 'node:util'
 import {gzipSync} from 'node:zlib'
 import {createRequire} from 'node:module'
+import {createInterface} from 'node:readline'
 import {test} from 'node:test'
 import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -181,6 +182,18 @@ const options = {
         },
       }
       export class CloudAccount extends Account {
+        async fixtureUpload({at, path, body, checkpoint, final}) {
+          const now = Date.now
+          try {
+            Date.now = () => at * 1000
+            const request = new Request('https://fixture.invalid' + path, {method: 'PUT', body,
+              headers: {'X-Cloud-Hash': this.ctx.storage.kv.get('account').upload, 'X-Cloud-Encoding': 'gzip',
+                'X-Cloud-Checkpoint': checkpoint ? '1' : '0', 'X-Cloud-Game-Closed': final ? '1' : '0'}})
+            const response = await super.fetch(request)
+            return {status: response.status, headers: [...response.headers], error: await response.text(), read: request.bodyUsed}
+          } finally { Date.now = now }
+        }
+        fixtureScanAt() { return this.readLive('m').scans.fixture.ahScan.data.at }
         liveReconnectDeadline(finish, budget) {
           this.reconnects = (this.reconnects ?? 0) + 1
           this.reconnectBudget = budget
@@ -5002,7 +5015,7 @@ async function reconnectFixture(f) {
       return ack.promise
     }}
   }
-  return {stub, capture, put, ask, connect}
+  return {stub, capture, put, ask, connect, owner}
 }
 
 await test('upload rate guard shares one durable budget across HTTP paths and refills', () => runtime(async f => {
@@ -5142,7 +5155,176 @@ for (const version of ['0.4.36', '0.4.44']) {
   }))
 }
 
-await test('frozen 0.4.44 preserves the eight-hour upload schedule and the new cap covers heavy play', async () => {
+await test('helper pacing survives a cold wake, ignores saves and socket bytes, and releases at UTC midnight', () => runtime(async f => {
+  const {capture, put, ask, connect, owner} = await reconnectFixture(f)
+  let stub = await f.account(owner.account_id)
+  const doc = capture(Date.now() / 1000 - 30)
+  doc.heartbeat.companionVersion = '0.4.45'
+  const size = value => Buffer.byteLength(JSON.stringify(value))
+  const market = {version: 1, generation: 3, scans: {}, priceHistory: {}}
+  const send = value => f.put('/live/market', owner.upload_token, value)
+  const usage = async () => (await stub.inspect()).data.usage
+  assert.equal((await put(doc)).status, 204)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  assert.equal((await send(market)).status, 204)
+  assert.equal((await send({...market, generation: 1})).status, 409)
+  assert.equal((await usage()).helperBudget.bytes, size(doc) + size(market))
+  const budget = {bytes: 6 << 20, nextMarket: Date.now() + 900_000}
+  await stub.expire('usage', {helperBudget: budget})
+  const before = await usage()
+  await f.reconfigure({FIXTURE_RESTART: 'pace'})
+  stub = await f.account(owner.account_id)
+  const refused = await send(market)
+  assert.equal(refused.status, 429)
+  assert.equal((await refused.json()).error, 'helper_interval')
+  const offlineWait = Number(refused.headers.get('Retry-After'))
+  assert.ok(offlineWait > 0 && offlineWait <= 120)
+  assert.deepEqual(await usage(), before)
+  const {socket, reply} = await connect()
+  try {
+    const connectedWait = Number((await send(market)).headers.get('Retry-After'))
+    assert.ok(connectedWait > 0 && connectedWait <= 600)
+    const sent = new Promise(resolve => socket.addEventListener('message', resolve, {once: true}))
+    const answer = ask()
+    await sent
+    const fresh = capture(Date.now() / 1000)
+    fresh.heartbeat.companionVersion = '0.4.45'
+    assert.equal((await reply(fresh)).status, 204)
+    assert.equal((await answer).uploadedAt, new Date(fresh.updatedAt * 1000).toISOString())
+    assert.deepEqual((await usage()).helperBudget, budget)
+    assert.ok((await usage()).bytes > before.bytes)
+  } finally { socket.close() }
+  await stub.expire('usage', {day: before.day - 1})
+  assert.equal((await send(market)).status, 204)
+  assert.equal((await usage()).helperBudget.bytes, size(market))
+}))
+
+await test('old checkpoint and combat bodies cannot consume close reserve, and an upgrade cancels pacing', () => runtime(async f => {
+  const {stub, capture, put, owner} = await reconnectFixture(f)
+  const doc = capture(Date.now() / 1000)
+  doc.heartbeat.companionVersion = '0.4.44'
+  assert.equal((await put(doc)).status, 204)
+  const budget = {bytes: 11 << 20, nextMarket: Date.now() + 120_000}
+  await stub.expire('usage', {helperBudget: budget})
+  const market = () => f.put('/live/market', owner.upload_token, {version: 1, scans: {}, priceHistory: {}})
+  const combat = {...doc, combat: {id: 'fixture-a', encounters: [{key: 'fight', eventTime: doc.updatedAt, abilities: []}]}}
+  const delayed = await put(doc)
+  assert.equal(delayed.status, 429)
+  assert.equal((await delayed.json()).error, 'live_interval')
+  assert.equal((await f.put('/live/combat', owner.upload_token, combat)).status, 429)
+  assert.equal((await market()).status, 429)
+  const close = {...doc, heartbeat: {...doc.heartbeat, gameRunning: false}}
+  assert.equal((await f.put('/live', owner.upload_token, close, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
+  assert.equal((await market()).status, 204)
+  await stub.expire('usage', {helperBudget: {...budget, bytes: (12 << 20) - Buffer.byteLength(JSON.stringify(close))}})
+  assert.equal((await f.put('/live', owner.upload_token, close, {'X-ForeverLink-Game-Closed': '1'})).status, 429)
+  doc.heartbeat.companionVersion = helperRelease.version
+  assert.equal((await put(doc)).status, 204)
+  assert.equal((await market()).status, 204)
+  assert.equal((await f.put('/live/combat', owner.upload_token, combat)).status, 204)
+}))
+
+await test('a mid-day upgrade recovers only successful live HTTP bytes from earlier receipts', () => runtime(async f => {
+  const {stub, capture, put, owner} = await reconnectFixture(f)
+  const doc = capture(Date.now() / 1000)
+  doc.heartbeat.companionVersion = '0.4.44'
+  assert.equal((await put(doc)).status, 204)
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const usage = await f.usage()
+  const end = Date.now() + 3000
+  let row
+  do {
+    row = (await usage.uploadRows())[0]
+    if (row?.saved_bytes && row.live_bytes) break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  } while (Date.now() < end)
+  assert.ok(row.saved_bytes && row.live_bytes)
+  await stub.expire('usage', {helperKind: undefined, helperBudget: undefined})
+  const market = gzipSync(JSON.stringify({version: 1, scans: {}, priceHistory: {}}))
+  const response = await f.request('/live/market', {method: 'PUT', body: market,
+    headers: {...auth(owner.upload_token), 'Content-Encoding': 'gzip'}})
+  assert.equal(response.status, 204)
+  assert.equal((await stub.inspect()).data.usage.helperBudget.bytes, row.live_bytes + market.length)
+}, {}, quotaUsageBindings))
+
+await test('unversioned 0.4.9 negotiates gzip after a plain live PUT, unlike 0.4.4', () => runtime(async f => {
+  for (const tag of ['v0.4.4', 'v0.4.9']) {
+    const {stdout} = await run('python3', ['tests/legacy_addon.py', tag, 'ah'], {cwd: project})
+    const {'/live': live, '/live/market': market} = JSON.parse(stdout)[1]
+    const owner = await f.signUp()
+    const stub = await f.account(owner.account_id)
+    const response = await f.put('/live', owner.upload_token, live)
+    assert.equal(response.headers.get('X-ForeverLink-Accept-Encoding'), 'gzip')
+    const gzip = tag === 'v0.4.9'
+    const body = gzip ? gzipSync(JSON.stringify(market)) : Buffer.from(JSON.stringify(market))
+    const send = () => f.request('/live/market', {method: 'PUT', body,
+      headers: {...auth(owner.upload_token), ...(gzip ? {'Content-Encoding': 'gzip'} : {})}})
+    assert.equal((await send()).status, 204)
+    const {helperBudget} = (await stub.inspect()).data.usage
+    assert.equal(helperBudget.bytes, Buffer.byteLength(JSON.stringify(live)) + body.length)
+    await stub.expire('usage', {helperBudget: {bytes: 11 << 20}})
+    assert.equal((await send()).status, gzip ? 429 : 204)
+  }
+}))
+
+await test('pre-26 socket helpers get a one-minute idle scan hint, including unversioned checkpoints', () => runtime(async f => {
+  const {stub, capture, put, connect} = await reconnectFixture(f)
+  const {socket} = await connect()
+  try {
+    for (const [version, interval] of [[undefined, '60'], ['0.4.25', '60'], ['0.4.26', '600'], ['0.4.46', '600']]) {
+      const doc = capture(Date.now() / 1000)
+      doc.heartbeat.companionVersion = version
+      assert.equal((await put(doc)).headers.get('X-ForeverLink-Live-Interval'), interval)
+      if (!version) assert.equal((await stub.inspect()).data.usage.helperKind, 'early')
+    }
+  } finally { socket.close() }
+}))
+
+for (const tag of ['v0.4.44', 'v0.4.36', 'current']) {
+  await test(tag + ' delivers the final scan after 16 heavy auction hours', {timeout: 180_000}, () => runtime(async f => {
+    const owner = await seedExemptAccount(f)
+    const stub = await f.account(exemptId)
+    const {webSocket} = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+    webSocket.accept()
+    const child = spawn('python3', ['tests/long_play.py', tag, 'cloud-day'], {timeout: 170_000})
+    const done = once(child, 'close')
+    let stderr = '', result, early = 0
+    child.stderr.on('data', chunk => { stderr += chunk })
+    try {
+      for await (const line of createInterface({input: child.stdout})) {
+        const row = JSON.parse(line)
+        if (row.result) { result = row.result; continue }
+        const reply = await stub.fixtureUpload({...row, body: Buffer.from(row.body, 'base64')})
+        if (reply.status === 429 && !reply.read) early++
+        child.stdin.write(JSON.stringify(reply) + '\n')
+      }
+      assert.equal((await done)[0], 0, stderr)
+    } finally { child.kill(); webSocket.close() }
+    const {counts, sizes, scans, waits, bytes, stopped, final} = result
+    const maxGap = Math.max(...scans.slice(1, -1).map(([sent], i) => sent - scans[i][0]))
+    console.log('16h replay', tag, {counts, sizes, bytes, stopped, retries: waits.length, early, maxGap, last: scans.at(-1)})
+    assert.equal(stopped, false)
+    assert.equal(await stub.fixtureScanAt(), final)
+    assert.equal(scans.at(-2)[1], 16 * 3600, 'last in-game scan delivered before logout')
+    assert.equal(scans.at(-1)[0], result.closeReceipt, 'logout scan arrived with the close')
+    assert.ok(result.closeReceipt - scans.at(-1)[1] <= 665)
+    assert.ok(sizes.market / counts.market > 145 * 1024)
+    if (tag === 'current') {
+      assert.deepEqual(waits, [])
+      assert.equal(counts.market, 122)
+      assert.ok(bytes > 12 << 20)
+    } else {
+      assert.ok(bytes < 12 << 20)
+      assert.equal((await stub.inspect()).data.usage.helperBudget.bytes, bytes)
+      assert.ok(early > 0 && waits[0][0] >= 3600)
+      assert.ok(waits.every(([, , seconds]) => seconds > 0 && seconds <= 600))
+      assert.ok(scans.every(([sent, at]) => sent - at < 480 || at === 16 * 3600), 'retry uploads the freshest scan')
+      assert.ok(maxGap <= 3600, 'no hour-long gap')
+    }
+  }, exemptVars))
+}
+
+await test('unpaced eight-hour control reproduces the frozen stop and the new cap covers heavy play', async () => {
   // Finish the local RPCs before the synchronous Python replays outlive the idle connection.
   let policy
   await runtime(async f => {

@@ -1034,7 +1034,7 @@ const metricRoutes = new Set(['/healthz', '/readyz', '/mcp', '/v1/accounts', '/r
 const connectRoutes = new Set(['/connect/finish', '/v1/connect/request', '/v1/connect/approve'])
 for (const route of connectRoutes) metricRoutes.add(route)
 const quotaReasons = new Set(['daily_request_quota', 'daily_upload_bytes', 'global_daily_requests', 'global_daily_bytes',
-  'live_interval', 'upload_rate', 'signup_limit', 'registration_limit', 'uploads_paused', 'cloud_paused', 'edge_rate_limit'])
+  'live_interval', 'helper_interval', 'upload_rate', 'signup_limit', 'registration_limit', 'uploads_paused', 'cloud_paused', 'edge_rate_limit'])
 const quotaLanes = new Set(['read', 'protocol', 'upload', 'status'])
 const version = env => /^[\w.-]{1,64}$/.test(env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION ?? '')
   ? env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION : 'local'

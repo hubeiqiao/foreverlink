@@ -19,6 +19,7 @@ import zipfile
 RELEASES = {
     'v0.4.2': '7cfa39fbae188eca0929227cfc869e84d9ace172',
     'v0.4.4': '17b5aa7619f1acacacdc8f872498da4b24b32a0b',
+    'v0.4.9': '0ec7a2c674765871a0ada7ce1d8e32f274f58e30',
     'v0.4.10': 'a50775ef5c6427c0ed351efcddcea400564b5d17',
     'v0.4.25': '6834311ad832be7b575783c74166fc6b1850d21e',
     'v0.4.31': 'e4e23a7dd80c5ee73f403a85a255520aa945483a',
@@ -27,6 +28,7 @@ RELEASES = {
     'v0.4.35': '4235d3ab17fc8bed28718df4828e4e3d254088f6',
     'v0.4.36': 'cdfbf96bcf47aabbc3f28589e845fcbaa3a61a61',
     'v0.4.44': '26ac576f64c68e1d8ba739d1c026585b451ef327',
+    'v0.4.45': '2e8833b6cd4e758937d68e67240d7da08c55ac2c',
 }
 
 

@@ -6,8 +6,151 @@ The upload protocol floor (H_min) is **v0.4.2**, the earliest public `v0.4.*` ta
 The two earlier tags support a configured Worker origin and token but have no Cloud setup UI.
 Cloud accepts the original workers.dev origin (`server/deploy.mjs`), checks the token and request
 (`cloud/worker.mjs`), and calls `normalizeUpload` from `cloud/account.mjs`. The live gate in
-`server/worker.mjs:77–84` checks document version 1, generation and character shape. Helper versions
-in `server/live-tools.mjs` drive update hints only.
+`server/worker.mjs` checks document version 1, generation and character shape. The heartbeat's
+helper version drives Cloud pacing and update hints. It is never an authorization or quota exemption.
+
+## Cloud upload compatibility through 0.4.46
+
+The desktop helper has its own UTC clock and byte counter. In the frozen
+[`v0.4.44` uploader](https://github.com/hubeiqiao/foreverlink/blob/v0.4.44/companion/live.py#L1096-L1148),
+only a successful HTTP 204 increments the counter, by the length after gzip. This covers
+`/live`, `/live/market` and `/live/combat`. A changed selection of history items can resend
+the entire market even when the scan is unchanged. At 6 MiB the ordinary HTTP interval
+is at least 120 seconds. At 12 MiB both `send` and `push_combat` stop until midnight
+(`live.py:1012–1035,1070–1077`). Raising a Cloud quota cannot change those branches.
+
+### What Cloud does
+
+* `cloud/account.mjs` remembers the helper identified by an accepted live heartbeat,
+  including socket captures. The upload user agent is constant. Market and combat PUTs
+  lack a version. The initial live checkpoint identifies a replacement helper before its
+  market PUT. Versionless plain HTTP is counted provisionally. Gzip, a socket or a
+  checkpoint identifies a capped versionless client. The addon version is independent.
+* The Durable Object keeps the accepted HTTP tally with the account's daily usage.
+  Midnight drops the tally and deadlines while retaining the helper type and burst bucket.
+  The ordinary byte counter includes socket replies, saves, catalogs and even admitted
+  requests that fail validation. Those bytes never enter the helper tally. On a mid-day
+  rollout, Cloud can seed it once from the existing daily, salted upload metrics for
+  live, combat and market. Missing or delayed telemetry can leave that first day short.
+* `cloud/helper-budget.mjs` lets the first 2 MiB through at normal speed. From 2 to 4 MiB
+  the market delay grows to its full value. After each accepted market, estimate the
+  number of similar scans that fit in 75% of the remaining 11 MiB budget. Divide the
+  time to UTC midnight by that number. A rejection never moves the deadline. The
+  authenticated account checks the deadline before reading the body and rechecks
+  with the actual wire size inside the serialized admission step.
+* Frequent HTTP checkpoints alone can exhaust the helper. They share a ceiling starting
+  at 4 MiB and increasing by 6.5 MiB over the UTC day. Compact combat and an unanswered
+  recent live question get an additional 512 KiB. A confirmed close and its following
+  market within 60 seconds can use the last MiB. A PUT that would reach 12 MiB waits.
+  This leaves room for the usual close without guaranteeing that any size will fit.
+* A refusal returns 429 and an integer `Retry-After`. Each wait is capped at 600 seconds
+  with a socket, 120 without one, and the remaining UTC day. The market can take
+  several waits. The helper keeps its old digest until success and retries the newest
+  document. The 0.4.44 close receipt clears `was_active` before the market succeeds
+  (`live.py:1111–1112`), so refusing a routine market immediately after close could
+  strand it until the next login. The close allowance handles that case.
+
+The 0.4.44 HTTP pause is normally a **shared file**, with up to 60 seconds of jitter.
+Without a saved pause the helper uses `retry_at`. A market refusal can therefore also
+delay combat, fallback, close, snapshot and catalog sends. Only `live_interval` on
+`/live` gets separate handling from 0.4.36 onward. See
+[`sync.py:128–191`](https://github.com/hubeiqiao/foreverlink/blob/v0.4.44/companion/sync.py#L128-L191)
+and `live.py:1051–1062,1302–1306,1405–1422`. Socket pulls use a different pause file,
+can deliver queued combat, and omit the market. Forcing every account below 6 MiB
+would further reduce scan and fallback freshness. The connected scan path, requested
+captures and socket pulls are independent of the ordinary two-minute slowdown.
+
+### Release audit
+
+Each row covers every tag in its inclusive range. Suffixes refer to 0.4 releases.
+The earlier limits and missing client features apply until the release that adds them.
+
+| Tags | Transport and gaps relative to 46 | Cloud handling and remaining limits |
+|---|---|---|
+| 2–3 | Root `live.py` uses the basic uploader, no Cloud scheduler, socket, gzip or tally. | Original PUTs still work. Its fixed error backoff cannot follow an adaptive hint. |
+| 4–8 | `CloudUploader` reads the interval and numeric 429 delay. No gzip, tally, status poll or socket. | Ordinary limits only. A question cannot wake a sleeping HTTP client. |
+| 9 | First 6/12 MiB tally, gzip and numeric retry (`live.py:788–789,859–862,892`). No version, socket or expedited close. | Count the initial plain live body, recognize gzip negotiation and pace later writes. A close still depends on the normal HTTP loop. |
+| 10–14 | Versionless socket, status, outbox, checkpoint, close and renewal. Pulls wait for the capture loop and socket polling. | Socket and checkpoint identify these releases. The status GET uses urllib's default user agent, which can be blocked before it reaches Cloud. |
+| 15–21 | `heartbeat.companionVersion` begins at 15 (`live.py:1170`). Status still uses urllib defaults. | The version selects the policy. Cloud cannot rewrite a client request blocked upstream. |
+| 22 | Named status user agent and degraded-status handling. | Same polling socket loop as 10–21. Cloud accepts valid late replies. |
+| 23–25 | Immediate socket wake and separate reader. Even a changed scan waits for the interval (`v0.4.25 live.py:936–956`). | For 10–25 with an open socket, cap the idle hint at 60 s. Preserve the normal active hint and disconnected cadence. The helper reads new hints only on successful live HTTP. |
+| 26–30 | Changed markets can bypass the idle interval after 60 s. Unknown process state can set a close header. | Cloud expedites only an explicit false heartbeat. Through 30 an outdated close may retry repeatedly. A conflicting capture cannot be acknowledged safely. |
+| 31–32 | Suppress the same outdated close, still use shared HTTP waits. | A 401 can disable the running uploader through 32. Cloud cannot replace an invalid credential or clear local state. |
+| 33–35 | Per-endpoint negative receipts. No independent combat PUT. | 429 keeps the scan retryable. A pinned older history batch can hide a fight. Cloud can request one follow-up after an ACK when it detects a gap. |
+| 36 | Compact combat, separate live-interval wait and updated outbox. | A market 429 still shares the HTTP pause. Only socket pulls can refresh fights during that wait. |
+| 37–44 | Same scheduling as 36 with startup network retries. No later bank checkpoint repair. | Server-side bank filters preserve prior evidence. Cloud cannot re-read a local log or diagnose an unreadable save. |
+| 45 | Local bank repair and clearer waiting logs. Still has the small limits (`live.py:905–906`). | Same pacing as 36–44. |
+| 46 | Local guards are 512 MiB and 1 GiB. | No helper pacing. Standard account and service limits still apply. |
+
+The 0.4.46 server changes apply across versions. `cloud/protocol.mjs` grants ordinary
+accounts 8,192 uploads and 448 MiB per UTC day. `spendUpload` shares a 40-request,
+48 MiB burst across transports, refilling 20 requests and 16 MiB per minute even
+across midnight. `#freshLive` and `#resumePull` can reuse or refresh a missed read
+on socket-capable helpers only. Checkpoint ACKs postpone fallback only for a real
+checkpoint. Deferred Durable Object updates (`server/deploy.mjs`, up to 900 seconds)
+reduce socket disruption for every version. The saved, closed and reconnecting
+wording in `server/live-tools.mjs` and `server/mcp-core.mjs` applies to every capture.
+It cannot distinguish an offline PC from a local cap without a new report.
+
+Several other differences happen before an upload reaches Cloud. Each release
+below is the first with that local change. Earlier tags retain the gap.
+
+* **Setup and approval.** Releases 6 and 7 improved Windows setup, reusable codes
+  and browser approval. Release 12 preserves the Cloud account on reinstall.
+  Same-computer approval was optional in 14, enabled in 15 and refined in 17–18
+  (`companion/pair_page.py`). Cloud still accepts the earlier approval flows.
+  It cannot modify a running local page, recover a lost credential or open a port.
+* **Combat.** Release 10 added `combat_history.py` and 13 added `raid_history.py`.
+  Release 18 rereads the newest log across helper changes and replaces queued
+  encounters when group data becomes available (`live.py:1048,1083`). Release 32
+  expires group data from local retries (`history_outbox.py:25`) and backs off
+  when a throttle lacks a usable delay. Cloud enforces its own retention and
+  provides numeric waits. It cannot reconstruct a missing fight or prune a PC's queue.
+* **Character and catalogs.** Before 25 the helper may not follow a character
+  switch within an approved account (`v0.4.25 live.py:1226–1228`). Cloud keeps
+  character records separate and cannot infer a switch that never arrived.
+  Release 27 bundles the CBOR reader for packaged Questie tables (`optional_cbor.py`).
+  Release 37 reads the local gear catalog (`questdb.py:133`). The older helper
+  can still supply the active spec shortlist, with less detail.
+* **Local files and startup.** Release 34 supports owned sync links and checks
+  Windows directory access (`wow_paths.py:197–203`). Release 37 retries network
+  startup failures (`sync.py:100`). Release 45 rebuilds unreadable bank checkpoints
+  (`live.py:198,287,1257`). Cloud can preserve an earlier valid bank but cannot
+  read a linked directory, wait for the local proxy or replay a missing log.
+
+These are account-level estimates. Simultaneous mixed releases sharing a credential
+cannot be distinguished on a versionless market PUT. The last accepted live
+identification wins. A lost HTTP response, PC clock skew, local restarts, a large
+close, or prior usage outside Cloud's observation can separate the two tallies.
+Cloud cannot restart an already stopped helper, recover a scan never sent, wake a
+closed process, change local socket size limits or remove a persisted pause.
+The addon and inventory exceptions below still apply.
+
+### Sixteen-hour replay
+
+`tests/check-cloud.mjs` sends the actual gzip bodies from `tests/long_play.py` to
+the bundled Cloud account and returns its HTTP status, headers and error body to
+each uploader. The synthetic day starts at UTC midnight. It has a 12,600-item
+scan (about 153 KiB compressed) every eight minutes, 960 scheduled fights and
+a five-second socket interruption every five minutes on the helper. After the
+last in-game scan at hour 16, there is an hour without scans, then a new scan
+at logout. The helper stays open and uses maximum retry jitter.
+
+| Helper | Accepted HTTP bytes | Live / market / combat PUTs | Pacing responses | Logout scan delay |
+|---|---:|---:|---:|---:|
+| 0.4.44 on `eef992f` | 12,706,279 | 44 / 55 / 432 | 0 | Never arrived |
+| 0.4.44 with pacing | 9,199,762 | 32 / 40 / 235 | 85 | 265 s |
+| 0.4.36 with pacing | 9,199,769 | 32 / 40 / 235 | 85 | 265 s |
+| 0.4.46 | 28,710,057 | 104 / 122 / 960 | 0 | 0 s |
+
+Before pacing, the last accepted scan was at 7 h 12 min and the helper printed
+its midnight pause. With pacing, the longest gap between accepted scans during
+continuous scanning was 36 min 40 s. Both frozen helpers sent the freshest scan
+on retry and delivered the logout scan with the close. Cloud returned 80 of the
+85 refusals before consuming the body. The replay models successful socket
+delta acknowledgments every five minutes, so combat PUT counts exclude fights
+acknowledged through the socket. A separate test requests a real socket capture
+during a market wait. These are fixture measurements, not a live game session.
 
 ## Before the fix
 
@@ -69,8 +212,8 @@ only when no complete inventory exists. Missing items in that fallback have unkn
 `node tests/check-bank-compat.mjs` runs the working helper against server `288412e` and
 checks cold recovery of a heartbeat-only delta written by that server.
 
-`node tests/check-old-helpers.mjs` replays the Lua harness through pinned releases 2, 4, 10, 25, 31,
-32, 34, 35, 36 and the working helper. It compares Worker output with native observations before projection.
+`node tests/check-old-helpers.mjs` replays the Lua harness through pinned releases 2, 4, 9, 10, 25, 31,
+32, 34, 35, 36, 44, 45 and the working helper. It compares Worker output with native observations before projection.
 A shallow checkout needs access to the public pinned commits. `tests/check-cloud.mjs` also reads the
 flight map back from the hosted Worker fixture through the existing character travel query.
 
@@ -219,8 +362,9 @@ The historical comparison below used 360 uploads and 16,777,216 bytes per UTC da
 The ordinary account limits are 8,192 uploads and 448 MiB per UTC day. The server charges
 the WebSocket message or HTTP body received. The 0.4.44 helper separately counts successful
 live, combat and market HTTP bodies. It still slows at 6 MiB and stops at 12 MiB.
-The [eight-hour replay](DIRECTORY.md#eight-hour-upload-replay-and-cost-estimate) runs the tagged
-uploader with current server hints and receipts. Both v0.4.36 and v0.4.44 need the active interval
+The [eight-hour control](DIRECTORY.md#eight-hour-upload-replay-and-cost-estimate) runs the tagged
+uploader with interval hints and checkpoint receipts alone. The [sixteen-hour replay](#sixteen-hour-replay)
+also exercises Cloud pacing. Both v0.4.36 and v0.4.44 need the active interval
 for prompt market updates and a checkpoint flag only on full checkpoints. Changed market selections
 can resend a whole scan every minute, even when the scan itself is unchanged.
 

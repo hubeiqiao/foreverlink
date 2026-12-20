@@ -108,9 +108,9 @@ The enrollment guard pauses new companion and Armory accounts at 75% of the conf
 
 ### Eight-hour upload replay and cost estimate
 
-The replay in `tests/long_play.py` runs the tagged uploader on a synthetic clock. It uses the Worker's interval hint and socket checkpoint flag. Every eight hours include 96 socket pulls, 96 five-second outages and 480 scheduled combat batches. Demand is recent for the first 15 minutes. The helper counts successful gzip HTTP bodies for live, market and combat uploads.
+The eight-hour control in `tests/long_play.py` runs the tagged uploader on a synthetic clock with the Worker's interval hint and socket checkpoint flag alone. The [sixteen-hour replay](OLD-HELPERS.md#sixteen-hour-replay) measures Cloud pacing and final scan delivery. Every eight hours include 96 socket pulls, 96 five-second outages and 480 scheduled combat batches. Demand is recent for the first 15 minutes. The helper counts successful gzip HTTP bodies for live, market and combat uploads.
 
-| Scheduled market updates | v0.4.44 on main (98dff3b) | v0.4.44 on this Worker | Successful live / market / combat PUTs |
+| Scheduled market updates | v0.4.44 on 98dff3b | v0.4.44 unpaced control | Successful live / market / combat PUTs |
 | --- | ---: | ---: | ---: |
 | 16 | 6.87 MiB | 6.87 MiB | 51 / 16 / 480 |
 | 60 | 12.04 MiB | 12.04 MiB | 45 / 54 / 430 |

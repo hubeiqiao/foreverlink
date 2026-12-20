@@ -6,8 +6,9 @@ import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
 import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
-import {recordUpload, usageStub, usageWriter} from './usage.mjs'
+import {earlierHelperBytes, recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
+import {helperDelay, helperKind, recordHelperUpload} from './helper-budget.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
@@ -905,7 +906,7 @@ export class CloudAccount extends DurableObject {
       // Record it with the upload charge instead of writing another row per pull.
       const limited = await this.#admit('upload', size, {...this.#usage(), lastSocketAt: Date.now()})
       if (limited) return limited
-      const response = await this.#upload('/live', data.doc, account, false, pending)
+      const response = await this.#upload('/live', data.doc, account, {pull: pending})
       if (response.status === 204) this.#measureUpload('socket', size)
       return response
     })
@@ -947,7 +948,7 @@ export class CloudAccount extends DurableObject {
     // Midnight resets daily allowances and leases. The burst bucket refills only with elapsed time.
     return saved?.day === today ? saved : {day: today, read: 0, upload: 0, bytes: 0, uploadRate: saved?.uploadRate,
       lastQuestion: saved?.lastQuestion, lastLive: saved?.lastLive, lastSocketAt: saved?.lastSocketAt,
-      reconnectPending: saved?.reconnectPending}
+      reconnectPending: saved?.reconnectPending, helperKind: saved?.helperKind}
   }
 
   #measureUpload(kind, bytes = 0) {
@@ -1039,7 +1040,7 @@ export class CloudAccount extends DurableObject {
     })}}
   }
 
-  async #upload(path, input, account, final = false, pull = null, checkpoint = false) {
+  async #upload(path, input, account, {final = false, pull, checkpoint = false, http} = {}) {
     const upload = normalizeUpload(path, input, {hosted: true})
     const combatOnly = path === '/live/combat'
     if (!upload || (combatOnly && (!upload.doc.currentCharacter || upload.doc.currentCharacter !== upload.doc.combat?.id ||
@@ -1072,18 +1073,28 @@ export class CloudAccount extends DurableObject {
     // A delta is acknowledged normally. Only a full checkpoint may postpone the helper's
     // first fallback upload after a socket drop.
     if (saved?.checkpoint) headers['X-ForeverLink-Live-Checkpoint'] = '1'
+    if (kind) return empty(204, {...acceptGzip, ...headers})
+    // Socket replies identify the helper but only successful HTTP PUTs spend its local tally.
+    const usage = this.#usage()
+    const helper = pull ? helperKind(doc.heartbeat, true) : http.kind
+    const changed = helper && helper !== usage.helperKind
+    if (changed) usage.helperKind = helper
+    const counted = http && helper && helper !== 'uncapped'
+    if (counted) recordHelperUpload(usage, path, http.size, final, Date.now())
+    // Only an accepted capture (including a late reply) can settle a missed question.
+    const settled = path === '/live' && usage.lastQuestion && usage.reconnectPending !== false
+    if (settled) usage.reconnectPending = false
+    if (changed || counted || settled) this.#kv.put('usage', usage)
     if (path !== '/live') return empty(204, {...acceptGzip, ...headers})
     if (this.#reconnect && !pull && state.captureAge() <= liveFresh) this.#reconnect.finish()
     if (doc.heartbeat?.gameRunning === false) this.#forgetContact()
-    // Only an accepted capture (including a late reply) can settle a missed question.
-    const usage = this.#usage()
-    if (usage.lastQuestion && usage.reconnectPending !== false) {
-      usage.reconnectPending = false
-      this.#kv.put('usage', usage)
-    }
     if (pull) return empty(204, {...acceptGzip, ...headers})
-    // The helper also uses this interval for market changes while the socket is healthy.
-    const interval = fallbackInterval(this.env, usage)
+    // Through 0.4.25 even a new scan waits for this interval. Match the later
+    // one-minute market push on an open socket without accelerating polling.
+    let interval = fallbackInterval(this.env, usage)
+    if (helper === 'early' && this.#openSocket()) {
+      interval = Math.min(interval, 60)
+    }
     return empty(204, {...acceptGzip, ...headers, 'X-ForeverLink-Live-Interval': String(interval), 'X-ForeverLink-Pull': '1',
       'X-ForeverLink-Combat': '1'})
   }
@@ -1249,6 +1260,15 @@ export class CloudAccount extends DurableObject {
       })
     }
     if (uploads.has(url.pathname)) {
+      // Reject a paced market before buffering or inflating its body. Repeat
+      // under the gate below in case another request wins the same window.
+      if (url.pathname === '/live/market') {
+        if (!this.#owns(this.#account(), hash)) return uploadDenied()
+        if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+        const usage = this.#usage()
+        const delayed = helperDelay(usage, url.pathname, {size: 0, kind: usage.helperKind}, Date.now(), this.#openSocket())
+        if (delayed) return delayed
+      }
       let wire
       let input
       try {
@@ -1266,17 +1286,35 @@ export class CloudAccount extends DurableObject {
         // 0.4.25 also flags unknown process state as closed and retries a 409 indefinitely.
         // Give it the ordinary /live cadence, validation and 204 receipt unless the game explicitly stopped.
         const final = live && req.headers.get('X-Cloud-Game-Closed') === '1' && input?.heartbeat?.gameRunning === false
+        const checkpoint = req.headers.get('X-Cloud-Checkpoint') === '1'
+        const gzip = req.headers.get('X-Cloud-Encoding') === 'gzip'
+        let http
+        if (url.pathname.startsWith('/live')) {
+          const heartbeat = live ? input?.heartbeat : undefined
+          const kind = helperKind(heartbeat, checkpoint || gzip) ?? usage.helperKind ??
+            helperKind(this.#live().get(false)?.heartbeat, gzip)
+          http = {size: wire.byteLength, kind: kind === 'plain' && gzip ? 'early' : kind, final}
+          // A mid-day deploy may find accepted traffic but no local tally.
+          // The old aggregate also includes saves, sockets and failed writes.
+          if (this.env.USAGE && !usage.helperBudget && http.kind && http.kind !== 'uncapped' &&
+              Math.max(usage.lastLive ?? 0, usage.lastSocketAt ?? 0) >= usage.day * day) {
+            const bytes = await earlierHelperBytes(this.env, this.ctx.id.toString(), usage.day).catch(() => 0)
+            usage.helperBudget = {bytes}
+            this.#kv.put('usage', usage)
+          }
+          const delayed = helperDelay(usage, url.pathname, http, Date.now(), this.#openSocket())
+          if (delayed) return delayed
+        }
         const wait = Math.ceil(((usage.lastLive ?? 0) - Date.now()) / 1000 + fallbackInterval(this.env, usage))
-        if (live && !final && req.headers.get('X-Cloud-Checkpoint') !== '1' && wait > 0) {
+        if (live && !final && !checkpoint && wait > 0) {
           return rateLimited('live_interval', 'Live uploads are too frequent.', wait, {'X-Cloud-Quota-Lane': 'upload'})
         }
         if (live && !final) usage.lastLive = Date.now()
         const limited = await this.#admit('upload', wire.byteLength, usage)
         if (limited) return limited
-        const response = await this.#upload(url.pathname, input, account, final, null,
-          req.headers.get('X-Cloud-Checkpoint') === '1')
+        const response = await this.#upload(url.pathname, input, account, {final, checkpoint, http})
         if (response.status !== 204) return response
-        const kind = live ? (req.headers.get('X-Cloud-Checkpoint') === '1' ? 'checkpoint' : 'live')
+        const kind = live ? (checkpoint ? 'checkpoint' : 'live')
           : url.pathname === '/live/market' ? 'market' : url.pathname === '/live/combat' ? 'combat' : 'saved'
         this.#measureUpload(kind, wire.byteLength)
         for (const [key, value] of Object.entries(this.#renew(req, account, hash))) response.headers.set(key, value)
