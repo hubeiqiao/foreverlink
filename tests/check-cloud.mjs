@@ -17,6 +17,7 @@ import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
 import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import explorationCatalog from '../data/exploration.json' with {type: 'json'}
+import {checkFormReturn, continuation} from './oauth-redirect.mjs'
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 import {expandResult} from './provenance.mjs'
 import {pythonWithInput} from './python-input.mjs'
@@ -34,6 +35,7 @@ const fixedLimits = {FIXTURE_FIXED_LIMITS: '1'}
 const verifier = 'Z'.repeat(55)
 const sha = value => createHash('sha256').update(value).digest('base64url')
 const auth = token => ({Authorization: 'Bearer ' + token})
+const ticketOf = async response => (await response.text()).match(/name="confirmation" value="([^"]+)"/)?.[1]
 const confirmBrowser = (f, url, headers) =>
   f.fieldPost('/link', {t: new URL(url).searchParams.get('t')}, {Origin: host, ...headers})
 const fixtures = {
@@ -157,7 +159,8 @@ const options = {
             await Promise.all(jobs)
             return new Response(null, {status: 204})
           }
-          if (new URL(req.url).pathname === '/__fixture_registration_log') {
+          const logUrl = new URL(req.url)
+          if (['/__fixture_registration_log', '/__fixture_authorize_log'].includes(logUrl.pathname)) {
             const messages = []
             const warn = console.warn
             console.warn = (...args) => {
@@ -165,7 +168,10 @@ const options = {
               messages.push(args)
             }
             try {
-              const response = await worker.fetch(new Request(new URL('/register', req.url), req), env, ctx)
+              const authorize = logUrl.pathname === '/__fixture_authorize_log'
+              logUrl.pathname = authorize ? '/authorize' : '/register'
+              const response = await worker.fetch(new Request(logUrl, req), env, ctx)
+              if (authorize) return Response.json({status: response.status, messages})
               return Response.json({status: response.status, messages, error: response.ok ? undefined : await response.json()})
             } finally { console.warn = warn }
           }
@@ -516,25 +522,12 @@ async function runtime(run, vars = {}, extra = {}) {
   const approve = async (flow, code, headers) => {
     const response = await preview(flow, code, headers)
     if (response.status !== 200) return response
-    const confirmation = (await response.text()).match(/name="confirmation" value="([^"]+)"/)?.[1]
+    const confirmation = await ticketOf(response)
     assert.ok(confirmation, 'confirmation form supplies a signed field')
     return confirm(flow, confirmation)
   }
   const callbackCode = async response => {
-    let location = response.headers.get('Location')
-    if (response.status === 200) {
-      // ChatGPT per-app callbacks are reached through a self-navigating page, not a 302 after the form POST.
-      const html = await response.text()
-      if (html.includes('Save your deletion receipt') || html.includes('保存删除凭证')) {
-        location = html.match(/class="primary" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
-      } else {
-      location = html.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
-      assert.ok(location?.startsWith('https://chatgpt.com/connector/oauth/'), 'only ChatGPT per-app callbacks use the page')
-      assert.match(response.headers.get('Content-Security-Policy'), /default-src 'none'/)
-      assert.match(html, /<a href="https:\/\/chatgpt\.com\/connector\/oauth\//)
-      }
-    } else assert.equal(response.status, 302, 'consent redirects to registered client')
-    const url = new URL(location)
+    const url = await continuation(response)
     assert.equal(url.searchParams.get('state'), 'synthetic-oauth-state')
     assert.equal(url.searchParams.get('iss'), host)
     return url.searchParams.get('code')
@@ -1277,14 +1270,13 @@ await runtime(async f => {
   assert.match(consentHtml, /Pairing code/)
   assert.match(consentHtml, /rel="icon" href="\/favicon.png"/)
   assert.match(consent.headers.get('Content-Security-Policy'), /img-src 'self'/)
-  assert.match(consent.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/chatgpt.com/)
+  assert.match(consent.headers.get('Content-Security-Policy'), /form-action 'self';/)
   assert.equal((await f.request(f.flow(clientA, callbacks[1]))).status, 400)
   assert.equal((await f.request(f.flow(clientA, callbacks[0], {code_challenge_method: 'plain'}))).status, 400)
   assert.equal((await f.request(f.flow(clientA, callbacks[0], {resource: host + '/other'}))).status, 400)
   const denied = await f.fieldPost(flow, {decision: 'cancel'}, {Origin: host})
-  assert.equal(denied.status, 302)
-  assert.equal(new URL(denied.headers.get('Location')).searchParams.get('error'), 'access_denied')
-  assert.equal(new URL(denied.headers.get('Location')).searchParams.get('iss'), host)
+  const denial = await checkFormReturn(consent, denied, host, callbacks[0])
+  assert.equal(denial.searchParams.get('error'), 'access_denied')
 
   const expired = await f.pair(a)
   await stub.expire('pair', {expires: Date.now() - 1})
@@ -1311,7 +1303,7 @@ await runtime(async f => {
   assert.equal((await f.fieldPost(flow, {pair: current})).status, 403)
   // A code serves several connections, so concurrent approvals each get their own grant and spend one use each.
   const concurrent = await Promise.all([f.approve(flow, current), f.approve(flow, current)])
-  assert.deepEqual(concurrent.map(r => r.status), [302, 302])
+  assert.deepEqual(concurrent.map(r => r.status), [200, 200])
   assert.equal((await stub.inspect()).data.pair.uses, 4)
   const code = await f.callbackCode(concurrent[0])
   const grantKey = Object.entries((await stub.inspect()).data).find(([key, value]) => key.startsWith('grant:') && value.code === sha(code))[0]
@@ -1504,29 +1496,37 @@ await test('consent keeps browser Origin and rejects an explicitly null origin',
   assert.equal(page.headers.get('Referrer-Policy'), 'same-origin')
   const authorized = await f.approve(flow, code)
   assert.equal(authorized.headers.get('Referrer-Policy'), 'no-referrer')
-  assert.equal(authorized.status, 302)
+  assert.equal(authorized.status, 200)
 }))
 
 await test('ChatGPT per-app and desktop MCP hosts link through their own scheme or a loopback port, bound to that exact callback', () => runtime(async f => {
   const accepted = [
-    ['workbuddy-ai://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback', 'WorkBuddy', 'workbuddy-ai:'],
-    ['https://chatgpt.com/connector/oauth/gFb7zVzks99c', 'ChatGPT', 'https://chatgpt.com'],
-    ['http://127.0.0.1:56572/oauth/callback', 'a desktop app', 'http://127.0.0.1:56572'],
-    ['http://localhost:33418/callback', 'a desktop app', 'http://localhost:33418'],
+    ['workbuddy-ai://workbuddy/mcp/custom-mcp%3Aforeverlink/oauth/callback', 'WorkBuddy'],
+    ['https://chatgpt.com/connector/oauth/gFb7zVzks99c', 'ChatGPT'],
+    ['http://127.0.0.1:56572/oauth/callback', 'a desktop app'],
+    ['http://localhost:33418/callback', 'a desktop app'],
   ]
-  for (const [redirect, provider, source] of accepted) {
+  for (const [redirect, provider] of accepted) {
     const response = await f.register(redirect)
     assert.equal(response.status, 201, redirect)
     const client = await response.json()
     const page = await f.request(f.flow(client))
     assert.equal(page.status, 200)
     assert.match(await page.text(), new RegExp('Connect ForeverLink to ' + provider))
-    assert.match(page.headers.get('Content-Security-Policy'), new RegExp("form-action 'self' " + source + ';'))
     const other = accepted.find(([value]) => value !== redirect)[0]
     assert.equal((await f.request(f.flow(client, other))).status, 400, 'client stays bound to its own callback')
     const account = await f.signUp()
-    const code = await f.callbackCode(await f.approve(f.flow(client), await f.pair(account)))
-    assert.equal((await f.exchange(client, code)).status, 200)
+    const approved = await f.approve(f.flow(client), await f.pair(account))
+    const target = await checkFormReturn(page, approved, host, redirect)
+    assert.match(approved.headers.get('Set-Cookie'), /^__Host-flk_link=/)
+    assert.equal(target.searchParams.get('state'), 'synthetic-oauth-state')
+    assert.equal((await f.exchange(client, target.searchParams.get('code'))).status, 200)
+
+    const Cookie = approved.headers.get('Set-Cookie').split(';')[0]
+    const linked = await f.request(f.flow(client), {headers: {Cookie}})
+    const reconnected = await f.fieldPost(f.flow(client), {link: '1'}, {Origin: host, Cookie})
+    const next = await checkFormReturn(linked, reconnected, host, redirect)
+    assert.ok(next.searchParams.get('code'))
   }
   for (const redirect of [
     'http://127.0.0.1/oauth/callback', 'http://192.168.1.2:8080/oauth/callback', 'https://127.0.0.1:443/cb',
@@ -1626,7 +1626,7 @@ await test('published Grok and mixed Cursor callbacks complete OAuth and retain 
       const ticket = html.match(/name="confirmation" value="([^"]+)"/)?.[1]
       assert.ok(ticket)
       const approved = await f.confirm(flow, ticket)
-      const destination = new URL(approved.headers.get('Location'))
+      const destination = await continuation(approved.clone())
       assert.equal(destination.origin + destination.pathname, redirect)
       const code = await f.callbackCode(approved)
       const other = uris[(index + 1) % uris.length]
@@ -1688,16 +1688,18 @@ await test('Gemini and Grok callbacks match only their allowed HTTPS URLs', () =
   ]) assert.equal(redirectProvider(redirect), undefined, redirect)
 })
 
+const namedWebCallbacks = [
+  ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
+  ['Perplexity', perplexityCallbacks],
+  ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
+  ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
+  ['VS Code', ['https://vscode.dev/redirect']],
+  ['Meta AI', ['https://agent.meta.ai/api/hatch/oauth/callback', 'https://muse.ai/api/hatch/oauth/callback',
+    'https://platform.muse.ai/oauth/credential-test/callback']],
+]
+
 await test('named web callbacks register and display their provider while lookalikes are rejected', () => runtime(async f => {
-  for (const [provider, redirects] of [
-    ['Claude', [callbacks[1], 'https://claude.com/api/mcp/auth_callback']],
-    ['Perplexity', perplexityCallbacks],
-    ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
-    ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
-    ['VS Code', ['https://vscode.dev/redirect']],
-    ['Meta AI', ['https://agent.meta.ai/api/hatch/oauth/callback', 'https://muse.ai/api/hatch/oauth/callback',
-      'https://platform.muse.ai/oauth/credential-test/callback']],
-  ]) {
+  for (const [provider, redirects] of namedWebCallbacks) {
     const response = await f.register(redirects)
     assert.equal(response.status, 201, provider)
     const client = await response.json()
@@ -1794,7 +1796,7 @@ await test('cloud OAuth binds Gemini and Grok to their registered callbacks with
     assert.equal((await f.request(f.flow(client, otherRedirect))).status, 400)
     assert.equal((await f.submit(f.flow(client, approvedRedirect), pairing, 'https://other.example')).status, 403)
     const approved = await f.approve(f.flow(client, approvedRedirect), pairing)
-    const destination = new URL(approved.headers.get('Location'))
+    const destination = await continuation(approved.clone())
     assert.equal(destination.origin + destination.pathname, approvedRedirect)
     const code = await f.callbackCode(approved)
     const exchange = redirect => {
@@ -1808,6 +1810,92 @@ await test('cloud OAuth binds Gemini and Grok to their registered callbacks with
   }
 }))
 
+await test('Gemini sign-in accepts long state, extra requested scopes and a slash-terminated resource (#13)', () => runtime(async f => {
+  const account = await f.signUp()
+  const pairing = await f.pair(account)
+  const client = await (await f.register(geminiCallbacks)).json()
+  const redirect = geminiCallbacks[0]
+  const state = 'synthetic-google-state-+/='.padEnd(4096, 'x')
+  const flow = f.flow(client, redirect, {state, scope: 'mcp:read offline_access', resource: host + '/mcp/'})
+  const page = await f.request(flow)
+  assert.equal(page.status, 200)
+  assert.ok((await page.text()).includes('Connect ForeverLink to Gemini'))
+  assert.equal((await f.submit(flow, pairing, 'https://other.example')).status, 403)
+  const approved = await f.approve(flow, pairing)
+  const destination = await continuation(approved)
+  assert.equal(destination.origin + destination.pathname, redirect)
+  assert.equal(destination.searchParams.get('state'), state)
+  const code = destination.searchParams.get('code')
+  const tokens = await f.exchange(client, code, {redirect_uri: redirect, scope: 'mcp:read offline_access', resource: host + '/mcp/'})
+  assert.equal(tokens.status, 200)
+  assert.equal((await tokens.json()).scope, 'mcp:read')
+
+  for (const extra of [{resource: host + '/other'}, {scope: 'mcp:read  bad'}, {state: 'x'.repeat(4097)}]) {
+    assert.equal((await f.request(f.flow(client, redirect, extra))).status, 400, Object.keys(extra)[0])
+  }
+  const stale = await f.request(f.flow({...client, client_id: 'A'.repeat(22)}, redirect))
+  assert.equal(stale.status, 400)
+  const text = await stale.text()
+  assert.match(text, /This sign-in request could not be used[\s\S]*Remove ForeverLink from your AI app, add it again/)
+  assert.ok(!text.includes('This sign-in expired'), 'an unusable request is not reported as an expired one')
+}))
+
+await test('Gemini request failures sample only a fixed reason and provider and give localized recovery advice', () => runtime(async f => {
+  const client = await (await f.register(geminiCallbacks)).json()
+  const request = extra => f.flow(client, geminiCallbacks[0], {
+    state: 'private-state', code: 'private-code', access_token: 'private-token', ...extra,
+  })
+  const report = async (extra, headers) =>
+    (await f.request(request(extra).replace('/authorize?', '/__fixture_authorize_log?'), {headers})).json()
+  for (const [extra, reason, provider] of [
+    [{client_id: 'A'.repeat(22)}, 'unknown_client', 'Gemini'],
+    [{scope: 'bad  scope'}, 'scope', 'Gemini'],
+    [{resource: 'https://other.example/mcp'}, 'resource', 'Gemini'],
+    [{redirect_uri: 'https://other.example/?state=private'}, 'unsupported_redirect_uri', null],
+    [{state: 'x'.repeat(4097)}, 'state_too_long', 'Gemini'],
+    [{padding: 'x'.repeat(8192)}, 'query_too_long', null],
+  ]) {
+    assert.deepEqual(await report(extra), {status: 400, messages: [[{route: '/authorize', reason, provider}]]})
+    assert.deepEqual(await report(extra), {status: 400, messages: []})
+  }
+  assert.deepEqual(await report({response_type: 'token'}, {'X-Fixture-Log-Failure': '1'}), {status: 400, messages: []})
+  const zh = {headers: {'Accept-Language': 'en;q=0.5, zh-CN'}}
+  const malformed = await f.request(request({code_challenge_method: 'plain'}), zh)
+  assert.equal(malformed.status, 400)
+  assert.equal(malformed.headers.get('Content-Language'), 'zh-CN')
+  assert.match(await malformed.text(), /无法使用这个授权请求[\s\S]*联系该应用的客服/)
+  assert.match(await (await f.request(request({client_id: 'A'.repeat(22)}), zh)).text(), /重新添加后再连接/)
+}))
+
+await test('Gemini resource aliases stay on this issuer and requested scopes cannot expand a grant or refresh', () => runtime(async f => {
+  const client = await (await f.register(geminiCallbacks)).json()
+  const flow = extra => f.flow(client, geminiCallbacks[0], {scope: 'openid mcp:write', ...extra})
+  for (const resource of [host, host + '/', host + '/mcp', host + '/mcp/']) {
+    assert.equal((await f.request(flow({resource}))).status, 200)
+  }
+  const code = await f.callbackCode(await f.approve(flow({resource: host}), await f.pair(await f.signUp())))
+  const invalid = [
+    ...['https://other.example/mcp', host + '.other.example', host + '/mcp?x', host + '/mcp#x', host + '/other']
+      .map(resource => [{resource}, 'invalid_target']),
+    ...['', 'a  b', 'a\tb', 'a"b', 'a\\b', 'x'.repeat(1025)].map(scope => [{scope}, 'invalid_scope']),
+  ]
+  for (const [extra, error] of invalid) {
+    assert.equal((await f.request(flow(extra))).status, 400)
+    const rejected = await f.exchange(client, code, extra)
+    assert.equal(rejected.status, 400)
+    const body = await rejected.json()
+    assert.equal(body.error, error)
+    if (error === 'invalid_scope') assert.match(body.error_description, /malformed/i)
+  }
+  const tokens = await (await f.exchange(client, code, {scope: 'mcp:write', resource: host + '/'})).json()
+  assert.equal(tokens.scope, 'mcp:read')
+  const refresh = extra => f.fieldPost('/token', {
+    client_id: client.client_id, grant_type: 'refresh_token', refresh_token: tokens.refresh_token, ...extra,
+  })
+  for (const [extra, error] of invalid) assert.equal((await (await refresh(extra)).json()).error, error)
+  assert.equal((await (await refresh({resource: host + '/mcp/', scope: 'admin'})).json()).scope, 'mcp:read')
+}))
+
 await test('legacy client records retain their single callback through consent and token exchange', () => runtime(async f => {
   const client = await (await f.register(callbacks[0])).json()
   await (await f.registry()).useLegacyClientRecord(client.client_id)
@@ -1819,7 +1907,7 @@ await test('legacy client records retain their single callback through consent a
   assert.equal((await f.exchange(client, code)).status, 200)
 }))
 
-await test('headless Chrome submits consent without a synthetic Origin header', async t => {
+await test('headless Chrome submits consent with its own Origin and follows a second cross-origin redirect', async t => {
   const require = createRequire(import.meta.url)
   let chromium
   try { chromium = require(process.env.FOREVERLINK_PLAYWRIGHT || 'playwright-core').chromium }
@@ -1832,7 +1920,20 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
   if (!executablePath) return t.skip('Chrome or Chromium is unavailable')
   await runtime(async f => {
     const account = await f.signUp()
-    const client = await (await f.register(callbacks[0])).json()
+    // A real loopback client redirects to another origin. Both hops stay on this machine.
+    const hops = []
+    const receiver = createServer((req, res) => {
+      const path = new URL(req.url, 'http://localhost').pathname
+      if (path === '/callback' || path === '/complete') hops.push([path, req.method, req.headers.referer])
+      if (path === '/callback') return res.writeHead(302, {Location: complete}).end()
+      res.end('Synthetic callback')
+    })
+    receiver.listen(0, '127.0.0.1')
+    await once(receiver, 'listening')
+    t.after(() => receiver.close())
+    const redirect = 'http://127.0.0.1:' + receiver.address().port + '/callback'
+    const complete = 'http://localhost:' + receiver.address().port + '/complete'
+    const client = await (await f.register(redirect)).json()
     const flow = f.flow(client)
     const code = await f.pair(account)
     assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a,
@@ -1845,10 +1946,11 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
     try {
       const page = await browser.newPage()
       const posts = []
-      await page.route('**/*', async route => {
+      const blocked = page.waitForEvent('console', msg => /form-action/i.test(msg.text()))
+        .then(() => 'blocked by form-action')
+      await page.route(host + '/**', async route => {
         const req = route.request()
         const url = new URL(req.url())
-        if (url.origin !== host) return route.fulfill({status: 200, body: 'Synthetic callback'})
         const headers = await req.allHeaders()
         const sent = await f.request(url.pathname + url.search, {
           method: req.method(), headers, body: req.postData() ?? undefined,
@@ -1862,8 +1964,10 @@ await test('headless Chrome submits consent without a synthetic Origin header', 
       await page.locator('form', {has: page.getByLabel('Pairing code')}).getByRole('button').first().click()
       assert.deepEqual(posts, [[host, 200]])
       await page.getByRole('button', {name: 'Allow read access'}).click()
-      await page.waitForURL(url => url.origin === 'https://chatgpt.com')
-      assert.deepEqual(posts, [[host, 200], [host, 302]])
+      const arrived = page.waitForURL(complete, {timeout: 8000}).then(() => 'arrived')
+      assert.equal(await Promise.race([blocked, arrived]), 'arrived')
+      assert.deepEqual(hops, [['/callback', 'GET', undefined], ['/complete', 'GET', undefined]])
+      assert.deepEqual(posts, [[host, 200], [host, 200]])
       await page.goto(linkUrl)
       assert.equal(await page.locator('main p').first().textContent(), 'Character: Fixture Beta')
       assert.match(await page.getByRole('alert').textContent(), /switch this browser from Fixture Alpha/)
@@ -1922,7 +2026,7 @@ await test('global pairing failure backoff preserves valid attempts from another
   assert.equal(capped.status, 429)
   assert.ok(Number(capped.headers.get('Retry-After')) > 0)
   const good = await f.approve(flow, code, {'CF-Connecting-IP': '2001:db8:40:2::1'})
-  assert.equal(good.status, 302)
+  assert.equal(good.status, 200)
 }, fixedLimits))
 
 const reviewCode = 'REVW2345'
@@ -1936,6 +2040,43 @@ async function seedReviewAccount(f) {
     assert.equal((await f.put(path, upload.value, document)).status, 204)
   }
 }
+
+const desktopSchemeCallbacks = [
+  ['WorkBuddy', ['workbuddy-ai://workbuddy/mcp/app%3Aname/oauth/callback', 'workbuddy://workbuddy/mcp/x/oauth/callback']],
+  ['CodeBuddy', ['codebuddycn://codebuddy-ide/mcp/x/oauth/callback']],
+]
+
+await test('every registered callback uses a direct app redirect or fresh HTTP navigation on approval and cancellation', () => runtime(async f => {
+  await seedReviewAccount(f)
+  const groups = [
+    ...namedWebCallbacks, ['ChatGPT', [callbacks[0], 'https://chatgpt.com/connector/oauth/fixture']],
+    ['Gemini', geminiCallbacks], ['Grok', grokCallbacks],
+    ['Glama', ['https://glama.ai/api/mcp/oauth/callback', 'https://glama.ai/api/app/mcp/oauth/callback']],
+    ...desktopSchemeCallbacks,
+    ['a desktop app', ['http://127.0.0.1:5555/cb', 'http://[::1]:5555/cb', 'http://localhost:5555/cb']],
+  ]
+  const state = `<&"'></a><script>fixture</script> +#&next=https://other.example`
+  for (const [provider, redirects] of groups) {
+    const registration = await f.register(redirects)
+    assert.equal(registration.status, 201, provider)
+    const client = await registration.json()
+    for (const redirect of redirects) {
+      const flow = f.flow(client, redirect, {state})
+      const page = await f.request(flow)
+      const cancel = await f.fieldPost(flow, {decision: 'cancel'}, {Origin: host, 'Accept-Language': 'zh-CN'})
+      const denied = await checkFormReturn(page, cancel, host, redirect, 'zh-CN')
+      assert.equal(denied.searchParams.get('error'), 'access_denied')
+      assert.equal(denied.searchParams.has('code'), false)
+      assert.equal(denied.searchParams.get('state'), state)
+      const preview = await f.preview(flow, reviewCode)
+      const approved = await f.confirm(flow, await ticketOf(preview))
+      const result = await checkFormReturn(preview, approved, host, redirect)
+      assert.equal(result.searchParams.get('state'), state)
+      assert.ok(result.searchParams.get('code'))
+      assert.equal(result.searchParams.has('error'), false)
+    }
+  }
+}, reviewVars))
 
 for (const [provider, redirectUris] of [
   ['ChatGPT', [callbacks[0], 'https://chatgpt.com/connector/oauth/reviewer-fixture']],
@@ -1957,9 +2098,8 @@ for (const [provider, redirectUris] of [
         if (enabled && provider !== 'Glama') {
           const browser = {Cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ')}
           const cancelled = await f.fieldPost(flow, {decision: 'cancel'}, {Origin: host, ...browser})
-          const callback = cancelled.headers.get('Location') ??
-            (await cancelled.text()).match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
-          assert.equal(new URL(callback).searchParams.get('error'), 'access_denied')
+          const callback = await checkFormReturn(consent, cancelled, host, redirect)
+          assert.equal(callback.searchParams.get('error'), 'access_denied')
           attempts.push(browser)
         } else {
           assert.deepEqual(cookies, [])
@@ -2024,7 +2164,7 @@ await test('reviewer code grants only the configured account, repeatedly, withou
   // At the connection limit the earliest-lapsing grant makes room.
   for (let i = 0; i < 17; i++) {
     const extra = await (await f.register(callbacks[0], 'none', {'CF-Connecting-IP': '198.51.100.' + (i + 1)})).json()
-    assert.equal((await f.approve(f.flow(extra), reviewCode)).status, 302)
+    assert.equal((await f.approve(f.flow(extra), reviewCode)).status, 200)
   }
   const grants = Object.keys((await (await f.account(reviewAccountId)).inspect()).data).filter(key => key.startsWith('grant:'))
   assert.equal(grants.length, 16)
@@ -2470,7 +2610,7 @@ await test('consent previews the escaped owner label or expiry before access is 
   assert.ok(ticket)
   assert.equal((await f.confirm(f.flow(client, callbacks[0], {state: 'different'}), ticket)).status, 403)
   assert.equal((await f.confirm(flow, ticket, 'null')).status, 403)
-  assert.equal((await f.confirm(flow, ticket)).status, 302)
+  assert.equal((await f.confirm(flow, ticket)).status, 200)
   const fallback = await f.preview(flow, await f.pair(b))
   assert.equal(fallback.status, 200)
   assert.match(await fallback.text(), /Code works for \d+ more minutes?/)
@@ -2553,13 +2693,26 @@ const armoryRuntime = (run, vars = {}) => {
 }
 const lookUp = (f, flow, armory, region, headers = {}) =>
   f.fieldPost(flow, region === undefined ? {armory} : {armory, region}, {Origin: host, ...headers})
-const ticketOf = async response => (await response.text()).match(/name="confirmation" value="([^"]+)"/)?.[1]
 const accountOf = code => code.split('.')[1]
+async function receiptCode(response) {
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Location'), null)
+  assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer')
+  const html = await response.text()
+  assert.match(html, /Save your deletion receipt|保存删除凭证/)
+  assert.doesNotMatch(html, /http-equiv="refresh"/)
+  const href = html.match(/class="primary" href="([^"]+)"/)?.[1]
+  const url = new URL(href.replaceAll('&amp;', '&'))
+  assert.equal(url.searchParams.get('iss'), host)
+  assert.equal(url.searchParams.get('state'), 'synthetic-oauth-state')
+  return url.searchParams.get('code')
+}
+
 async function armorySignIn(f, client, name = 'Testy Fixturewood') {
   const flow = f.flow(client)
   const preview = await lookUp(f, flow, name)
   assert.equal(preview.status, 200)
-  const code = await f.callbackCode(await f.confirm(flow, await ticketOf(preview)))
+  const code = await receiptCode(await f.confirm(flow, await ticketOf(preview)))
   const issued = await f.exchange(client, code)
   assert.equal(issued.status, 200)
   return {account: accountOf(code), tokens: await issued.json()}
@@ -2585,7 +2738,7 @@ await test('both registered Glama callbacks enforce reviewer-only consent and MC
   const pairing = await f.pair(player)
   const browserClient = await (await f.register(callbacks[0])).json()
   const linked = await f.approve(f.flow(browserClient), pairing)
-  assert.equal(linked.status, 302)
+  assert.equal(linked.status, 200)
   const cookie = {Cookie: linked.headers.get('Set-Cookie').split(';')[0]}
 
   const response = await f.register(['https://glama.ai/api/app/mcp/oauth/callback', 'https://glama.ai/api/mcp/oauth/callback'])
@@ -2657,7 +2810,7 @@ await test('one pairing code connects several apps within its window, then runs 
   const ticket = (await shown.text()).match(/name="confirmation" value="([^"]+)"/)[1]
   const stub = await f.account(account.account_id)
   await stub.expire('pair', {uses: 1})
-  assert.equal((await f.approve(f.flow(second), again.pairing_code)).status, 302)
+  assert.equal((await f.approve(f.flow(second), again.pairing_code)).status, 200)
   const late = await f.confirm(f.flow(first), ticket)
   assert.equal(late.status, 403)
   assert.match(await late.text(), /ForeverLink Pairing.* for a new code/)
@@ -2667,7 +2820,7 @@ await test('one pairing code connects several apps within its window, then runs 
   await (await f.account(account.account_id)).expire('pair', {...previous, uses: undefined, id: undefined})
   assert.equal((await (await status()).json()).uses_left, 1)
   const one = await (await f.register(callbacks[0])).json()
-  assert.equal((await f.approve(f.flow(one), legacy.pairing_code)).status, 302)
+  assert.equal((await f.approve(f.flow(one), legacy.pairing_code)).status, 200)
   assert.equal((await f.preview(f.flow(one), legacy.pairing_code)).status, 403)
 }))
 
@@ -2700,6 +2853,32 @@ const connectLanding = (f, request, receipt, headers = request.landing) =>
 const finishFields = (id, receipt, html) => ({request: id, receipt, csrf: html.match(/name="csrf" value="([\w.-]+)"/)?.[1]})
 const finishPost = (f, fields, headers, origin = host, decision = 'connect') =>
   f.fieldPost('/connect/finish', {...fields, decision}, {Origin: origin, ...headers})
+
+await test('companion finish uses only the selected app scheme or loopback callback for connect and cancel', () => runtime(async f => {
+  const owner = await f.signUp()
+  assert.equal((await f.put('/snapshot', owner.upload_token, connectSnapshot)).status, 204)
+  for (const [, schemes] of desktopSchemeCallbacks) {
+    const redirects = [...schemes, 'http://localhost:8787/callback']
+    const registration = await f.register(redirects)
+    assert.equal(registration.status, 201)
+    const client = await registration.json()
+    for (const redirect of redirects) {
+      for (const decision of ['connect', 'cancel']) {
+        const request = await startConnect(f, f.flow(client, redirect))
+        const approval = await approveConnect(f, request, owner)
+        assert.equal(approval.status, 200)
+        const {receipt} = await approval.json()
+        const landing = await connectLanding(f, request, receipt)
+        const fields = finishFields(request.id, receipt, await landing.text())
+        const response = await finishPost(f, fields, request.headers, host, decision)
+        const target = await checkFormReturn(landing, response, host, redirect)
+        assert.equal(target.searchParams.get('state'), 'synthetic-oauth-state')
+        assert.equal(target.searchParams.has('code'), decision === 'connect')
+        assert.equal(target.searchParams.get('error'), decision === 'cancel' ? 'access_denied' : null)
+      }
+    }
+  }
+}, connectVars))
 
 await test('fresh Chrome connects from the legacy issuer through the canonical helper', async t => {
   const require = createRequire(import.meta.url)
@@ -2803,23 +2982,25 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           const request = route.request()
           const url = new URL(request.url())
           if (url.origin === helperOrigin) return route.continue()
+          if (url.origin + url.pathname === callbacks[0]) {
+            callback = url
+            assert.equal(request.method(), 'GET')
+            assert.equal(await request.headerValue('referer'), null)
+            return route.fulfill({status: 200, body: 'Fixture callback'})
+          }
           if (url.origin !== issuer) return route.abort()
           const headers = await request.allHeaders()
           const response = await f.at(issuer, url.pathname + url.search, {
             method: request.method(), headers, body: request.postDataBuffer() ?? undefined,
           })
-          if (request.method() === 'POST') {
-            cloudPosts.push([headers.origin, url.pathname, response.status])
-            if (response.status === 302) {
-              // Record the real Cloud redirect without sending the fixture code to an external host.
-              callback = response
-              return route.fulfill({status: 200, body: 'Fixture callback'})
-            }
-          }
+          if (request.method() === 'POST') cloudPosts.push([headers.origin, url.pathname, response.status])
           const outgoing = Object.fromEntries(response.headers)
           if (outgoing['set-cookie']) outgoing['set-cookie'] = response.headers.getSetCookie().join('\n')
           const body = Buffer.from(await response.arrayBuffer())
-          if (request.method() === 'POST' && headers.origin === helperOrigin) finishPage = body
+          if (request.method() === 'POST' && headers.origin === helperOrigin) {
+            finishPage = {body, headers: {...outgoing,
+              'content-security-policy': outgoing['content-security-policy'].replace(/script-src [^;]+;/, '')}}
+          }
           await route.fulfill({status: response.status, headers: outgoing, body})
         })
         await page.goto(issuer + flow)
@@ -2877,15 +3058,13 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           assert.deepEqual(uploads.slice(approveStart), [
             ['POST', '/v1/connect/request', 200], ['PUT', '/snapshot', 204], ['POST', '/v1/connect/approve', 200],
           ])
-          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 302]])
-          const firstCallback = callback.headers.get('Location')
+          assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200], [issuer, '/connect/finish', 200]])
+          const firstCallback = callback.href
           // With its script blocked, the same Cloud finish page still offers a working Connect button.
           const fallback = await context.newPage()
           fallback.setDefaultTimeout(10_000)
           await fallback.route(issuer + '/connect/finish', route => route.request().method() === 'GET'
-            ? route.fulfill({contentType: 'text/html; charset=utf-8', body: finishPage, headers: {
-              'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(callbacks[0]).origin}`,
-            }}) : route.fallback())
+            ? route.fulfill(finishPage) : route.fallback())
           await fallback.goto(issuer + '/connect/finish')
           const finish = fallback.getByRole('button', {name: finishLabel, exact: true})
           await finish.waitFor()
@@ -2902,10 +3081,10 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           await finish.click()
           await fallback.getByText('Fixture callback').waitFor()
           assert.deepEqual(cloudPosts.slice(postStart), [[helperOrigin, '/connect/finish', 200],
-            [issuer, '/connect/finish', 302], [issuer, '/connect/finish', 302]])
-          assert.equal(callback.headers.get('Location'), firstCallback, 'the fallback re-delivers the same code')
+            [issuer, '/connect/finish', 200], [issuer, '/connect/finish', 200]])
+          assert.equal(callback.href, firstCallback, 'the fallback re-delivers the same code')
           await fallback.close()
-          const redirect = new URL(callback.headers.get('Location'))
+          const redirect = callback
           assert.ok(redirect.href.startsWith(callbacks[0] + '?'), 'registered callback')
           assert.equal(redirect.searchParams.get('iss'), issuer)
           const code = redirect.searchParams.get('code')
@@ -3095,7 +3274,7 @@ await test('an approved landing completes itself through the same-origin Connect
     assert.doesNotMatch(html, /<noscript|<button[^>]*\bhidden\b|<meta[^>]+refresh/)
     const policy = landed.headers.get('Content-Security-Policy')
     assert.ok(policy.includes(`script-src ${scriptHash(connectFinishScript)};`), policy)
-    assert.match(policy, /default-src 'none';[^]*form-action 'self' https:\/\/chatgpt\.com;/)
+    assert.match(policy, /default-src 'none';[^]*form-action 'self';/)
   }
   // The script submission arrives as an ordinary same-origin POST: it needs this Origin, the CSRF field and the cookie.
   const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
@@ -3103,7 +3282,10 @@ await test('an approved landing completes itself through the same-origin Connect
   assert.equal((await finishPost(f, fields, {})).status, 403)
   const {csrf, ...unsigned} = fields
   assert.equal((await finishPost(f, unsigned, request.headers)).status, 403)
-  const code = await f.callbackCode(await finishPost(f, fields, request.headers))
+  const form = await connectLanding(f, request, receipt)
+  const result = await checkFormReturn(form, await finishPost(f, fields, request.headers), host, callbacks[0])
+  const code = result.searchParams.get('code')
+  assert.equal(result.searchParams.get('state'), 'synthetic-oauth-state')
   assert.equal(code.split('.')[2], request.id)
   assert.equal((await f.exchange(client, code)).status, 200)
 }, connectVars))
@@ -3173,10 +3355,12 @@ await test('body-only landing refuses other browsers and issuers, and the origin
   assert.equal((await f.at(legacy, '/connect/finish', {method: 'POST', headers: {
     'Content-Type': 'application/x-www-form-urlencoded', Origin: loopbackOrigin, ...initiator.landing,
   }, body: new URLSearchParams({request: initiator.id, receipt})})).status, 403)
-  const fields = finishFields(initiator.id, receipt, await (await connectLanding(f, initiator, receipt)).text())
+  const form = await connectLanding(f, initiator, receipt)
+  const fields = finishFields(initiator.id, receipt, await form.text())
   assert.equal((await finishPost(f, fields, victim.headers)).status, 403)
-  const cancelled = await finishPost(f, fields, initiator.headers, host, 'cancel')
-  assert.equal(new URL(cancelled.headers.get('Location')).searchParams.get('error'), 'access_denied')
+  const cancelled = await finishPost(f, fields, {...initiator.headers, 'Accept-Language': 'zh-CN'}, host, 'cancel')
+  const denied = await checkFormReturn(form, cancelled, host, callbacks[0], 'zh-CN')
+  assert.equal(denied.searchParams.get('error'), 'access_denied')
   assert.equal((await finishPost(f, fields, initiator.headers)).status, 403)
   assert.equal((await connectLanding(f, initiator, receipt)).status, 403)
 }, {...connectVars, CLOUD_LEGACY_ORIGINS: 'https://legacy.fixture.example'}))
@@ -3246,7 +3430,7 @@ await test('one browser reuses each transaction and concurrent approvals choose 
     [b, secondReceipt, loser, callbacks[1]]]) {
     const landing = await connectLanding(f, request, receipt)
     const response = await finishPost(f, finishFields(request.id, receipt, await landing.text()), a.headers)
-    const location = new URL(response.headers.get('Location'))
+    const location = await continuation(response.clone())
     assert.equal(location.origin + location.pathname, callback)
     assert.equal(accountOf(await f.callbackCode(response)), expected.account_id)
   }
@@ -3263,13 +3447,13 @@ await test('pending approval leaves the grant slot free and final limit errors a
   const flow = f.flow(client, callbacks[0], {state: 'fixture-legacy'})
   const paired = await f.preview(flow, await f.pair(owner), request.headers)
   const result = await f.fieldPost(flow, {confirmation: await ticketOf(paired)}, {Origin: host, ...request.headers})
-  assert.equal(result.status, 302, 'ordinary pairing can use the sixteenth slot')
+  assert.equal(result.status, 200, 'ordinary pairing can use the sixteenth slot')
   const fields = finishFields(request.id, receipt, await (await connectLanding(f, request, receipt)).text())
   const limited = await finishPost(f, fields, request.headers)
   assert.equal(limited.status, 409)
   assert.match(await limited.text(), /This account already has 16 connected apps[\s\S]*Remove ForeverLink from an app you no longer use/)
   await account.clearConnectFixtureGrant(0)
-  assert.equal((await finishPost(f, fields, request.headers)).status, 302)
+  assert.equal((await finishPost(f, fields, request.headers)).status, 200)
 }, connectVars))
 
 await test('wrong snapshots release only the current claim and revoke or expiry prevents delivery', () => runtime(async f => {
@@ -3301,8 +3485,8 @@ await test('wrong snapshots release only the current claim and revoke or expiry 
   const nextReceipt = (await (await approveConnect(f, next, other)).json()).receipt
   const nextFields = finishFields(next.id, nextReceipt, await (await connectLanding(f, next, nextReceipt)).text())
   const issued = await finishPost(f, nextFields, next.headers)
-  assert.equal(issued.status, 302)
-  const code = new URL(issued.headers.get('Location')).searchParams.get('code')
+  assert.equal(issued.status, 200)
+  const code = (await continuation(issued)).searchParams.get('code')
   assert.equal((await f.post('/v1/accounts/me/revoke-connections', undefined, auth(other.upload_token))).status, 204)
   assert.equal((await finishPost(f, nextFields, next.headers)).status, 403)
   assert.equal((await f.exchange(client, code)).status, 400)
@@ -3322,7 +3506,7 @@ await test('approval key allows rollover in its window and hard cutoff denies la
   assert.equal(inWindow.status, 200)
   const fields = finishFields(request.id, receipt, await inWindow.text())
   const response = await finishPost(f, fields, request.headers)
-  assert.equal(response.status, 302)
+  assert.equal(response.status, 200)
   assert.equal((await f.callbackCode(response)).split('.')[4], 'v1')
   await f.reconfigure({...rotation, CLOUD_PREVIOUS_SIGNING_KEY_UNTIL: new Date(Date.now() - 1).toISOString()})
   assert.equal((await connectLanding(f, request, receipt)).status, 403)
@@ -3342,7 +3526,7 @@ await test('pairing, linked browser and Armory share the transaction outcome wit
   assert.ok(armory)
   const pair = await ticketOf(await f.preview(flow, await f.pair(owner), request.headers))
   const paired = await f.fieldPost(flow, {confirmation: pair}, headers)
-  assert.equal(paired.status, 302, 'pairing succeeds without a hidden connect handle')
+  assert.equal(paired.status, 200, 'pairing succeeds without a hidden connect handle')
   assert.equal((await f.fieldPost(flow, {confirmation: armory}, headers)).status, 403)
   assert.equal((await finishPost(f, confirmation, request.headers)).status, 403)
   const linkCookie = paired.headers.get('Set-Cookie').split(';')[0]
@@ -3361,7 +3545,7 @@ await test('pairing, linked browser and Armory share the transaction outcome wit
 
   const thirdFlow = f.flow(client, callbacks[0], {state: 'fixture-linked-wins'})
   const third = await startConnect(f, thirdFlow, request.headers)
-  assert.equal((await f.fieldPost(thirdFlow, {link: '1'}, {Origin: host, ...linked})).status, 302)
+  assert.equal((await f.fieldPost(thirdFlow, {link: '1'}, {Origin: host, ...linked})).status, 200)
   assert.equal((await approveConnect(f, third, owner)).status, 404)
 
   const fourthFlow = f.flow(client, callbacks[0], {state: 'fixture-companion-wins'})
@@ -3369,7 +3553,7 @@ await test('pairing, linked browser and Armory share the transaction outcome wit
   const fourthArmory = await ticketOf(await lookUp(f, fourthFlow, 'Testy Fixturewood', 'us', fourth.headers))
   const fourthReceipt = (await (await approveConnect(f, fourth, owner)).json()).receipt
   const fourthFields = finishFields(fourth.id, fourthReceipt, await (await connectLanding(f, fourth, fourthReceipt)).text())
-  assert.equal((await finishPost(f, fourthFields, fourth.headers)).status, 302)
+  assert.equal((await finishPost(f, fourthFields, fourth.headers)).status, 200)
   assert.equal((await f.fieldPost(fourthFlow, {confirmation: fourthArmory}, {Origin: host, ...fourth.headers})).status, 403)
   assert.equal((await f.fieldPost(fourthFlow, {link: '1'}, {Origin: host, ...linked})).status, 403)
 }, connectVars))
@@ -3491,8 +3675,9 @@ await test('an unused companion account can link and answer tools before its fir
   const consentPage = await consent.text()
   assert.match(consentPage, /等待首次保存/)
   assert.match(consentPage, /允许读取/)
-  const approved = await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie})
-  const tokens = await (await f.exchange(client, await f.callbackCode(approved))).json()
+  const approved = await f.fieldPost(flow, {link: '1'}, {Origin: host, ...cookie, 'Accept-Language': 'zh-CN'})
+  const destination = await checkFormReturn(consent, approved, host, client.redirect_uris[0], 'zh-CN')
+  const tokens = await (await f.exchange(client, destination.searchParams.get('code'))).json()
   const call = async () => (await (await f.mcp(tokens.access_token, 'tools/call',
     {name: 'character', arguments: {view: 'overview'}})).json()).result
   const waiting = await call()
@@ -3847,13 +4032,13 @@ await test('a player code links the browser, a reviewer code never does, and lin
   const account = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
   const paired = await f.approve(f.flow(client), await f.pair(account))
-  assert.equal(paired.status, 302)
+  assert.equal(paired.status, 200)
   const setCookie = paired.headers.get('Set-Cookie')
   assert.match(setCookie, /^__Host-flk_link=/)
   const next = await (await f.register(callbacks[1])).json()
   assert.match(await (await f.request(f.flow(next), {headers: {Cookie: setCookie.split(';')[0]}})).text(), /name="link"/)
   const reviewed = await f.approve(f.flow(next), reviewCode)
-  assert.equal(reviewed.status, 302)
+  assert.equal(reviewed.status, 200)
   assert.equal(reviewed.headers.get('Set-Cookie'), null)
   const stub = await f.account(account.account_id)
   for (let i = 0; i < 10; i++) {
@@ -3968,7 +4153,7 @@ await test('Armory confirmation refuses tampered, replayed and rebound tickets',
   assert.equal(pending.data.account, undefined, 'a preview alone creates no account')
   const concurrent = await Promise.all([f.confirm(flow, ticket), f.confirm(flow, ticket)])
   assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 403])
-  const code = await f.callbackCode(concurrent.find(r => r.status === 200))
+  const code = await receiptCode(concurrent.find(r => r.status === 200))
   assert.equal(accountOf(code), id)
   assert.equal((await f.confirm(flow, ticket)).status, 403)
 }))
@@ -3976,7 +4161,7 @@ await test('Armory confirmation refuses tampered, replayed and rebound tickets',
 await test('Armory-only account exchanges a PKCE code and answers tools from the stored Armory result', () => armoryRuntime(async (f, requests) => {
   const client = await (await f.register(callbacks[1], 'client_secret_post')).json()
   const flow = f.flow(client)
-  const code = await f.callbackCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Testy Fixturewood'))))
+  const code = await receiptCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Testy Fixturewood'))))
   assert.equal((await f.exchange(client, code, {code_verifier: 'x'.repeat(55)})).status, 400)
   const issued = await f.exchange(client, code)
   assert.equal(issued.status, 200)
@@ -4045,7 +4230,7 @@ await test('Armory-only accounts survive onboarding, expire after 90 idle days a
   assert.equal((await f.mcp(idle.tokens.access_token, 'ping')).status, 401)
 
   const flow = f.flow(client)
-  const unexchanged = accountOf(await f.callbackCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Unused Fixturewood')))))
+  const unexchanged = accountOf(await receiptCode(await f.confirm(flow, await ticketOf(await lookUp(f, flow, 'Unused Fixturewood')))))
   const unexchangedStub = await f.account(unexchanged)
   await unexchangedStub.expire('account', {createdAt: now - 7 * day - 1})
   assert.equal(await unexchangedStub.runRetention(), null)
@@ -4082,8 +4267,8 @@ function onOrigin(f, origin) {
     const shown = await preview(path, pairing)
     assert.equal(shown.status, 200)
     const response = await confirm(path, await ticketOf(shown))
-    assert.equal(response.status, 302)
-    const location = new URL(response.headers.get('Location'))
+    assert.equal(response.status, 200)
+    const location = await continuation(response)
     assert.equal(location.searchParams.get('iss'), origin)
     return location.searchParams.get('code')
   }
@@ -4141,9 +4326,10 @@ await test('each origin completes OAuth on its own and keeps grants, codes, clie
   assert.ok(ticket)
   assert.equal((await main.confirm(main.flow(shared), ticket)).status, 403)
   const response = await old.confirm(legacyFlow, ticket)
-  assert.equal(response.status, 302)
-  const legacyCode = new URL(response.headers.get('Location')).searchParams.get('code')
-  assert.equal(new URL(response.headers.get('Location')).searchParams.get('iss'), legacy)
+  assert.equal(response.status, 200)
+  const destination = await continuation(response)
+  const legacyCode = destination.searchParams.get('code')
+  assert.equal(destination.searchParams.get('iss'), legacy)
   const legacyClient = shared
 
   // A code minted on the legacy host cannot be redeemed on the primary host, even by a client without a stored origin.
@@ -4481,7 +4667,7 @@ await test('the bilingual Armory receipt erases storage, rejects foreign origins
   assert.match(html, /保存删除凭证/)
   assert.match(html, /href="\/manage"/)
   const receipt = html.match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
-  const code = await f.callbackCode(success)
+  const code = await receiptCode(success)
   const tokens = await (await f.exchange(client, code)).json()
   const formPage = await f.request('/manage')
   assert.equal(formPage.headers.get('Referrer-Policy'), 'same-origin')
@@ -4510,7 +4696,7 @@ await test('headless Chrome submits the real Armory deletion form with its same-
     const preview = await lookUp(f, flow, 'Testy Fixturewood')
     const receiptPage = await f.fieldPost(flow, {confirmation: await ticketOf(preview)}, {Origin: host})
     const receipt = (await receiptPage.clone().text()).match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
-    const tokens = await (await f.exchange(client, await f.callbackCode(receiptPage))).json()
+    const tokens = await (await f.exchange(client, await receiptCode(receiptPage))).json()
     const browser = await chromium.launch({executablePath, headless: true})
     try {
       const page = await browser.newPage()
@@ -4557,7 +4743,7 @@ await test('polling rollback preserves live age, both owner formats, refresh, an
       const armoryPreview = await lookUp(f, armoryFlow, 'Testy Fixturewood')
       const armoryConsent = await f.confirm(armoryFlow, await ticketOf(armoryPreview))
       const receipt = (await armoryConsent.clone().text()).match(/<code>([\w-]{22}\.[\w-]{43})<\/code>/)[1]
-      const armoryTokens = await (await f.exchange(client, await f.callbackCode(armoryConsent))).json()
+      const armoryTokens = await (await f.exchange(client, await receiptCode(armoryConsent))).json()
       const latest = await (await f.account(owner.account_id)).fixtureColdLive()
       assert.equal(latest.checkpoint, false)
       await f.reconfigure({CLOUD_LIVE_MODE: 'polling'})

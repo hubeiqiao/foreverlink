@@ -1,15 +1,17 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import snapshotWorker, { feedbackRelay, handleMcp } from './worker.mjs'
+import {continuePage, escapeHtml, language, styleHash} from './oauth-pages.mjs'
 import {iconPath, iconResponse} from './icons.mjs'
 export { LiveState } from './live-do.mjs'
 import {REFERENCE_OBJECT} from './reference-prices.mjs'
 
 const readScope = 'mcp:read'
 const chatgptRedirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
-const pageHeaders = (redirectOrigin, styleHash) => ({
+const pageHeaders = (locale, hash) => ({
+  'Content-Language': locale, Vary: 'Accept-Language',
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'sha256-${styleHash}'; form-action 'self' ${redirectOrigin}; frame-ancestors 'none'; base-uri 'none'`,
+  'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'sha256-${hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'same-origin',
 })
 
@@ -79,46 +81,41 @@ const consentStyles = `
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 `
 
-const escapeHtml = value => value.replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-})[char])
-
-async function consentPage(workerHost, redirect) {
-  const bytes = new TextEncoder().encode(consentStyles)
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  const styleHash = btoa(String.fromCharCode(...new Uint8Array(digest)))
+async function consentPage(workerHost, redirect, lang) {
+  const zh = lang === 'zh'
+  const locale = zh ? 'zh-CN' : 'en'
   return new Response(`<!doctype html>
-<html lang="en">
+<html lang="${locale}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Allow access to ForeverLink</title>
+  <title>${zh ? '允许访问 ForeverLink' : 'Allow access to ForeverLink'}</title>
   <link rel="icon" href="/favicon.png" type="image/png">
   <style>${consentStyles}</style>
 </head>
 <body>
   <main>
-    <h1>Connect ChatGPT to ForeverLink</h1>
+    <h1>${zh ? '将 ChatGPT 连接到 ForeverLink' : 'Connect ChatGPT to ForeverLink'}</h1>
     <p class="host"><code>${escapeHtml(workerHost)}</code></p>
-    <p>Check that this is your Worker before entering your key.</p>
+    <p>${zh ? '输入密钥前，请确认这是你的 Worker。' : 'Check that this is your Worker before entering your key.'}</p>
     <dl>
-      <div><dt>Requesting client</dt><dd>ChatGPT</dd></div>
-      <div><dt>Redirect host</dt><dd><code>${escapeHtml(redirect.host)}</code></dd></div>
+      <div><dt>${zh ? '请求访问的应用' : 'Requesting client'}</dt><dd>ChatGPT</dd></div>
+      <div><dt>${zh ? '回调主机' : 'Redirect host'}</dt><dd><code>${escapeHtml(redirect.host)}</code></dd></div>
     </dl>
-    <p><strong>Read-only access</strong> to your own character’s saved and live data. Nothing can be changed in game.</p>
+    <p>${zh ? 'ChatGPT 对你角色的存档和实时数据只有<strong>只读权限</strong>，无法更改游戏中的任何内容。' : '<strong>Read-only access</strong> to your own character’s saved and live data. Nothing can be changed in game.'}</p>
     <form id="cancel-request" method="post"></form>
     <form method="post">
-      <label for="owner">Owner access key</label>
-      <p class="hint" id="owner-location">Find <code>owner_token</code> in your private <code>forever.config.json</code>.</p>
+      <label for="owner">${zh ? '所有者访问密钥' : 'Owner access key'}</label>
+      <p class="hint" id="owner-location">${zh ? '请在你的私有配置文件 <code>forever.config.json</code> 中查找 <code>owner_token</code>。' : 'Find <code>owner_token</code> in your private <code>forever.config.json</code>.'}</p>
       <input id="owner" name="owner" type="password" autocomplete="current-password" aria-describedby="owner-location" required maxlength="256">
       <div class="actions">
-        <button type="submit" form="cancel-request" name="decision" value="cancel">Cancel</button>
-        <button type="submit" class="allow">Allow</button>
+        <button type="submit" form="cancel-request" name="decision" value="cancel">${zh ? '取消' : 'Cancel'}</button>
+        <button type="submit" class="allow">${zh ? '允许' : 'Allow'}</button>
       </div>
     </form>
   </main>
 </body>
-</html>`, {headers: pageHeaders(redirect.origin, styleHash)})
+</html>`, {headers: pageHeaders(locale, await styleHash(consentStyles))})
 }
 
 async function ownerMatches(input, secret) {
@@ -134,16 +131,21 @@ function authorize(allowedRedirect, redirect) {
     if (url.pathname !== '/authorize') return new Response(null, {status: 404})
     if (request.method !== 'GET' && request.method !== 'POST') return new Response(null, {status: 405})
     const service = env.OAUTH_PROVIDER
+    const lang = language(request)
+    const error = (status, en, zh) => new Response(lang === 'zh' ? zh : en, {status, headers: {
+      'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+      'Content-Language': lang === 'zh' ? 'zh-CN' : 'en', Vary: 'Accept-Language',
+    }})
     let flow
     try {
       flow = await service.parseAuthRequest(request)
     } catch {
-      return new Response('Invalid authorization request', {status: 400})
+      return error(400, 'Invalid authorization request', '授权请求无效。')
     }
     if (flow.redirectUri !== allowedRedirect || flow.codeChallengeMethod !== 'S256' || !flow.codeChallenge || flow.responseType !== 'code') {
-      return new Response('Invalid authorization parameters', {status: 400})
+      return error(400, 'Invalid authorization parameters', '授权参数无效。')
     }
-    if (request.method === 'GET') return consentPage(url.host, redirect)
+    if (request.method === 'GET') return consentPage(url.host, redirect, lang)
     if (request.headers.get('Origin') !== url.origin) return new Response(null, {status: 403})
     let form
     try {
@@ -156,15 +158,15 @@ function authorize(allowedRedirect, redirect) {
       denied.searchParams.set('error', 'access_denied')
       if (flow.state) denied.searchParams.set('state', flow.state)
       if (flow.issuer) denied.searchParams.set('iss', flow.issuer)
-      return new Response(null, {status: 302, headers: {Location: denied.href, 'Cache-Control': 'no-store'}})
+      return continuePage(lang, 'ChatGPT', denied)
     }
     if (!await ownerMatches(form.get('owner'), env.OWNER_TOKEN) || env.OWNER_TOKEN === env.WRITE_TOKEN || env.OWNER_TOKEN === env.READ_TOKEN) {
-      return new Response('Access denied', {status: 403, headers: {'Cache-Control': 'no-store'}})
+      return error(403, 'Access denied', '访问被拒绝。')
     }
     const {redirectTo} = await service.completeAuthorization({
       request: flow, userId: env.OAUTH_OWNER_ID || 'owner', metadata: {}, scope: [readScope], props: {},
     })
-    return new Response(null, {status: 302, headers: {Location: redirectTo, 'Cache-Control': 'no-store'}})
+    return continuePage(lang, 'ChatGPT', new URL(redirectTo))
   }}
 }
 

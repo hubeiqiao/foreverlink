@@ -4,12 +4,13 @@ import support from './support.html'
 import termsZh from './terms-zh.html'
 import supportZh from './support-zh.html'
 import {iconPath, iconResponse} from '../server/icons.mjs'
+import {continuePage, escapeHtml, language} from '../server/oauth-pages.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, uploads, verifySignature, sign, signingKeys, allowedOrigins, callbackSource} from './protocol.mjs'
+  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sign, signingKeys, allowedOrigins} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -24,8 +25,11 @@ const pageHeaders = {
   ...noStore, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
-function page(html, redirect, status = 200, headers, challenge = false, scriptHash) {
-  const action = redirect === 'self' ? "'self'" : redirect ? `'self' ${callbackSource(redirect)}` : "'none'"
+const isWebCallback = url => url.protocol === 'http:' || url.protocol === 'https:'
+
+function page(html, formAction, status = 200, headers, challenge = false, scriptHash) {
+  const action = formAction instanceof URL && !isWebCallback(formAction)
+    ? `'self' ${formAction.protocol}` : formAction ? "'self'" : "'none'"
   const widget = challenge ? ' script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com;'
     : scriptHash ? ` script-src '${scriptHash}';` : ''
   return new Response(themed(html), {status, headers: {...pageHeaders, ...headers,
@@ -43,7 +47,6 @@ const ownerToken = (request, env) => identify(env, 'u', bearer(request))
 
 const rateKey = (req, env) => mac(env.CLOUD_RATE_KEY ?? env.CLOUD_SIGNING_KEY, 'rate:' + clientNetwork(req.headers.get('CF-Connecting-IP')))
 const rate = async (req, env, kind, human) => registry(env).limit(kind, await rateKey(req, env), human)
-const escapeHtml = text => text.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch])
 
 async function signup(req, env) {
   if (env.CLOUD_SYNTHETIC_ONLY === '1' && !(env.CLOUD_STAGING_KEY?.length >= 32 &&
@@ -269,14 +272,6 @@ const validId = value => typeof value === 'string' && /^[\w-]{22}$/.test(value)
 
 const alert = message => message ? `<p class="alert" role="alert">${message}</p>` : ''
 
-// Choose the highest-ranked supported browser language. Header order breaks ties.
-function language(req) {
-  const preferences = (req.headers.get('Accept-Language') ?? '').slice(0, 512).split(',')
-    .map(value => value.trim().match(/^(en|zh)(?:-[a-z0-9]{1,8})*(?:\s*;\s*q=(0(?:\.\d{1,3})?|1(?:\.0{1,3})?))?$/i))
-    .filter(match => match && Number(match[2] ?? 1) > 0)
-    .sort((left, right) => Number(right[2] ?? 1) - Number(left[2] ?? 1))
-  return preferences[0]?.[1].toLowerCase() ?? 'en'
-}
 const strings = {
   en: {
     lang: 'en', provider: name => name,
@@ -305,6 +300,8 @@ const strings = {
     expiredTitle: 'This link has expired',
     expiredBody: 'Start a new connection in your AI app. If you need a pairing code, open ForeverLink Pairing on the computer where you play.',
     signInExpired: ['This sign-in expired', 'Go back to your AI app and click Connect again.'],
+    signInInvalid: ['This sign-in request could not be used', 'Try connecting again from your AI app. If the problem continues, contact the app’s support team.'],
+    signInRegistration: ['This sign-in request could not be used', 'Remove ForeverLink from your AI app, add it again, then connect.'],
     signInLimited: ['Too many tries', 'Wait a minute, then click Connect again in your AI app.'],
     signInConnections: ['This account already has 16 connected apps', 'Remove ForeverLink from an app you no longer use, then try again.'],
     signInUnavailable: ['ForeverLink is temporarily unavailable', 'Try again later from your AI app.'],
@@ -344,6 +341,8 @@ const strings = {
     expiredTitle: '链接已过期',
     expiredBody: '请在 AI 应用里重新发起连接。如果需要配对码，请在玩游戏的电脑上打开 ForeverLink Pairing。',
     signInExpired: ['授权已过期', '请回到 AI 应用，重新点「连接」。'],
+    signInInvalid: ['无法使用这个授权请求', '请回到 AI 应用重新连接。如果仍然无法连接，请联系该应用的客服。'],
+    signInRegistration: ['无法使用这个授权请求', '请在 AI 应用里移除 ForeverLink，重新添加后再连接。'],
     signInLimited: ['尝试次数过多', '请等一分钟，再回 AI 应用重新点「连接」。'],
     signInConnections: ['这个账号已连接 16 个应用', '请先在不用的应用里移除 ForeverLink，再重试。'],
     signInUnavailable: ['ForeverLink 暂时无法使用', '请稍后回到 AI 应用重试。'],
@@ -408,7 +407,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
     ? t.character(escapeHtml(confirmation.label))
     : confirmation.saved ? t.saveReceived : t.waitingForSave + (confirmation.expires
       ? ' ' + t.expires(Math.max(0, Math.ceil((confirmation.expires - Date.now()) / 60_000))) : ''))
-  const host = new URL(redirect).host
+  const callback = new URL(redirect)
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -417,7 +416,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
 <link rel="icon" href="/favicon.png" type="image/png">
 <main class="consent${local ? ' local-consent' : ''}">
   <h1>${connectHeading(title)}</h1>
-  <p class="dest">${t.dest(host)}</p>
+  <p class="dest">${t.dest(escapeHtml(callback.host))}</p>
   <p class="scope">${t.scope(provider)}</p>
   <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${t.safe}</span></p>
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
@@ -452,7 +451,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
     <form class="unlink" method="post"><button class="quiet" name="unlink" value="1">${t.unlink}</button></form>
   </details>` : confirmation || reviewerOnly ? '' : armoryForm(t, entry, message, challenge)}
 </main>${challenge && !confirmation ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}</html>`,
-  redirect, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, Boolean(challenge))
+  callback, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, Boolean(challenge))
 }
 
 function callbackUrl(origin, redirect, state, name, value) {
@@ -463,19 +462,11 @@ function callbackUrl(origin, redirect, state, name, value) {
   return callback
 }
 
-function authorizationResponse(origin, redirect, state, name, value, headers) {
+function authorizationResponse(lang, provider, {origin, redirect, state}, name, value, headers) {
   const callback = callbackUrl(origin, redirect, state, name, value)
-  // Chrome checks form-action against every redirect that follows a form POST. The ChatGPT per-app callback
-  // can redirect again inside OpenAI when the browser is signed in, so it is reached by a page that navigates
-  // on its own instead of a 302 from the consent form.
-  if (callback.protocol === 'https:' && callback.host === 'chatgpt.com' && callback.pathname.startsWith('/connector/oauth/')) {
-    const href = escapeHtml(callback.href)
-    return new Response(`<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
-<meta http-equiv="refresh" content="0;url=${href}"><title>Returning to ChatGPT</title>
-<p style="font:1rem system-ui;margin:3rem;text-align:center"><a href="${href}">Continue to ChatGPT</a></p>`, {status: 200,
-      headers: {...noStore, ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}})
-  }
+  // HTTP callbacks (including loopback) can redirect beyond form-action. External app handlers
+  // need the user's click, which a meta refresh in a new document would lose.
+  if (isWebCallback(callback)) return continuePage(lang, strings[lang].provider(provider), callback, headers)
   return empty(302, {...headers, Location: callback.href, 'Referrer-Policy': 'no-referrer'})
 }
 
@@ -560,7 +551,7 @@ async function connectConfirmation(req, {flow, provider}, identity, id, receipt,
   const label = identity.level ? (zh ? t.armoryLevel(identity.level, identity.job, ' · ')
     : [`Level ${identity.level}`, identity.job].filter(Boolean).join(' '))
     : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
-  const host = new URL(flow.redirect).host
+  const callback = new URL(flow.redirect)
   return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title.join(' '))}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
@@ -571,7 +562,7 @@ async function connectConfirmation(req, {flow, provider}, identity, id, receipt,
 .account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
 </style>
 <main class="consent"><h1>${connectHeading(title)}</h1>
-<p class="dest">${t.dest(escapeHtml(host))}</p>
+<p class="dest">${t.dest(escapeHtml(callback.host))}</p>
 <div class="account-summary">
 <strong class="account-name">${escapeHtml(identity.name)} · ${escapeHtml(label)}</strong>
 <span class="account-details">${escapeHtml(identity.wowAccount)}</span>
@@ -583,7 +574,7 @@ async function connectConfirmation(req, {flow, provider}, identity, id, receipt,
 <button class="primary" id="connect" name="decision" value="connect" type="submit">${zh ? '连接' : 'Connect'}</button>
 <button class="quiet" name="decision" value="cancel" type="submit">${t.cancel}</button>
 </form><script>${connectFinishScript}</script></main></html>`,
-  flow.redirect, 200, {'Referrer-Policy': 'origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, false,
+  callback, 200, {'Referrer-Policy': 'origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, false,
   await connectFinishScriptHash())
 }
 
@@ -611,31 +602,49 @@ async function connectFinish(req, env, url) {
   const pending = await control.finishConnect(id, url.origin, await digest(cookie), receipt, decision)
   if (!pending) return signInPage(req)
   const {flow, account, generation, version, keyId} = pending
-  if (decision === 'cancel') return authorizationResponse(flow.origin, flow.redirect, flow.state, 'error', 'access_denied')
+  if (decision === 'cancel') return authorizationResponse(language(req), pending.provider, flow, 'error', 'access_denied')
   if (!signingKeys(env).some(key => key.id === keyId)) return signInPage(req)
   const code = await credential(env, 'c', account, id, await digest(receipt), keyId)
   const result = await accountStub(env, account).finishConnect(id, generation, version, code.hash, keyId)
   if (result === 'limit') return signInPage(req, 409, 'signInConnections')
   if (result !== 'ok') return signInPage(req)
-  return authorizationResponse(flow.origin, flow.redirect, flow.state, 'code', code.value)
+  return authorizationResponse(language(req), pending.provider, flow, 'code', code.value)
+}
+
+// Sample once per reason per minute per isolate. Logs carry the reason and provider only, never query values.
+const authorizeSamples = new Map()
+function rejectAuthorize(req, reason, redirect) {
+  try {
+    if (allowQuotaSample(authorizeSamples, reason)) console.warn({route: '/authorize', reason, provider: redirectProvider(redirect) ?? null})
+  } catch { /* Diagnostics must never affect the OAuth response. */ }
+  const stale = reason === 'unknown_client' || reason === 'unregistered_redirect_uri' || reason === 'other_issuer'
+  return signInPage(req, 400, stale ? 'signInRegistration' : 'signInInvalid')
 }
 
 async function authorize(req, env, url) {
   const post = req.method === 'POST'
   if (post && req.headers.get('Origin') !== url.origin) return signInPage(req)
-  if (url.search.length > 4096) return signInPage(req, 400)
+  // Bound the encoded query before parsing any parameters, even for diagnostics.
+  if (url.search.length > 8192) return rejectAuthorize(req, 'query_too_long')
   const query = url.searchParams
   const id = query.get('client_id'), redirect = query.get('redirect_uri'), state = query.get('state')
   const callbackProvider = redirectProvider(redirect)
-  if (new Set(query.keys()).size !== query.size || !validId(id) || !callbackProvider ||
-      (state !== null && state.length > 1024)) return signInPage(req, 400)
+  if (new Set(query.keys()).size !== query.size) return rejectAuthorize(req, 'duplicate_parameter', redirect)
+  if (!validId(id)) return rejectAuthorize(req, 'invalid_client_id', redirect)
+  if (!callbackProvider) return rejectAuthorize(req, 'unsupported_redirect_uri', redirect)
+  // Some hosts (Google's OAuth redirect service among them) send long opaque state values.
+  if (state !== null && state.length > 4096) return rejectAuthorize(req, 'state_too_long', redirect)
   const client = await registry(env).client(id)
-  if (!registeredRedirect(client, redirect) || !sameIssuer(client, url)) return signInPage(req, 400)
+  if (!client) return rejectAuthorize(req, 'unknown_client', redirect)
+  if (!registeredRedirect(client, redirect)) return rejectAuthorize(req, 'unregistered_redirect_uri', redirect)
+  if (!sameIssuer(client, url)) return rejectAuthorize(req, 'other_issuer', redirect)
   const challenge = query.get('code_challenge')
-  if (query.get('response_type') !== 'code' || query.get('code_challenge_method') !== 'S256' ||
-    !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
-    (query.has('scope') && query.get('scope') !== scope) ||
-    (query.has('resource') && query.get('resource') !== url.origin + '/mcp')) return signInPage(req, 400)
+  if (query.get('response_type') !== 'code') return rejectAuthorize(req, 'response_type', redirect)
+  if (query.get('code_challenge_method') !== 'S256' || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+    return rejectAuthorize(req, 'pkce', redirect)
+  }
+  if (!acceptableScope(query.get('scope'))) return rejectAuthorize(req, 'scope', redirect)
+  if (!acceptableResource(query.get('resource'), url.origin)) return rejectAuthorize(req, 'resource', redirect)
   const lang = language(req)
   const provider = registrationProvider(client.redirectUris) ?? callbackProvider
   const renderConsent = consent.bind(null, lang, redirect, provider)
@@ -676,7 +685,7 @@ async function authorize(req, env, url) {
   }
   if (input.decision === 'cancel') {
     const result = await issue(() => 'ok', true)
-    return result === 'ok' ? authorizationResponse(url.origin, redirect, state, 'error', 'access_denied') : signInPage(req)
+    return result === 'ok' ? authorizationResponse(lang, provider, tuple, 'error', 'access_denied') : signInPage(req)
   }
   if (reviewerOnly && (input.unlink === '1' || input.link === '1')) return renderConsent(invalidPairMessage, 403)
   if (input.unlink === '1') {
@@ -692,7 +701,7 @@ async function authorize(req, env, url) {
     if (outcome === 'closed') return signInPage(req)
     if (outcome === 'limit') return signInPage(req, 429, 'signInConnections')
     if (outcome !== 'ok') return renderConsent('This browser is no longer linked. Use a pairing code.', 403, {'Set-Cookie': clearBrowser})
-    return authorizationResponse(url.origin, redirect, state, 'code', code.value)
+    return authorizationResponse(lang, provider, tuple, 'code', code.value)
   }
 
   // Reviewer confirmations keep their original OAuth URL binding and never claim a player transaction.
@@ -747,7 +756,7 @@ async function authorize(req, env, url) {
   if (outcome === 'closed') return signInPage(req)
   if (outcome === 'limit') return signInPage(req, 429, 'signInConnections')
   if (outcome !== 'ok') return renderConsent(usedPairMessage, 403)
-  return authorizationResponse(url.origin, redirect, state, 'code', code.value,
+  return authorizationResponse(lang, provider, tuple, 'code', code.value,
     browser ? {'Set-Cookie': await browserCookie(env, url.origin, account, browser)} : undefined)
 }
 
@@ -811,9 +820,8 @@ async function armoryConfirm(req, env, url, state, ticket, flow, issue, transact
   if (outcome === 'closed') return signInPage(req)
   if (outcome === 'limit') return signInPage(req, 429, 'signInConnections')
   if (outcome !== 'ok') return invalid()
-  const authorization = authorizationResponse(url.origin, redirect, state, 'code', code.value)
-  // The regular redirect or ChatGPT continuation URL still uses the registered callback.
-  const location = authorization.headers.get('Location') ?? callbackUrl(url.origin, redirect, state, 'code', code.value).href
+  // Keep the receipt visible until the player chooses to leave.
+  const location = callbackUrl(url.origin, redirect, state, 'code', code.value).href
   const zh = lang === 'zh'
   const title = zh ? '保存删除凭证' : 'Save your deletion receipt'
   return page(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8">
@@ -823,7 +831,7 @@ async function armoryConfirm(req, env, url, state, ticket, flow, issue, transact
 <pre style="overflow-wrap:anywhere;white-space:pre-wrap"><code>${receipt}</code></pre>
 <p><a href="/manage">${zh ? '删除数据页面' : 'Account deletion page'}</a></p>
 <div class="actions"><a class="primary" href="${escapeHtml(location)}">${zh ? '继续连接' : 'Continue to your assistant'}</a></div>
-</main></html>`)
+</main></html>`, undefined, 200, {'Content-Language': strings[lang].lang, Vary: 'Accept-Language'})
 }
 
 async function manage(req, env, url) {
@@ -845,7 +853,8 @@ ${post ? alert(zh ? '凭证无效，或账号已删除。' : 'The receipt is inv
 <form method="post" action="/manage"><label>${zh ? '删除凭证' : 'Deletion receipt'}
 <input name="receipt" required maxlength="66" autocomplete="off" spellcheck="false"></label>
 <div class="actions"><button type="submit">${zh ? '永久删除账号' : 'Permanently delete account'}</button></div></form>`}
-</main></html>`, 'self', post && !deleted ? 403 : 200, {'Referrer-Policy': 'same-origin'})
+</main></html>`, 'self', post && !deleted ? 403 : 200,
+  {'Referrer-Policy': 'same-origin', 'Content-Language': zh ? 'zh-CN' : 'en', Vary: 'Accept-Language'})
 }
 
 function basicCredentials(request) {
@@ -881,8 +890,8 @@ async function token(req, env, url) {
   if (!proof) return invalidCode()
   const client = await authenticatedClient(req, env, url, fields)
   if (!client) return invalidClient()
-  if (fields.scope !== undefined && fields.scope !== scope) return fail(400, 'invalid_scope', 'Only mcp:read is supported.')
-  if (fields.resource !== undefined && fields.resource !== url.origin + '/mcp') {
+  if (!acceptableScope(fields.scope)) return fail(400, 'invalid_scope', 'The requested scope is malformed or too long.')
+  if (!acceptableResource(fields.resource, url.origin)) {
     return fail(400, 'invalid_target', 'The only OAuth resource is this server’s /mcp endpoint.')
   }
   if ((kind === 'c' || fields.redirect_uri !== undefined) && !registeredRedirect(client, fields.redirect_uri)) return invalidCode()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { basename, dirname, resolve } from 'node:path'
+import {checkFormReturn} from './oauth-redirect.mjs'
 import {checkIconRoutes} from './check-icons.mjs'
 
 const require = createRequire(import.meta.url)
@@ -72,6 +73,28 @@ for (const snapshotFirst of [false, true]) {
   }
 }
 console.log('Empty Durable Objects accepted first live uploads in both orders without legacy DATA KV.')
+// The default platform callback and a configured per-app callback both allow further client redirects.
+const {CHATGPT_REDIRECT_URI, ...defaultBindings} = options.bindings
+const platform = runtime({...options, bindings: defaultBindings})
+try {
+  const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
+  const registration = await platform.dispatchFetch(site + '/register', {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({redirect_uris: [redirect], token_endpoint_auth_method: 'none'})})
+  assert.equal(registration.status, 201)
+  const url = site + '/authorize?' + new URLSearchParams({
+    client_id: (await registration.json()).client_id, redirect_uri: redirect, response_type: 'code', scope: 'mcp:read',
+    code_challenge_method: 'S256', code_challenge: createHash('sha256').update('x'.repeat(54)).digest('base64url'),
+  })
+  const form = await platform.dispatchFetch(url)
+  for (const fields of [{decision: 'cancel'}, {owner}]) {
+    const reply = await platform.dispatchFetch(url, {method: 'POST', redirect: 'manual',
+      headers: {Origin: site}, body: new URLSearchParams(fields)})
+    const target = await checkFormReturn(form, reply, site, redirect)
+    assert.equal(target.searchParams.has('state'), false)
+    assert.equal(target.searchParams.has('code'), Boolean(fields.owner))
+    assert.equal(target.searchParams.get('error'), fields.owner ? null : 'access_denied')
+  }
+} finally { await platform.dispose() }
 const mf = runtime()
 const get = (path, options) => mf.dispatchFetch(site + path, { redirect: 'manual', ...options })
 const post = (path, data, headers = {}, method = 'POST') => get(path, {
@@ -125,13 +148,20 @@ try {
   const styleHash = createHash('sha256').update(inlineStyle).digest('base64')
   assert.ok(consent.headers.get('Content-Security-Policy').includes(`style-src 'sha256-${styleHash}'`))
   assert.match(html, /<button[^>]+form="cancel-request"[^>]+>Cancel<\/button>/)
+  const zh = {'Accept-Language': 'en;q=0.3, zh-CN'}
+  const chinese = await get(auth, {headers: zh})
+  assert.equal(chinese.headers.get('Content-Language'), 'zh-CN')
+  assert.match(await chinese.text(), /<html lang="zh-CN">[\s\S]*将 ChatGPT 连接到 ForeverLink[\s\S]*只读[\s\S]*取消[\s\S]*允许/)
+  const zhCancel = await get(auth, {method: 'POST', headers: {Origin: site, ...zh},
+    body: new URLSearchParams({decision: 'cancel'})})
+  const zhDenied = await checkFormReturn(chinese, zhCancel, site, callback, 'zh-CN')
+  assert.equal(zhDenied.searchParams.get('error'), 'access_denied')
   const cancel = origin => get(auth, {
     method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({decision: 'cancel'}),
   })
   assert.equal((await cancel('https://elsewhere.example')).status, 403)
   const cancelled = await cancel(site)
-  assert.equal(cancelled.status, 302)
-  const denied = new URL(cancelled.headers.get('Location'))
+  const denied = await checkFormReturn(consent, cancelled, site, callback)
   assert.equal(denied.origin + denied.pathname, callback)
   assert.equal(denied.searchParams.get('error'), 'access_denied')
   assert.equal(denied.searchParams.get('state'), 'test-state')
@@ -143,8 +173,7 @@ try {
   assert.equal((await authorize('invalid')).status, 403)
   assert.equal((await authorize(owner, 'https://elsewhere.example')).status, 403)
   const authorized = await authorize(owner)
-  assert.equal(authorized.status, 302)
-  const redirect = new URL(authorized.headers.get('Location'))
+  const redirect = await checkFormReturn(consent, authorized, site, callback)
   assert.equal(redirect.searchParams.get('state'), 'test-state')
   assert.equal(redirect.searchParams.get('iss'), site)
   const exchange = code_verifier => get('/token', {

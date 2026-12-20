@@ -30,6 +30,14 @@ export const refreshRetryTTL = 10_000
 export const clientTTL = 365 * day
 export const unusedClientTTL = 30 * day
 export const scope = 'mcp:read'
+// Clients may ask for scopes copied from their own registration or other servers (offline_access, openid ...).
+// RFC 6749 section 3.3 lets the server grant less, and ForeverLink only ever grants mcp:read and says so in
+// the token response, so any well-formed scope request is accepted rather than ending the sign-in.
+export const acceptableScope = value => value === null || value === undefined ||
+  (typeof value === 'string' && value.length <= 1024 && /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/.test(value))
+// The MCP endpoint, written with or without a trailing slash, or the bare origin names the same single resource.
+export const acceptableResource = (value, origin) => value === null || value === undefined ||
+  [origin + '/mcp', origin + '/mcp/', origin, origin + '/'].includes(value)
 const exactRedirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],
@@ -110,12 +118,6 @@ export const registrationProvider = uris => validateRegistrationRedirects(uris).
 
 // Glama only runs health checks and tool indexing, so it may only ever hold the synthetic reviewer account.
 export const reviewOnly = redirect => redirectProvider(redirect) === 'Glama'
-
-// The form-action source that lets the consent form's 302 reach the callback.
-export function callbackSource(redirect) {
-  const url = new URL(redirect)
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : url.protocol
-}
 
 // CLOUD_ORIGIN is the primary origin. CLOUD_LEGACY_ORIGINS lists earlier origins, separated by commas or spaces,
 // that keep serving existing connections and companions. Each host answers with its own origin.
