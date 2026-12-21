@@ -158,7 +158,18 @@ try {
     const status = (await restarted.callTool({name: 'character', arguments: {view: 'status'}})).structuredContent
     assert.deepEqual(status.knownCharacters.map(row => row.id), [warlock, druid])
   } finally { await restarted.close() }
+  const scan = at => ({eventTime: at + 10, data: {at}})
+  await write('live-market.json', {scans: {[warlock]: {ahScan: scan(200), ahScanNeutral: scan(300)}}})
+  await write('character-' + druid + '-market.json', {scans: {[druid]: {ahScan: scan(100)}}})
   const active = await ask({view: 'sources'})
+  assert.equal(active.sources.auctionFullScans.faction.at, new Date(200000).toISOString())
+  assert.equal(active.sources.auctionFullScans.neutral.at, new Date(300000).toISOString())
+  assert.equal(active.sources.auctionFullScans.neutral.source, 'live')
+  assert.equal(active.sources.live.ahScan, undefined)
+  const archived = (await ask({view: 'sources', id: druid})).sources.auctionFullScans
+  assert.equal(archived.faction.at, new Date(100000).toISOString())
+  assert.equal(archived.neutral, undefined)
+  await rm(join(stateDir, 'live-market.json'))
   assert.equal(active.character.id, warlock)
   assert.equal(active.character.class, 'WARLOCK')
   assert.equal(active.character.copper, 222)

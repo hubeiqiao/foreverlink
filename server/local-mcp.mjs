@@ -17,7 +17,7 @@ import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} 
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveStock, craftReportRequested, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
+import {archiveStock, craftReportRequested, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
@@ -75,6 +75,7 @@ async function uploadFailure(target) {
 const lastWritten = new Map()
 const localScope = id => typeof id === 'string' && /^([a-f0-9]{8})-[a-f0-9]{8}$/.exec(id)?.[1]
 const archivePath = id => resolve(stateDir, 'character-' + id + '.json')
+const readMarket = archivedId => readJson(archivedId ? archivePath(archivedId + '-market') : resolve(stateDir, 'live-market.json'))
 
 // Persist the selected record before returning its id, even if the server exits
 // before the next login. Independent market files keep scalar reads inexpensive.
@@ -142,7 +143,7 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   }
   const alt = args.id !== current && localScope(args.id) === scope ? await load(args.id) : null
   const armory = alt ? undefined : await profile()
-  if (alt && (needsMarket.has(name) || preRaidRequest(name, args))) alt.market = await readJson(archivePath(args.id + '-market'))
+  if (alt && (needsMarket.has(name) || preRaidRequest(name, args))) alt.market = await readMarket(args.id)
   const knownCharacters = name === 'summary' || name === 'live_status'
     ? [describeCharacter(selected.snapshot, selected.live, selected.identity)] : undefined
   const otherNames = (args.id && args.id !== current && !alt) || armory?.status === 'known' ? [] : undefined
@@ -171,13 +172,15 @@ async function readState(name, now, args = {}, renderCard = false, cache) {
     readJson(resolve(stateDir, 'latest.json')),
     readJson(resolve(stateDir, 'live-state.json')),
     (renderCard || (!scalar && loadCatalog(name))) ? readJson(resolve(stateDir, 'catalog.json')) : null,
-    !scalar && (needsMarket.has(name) || preRaidRequest(name, args)) ? readJson(resolve(stateDir, 'live-market.json')) : null,
+    !scalar && (needsMarket.has(name) || preRaidRequest(name, args)) ? readMarket() : null,
   ])
   const cloudUpload = name === 'whoami' || name === 'live_status' ? await uploadFailure(currentLive?.cloudTarget) : undefined
   if (currentLive) delete currentLive.cloudTarget
   const {snapshot, live, market, current, knownCharacters, altStock, identity, otherNames, armory} =
     await localSelection(name, args, savedSnapshot, currentLive, currentMarket, cache, renderCard)
   const owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
+  const scanTimes = name === 'whoami' && owner && !options.health
+    ? marketScanTimes(await readMarket(owner === current ? null : owner), owner) : undefined
   let liveState = withMarketCapture(live, market, owner)
   if (liveState && owner !== current) liveState = {...liveState, archived: true}
   function history(kind, rows) {
@@ -198,7 +201,8 @@ async function readState(name, now, args = {}, renderCard = false, cache) {
   const needsEnchants = !scalar && needsEquipmentNames.has(name) && !catalog?.names?.enchants
   const names = needsNames || needsEnchants ? await readLocalNames() : null
   const db = names ? {...catalog, names: {...names, ...catalog?.names}} : catalog
-  const input = assembleState(snapshot, liveState, db, {farm, combat, histories, news, cloudUpload, current, knownCharacters, altStock, identity, otherNames, armory})
+  const input = assembleState(snapshot, liveState, db, {farm, combat, histories, scanTimes, news, cloudUpload,
+    current, knownCharacters, altStock, identity, otherNames, armory})
   // Pending batches are applied through the retained history fields, as in the Worker.
   if (input.live) {
     delete input.live.farm

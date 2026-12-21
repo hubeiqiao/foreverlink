@@ -529,11 +529,34 @@ const fullSource = 'DungeonsForeverProf full scan'
 const unknownHouse = 'house-unknown'
 const sellGuidance = 'For what to sell next, use economy craft without filters and compare sellRecommendations, including items with no recorded sales.'
 
+const scanKey = house => house === 'neutral' ? 'ahScanNeutral' : 'ahScan'
+const savedFullScan = (snapshot, char, house) =>
+  snapshot?.auctionScans?.[char?.auctionMarket]?.[house] ?? char?.savedRecipes?.[scanKey(house)]
+const liveScanWins = (liveAt, savedAt) => liveAt >= (savedAt ?? 0)
+
 export function fullScan(c, snapshot, snapChar, house) {
-  const key = house === 'neutral' ? 'ahScanNeutral' : 'ahScan'
-  const saved = snapshot?.auctionScans?.[snapChar?.auctionMarket]?.[house] ?? snapChar?.savedRecipes?.[key]
-  const live = c?.sections?.[key]?.data
-  return live && live.at >= (saved?.at ?? 0) ? live : saved
+  const saved = savedFullScan(snapshot, snapChar, house)
+  const live = c?.sections?.[scanKey(house)]?.data
+  return live && liveScanWins(live.at, saved?.at) ? live : saved
+}
+
+// Keep split market data out of the character capture and its feed/section timestamps.
+export function marketScanTimes(market, owner) {
+  const scans = market?.scans?.[owner]
+  if (scans) return {ahScan: scans.ahScan?.data?.at, ahScanNeutral: scans.ahScanNeutral?.data?.at}
+}
+
+export function fullScanSources(c, snapshot, char, scanTimes) {
+  const result = {}
+  for (const house of ['faction', 'neutral']) {
+    const key = scanKey(house)
+    const saved = savedFullScan(snapshot, char, house)?.at
+    const live = scanTimes?.[key] ?? c?.sections?.[key]?.data?.at
+    const useLive = liveScanWins(live, saved)
+    const at = iso(useLive ? live : saved)
+    if (at) result[house] = {at, source: useLive ? 'live' : 'SavedVariables'}
+  }
+  return result
 }
 
 function scanPrices(scan, house, now) {

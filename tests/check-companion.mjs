@@ -152,6 +152,21 @@ const who = call('whoami', {}, {tools: {readiness: ['raid', 'loadout']}})
 assert.equal(who.character.id, id)
 assert.ok(who.sources.live.spellbook.as_of)
 assert.deepEqual(who.tools.readiness, ['raid', 'loadout'])
+{
+  const at = new Date(now * 1000).toISOString()
+  const saved = {characters: [{...char, auctionMarket: 'test', savedRecipes: {ahScanNeutral: {at: now}}}],
+    auctionScans: {test: {faction: {at: now}}}}
+  const sources = companionQuery(saved, null, 'whoami', {}, now).sources
+  assert.deepEqual(sources.savedAuctionScans, {faction: at})
+  assert.deepEqual(sources.auctionFullScans, {
+    faction: {at, source: 'SavedVariables'}, neutral: {at, source: 'SavedVariables'},
+  })
+  // Older helpers can carry embedded scans. A tie favors live, an older scan loses.
+  const embedded = {characters: {[id]: {sections: {ahScan: sec({at: now}), ahScanNeutral: sec({at: now - 1})}}}}
+  assert.deepEqual(companionQuery(saved, embedded, 'whoami', {}, now).sources.auctionFullScans, {
+    faction: {at, source: 'live'}, neutral: {at, source: 'SavedVariables'},
+  })
+}
 const audit = call('loadout_audit', {spec: 'mm'})
 assert.deepEqual(audit.missing.map(x => x.id), [1499])
 assert.deepEqual(audit.lowerRank.map(x => [x.used, x.highest]), [[3044, 14281]])

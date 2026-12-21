@@ -20,7 +20,7 @@ import {capturedIdentity, collisionGuard, describeCharacter, hideMixedStorage, i
   observeChanges, withMarketCapture} from './character-records.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
+import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 
@@ -361,10 +361,14 @@ export class LiveState extends DurableObject {
       this.ctx.storage.sql.exec('SELECT 1 FROM live_meta WHERE k = ?', 'alt:' + id).toArray().length > 0
   }
 
+  #altMarket(id) {
+    return JSON.parse(this.read('z' + id + ':m*'))
+  }
+
   #alt(id, market) {
     const snapshot = JSON.parse(this.read('z' + id + ':p*'))
     const live = JSON.parse(this.read('z' + id + ':s*'))
-    const state = market ? withMarketCapture(live, JSON.parse(this.read('z' + id + ':m*')), id) : live
+    const state = market ? withMarketCapture(live, this.#altMarket(id), id) : live
     return {snapshot, state: state && {...state, archived: true}}
   }
 
@@ -418,6 +422,8 @@ export class LiveState extends DurableObject {
       state: !market ? activeLive : activeLive?.characters?.[current] ? this.get(true)
         : withMarketCapture(activeLive, this.market()?.value, current)}
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
+    const scanTimes = name === 'whoami' && owner
+      ? marketScanTimes(alt ? this.#altMarket(args.id) : this.market()?.value, owner) : undefined
     const identity = owner && this.#identity(owner)
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
@@ -512,6 +518,7 @@ export class LiveState extends DurableObject {
       combat: name === 'my_combat' ? this.getCombat(owner) : null,
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
+      scanTimes,
     })
     if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.

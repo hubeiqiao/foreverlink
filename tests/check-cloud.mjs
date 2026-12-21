@@ -1030,7 +1030,10 @@ await test('account-scoped character records survive snapshot and live switches 
     skills: sec({skills: [{name: 'First Aid', rank: 20, max: 75}]})}, at + 1))
   await f.reconfigure({FIXTURE_RESTART: '1'})
   // Both directions must use only the registered account's selected records
-  // after a cold start. A ten-bandage route uses five captured cloth once.
+  // after a cold start.
+  assert.equal((await ask('character', {view: 'sources'})).sources.auctionFullScans.faction, undefined)
+  assert.equal((await ask('character', {view: 'sources', id})).sources.auctionFullScans.faction.at, new Date(at * 1000).toISOString())
+  // A ten-bandage route uses five captured cloth once.
   const plan = {view: 'craft', profession: 'First Aid', recipe: 'leveling 30'}
   for (const [target, otherCount] of [[{}, 3], [{id}, 2]]) {
     const data = await ask('economy', {...plan, ...target})
@@ -1077,17 +1080,34 @@ await test('account-scoped character records survive snapshot and live switches 
   assert.equal((await ask('economy', {view: 'wealth', focus: 'cash', id: 'fixture-b'})).cash_copper, 99)
 }))
 
-await test('a split market capture prices profession reagents even without another live upload', () => runtime(async f => {
+await test('a split market capture updates sources and reagent prices even without another live upload', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
   const at = Math.floor(Date.now() / 1000) - 2
   const id = 'fixture-a'
   const savedRecipes = {professions: {alchemy: {name: 'Alchemy', learnedCount: 1, observedAt: at,
     recipes: [{name: 'Fixture', min: 1, max: 1, mats: [[101, 3]]}]}}}
-  assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a, characters: [{id, savedRecipes}]})).status, 204)
+  const saved = at - 3600
+  const iso = time => new Date(time * 1000).toISOString()
+  const sources = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'sources'}})).json()).result.structuredContent.sources
+  assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a, characters: [{id, savedRecipes, auctionMarket: 'fixture'}],
+    auctionScans: {fixture: {faction: {at: saved}, neutral: {at: saved}}}})).status, 204)
+  const before = await sources()
   assert.equal((await f.put('/live/market', account.upload_token, {version: 1, scans: {[id]: {
     ahScan: {eventTime: at, data: {market: 'faction', at, items: [[101, 9, 7, 7, 9]]}},
+    ahScanNeutral: {eventTime: at, data: {market: 'neutral', at: at - 60, items: []}},
   }}, priceHistory: {}})).status, 204)
+  const after = await sources()
+  assert.equal(after.savedAuctionScans.faction, iso(saved))
+  assert.equal(after.savedAuctionScans.neutral, iso(saved))
+  assert.deepEqual(after.live, before.live)
+  for (const [house, time] of [['faction', at], ['neutral', at - 60]]) {
+    assert.equal(after.auctionFullScans[house].at, iso(time))
+    assert.equal(after.auctionFullScans[house].source, 'live')
+    assert.equal(before.auctionFullScans[house].at, iso(saved))
+    assert.equal(before.auctionFullScans[house].source, 'SavedVariables')
+  }
   const {result} = await (await f.mcp(token, 'tools/call', {name: 'professions', arguments: {view: 'recipes'}})).json()
   assert.equal(result.structuredContent.recipes.Alchemy.recipes[0].reagentCostCopper, 27)
 }))

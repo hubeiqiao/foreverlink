@@ -431,6 +431,7 @@ function queryTool(name, args, input, now, reference = null) {
   }
   if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
     owner: id ?? combat?.id, encounters: combat?.encounters ?? [], raid: name === 'raid_combat' ? raid ?? localRaid(combat) : null, histories, db, gear, tools: toolViews,
+    scanTimes: input.scanTimes,
   })
   if (name === 'farm_report') {
     const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)

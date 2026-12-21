@@ -1,6 +1,6 @@
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
-import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, itemNames, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
+import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
 import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
@@ -72,7 +72,7 @@ const HUNTER_SHOTS = new Set([
   3034, 14279, 14280, 3043, 5116, 19503, 19801, // Other stings and shots
 ])
 
-function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histories, args}) {
+function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histories, scanTimes, args}) {
   const liveSections = Object.fromEntries(Object.entries(c?.sections || {}).map(([name, s]) =>
     [name, {as_of: iso(s.eventTime), source: s.source, ...sectionFreshness(c, name, base.feed.confirmedAt)}]))
   for (const [name, s] of Object.entries(c?.recipes || {})) {
@@ -102,6 +102,7 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
       snapshotFiles: snapshot?.savedUTC ?? {}, characterSections: char?.context?.saved_at ?? {},
       snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
       savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
+      auctionFullScans: fullScanSources(c, snapshot, char, scanTimes),
       questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
       gearDatabase: advice ? {from: IN_GAME_GEAR, as_of: iso(advice.eventTime), version: null, spec: advice.data.spec}
         : gear ? {as_of: gear.as_of ?? null, version: gear.version ?? null} : null,
