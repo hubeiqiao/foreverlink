@@ -1,7 +1,7 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
 import {player, playerScript} from './player.mjs'
-import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -503,7 +503,7 @@ export function home(t, source = 'addon') {
 
 <ol class="wrap journey">
   ${journey.map(({href, image, icon}, i) => `<li><a href="${href}">
-    ${image ? `<span class="scene scene-${image}"><img src="/guide/${image}-${lang}.webp"${image === 'download' ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span>`
+    ${image ? `<span class="scene scene-${image}"><img src="${pictureSrc(image, lang)}"${image === 'download' ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span>`
       : `<span class="scene scene-ask"><span class="question">${auctionQuestion[lang]}</span><span class="linked">✓ ForeverLink</span></span>`}
     <span class="objective">${tile(icon)}<span>${t.journey[i]}</span></span>
   </a></li>`).join('')}
