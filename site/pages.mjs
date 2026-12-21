@@ -146,7 +146,7 @@ export function scriptsFor(path) {
 
 const englishAppNames = {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral'}
 const englishAppIds = Object.keys(englishAppNames)
-const setupIds = {en: englishAppIds, zh: ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']}
+const setupIds = {en: englishAppIds, zh: ['chatgpt', 'doubao', 'qwen', 'kimi', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy']}
 
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
@@ -322,11 +322,11 @@ const zh = {
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   faqTitle: '常见问题',
   faq: [
-    ['ForeverLink 是什么？', 'ForeverLink 把《魔兽世界：无限》和 AI 应用连起来：游戏插件记录你自己的角色，电脑上的 ForeverLink 客户端负责转交，MCP 连接器让豆包、Kimi 工作、ChatGPT、Claude 等 AI 助手读取你的装备、背包、金币、任务、专业技能、拍卖行和团本准备。助手对角色数据的访问是只读的。'],
+    ['ForeverLink 是什么？', 'ForeverLink 把《魔兽世界：无限》和 AI 应用连起来：游戏插件记录你自己的角色，电脑上的 ForeverLink 客户端负责转交，MCP 连接器让 ChatGPT、豆包、Kimi 工作、Claude 等 AI 助手读取你的装备、背包、金币、任务、专业技能、拍卖行和团本准备。助手对角色数据的访问是只读的。'],
     ['安全吗？会读取游戏内存吗？', 'ForeverLink 有 9 个只读工具和 1 个反馈工具。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。游戏插件不能联网，所以由开源的 ForeverLink 客户端转交游戏自己写到硬盘的日志和 SavedVariables 文件，和 WeakAuras Companion、Warcraft Logs 上传器一样。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['数据存在哪里？', '只保留最新一份角色快照，存在 Cloudflare 上的 ForeverLink Cloud，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
     ['会不会被封号？', 'ForeverLink 无法代表暴雪表态。它做的事情是：插件只用标准的魔兽世界插件接口，和 CurseForge 上的其他插件一样；ForeverLink 客户端只读取游戏自己写到硬盘的文件。它不读游戏内存，不注入代码，不模拟按键，也不替你玩。'],
-    ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。豆包、Kimi 工作、千问办公、WorkBuddy、ChatGPT、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
+    ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。ChatGPT、豆包、Kimi 工作、千问办公、WorkBuddy、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
     ['之前自己在 ChatGPT 里添加过 ForeverLink，需要改吗？', '不用，可以继续用。想换成 ChatGPT 插件页的版本，请先在插件页连接，确认能正常回答，再删掉旧的，避免 ChatGPT 里出现两个 ForeverLink。'],
     ['ForeverLink 免费吗？', '免费。ForeverLink Cloud 不收费，代码采用 MIT 许可证开源。'],
     ['ForeverLink 是官方的吗？', '不是。它是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。'],

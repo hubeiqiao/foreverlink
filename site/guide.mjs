@@ -193,7 +193,7 @@ const flowCopy = {
     pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
     ask: '试着问问<em>你的装备</em>',
-    askLine: '新开对话。豆包选「工作」模式。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。',
+    askLine: '新开对话。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。豆包选「工作」模式。',
     askAlt: '示例对话：回答上方显示 ForeverLink · 只读，内容是 Demohunter 的装备',
   },
 }

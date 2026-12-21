@@ -75,7 +75,7 @@ SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
 ASK_BODY = {
     'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink. '
           f'Ask “{ASK_QUESTION["en"]}”',
-    'zh': '新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink，千问办公开启连接器。'
+    'zh': '新开对话。ChatGPT 输入 @ 选择 ForeverLink，豆包选「工作」，千问办公开启连接器。'
           f'试着问「{ASK_QUESTION["zh"]}」',
 }
 VOICE = {
@@ -316,7 +316,7 @@ class GuideTest(unittest.TestCase):
     def test_connection_tab_layout_is_preserved_and_scenarios_have_one_row(self):
         for locale, lang, apps in (
             ('enUS', 'en', ('ChatGPT', 'Claude', 'Gemini', 'Grok', 'Perplexity', 'Le Chat by Mistral')),
-            ('zhCN', 'zh', ('豆包', '千问办公', 'Kimi 工作', 'ChatGPT')),
+            ('zhCN', 'zh', ('ChatGPT', '豆包', '千问办公', 'Kimi 工作')),
         ):
             for state in ('new', 'mac'):
                 with self.subTest(locale=locale, state=state):

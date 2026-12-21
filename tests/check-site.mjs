@@ -114,9 +114,9 @@ const networkNote = '需要能访问 Gemini / Grok 的网络。'
 const geminiEligibility = 'US only, for ages 18+ with a personal Google account.'
 for (const [html, order, fallback, localized] of [
   [en, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
-  [zh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
+  [zh, ['chatgpt', 'doubao', 'qwen', 'kimi', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
   [guideEn, ['chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat'], fallbackEn, false],
-  [guideZh, ['doubao', 'qwen', 'kimi', 'chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
+  [guideZh, ['chatgpt', 'doubao', 'qwen', 'kimi', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'workbuddy'], fallbackZh, true],
 ]) {
   assert.deepEqual([...html.matchAll(/<label for="app-([a-z]+)">/g)].map(([, id]) => id), order)
   assert.equal(html.split(fallback).length, 2)
@@ -166,7 +166,7 @@ const reads = tools.filter(tool => tool.annotations.readOnlyHint).length
 assert.equal(reads, 9)
 for (const [home, guidePath, count, gameTitle, headings] of [
   [en, '/guide', 'nine read-only tools and one feedback tool', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear']],
-  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, '《魔兽世界：无限》', ['豆包：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
+  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, '《魔兽世界：无限》', ['ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -887,8 +887,8 @@ const pictureGuides = [
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
-    apps: ['doubao', 'kimi', 'chatgpt'],
-    headings: ['安装 ForeverLink 客户端', '豆包：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备'],
+    apps: ['chatgpt', 'doubao', 'kimi'],
+    headings: ['安装 ForeverLink 客户端', 'ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
