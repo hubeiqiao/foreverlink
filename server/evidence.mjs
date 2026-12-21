@@ -49,12 +49,12 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   const freshness = kind => sectionFreshness(c, kind, feed.confirmedAt)
   const exploration = name === 'character' && isExplorationSection(args?.section)
   const achievements = name === 'character' && isAchievementSection(args?.section)
-  const sectionOnly = name === 'character' && (exploration || achievements || ['bank', 'bags', 'mail', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
+  const sectionOnly = name === 'character' && (exploration || achievements || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
   if (exploration && out.exploration?.as_of) put(out.exploration.src, out.exploration.as_of)
   const achievementCapture = achievements ? out.achievements : out.exploration?.achievement
   if (achievementCapture?.as_of) put(achievementCapture.src, achievementCapture.as_of, freshness('achievements'))
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
-  for (const kind of ['bank', 'bags', 'mail']) {
+  for (const kind of ['bank', 'bags', 'mail', 'guildbank']) {
     const capture = inventory?.[kind]
     if (capture?.src) {
       const liveSource = (c?.sections?.[kind]?.source || 'ForeverLink') + '/' + kind

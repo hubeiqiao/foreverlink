@@ -1,5 +1,6 @@
 import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, mailboxCapture, nameSuggestionWhy, sectionFreshness} from './live-tools.mjs'
 import {gearIdentity} from './gear-tools.mjs'
+import {guildBankCount} from './guild-bank.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
@@ -84,6 +85,7 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   if (cod) mail.codExcluded = cod
   const owned = [bags.count, bank.count, mail.count].filter(count => count !== null)
   const observedTotal = owned.length ? owned.reduce((total, count) => total + count, 0) : null
+  const guildbank = guildBankCount(current?.sections?.guildbank, item, now)
   const own = latestItemQuote(current, char, snapshot, live?.priceHistory?.[args.id], item, now)
   const ref = own?.as_of ? null : reference?.full(item)
   const quote = ref?.marketValue > 0 ? {copper: ref.marketValue, kind: 'reference', region: ref.region,
@@ -91,5 +93,5 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
     : own ?? {copper: null, src: null, as_of: null}
   const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain || captureBank?.partial ? 'partial' : 'known'
   return {status, item, ...catalog.provenance(item), name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
-    ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, quote}
+    ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, ...(guildbank ? {guildbank} : {}), quote}
 }

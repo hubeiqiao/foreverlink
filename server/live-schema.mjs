@@ -2,6 +2,7 @@
 // Project at the Worker boundary before writing state, market observations, or activity history.
 import {restoreRecipeColors} from './recipe-colors.mjs'
 import {mergeBank} from './bank.mjs'
+import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const number = value => Number.isFinite(value) ? value : undefined
@@ -208,6 +209,7 @@ const sections = {
   bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
     ammo: shape({id: number, count: number, usesAmmo: boolean})}),
   bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive}),
+  guildbank: guildBankData,
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
@@ -305,6 +307,10 @@ const capabilities = new Set((
   'GetFlyoutInfo GetFlyoutSlotInfo UnitDetailedThreatSituation ' +
   'GetInboxNumItems GetInboxHeaderInfo GetInboxItem GetInboxItemLink GetInboxInvoiceInfo'
 ).split(' '))
+// Older addons packed the sorted API names into a shorter bit string.
+const legacyCapKeys = [...capabilities].sort()
+for (const key of ['GetGuildInfo', 'GetCurrentGuildBankTab', 'GetNumGuildBankTabs', 'GetGuildBankTabInfo',
+  'GetGuildBankItemInfo', 'GetGuildBankItemLink', 'C_GuildBank.IsGuildBankEnabled']) capabilities.add(key)
 const client = captured(shape({version: text, build: number, sinks: list(oneOf(...sinks)),
   caps: dictionary(key => capabilities.has(key), boolean), chatLogging: boolean, combatLogging: boolean}))
 const lootFields = {id: number, count: number, name: text, instance: text, vendor: number, bind: number}
@@ -442,16 +448,17 @@ const liveDocument = shape({
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
   bank: ['emptySlots'],
+  guildbank: ['guild', 'viewableTabs', 'tabs'],
   encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
   travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player'}
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
@@ -488,12 +495,12 @@ function unpackSupplement(kind, data) {
     }
   } else if (kind === 'hello') {
     const bits = data.caps
-    data.caps = typeof bits === 'string' && bits.length === capKeys.length && /^[01]+$/.test(bits)
-      ? Object.fromEntries(capKeys.map((key, i) => [key, bits[i] === '1'])) : undefined
+    const keys = bits?.length === legacyCapKeys.length ? legacyCapKeys : capKeys
+    data.caps = typeof bits === 'string' && bits.length === keys.length && /^[01]+$/.test(bits)
+      ? Object.fromEntries(keys.map((key, i) => [key, bits[i] === '1'])) : undefined
   }
 }
-function restoreSupplement(c, kind, row) {
-  const name = supplementName(kind)
+function restoreSupplement(c, kind, row, name = supplementName(kind)) {
   const meta = header(row)
   const data = row?.data
   const parts = data?.recipes
@@ -525,7 +532,7 @@ function restoreSupplement(c, kind, row) {
   const selected = pick(decoded, supplements[kind])
   unpackSupplement(kind, selected)
   const extra = kind === 'hello' ? client({data: selected}).data : sections[section](selected)
-  if (!Object.keys(extra).length) return
+  if (!extra || !Object.keys(extra).length) return
   if (!base) {
     c.sections ??= {}
     c.sections[kind] = {...meta, data: extra}
@@ -540,7 +547,8 @@ function restoreSupplement(c, kind, row) {
       }
     }
   }
-  base.data = {...extra, ...base.data}
+  if (kind === 'hello' && extra.caps) base.data.caps = {...extra.caps, ...base.data.caps}
+  else base.data = {...extra, ...base.data}
 }
 
 // One carrier, one complete observation per covered profession. Closed
@@ -735,11 +743,14 @@ export function projectLive(value) {
     const raw = value.characters[id]
     restoreRecipeColors(c, raw)
     restoreCraftCooldowns(c, null, raw)
+    const legacyHello = '!FLK1:hello'.padEnd(121, '_')
+    if (raw.recipes?.[legacyHello]) restoreSupplement(c, 'hello', raw.recipes[legacyHello], legacyHello)
     for (const kind of Object.keys(supplements)) {
       if ((kind === 'player' || kind === 'group' || kind === 'encounterEnd') && id !== doc.currentCharacter) continue
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
     }
+    if (c.sections?.guildbank) mergeGuildBank(c.sections)
     if (c.sections?.bank) {
       // Filtering malformed pairs must never manufacture a verified empty bank.
       if (raw.sections.bank.data.items?.length !== c.sections.bank.data.items?.length) delete c.sections.bank

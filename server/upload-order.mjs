@@ -112,6 +112,7 @@ export function liveOrder(doc, previous, id, receivedAt) {
   if (next > now) {
     for (const row of Object.values(doc.characters ?? {})) {
       for (const section of Object.values(row.sections ?? {})) boundSection(section, next / 1000, received)
+      for (const tab of row.sections?.guildbank?.data?.tabs ?? []) tab.at = boundTime(tab.at, next / 1000, received)
       for (const recipe of Object.values(row.recipes ?? {})) boundSection(recipe, next / 1000, received)
     }
   }

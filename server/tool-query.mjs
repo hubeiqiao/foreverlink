@@ -7,6 +7,7 @@ import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
 import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
+import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {bindPreRaid, preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
@@ -460,6 +461,9 @@ function queryTool(name, args, input, now, reference = null) {
         ...(hearthstone ? {hearthstone} : {})}
     }
     if (field === 'bank' || field === 'mail') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
+    const guildbank = liveChar?.sections?.guildbank
+    const shared = () => guildBankDetail(guildbank, now, args.offset, inventoryNames(d, cached, liveChar, db, args.lang))
+    if (field === 'guildbank') return {id, guildbank: shared()}
     const hearthstone = hearthstoneObservation(liveChar)
     if (field === 'hearthstone') return hearthstone ? {id, hearthstone}
       : {id, status: 'unknown', value: null, why: 'No hearthstone capture is available'}
@@ -480,6 +484,7 @@ function queryTool(name, args, input, now, reference = null) {
     }
     const raw = {...(cached ?? {id}), flights, ...(hearthstone ? {hearthstone} : {}), ...(travel ? {travel} : {}),
       bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
+      ...(!field && guildbank ? {guildbank: shared()} : {}),
       mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
       ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
     const context = raw.context

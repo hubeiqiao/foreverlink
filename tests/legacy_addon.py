@@ -30,6 +30,7 @@ RELEASES = {
     'v0.4.38': '5b3fee53a2b8a29ec5116339fbf4fa60982b715f',
     'v0.4.44': '26ac576f64c68e1d8ba739d1c026585b451ef327',
     'v0.4.45': '2e8833b6cd4e758937d68e67240d7da08c55ac2c',
+    'v0.4.47': '1152d6f4d4cd6697dfddf67c9d2096ac187d3096',
 }
 
 
@@ -103,11 +104,14 @@ def replay(root, temp, scenarios):
         uploader.open = send
         uploader.send(snap, json.dumps(market).encode(), 'fixture')
         assert requests.keys() == {'/live', '/live/market'}, requests.keys()
+        if release == 'v0.4.47' and scenario.startswith('guildbank'):
+            requests['local'] = snap
         if release == 'current':
             requests['raw'] = snap['characters']['fixture']
             requests['scans'] = market['scans']
             c = requests['raw']
             for key, row in {**c['sections'], **market['scans'].get('fixture', {}), 'hello': c['client']}.items():
+                observed.add(key)
                 observed.update(field_paths(row['data'], key))
             for row in c['recipes'].values():
                 observed.update(field_paths(row['data'], 'recipes'))
@@ -120,6 +124,8 @@ def replay(root, temp, scenarios):
                  'equip': {'items': [schema.EQUIP_DETAIL]},
                  'achievements': {**schema.ACHIEVEMENTS, 'open': [
                      {**schema.OPEN_ACHIEVEMENT, 'criteria': [schema.ACHIEVEMENT_CRITERION]}]}}
+        if release == 'current':
+            rules['guildbank'] = schema.GUILD_BANK  # SECTIONS uses a whole-record validator.
         print(json.dumps(['unexercised', sorted(set(field_paths(rules)) - observed)]))
 
 

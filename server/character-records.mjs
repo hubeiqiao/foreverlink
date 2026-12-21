@@ -146,16 +146,18 @@ export function collisionGuard(identity, saved, player, next, live) {
 }
 
 // The helper can send the other character's cached sections and unacknowledged
-// events again on the original character's next login. The two storage windows
+// events again on the original character's next login. The storage windows
 // need a new log observation. A tie without line times proves no ordering.
 export function isolateReturn(doc, row) {
   const player = row.sections.player
   const start = player.source === 'general.log' && player.eventTime > 0 ? player.eventTime : Infinity
-  for (const key of ['bank', 'mail']) {
+  for (const key of ['bank', 'mail', 'guildbank']) {
     const section = row.sections[key]
     if (!section) continue
     const laterLine = section.eventTime === start && player.lineTime != null && section.lineTime > player.lineTime
-    if (section.source !== 'general.log' || !(section.eventTime > start || laterLine)) delete row.sections[key]
+    // Each guild tab has its own clock. Only the enclosing record has a log line time.
+    if (section.source !== 'general.log' || !(section.eventTime > start || laterLine) ||
+        (key === 'guildbank' && section.data.tabs.some(tab => tab.at <= start))) delete row.sections[key]
   }
   for (const key of ['equip', 'skills', 'craftCooldowns']) {
     if (!(row.sections[key]?.eventTime >= start)) delete row.sections[key]
@@ -192,8 +194,9 @@ export function hideMixedStorage(input) {
   const row = live?.characters?.[owner]
   if (!row) return
   const sections = {...row.sections}
-  for (const key of ['bank', 'mail']) {
-    if (!(sections[key]?.source === 'general.log' && sections[key].eventTime > through)) delete sections[key]
+  for (const key of ['bank', 'mail', 'guildbank']) {
+    if (!(sections[key]?.source === 'general.log' && sections[key].eventTime > through) ||
+        (key === 'guildbank' && sections[key].data.tabs.some(tab => tab.at <= through))) delete sections[key]
   }
   input.live = {...live, characters: {[owner]: {...row, sections}}}
 }

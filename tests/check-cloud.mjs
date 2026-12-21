@@ -668,7 +668,7 @@ await test('0.4.38 namesakes cannot overwrite the first character or return its 
   }
 }))
 
-await test('a pre-guard mixed record withholds both storage sources without deleting the original', () => runtime(async f => {
+await test('a pre-guard mixed record withholds storage without deleting the original', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
   const at = Math.floor(Date.now() / 1000) - 30, id = 'fixture-a'
@@ -677,13 +677,14 @@ await test('a pre-guard mixed record withholds both storage sources without dele
   await stub.seedLegacySnapshot({markets: {}, characters: [{id, job: 'MAGE', bank: {6: [{id: 99901, count: 1}]}}]})
   await stub.seedLegacyCapture({version: 1, currentCharacter: id, updatedAt: at, characters: {[id]: {sections: {
     player: section({class: 'Priest', level: 12}), bank: section({items: [[99902, 1]]}),
+    guildbank: section({guild: 'Other Guild', viewableTabs: 1, tabs: [{index: 1, name: 'Ore', at, items: [[99904, 1, 5]]}]}),
     mail: section({mails: [{kind: 'player', items: [[99903, 1]], days: 5}]}),
   }}}})
   await f.reconfigure({FIXTURE_RESTART: 'legacy-mixed'})
   const read = async (view, section) => (await (await f.mcp(token, 'tools/call',
     {name: 'character', arguments: {view, section}})).json()).result.structuredContent
   assert.match((await read('overview')).identityConflict, /same first name/)
-  for (const key of ['bank', 'mail']) assert.doesNotMatch(JSON.stringify(await read('detail', key)), /9990[123]/)
+  for (const key of ['bank', 'mail', 'guildbank']) assert.doesNotMatch(JSON.stringify(await read('detail', key)), /9990[1234]|Other Guild/)
   assert.equal((await (await f.account(account.account_id)).readLive('p')).characters[0].bank[6][0].id, 99901)
 }))
 
@@ -6502,6 +6503,24 @@ await test('switching among four characters keeps four records, each with its ow
     }
     assert.equal(known.size, Math.min(step, 4))
   }
+}))
+
+await test('a 0.4.47 helper delivers shared stock through hosted Cloud and a cold restart', () => runtime(async f => {
+  const lines = (await run('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'guildbank', 'capture'])).stdout
+  const [, requests] = JSON.parse(pythonWithInput(['tests/legacy_addon.py', 'v0.4.47'], {guildbank: lines.trim().split('\n')}))
+  const doc = requests['/live']
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const ask = async (name, args) => expandResult((await (await f.mcp(token, 'tools/call', {name, arguments: args})).json()).result).structuredContent
+  assert.equal(doc.characters.fixture.sections.guildbank, undefined)
+  assert.equal((await f.put('/live', account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  await f.reconfigure({FIXTURE_RESTART: 'guildbank'})
+  const vault = (await ask('character', {view: 'detail', section: 'guildbank'})).guildbank
+  assert.deepEqual([vault.guild, vault.status, vault.items.map(i => i.slot)], ['Fixture Guild', 'partial', [2, 98, 98]])
+  const stock = await ask('economy', {view: 'inventory', item: '2589'})
+  assert.equal(stock.guildbank.count, 203)
+  assert.equal(stock.observedTotal, stock.bags.count)
+  assert.doesNotMatch(JSON.stringify(await ask('professions', {view: 'recipes'})), /!FLK2:|Fixture Guild/)
 }))
 
 await test('bank reads survive older helpers, logout, snapshot updates and cold storage', () => runtime(async f => {

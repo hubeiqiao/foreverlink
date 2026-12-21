@@ -30,7 +30,7 @@ from character_context import character_matches, number, split_character_key
 from forever_config import (DEFAULT_CONFIG, REGIONS, bag_keys, discover, discover_live, identity, load_config,
                             player_body, saved_body, saved_records)
 import processes
-from live_schema import BANK_SUPPLEMENT, DROP, FARM_DAYS, SECTIONS, THREAT, project, project_market, project_upload
+from live_schema import DROP, FARM_DAYS, NATIVE_SUPPLEMENTS, SECTIONS, THREAT, project, project_market, project_upload
 from state_files import NoRedirect, read_json, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -48,7 +48,7 @@ FARM_BATCH = 1200
 COMPANION_SECTIONS = {'actionbars', 'macros', 'spellbook', 'pvp', 'achievements', 'collections'}
 OWNER_SECTIONS = {'equip', 'repair', 'stats', 'pet', 'auras', 'played', 'meta', 'auctions', 'auctionResults', 'auctionPending'} | COMPANION_SECTIONS
 # Storage seen only while its window is open: the last capture survives sessions and restarts.
-OPENED_STORAGE = ('bank', 'mail')
+OPENED_STORAGE = {'bank': 'items', 'mail': 'mails', 'guildbank': 'tabs'}
 
 
 def readable_bank(record):
@@ -223,7 +223,7 @@ class State:
                 if farm_owner and cid != farm_owner:
                     continue
                 sections = character.get('sections') if isinstance(character, dict) else None
-                for kind, rows in zip(OPENED_STORAGE, ('items', 'mails')):
+                for kind, rows in OPENED_STORAGE.items():
                     sec = sections.get(kind) if isinstance(sections, dict) else None
                     if (isinstance(sec, dict) and type(sec.get('eventTime')) in (int, float)
                             and isinstance(sec.get('data'), dict) and isinstance(sec['data'].get(rows), list)
@@ -280,7 +280,8 @@ class State:
     def restore(self, checkpoint, combat_streams):
         self.data = {**checkpoint['data'], 'probe': {}}
         for cid, character in self.data['characters'].items():
-            character.get('recipes', {}).pop(BANK_SUPPLEMENT, None)
+            for key in NATIVE_SUPPLEMENTS:
+                character.get('recipes', {}).pop(key, None)
             sections = character.get('sections', {})
             if 'bank' in sections and not readable_bank(sections['bank']):
                 del sections['bank']
@@ -574,23 +575,32 @@ class State:
         if self.farm_owner and cid != self.farm_owner:
             return
         c = self.char(cid)
-        if kind in ('bank.unavailable', 'mail.unavailable'):  # A failed read leaves the last capture usable.
+        if kind in ('bank.unavailable', 'mail.unavailable', 'guildbank.unavailable'):
             return
         if kind == 'bank' and not readable_bank(rec):
             return
+        if kind == 'guildbank':
+            body = project(body, SECTIONS[kind])
+            if body is DROP:
+                return
         if kind == 'mail':
             if not isinstance(body.get('mails'), list):
                 return
             body = project(body, SECTIONS['mail'])  # the upload allowlist also governs local state
         if kind in OPENED_STORAGE:
-            if not isinstance(body.get('items' if kind == 'bank' else 'mails'), list):
+            if not isinstance(body.get(OPENED_STORAGE[kind]), list):
                 return
             previous = c['sections'].get(kind)
             if previous:
                 # Log timestamps can distinguish changes within the same addon second.
                 recorded = previous['eventTime']
                 before, after = previous.get('lineTime'), rec['lineTime']
-                if at < recorded or (at == recorded and (before is None or after is None or after <= before)):
+                # A guild permission change can follow a slot update in the same log tick.
+                # Keep log order on that tie. A saved replay still cannot replace the log.
+                tied_log = (kind == 'guildbank' and previous.get('source') == rec['source'] == 'general.log'
+                            and before == after)
+                if at < recorded or (at == recorded and not tied_log and
+                                     (before is None or after is None or after <= before)):
                     return
         if kind == 'quests':
             for quest in body.get('quests', []):
@@ -625,7 +635,7 @@ class State:
             c['unavailable'][section] = {'reason': 'collector_unavailable', **meta}
         elif kind == 'recipes' and body.get('profession'):
             key = str(body['profession'])
-            if key.startswith('!FLK1:') or key == BANK_SUPPLEMENT:  # This helper reads the native record.
+            if key.startswith('!FLK1:') or key in NATIVE_SUPPLEMENTS:  # This helper reads the native record.
                 return
             if newer(c['recipes'].get(key)):
                 return

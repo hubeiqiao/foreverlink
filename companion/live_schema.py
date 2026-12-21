@@ -187,6 +187,25 @@ def achievements(value):
     return result
 
 
+GUILD_BANK = fields(strings='guild', viewableTabs=whole, tabs=[
+    fields(index=positive, strings='name', at=positive, items=[(positive, positive, positive)])])
+
+
+def guild_bank(value):
+    # A rejected stack must not turn a partial read into an empty tab.
+    clean = project(value, GUILD_BANK)
+    if clean is DROP or len(clean) != 3 or not isinstance(value.get('tabs'), list):
+        return DROP
+    tabs = clean['tabs']
+    if not len(tabs) == len(value['tabs']) <= clean['viewableTabs'] <= 8:
+        return DROP
+    for tab, raw in zip(tabs, value['tabs']):
+        if (len(tab) != 4 or not isinstance(raw.get('items'), list)
+                or not len(tab['items']) == len(raw['items']) <= 98):
+            return DROP
+    return clean
+
+
 SECTIONS = {
     'player': fields(numbers='region level money xp xpMax', strings='class race faction zone subzone', instance=INSTANCE,
                      name=lambda v: v if isinstance(v, str) and 0 < len(v) <= 64 and not re.search(r'[\x00-\x1f\x7f|]', v) else DROP),
@@ -201,6 +220,7 @@ SECTIONS = {
     'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], itemNames=bag_item_names,
                    ammo=fields(numbers='id count', flags='usesAmmo')),
     'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive),
+    'guildbank': guild_bank,
     'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),
     'prices': PRICES, 'pricesSaved': PRICES, 'pricesNeutral': PRICES,
@@ -316,7 +336,8 @@ GetPVPYesterdayStats GetPVPThisWeekStats UnitPVPRank GetPVPRankInfo GetPVPRankPr
 GetHonorCurrency GetNumCompletedAchievements GetTotalAchievementPoints GetNumCompanions
 C_MountJournal.GetMountIDs C_MountJournal.GetMountInfoByID C_PetJournal.GetNumPets C_ToyBox.GetNumLearnedToys
 GetInboxNumItems GetInboxHeaderInfo GetInboxItem GetInboxItemLink GetInboxInvoiceInfo
-UnitDetailedThreatSituation
+UnitDetailedThreatSituation GetGuildInfo GetCurrentGuildBankTab GetNumGuildBankTabs GetGuildBankTabInfo
+GetGuildBankItemInfo GetGuildBankItemLink C_GuildBank.IsGuildBankEnabled
 '''.split(), bool)
 CLIENT = fields(strings='version', build=text_or_number, sinks=[choice(*SINKS)], flags='chatLogging combatLogging',
                 caps=CAPABILITIES)
@@ -343,7 +364,7 @@ def events(rows, schemas):
     return clean_rows
 
 
-BANK_SUPPLEMENT = '!FLK2:bank'.ljust(121, '_')
+NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'guildbank', 'hello')}
 
 
 def character(value):
@@ -355,7 +376,7 @@ def character(value):
         for row in value['recipes'].values():
             projected = project(row, {**META, 'data': RECIPE})
             if projected is not DROP and (name := projected.get('data', {}).get('profession')):
-                if not name.startswith('!FLK1:') and name != BANK_SUPPLEMENT:
+                if not name.startswith('!FLK1:') and name not in NATIVE_SUPPLEMENTS:
                     out['recipes'][name] = projected
     if isinstance(value.get('unavailable'), dict):
         out['unavailable'] = {

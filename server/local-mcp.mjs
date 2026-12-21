@@ -120,10 +120,11 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   if (owned && row.sections) {
     cleanLive(state, archived?.live)
     if (!row.sections.mail && prior?.mail) row.sections.mail = prior.mail
-  } else if (readableBank(prior?.bank)) {
-    // Preserve a fresh heartbeat when restoring this owner's bank and any saved timers.
+  } else if (readableBank(prior?.bank) || prior?.guildbank) {
+    // Preserve a fresh heartbeat when restoring this owner's banks and any saved timers.
     row.sections ??= {}
-    row.sections.bank = prior.bank
+    if (readableBank(prior.bank)) row.sections.bank = prior.bank
+    if (prior.guildbank) row.sections.guildbank = prior.guildbank
     selected.live = {...state, currentCharacter: current, characters: {[current]: row}}
   } else if (!owned && row.sections?.craftCooldowns) {
     selected.live = {currentCharacter: current, characters: {[current]: row}, archived: true}

@@ -213,9 +213,24 @@ only when no complete inventory exists. Missing items in that fallback have unkn
 checks cold recovery of a heartbeat-only delta written by that server.
 
 `node tests/check-old-helpers.mjs` replays the Lua harness through pinned releases 2, 4, 9, 10, 25, 31,
-32, 34, 35, 36, 44, 45 and the working helper. It compares Worker output with native observations before projection.
+32, 34, 35, 36, 38, 44, 45, 47 and the working helper. It compares Worker output with native observations before projection.
 A shallow checkout needs access to the public pinned commits. `tests/check-cloud.mjs` also reads the
 flight map back from the hosted Worker fixture through the existing character travel query.
+
+## Guild bank in 0.4.48
+
+The [0.4.47 parser](https://github.com/hubeiqiao/foreverlink/blob/v0.4.47/companion/live.py#L626-L648)
+retains an unfamiliar section locally. Its [upload projection](https://github.com/hubeiqiao/foreverlink/blob/v0.4.47/companion/live_schema.py#L346-L359)
+drops it. The addon emits the native `guildbank` record and a reserved `!FLK2:guildbank`
+copy in the log. The current helper sends only the native section. Older strict helpers
+need the log path for Cloud. The Worker and local MCP reader consume the reserved copy
+before listing professions. The copy uses the same 500-byte pieces and 32 KiB ceiling
+as achievements. Each visit replaces earlier coverage. Rows are `[itemID, count, slot]`
+under a tab with its own index, name and observation time.
+
+The expanded capability bit string uses `!FLK2:hello` so 0.4.35–47 can forward the new API
+flags. The Worker also decodes the shorter `!FLK1:hello` bit string from earlier addons.
+`tests/check-cloud.mjs` replays a 0.4.47 upload through the hosted account and a cold restart.
 
 ## Recipe difficulty
 

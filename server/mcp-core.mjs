@@ -6,6 +6,7 @@ import {characterCard} from './character-card.mjs'
 import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
+import {mergeGuildBank} from './guild-bank.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindEnchantPrices} from './enchant-options.mjs'
 import {bindPreRaid} from './pre-raid.mjs'
@@ -99,12 +100,14 @@ export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previo
   if (previous && doc?.characters && !Object.keys(doc.characters).length) {
     const ids = Object.keys(previous.characters ?? {})
     const id = owner ?? (ids.length === 1 ? ids[0] : null)
-    if (id && readableBank(previous.characters?.[id]?.sections?.bank)) doc.characters = {[id]: {sections: {}}}
+    const prior = previous.characters?.[id]?.sections
+    if (id && (readableBank(prior?.bank) || prior?.guildbank)) doc.characters = {[id]: {sections: {}}}
   }
   for (const [id, c] of Object.entries(doc?.characters || {})) {
     restoreLocalGearAdvice(c)
     const sections = c?.sections || {}
     mergeBank(sections, previous?.characters?.[id]?.sections?.bank)
+    mergeGuildBank(sections, previous?.characters?.[id]?.sections?.guildbank)
     const player = sections.player?.data
     if (player) {
       delete player.realm
@@ -347,7 +350,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     if (ignored.length && out && typeof out === 'object') out.ignoredArguments = ignored
     return buildCompactResult(out, replacer)
   }
-  const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail'].includes(args.section))
+  const paged = pagedTools.has(name) || (name === 'character' && ['bank', 'bags', 'mail', 'guildbank'].includes(args.section))
   const offset = paged ? null : Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const card = renderCard ? characterCard(name, out, ownerInput, args.lang ?? 'en') : null
   const isAdvisory = advisoryResults.get(name)

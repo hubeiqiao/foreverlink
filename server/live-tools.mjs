@@ -166,11 +166,12 @@ function lastAddonRecord(c) {
   return t || null
 }
 
-const startHelper = 'On the computer where you play, start the ForeverLink helper. ' +
-  'On Windows, open Task Scheduler and run Forever MCP Companion. On macOS, run ' +
-  '`launchctl kickstart gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
-  'If the startup entry is missing, run the ForeverLink installer. ' +
-  'Log in with the ForeverLink addon enabled, run /flk sync in WoW, then recheck character status for a heartbeat age and recent addon records. ' +
+const startHelper = 'On Windows, the ForeverLink helper runs in the background with no window or tray icon. The pairing page is not the helper. ' +
+  'Run your original ForeverLinkSetup.exe again to restart it, or sign out of Windows and back in. ' +
+  'Advanced users can open Task Scheduler and run “Forever MCP Companion”. ' +
+  'On macOS, log out and back in or run `launchctl kickstart gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
+  'Then type /reload or /flk sync in WoW with ForeverLink enabled. Recheck character status for a fresh heartbeat and capture.'
+const checkLog = ' If the startup entry is missing, rerun your existing helper installer. ' +
   'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +
   'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
 
@@ -189,14 +190,14 @@ export function recentGameClose(live, now) {
 export function feedStatus(live, c, now) {
   if (live?.archived) return {status: 'capture_stale', uploadedAt: iso(live.updatedAt),
     explain: 'Last recorded data for this character. It is not confirmed by the active session.'}
-  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. ' + startHelper +
-    ' Get the helper installer at https://wowforeverlink.com.'}
+  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. If the helper was never installed, get the installer at https://wowforeverlink.com. ' + startHelper + checkLog}
   const hb = live.heartbeat
   const companionVersion = companionReleaseVersion(hb?.companionVersion) ?? null
   const addonVersion = loadedAddonVersion(c)
   const hbAge = age(hb?.at, now)
   const addonAge = age(lastAddonRecord(c), now)
   const captureAge = age(live.updatedAt, now)
+  const captureIsCurrent = captureAge !== null && now - live.updatedAt <= HEARTBEAT_OK
   let status, explain
   if (live.reconnecting && !recentGameClose(live, now)) {
     status = 'reconnecting'
@@ -205,14 +206,15 @@ export function feedStatus(live, c, now) {
     // The companion's last report said the game had closed. Cloud uploads stop then to save quota, so the
     // heartbeat ages without anything being wrong.
     status = 'game_closed'
-    explain = lastClosedReport
+    explain = lastClosedReport + (captureIsCurrent ? '' : ' ' + startHelper)
   } else if (hbAge === null) {
     status = 'companion_offline'
-    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper
+    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper + checkLog
   } else if (hbAge > HEARTBEAT_OK) {
     // Cloud captures can age while the companion is healthy because it uploads on demand.
     status = 'capture_stale'
-    explain = `The last capture is ${captureAge ?? hbAge} s old and the latest companion heartbeat is ${hbAge} s old. The companion uploads on demand, so an aging capture is expected while nothing changes in game. Answer from this capture and state its age instead of describing a lost link.`
+    explain = `The capture is ${captureAge ?? hbAge} s old and the heartbeat is ${hbAge} s old. Uploads are on demand. State the age without assuming a lost link.`
+    if (!captureIsCurrent) explain += ' If in-game changes still don’t appear, restart the helper. ' + startHelper
   } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
@@ -226,7 +228,6 @@ export function feedStatus(live, c, now) {
     explain = 'Game, addon and companion are all reporting.'
   }
   // A successful pull arrives through the same capture path and advances updatedAt.
-  const captureIsCurrent = captureAge !== null && now - live.updatedAt <= HEARTBEAT_OK
   const confirmedAt = status === 'live' && now - hb.at <= HEARTBEAT_OK && captureIsCurrent ? iso(live.updatedAt) : null
   if (confirmedAt) {
     for (const kind of Object.keys(EVENT_DRIVEN_SECTIONS)) {

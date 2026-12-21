@@ -8,7 +8,7 @@ import {liveQuery} from '../server/live-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
-const scenarios = ['recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
+const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout',
   'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
 const logs = Object.fromEntries(scenarios.map(name => [name,
@@ -73,7 +73,7 @@ async function upload(requests) {
 
 const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
 for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35',
-  'v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'current']) {
+  'v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'current']) {
   test(tag + ' carries current addon observations through the Worker', async () => {
     const batch = tag === 'current' ? current : run(tag)
     if (tag === 'v0.4.34') {
@@ -107,6 +107,22 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       assert.doesNotMatch(JSON.stringify(live), /!FLK[12]:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
       assert.doesNotMatch(JSON.stringify(requests), /PartyOtherguy|OtherRealm/, 'a group member name left the PC')
       const expected = expectedSections(raw.sections, version)
+      if (scenario.startsWith('guildbank')) {
+        const sent = requests['/live'].characters.fixture
+        const key = '!FLK2:guildbank'.padEnd(121, '_')
+        if (version >= 10 && version <= 47) {
+          assert.equal(sent.sections.guildbank, undefined, 'frozen helper drops new record kinds')
+          assert.deepEqual(advice(sent.recipes[key].data), expected.guildbank)
+        }
+        assert.doesNotMatch(JSON.stringify(sent), /PrivateTab|PrivateRank|PrivatePlayer/)
+        const storage = character.sections.guildbank
+        assert.equal(storage.eventTime, raw.sections.guildbank.eventTime)
+        assert.equal(storage.data.tabs.flatMap(t => t.items).length, scenario === 'guildbank' ? 3 : 784)
+        if (tag === 'v0.4.47') assert.deepEqual(requests.local.characters.fixture.sections.guildbank.data, expected.guildbank)
+        const local = assembleState(null, structuredClone(requests.local ?? requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.guildbank.data, expected.guildbank)
+        assert.equal(local.recipes[key], undefined)
+      }
       const key = '!FLK2:craftCooldowns'.padEnd(121, '_')
       if (scenario === 'travel-mage') assert.equal(raw.recipes?.[key], undefined, 'no owner discovery')
       if (scenario === 'craft-cooldowns') {

@@ -2,7 +2,7 @@ import {fullScan} from './live-tools.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
-const suite = unlocks => ({unlocks, nameZh: '无限副本手册', url: project('dungeonsforever')})
+const suite = unlocks => ({unlocks, package: 'DungeonsForever', nameZh: '无限副本手册', url: project('dungeonsforever')})
 const atlas = unlocks => ({unlocks, package: 'AtlasLootClassic Continued', url: project('atlasloot-continued')})
 const addons = {
   Auctionator: {unlocks: 'AH prices, history and posts', url: project('auctionator')},
@@ -12,10 +12,10 @@ const addons = {
   Journalator: {unlocks: 'Gold ledger and invoices', url: project('journalator')},
   Syndicator: {unlocks: 'Bound and unbound stock', url: project('syndicator')},
   Attune: {unlocks: 'Attunement progress', url: project('attune')},
-  NovaInstanceTracker: {unlocks: 'Instance visits', url: project('nova-instance-tracker')},
+  NovaInstanceTracker: {unlocks: 'Instance visits', package: 'Nova Instance Tracker', url: project('nova-instance-tracker')},
   Tamed: {unlocks: 'Pet family abilities', url: project('tamed')},
-  EnglishLinks: {unlocks: 'English names', url: project('english-links')},
-  Leatrix_Maps: {unlocks: 'English place names', url: project('leatrix-maps')},
+  EnglishLinks: {unlocks: 'English names', package: 'English Links', url: project('english-links')},
+  Leatrix_Maps: {unlocks: 'English place names', package: 'Leatrix Maps', url: project('leatrix-maps')},
   AtlasLootClassic_Factions: atlas('Faction names'),
   AtlasLootClassic_DungeonsAndRaids: atlas('Raid loot and bosses'),
   DungeonsForever: suite('Run times and labels'),
@@ -78,11 +78,13 @@ function summary(seen, observed) {
 
 const scanStep = 'Run a full scan in the auction house, then close the auction house window.'
 const questStep = 'Log in on this character with Questie enabled and /reload.'
+const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
+const attuneStep = 'Open Attune on this character and /reload.'
 const altStep = 'Log in on the alt once, /reload and select that character in the helper.'
 const visitBank = 'Open the bank on this character.'
 
 // Decorate the shared query result before MCP pagination. Never attach one hint per item.
-export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
+export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
   const char = snapshot?.characters?.find(row => row.id === id)
   const current = live?.characters?.[id]
   const sections = current?.sections
@@ -101,13 +103,20 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
     hints.push({addon, action: 'capture', step, unlocks})
   }
   function need(addon, step) {
-    if (!detected(addon)) hints.push({addon, action: 'install', ...addons[addon]})
-    else if (step) capture(addon, step)
+    if (detected(addon)) {
+      if (step) capture(addon, step)
+      return
+    }
+    const info = addons[addon]
+    const label = info.package && info.package !== addon ? `${info.package} (${addon})`
+      : addon === 'Questie' && name === 'quest_chain' ? 'Questie (includes QuestieDB)' : addon
+    hints.push({addon, action: 'install', ...info,
+      step: `Install ${label}. ForeverLink reads it automatically after your next /reload.`})
   }
-  function needQuestDatabase() {
+  function needQuestDatabase(missing = 'QuestieDB') {
     if (detected('Questie') || detected('QuestieDB'))
-      capture('QuestieDB', 'Enable QuestieDB from Questie for Forever and restart the helper to refresh the catalog.')
-    else need('QuestieDB')
+      capture('QuestieDB', 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.')
+    else need(missing)
   }
   function recipes() {
     capture('ForeverLink', 'Open the profession window on this character to capture learned recipes.', 'Learned recipes')
@@ -147,16 +156,18 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
       if (!populated(snapshot.auctionItems?.vendor)) need('DungeonsForeverProf')
       break
     case 'gear_upgrades':
-      if (out.upgradeStatus === 'unknown') {
-        need('DungeonsForeverGear', 'Open the DungeonsForever gear panel on this character with an active talent build.')
-      }
+      if (out.upgradeStatus === 'unknown') need('DungeonsForeverGear', gearStep)
       if (out.slots?.some(slot => slot.upgrades?.some(row => row.quest))) {
         if (!hasHistory) need('Questie', questStep)
         else if (!populated(db?.quests)) needQuestDatabase()
       }
       break
     case 'upgrade_per_gold':
-      if (out.status === 'unknown') depth()
+      if (out.status === 'unknown') {
+        // A current scan cannot match any listing without the gear catalog.
+        if (out.factionFullScan && !out.step && out.equipment?.length && !gear?.items) need('DungeonsForeverGear', gearStep)
+        else depth()
+      }
       break
     case 'my_auctions':
       if (out.listings?.some(row => !row.lowest)) prices()
@@ -179,7 +190,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
     case 'quests':
     case 'summary':
     case 'quest_chain':
-      if (name === 'quest_chain' && !populated(db?.quests) && (hasHistory || detected('Questie'))) needQuestDatabase()
+      if (name === 'quest_chain' && !populated(db?.quests)) needQuestDatabase('Questie')
       else if (!hasHistory) need('Questie', questStep)
       break
     case 'character':
@@ -192,7 +203,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
         capture('ForeverLink', visitBank, 'Personal bank')
       break
     case 'attunements':
-      if (!context?.attune) need('Attune', 'Open Attune on this character and /reload.')
+      if (!context?.attune) need('Attune', attuneStep)
       if (out.key_items?.some(row => row.owned == null)) bindings()
       break
     case 'reputation_plan':
@@ -208,7 +219,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
         if (!populated(snapshot.quest_rewards)) need('DungeonsForeverQuest')
         if (!populated(db?.quests)) needQuestDatabase()
       }
-      if (!out.count && !context?.attune) need('Attune')
+      if (!out.count && !context?.attune) need('Attune', attuneStep)
       break
     case 'income':
       if (out.status === 'unknown') ledger()
@@ -228,10 +239,12 @@ export function addAddonHints(out, name, args, {snapshot, live, db}, id) {
       if (out.sample?.sessions) ledger()
       if ([...out.sessions, ...out.shortSessions].some(s => s.unpricedItemTypes)) prices()
       break
-    case 'raid_ready':
+    case 'raid_ready': {
       if (out.pet?.family && !out.pet.possibleAbilities) need('Tamed')
-      if (out.attunement?.item && out.attunement.owned == null) bindings()
+      const missingKey = a => a?.item && a.owned == null
+      if (missingKey(out.attunement) || (!out.raid && out.raids?.some(r => missingKey(r.attunement)))) bindings()
       break
+    }
     case 'loadout_audit':
       if (out.status === 'known' && (sections?.player?.data?.class ?? char.job) === 'HUNTER') {
         if (!populated(snapshot.knowledge?.rotations)) need('DungeonsForeverClass')

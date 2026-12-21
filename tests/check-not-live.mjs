@@ -15,6 +15,40 @@ const read = (heartbeat, at, tool = 'character', view = 'detail', reconnecting =
   return {data: result.structuredContent, text: result.content[0].text}
 }
 
+test('stale and missing heartbeats explain how to restart the hidden helper from either diagnostic view', () => {
+  const old = now - 20 * 3600
+  for (const view of ['status', 'sources']) {
+    const args = {view}
+    const first = callTool(resolveTool('character', args), args, assembleState({characters: [{id}]}, null), now)
+    for (const feed of [first.structuredContent.feed, read(null, old, 'character', view).data.feed,
+      read({at: old, gameRunning: true, companionVersion: '0.4.2'}, old, 'character', view).data.feed,
+      read({at: old, gameRunning: false}, old, 'character', view).data.feed]) {
+      const {explain} = feed
+      assert.match(explain, /Windows.*no window or tray icon/i)
+      assert.match(explain, /pairing page is not the helper/i)
+      assert.match(explain, /ForeverLinkSetup\.exe.*(?:again|already used).*restart.*sign out of Windows.*back in.*Task Scheduler.*Forever MCP Companion/i)
+      assert.match(explain, /macOS.*launchctl kickstart gui\/\$\(id -u\)\/local\.forever-mcp\.companion/)
+      assert.match(explain, /\/reload or \/flk sync.*recheck.*heartbeat.*(?:capture|record)/i)
+      assert.doesNotMatch(explain, /download|upgrade.*helper/i)
+      // Only a player who never connected needs the installer link.
+      if (feed.status === 'no_live_data') assert.match(explain, /never installed.*wowforeverlink\.com/i)
+      else assert.doesNotMatch(explain, /wowforeverlink\.com/i)
+      if (feed.status === 'capture_stale') {
+        assert.equal(feed.companionHeartbeatAgeSeconds, 72000)
+        assert.match(explain, /on demand.*if /i)
+        assert.doesNotMatch(explain, /disconnected|offline|reconnect/i)
+      }
+    }
+  }
+})
+
+test('fresh reports, a recent capture and a reconnect do not prompt a helper restart', () => {
+  for (const [age, captureAge, reconnecting] of [[5, 5], [151, 5], [600, 600, true]]) {
+    const {data} = read({at: now - age, gameRunning: true}, now - captureAge, 'character', 'status', reconnecting)
+    assert.doesNotMatch(data.feed.explain, /ForeverLinkSetup|Task Scheduler|kickstart/)
+  }
+})
+
 test('a read while the helper is silent opens with a saved-data notice', () => {
   const old = now - 9 * 3600
   const {data, text} = read(null, old)

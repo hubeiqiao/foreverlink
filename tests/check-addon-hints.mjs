@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {assembleState, callTool as compactCallTool, mergeMarket} from '../server/mcp-core.mjs'
+import {resolveTool} from '../server/tool-query.mjs'
 import {expanded} from './provenance.mjs'
 import {projectCatalog, projectSnapshot} from '../server/live-schema.mjs'
 import {fixture} from './eval/fixture.mjs'
@@ -17,7 +18,9 @@ function sample() {
   const read = (name, args = {}) => {
     const result = callTool(name, args, input, now)
     const data = result.structuredContent
-    assert.deepEqual(JSON.parse(result.content[0].text).addonHint, data.addonHint)
+    const text = JSON.parse(result.content[0].text)
+    assert.deepEqual(text.addonHint, data.addonHint)
+    assert.deepEqual(text.additionalAddonHints, data.additionalAddonHints)
     return data
   }
   const seen = addon => { snapshot.savedUTC['f00dcafe-' + addon] = at }
@@ -26,6 +29,55 @@ function sample() {
 const price = {item: '2453'}
 const cost = {item: '13457', focus: 'cost'}
 
+function installStep(hint, name) {
+  assert.equal(hint?.action, 'install', name)
+  assert.ok(hint.step?.includes('Install ' + name), name)
+  assert.match(hint.step, /ForeverLink reads .*automatically after .*next \/reload/i)
+}
+
+test('an exact quest ID can resolve while completion is unknown, with one Questie step for all history reads', () => {
+  const {read, char, sections, seen} = sample()
+  char.questieCompleted = null
+  sections.quests.data = {count: 0, quests: []}
+  const chain = {view: 'chain', quest: '90001'}
+  const ask = (tool, args) => read(resolveTool(tool, args), args)
+  const history = () => [ask('journal', chain), ask('journal', {view: 'quests'}),
+    ask('character', {view: 'detail', section: 'questieCompleted'}), ask('character', {view: 'overview'})]
+  const results = history()
+  assert.equal(results[0].steps[0].state, 'unknown')
+  assert.equal(results[1].questieCompletedCount, null)
+  assert.ok(read('whoami').sources.optionalAddons.missing.Questie)
+  for (const result of results) {
+    installStep(result.addonHint, 'Questie')
+    assert.equal(result.additionalAddonHints, undefined)
+  }
+  seen('Questie')
+  for (const {addonHint} of history()) {
+    assert.equal(addonHint.action, 'capture')
+    assert.match(addonHint.step, /Questie enabled.*\/reload/i)
+    assert.doesNotMatch(addonHint.step, /install/i)
+  }
+  char.questieCompleted = []
+  for (const result of history()) assert.equal(result.addonHint, undefined)
+})
+
+test('a missing chain catalog names the Questie package once and detected modules need capture only', () => {
+  const {read, char, db, seen} = sample()
+  char.questieCompleted = null
+  db.quests = {}
+  const chain = () => read('quest_chain', {quest: '90002'})
+  const result = chain()
+  assert.equal(result.status, 'unknown')
+  installStep(result.addonHint, 'Questie')
+  assert.match(result.addonHint.step, /QuestieDB/)
+  assert.equal(result.additionalAddonHints, undefined)
+  seen('QuestieDB')
+  assert.equal(chain().addonHint.action, 'capture')
+  seen('Questie')
+  assert.match(chain().addonHint.step, /QuestieDB.*\/reload/)
+  assert.doesNotMatch(chain().addonHint.step, /install/i)
+})
+
 test('missing prices explain Auctionator once on quotes, recipes and both craft projections', () => {
   const {read, snapshot} = sample()
   snapshot.savedUTC['another-Auctionator'] = at
@@ -33,7 +85,7 @@ test('missing prices explain Auctionator once on quotes, recipes and both craft 
     ['craft_plan', {}], ['craft_plan', cost], ['professions', {}], ['vendor_flips', {}]]) {
     const hint = read(name, args).addonHint
     assert.equal(hint?.addon, 'Auctionator', name)
-    assert.equal(hint.action, 'install')
+    installStep(hint, 'Auctionator')
     if (hint.src) assert.equal(hint.src, 'ForeverLink/optional addons')
     assert.match(hint.unlocks, /price/i)
     assert.equal(hint.url, 'https://www.curseforge.com/wow/addons/auctionator')
@@ -51,6 +103,44 @@ test('detected Auctionator needs a scan, even if the live price list is empty', 
   liveOnly.sections.prices = {...sections.player, data: {prices: []}}
   assert.equal(liveOnly.read('price_history', price).addonHint.action, 'capture')
 })
+test('equipment value identifies a missing gear catalog when the scan is current', () => {
+  const {read, input, scan, seen} = sample()
+  scan()
+  const value = () => read('upgrade_per_gold')
+  assert.ok(value().upgrades.length)
+  delete input.gear
+  delete input.db.gear
+  assert.equal(value().status, 'unknown')
+  for (const view of ['gear_upgrades', 'upgrade_per_gold']) {
+    const hint = read(view).addonHint
+    assert.equal(hint?.addon, 'DungeonsForeverGear')
+    installStep(hint, 'DungeonsForever')
+    assert.match(hint.step, /DungeonsForeverGear/)
+  }
+  seen('DungeonsForeverGear')
+  assert.equal(value().addonHint.action, 'capture')
+  assert.match(value().addonHint.step, /gear panel/i)
+})
+
+test('missing key ownership in a raid comparison and saved but empty sources give targeted steps', () => {
+  const {read, snapshot, char} = sample()
+  delete snapshot.goals.raid_dates
+  char.context = {saved_at: {}}
+  const raid = read('raid_ready')
+  assert.ok(raid.raids.some(row => row.attunement?.item && row.attunement.owned == null))
+  installStep(raid.addonHint, 'Syndicator')
+  char.context.saved_at = {bindings: at, attune: at, ledger: at, nit: at}
+  for (const [view, action] of [['raid_ready', /bank and mailbox/], ['attunements', /Open Attune/],
+    ['income', /transaction/], ['net_worth', /bank and mailbox/]]) {
+    const result = read(view)
+    assert.match(result.addonHint.step, action)
+    for (const hint of [result.addonHint, ...(result.additionalAddonHints ?? [])]) {
+      assert.equal(hint.action, 'capture')
+      assert.equal(hint.url, undefined)
+    }
+  }
+})
+
 test('Questie completion is independent of the active log and an observed zero is complete', () => {
   const {read, char, seen, db} = sample()
   char.questieCompleted = null
@@ -71,6 +161,8 @@ test('uncaptured alt bags need BagBrother, but a bank visit and known empty bags
   char.equipment = []
   const bags = () => read('character', {section: 'bags'})
   assert.equal(bags().addonHint?.addon, 'BagBrother')
+  installStep(bags().addonHint, 'Bagnon')
+  assert.match(bags().addonHint.step, /BagBrother/)
   assert.match(bags().addonHint.unlocks, /alt/i)
   assert.equal(read('character', {section: 'bank'}).addonHint?.action, 'capture')
   assert.equal(read('character', {section: 'mail'}).addonHint, undefined)
@@ -143,10 +235,15 @@ test('missing context readers, static modules and Hunter reference data are spec
   for (const [view, addon] of [['income', 'Journalator'], ['net_worth', 'Syndicator'], ['attunements', 'Attune'],
     ['reputation_plan', 'DungeonsForeverFaction'], ['next_steps', 'DungeonsForeverQuest'], ['raid_ready', 'Tamed'],
     ['loadout_audit', 'DungeonsForeverClass'], ['pvp_status', 'DungeonsForeverPvP']]) {
-    assert.equal(read(view).addonHint?.addon, addon, view)
+    const hint = read(view).addonHint
+    assert.equal(hint?.addon, addon, view)
+    installStep(hint, addon.startsWith('DungeonsForever') ? 'DungeonsForever' : addon)
+    assert.ok(hint.step.includes(addon))
   }
   assert.equal(read('income').additionalAddonHints[0].addon, 'NovaInstanceTracker')
+  installStep(read('income').additionalAddonHints[0], 'Nova Instance Tracker')
   assert.equal(read('loadout_audit').additionalAddonHints[0].addon, 'DungeonsForeverSpell')
+  installStep(read('loadout_audit').additionalAddonHints[0], 'DungeonsForever')
   sections.player.data.class = 'MAGE'
   assert.equal(read('loadout_audit').addonHint, undefined)
   assert.equal(read('net_worth', {focus: 'cash'}).addonHint, undefined)

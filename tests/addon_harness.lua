@@ -1235,6 +1235,35 @@ if scenario == "craft-cooldowns" and arg[3] ~= "discovery" then
     if id == 17562 or id == 990111 or id == 11479 or id == 1317279 then return {startTime=0,duration=0} end
   end }
 end
+local vault
+if scenario == "guildbank" or scenario == "guildbank-full" then
+  vault = {tab = 1, guild = "Fixture Guild", reads = 0, full = scenario == "guildbank-full"}
+  function GetGuildInfo(unit) assert(unit == "player"); return vault.guild, "PrivateRank" end
+  function GetNumGuildBankTabs() return vault.full and 8 or 4 end
+  function GetCurrentGuildBankTab() return vault.tab end
+  function GetGuildBankTabInfo(tab)
+    if not vault.full and (tab == 2 or tab == 1 and vault.revoked) then return "PrivateTab", 1, false end
+    return tab == 1 and "材料" or "Tab " .. tab, 1, true, false, 0
+  end
+  local function checkSlot(tab, slot)
+    vault.reads = vault.reads + 1
+    if vault.closed or tab ~= vault.tab or not select(3, GetGuildBankTabInfo(tab)) or slot < 1 or slot > 98 then
+      vault.forbidden = true
+    end
+    return not vault.empty and (vault.full or slot == 98 or tab == 1 and slot == 2)
+  end
+  function GetGuildBankItemInfo(tab, slot)
+    if checkSlot(tab, slot) then return 123, vault.full and 1000 or tab + slot, false end
+  end
+  function GetGuildBankItemLink(tab, slot)
+    if checkSlot(tab, slot) and not vault.loading then
+      return "|Hitem:" .. (vault.full and 1000000 + slot or 2589) .. ":0|h[PrivatePlayer]|h"
+    end
+  end
+  local function forbidden() vault.forbidden = true end
+  GetGuildBankTransaction, GetGuildBankMoney, GetGuildRosterInfo = forbidden, forbidden, forbidden
+  QueryGuildBankTab, SetCurrentGuildBankTab, QueryGuildBankLog = forbidden, forbidden, forbidden
+end
 chunk("ForeverLink", addon)
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
@@ -1266,6 +1295,87 @@ if scenario == "craft-cooldowns" and arg[3] == "discovery" then
   return
 end
 drain()
+if vault then
+  local function saved() return ForeverLinkDB.last.guildbank end
+  local function slots(tab)
+    vault.tab, now = tab, now + 1
+    fire("GUILDBANKBAGSLOTS_CHANGED")
+    drain()
+  end
+  slots(1)
+  assert(not saved() and vault.reads == 0, "read before opening")
+  Enum = Enum or {}
+  Enum.PlayerInteractionType = {GuildBanker = 88}
+  C_GuildBank = {IsGuildBankEnabled = function() return false end}
+  fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 88)
+  slots(1)
+  fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 88)
+  assert(not saved() and vault.reads == 0, "disabled guild bank read")
+  C_GuildBank.IsGuildBankEnabled = function() return true end
+  fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 77)
+  slots(1)
+  assert(not saved() and vault.reads == 0, "other interaction opened guild bank")
+  vault.empty = true
+  fire("GUILDBANKFRAME_OPENED"); drain()
+  assert(not saved(), "opening an unloaded tab certified it empty")
+  vault.empty = false
+  slots(1)
+  local first = assert(saved(), "missing guild bank capture")
+  assert(first.t == now and first.owner == "Hunterx-Dawnbringer")
+  if vault.full then
+    for tab = 2, 8 do slots(tab) end
+    assert(#saved().body < 32 * 1024 and saved().body:find("[1000098,1000,98]", 1, true))
+  else
+    assert(first.body:find("[2589,99,98]", 1, true) and first.body:find("材料", 1, true))
+    vault.loading = true
+    slots(1)
+    vault.loading = false
+    slots(2)
+    assert(saved() == first, "denied or loading tab changed the last read")
+    vault.tab, vault.loading, now = 3, true, now + 1
+    fire("GUILDBANKBAGSLOTS_CHANGED")
+    assert(saved() == first, "missing links replaced the last read")
+    vault.loading = false
+    drain()
+    assert(saved().body:find("[2589,101,98]", 1, true) and saved().body:find("[2589,99,98]", 1, true))
+    if arg[3] ~= "capture" then
+      vault.empty = true
+      slots(3)
+      assert(not saved().body:find("[2589,101,98]", 1, true), "emptied tab retained items")
+      vault.revoked = true
+      fire("GUILDBANK_UPDATE_TABS"); drain()
+      assert(not saved().body:find("材料", 1, true), "lost permission")
+      vault.empty, vault.guild = false, "Second Guild"
+      slots(4)
+      assert(saved().body:find("Second Guild", 1, true) and not saved().body:find("Tab 3", 1, true))
+      local good = saved()
+      local info = GetGuildBankItemInfo
+      GetGuildBankItemInfo = function() error("unreadable") end
+      slots(4)
+      assert(saved() == good, "failed API replaced readable stock")
+      GetGuildBankItemInfo = nil
+      slots(4)
+      assert(saved() == good, "missing API cleared readable stock")
+      GetGuildBankItemInfo = info
+      fire("GUILDBANKFRAME_CLOSED")
+      fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 88)
+      assert(saved().t == now, "interaction event missed a loaded tab")
+      fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 88)
+    end
+  end
+  vault.loading = true
+  fire("GUILDBANKBAGSLOTS_CHANGED")
+  fire("GUILDBANKFRAME_CLOSED")
+  vault.closed = true
+  slots(1)
+  local output = table.concat(lines, "\n")
+  assert(not vault.forbidden and not output:find("PrivateTab") and not output:find("PrivateRank")
+    and not output:find("PrivatePlayer") and not output:find(" error 1/"))
+  assert(output:find("!FLK2:guildbank", 1, true), "no old-helper copy")
+  assert(not ForeverLinkDB.last.recipes or not ForeverLinkDB.last.recipes.body:find("!FLK2:"))
+  io.write(output, "\n")
+  return
+end
 if scenario == "bank-deposit" or scenario == "bank-withdraw" or scenario == "bank-resize"
     or scenario == "bank-bag-slot" or scenario == "bank-truncated" or scenario == "bank-immediate" then
   Enum = {BagIndex = {ReagentBag = 5, CharacterBankTab_1 = 6, CharacterBankTab_2 = 7},

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.47"
+local VERSION = "0.4.48"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -220,6 +220,7 @@ end
 -- Reserve one key per observation so a new capture replaces only its own supplement. Never
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
+  guildbank = {"guild", "viewableTabs", "tabs"},
   bank = {"emptySlots"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
@@ -274,7 +275,7 @@ local function packSupplement(key, extra)
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
-local supplementKiB = {recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
+local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
   auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
@@ -293,7 +294,7 @@ local function supplement(kind, payload, now, targets)
   -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
   -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
-    or key == "pet" or key == "pvp" or key == "group"
+    or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -975,6 +976,80 @@ local function collectBank()
   if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
   if tabbed then chardb.bankTabCount = loaded end
   return { items = items, gear = gear, emptySlots = #items == 0 and total or nil }
+end
+
+-- The client loads the selected tab. Never select or query a tab ourselves.
+-- A failed slot read aborts the whole tab, including when an API throws.
+do
+  local guildBank = {}
+  function guildBank.items(tab)
+    local items = {}
+    for slot = 1, 98 do -- Blizzard_GuildBankUI MAX_GUILDBANK_SLOTS_PER_TAB
+      local texture, count = GetGuildBankItemInfo(tab, slot)
+      local link = GetGuildBankItemLink(tab, slot)
+      if texture or link or (count and count ~= 0) then
+        local id = itemIDFromLink(link)
+        if not itemNumber(id, 0, 2147483648) or not itemNumber(count, 0, 2147483648) or count % 1 ~= 0 then return end
+        items[#items + 1] = {id, count, slot}
+      end
+    end
+    return items
+  end
+
+  function guildBank.read(loaded, retry)
+    if not guildBank.open or not (GetGuildInfo and GetNumGuildBankTabs and GetGuildBankTabInfo
+      and GetCurrentGuildBankTab and GetGuildBankItemInfo and GetGuildBankItemLink) then return end
+    if C_GuildBank and C_GuildBank.IsGuildBankEnabled and not C_GuildBank.IsGuildBankEnabled() then return end
+    local guild, total, current = GetGuildInfo("player"), GetNumGuildBankTabs(), GetCurrentGuildBankTab()
+    if not isPlainString(guild) or guild == "" or #guild > 128 or not itemNumber(total, 0, 9) or total % 1 ~= 0 then return end
+    if retry and (retry.guild ~= guild or retry.index ~= current) then return end
+    local previous = guildBank.guild == guild and guildBank.tabs or {}
+    local tabs, byIndex, visible = {}, {}, 0
+    for index = 1, total do
+      local name, _, canView = GetGuildBankTabInfo(index)
+      if name == nil and canView == nil then return end -- tab metadata has not loaded
+      if canView == true or canView == 1 then
+        visible = visible + 1
+        if not isPlainString(name) or #name > 128 then return end
+        local tab = previous[index]
+        if tab and tab.name ~= name then tab = nil end
+        if index == current and (loaded or retry or not tab) then
+          local items = guildBank.items(index)
+          -- An all-nil frame on open can precede the initial slot notification.
+          if items and (loaded or #items > 0) then
+            tab = {index = index, name = name, at = time(), items = items}
+          elseif not items and not retry and C_Timer and C_Timer.After then
+            -- Links can arrive after the slot notification. Retry once on the same open tab.
+            local request = {guild = guild, index = index}
+            guildBank.retry = request
+            C_Timer.After(0.5, function()
+              if guildBank.retry ~= request then return end
+              guildBank.retry = nil
+              pcall(guildBank.read, false, request)
+            end)
+          end
+        end
+        if tab then byIndex[index], tabs[#tabs + 1] = tab, tab end
+      end
+    end
+    -- Drop revoked tabs immediately. An empty list of tabs means unknown stock.
+    if #tabs == 0 and not next(previous) and visible > 0 then return end
+    guildBank.guild, guildBank.tabs = guild, byIndex
+    emit("guildbank", {guild = guild, viewableTabs = visible, tabs = tabs})
+  end
+
+  function frame.guildBankEvent(event, interaction)
+    if event:find("INTERACTION") and not (interaction and Enum and Enum.PlayerInteractionType
+      and interaction == Enum.PlayerInteractionType.GuildBanker) then return end
+    guildBank.retry = nil
+    if event == "GUILDBANKBAGSLOTS_CHANGED" or event == "GUILDBANK_UPDATE_TABS" then
+      guildBank.read(event == "GUILDBANKBAGSLOTS_CHANGED")
+      return
+    end
+    guildBank.open = event == "GUILDBANKFRAME_OPENED" or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+    if guildBank.open then guildBank.read(false)
+    else guildBank.guild, guildBank.tabs = nil, nil end
+  end
 end
 
 local function collectLockouts()
@@ -3674,6 +3749,9 @@ local events = {
   TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
   NEW_RECIPE_LEARNED = "recipes", CRAFT_SHOW = "recipes", CRAFT_UPDATE = "recipes",
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
+  GUILDBANKFRAME_OPENED = "guildbank", GUILDBANKFRAME_CLOSED = "guildbank",
+  GUILDBANKBAGSLOTS_CHANGED = "guildbank", GUILDBANK_UPDATE_TABS = "guildbank",
+  PLAYER_INTERACTION_MANAGER_FRAME_SHOW = "guildbank", PLAYER_INTERACTION_MANAGER_FRAME_HIDE = "guildbank",
   BANKFRAME_OPENED = "bank", PLAYERBANKSLOTS_CHANGED = "bank", BANK_TABS_CHANGED = "bank", BAG_UPDATE = "bank",
   UPDATE_INSTANCE_INFO = "lockouts",
   PLAYER_LEVEL_UP = "player", ZONE_CHANGED_NEW_AREA = "player", PLAYER_XP_UPDATE = "player",
@@ -3746,7 +3824,8 @@ local function capabilities()
     "GetPVPRankProgress", "UnitHonor", "GetHonorCurrency", "GetNumCompletedAchievements", "GetTotalAchievementPoints",
     "GetNumCompanions", "C_MountJournal.GetMountIDs", "C_MountJournal.GetMountInfoByID", "C_PetJournal.GetNumPets",
     "C_ToyBox.GetNumLearnedToys", "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxItem", "GetInboxItemLink",
-    "GetInboxInvoiceInfo", "UnitDetailedThreatSituation" }) do
+    "GetInboxInvoiceInfo", "UnitDetailedThreatSituation", "GetGuildInfo", "GetCurrentGuildBankTab",
+    "GetNumGuildBankTabs", "GetGuildBankTabInfo", "GetGuildBankItemInfo", "GetGuildBankItemLink", "C_GuildBank.IsGuildBankEnabled" }) do
     caps[p] = has(p)
   end
   return caps
@@ -4043,6 +4122,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("prices", 0.5)
   elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then
     pcall(readOwned, event)
+  elseif events[event] == "guildbank" then
+    pcall(frame.guildBankEvent, event, arg1)
   elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
     mailboxOpen = event == "MAIL_SHOW"
   elseif event == "MAIL_INBOX_UPDATE" then

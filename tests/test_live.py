@@ -433,6 +433,24 @@ class LiveTest(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 addon_lines(scenario)
 
+    def test_guild_bank_open_changes_close_and_restart(self):
+        lines = addon_lines('guildbank')
+        # The slot update and permission revocation can share a log timestamp.
+        first = lines[:next(i for i, line in enumerate(lines) if 'Second Guild' in line)]
+        prior = self.state_from(as_general_log(first)).snapshot()['characters']['id-Hunterx']
+        self.assertEqual([t['index'] for t in prior['sections']['guildbank']['data']['tabs']], [3])
+        state = self.state_from(as_general_log(lines))
+        raw = state.snapshot(include_market=False)
+        for doc in (raw, live.project_upload(raw), live.State(fake_alias, saved_state=raw).snapshot()):
+            row = doc['characters']['id-Hunterx']
+            self.assertNotIn('!FLK2:guildbank'.ljust(121, '_'), row['recipes'])
+            sec = row['sections']['guildbank']
+            self.assertEqual(sec['data']['guild'], 'Second Guild')
+            self.assertEqual(sec['data']['tabs'], [
+                dict(index=4, name='Tab 4', at=sec['eventTime'], items=[[2589, 102, 98]])])
+        self.assertNotIn('guildbank', live.State(fake_alias, farm_owner='other', saved_state=raw).char('other')['sections'])
+        self.assertTrue(live.project_upload(raw)['characters']['id-Hunterx']['client']['data']['caps']['GetGuildBankItemLink'])
+
     def test_legacy_bank_checkpoint_replays_identical_log_once(self):
         now = 1796400300
         (self.dir / 'Logs').mkdir()

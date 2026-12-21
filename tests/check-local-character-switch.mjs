@@ -227,11 +227,14 @@ try {
   await write('latest.json', {characters: [{id: druid, job: 'DRUID', level: 38, copper: 111}], savedUTC: {}, markets: {}})
   const banked = capture(druid, 'DRUID', 38, 111)
   banked.characters[druid].sections.bank = {data: {items: [[333, 1]]}, source: 'general.log', eventTime: now}
+  banked.characters[druid].sections.guildbank = {source: 'general.log', eventTime: now, data: {
+    guild: 'Fixture Guild', viewableTabs: 1, tabs: [{index: 1, name: 'Ore', at: now, items: [[333, 12, 5]]}]}}
   await write('live-state.json', banked)
   assert.equal((await ask({view: 'detail', section: 'bank'})).bank.items[0].id, 333)
   await write('live-state.json', {heartbeat: {at: now, gameRunning: false}, updatedAt: now, characters: {}})
   const stopped = await ask({view: 'detail', section: 'bank'})
   assert.deepEqual([stopped.bank.items[0]?.id, stopped.notLive.status], [333, 'game_closed'])
+  assert.equal((await ask({view: 'detail', section: 'guildbank'})).guildbank.items[0].count, 12)
   const unread = structuredClone(banked)
   unread.characters[druid].sections.mail = {data: {mails: []}, source: 'general.log', eventTime: now}
   for (const bank of [
@@ -255,6 +258,9 @@ try {
   const returned = await ask({view: 'detail', section: 'bank'})
   assert.deepEqual([returned.id, returned.bank.items[0]?.id], [druid, 333])
   assert.equal((await ask({view: 'detail', section: 'bank', id: warlock})).bank.status, 'unknown')
+  assert.equal((await ask({view: 'detail', section: 'guildbank', id: warlock})).guildbank.status, 'unknown')
+  const inventory = (await client.callTool({name: 'economy', arguments: {view: 'inventory', item: '333'}})).structuredContent
+  assert.deepEqual([inventory.observedTotal, inventory.guildbank.count], [1, 12])
 
   await write('latest.json', {characters: [{id: warlock, job: 'WARLOCK', level: 32, copper: 222}], savedUTC: {}, markets: {}})
 
