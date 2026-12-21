@@ -5,7 +5,7 @@ import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, MAIL_UNREAD} from './live-tools.mjs'
+import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, loadedAddonVersion, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, selectedStat} from './compact-reads.mjs'
 import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
@@ -462,7 +462,7 @@ function queryTool(name, args, input, now, reference = null) {
     }
     if (field === 'bank' || field === 'mail') return {id, [field]: inventoryDetail(field, d, cached, liveChar, args, now, db)}
     const guildbank = liveChar?.sections?.guildbank
-    const shared = () => guildBankDetail(guildbank, now, args.offset, inventoryNames(d, cached, liveChar, db, args.lang))
+    const shared = () => guildBankDetail(guildbank, now, args.offset, inventoryNames(d, cached, liveChar, db, args.lang), loadedAddonVersion(liveChar))
     if (field === 'guildbank') return {id, guildbank: shared()}
     const hearthstone = hearthstoneObservation(liveChar)
     if (field === 'hearthstone') return hearthstone ? {id, hearthstone}

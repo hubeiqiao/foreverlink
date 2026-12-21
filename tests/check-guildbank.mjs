@@ -160,3 +160,10 @@ test('older addon capability bits still use the pre-guild-bank ordering', () => 
   assert.deepEqual(Object.keys(flags).filter(name => flags[name]), ['GetInboxItemLink'])
   assert.equal(flags.GetGuildBankItemLink, undefined)
 })
+
+test('an addon older than 0.4.48 is told to update before opening the guild bank', async () => {
+  const {guildBankDetail} = await import('../server/guild-bank.mjs')
+  assert.match(guildBankDetail(null, 0, 0, null, '0.4.44').why, /Update the ForeverLink addon to 0\.4\.48 or later/)
+  assert.doesNotMatch(guildBankDetail(null, 0, 0, null, '0.4.48').why, /Update/)
+  assert.match(guildBankDetail(null, 0, 0, null, null).why, /^Open the guild bank/)
+})

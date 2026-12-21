@@ -59,9 +59,12 @@ export function guildBankCount(section, item, now) {
   return {...meta, count: count || (meta.status === 'partial' ? null : 0), includedInTotal: false}
 }
 
-export function guildBankDetail(section, now, offset, names) {
+export function guildBankDetail(section, now, offset, names, addonVersion) {
+  // Addons before 0.4.48 never record the guild bank, so opening it would capture nothing.
+  const old = addonVersion && addonVersion.localeCompare('0.4.48', 'en', {numeric: true}) < 0
   if (!section?.data?.tabs?.length) return {status: 'unknown', count: null, items: [], as_of: null,
-    why: 'Open the guild bank and view the tabs you can access to capture shared items.'}
+    why: (old ? `The loaded ForeverLink addon is ${addonVersion}. Update the ForeverLink addon to 0.4.48 or later, /reload, then open` : 'Open') +
+      ' the guild bank and view the tabs you can access to capture shared items.'}
   const tabs = [], items = []
   const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0
   let count = 0
