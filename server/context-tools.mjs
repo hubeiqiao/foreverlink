@@ -55,7 +55,7 @@ function makeNames(snapshot, char, c, args, db, gear) {
   const names = itemNames(c, char, args)
   const list = snapshot.auctionItems
   return id => args.lang === 'en'
-    ? englishItem(db, id, list?.itemNames?.[id], db?.items?.[id]?.n, names[id], gear?.items?.[id]?.[0], KEY_NAMES[id], list?.itemNamesZh?.[id]) || null
+    ? englishItem(db, id, names[id], list?.itemNames?.[id], db?.items?.[id]?.n, gear?.items?.[id]?.[0], KEY_NAMES[id], list?.itemNamesZh?.[id]) || null
     : list?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0] || names[id] ||
       list?.itemNames?.[id] || db?.items?.[id]?.n || KEY_NAMES[id] || null
 }
@@ -178,17 +178,19 @@ function attuneStep(step, ctx, name, zh) {
     ...(item ? {owned: countOwned(ctx, item)} : {})}
 }
 
-function attunementEvidence(a, db, snapshot) {
+function catalogAttunement(a, db, snapshot) {
   const entry = instanceInfo(a.name) ?? instanceInfo(a.nameZh)
   const identifiers = (a.next || []).map(s => s.wowhead)
   const catalog = db?.source === 'QuestieDB (Forever) TOC data'
-  const verified = entry?.kind === 'dungeon' && entry.status === 'confirmed' && catalog &&
+  return entry?.kind === 'dungeon' && entry.status === 'confirmed' && catalog &&
     (identifiers.some(id => db.quests?.[id] || db.items?.[id]) ||
      a.key_items?.some(id => db.items?.[id] || snapshot.quest_rewards &&
        Object.values(snapshot.quest_rewards).some(row => row.items?.includes(id))))
-  return verified ? {...classicOrigin, forever_verified: true, source: entry.source}
-    : {...classicOrigin, status: 'unverified_for_forever', why: 'Classic addon progress does not establish Forever requirements or availability.'}
 }
+
+// A shared identifier is useful for navigation but cannot validate a requirement.
+const attunementEvidence = {...classicOrigin, status: 'unverified_for_forever',
+  why: 'Classic Attune and Wowhead IDs do not establish Forever requirements or costs.'}
 
 function supportedAttune(a) {
   if ([a.name, a.nameZh].some(blockedInstance)) return false
@@ -209,7 +211,7 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
     attune_as_of: ctx.saved_at?.attune ?? null, inventory_as_of: ctx.saved_at?.bindings ?? null,
     status: raidAccess.length || list.length ? 'known' : 'unknown', count: list.length, raid_access: raidAccess,
     attunements: limit(list, args).map(a => {
-      const evidence = attunementEvidence(a, db, snapshot)
+      const evidence = attunementEvidence
       return {id: a.id, name: (zh && a.nameZh) || a.name, group: a.group, ...evidence,
         ...(a.group === 'RAIDS' && !evidence.forever_verified ? {addon_percent: a.percent} : {percent: a.percent}),
         next: (a.group === 'RAIDS' ? [] : a.next || []).filter(s => !blockedQuest(s.wowhead, s.name) && !blockedInstance(s.location))
@@ -230,7 +232,7 @@ function npcInfo(snapshot, db, id, zh) {
   const n = db?.npcs?.[id]
   const saved = snapshot.rep_npcs?.[id]
   const place = n?.at?.[0] || saved?.place?.split(' · ')[0] || (saved?.map ? `Map ${saved.map}` : null)
-  return {id, name: (zh && (n?.zn || saved?.name)) || n?.n || saved?.name || null,
+  return {id, ...classicOrigin, name: (zh && (n?.zn || saved?.name)) || n?.n || saved?.name || null,
     zone: locateZone(db, place, zh), x: n?.at?.[1] ?? saved?.x ?? null, y: n?.at?.[2] ?? saved?.y ?? null}
 }
 
@@ -296,12 +298,14 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
       (b.rep[f.id] ?? 0) - (a.rep[f.id] ?? 0))
     const quests = matches.slice(0, 5).map(([quest, {info, rep, hint, inLog}]) => {
       const turnIn = (info?.f?.npc || hint?.finish || []).slice(0, 3).map(id => npcInfo(snapshot, db, id, zh))
-      const requirements = (hint?.requirements || []).map(r => ({
-        item: r.item, name: name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item),
+      const client = db?.foreverQuests?.[quest]
+      const requirements = (client?.requirements ?? hint?.requirements ?? []).map(r => ({
+        item: r.item, ...(client?.requirements ? {source: client.source, forever_verified:true} : classicOrigin),
+        name: (zh && client?.requirements && r.nameZh) || name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item),
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
       const ready = requirements.length > 0 && requirements.every(r => r.owned != null && r.owned >= r.qty)
-      return {quest, name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
+      return {quest, ...classicOrigin, name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
         zone: turnIn.find(n => n.zone)?.zone || locateZone(db, info?.z, zh), turn_in: turnIn,
         start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements: requirements.slice(0, 5),
         ...(requirements.length > 5 ? {requirementsTotal: requirements.length} : {}),
@@ -341,7 +345,7 @@ function nextSteps(view) {
   const readyQuests = (current?.data?.quests || []).filter(q => {
     const id = q.id ?? q.questID
     return !blockedQuest(id, q.title) && !blockedInstance(q.zone) &&
-      (q.complete || q.readyForTurnIn) && !q.failed && (!done.has(id) || db?.quests?.[id]?.repeatable)
+      (q.complete || q.readyForTurnIn) && !q.failed && (!done.has(id) || db?.quests?.[id]?.repeatable || q.readyForTurnIn)
   })
   const readyIds = new Set(readyQuests.map(q => q.id ?? q.questID))
   const rewardQuests = new Map()
@@ -378,23 +382,23 @@ function nextSteps(view) {
       categories: values.length ? values : ['unknown'], rankValue: gold ?? 0,
       unlockGain: Math.max(...followUpItems.map(item => item.item_level_gain ?? -Infinity)),
       unlockBis: Math.min(...followUpItems.flatMap(item => Object.values(item.bis || {}))),
-      value: {gold_copper: gold, items, rep: Object.keys(rewards).length ? rewards : null},
-      ...(info?.nx ? {unlocks: {quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || null,
+      value: {gold_copper: gold, items, ...(items.length ? {rewardOrigin: 'Addon rewards unverified for Forever'} : {}), rep: Object.keys(rewards).length ? rewards : null},
+      ...(info?.nx ? {unlocks: {...classicOrigin, quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || null,
         objective: ((zh && followUp?.zo) || followUp?.o || '').slice(0, 160) || null,
         rewards: followUpItems}} : {})})
   }
   for (const q of repByQuest.values()) {
     if (readyIds.has(q.quest)) continue
-    candidates.push({kind: 'reputation', quest: q.quest, name: q.name, where: q.zone, categories: ['rep'],
+    candidates.push({kind: 'reputation', ...classicOrigin, quest: q.quest, name: q.name, where: q.zone, categories: ['rep'],
       rankValue: q.rep_per_turn_in ?? 0, ready: q.materials_owned,
       value: {rep: q.rep, requirements: q.requirements}})
   }
-  for (const a of (ctx.attune || []).filter(a => supportedAttune(a) && attunementEvidence(a, db, snapshot).forever_verified))
+  for (const a of (ctx.attune || []).filter(a => supportedAttune(a) && catalogAttunement(a, db, snapshot)))
     for (const raw of a.next.slice(0, 2)) {
     const s = attuneStep(raw, ctx, name, zh)
     if (blockedQuest(s.wowhead, s.name) || blockedInstance(s.location) ||
         (['Quest', 'Turn In'].includes(s.type) && readyIds.has(s.wowhead))) continue
-    candidates.push({kind: 'attunement', name: s.name, where: s.location, categories: ['attunement'],
+    candidates.push({kind: 'attunement', ...attunementEvidence, name: s.name, where: s.location, categories: ['attunement'],
       rankValue: a.percent, value: {attunement: (zh && a.nameZh) || a.name, percent: a.percent,
         type: s.type, wowhead: s.wowhead, ...(s.cost_copper != null ? {cost_copper: s.cost_copper} : {}),
         ...(a.hidden_in_addon ? {hidden_in_addon: true} : {}), ...(s.owned != null ? {item: {item: s.wowhead, name: s.name, owned: s.owned}} : {})}})
@@ -407,8 +411,9 @@ function nextSteps(view) {
       : u.source?.includes('|') ? u.source.split('|').at(-1).trim() : u.source?.split(/[·：:]/, 1)[0]
     const zone = q?.pickUpFrom?.[0]?.zone || q?.turnInTo?.[0]?.zone || db?.quests?.[u.quest]?.z ||
       (u.sourceKind === 'drop' ? source : null)
-    candidates.push({kind: 'gear', name: name(u.item) || u.name, where: locateZone(db, zone, zh), categories: ['gear'],
-      rankValue: u.gain ?? -Infinity, value: {item: {item: u.item, name: name(u.item) || u.name, item_level_gain: u.gain,
+    candidates.push({kind: 'gear', ...classicOrigin, name: name(u.item) || u.name, where: locateZone(db, zone, zh), categories: ['gear'],
+      rankValue: u.gain ?? -Infinity, value: {...(u.clientSource ? {clientSource:u.clientSource} : {}), ...(u.lootSource ? {lootSource:u.lootSource} : {}),
+        item: {item: u.item, name: name(u.item) || u.name, item_level_gain: u.gain,
         ...(u.current_unknown ? {current_unknown: true} : {})}, source: u.source, ...(u.src ? {src: u.src} : {})}})
   }
 
@@ -467,7 +472,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {
     const wanted = toolName === 'net_worth' ? Object.keys(char.context.bindings || {})
-      : (snapshot.rep_quests || []).flatMap(r => (r.requirements || []).map(p => p.item))
+      : [...(snapshot.rep_quests || []), ...Object.values(db?.foreverQuests ?? {})].flatMap(r => (r.requirements || []).map(p => p.item))
     view.book = priceBook(c, snapshot, char, now, 'faction', wanted)
   }
   const run = {net_worth: netWorth, income, attunements, reputation_plan: reputationPlan, next_steps: nextSteps}[toolName]

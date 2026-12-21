@@ -10,51 +10,141 @@ export const levelingRequest = (name, args) => name === 'craft_plan' && typeof a
   args.item == null && typeof args.recipe === 'string' &&
   !args.focus && /^(?:leveling|levelling|冲级)(?:\s+\d{1,3})?$/i.test(args.recipe.trim())
 
+// Learn can be blank in the client. The captured roster already proves the spell was learned.
+function colorAt(row, rank, skillLine, professionZh, ranges) {
+  if (row.color) return {...row, colorSource: 'observed_in_game'}
+  const match = ranges.get(row.id ?? row.spell)
+  if (!match || (skillLine ? match.skillLine !== skillLine : match.profession !== professionZh) ||
+      (row.item && match.item && row.item !== match.item)) return row
+  const {learn, yellow, green, grey} = match.skillLevels
+  if (![yellow, green, grey].every(n => Number.isSafeInteger(n) && n > 0) ||
+      yellow > green || green > grey || (learn && (learn > rank || learn > yellow))) return row
+  const color = rank >= grey ? 'grey' : rank >= green ? 'green' : rank >= yellow ? 'yellow' : 'orange'
+  return {...row, color, colorSource: 'forever_client_range',
+    range: {...match.source, as_of: match.as_of, ...match.skillLevels},
+    until: [yellow, green, grey].find(n => n > rank)}
+}
+
+// A material used in a nearby band is a relevance hint only. Item level
+// and profession skill use different scales. Never use either as a color.
+export function levelingShortlist({from, target, rows, missing}, guide, limit) {
+  const proximity = new Map(), recipes = new Set(), possible = new Set()
+  const learned = new Set(rows.map(row => row.id ?? row.spell))
+  const names = new Set(rows.flatMap(row => [row.name, row.nameZh]).filter(Boolean))
+  const signature = ids => [...ids].sort((a,b) => a - b).join(',')
+  const materials = new Set(rows.map(row => signature(row.mats.map(([id]) => id))))
+  for (const band of [...(guide?.bands ?? [])].sort((a, b) => a.from - b.from)) {
+    const distance = Math.max(0, band.from - from, from - band.to + 1)
+    for (const id of [band.product, ...band.materials]) {
+      if (id) proximity.set(id, Math.min(distance, proximity.get(id) ?? Infinity))
+    }
+    if (band.to <= from || band.from >= target) continue
+    if (band.spell && !learned.has(band.spell)) continue
+    // The active band may have a translated name and different regional
+    // reagents. Verify its page even if there is no local text match.
+    if (band.from <= from || band.spell || names.has(band.name)) recipes.add(band.recipeId)
+    else if (materials.has(signature(band.materials))) possible.add(band.recipeId)
+  }
+  for (const id of possible) recipes.add(id)
+  const levelingRecipes = [...recipes].slice(0, limit)
+  const distance = row => Math.min(...[row.item, ...row.mats.map(([id]) => id)].map(id => proximity.get(id) ?? Infinity))
+  const spells = new Map()
+  for (const row of missing) {
+    const id = row.id ?? row.spell
+    if (Number.isSafeInteger(id) && id > 0) spells.set(id, distance(row))
+  }
+  // For ties or an unavailable guide, retain both ends of legacy lists
+  // that may be ordered either lowest or highest skill first.
+  const ids = [...spells.keys()]
+  const ordered = ids.map((_, i) => i % 2 ? ids.at(-Math.ceil(i / 2)) : ids[i / 2])
+  const levelingSpells = ordered.sort((a, b) => spells.get(a) - spells.get(b)).slice(0, limit)
+  return {levelingRecipes, levelingSpells, detailLimit: limit}
+}
+
 export function levelingPlan({args, prof, skill, roster, review, timers, stock, inventory, stockIncomplete,
+  catalog, lookup, professionZh, observed,
   book, publicPrices, facts, makers, itemName, recipeName, recipeStamp, auctionCost, now}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
   const target = Math.min(300, Number(args.recipe.trim().split(/\s+/)[1] ?? bracket))
   const at = roster?.eventTime
   const leveling = {profession: prof, ...skill, from, to: from, target, steps: [],
-    src: 'ForeverLink/recipes', as_of: at > 0 && at <= now ? new Date(at * 1000).toISOString() : null}
+    src: roster?.source ?? 'ForeverLink/recipes', as_of: at > 0 && at <= now ? new Date(at * 1000).toISOString() : null}
   const stop = (status, why, nextAction = freshWindow) => ({
-    leveling: {...leveling, status, needsFreshCapture: true, nextAction}, why,
+    leveling: {...leveling, status, needsFreshCapture: true, nextAction, why}, why,
     shoppingList: {items: [], totalCopper: null, pricedSubtotalCopper: 0}})
   if (!from || from > 300) return stop('rank_unknown', 'No current profession skill was captured.')
   if (target <= from) return {leveling: {...leveling, status: from === 300 ? 'at_cap' : 'target_reached'},
     shoppingList: {items: [], totalCopper: 0}}
   if (max && max <= from) return stop('route_incomplete', 'The captured training limit has been reached.', training)
-  if (!roster || !(at > 0) || at > now || now - at >= 86400 || roster.data.rank !== from) {
-    return stop('needs_capture', 'Recipe colors are missing, stale or from a different skill rank.')
+  if (!roster || !(at > 0) || at > now || now - at >= 86400) {
+    return stop('needs_capture', 'The learned recipe list is missing or stale.')
   }
   const rows = roster.data.recipes
   if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training)
-  if (!rows.some(r => r.color)) return stop('needs_capture', 'No recipe difficulty colors were captured.')
-
-  // A single window cannot reveal future skill thresholds. Budget only the
-  // current training bracket at today's color and flag any remaining target.
-  const to = Math.min(target, bracket, max || 300)
-  const candidates = rows.filter(r => Object.hasOwn(factors, r.color) && !review.outdated.has(recipeKey(r)) &&
+  const eligible = rows.filter(r => !review.outdated.has(recipeKey(r)) &&
     r.mats?.length && r.mats.every(m => m?.[0] > 0 && Number.isSafeInteger(m[1]) && m[1] > 0) &&
     !timers.recipe(r, prof).lastSeen)
+  const ranges = new Map((catalog?.ranges ?? []).map(r => [r.spell, r]))
+  // A newer SavedVariables roster may have no color column. Only reuse
+  // the live window's color at this exact skill and for the same spell.
+  const fresh = observed?.data?.rank === from && observed.eventTime > now - 86400 && observed.eventTime <= now &&
+    (!observed.data.skillLine || !roster.data.skillLine || observed.data.skillLine === roster.data.skillLine)
+  const colors = new Map(fresh ? observed.data.recipes.filter(r => r.color && (r.id || r.spell))
+    .map(r => [r.id ?? r.spell, r]) : [])
+  const resolved = eligible.map(row => {
+    const prior = colors.get(row.id ?? row.spell)
+    const sameProduct = prior && (!prior.item || !row.item || prior.item === row.item)
+    const current = roster.data.rank === from && row.color
+    const color = current || (sameProduct ? prior.color : undefined)
+    const r = color ? {...row, color, colorAsOf: new Date((current ? at : observed.eventTime) * 1000).toISOString()}
+      : {...row, color: undefined}
+    return colorAt(r, from, roster.data.skillLine, professionZh, ranges)
+  })
+  const missing = resolved.filter(r => !r.color)
+  if (lookup) Object.assign(lookup, {from, target, rows: resolved, missing, skillLine: roster.data.skillLine, profession: professionZh})
+  const guide = catalog?.guide
+  const band = guide?.bands.find(b => b.from <= from && from < b.to)
+  // A guide recipe ID is not a game spell ID. Only an exact page mapping
+  // can associate the guide with a learned recipe, including an observed one.
+  const guided = band && resolved.find(row => {
+    const page = ranges.get(row.id ?? row.spell)
+    return page?.recipeId === band.recipeId && page.skillLine === guide.skillLine &&
+      (!row.item || !page.item || page.item === row.item)
+  })
+  const agrees = guided?.color && band.color ? guided.color === band.color : null
+  if (guided && agrees === false) leveling.guideWarning = 'Guide color differs from the current in-game color or client thresholds.'
+  if (missing.length) {
+    leveling.partial = true
+    leveling.missingColors = missing.length
+    leveling.why = catalog?.pending ? 'Forever client skill ranges are refreshing. Retry shortly.'
+      : 'Some colors lack a fresh observation or a matching Forever client range within the lookup limit.'
+  }
+  const candidates = resolved.filter(r => Object.hasOwn(factors, r.color))
   if (!candidates.length) {
-    if (rows.some(r => !r.color)) return stop('needs_capture', 'Some recipes have no observed difficulty.')
+    if (missing.length) return stop('needs_capture', leveling.why, catalog?.pending ? 'Retry shortly.' : freshWindow)
     return stop('route_incomplete', 'No usable non-grey learned recipe with complete reagents can advance this skill.', training)
   }
 
   const tier = Math.min(...candidates.map(r => factors[r.color]))
+  const preferred = agrees && factors[guided.color] === tier
+  if (preferred) candidates.sort((a, b) => Number(b === guided) - Number(a === guided))
+  // Compare equal quantities. Stop at a known color transition and reprice
+  // before crossing it. A shorter alternative cannot truncate a verified band.
+  const stopAt = preferred ? [guided.until ?? Infinity, band.to]
+    : candidates.filter(r => factors[r.color] === tier && r.until).map(r => r.until)
+  const to = Math.min(target, bracket, max || 300, ...stopAt)
   const crafts = Math.ceil((to - from) * tier)
   const prices = planBook(book, publicPrices)
   const basket = r => craftShopping({mats: r.mats, quantity: crafts, basketOnly: true,
     stockIncomplete, makers, stock, itemName, recipeName, recipeStamp, book: prices, auctionCost,
-    vendorPrice: item => facts[item]?.buy, vendorStamp: {src: 'Owner vendor observations', as_of: null}})
-  // Compare complete baskets at the best observed color, including owned
+    vendorPrice: item => facts[item]?.buy, vendorStamp: {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
+  // Compare complete baskets at the best current color, including owned
   // intermediates and actual depth. An unpriced basket never costs zero.
   let best, chosen
   const alternatives = new Set()
   for (const r of candidates) {
-    if (factors[r.color] !== tier) continue
+    if (factors[r.color] !== tier || (r.until && r.until < to)) continue
     const candidate = basket(r)
     const {items, unpriced} = candidate.shoppingList
     for (const row of [...(unpriced ?? []), ...items]) {
@@ -67,13 +157,21 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
     }
   }
   const partial = to < target
+  const covered = preferred && best === guided
+  if (covered && missing.length) {
+    if (!partial) delete leveling.partial
+    leveling.why = 'The current guide step is verified. Some alternative recipes could not be compared.'
+  }
   if (!publicPrices && chosen.shoppingList.totalCopper !== 0) alternativeItems.set(leveling, alternatives)
   Object.assign(leveling, {to, status: partial ? 'route_incomplete' : 'estimate',
     steps: [{from, to, recipeId: best.id ?? best.spell ?? null, name: recipeName(best) || itemName(best.item),
-      learned: true, color: best.color, crafts}], trainAt: partial && max === to ? [to] : [],
-    needsFreshCapture: rows.some(r => !r.color),
-    nextAction: partial ? training : 'Reopen the profession window when skill or color changes and recalculate before buying more.',
-    assumptions: 'Current color only. Estimated crafts per point are 1 orange, 1.5 yellow or 3 green. Future colors and skill gains are unknown. Training fees excluded.'})
+      learned: true, color: best.color, colorSource: best.colorSource, crafts,
+      ...(best === guided ? {guideCheck: {url: guide.url, as_of: guide.as_of, recipeId: band.recipeId,
+        from: band.from, to: band.to, color: band.color, agrees}} : {}),
+      ...(best.range ? {range: best.range} : {colorAsOf: best.colorAsOf})}], trainAt: partial && max === to ? [to] : [],
+    needsFreshCapture: missing.length > 0 && !covered,
+    nextAction: partial && (to === bracket || to === max) ? training : 'Reopen the profession window when skill or color changes and recalculate before buying more.',
+    assumptions: 'Current color only. Estimated crafts per point are 1 orange, 1.5 yellow or 3 green. Recheck at color changes. Skill gains are estimates. Training fees excluded.'})
   const {shoppingList, craftSteps, stockUsed} = chosen
   for (const row of shoppingList.items) if (row.source === 'auction') Object.assign(row, priceAge(prices[row.item], now))
   shoppingList.stockUsed = stockUsed.map(({item, quantity}) => {

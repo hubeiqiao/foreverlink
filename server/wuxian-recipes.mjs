@@ -1,3 +1,4 @@
+import {parseClientFact} from './forever-facts.mjs'
 import {enchantSlot, orderEnchantOptions, singleStat} from './enchant-effects.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, validAuctionItem} from './public-auctions.mjs'
 import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
@@ -129,6 +130,30 @@ const candidate = row => ({recipeId: row.recipeId, name: row.name,
   ...(row.effectVerified === false ? {effectVerified: false, providerEffectText: row.providerEffectText, effectNote: row.effectNote} : {}),
   source: row.source})
 
+// The default route uses a particular CN house. Keep only public ranking
+// hints, never the guide's prices, craft estimates or ingredient quantities.
+const guideColors = new Map([['橙色','orange'], ['黄色','yellow'], ['绿色','green'], ['灰色','grey']])
+function parseGuide(data, profession) {
+  if (data?.outcome !== 'ok' || data.name !== profession || !validAuctionItem(data.id) || !Array.isArray(data.plan)) return null
+  const bands = []
+  for (const row of data.plan.slice(0, 300)) {
+    const bounds = /^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/.exec(row?.band)
+    if (!bounds || !validAuctionItem(row.recipe_id)) continue
+    const from = Number(bounds[1]), to = Number(bounds[2])
+    if (from >= to || to > 300) continue
+    const materials = Array.isArray(row.materials_per_craft)
+      ? row.materials_per_craft.slice(0, 12).map(m => m?.item_id).filter(validAuctionItem) : []
+    bands.push({from, to, recipeId: row.recipe_id, name: cleanText(row.name, 120), materials,
+      color: guideColors.get(row.colour) ?? null})
+  }
+  return {skillLine: data.id, url: WUXIAN_ORIGIN + '/profession/' + data.id, bands}
+}
+
+function rangeRecord(page) {
+  const {recipeId, spell, skillLine, profession, skillLevels, source} = page
+  return {recipeId, spell, skillLine, profession, skillLevels, source, item: page.product?.item}
+}
+
 function indexRow(row) {
   const recipeId = remoteId(row?.id, 'recipe')
   const name = cleanText(row?.title, 120)
@@ -153,7 +178,7 @@ export class WuxianRecipeCache {
     this.clock = clock
   }
 
-  async #cached(name, permit, read) {
+  async #cached(name, permit, read, ttl = RECIPE_TTL) {
     const now = this.clock(), storage = prefix + name
     const cached = this.kv.get(storage)
     if (cached?.expires > now) return cached.value
@@ -162,7 +187,7 @@ export class WuxianRecipeCache {
     const request = (async () => {
       try {
         const value = await read()
-        this.kv.put(storage, {expires: now + (value === null ? 6 * AUCTION_HOUR : RECIPE_TTL), value})
+        this.kv.put(storage, {expires: now + (value === null ? Math.min(6 * AUCTION_HOUR, ttl) : ttl), value})
         return value
       } catch (error) {
         if (error?.status === 404) {
@@ -221,11 +246,12 @@ export class WuxianRecipeCache {
 
   // Use one permit across both indexes and all detail pages. Only public slot
   // categories and a sort preference reach the shared cache, never a loadout.
-  async #equipment({enchantSlots, primary, cn}) {
+  async #equipment({enchantSlots, primary, cn, factIds = []}) {
     this.#prune()
     // Leave at least three reservations for CN house discovery and price lookups.
     const auctionReserve = cn ? 3 : 0
     const permit = {remaining: 10 - auctionReserve}
+    const facts = this.#facts(factIds.slice(0,2), permit)
     const keys = [...new Set(enchantSlots)]
     const [enchants, scopes] = await Promise.all([
       keys.some(key => key !== 'ranged') ? this.#index(permit).catch(() => null) : [],
@@ -255,18 +281,93 @@ export class WuxianRecipeCache {
       return {...page, as_of: Number.isFinite(fetched) ? new Date(fetched).toISOString() : null}
     }))
     const rows = recipes.filter(Boolean)
-    return {recipes: rows, partial: !enchants || !scopes || rows.length < lists.reduce((n, list) => n + list.length, 0),
+    return {recipes: rows, facts: await facts, partial: !enchants || !scopes || rows.length < lists.reduce((n, list) => n + list.length, 0),
       requestLimit: auctionReserve + permit.remaining}
   }
 
+  async #facts(ids, permit = {remaining: 4}) {
+    this.#prune()
+    const selected = [...new Set(ids)].filter(id => /^(item|quest):[1-9]\d{0,8}$/.test(id)).slice(0,4)
+    const rows = await Promise.all(selected.map(id => this.#cached('fact:' + id, permit, async () => {
+      const doc = await readWuxianTool('fetch', {id, format: 'markdown'}, this.fetch)
+      return parseClientFact(id, doc)
+    }).catch(() => null)))
+    return rows.filter(Boolean)
+  }
+
+  async #guide(profession) {
+    this.#prune()
+    const now = this.clock(), permit = {remaining: 1}
+    const midnight = (wuxianDay(now) + 1) * AUCTION_DAY - 8 * AUCTION_HOUR
+    const plan = await this.#cached('guide:' + profession, permit, async () => {
+      const data = await readWuxianTool('profession_guide', {profession, section: 'plan'}, this.fetch)
+      const guide = parseGuide(data, profession)
+      return guide && {...guide, as_of: new Date(now).toISOString()}
+    }, midnight - now).catch(() => null)
+    // A warm page can identify a spell even if the two locales have
+    // different names or materials. No upstream calls for this join.
+    const pages = new Map()
+    const guide = plan && {...plan, bands: plan.bands.map(band => {
+      const id = band.recipeId
+      if (!pages.has(id)) pages.set(id, this.kv.get(prefix + 'recipe:' + id))
+      const hit = pages.get(id)
+      const page = hit?.expires > now && hit.value
+      return page?.skillLine === plan.skillLine && page.recipeId === id
+        ? {...band, spell: page.spell, product: page.product?.item} : band
+    })}
+    return {guide, requestLimit: 9 + permit.remaining}
+  }
+
+  // Resolve route IDs through the ordinary recipe page cache before spending
+  // the remaining permit on game spells. Never fetch a resolved spell twice.
+  async #ranges({levelingSpells, levelingRecipes = [], cn, requestLimit = 10, detailLimit = 10}, progress) {
+    this.#prune()
+    const reserve = cn ? 3 : 0
+    const permit = {remaining: Math.max(0, Math.min(10, requestLimit) - reserve)}
+    const limit = Math.max(0, Math.min(detailLimit, permit.remaining))
+    const recipes = [...new Set(levelingRecipes.filter(validAuctionItem))].slice(0, limit)
+    const dated = (key, row) => {
+      const fetched = this.kv.get(prefix + key)?.expires - RECIPE_TTL
+      return {...row, as_of: Number.isFinite(fetched) ? new Date(fetched).toISOString() : null}
+    }
+    const pages = await Promise.all(recipes.map(async id => {
+      const page = await this.#page('recipe', id, permit, parseRecipePage).catch(() => null)
+      if (!page) return null
+      const row = dated('recipe:' + id, rangeRecord(page))
+      // A slow alternative must not hide the resolved current band when
+      // the foreground deadline expires.
+      progress.ranges = [...(progress.ranges ?? []), row]
+      return row
+    }))
+    const route = pages.filter(Boolean)
+    const known = new Set(route.map(row => row.spell))
+    const ids = [...new Set(levelingSpells.filter(validAuctionItem))].filter(id => !known.has(id)).slice(0, limit - recipes.length)
+    const ranges = await Promise.all(ids.map(async spell => {
+      const key = 'spell:' + spell
+      const row = await this.#cached(key, permit, async () => {
+        const doc = await readWuxianTool('fetch', {id: key, format: 'markdown'}, this.fetch)
+        const id = Number(tableField(doc, '配方 ID'))
+        if (!validAuctionItem(id)) return null
+        const page = parseRecipePage(doc, id)
+        return page?.spell === spell ? rangeRecord(page) : null
+      }).catch(() => null)
+      return row && dated(key, row)
+    }))
+    return {ranges: [...route, ...ranges.filter(Boolean)], requestLimit: reserve + permit.remaining}
+  }
+
   async resolve(request, waitUntil) {
-    const pending = Array.isArray(request.enchantSlots) ? this.#equipment(request) : this.#resolve(request)
+    const progress = {pending: true}
+    const pending = request.levelingGuide ? this.#guide(request.levelingGuide)
+      : Array.isArray(request.levelingSpells) ? this.#ranges(request, progress)
+      : Array.isArray(request.enchantSlots) ? this.#equipment(request)
+      : Array.isArray(request.factIds) ? this.#facts(request.factIds).then(facts => ({facts})) : this.#resolve(request)
     if (!waitUntil) return pending
     waitUntil(pending)
     let timer
     try {
       return await Promise.race([pending,
-        new Promise(resolve => { timer = setTimeout(() => resolve({pending: true}), foregroundMs) })])
+        new Promise(resolve => { timer = setTimeout(() => resolve({...progress}), foregroundMs) })])
     } finally { clearTimeout(timer) }
   }
 

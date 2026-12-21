@@ -661,3 +661,15 @@ test('a full catalog produces one default-page choice per slot and group and a s
   assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
   assert.equal(preRaid.totalCopper, 750000)
 })
+
+test('in-game binding and a dungeon loot observation take priority over a conflicting addon raid table', () => {
+  const state = fixture()
+  state.snapshot.knowledge = {raids: {'Barrow Deeps': {items: [70102]}}}
+  state.live.characters[id].events = [{kind:'loot', ...capture({id:70102, origin:'loot', instance:'Blackrock Depths', bind:2})}]
+  const plan = read(state, {slot:'neck'}).structuredContent.preRaid
+  const neck = plan.pieces.find(row => row.item === 70102)
+  assert.equal(neck?.binding,'BoE')
+  assert.equal(neck.buyCopper,999)
+  assert.match(neck.source,/Blackrock Depths/)
+  assert.match(neck.bindingSource,/loot/)
+})

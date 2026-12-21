@@ -5,8 +5,8 @@ const pending = new WeakMap()
 // alternative baskets out of the response and the player's shopping list.
 export const alternativeItems = new WeakMap()
 export const priceRequest = result => pending.get(result)
-export function bindPlanPrices(result, ids, render) {
-  pending.set(result, {ids: [...new Set(ids)], render})
+export function bindPlanPrices(result, ids, render, requestLimit) {
+  pending.set(result, {ids: [...new Set(ids)], render, requestLimit})
   return result
 }
 

@@ -115,7 +115,10 @@ test('recipe, profession and discount names in profession and economy views', ()
 
 test('gear sources and names preserve missing translations; auction and dungeon items use ID', () => {
   pair('gear_upgrades', r => [...r.slots[0].current, ...r.slots[0].upgrades].map(x => [x.name, x.source]),
-    [['Test Item', 'Test Source'], ['未知装备', '未知来源']], [['试验物品', '试验来源'], ['未知装备', '未知来源']])
+    [['Test Item', 'Test Cave'], ['未知装备', '未知来源']], [['试验物品', '试验洞穴'], ['未知装备', '未知来源']])
+  const noDrop = structuredClone(input)
+  noDrop.live.characters[id].events[0].data.origin = 'created'
+  assert.equal(read('gear_upgrades', 'en', {}, noDrop).slots[0].current[0].source, 'Test Source')
   pair('my_auctions', r => [...r.recentResults].sort((a, b) => a.item - b.item).map(x => x.name), ['Test Item', '未知物品'], ['试验物品', '未知物品'])
 })
 

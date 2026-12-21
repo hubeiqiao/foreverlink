@@ -20,12 +20,15 @@ export function reputationVendors(faction, displayName, snapshot, db, chinese) {
   return (vendorsByFaction[id] ?? []).map(({id, name, setting, instance}) => {
     const npc = db?.npcs?.[id]
     const saved = snapshot?.rep_npcs?.[id]
-    const [rawZone, x, y] = npc?.at?.[0] ? npc.at
+    const fixed = instance && npc?.at?.[0] !== instance
+    const [rawZone, x, y] = fixed ? [instance] : npc?.at?.[0] ? npc.at
       : [saved?.place?.split(' · ')[0] || instance, saved?.x, saved?.y]
     const zone = chinese ? db?.zonesZh?.[rawZone] ?? rawZone : placeName(db, rawZone)
-    return {id, name: (chinese ? npc?.zn || saved?.name : npc?.n) || npc?.n || name,
+    return {id, name: (chinese && (npc?.zn || saved?.name)) || name,
+      vendorSource: 'https://www.foreverwiki.net/reputation/',
+      ...(!fixed && (npc?.at?.[0] || saved?.place) ? {locationNote: 'Addon coordinates unverified for Forever.'} : {}),
       setting, ...(instance ? {instance} : {}), ...(zone ? {zone} : {}),
       ...(zone && validCoordinate(x) && validCoordinate(y) ? {x, y} : {}),
-      locationSource: npc?.at?.[0] ? 'QuestieDB' : saved?.place ? 'DungeonsForeverFaction' : instance ? 'Forever Wiki' : null}
+      locationSource: fixed ? 'Forever Wiki' : npc?.at?.[0] ? 'QuestieDB' : saved?.place ? 'DungeonsForeverFaction' : instance ? 'Forever Wiki' : null}
   })
 }

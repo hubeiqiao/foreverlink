@@ -35,7 +35,8 @@ const requirements = call('attunements')
 assert.doesNotMatch(JSON.stringify(requirements), /Molten Core|Naxxramas/)
 assert.equal(requirements.attunements.find(a => a.id === '3').status, 'unverified_for_forever')
 assert.equal(requirements.attunements.find(a => a.id === '3').percent, undefined)
-assert.equal(requirements.attunements.find(a => a.id === '4').forever_verified, true)
+// A matching item ID does not verify an attunement or its requirements.
+assert.equal(requirements.attunements.find(a => a.id === '4').forever_verified, false)
 const onyxia = requirements.raid_access.find(r => r.name === "Onyxia's Lair").attunement
 assert.equal(onyxia.status, 'required')
 assert.equal(onyxia.item, 16309)

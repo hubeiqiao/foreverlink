@@ -214,7 +214,7 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) 
     missing: [...recommended].filter(id => known.has(id) && !covered(id))
       .map(id => ({id: known.get(id).id, name: name(id, known.get(id).name)})).slice(0, 20),
     unlearned: [...recommended].filter(id => families.has(id) && !known.has(id))
-      .map(id => ({id, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
+      .map(id => ({id, ...classicOrigin, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
     lowerRank: lowerRank.slice(0, 20), unknownMacroSpells: unknownMacroSpells.slice(0, 20),
   }
 }
@@ -237,7 +237,7 @@ function reputationGate(gate, snapshot, char, c, raid, now) {
   if (pending) return {...gate, standing: null, value: null, as_of: null, ...pending}
   return {...gate, standing: record?.label ?? record?.standing ?? null, value: record?.value ?? null,
     as_of: (useLive ? liveAt : saved && savedAt) ?? null,
-    ...(record ? useLive ? {origin: 'live-game'} : classicOrigin : {}),
+    ...(record ? {origin: useLive ? 'live-game' : 'saved-game', src: useLive ? 'ForeverLink/rep' : 'Saved reputation standing'} : {}),
     gate_status: 'unconfirmed', why: 'The exact reputation threshold has not been verified.'}
 }
 

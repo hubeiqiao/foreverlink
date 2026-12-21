@@ -1,4 +1,5 @@
 import {factionListings, vendorFacts} from './live-tools.mjs'
+import {classicOrigin} from './forever-content.mjs'
 import {priceAge} from './plan-prices.mjs'
 
 export const preRaidRequest = (name, args) => name === 'gear_upgrades' && typeof args.where === 'string' && /^(pre[ -]?raid|团本前)$/i.test(args.where.trim())
@@ -6,7 +7,7 @@ export const preRaidRequest = (name, args) => name === 'gear_upgrades' && typeof
 // The gear tuple has no bind column. ItemInfo can arrive independently of
 // vendor price in a price read or an owner loot event. A bound inventory copy
 // does not establish the original bind type of every copy of that item.
-function gearBindings(items, character, saved, snapshot) {
+function gearBindings(items, facts, saved, snapshot) {
   const observations = new Map()
   const observe = (id, bind, source) => {
     if (!items.has(id) || !Number.isInteger(bind) || bind < 0) return
@@ -16,14 +17,12 @@ function gearBindings(items, character, saved, snapshot) {
     observations.set(id, {binding, bindingSource: source})
   }
   for (const item of items) {
+    if (facts[item]?.bindSource) {
+      observe(item, facts[item].bind, facts[item].bindSource)
+      continue
+    }
     observe(item, snapshot?.auctionItems?.vendor?.[item]?.[2], 'auctionItems.vendor')
     observe(item, saved?.savedRecipes?.vendor?.[item]?.[2], 'savedRecipes.vendor')
-  }
-  for (const key of ['pricesSaved', 'pricesNeutral', 'prices']) {
-    for (const row of character?.sections?.[key]?.data?.prices ?? []) observe(row.id, row.bind, key)
-  }
-  for (const event of character?.events ?? []) {
-    if (event.kind === 'loot') observe(event.data?.id, event.data?.bind, 'loot')
   }
   return observations
 }
@@ -49,8 +48,8 @@ function selectUpgrades(slots, gear, bindings, facts, listings, ranked, level, n
   const pieces = [], farmInstead = [], requiresPvpRank = []
   let twoHand = false
   for (const {group, slot, current, upgrades} of slots) {
-    const detail = ({item, name, gain, armor, armorFallback, preferredArmor, sourceKind, source, quest}) => ({
-      slot, item, name, gain, ...(armor ? {armor} : {}), ...(armorFallback ? {armorFallback, preferredArmor} : {}),
+    const detail = ({item, name, gain, armor, armorFallback, preferredArmor, sourceKind, source, quest, clientSource, lootSource}) => ({
+      slot, item, name, gain, ...classicOrigin, ...(lootSource ? {lootSource} : {}), ...(clientSource ? {clientSource} : {}), ...(armor ? {armor} : {}), ...(armorFallback ? {armorFallback, preferredArmor} : {}),
       sourceKind, ...(source ? {source} : {}), ...(quest ? {quest} : {}), ...bindings.get(item)})
     if (!ranked && !(twoHand && group === 'off')) {
       // gearUpgrades measures rings and trinkets against the weaker position.
@@ -81,7 +80,7 @@ function selectUpgrades(slots, gear, bindings, facts, listings, ranked, level, n
     const farm = alternatives.find(r => r.route !== 'pvp')
     if (farm) {
       const cost = farm.route === 'vendor' && facts[farm.item]?.buy
-      farmInstead.push({...detail(farm), ...(cost > 0 ? {vendorCopper: cost} : {})})
+      farmInstead.push({...detail(farm), ...(cost > 0 ? {vendorCopper: cost, vendorSource: 'DungeonsForeverProf catalog (unverified for Forever)'} : {})})
     }
     const pvp = alternatives.find(r => r.route === 'pvp')
     if (pvp) requiresPvpRank.push(detail(pvp))
@@ -98,7 +97,7 @@ export function preRaidEstimate(out, input, now) {
   const ranked = !!sources.items.spec
   const facts = vendorFacts(c, saved, snapshot)
   const items = new Set(slots.flatMap(s => s.upgrades.map(r => r.item)))
-  const bindings = gearBindings(items, c, saved, snapshot)
+  const bindings = gearBindings(items, facts, saved, snapshot)
   const ids = ranked ? [] : slots.flatMap(s => s.upgrades)
     .filter(r => r.route !== 'pvp' && canQuoteGear(bindings.get(r.item)?.binding))
     .sort((a, b) => Number(b.route === 'market') - Number(a.route === 'market') || byGain(a, b))

@@ -35,7 +35,8 @@ function fixture({items, recipes, region = 'CN', skill = 300, rows = pages, own 
   const calls = [], markets = []
   const cache = new WuxianRecipeCache(null, async (url, request) => {
     const path = new URL(url).pathname
-    calls.push(path)
+    const fetch = path === '/mcp' && JSON.parse(request.body).params
+    calls.push(fetch.name === 'fetch' ? fetch.arguments.id : path)
     if (path === '/mcp') {
       const {name} = JSON.parse(request.body).params
       const results = rows.filter(r => r[2].endsWith('瞄准镜') === (name === 'search')).map(([id, , title, effect]) =>
@@ -140,8 +141,10 @@ test('fail closed without evidence and reject assumed, other-side, future or sta
     assert.equal(option.reagentCostCopper, null)
   }
   const wand = fixture({items: [[18, 720, {subclass: 19, enchant: 664}]]})
-  assert.equal((await wand.run()).scope, undefined)
+  assert.equal((await wand.run({args:{slot:'ranged'}})).scope, undefined)
   assert.equal(wand.calls.length, 0)
+  assert.equal((await wand.run()).scope, undefined)
+  assert.deepEqual(wand.calls, ['item:710'], 'only the separate neck upgrade needs an item lookup')
 })
 
 test('no substitution across stats or equal/lower ranks on an enchanted neck', async () => {

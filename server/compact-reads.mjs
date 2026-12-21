@@ -63,7 +63,7 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   if (item === null) {
     const matches = catalog.matches(term)
     if (matches.size !== 1) return matches.size
-      ? {status: 'ambiguous', candidates: [...matches].sort((a, b) => a - b).map(item => ({item, name: name(item)})),
+      ? {status: 'ambiguous', candidates: [...matches].sort((a, b) => a - b).map(item => ({item, name: name(item), ...catalog.provenance(item)})),
         why: 'Pass one of the item IDs.'}
       : (suggestions => ({status: 'unknown', item: null, ...(suggestions.length ? {suggestions} : {}),
         why: suggestions.length ? nameSuggestionWhy(suggestions) : 'No item matched that exact name. Try its item ID.'}))(catalog.suggestions(term))
@@ -77,6 +77,7 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const location = capture => ({count: capture?.counts.get(item) ?? (capture && !capture.partial ? 0 : null),
     ...inventoryStamp(capture)})
   const bags = location(captureBags), bank = location(captureBank), mail = location(captureMail)
+  if (bags.explain && bags.confirmedAt && bags.lastChangedAt) bags.explain = 'Unchanged through confirmedAt.'
   if (captureMail?.notRead) mail.unreadLetters = captureMail.notRead
   if (captureMail?.uncertain) mail.note = 'Reopen mailbox to verify stock.'
   const cod = captureMail?.items.get(item)?.cod
@@ -86,9 +87,9 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const own = latestItemQuote(current, char, snapshot, live?.priceHistory?.[args.id], item, now)
   const ref = own?.as_of ? null : reference?.full(item)
   const quote = ref?.marketValue > 0 ? {copper: ref.marketValue, kind: 'reference', region: ref.region,
-    src: ref.source, as_of: ref.as_of, stale: ref.stale ?? false, note: REFERENCE_NOTE, credit: ref.credit, link: ref.link}
+    src: ref.source, as_of: ref.as_of, scope: ref.scope, stale: ref.stale ?? false, note: REFERENCE_NOTE, credit: ref.credit, link: ref.link}
     : own ?? {copper: null, src: null, as_of: null}
   const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain || captureBank?.partial ? 'partial' : 'known'
-  return {status, item, name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
+  return {status, item, ...catalog.provenance(item), name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
     ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, quote}
 }

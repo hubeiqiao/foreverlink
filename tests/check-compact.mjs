@@ -78,7 +78,9 @@ test('a current capture confirms unchanged stats, hit, bags and cash without red
   assert.equal(cashResult.state, 'current')
   const stock = (await invoke(call, 'economy', inventory('2453'))).data
   assert.equal(stock.bags.state, 'current')
-  assert.equal(stock.bags.explain, `unchanged since ${at(-30)}, confirmed current at ${at(0)}`)
+  assert.deepEqual([stock.bags.lastChangedAt, stock.bags.confirmedAt, stock.bags.explain],
+    [at(-30), at(0), 'Unchanged through confirmedAt.'])
+  assert.match(stock.nameSource, /unverified for Forever/)
   assert.equal(stock.bank.confirmedAt, undefined)
   assert.equal(stock.mail.confirmedAt, undefined)
 })

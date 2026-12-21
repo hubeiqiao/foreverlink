@@ -165,3 +165,247 @@ test('long localized baskets have complete resumable lines and totals', () => {
   } while (offset)
   assert.ok(pages > 1 && seen.size > 20)
 })
+
+import {withForeverRecipe} from '../server/forever-recipe-result.mjs'
+import {WuxianRecipeCache} from '../server/wuxian-recipes.mjs'
+
+function rangeFixture(reply = id => id) {
+  const calls = []
+  const cache = new WuxianRecipeCache(null, async (url, req) => {
+    const {name, arguments: params} = JSON.parse(req.body).params
+    calls.push({name, ...params})
+    if (name === 'profession_guide') return new Response(null, {status:503})
+    const id = Number(params.id.split(':')[1])
+    const spell = reply(id)
+    if (!spell) return new Response(null, {status: 429})
+    const text = ['# Fixture', '| 专业 | [急救](https://wuxianwow.com/profession/129) |',
+      '| 配方 ID | 9000 |', '| 法术 ID | ' + spell + ' |', '| 学习需求（橙） | 客户端未填 |',
+      '| 技能区间 | 25 变黄 · 35 变绿 · 45 变灰 |', '## 材料',
+      '- [Fixture](https://wuxianwow.com/item/2589) · ×99', '## 产出',
+      '- [Fixture](https://wuxianwow.com/item/1251)', '---', '- 来源：国服客户端 1.60.1.99999'].join('\n')
+    return Response.json({jsonrpc:'2.0', id:1, result:{content:[{type:'text', text}]}})
+  }, () => now * 1000)
+  return {calls, run: (state, extra) => withForeverRecipe(callTool, req => cache.resolve(req),
+    'craft_plan', {...args, ...extra}, state, now)}
+}
+
+test('missing colors use exact Forever spell ranges, with boundaries, source and captured counts', async () => {
+  const f = rangeFixture()
+  for (const [rank, color] of [[20,'orange'], [25,'yellow'], [35,'green'], [45,'grey']]) {
+    const state = fixture(rank)
+    delete window(state).data.colors
+    const {structuredContent: {leveling, shoppingList}} = await f.run(state, {recipe:'leveling ' + (rank + 5)})
+    if (color === 'grey') {
+      assert.equal(leveling.steps.length, 0)
+      assert.equal(leveling.status, 'route_incomplete')
+      continue
+    }
+    const step = leveling.steps[0]
+    assert.equal(step?.color, color)
+    assert.equal(step.colorSource, 'forever_client_range')
+    assert.equal(step.range.url, 'https://wuxianwow.com/recipe/9000')
+    assert.equal(step.range.clientBuild, '1.60.1.99999')
+    if (rank === 20) assert.equal(shoppingList.totalCopper, 0)
+  }
+  assert.deepEqual(f.calls, [{name:'fetch', id:'spell:3275', format:'markdown'}])
+  const observed = (await f.run(fixture())).structuredContent.leveling.steps[0]
+  assert.equal(observed.colorSource, 'observed_in_game')
+  assert.equal(f.calls.length, 1)
+})
+
+test('120 learned recipes share a bounded lookup, CN auction budget and cached rerender', async () => {
+  const state = fixture()
+  state.snapshot.region = 'CN'
+  delete state.live.characters[owner].sections.ahScan
+  const data = window(state).data
+  data.colors = '?'.repeat(120)
+  data.recipes = Array.from({length:120}, (_, i) => ({...data.recipes[0], id:800000+i, mats:[[2589,2]]}))
+  const f = rangeFixture()
+  for (const recipe of ['leveling', 'leveling 300']) {
+    const before = f.calls.length
+    const base = await f.run(state, {recipe})
+    let requested = false
+    const result = await withPublicMarket(base, 'craft_plan', {...args, recipe}, state, null, async request => {
+      requested = true
+      assert.equal(request.region, 'cn')
+      assert.deepEqual(request.items, [2589])
+      assert.equal(request.requestLimit + f.calls.length - before, 10)
+      return [{region:'cn', house:'faction', label:'Fixture', selection:'detected from your scan',
+        current:{2589:{median:123, quantity:50, listings:5, snapshot:'fixture', fetchedAt:now*1000, observedAt:(now-60)*1000}}}]
+    }, now * 1000)
+    assert.ok(requested)
+    assert.equal(result.structuredContent.shoppingList.pricedSubtotalCopper, 7 * 123, 'exclude the US alt from CN stock')
+    const l = result.structuredContent.leveling
+    assert.equal(l.steps[0]?.color, 'orange')
+    assert.ok(l.partial && l.why)
+    assert.equal(l.to, 25, 'stop before the known color change')
+    assert.ok(f.calls.length > 0 && f.calls.length <= 7)
+  }
+})
+
+test('failed or mismatched spell lookups leave a reason, no purchase and no guessed color', async () => {
+  for (const reply of [() => null, id => id + 1]) {
+    const state = fixture()
+    delete window(state).data.colors
+    const f = rangeFixture(reply)
+    const out = (await f.run(state)).structuredContent
+    assert.equal(out.leveling.status, 'needs_capture')
+    assert.match(out.why, /Forever client/)
+    assert.equal(out.shoppingList.totalCopper, null)
+    await f.run(state)
+    assert.equal(f.calls.length, 1)
+  }
+})
+
+test('a newer saved roster keeps a fresh in-game color for the same spell and rank only', async () => {
+  const state = fixture()
+  const row = window(state)
+  state.snapshot.characters[0].savedRecipes = {professions: {129: {
+    name: 'First Aid', skillLine: 129, observedAt: now - 5,
+    recipes: [{...row.data.recipes[0], mats: [[2589, 2]]}]
+  }}}
+  const f = rangeFixture()
+  const observed = (await f.run(state)).structuredContent
+  assert.equal(observed.leveling.steps[0]?.colorSource, 'observed_in_game')
+  assert.equal(observed.leveling.steps[0].colorAsOf, new Date(row.eventTime * 1000).toISOString())
+  assert.equal(observed.shoppingList.unpriced[0].quantity, 14)
+  assert.equal(f.calls.length, 0)
+  row.data.rank--
+  const fallback = (await f.run(state)).structuredContent.leveling.steps[0]
+  assert.equal(fallback.colorSource, 'forever_client_range')
+  assert.equal(f.calls.length, 1)
+})
+
+function engineeringFixture({region = 'US', colour = '橙色', noRange = false, noGuide = false} = {}) {
+  const state = fixture(150)
+  state.snapshot.region = region
+  const c = state.live.characters[owner]
+  c.sections.skills.data.skills = [{name:'Engineering', skillLine:202, rank:150, max:225}]
+  const recipes = Array.from({length:120}, (_, i) => ({
+    id: 710000 + i, item: 720000 + i, name:'Local fixture ' + i, min:1, max:1, mats:[[730000 + i, 1]],
+  }))
+  // The English roster has no name match. Spell 710000 also happens to
+  // be the guide's recipe ID, in an unrelated namespace.
+  recipes[58].mats = [[730119, 2]]
+  c.recipes = {Engineering: capture({profession:'Engineering', skillLine:202, rank:150, max:225, recipes})}
+  c.sections.bags = capture({items: recipes.map(row => [row.mats[0][0], 100])})
+  const calls = [], shared = new Map()
+  let time = now
+  const kv = {get: key => shared.get(key), put: (k,v) => shared.set(k,v), delete: k => shared.delete(k), list: () => shared}
+  const rpc = data => Response.json({jsonrpc:'2.0', id:1, result:{content:[{type:'text', text:JSON.stringify(data)}]}})
+  const network = async (url, req) => {
+    const path = new URL(url).pathname
+    const params = req.body && JSON.parse(req.body).params
+    calls.push(params || path)
+    if (params?.name === 'profession_guide') {
+      if (noGuide) return new Response(null, {status:503})
+      const band = (band, recipe_id, item_id) => ({band, recipe_id, name:'Fixture ' + item_id, colour,
+        materials_per_craft:[{item_id, count:99}]})
+      return rpc({outcome:'ok', id:202, name:'工程学', plan_prices:{house:{key:'ignored-house'}},
+        plan:[band('100–150', 11111, 730004), band('150–175', 710000, 730119), band('175–200', 22222, 730051)]})
+    }
+    const selected = path === '/recipe/710000.md' || path === '/recipe/22222.md'
+    const spell = selected ? (path.includes('710000') ? 710119 : 710051) : Number(params?.arguments.id.split(':')[1])
+    const recipe = spell === 710119 ? 710000 : spell === 710051 ? 22222 : spell + 10000
+    const threshold = spell === 710119 ? 175 : 160
+    const text = ['# Fixture', '| 专业 | [工程学](https://wuxianwow.com/profession/202) |',
+      '| 配方 ID | ' + recipe + ' |', '| 法术 ID | ' + spell + ' |',
+      noRange ? '' : '| 技能区间 | ' + threshold + ' 变黄 · 190 变绿 · 210 变灰 |',
+      '## 产出', '- [Fixture](https://wuxianwow.com/item/' + (spell + 10000) + ')',
+      '---', '来源：国服客户端 1.60.1.99999'].join('\n')
+    if (selected) return new Response(text)
+    return Response.json({jsonrpc:'2.0', id:1, result:{content:[{type:'text', text}]}})
+  }
+  const run = async (recipe = 'leveling 175', market) => {
+    const cache = new WuxianRecipeCache(kv, network, () => time * 1000)
+    const request = {...args, profession:'Engineering', recipe}
+    const result = await withForeverRecipe(callTool, req => cache.resolve(req), 'craft_plan',
+      request, state, time)
+    if (market) return (await withPublicMarket(result, 'craft_plan', request, state, null, market, time * 1000)).structuredContent
+    return result.structuredContent
+  }
+  return {run, calls, shared, c, advanceDay() {
+    time += 86400
+    c.recipes.Engineering.eventTime = time - 60
+  }}
+}
+
+test('first estimate resolves the current guide band at the end of a 120-spell roster', async () => {
+  const f = engineeringFixture()
+  const {leveling, shoppingList} = await f.run()
+  const step = leveling.steps[0]
+  assert.equal(step?.recipeId, 710119)
+  assert.deepEqual([step.from, step.to, step.color, step.colorSource], [150,175,'orange','forever_client_range'])
+  assert.equal(leveling.status,'estimate')
+  assert.ok(!leveling.partial && !leveling.needsFreshCapture)
+  assert.equal(leveling.missingColors,111,'the other recipes are still unresolved alternatives')
+  assert.equal(step.guideCheck.agrees, true)
+  assert.equal(step.range.url, 'https://wuxianwow.com/recipe/710000')
+  assert.equal(shoppingList.stockUsed[0].quantity,25)
+  assert.deepEqual(f.calls[0], {name:'profession_guide', arguments:{profession:'工程学', section:'plan'}})
+  assert.equal(f.calls[1], '/recipe/710000.md')
+  assert.equal(f.calls[2].arguments.id, 'spell:710058', 'nearby material wins over list order')
+  assert.ok(f.calls.length <= 10)
+  assert.doesNotMatch(JSON.stringify([...f.shared]), /Local fixture|ignored-house|aaaaaaaa/)
+  const count = f.calls.length
+  await f.run()
+  assert.equal(f.calls.length,count,'a new resolver shares the day and recipe cache')
+  await f.run('leveling 200')
+  assert.equal(f.calls[count], '/recipe/22222.md')
+  assert.ok(!f.calls.includes('/recipe/11111.md'))
+  f.advanceDay()
+  await f.run()
+  assert.equal(f.calls.filter(call => call.name === 'profession_guide').length,2)
+  assert.equal(f.calls.filter(call => call === '/recipe/710000.md').length,1)
+})
+
+test('the guide checks colors but cannot supply them or change an observation', async () => {
+  const f = engineeringFixture({noRange:true})
+  const unavailable = await f.run()
+  assert.equal(unavailable.leveling.status,'needs_capture')
+  assert.deepEqual(unavailable.leveling.steps,[])
+  assert.equal(unavailable.shoppingList.totalCopper,null)
+  f.c.recipes.Engineering.data.colors = '?'.repeat(119) + 'y'
+  const observed = (await f.run()).leveling
+  const [step] = observed.steps
+  assert.equal(step.color,'yellow')
+  assert.equal(step.colorSource,'observed_in_game')
+  assert.equal(step.guideCheck.agrees,false)
+  assert.match(observed.guideWarning,/differs/)
+  const mismatch = engineeringFixture({colour:'绿色'})
+  mismatch.c.recipes.Engineering.data.colors = 't'.repeat(119) + '?'
+  const client = (await mismatch.run()).leveling.steps[0]
+  assert.equal(client.color,'orange')
+  assert.equal(client.colorSource,'forever_client_range')
+  assert.equal(client.guideCheck.agrees,false)
+})
+
+test('guide misses and unlearned route pages do not manufacture learned spells', async () => {
+  const f = engineeringFixture()
+  f.c.recipes.Engineering.data.recipes.pop()
+  const first = await f.run()
+  assert.notEqual(first.leveling.steps[0].recipeId,710119)
+  assert.ok(first.leveling.partial)
+  const offline = engineeringFixture({noGuide:true, region:'CN'})
+  const fallback = await offline.run()
+  assert.equal(fallback.leveling.steps[0]?.colorSource,'forever_client_range')
+  assert.ok(fallback.leveling.partial && fallback.leveling.why)
+  assert.equal(offline.calls.length,7)
+  await offline.run()
+  assert.equal(offline.calls.length,7)
+})
+
+test('CN reserves three auction requests after a successful guide and releases unused permits on a cache hit', async () => {
+  const f = engineeringFixture({region:'CN'})
+  f.c.sections.bags = stock(0)
+  const limits = []
+  for (let i = 0; i < 2; i++) {
+    const result = await f.run('leveling 175', async request => {
+      limits.push(request.requestLimit)
+      return []
+    })
+    assert.equal(result.leveling.steps[0].recipeId,710119)
+    assert.equal(f.calls.length,7)
+  }
+  assert.deepEqual(limits,[3,10])
+})

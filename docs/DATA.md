@@ -26,6 +26,16 @@ The `character` overview and status views list `knownCharacters` for the connect
 
 Cloud and self-hosted Workers retain the previous record when a new character snapshot is accepted. Local MCP caches selected characters in `character-<id>.json` files in the state directory, with separate market files for market reads. Earlier overwritten records become available after the character syncs again.
 
+### Two characters with the same first name
+
+Some helpers, including 0.4.38, can send the same ID for both characters. They remove the player GUID before upload. Cloud keeps the earlier record and refuses a conflicting class or a level drop confirmed by a newer observation from the same source. A race change alone produces a warning. Check `identityConflict` in character overview or status. When the warning names a shared ID, enable ForeverLink on only the original character and reopen its bank, mailbox and profession windows. Old mixed records cannot be reliably separated from these uploads.
+
+## When Cloud reports HTTP 409 `outdated_upload`
+
+Check `feed.cloudUpload.path` and `reason` in character status. A different character needs its own accepted save before its live capture. Check automatic time sync on the computer, log in on the intended character, type `/reload`, then `/flk sync`. Recheck the upload time and heartbeat after the next save refresh. If neither advances, check `companion.log` for the rejected path and make sure only one helper is sending data for this account. A rejected snapshot may need a changed save before the helper retries it.
+
+Cloud accepts uploads from fast computers. It uses the helper's timestamps to order uploads and caps freshness at the time Cloud received them. After the computer clock is corrected, a current upload can resume syncing immediately. For older records without a Cloud receipt, a recent game observation newer than the last reliable one confirms the correction. Older captures and conflicting replays stay blocked.
+
 ## Without the addon
 
 A player without the addon can link one character by name and surname on `character` → `armory`. ForeverLink then reads the official WoW Forever Armory page for that character and keeps a compact copy with the account. Addon data always wins for any section the addon has sent.
@@ -36,7 +46,13 @@ A player without the addon can link one character by name and surname on `charac
 
 The Armory has no bags, bank, quests, auctions, currencies or live state. Media, render and avatar URLs and PvP ratings are dropped.
 
+## Source priority for items and quests
+
+The player's in-game observations take priority for the fields they cover. Selected gear, item and quest reads can check up to four public IDs against [wuxianwow.com](https://wuxianwow.com/). Each accepted page must match the ID and identify the Forever client build. The lookup excludes provisional drop lists, chain links and NPC locations. A client item level does not validate a suggested BiS rank or a boss name. Results flag remaining addon facts as unverified for Forever. See [profession leveling](PERSONAL-PLANS.md#profession-leveling) for skill range lookups.
+
 ## Region reference prices
+
+Each TradeSkillMaster reference identifies its WoW Forever US or EU region and observation date. Keep it separate from the player's auction scan and from CN house listings supplied by wuxianwow.com.
 
 A Worker or ForeverLink Cloud downloads TradeSkillMaster's public US and EU region files (`public-data.tradeskillmaster.com/forever/{us,eu}/region/items.csv`) at most once a day and sends no player data. Answers look up single items: `regionReference` sits beside the player's own quote in `price` and `price_history`, and beside each reagent in `professions` and `craft_plan`. It is a region-wide market value. Enchant options can use it for a labeled reference estimate. It does not enter craft-plan spending or profit. If the files are missing, failed or more than 14 days old, answers simply omit it. Pricing data from [TradeSkillMaster](https://tradeskillmaster.com); ForeverLink is not affiliated with or endorsed by TradeSkillMaster.
 

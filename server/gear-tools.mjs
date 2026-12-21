@@ -1,11 +1,11 @@
 import {activeGearAdvice} from './live-schema.mjs'
 import {canonicalClass} from './character-records.mjs'
-import {enchantName, english, gearSource} from './name-catalog.mjs'
+import {enchantName, english, gearSource, placeName} from './name-catalog.mjs'
 import {ENCHANT_RULE, enchantEffect} from './enchant-effects.mjs'
 import {addEnchantOptions} from './enchant-options.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
 import {preRaidRequest} from './pre-raid.mjs'
-import {preRaidSources} from './pre-raid-sources.mjs'
+import {observedDrops, preRaidSources} from './pre-raid-sources.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
@@ -81,12 +81,12 @@ const CLASSIC_ENCHANT_SLOTS = ['head', 'legs', 'chest', 'cloak', 'bracer', 'glov
 const SCOPE_WEAPONS = [2, 3, 18] // bow, gun, crossbow
 
 function enchantSlots(slot, row, detail) {
-  const loc = detail.equipLoc, type = row?.[6]
+  const loc = detail.equipLoc, type = loc ? null : row?.[6]
   if (slot === 16) return [type === 'Two-Hand' || loc === 'INVTYPE_2HWEAPON' ? 'weapon_2h' : 'weapon_1h']
   if (slot === 17) {
     if (type === 'Shield' || loc === 'INVTYPE_SHIELD') return ['shield']
     if (type === 'Held In Off-hand' || loc === 'INVTYPE_HOLDABLE') return ['offhand']
-    return row?.[4] === 2 || loc === 'INVTYPE_WEAPON' || loc === 'INVTYPE_WEAPONOFFHAND' ? ['weapon_1h'] : []
+    return (!loc && row?.[4] === 2) || loc === 'INVTYPE_WEAPON' || loc === 'INVTYPE_WEAPONOFFHAND' ? ['weapon_1h'] : []
   }
   if (slot === 18) {
     const subclass = detail.subclass ?? (row?.[4] === 2 ? row[5] : null)
@@ -104,15 +104,31 @@ function sourceKind(src) {
   return src ? 'drop' : 'unknown'
 }
 
+// Client levels and acquisition types supersede addon tuples. A conflicting
+// quest ID or translated boss label cannot follow the old source into a plan.
+const originLabels = {crafted: '专业制作', quest: '任务奖励', vendor: '商人出售', world: '世界掉落', drop: '首领掉落'}
+function gearRow(row, fact) {
+  if (!fact || !row) return row
+  const result = [...row]
+  result[2] = fact.itemLevel ?? row[2]
+  result[3] = fact.requiredLevel ?? row[3]
+  if (fact.sourceKind && fact.sourceKind !== sourceKind(row[7] ?? '')) {
+    result[7] = originLabels[fact.sourceKind]
+    result[8] = null
+  }
+  return result
+}
+
 // A name lookup may resolve an equipped piece even when no gear catalog is installed.
 export function gearIdentity(snapshot, char, player, db, item) {
-  const row = db?.gear?.items?.[item]
+  const row = gearRow(db?.gear?.items?.[item], db?.foreverItems?.[item])
+  const lootSource = observedDrops(player).get(item)
   const eq = equipped(char, player, snapshot)
   const worn = eq?.items.find(detail => detail.id === item)
   const slot = INV[worn?.slot] ?? GEAR_SLOT[row?.[6]]
   if (!slot) return {}
-  return {kind: 'gear', slot, ...(worn ? {equippedSlot: worn.slot} : {}),
-    ...(row?.[7] ? {sourceKind: sourceKind(row[7]), gearSource: row[7]} : {})}
+  return {kind: 'gear', slot, ...(row ? {...classicOrigin, catalogNote: 'Addon gear fields unverified for Forever.'} : {}), ...(worn ? {equippedSlot: worn.slot} : {}),
+    ...(lootSource ? {sourceKind: 'drop', gearSource: lootSource.instance, lootSource} : row?.[7] ? {sourceKind: sourceKind(row[7]), gearSource: row[7]} : {})}
 }
 
 function usable(row, job) {
@@ -236,8 +252,9 @@ const itemAttributes = ({suffixID, suffixName, stats, setID, setName}) => ({
 function itemName(gear, db, snapshot, char, id, lang, clientName) {
   const items = snapshot?.auctionItems
   const saved = char?.savedRecipes
-  const zh = db?.items?.[id]?.zn || items?.itemNamesZh?.[id] || saved?.itemNamesZh?.[id] || gear?.items?.[id]?.[0]
-  const en = englishItem(db, id, items?.itemNames?.[id], saved?.itemNames?.[id],
+  const zh = (clientName && !english(clientName) ? clientName : null) || db?.foreverItems?.[id]?.name ||
+    items?.itemNamesZh?.[id] || saved?.itemNamesZh?.[id] || db?.items?.[id]?.zn || gear?.items?.[id]?.[0]
+  const en = englishItem(db, id, clientName, items?.itemNames?.[id], saved?.itemNames?.[id],
     db?.items?.[id]?.n, db?.names?.items?.[id], english(gear?.items?.[id]?.[0]), clientName, zh)
   if (lang === 'zh') return zh || (clientName && !english(clientName) ? clientName : null) || en || null
   return en || null
@@ -286,9 +303,9 @@ function enchantSummary(items, db, gear, lang, itemName, job, input, now) {
     } else if (enchant === 'none' && id && supported.has(slotKey)) unenchanted.push(group)
     else continue
     if (slotKey && id) {
-      const label = gear?.items?.[id]?.[7]
+      const label = gearRow(gear?.items?.[id], db?.foreverItems?.[id])?.[7]
       targets.push({group, slotKey, target: {kind: 'gear', item: id, name: row.name, slot, src, as_of,
-        ...(label ? {sourceKind: sourceKind(label)} : {})}})
+        ...(label ? {sourceKind: sourceKind(label), ...classicOrigin} : {})}})
     }
   }
   const summary = {enchanted, unenchanted, rule: ENCHANT_RULE + ' ' + UNKNOWN_NOTE}
@@ -305,7 +322,7 @@ export const IN_GAME_GEAR = 'DungeonsForeverGear (in game)'
 
 // Ranks are not item levels. Only compare ranks within the captured spec and
 // slot, keeping unknown gains null and using the existing inventory observations.
-function rankedOptions(advice, group, current, owned, name, source, args, eligible) {
+function rankedOptions(advice, group, current, owned, name, source, args, eligible, clientItems, drops) {
   const {spec, slots} = advice.data
   const rows = slots[group] ?? []
   // The short in-game ranking lacks the weapon subclass needed to verify proficiency.
@@ -319,14 +336,17 @@ function rankedOptions(advice, group, current, owned, name, source, args, eligib
   for (const [item, rank, label] of rows) {
     if (rank >= worst || equipped.includes(item)) continue
     const have = owned.get(item)
-    const from = source(item, label) || null
-    const kind = sourceKind(label || '')
-    const route = eligible && !have && eligible(item, label)
+    const fact = clientItems?.[item], lootSource = drops.get(item)
+    const origin = lootSource?.instance ?? (fact?.sourceKind ? originLabels[fact.sourceKind] : label)
+    const from = source(item, origin) || null
+    const kind = lootSource ? 'drop' : fact?.sourceKind ?? sourceKind(label || '')
+    const route = eligible && !have && eligible(item, origin)
     if (eligible && !have && !route) continue
-    if (!have && (blockedInstance(label) || (args.source && args.source !== 'any' && kind !== args.source) ||
-        (where && !label?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
+    if (!have && (blockedInstance(origin) || (args.source && args.source !== 'any' && kind !== args.source) ||
+        (where && !origin?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
     upgrades.push({item, name: have?.name ?? name(item), slot: group, bis: {[spec]: rank}, gain: null,
-      itemLevel: have?.itemLevel ?? null, ...classicOrigin,
+      itemLevel: have?.itemLevel ?? fact?.itemLevel ?? null, ...classicOrigin,
+      ...(fact ? {clientSource: fact.source} : {}), ...(lootSource ? {lootSource} : {}),
       ...(have ? {owned: true, location: have.location, sourceKind: 'owned', src: have.src, as_of: have.as_of,
         ...itemAttributes(have)} : {sourceKind: kind, source: from, ...(route ? {route} : {}), src: IN_GAME_GEAR})})
     if (upgrades.length >= Math.max(1, Math.floor(args.perSlot || 3))) break
@@ -334,7 +354,7 @@ function rankedOptions(advice, group, current, owned, name, source, args, eligib
   return upgrades
 }
 
-function ownedGear(gear, bags, bank, name, advice) {
+function ownedGear(gear, bags, bank, name, advice, clientItems) {
   // Older helpers retain stack IDs even when they strip gear details.
   const rankedSlots = new Map()
   for (const [slot, rows] of Object.entries(advice?.data?.slots ?? {})) {
@@ -345,11 +365,13 @@ function ownedGear(gear, bags, bank, name, advice) {
     if (!capture) continue
     const remaining = new Map(capture.counts)
     const add = (item, count, detail = {}, stamp = capture.meta) => {
-      const catalog = gear?.items?.[item]
-      const slot = GEAR_SLOT[catalog?.[6]] ?? LINK_SLOT[detail.equipLoc] ?? rankedSlots.get(item)
+      const fact = clientItems?.[item]
+      const catalog = gearRow(gear?.items?.[item], fact)
+      const slot = LINK_SLOT[detail.equipLoc] ?? GEAR_SLOT[catalog?.[6]] ?? rankedSlots.get(item)
       if (!slot) return
       const label = (detail.suffixID && detail.displayName) || name(item, detail.name ?? detail.displayName)
-      const row = {item, name: label, count, location, itemLevel: detail.itemLevel ?? catalog?.[2] ?? null,
+      const row = {item, name: label, count, location, ...(fact ? {clientSource: fact.source} : {}),
+        ...((!detail.itemLevel && catalog?.[2] || !detail.equipLoc) ? classicOrigin : {}), itemLevel: detail.itemLevel ?? catalog?.[2] ?? null,
         ...itemAttributes(detail), src: stamp.src, as_of: stamp.as_of}
       ;(bySlot[slot] ??= []).push(row)
       if (!byItem.has(item)) byItem.set(item, row)
@@ -389,7 +411,9 @@ function ownedSets(catalog, equipped, bags, bank, name, lang) {
     const set = catalog[setID]
     const found = [...pieces.values()]
     const equippedCount = equipped ? found.filter(piece => piece.locations.includes('equipped')).length : null
-    const verified = set?.verified === true
+    // An uploaded verification flag alone does not identify a Forever source.
+    const verified = set?.verified === true && (set === shippedSets[setID] ||
+      /^https:\/\/(?:endgametools\.com\/en\/wow-forever\/items|forever-tool\.com\/en\/item-sets)\/\d+\/?$/.test(set.source))
     return {setID, name: (lang === 'zh' ? set?.nameZh : undefined) ?? set?.name ?? capturedName ?? null,
       verified, ownedCount: found.length, equippedCount, pieces: found,
       ...(set?.source ? {bonusSource: set.source} : {}),
@@ -438,7 +462,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const addonJob = p?.class ?? snapChar?.job
   const zh = args.lang !== 'en'
   const lang = zh ? 'zh' : 'en'
-  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar, snapChar, armory?.data?.faction)
+  const drops = observedDrops(liveChar)
+  const eligible = preRaid && preRaidSources(db, gear, snapshot, liveChar, snapChar, armory?.data?.faction, drops)
   const advice = !gear?.items && !listings && activeGearAdvice(liveChar, addonJob)
   const addon = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang, false, !preRaid)
   const eq = addon?.items.length ? addon : armoryLoadout(armory, addonJob, now) ?? addon
@@ -450,8 +475,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const considerOwned = !listings && rewardQuests === null
   const bags = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bags', now) : null
   const bank = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bank', now) : null
-  const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name, advice)
-  const sets = considerOwned && !preRaid ? ownedSets({...shippedSets, ...db?.itemSets}, eq?.items, bags, bank, name, lang) : []
+  const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name, advice, db?.foreverItems)
+  const sets = considerOwned && !preRaid ? ownedSets({...db?.itemSets, ...shippedSets}, eq?.items, bags, bank, name, lang) : []
   const ownedInSlot = g => ownedBySlot[g]?.length ? {owned: ownedBySlot[g]} : {}
   const inventorySources = {...(bags ? {bags: bags.meta} : {}), ...(bank ? {bank: bank.meta} : {})}
   if (!eq || (preRaid && !eq.items.length)) {
@@ -464,11 +489,21 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const enchants = listings || preRaid ? null : {
     ...enchantSummary(eqItems, db, gear, lang, name, job, {...input, db, snapshot, live, owner: id}, now), src: eq.source.src, as_of: eq.source.at}
 
-  const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
+  const source = (itemId, fallback) => {
+    const drop = drops.get(Number(itemId))
+    if (drop) return zh ? drop.instance : placeName(db, drop.instance)
+    const fact = db?.foreverItems?.[itemId]
+    if (fact?.sourceKind && sourceKind(gear?.items?.[itemId]?.[7] ?? '') !== fact.sourceKind) {
+      return zh ? originLabels[fact.sourceKind] : fact.sourceKind
+    }
+    return zh ? fallback : gearSource(db, itemId, fallback)
+  }
   const info = (itemId, displayName = name(itemId), owned = false) => {
-    const r = gear?.items?.[itemId]
+    const fact = db?.foreverItems?.[itemId]
+    const r = gearRow(gear?.items?.[itemId], fact)
     if (!r) return {item: itemId, name: displayName, itemLevel: null}
-    return {item: itemId, name: displayName, itemLevel: r[2], quality: r[1], requiredLevel: r[3],
+    return {item: itemId, name: displayName, ...(fact ? {clientSource: fact.source} : {}),
+      ...(!owned && drops.has(Number(itemId)) ? {lootSource: drops.get(Number(itemId))} : {}), itemLevel: r[2], quality: r[1], requiredLevel: r[3],
       ...(r[4] === 4 && r[5] && !NO_ARMOR_TYPE.has(r[6]) ? {armor: (zh ? ARMOR_ZH : ARMOR_EN)[r[5]]} : {}),
       // An unknown drop source is left out rather than sent as null.
       ...(owned ? {} : {...(source(itemId, r[7]) ? {source: source(itemId, r[7])} : {}), ...(zh ? {} : {src: 'DungeonsForeverGear'})})}
@@ -486,17 +521,18 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const g = INV[slot]
     if (!g) continue
     const item = info(itemId, name)
+    if (gear?.items?.[itemId] || advice) Object.assign(item, classicOrigin)
     if (Number.isFinite(itemLevel) && itemLevel > 0) item.itemLevel = itemLevel
     const bis = rankFor(g, itemId)
     ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(row.weapon ? {weapon: row.weapon} : {}), ...(enchant !== undefined ? {enchant} : {}),
-      ...(bis ? {bis} : {}), src, as_of})
+      ...(bis ? {bis} : {}), ...(itemLevel > 0 ? {itemLevelSource: src} : {}), src, as_of})
   }
   if (advice) {
     const slots = []
     const twoHand = eq.items.some(row => row.slot === 16 && row.equipLoc === 'INVTYPE_2HWEAPON')
     for (const g of Object.keys(SLOT_ZH)) {
       if (wantSlots && !wantSlots.includes(g)) continue
-      const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args, eligible)
+      const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args, eligible, db?.foreverItems, drops)
       if (upgrades.length || current[g] || ownedBySlot[g]) {
         slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
       }
@@ -513,8 +549,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
         ({slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g)}))}),
     sources: {equipment: eq.source, ...inventorySources}}
   // A two-hander in the main hand also fills the off hand.
-  const twoHand = (current.main || []).some(x => gear.items[x.item]?.[6] === 'Two-Hand') ||
-    (preRaid && eq.items.some(x => x.slot === 16 && (x.equipLoc === 'INVTYPE_2HWEAPON' || gear.items[x.id]?.[6] === 'Two-Hand')))
+  const twoHand = eq.items.some(x => x.slot === 16 &&
+    (x.equipLoc ? x.equipLoc === 'INVTYPE_2HWEAPON' : gear.items[x.id]?.[6] === 'Two-Hand'))
 
   const maxReq = preRaid ? Math.min(level ?? 0, args.maxRequiredLevel ?? Infinity)
     : args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
@@ -525,6 +561,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const questChar = eq.source.src === 'armory' ? {race: armory.data.race, faction: armory.data.faction, ...snapChar, job, level} : snapChar
   const questOk = db?.quests ? questAllowedFor(db, questChar, liveChar) : () => true
   const inLog = new Set((liveChar?.sections?.quests?.data?.quests || []).map(q => q.questID ?? q.id).filter(Boolean))
+  for (const quest of inLog) done.delete(quest)
   const worst = g => {
     const cur = current[g] || []
     const n = g === 'finger' || g === 'trinket' ? 2 : 1
@@ -544,7 +581,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const index = listings ? null : primeGearIndex(gear)
   const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
     : wantSlots ? wantSlots.flatMap(g => index.bySlot.get(g) || []) : index.entries
-  for (const [itemId, r, g = GEAR_SLOT[r[6]], k = sourceKind(r[7] || '')] of entries) {
+  for (const [itemId, raw, g = GEAR_SLOT[raw[6]]] of entries) {
+    const fact = db?.foreverItems?.[itemId]
+    const lootSource = drops.get(Number(itemId))
+    const r = gearRow(raw, fact)
+    const k = lootSource ? 'drop' : sourceKind(r[7] || '')
+    const origin = lootSource?.instance ?? r[7]
     if (!g || (listings && wantSlots && !wantSlots.includes(g))) continue
     if (r[3] > maxReq || !usable(r, job)) continue
     const item = Number(itemId), ownedItem = owned.get(item)
@@ -557,11 +599,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (preRaid && (ownedItem || !(gain > 0) || !(level > 0) || !Number.isFinite(r[3]))) continue
     let quest = null
     if (!ownedItem) {
-      if (where && !r[7]?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
+      if (where && !origin?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
       if (kind && k !== kind) continue
       // The catalog can index a shared reward under the other faction's quest.
-      if (blockedInstance(r[7])) continue
-      quest = rewardQuests?.get(item)?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
+      if (blockedInstance(origin)) continue
+      quest = lootSource || (fact?.sourceKind && fact.sourceKind !== 'quest') ? null
+        : rewardQuests?.get(item)?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
       if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
       if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
     }
@@ -570,19 +613,19 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (preRaid) {
       const fit = preRaidFit(r, job, level, zh)
       if (!fit) continue
-      const route = eligible(item, r[7], quest)
+      const route = eligible(item, origin, quest)
       if (!route) continue
       const candidates = bySlot[g] ??= []
-      candidates.push({item, itemLevel, gain, ...fit, name: name(item), source: source(itemId, r[7]), route,
+      candidates.push({item, itemLevel, gain, ...(lootSource ? {lootSource} : {}), ...(fact ? {clientSource: fact.source} : {}), ...fit, name: name(item), source: source(itemId, r[7]), route,
         sourceKind: route === 'market' ? k : route, ...(quest ? {quest} : {})})
       continue
     }
     if (listings) {
       if (gain > 0) {
         const p = listings[itemId]
-        auctionUpgrades.push({item, name: name(item), slot: r[6], itemLevelGain: gain,
+        auctionUpgrades.push({item, ...classicOrigin, ...(fact ? {clientSource: fact.source} : {}), name: name(item), slot: r[6], itemLevelGain: gain,
           priceCopper: p.copper, gainPerGold: gain * 10000 / p.copper, seenAt: p.seen ?? p.day ?? null,
-          ...(p.source !== 'DungeonsForeverProf full scan' ? {priceSource: p.source} : {})})
+          priceSource: p.source})
       }
       continue
     }
@@ -620,7 +663,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       const c = questChain(db, snapshot, live, {id, quest: String(q), lang: args.lang}, now, defaultId)
       if (!c?.steps) continue
       const nx = c.next?.[0]
-      chains[q] = {name: c.target?.name, done: c.doneCount, steps: c.stepCount,
+      chains[q] = {...classicOrigin, name: c.target?.name, done: c.doneCount, steps: c.stepCount,
         next: nx ? {quest: nx.quest, name: nx.name, state: nx.state, pickUpFrom: nx.pickUpFrom, turnInTo: nx.turnInTo} : null}
     }
   }

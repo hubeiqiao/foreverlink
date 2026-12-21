@@ -1,5 +1,5 @@
 import {craftPageReferences, feedStatus, profName, sectionFreshness} from './live-tools.mjs'
-import {referenceLookup, REFERENCE_SOURCE} from './reference-prices.mjs'
+import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
@@ -104,7 +104,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
     for (const [addon, times] of Object.entries(snapshot?.knowledge?.sources || {})) put(addon, chronology(Object.values(times))[0])
   }
   if (inputs.armoryUsed) put('armory', inputs.armory?.as_of)
-  if (inputs.referenceAsOf) put('TradeSkillMaster region prices', inputs.referenceAsOf)
+  if (inputs.referenceAsOf) put('TradeSkillMaster region prices', inputs.referenceAsOf, {scope: referenceScope(inputs.referenceRegion)})
   if (out.feed) put('live companion/heartbeat', live?.heartbeat?.at)
   for (const row of [out, ...(name === 'summary' ? out.characters ?? [] : []), out.character]) {
     if (row?.level_source && row.level_as_of) put(row.level_source, row.level_as_of)
@@ -174,7 +174,7 @@ const NULL_REASON = 'No supporting observation for this field'
 const MAX_RESPONSE = 48 * 1024
 const GEAR_CONTINUATION_BASE = 1_000_000
 const gearCandidateFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned', 'location', 'source', 'sourceKind',
-  'current_unknown', 'needsLevel', 'quest', 'questState', 'origin', 'forever_verified',
+  'clientSource', 'current_unknown', 'needsLevel', 'quest', 'questState', 'origin', 'forever_verified',
   'stats', 'suffixID', 'suffixName', 'setID', 'setName'])
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
 
@@ -308,7 +308,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     })
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
-    if (!at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
+    if ((v.why && out.leveling) || !at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
       stamp.why = token(v.why) || token(v.reason) || (!at ? 'No recorded source timestamp' : NULL_REASON)
     }
     return Object.fromEntries([...entries, ...Object.entries(stamp)])
@@ -532,7 +532,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
       if (normalized.assumptions) {
         const {prices, reagents, shoppingList, ...required} = normalized.assumptions
-        normalized.assumptions = required
+        normalized.assumptions = {...required, auctionHouseCut: 'Faction 5%', neutralAuctionHouse: 'Neutral 15%. Faction reagent prices.',
+          deposit: 'Loss counted in sell recommendations only.'}
+        if (normalized.bank?.as_of) normalized.assumptions.bank = 'Retrieve banked reagents.'
       }
       normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, 19_900, true)
       const focused = normalized.sellRecommendations

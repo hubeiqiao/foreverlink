@@ -44,5 +44,7 @@ export async function readWuxianTool(name, args, fetchImpl) {
   if (reply?.jsonrpc !== '2.0' || reply.id !== 1 || reply.error || reply.result?.isError || typeof part?.text !== 'string') {
     throw Error('Invalid Wuxian tool response')
   }
+  // fetch with format=markdown returns a raw text block. The index tools return JSON.
+  if (name === 'fetch' && args.format === 'markdown') return part.text
   return JSON.parse(part.text)
 }

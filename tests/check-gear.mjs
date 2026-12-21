@@ -144,7 +144,7 @@ test('Equipment and character views report applied enchants, names and capture p
   const state = {characters: {[id]: {sections: {equip: {
     source: 'general.log', eventTime: at, data: {items: [
       [1, 280019], [2, 280009, {name: '试验项链'}], [7, 500, {enchant: 8488, name: 'Fixture Legs', enchantText: '+8 Fixture Power'}],
-      [8, 280017, {name: 'Incorrect fallback'}], [9, 501, {enchant: 1887, name: 'Fixture Cuffs', cur: 30, max: 40}],
+      [8, 280017, {name: 'Captured Boots'}], [9, 501, {enchant: 1887, name: 'Fixture Cuffs', cur: 30, max: 40}],
       [10, 502, {enchant: 8206, name: 'Fixture Gloves'}], [11, 503, {name: 'Fixture Ring'}],
       [15, 10249, {name: 'Fixture Cloak', displayName: 'Fixture Cloak of the Monkey', suffixID: -15, enchantUnknown: true}],
       [17, 504, {name: 'Fixture Held Item', equipLoc: 'INVTYPE_HOLDABLE'}],
@@ -179,7 +179,7 @@ test('Equipment and character views report applied enchants, names and capture p
   assert.equal(current.find(row => row.item === 505).enchant.name, 'Fixture Scope')
   assert.equal(current.find(row => row.item === 502).enchant.name, 'Fixture Greater Agility')
   assert.equal(current.find(row => row.item === 506).enchant, undefined)
-  assert.equal(current.find(row => row.item === 280017).name, 'Catalog Boots')
+  assert.equal(current.find(row => row.item === 280017).name, 'Captured Boots')
   assert.equal(current.find(row => row.item === 280017).enchant, 'none')
   const value = read('equipment', {view: 'value'})
   assertSuffix(value.equipment.find(row => row.id === 10249))
@@ -267,7 +267,7 @@ test('Owned sets count distinct pieces across equipped, bags and bank and show o
     bank: {eventTime: at - 20, data: {items: [[901, 1], [903, 1]]}},
   }
   const itemSets = {9991: {name: 'Fixture Set', items: [901, 902, 903],
-    verified: true, source: 'Fixture catalog', bonuses: [[2, '+7 Agility'], [3, '+2% Hit']]},
+    verified: true, source: 'https://endgametools.com/en/wow-forever/items/901', bonuses: [[2, '+7 Agility'], [3, '+2% Hit']]},
   9992: {name: 'Fixture Unknown', items: [950], verified: false, bonuses: [[2, '+99 Agility']]}}
   const input = assembleState(snapshot, projectLive({characters: {[id]: {sections}}}), {...db, itemSets})
   const {sets} = callTool('gear_upgrades', {slot: 'head'}, input, at + 1).structuredContent
@@ -277,6 +277,10 @@ test('Owned sets count distinct pieces across equipped, bags and bank and show o
   assert.deepEqual(known.bonuses.map(row => [row.threshold, row.effect, row.active]), [[2, '+7 Agility', false], [3, '+2% Hit', false]])
   assert.equal(unknown.verified, false)
   assert.equal(unknown.bonuses[0].effect, undefined)
+  input.db.itemSets[9991].source = 'Classic fixture'
+  const [untrusted] = callTool('gear_upgrades', {slot: 'head'}, input, at + 1).structuredContent.sets
+  assert.equal(untrusted.verified, false)
+  assert.equal(untrusted.bonuses[0].effect, undefined)
 })
 
 test('A newer BagBrother save keeps bank stats for matching variants with their original timestamp', () => {

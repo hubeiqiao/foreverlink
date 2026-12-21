@@ -174,7 +174,7 @@ function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, s
   const sellThrough = !auction ? null : resolved >= 5
     ? (sale.sellThroughRate < 0.5 ? 'low_observed_sell_through' : 'observed')
     : historyDays < 3 ? 'limited_history' : 'unmeasured'
-  return {id, name: (zh ? db?.items?.[id]?.zn || names[id] || name : englishItem(db, id, names[id], name)) || null, count, vendorCopper, ahCopper, sellThrough}
+  return {id, name: (zh ? name || names[id] || db?.items?.[id]?.zn : englishItem(db, id, name, names[id])) || null, count, vendorCopper, ahCopper, sellThrough}
 }
 
 function totals(rows, rateEligible = true) {

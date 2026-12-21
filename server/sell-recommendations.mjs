@@ -3,7 +3,7 @@
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
-import {REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
+import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
   referenceLookup, withReferenceHistory} from './reference-prices.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_SOURCE,
   SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
@@ -193,7 +193,7 @@ function replacement(plan, ctx, book, mats, quantity) {
     makes: plan.product.perCraft, incomplete: !plan.reagentsComplete,
     makers, stock: () => ({total: 0}), itemName, recipeName, book, auctionCost,
     recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}),
-    vendorPrice: id => facts[id]?.buy, vendorStamp: {src: 'DungeonsForeverProf vendor catalog', as_of: null}})
+    vendorPrice: id => facts[id]?.buy, vendorStamp: {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
 }
 
 function craftCost(plan, ctx, book) {
@@ -318,9 +318,9 @@ export function compactSell(block, limit = 19_900, lean = false) {
   const sections = ['stable', 'opportunities', 'risks', 'impactChains', 'researchHints']
   const compact = {...block, marketEvents: [], items: []}
   if (lean) {
-    compact.guidance = 'Expected is hypothetical. Verify prices. Stable uses 5 profitable days in 7 or the labeled 60-day proxy.'
-    compact.turnover = 'Own sales or estimated movement capped at 3/day. Removals include cancellations.'
-    compact.basis = 'Copper after cut and deposits. Minimum 50 silver/day. Local lows, then region. Recheck 12–24h scans.'
+    compact.guidance = 'Estimates. Stable needs 5/7 profitable days or a 60d proxy.'
+    compact.turnover = 'Own sales or estimates (max 3/day). Includes cancellations.'
+    compact.basis = 'Net copper. Min 50s/day. Recheck 12–24h scans.'
   }
   for (const key of sections) compact[key] = []
   let remaining = limit - size(compact) - 32
@@ -573,9 +573,9 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
     }
     if (bestCraft) crafts.push(bestCraft)
     if (best) {
-      best.vendor = {sellCopper: facts[item]?.sell ?? null, src: 'DungeonsForeverProf vendor catalog', as_of: null,
+      best.vendor = {sellCopper: facts[item]?.sell ?? null, src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null,
         ...facts[item]?.sellStamp}
-      if (best.vendor.as_of == null) best.vendor.why = 'Catalog price with no capture time.'
+      if (!facts[item]?.sellStamp) best.vendor.why = 'Catalog price with no capture time.'
       ranked.push(best)
     }
   }
@@ -979,7 +979,8 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate) {
     guidance: 'Stable requires 5 positive days in 7 or an explicit current vs 60-day proxy. Check prices before posting. Expected effects are hypotheses. Observed changes do not establish causation.',
     basis: 'Copper per unit after cut and deposit risk. Minimum 50 silver/day. Local daily lows first, current inputs for missing days, then regional history. Recheck saved scans over 12h. Exclude at 24h.',
     turnover: 'Weekly own sales, else discounted removals or unit drops (including cancellations), then region volume. Cap non-personal estimates at 3/day.',
-    ...(region !== 'CN' && (trends.size || data.archive.size) ? {credit: REFERENCE_CREDIT, link: REFERENCE_LINK} : {}),
+    ...(region !== 'CN' && (trends.size || data.archive.size) ? {credit: REFERENCE_CREDIT, link: REFERENCE_LINK,
+        regionScope: referenceScope(ctx.reference.region), regionAsOf: ctx.reference.updatedAt} : {}),
     stable:topStable, opportunities:topOpportunities, risks:topRisks, changesBasis: graph.changesBasis,
     impactChains, researchHints, items:checked}
 }

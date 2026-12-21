@@ -148,7 +148,7 @@ function place(db, ref, L) {
   }
   for (const i of ref.item || []) {
     const e = db.items?.[i]
-    if (e) out.push({item: L.name(e), droppedBy: (e.d || []).map(n => db.npcs?.[n]).filter(Boolean).map(x => ({npc: L.name(x), zone: L.zone(x.at?.[0])}))})
+    if (e) out.push({item: L.name(e), ...classicOrigin, droppedBy: (e.d || []).map(n => db.npcs?.[n]).filter(Boolean).map(x => ({npc: L.name(x), ...classicOrigin, zone: L.zone(x.at?.[0])}))})
   }
   return out.slice(0, 4)
 }
@@ -165,9 +165,19 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const liveChar = live?.characters?.[id] || null
   const logSec = liveChar?.sections?.quests
-  const inLog = new Map((logSec?.data?.quests || []).map(q => [q.id, q]))
+  const inLog = new Map((logSec?.data?.quests || []).map(q => [q.id ?? q.questID, q.id == null ? {...q, id: q.questID} : q]))
   const term = String(args.quest || '').trim().toLowerCase()
   const numeric = /^\d+$/.test(term) ? Number(term) : null
+  const client = db?.foreverQuests ?? {}
+  if (Object.keys(client).length) {
+    const quests = {...db.quests}
+    for (const [id, fact] of Object.entries(client)) {
+      const row = quests[id] ?? {}
+      quests[id] = {...row, n: row.n || fact.name, zn: fact.name, l: fact.level ?? row.l, rl: fact.minLevel ?? row.rl,
+        ...(fact.objective ? {o: fact.objective, zo: fact.objective} : {})}
+    }
+    db = {...db, quests}
+  }
   const hasQuestDb = Object.keys(db?.quests ?? {}).length > 0
   const active = [...inLog.values()].filter(q => !blockedQuest(q.id, q.title) && !blockedInstance(q.zone))
   const exact = numeric ? inLog.get(numeric) : active.find(q => q.title?.toLowerCase() === term)
@@ -307,10 +317,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const steps = order.map(q => {
     const d = Q[q]
     let state
-    if (logOnly && q === target) state = logState(logged)
+    if (inLog.has(q)) state = logState(inLog.get(q))
     else if (isDone(q)) state = 'done'
     else if ((d.ex || []).some(isDone)) state = 'skipped_other_branch'
-    else if (inLog.has(q)) state = inLog.get(q).complete || inLog.get(q).readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
     else if (!completionObserved) state = 'unknown'
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
@@ -330,14 +339,20 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     const locations = order.length === 1 || (q === target && inLog.has(q))
       ? {pickUpFrom: place(db, d.s, L), turnInTo: place(db, d.f, L)} : {}
     const zone = L.zone(d.z) ?? locations.turnInTo?.[0]?.zone ?? locations.pickUpFrom?.[0]?.zone ?? null
-    return {...(logOnly && q === target ? {origin: 'live-game', ...logProgress(logged)} : classicOrigin), quest: q, name: L.name(d), level: d.l, minLevel: d.rl, zone, state, ...locations,
+    const log = inLog.get(q)
+    const name = (log?.title && (useZh === /[\u3400-\u9fff]/.test(log.title)) && log.title) || L.name(d) || log?.title
+    return {...(logOnly && q === target ? {origin: 'live-game'} : classicOrigin), quest: q, name, level: log?.level ?? d.l,
+      minLevel: d.rl, zone: L.zone(log?.zone) ?? zone, state, ...locations,
+      ...(client[q] ? {clientSource: client[q].source,
+        ...(client[q].requirements && !log?.objectives?.length ? {requirements: client[q].requirements} : {})} : {}),
+      ...(log ? {progressSource: 'ForeverLink/quests', ...logProgress(log)} : {}),
       ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
       ...(note ? {note} : {})}
   })
   const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
     const d = Q[s.quest]
     const log = inLog.get(s.quest)
-    return {...s, objective: L.objective(d),
+    return {...s, objective: log?.objectiveSummary || (log?.objectives?.length ? undefined : L.objective(d)),
       ...(s.state === 'available' || s.state === 'needs_level' ? {pickUpFrom: place(db, d.s, L)} : {}),
       turnInTo: s.turnInTo ?? place(db, d.f, L),
       ...(log ? logProgress(log) : {})}
@@ -353,7 +368,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     rule: 'Only quests marked offered_this_week can be picked up this week. Never suggest the others.',
   }))(weekly(rotating))
   return {
-    character: id, level: me.level, target: {quest: target, name: L.name(Q[target])},
+    character: id, level: me.level, target: {quest: target, name: steps.find(s => s.quest === target)?.name ?? L.name(Q[target])},
     ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: L.name(Q[q]), level: Q[q].l}))} : {}),
     doneCount: steps.filter(s => s.state === 'done').length, stepCount: steps.length,
     ...(weeklyRotation ? {weeklyRotation} : {}),

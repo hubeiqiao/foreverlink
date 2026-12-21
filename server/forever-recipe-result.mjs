@@ -3,6 +3,8 @@ import {buildCompactResult, expandProvenance} from './evidence.mjs'
 import {auctionCost, englishItem, priceBook, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
 import {recipeKey} from './market-impact.mjs'
+import {factMarketLimits, factRequest, withClientFacts} from './forever-facts.mjs'
+import {levelingRequest, levelingShortlist} from './leveling.mjs'
 import {enchantRequest} from './enchant-options.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
 
@@ -83,7 +85,8 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
     const missing = cost(item, toBuy)
     const name = args.lang === 'en' ? englishItem(db, item, snapshot?.auctionItems?.itemNames?.[item], row.name) || row.name : row.name
     return {...row, name, need, toBuy, have: {total: stock.observedTotal, bags: stock.bags, bank: stock.bank, mail: stock.mail},
-      stockStatus: stock.status, unitCost: all ? {copper: all.copper / need, source: all.source} : null, auction: book[item] ?? null,
+      stockStatus: stock.status, unitCost: all ? {copper: all.copper / need, source: all.source,
+        ...(all.source === 'vendor' ? {note:'DungeonsForeverProf catalog price unverified for Forever.'} : {})} : null, auction: book[item] ?? null,
       costForNeed: all?.copper ?? null, costForMissing: missing?.copper ?? null}
   })
   const total = field => reagents.every(row => row[field] !== null) ? reagents.reduce((sum, row) => sum + row[field], 0) : null
@@ -95,13 +98,35 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
 
 // Keep the regular read path authoritative for captured recipes and owner inventory.
 export async function withForeverRecipe(call, load, name, args, input, now = Date.now() / 1000, options = {}) {
+  if (load && levelingRequest(name, args)) {
+    const lookup = {}
+    const original = call(name, args, {...input, levelingLookup: lookup}, now, options)
+    if (!lookup.missing?.length) return original
+    const cn = (input.snapshot?.region ?? input.live?.region)?.toUpperCase() === 'CN'
+    // Keep rank, goal, names and the learned roster local to this account.
+    const useGuide = lookup.profession && lookup.rows.length > 1
+    const plan = useGuide ? await load({levelingGuide: lookup.profession}).catch(() => null) : null
+    const guide = !lookup.skillLine || plan?.guide?.skillLine === lookup.skillLine ? plan?.guide : null
+    const requestLimit = plan?.requestLimit ?? (useGuide ? 9 : 10)
+    const ids = levelingShortlist(lookup, guide, (cn ? 7 : 10) - (useGuide ? 1 : 0))
+    const ranges = await load({...ids, cn, requestLimit}).catch(() => null)
+    return call(name, args, {...input, levelingRanges: {...ranges, guide}}, now, options)
+  }
   const original = call(name, args, input, now, options)
-  if (load && name === 'gear_upgrades' && original.structuredContent.enchants) {
-    const request = enchantRequest(original.structuredContent.enchants, input)
-    if (!request) return original
-    const enchantCatalog = await load(request).catch(() => null)
-    if (!enchantCatalog) return original
-    return call(name, args, {...input, enchantCatalog}, now, options)
+  if (load) {
+    const out = original.structuredContent
+    const request = name === 'gear_upgrades' && out.enchants ? enchantRequest(out.enchants, input) : null
+    const factIds = factRequest(name, args, out)
+    if (request || (factIds.length && !eligibleForFallback(name, args, out, input))) {
+      const catalog = await load({...request, factIds}).catch(() => null)
+      let result = original
+      if (catalog && (request || catalog.facts?.length)) {
+        const enriched = withClientFacts(input, catalog.facts)
+        result = call(name, args, request ? {...enriched, enchantCatalog: catalog} : enriched, now, options)
+      }
+      if (!request) factMarketLimits.set(result, 10 - factIds.length)
+      return result
+    }
   }
   if (!load || !isRecipeRead(name)) return original
   const {owner, snapshot, db} = input

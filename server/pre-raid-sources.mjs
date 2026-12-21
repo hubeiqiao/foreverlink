@@ -24,7 +24,19 @@ const unknownDrop = /^(?:(?:boss\s*)?(?:drop|loot)|(?:首[领領]|物品)?掉落
 const pattern = /^(?:pattern|plans|schematic|design|recipe|formula|图样|设计图|结构图|配方|公式)\s*[:：]\s*(.+)$/i
 const normalized = value => value.trim().toLowerCase()
 
-export function preRaidSources(db, gear, snapshot, character, saved, armoryFaction) {
+// A created item or a quest reward pushed into bags is not a drop.
+export function observedDrops(character) {
+  const rows = new Map()
+  for (const {kind, data, eventTime} of character?.events ?? []) {
+    if (kind !== 'loot' || !data?.id || !data.instance || (data.origin && data.origin !== 'loot')) continue
+    if (rows.has(data.id) && rows.get(data.id).at >= eventTime) continue
+    rows.set(data.id, {instance: data.instance, at: eventTime ?? 0, src: 'ForeverLink/loot',
+      as_of: eventTime > 0 ? new Date(eventTime * 1000).toISOString() : null})
+  }
+  return rows
+}
+
+export function preRaidSources(db, gear, snapshot, character, saved, armoryFaction, drops = observedDrops(character)) {
   const sections = character?.sections
   const faction = side(sections?.player?.data?.faction) ?? side(saved?.faction) ?? side(armoryFaction)
   const raids = new Set(), dungeons = new Set()
@@ -52,8 +64,14 @@ export function preRaidSources(db, gear, snapshot, character, saved, armoryFacti
   for (const {kind, data} of character?.events ?? []) {
     if (kind !== 'loot' || !data?.id) continue
     if (data.name) observedNames.set(data.id, data.name)
-    if (raid(data.instance)) raidItems.add(data.id)
-    else if (dungeon(data.instance)) dungeonItems.add(data.id)
+  }
+  const observedDungeon = id => dungeon(drops.get(id)?.instance)
+  for (const [id, {instance}] of drops) {
+    if (raid(instance)) raidItems.add(id)
+    else if (dungeon(instance)) {
+      raidItems.delete(id)
+      dungeonItems.add(id)
+    }
   }
   const rewards = new Map(), requirements = new Map()
   for (const [quest, row] of Object.entries(snapshot?.quest_rewards ?? {})) {
@@ -84,6 +102,7 @@ export function preRaidSources(db, gear, snapshot, character, saved, armoryFacti
   }
   const raidName = name => raidText(name) || (raidPatterns.size > 0 && raidPatterns.has(normalized(name)))
   const raidItem = id => {
+    if (observedDungeon(id)) return false
     const item = db?.items?.[id]
     return raidItems.has(id) || raidText(gear?.items?.[id]?.[7]) || raidText(db?.names?.gearSources?.[id]) ||
       names(id).some(raidName) || (item?.d?.length > 0 && item.d.every(raidNpc))
@@ -120,6 +139,7 @@ export function preRaidSources(db, gear, snapshot, character, saved, armoryFacti
     return blocked
   }
   return (item, label, quest) => {
+    if (observedDungeon(item)) return 'drop'
     if (raidItem(item)) return null
     const labels = [label, gearSource(db, item, label)].filter(Boolean)
     if (labels.some(raidText)) return null

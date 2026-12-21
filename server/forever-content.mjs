@@ -94,6 +94,6 @@ export function guardForever(value) {
     return checked === undefined ? [] : [[field, checked]]
   }))
   const namedInstance = ['instance', 'raid', 'dungeon'].map(field => safe[field]).find(name => typeof name === 'string')
-  if (namedInstance) safe.forever_verified = verifiedInstance(namedInstance)
+  if (namedInstance && safe.forever_verified == null) safe.forever_verified = verifiedInstance(namedInstance)
   return safe
 }

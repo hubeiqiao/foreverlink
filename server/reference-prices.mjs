@@ -4,7 +4,8 @@
 export const REFERENCE_SOURCE = 'TradeSkillMaster'
 export const REFERENCE_CREDIT = 'Pricing data from TradeSkillMaster'
 export const REFERENCE_LINK = 'https://tradeskillmaster.com'
-export const REFERENCE_NOTE = 'Region-wide TradeSkillMaster market value, not a current listing.'
+export const REFERENCE_NOTE = 'WoW Forever region-wide TradeSkillMaster market value, not a current listing.'
+export const referenceScope = region => `WoW Forever ${region} region value, separate from own scans and CN listings.`
 export const REFERENCE_REGIONS = ['US', 'EU']
 export const REFERENCE_OBJECT = 'reference-prices'
 export const USER_AGENT = 'ForeverLink (+https://github.com/hubeiqiao/foreverlink)'
@@ -362,7 +363,7 @@ export function referenceLookup(source, now = Date.now() / 1000, limit = MAX_REF
     if (!peek) shown.add(key)
     return values
   }
-  const header = () => ({source: REFERENCE_SOURCE, region, updatedAt: doc.updatedAt, as_of: doc.updatedAt, ageHours,
+  const header = () => ({source: REFERENCE_SOURCE, region, scope: referenceScope(region), updatedAt: doc.updatedAt, as_of: doc.updatedAt, ageHours,
     ...(ageHours > STALE_AFTER_HOURS ? {stale: true} : {}), credit: REFERENCE_CREDIT, link: REFERENCE_LINK})
   const end = usable ? dayNumber(doc.updatedAt) : null
   const itemHistory = (item, days = REFERENCE_HISTORY_DAYS) => {
@@ -384,6 +385,11 @@ export function referenceLookup(source, now = Date.now() / 1000, limit = MAX_REF
   }
   return {
     get used() { return shown.size > 0 },
+    get region() { return region },
+    stamp(item) {
+      const values = row(item, true)
+      return values && {source: REFERENCE_SOURCE, scope: referenceScope(region), region, as_of: values.as_of ?? doc.updatedAt}
+    },
     get updatedAt() { return usable ? doc.updatedAt : null },
     regionTrend(item) {
       const values = row(item)
@@ -411,7 +417,7 @@ export function referenceLookup(source, now = Date.now() / 1000, limit = MAX_REF
       const values = row(item)
       if (!values) return null
       const {historical, ...rest} = values
-      return {source: REFERENCE_SOURCE, ...rest, ...(fresh(quote) ? {} : {note: REFERENCE_NOTE})}
+      return {source: REFERENCE_SOURCE, region, scope: referenceScope(region), as_of: doc.updatedAt, ...rest, ...(fresh(quote) ? {} : {note: REFERENCE_NOTE})}
     },
     // Region-wide units sold per day, for turnover estimates. peek reads it for ranking without counting it as shown;
     // anything returned to the player must be read without peek so it counts toward the per-call cap.

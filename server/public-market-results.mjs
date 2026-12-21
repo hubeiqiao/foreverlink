@@ -1,9 +1,10 @@
 import {fullScan, priceBook, recipeSets} from './live-tools.mjs'
+import {factMarketLimits} from './forever-facts.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
 import {enchantPriceRequest} from './enchant-options.mjs'
 import {preRaidQuery} from './pre-raid.mjs'
 import {sellQuery} from './sell-recommendations.mjs'
-import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup} from './reference-prices.mjs'
+import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup, referenceScope} from './reference-prices.mjs'
 import {
   AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_CREDIT, PUBLIC_AUCTION_SOURCE,
   auctionDemand, auctionScanSample, unpackAuctionSummary, validAuctionItem,
@@ -13,7 +14,7 @@ import {CN_AUCTION_CREDIT, CN_AUCTION_MAX_AGE, CN_AUCTION_SOURCE, CN_AUCTION_STA
 
 const estimateNote = 'Prefer a newer own scan for the same house. Otherwise cite the public snapshot and its age. ' +
   'Removed quantity is an estimate of listings removed before possible expiry, including cancellations. It bounds sales among those removals. ' +
-  'Days of supply uses TradeSkillMaster region-wide daily sales and is an estimate. Prices are buyout copper per unit.'
+  'Days of supply uses dated WoW Forever regional sales when available. Prices are buyout copper per unit.'
 // No input parameter selects a house: ChatGPT caches tool schemas, and the player's own scan is the evidence.
 const assumedNote = 'A house marked assumed is the Normal ruleset house for the player’s side, because no scan has identified ' +
   'the player’s own house yet. If the player is on another ruleset (PvP, Hardcore, RP or RP-PvP), say these quotes may be ' +
@@ -106,6 +107,7 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
   if (args.house !== 'neutral' && keys.length) {
     const scan = fullScan(live, input.snapshot, char, 'faction')
     const [market] = await load({region: 'cn', keys, items, owner: input.owner,
+      requestLimit: priceRequest(result)?.requestLimit ?? factMarketLimits.get(result),
       scans: {faction: auctionScanSample(scan, now)}}).catch(() => [])
     const slot = market ?? wuxianAuctionSlot(keys[0])
     const selection = market?.selection ?? 'assumed'
@@ -154,7 +156,7 @@ async function withListedGear(query, result, input, char, live, region, faction,
   const items = query.ids.filter(validAuctionItem)
   if (!keys.length || !items.length) return result
   const scan = fullScan(live, input.snapshot, char, 'faction')
-  const markets = await load({keys, items, gear: true, days: 0, ...(cn ? {region: 'cn'} : {}),
+  const markets = await load({keys, items, gear: true, days: 0, ...(cn ? {region: 'cn', requestLimit: factMarketLimits.get(result)} : {}),
     owner: input.owner, market: char?.auctionMarket, scans: {faction: auctionScanSample(scan, now)}})
   const market = markets.find(m => m.house === 'faction' && m.selection === 'detected from your scan' &&
     m.ownScanAgrees !== false && m.region?.toLowerCase() === region.toLowerCase())
@@ -246,7 +248,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
         if (Math.abs(values.minUnitPrice - own.copper) <= own.copper * .2) agreed++
       }
       rows.push({item, ...values, ...ownObservation(scanAt, own, market.house, market.observedAt, now, assumed),
-        ...(daysOfSupply !== null ? {daysOfSupply} : {}), ...(history ? {history} : {})})
+        ...(daysOfSupply !== null ? {daysOfSupply, salesAsOf: tsm.stamp(item).as_of} : {}), ...(history ? {history} : {})})
     }
     if (rows.length) sources.push({house: market.house, label: market.label + ' (' + market.selection + ')',
       mapping: market.mapping, selection: market.selection, region: market.region.toUpperCase(),
@@ -260,7 +262,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
     ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote +
       (sources.some(house => house.ownScan) ? ' ' + ownScanNote : '') +
       (sources.some(house => house.ownScanAgrees === false) ? mismatchNote : '')} : {}),
-    ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, credit: REFERENCE_CREDIT,
+    ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, region: tsm.region, scope: referenceScope(tsm.region), credit: REFERENCE_CREDIT,
       link: REFERENCE_LINK, as_of: tsm.updatedAt}} : {})}
   if (sell) return query.render(sell, {...header, houses: sources})
   result = applyPlanPrices(result, header, sources)

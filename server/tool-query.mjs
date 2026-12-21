@@ -1,7 +1,7 @@
 import {describeCharacter, characterObservation, identityWarning} from './character-records.mjs'
 import {addAddonHints} from './addon-hints.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
-import {classicOrigin, guardForever} from './forever-content.mjs'
+import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
@@ -308,9 +308,23 @@ export function query(d, name, a = {}) {
 
 export const needsNews = new Set(['official_news', 'gear_upgrades', 'raid_ready', 'loadout_audit', 'whoami'])
 export const needsEquipmentNames = new Set(['gear_upgrades', 'upgrade_per_gold', 'character', 'loadout_audit'])
-const classicViews = new Set(['whoami', 'character', 'summary', 'quest_chain', 'quests', 'attunements',
-  'gear_upgrades', 'upgrade_per_gold', 'next_steps', 'reputation_plan', 'loadout_audit', 'pvp_status',
-  'my_combat', 'raid_combat', 'income', 'farm_report', 'dungeon_log', 'craft_plan', 'vendor_flips', 'professions', 'net_worth'])
+// Scope warnings to the imported fields. A learned recipe, observed tooltip
+// or actual sale must never inherit a Classic origin from another field.
+const catalogHints = {
+  quest_chain: 'QuestieDB chain, access, drops and coordinates',
+  quests: 'QuestieDB translations', attunements: 'Attune progress, costs, keys and Wowhead IDs',
+  next_steps: 'Addon rewards, requirements, locations, gear and Attune steps',
+  reputation_plan: 'Addon reputation rewards, turn-ins and locations',
+  gear_upgrades: 'Addon gear levels, proficiency, ranks, sources, enchant IDs and quest links',
+  upgrade_per_gold: 'Addon gear levels, proficiency and gains',
+  loadout_audit: 'Addon gear, spell and training suggestions',
+  raid_ready: 'Addon pet and gear suggestions', pvp_status: 'Addon rank thresholds',
+  character: 'Addon names, saved vendor tables and Attune steps',
+  professions: 'Addon translations and vendor prices', craft_plan: 'Addon names, vendors, binds, locations and Classic deposits',
+  vendor_flips: 'Addon vendor tables and binding rules', net_worth: 'Addon vendor tables and binding rules',
+  price: 'Addon vendor prices', my_auctions: 'Addon vendor prices and Classic deposit assumptions', farm_report: 'Addon vendor prices and supply IDs',
+}
+const localized = new Set(['whoami','summary','my_combat','raid_combat','income','farm_report','dungeon_log','talents'])
 
 export function executeTool(name, args, input, now = Date.now() / 1000) {
   const id = args.id ?? input.owner ?? defaultCharacter(input.live, input.snapshot)
@@ -327,9 +341,11 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     ...(input.news?.checkedAt ? {feed_as_of: new Date(input.news.checkedAt).toISOString()} : {})}
   const reference = referenceLookup(input.referencePrices, now)
   const out = queryTool(name, args, input, now, reference)
-  if (reference.used) input.referenceAsOf = reference.updatedAt
+  if (reference.used) Object.assign(input, {referenceAsOf: reference.updatedAt, referenceRegion: reference.region})
   else delete input.referenceAsOf
   if (!compact && (applyArmory(name, out, input.armory, args) || (name === 'armory' && input.armory?.status === 'known'))) input.armoryUsed = true
+  const fact = input.db?.foreverItems?.[out.item ?? Number(args.item)]
+  if (fact && ['inventory_lookup','price','price_history'].includes(name)) out.foreverItem = fact
   const result = guardForever(out) ?? {status: 'not_in_forever', forever_verified: false}
   if (name !== 'armory' && name !== 'whoami' && input.armory?.status === 'known' &&
       Object.hasOwn(input.armory, 'ageHours') && (input.armoryUsed || out.src === 'armory')) {
@@ -352,7 +368,9 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   if (result.preRaid) bindPreRaid(out.preRaid, result.preRaid)
   if (result.sellRecommendations) bindSellPage(out.sellRecommendations, result.sellRecommendations)
   if (result.leveling && alternativeItems.has(out.leveling)) alternativeItems.set(result.leveling, alternativeItems.get(out.leveling))
-  return {...result, ...(!capturedProgress && (!compact || compact === 'cost') && classicViews.has(name) && !result.origin && result.status !== 'not_in_forever' ? classicOrigin : {}),
+  const hint = !capturedProgress && (!compact || compact === 'cost') && result.status !== 'not_in_forever' &&
+    (catalogHints[name] ?? (localized.has(name) && input.db?.names && 'Addon translations'))
+  return {...result, ...(hint ? {catalogNote: hint + ' are unverified for Forever.'} : {}),
     ...(news ? {recent_changes: news.changes} : {})}
 }
 
@@ -372,7 +390,9 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
     return {id, name: typeof name === 'string' ? Array.from(name.slice(0, 200)).slice(0, 100).join('') : null,
       ...(mail ? mailItem(held.get(id)) : {count: held.get(id)})}
   })
-  return {items, count, truncated: end < count, ...(end < count ? {nextOffset: end} : {}),
+  return {items, count, truncated: end < count,
+    ...(items.some(row => names.provenance(row.id).nameSource?.includes('Wowhead')) ?
+      {nameNote: 'Wowhead Classic fishing aliases are unverified for Forever.'} : {}), ...(end < count ? {nextOffset: end} : {}),
     ...(mail && capture.money ? {money: capture.money} : {}),
     ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
     ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
@@ -535,7 +555,7 @@ function priceNow(d, live, args, now, db, reference) {
     const h = /^\d+$/.test(args.item) ? history() : null
     const regionReference = h?.regionReference
     return {...saved, itemRecognized: true,
-      ...(h ? {houses: quotes(h), warnings: h.warnings ?? [], deposits: deposits(Number(args.item)), depositNote} : {}),
+      ...(h ? {...h.nameEvidence, houses: quotes(h), warnings: h.warnings ?? [], deposits: deposits(Number(args.item)), depositNote} : {}),
       ...priceHistoryPointer(live, d, args, Number(args.item), now), ...(regionReference ? {regionReference} : {})}
   }
   const h = history()
@@ -547,7 +567,7 @@ function priceNow(d, live, args, now, db, reference) {
   // separate from the two house-specific scans, just as for an ID lookup.
   const minimum = h.series?.['house-unknown']?.latest
   const known = !!minimum || Object.values(houses).some(Boolean)
-  return {item: h.item, name: h.name, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
+  return {item: h.item, name: h.name, ...h.nameEvidence, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
     ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day} : {}),
     deposits: deposits(h.item), depositNote,
     ...priceHistoryPointer(live, d, args, h.item, now),

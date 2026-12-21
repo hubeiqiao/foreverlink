@@ -73,7 +73,7 @@ async function upload(requests) {
 
 const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
 for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35',
-  'v0.4.36', 'v0.4.44', 'v0.4.45', 'current']) {
+  'v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'current']) {
   test(tag + ' carries current addon observations through the Worker', async () => {
     const batch = tag === 'current' ? current : run(tag)
     if (tag === 'v0.4.34') {

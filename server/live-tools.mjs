@@ -56,7 +56,7 @@ export function recipeNamer(snapChar, args, db) {
   const bySpell = new Map(saved.filter(r => r.spell != null).map(r => [r.spell, r.name]))
   return x => {
     const id = x.id ?? x.spell
-    return english(db?.names?.recipes?.[id], bySpell.get(id), db?.names?.spells?.[id], x.name,
+    return english(x.name, bySpell.get(id), db?.names?.recipes?.[id], db?.names?.spells?.[id],
       byKey(db?.names?.recipeAliases, x.name), knownRecipeName(id)) || x.name || x.nameZh
   }
 }
@@ -504,13 +504,13 @@ export function itemNames(c, snapChar, args = {}, questdb = null, base = {}) {
   for (const [k, v] of Object.entries(snapChar?.savedRecipes?.itemNames || {})) {
     if (!names[k] || (!zh(args) && (english(v) || !english(names[k])))) names[k] = v
   }
+  if (zh(args)) Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
   // Live names come in the game client's locale: in English answers they only fill gaps.
   const put = (id, name) => { if (name && (zh(args) || !/[\u3400-\u9fff]/.test(name) || !names[id])) names[id] = name }
   for (const p of c?.sections?.prices?.data?.prices || []) put(p.id, p.name)
   for (const e of c?.events || []) if (e.kind === 'loot') put(e.data?.id, e.data?.name)
   if (zh(args)) {
-    for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] = e.zn
-    Object.assign(names, snapChar?.savedRecipes?.itemNamesZh || {})
+    for (const [i, e] of Object.entries(questdb?.items || {})) if (e.zn) names[i] ||= e.zn
   } else {
     for (const [i, name] of Object.entries(snapChar?.savedRecipes?.itemNamesZh || {})) names[i] ||= name
   }
@@ -756,7 +756,10 @@ function marketDrops(live, id, house, item, since, now) {
 const round2 = n => Math.round(n * 100) / 100
 // A region rate in an answer counts toward the per-call reference cap; past the cap it is withheld and marked.
 function regionShown(row, item, reference) {
-  if (reference?.soldPerDay(item) != null) return
+  if (reference?.soldPerDay(item) != null) {
+    row.regionSales = reference.stamp(item)
+    return
+  }
   if (row.salesBasis === 'region_reference') row.salesPerDay = row.profitPerDayCopper = null
   delete row.regionSoldPerDay
   row.regionWithheld = true
@@ -945,9 +948,22 @@ export function inventoryNames(snapshot, char, current, db, lang) {
     seen[id] ||= detail?.name || detail?.displayName
   }
   const gear = db?.gear?.items
-  const name = id => lang === 'zh'
-    ? db?.items?.[id]?.zn || catalog?.itemNamesZh?.[id] || char?.savedRecipes?.itemNamesZh?.[id] || fishingItems[id]?.[1] || zh[id] || seen[id] || gear?.[id]?.[0] || en[id] || englishItem(db, id)
-    : englishItem(db, id, en[id], seen[id], zh[id], gear?.[id]?.[0], db?.items?.[id]?.n, db?.names?.items?.[id], fishingItems[id]?.[0])
+  const name = id => {
+    const observed = [...(captured[id] ?? []), seen[id]].filter(Boolean)
+    const local = observed.find(n => Boolean(english(n)) === (lang !== 'zh'))
+    if (local) return local
+    const client = db?.foreverItems?.[id]?.name
+    if (lang === 'zh') return client || zh[id] || db?.items?.[id]?.zn || gear?.[id]?.[0] || fishingItems[id]?.[1] || observed[0] || en[id]
+    return englishItem(db, id, en[id], seen[id], zh[id], gear?.[id]?.[0], db?.items?.[id]?.n, db?.names?.items?.[id],
+      client || fishingItems[id]?.[0]) || observed[0]
+  }
+  const provenance = id => {
+    const value = name(id)
+    if (!value) return {}
+    if (captured[id]?.has(value) || seen[id] === value) return {nameSource: 'ForeverLink in-game record'}
+    if (db?.foreverItems?.[id]?.name === value) return {nameSource: db.foreverItems[id].source.url}
+    return {nameSource: fishingItems[id]?.includes(value) ? 'Wowhead Classic (unverified for Forever)' : 'Addon catalog (unverified for Forever)'}
+  }
   // Names the player's own captures carry: suffixed display names of gear, Auctionator reads and auction records.
   const captured = {}
   const capture = (id, value) => {
@@ -965,6 +981,7 @@ export function inventoryNames(snapshot, char, current, db, lang) {
   for (const key of ['prices', 'pricesNeutral', 'pricesSaved']) {
     for (const row of current?.sections?.[key]?.data?.prices ?? []) capture(row?.id, row?.name)
   }
+  for (const e of current?.events ?? []) if (e.kind === 'loot') capture(e.data?.id, e.data?.name)
   const pending = current?.sections?.auctionPending?.data, results = current?.sections?.auctionResults?.data
   for (const row of [...(pending?.notices ?? []), ...(pending?.owned ?? []), ...(pending?.lots ?? []),
     ...(results?.items ?? []), ...(results?.pendingDeposits ?? [])]) capture(row?.item, row?.name)
@@ -992,6 +1009,11 @@ export function inventoryNames(snapshot, char, current, db, lang) {
   }
   const exactIds = key => {
     const ids = new Set()
+    for (const [id, values] of Object.entries(captured)) if ([...values].some(n => itemNameKey(n) === key)) ids.add(Number(id))
+    for (const [id, n] of Object.entries(seen)) if (itemNameKey(n) === key) ids.add(Number(id))
+    if (ids.size) return ids
+    for (const [id, value, nameKey] of allEntries()) if (nameKey === key && !fishingItems[id]?.includes(value)) ids.add(id)
+    if (ids.size) return ids
     for (const [id, , nameKey] of allEntries()) if (nameKey === key) ids.add(id)
     if (key === 'raw winter squid') ids.add(13755) // also used in docs/EXAMPLES.md
     return ids
@@ -1009,8 +1031,8 @@ export function inventoryNames(snapshot, char, current, db, lang) {
     return ids
   }
   const suggestions = term => itemNameSuggestions(itemNameKey(term), allEntries())
-    .map(row => ({item: row.item, name: safeItemName(name(row.item)) ?? row.name}))
-  return {name, matches, suggestions}
+    .map(row => ({item: row.item, name: safeItemName(name(row.item)) ?? row.name, ...provenance(row.item)}))
+  return {name, matches, suggestions, provenance}
 }
 
 const safeItemName = value => typeof value === 'string' && value.trim() ? value : null
@@ -1073,7 +1095,7 @@ export function priceHistory(live, snapshot, args, now, db, reference) {
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))
-  return {item, name: catalog.name(item) || null, series, warnings: cautions,
+  return {item, name: catalog.name(item) || null, nameEvidence: catalog.provenance(item), series, warnings: cautions,
     coverage: live?.historyCoverage?.[id] ?? null, ...(regionReference ? {regionReference} : {})}
 }
 
@@ -1100,10 +1122,23 @@ export function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
   const off = vendorDiscount(c)?.fraction || 0
   for (const [k, [sell, buy, bind]] of Object.entries({...snapshot?.auctionItems?.vendor, ...snapChar?.savedRecipes?.vendor})) facts[k] = {sell, buy: buy != null ? Math.ceil(buy * (1 - off)) : null, bop: bind === 1, bind}
-  for (const k of ['prices', 'pricesNeutral', 'pricesSaved']) for (const p of c?.sections?.[k]?.data?.prices || []) if (typeof p.vendor === 'number') {
-    const bind = facts[p.id]?.bind ?? p.bind
-    facts[p.id] = {buy: null, ...facts[p.id], bind, bop: bind === 1, sell: p.vendor,
-      sellStamp: {src: (c.sections[k].source || 'ForeverLink') + '/' + k, as_of: iso(c.sections[k].eventTime)}}
+  for (const [id, row] of Object.entries(snapshot?.foreverItems ?? {})) {
+    if (row.vendorSellCopper != null) facts[id] = {...facts[id], sell:row.vendorSellCopper,
+      sellStamp: {src: row.source.url, as_of:null, clientBuild:row.source.clientBuild}}
+  }
+  const observed = []
+  for (const k of ['pricesSaved', 'pricesNeutral', 'prices']) {
+    const section = c?.sections?.[k]
+    if (section?.data?.prices) observed.push({rows:section.data.prices, at:section.eventTime, src:(section.source || 'ForeverLink') + '/' + k})
+  }
+  for (const event of c?.events ?? []) if (event.kind === 'loot' && event.data?.id) {
+    observed.push({rows:[event.data], at:event.eventTime, src:'ForeverLink/loot'})
+  }
+  for (const {rows, at, src} of observed.sort((a,b) => (a.at ?? 0) - (b.at ?? 0))) for (const p of rows) {
+    if (!Number.isInteger(p.bind) && !Number.isSafeInteger(p.vendor)) continue
+    const fact = facts[p.id] ??= {buy:null}
+    if (Number.isInteger(p.bind) && p.bind >= 0) Object.assign(fact, {bind:p.bind, bop:p.bind === 1, bindSource:src})
+    if (Number.isSafeInteger(p.vendor) && p.vendor >= 0) Object.assign(fact, {sell:p.vendor, sellStamp:{src, as_of:iso(at)}})
   }
   return facts
 }
@@ -1124,7 +1159,9 @@ function quests(live, snapChar, args, now, questdb = null) {
     const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
     const id = q.id ?? q.questID
     const zq = questdb?.quests?.[id]
-    return {id, title: zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title), ...(zh(args) && zq?.zo ? {descriptionZh: zq.zo} : {}), level: q.level,
+    const localTitle = q.title && (zh(args) === /[\u3400-\u9fff]/.test(q.title))
+    return {id, title: localTitle ? q.title : zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title),
+      ...(zh(args) && zq?.zo && !q.objectiveSummary && !objectives.length ? {descriptionZh: zq.zo, descriptionSource: 'QuestieDB (unverified for Forever)'} : {}), level: q.level,
       zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state,
       ...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}), objectives}
   })
@@ -1322,8 +1359,8 @@ function dungeonLog(live, snapshot, args, now, db) {
   const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => {
     const data = zh(args) ? e.data : locationNames(db, e.data)
     const {id, name, count, instance} = data
-    const event = e.kind === 'loot' ? {item: id, name: zh(args) ? names[id] || name
-      : englishItem(db, id, snapshot?.auctionItems?.itemNames?.[id], names[id], name, snapshot?.auctionItems?.itemNamesZh?.[id]), count, instance} : data
+    const event = e.kind === 'loot' ? {item: id, name: zh(args) ? (name && !english(name) ? name : names[id] || name)
+      : englishItem(db, id, name, snapshot?.auctionItems?.itemNames?.[id], names[id], snapshot?.auctionItems?.itemNamesZh?.[id]), count, instance} : data
     if (!zh(args) && ['bosskill', 'encounter'].includes(e.kind)) {
       event.name = english(byKey(db?.names?.bosses, name)) || name
     }
@@ -1379,7 +1416,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news) {
       if (p.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
       const flags = warnings(item, p)
       items.push({item, name: itemName(item), buyHouse: p.house, sellHouse: 'vendor', buyPrice: p.copper,
-        sellPrice: vendorSellEach, saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
+        sellPrice: vendorSellEach, ...(facts[key].sellStamp ? {vendorObserved:true, vendorSource:facts[key].sellStamp} : {}), saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
         auctionEach: p.copper, kind: p.kind, house: p.house, vendorSellEach,
         profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
         seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
@@ -1659,13 +1696,13 @@ function compactCraftCost({x, r, recipe, qty, makes, onlyAt, mats, incomplete, b
       for (const {code} of warnings(row.item, price, row.need, false)) flags.add(code)
       if (price.stale) flags.add('stale_price')
     } else if (row.unitCost.source === 'vendor') {
-      observe('DungeonsForeverProf vendor catalog', null)
+      observe('DungeonsForeverProf vendor catalog (unverified for Forever)', null)
       if (discount) observe(discount.src, discount.as_of)
     }
   }
   for (const row of shopping.shoppingList.items) {
     if (row.source === 'vendor') {
-      observe('DungeonsForeverProf vendor catalog', null)
+      observe('DungeonsForeverProf vendor catalog (unverified for Forever)', null)
       if (discount) observe(discount.src, discount.as_of)
       continue
     }
@@ -1691,8 +1728,8 @@ function compactCraftCost({x, r, recipe, qty, makes, onlyAt, mats, incomplete, b
   if (missingCost === null || fullCost === null || shopping.shoppingList.totalCopper === null) flags.add('cost_unknown')
   if (shopping.shoppingList.comparisonLimitReached) flags.add('craft_comparison_limit')
   if (!bags || !bank || !mail || mail.uncertain) flags.add('stock_incomplete')
-  const note = 'Costs use observed auction depth, vendor prices or known intermediates. Retrieve banked and mailed materials before crafting.' +
-    (flags.has('stock_incomplete') ? ' More materials may be available in uncaptured storage.' : '')
+  const note = 'Costs use scan depth, vendors or learned recipes. Collect bank and mail stock.' +
+    (flags.has('stock_incomplete') ? ' Stock may be incomplete.' : '')
   return {status: flags.size ? 'partial' : 'known', recipe, recipeId: x.id ?? x.spell ?? null, quantity: qty,
     src: r.source, as_of: iso(r.eventTime), product: {item: x.item, total: makes == null ? null : makes * qty},
     reagentsComplete: !incomplete, canCraftFromBags: bagsOnly, canCraftFromObservedStock: observed,
@@ -1794,7 +1831,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   // Exact lookups remain authoritative even for a former profession. An
   // artificial miss here would trigger the external recipe resolver.
   const leveling = levelingRequest('craft_plan', args)
-  const sets = leveling ? learnedCraftSets(c) : craftReportRequested({...args, offset: 0})
+  const sets = leveling || craftReportRequested({...args, offset: 0})
     ? learnedCraftSets(c, snapChar) : recipeSets(c, snapChar)
   const captured = Object.values(sets).flatMap(p => p.data.recipes || [])
   const wanted = captured.flatMap(r => [r.item, ...(r.mats || []).map(m => m[0])])
@@ -1849,6 +1886,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         !skills.some(row => canonProf(row.name) === prof)) skill.rank = null
     const timers = professionCooldowns(c, now, args, db, rname, itemName)
     return {character: id, feed, ...levelingPlan({args, prof, skill, roster, timers,
+      observed: roster?.source === 'savedvariables:DungeonsForeverProf' ? recipeSets(c)[prof] : null,
+      lookup: context?.levelingLookup, catalog: context?.levelingRanges, professionZh: byKey(PROF_ZH, prof),
       review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now),
       book, publicPrices: context?.planPrices, facts, makers, itemName, recipeName: rname,
       recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}), auctionCost, now})}
@@ -1932,7 +1971,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
           const cart = basket(mats.map(([item,n]) => purchase(item,n * qty)))
           invalid.reagentCostCopper = cart.total
           invalid.priceSources = cart.raw.map(({auction}) => auction ? {src:auction.source, as_of:auction.seen ?? auction.day}
-            : {src:'DungeonsForeverProf vendor catalog', as_of:null, why:'Catalog price has no capture time.'})
+            : {src:'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of:null, why:'Catalog price has no capture time.'})
           invalid.why = zh(args) ? '仅配方名称匹配。费用按已记录的材料计算，请先核对配方。' :
             'Only the recipe title matched. Cost is for the captured inputs only. Verify the recipe before buying.'
         }
@@ -1953,7 +1992,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         stockIncomplete: !bags || !bank || !mail || mail.uncertain, makers, stock, itemName, recipeName: rname,
         recipeStamp: maker => ({src: maker.source, as_of: iso(maker.eventTime)}),
         book, vendorPrice: item => facts[item]?.buy,
-        vendorStamp: {src: 'DungeonsForeverProf vendor catalog', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
+        vendorStamp: {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
       if (compact) {
         const full = mats.map(([mid, n]) => purchase(mid, n * qty))
         const rest = mats.map(([mid, n]) => {
@@ -1996,7 +2035,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       const expected = bonus ? makes + bonus.chancePercent / 100 : makes
       const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
         ...(bonus ? {masterChef: bonus, expectedPerCraft: expected} : {}),
-        ...(nout ? {neutralAuction: priceOf(nout)} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: binding,
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), ...(f.sellStamp ? {vendorSource:f.sellStamp} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: binding,
         ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
       const missingPrices = [...new Set([...known.filter(m => !m.unitCost).map(m => m.item),
         ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]

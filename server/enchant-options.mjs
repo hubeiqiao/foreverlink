@@ -62,7 +62,7 @@ function quoteFor({snapshot, live, owner, reference, enchantMarket}, now, ids) {
       const ref = reference?.full(item)
       if (ref?.region === region && ref.marketValue > 0 && Date.parse(ref.as_of) <= now * 1000) {
         return {copper: ref.marketValue * count, source: REFERENCE_SOURCE, as_of: ref.as_of, basis: 'region reference',
-          region, credit: REFERENCE_CREDIT, link: REFERENCE_LINK, ...(ref.stale ? {stale: true} : {})}
+          region, scope: ref.scope, credit: REFERENCE_CREDIT, link: REFERENCE_LINK, ...(ref.stale ? {stale: true} : {})}
       }
     }
     return unknown
@@ -73,7 +73,8 @@ function totalCost(lines) {
   if (!lines.length || !lines.every(row => row.cost.copper > 0)) return unknown
   const costs = lines.map(row => row.cost)
   const sources = [...new Set(costs.map(row => row.source))]
-  return {copper: costs.reduce((sum, row) => sum + row.copper, 0), source: sources.join(' + '),
+  const reference = costs.find(row => row.scope)
+  return {...(reference ? {scope: reference.scope, region: reference.region} : {}), copper: costs.reduce((sum, row) => sum + row.copper, 0), source: sources.join(' + '),
     as_of: costs.map(row => row.as_of).sort()[0], basis: [...new Set(costs.map(row => row.basis))].join(' + '),
     ...(costs.some(row => row.stale) ? {stale: true} : {})}
 }
@@ -157,6 +158,7 @@ export function addEnchantOptions(summary, targets, input, now, itemName, job, l
     const spell = applied && !named && !sniper && !applied.effect && appliedSpell(db, applied.id, slotKey)
     const current = named || (spell && candidates.find(row => row.spell === spell))
     if (current?.source && !applied.effect && current.effect) {
+      if (spell || sniper) applied.idMatchNote = 'Application ID mapping unverified for Forever.'
       applied.name ??= current.name
       Object.assign(applied, {effect: {...current.effect, src: current.source.name, as_of: current.as_of},
         effectText: current.effectText, effectSource: current.source.url, effectAsOf: current.as_of})

@@ -203,7 +203,7 @@ const plan = call('reputation_plan', {lang: 'en'})
 assert.equal(plan.factions[0].to_next, 5700)
 assert.deepEqual(plan.factions[0].quests.map(q => q.quest), [5])
 assert.deepEqual(plan.factions[0].quests[0].requirements[0], {
-  item: 25, name: 'Cloth', qty: 2, owned: 12, ah_unit_copper: 50,
+  item: 25, name: 'Cloth', qty: 2, owned: 12, ah_unit_copper: 50, origin: 'classic-addon-data', forever_verified: false,
 })
 assert.equal(plan.factions[0].quests[0].rep_per_turn_in, 200)
 assert.equal(plan.factions[0].quests[0].rep[92], -300)

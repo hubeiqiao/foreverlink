@@ -119,11 +119,87 @@ export function capturedIdentity(snapshot, player) {
   return observeAt(at, null, snapshot?.characters?.[0], player?.data)
 }
 
+// For same-name folders in one numeric bucket, old helpers hash the same key. They
+// strip the GUID before upload. Keep the original record instead of inventing
+// a new owner for a bank, mailbox or history batch with no independent ID.
+const level = row => Number.isInteger(row?.level) && row.level > 0 && row.level <= 255 ? row.level : 0
+export function collisionGuard(identity, saved, player, next, live) {
+  const lock = identity?.collision
+  const job = lock?.job ?? label(saved, 'job') ?? label(player?.data, 'job') ?? label(identity, 'job')
+  const incoming = label(next, 'job')
+  // A bare historical class label, without a name or level, may be a stale
+  // display label. Retain the existing advisory for those incomplete records.
+  const known = saved ?? player?.data
+  const changed = job && incoming && job !== incoming &&
+    (known?.name || level(known) || level(player?.data) || level(next))
+  // Do not compare a stale BagBrother level with a newer live one. Race alone
+  // can change legitimately, and a log re-read is not a new observation.
+  const before = live ? player?.data : saved
+  const newer = live ? live.source === 'general.log' && live.eventTime > player?.eventTime
+    : Date.parse(next?.levelAt) > Date.parse(saved?.levelAt)
+  const dropped = newer && level(next) && level(next) < level(before)
+  if (!lock && !changed && !dropped) return
+  const collision = lock ?? {job, minLevel: dropped ? level(before) : 0,
+    ...(classConflict(identity) ? {unverifiedThrough: Date.now() / 1000} : {})}
+  const blocked = !next || !!dropped || (!!collision.job && incoming !== collision.job) || level(next) < collision.minLevel
+  return {collision, blocked}
+}
+
+// The helper can send the other character's cached sections and unacknowledged
+// events again on the original character's next login. The two storage windows
+// need a new log observation. A tie without line times proves no ordering.
+export function isolateReturn(doc, row) {
+  const player = row.sections.player
+  const start = player.source === 'general.log' && player.eventTime > 0 ? player.eventTime : Infinity
+  for (const key of ['bank', 'mail']) {
+    const section = row.sections[key]
+    if (!section) continue
+    const laterLine = section.eventTime === start && player.lineTime != null && section.lineTime > player.lineTime
+    if (section.source !== 'general.log' || !(section.eventTime > start || laterLine)) delete row.sections[key]
+  }
+  for (const key of ['equip', 'skills', 'craftCooldowns']) {
+    if (!(row.sections[key]?.eventTime >= start)) delete row.sections[key]
+  }
+  for (const [key, recipe] of Object.entries(row.recipes ?? {})) {
+    if (!(recipe.eventTime >= start)) delete row.recipes[key]
+  }
+  const current = event => event.eventTime >= start
+  if (row.events) row.events = row.events.filter(current)
+  let excluded = 0
+  for (const [batch, key] of [[doc.farm, 'events'], [doc.combat, 'encounters']]) {
+    if (!batch?.[key]) continue
+    const rows = batch[key]
+    batch[key] = rows.filter(current)
+    excluded += rows.length - batch[key].length
+  }
+  return excluded
+}
+
 export function classConflict(identity) {
-  return identity?.jobUntil > Date.now() && !!canonicalClass(identity.job)
+  return !!identity?.collision || (identity?.jobUntil > Date.now() && !!canonicalClass(identity.job))
+}
+
+// Before Cloud refused collisions, a class warning could coexist with the
+// sibling's storage. Hide that evidence on reads without changing a historical
+// document. Once locked, freshly opened log windows become usable again.
+export function hideMixedStorage(input) {
+  const {identity, owner, snapshot, live} = input
+  if (!classConflict(identity)) return
+  const through = identity.collision ? identity.collision.unverifiedThrough : Infinity
+  if (!through) return
+  const saved = snapshot?.characters?.[0]
+  if (saved?.bank) input.snapshot = {...snapshot, characters: [{...saved, bank: undefined}]}
+  const row = live?.characters?.[owner]
+  if (!row) return
+  const sections = {...row.sections}
+  for (const key of ['bank', 'mail']) {
+    if (!(sections[key]?.source === 'general.log' && sections[key].eventTime > through)) delete sections[key]
+  }
+  input.live = {...live, characters: {[owner]: {...row, sections}}}
 }
 
 export function identityWarning(identity) {
+  if (identity?.collision) return 'Two characters with the same first name appear to share this ID. Cloud refused the conflicting upload and kept the earlier record. Do not attribute it to the other character. Enable ForeverLink for only one of them and reopen the bank and mailbox on the original character.'
   if (classConflict(identity)) return 'Two characters with the same first name may be merged in this record. Enable ForeverLink for only one of them and verify bank, professions and equipment in game.'
   if (identity?.raceUntil > Date.now() && identityLabel(identity.race)) return 'The recorded race changed. This can happen after a race change or when two characters share the same first name. Check the character in game.'
 }

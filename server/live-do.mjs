@@ -16,17 +16,16 @@ import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
-import {describeCharacter, identityWarning, observeChanges, withMarketCapture} from './character-records.mjs'
+import {capturedIdentity, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
+  observeChanges, withMarketCapture} from './character-records.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
+import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 
-const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.generation < 1e11 ? d.generation * 1000 : d.generation)
-  : Date.parse(kind === 'catalog' ? d?.as_of : Object.values(d?.savedUTC || {}).sort().at(-1)) || 0
 const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
-const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
 // The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
@@ -244,20 +243,35 @@ export class LiveState extends DurableObject {
     return this.documents.get(kind)
   }
 
-  async putDocument(kind, doc) {
+  async putDocument(kind, doc, receivedAt) {
     if (kind !== 'snapshot' && kind !== 'catalog') throw Error('Unknown document kind')
     await this.document(kind)
     const current = this.documents.get(kind)
-    const version = generation(doc, kind), prior = generation(current, kind)
-    if (current && version < prior) return false
+    const version = generation(doc, kind)
+    const prior = this.env.hosted && current?.uploadClock?.stamp != null ? current.uploadClock.stamp : generation(current, kind)
+    const replay = version > 0 && version === prior && doc.generation != null && current?.generation != null
+    if (this.env.hosted) {
+      // Compare unmodified retries of pre-clamp documents to the original bytes.
+      const rejected = (!replay || current.uploadClock) && documentOrder(doc, current, kind, receivedAt)
+      if (rejected) return {rejected}
+    } else if (current && version < prior) return false
     let previous
     if (kind === 'snapshot') {
-      const next = doc.characters[0].id
-      previous = next !== current?.characters?.[0]?.id && this.hasAlt(next)
-        ? JSON.parse(this.read('z' + next + ':p*')) : current
+      const next = doc.characters[0]
+      const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
+      previous = returning ? JSON.parse(this.read('z' + next.id + ':p*')) : current
+      if (this.env.hosted && !replay) {
+        const saved = previous?.characters?.[0]
+        const live = returning ? JSON.parse(this.read('z' + next.id + ':s*')) : this.get(false)
+        const guard = this.#guard(next.id, saved?.id === next.id ? saved : null,
+          live?.characters?.[next.id]?.sections?.player, next)
+        if (guard?.blocked) return {rejected: 'identity_conflict'}
+        // BagBrother's file timestamp cannot establish who opened the bank.
+        if (guard) delete next.bank
+      }
       mergeSavedBank(doc, previous)
     }
-    if (current && version && version === prior && doc.generation != null && current.generation != null) {
+    if (replay) {
       return JSON.stringify(doc) === JSON.stringify(current)
     }
     if (kind === 'catalog') {
@@ -280,6 +294,21 @@ export class LiveState extends DurableObject {
   #identity(id) {
     const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'identity:' + id).toArray()[0]
     return row ? JSON.parse(row.v) : undefined
+  }
+
+  #guard(id, saved, player, next, live) {
+    const identity = this.#identity(id) ?? capturedIdentity(saved && {characters: [saved]}, player)
+    const guard = collisionGuard(identity, saved, player, next, live)
+    if (guard && !identity?.collision) {
+      const guarded = {...identity, collision: guard.collision}
+      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'identity:' + id, JSON.stringify(guarded))
+      // A refused return to an archived character leaves its index in place.
+      const key = 'alt:' + id
+      const archived = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', key).toArray()[0]
+      if (archived) this.ctx.storage.sql.exec('UPDATE live_meta SET v = ? WHERE k = ?',
+        JSON.stringify({...JSON.parse(archived.v), identity: guarded}), key)
+    }
+    return guard
   }
 
   #observe(id, snapshot, player, nextSaved, nextPlayer) {
@@ -484,6 +513,7 @@ export class LiveState extends DurableObject {
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
     })
+    if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.
     if (reconnecting && !alt && input.live) input.live.reconnecting = true
     const loadRecipe = this.env.foreverRecipe ?? (this.env.hosted ? null : request => this.#foreverRecipe(request))
@@ -495,7 +525,8 @@ export class LiveState extends DurableObject {
 
   captureAge() {
     const live = this.get(false)
-    return live && !live.archived ? Date.now() - latestAt(live) * 1000 : Infinity
+    const age = Date.now() - latestAt(live) * 1000
+    return live && !live.archived && age >= 0 ? age : Infinity
   }
 
   saveCapture(content, freshness, checkpoint) {
@@ -522,34 +553,59 @@ export class LiveState extends DurableObject {
     }
   }
 
-  async put(doc, market = false, {checkpoint = false, combatOnly = false} = {}) {
+  async put(doc, market = false, {checkpoint = false, combatOnly = false, receivedAt} = {}) {
     const snapshot = await this.document('snapshot')
-    const owner = snapshot?.characters?.[0]?.id ?? this.get(false)?.currentCharacter
+    const previous = (market || combatOnly) && snapshot?.characters?.[0] ? null : this.get(false)
+    // A released helper can clear currentCharacter during a handoff. The
+    // single previously admitted owner still owns its rows until a save lands.
+    const existing = Object.keys(previous?.characters ?? {})
+    const owner = snapshot?.characters?.[0]?.id ?? previous?.currentCharacter ??
+      (this.env.hosted && existing.length === 1 ? existing[0] : undefined)
     const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
-    if (owner && ids.some(id => id !== owner)) return false
-    if (combatOnly && (!owner || doc.combat?.id !== owner)) return false
+    if ((owner && ids.some(id => id !== owner)) || (combatOnly && (!owner || doc.combat?.id !== owner))) {
+      return this.env.hosted ? {rejected: 'different_character'} : false
+    }
     const { sql } = this.ctx.storage
     const hasGroups = doc.combat?.encounters?.some(row => row?.raid)
     const saved = this.ctx.storage.transactionSync(() => {
+      if (this.env.hosted && owner && (market || combatOnly) && this.#identity(owner)?.collision) {
+        return {rejected: 'identity_conflict'}
+      }
       if (market) {
-        return this.putMarket(doc)
+        return this.putMarket(doc, receivedAt)
       }
       if (combatOnly) {
         // A history delta has no character sections or heartbeat. Never replace the live capture
         // or advance its freshness just because a fight arrived.
         return {history: this.#storeHistory({characters: doc.characters, combat: doc.combat})}
       }
-      const previous = this.get(false)
-      // A future upload, including a player-only heartbeat, cannot lock out later captures.
-      const received = Date.now() / 1000
-      if (latestAt(doc) > received) doc.updatedAt = received
-      if (latestAt(doc) < latestAt(previous)) {
+      const rejected = this.env.hosted ? liveOrder(doc, previous, owner, receivedAt)
+        : latestAt(doc) < latestAt(previous) && 'older_capture'
+      if (rejected) {
         // A delayed helper envelope can still contain a new measurement. Keep
         // the previous character and feed metadata, accepting only that sequence.
-        const row = previous.characters?.[owner]
-        const timer = doc.characters[owner]?.sections?.craftCooldowns
-        if (!row || !newerCraftSequence(timer, row.sections?.craftCooldowns)) return false
+        const row = previous?.characters?.[owner]
+        const sections = doc.characters[owner]?.sections
+        const timer = sections?.craftCooldowns
+        if (rejected !== 'older_capture' || !row || !newerCraftSequence(timer, row.sections?.craftCooldowns)) {
+          return this.env.hosted ? {rejected} : false
+        }
+        if (this.env.hosted && collisionGuard(this.#identity(owner), snapshot?.characters?.[0], row.sections?.player,
+            sections.player?.data, sections.player)) return {rejected}
         doc = {...previous, characters: {[owner]: {...row, sections: {...row.sections, craftCooldowns: timer}}}}
+      }
+      if (!this.env.hosted) {
+        const received = Date.now() / 1000
+        if (latestAt(doc) > received) doc.updatedAt = received
+      }
+      let excluded = 0
+      if (this.env.hosted && owner) {
+        const row = doc.characters[owner]
+        const player = row?.sections?.player
+        const guard = this.#guard(owner, snapshot?.characters?.[0], previous?.characters?.[owner]?.sections?.player,
+          player?.data, player)
+        if (guard?.blocked) return {rejected: 'identity_conflict'}
+        if (guard) excluded = isolateReturn(doc, row)
       }
       const embedded = takeMarket(doc)
       // Heartbeats can arrive before a helper has re-read its character row.
@@ -576,7 +632,7 @@ export class LiveState extends DurableObject {
         const events = new Map([...known, ...deltas].map(event => [event.key, event]))
         character.events = [...events.values()].slice(-300)
       }
-      const history = this.#storeHistory(doc)
+      const history = this.#storeHistory(doc, excluded)
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
         // Move pre-split rows before the first small state replaces them.
         if (!embedded && !this.read('m*')) {
@@ -587,10 +643,10 @@ export class LiveState extends DurableObject {
       }
       let result
       if (this.env.hosted) {
-        const {heartbeat, updatedAt, generation, ...content} = doc
+        const {heartbeat, updatedAt, uploadClock, generation, ...content} = doc
         const checkpointDue = !this.checkpointContent || Date.now() - this.lastCheckpoint >= checkpointInterval
         const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
-        this.saveCapture(content, {heartbeat, updatedAt, generation}, persist)
+        this.saveCapture(content, {heartbeat, updatedAt, uploadClock, generation}, persist)
         result = {checkpoint: persist, ...(history ? {history} : {})}
       } else {
         this.replace('s', JSON.stringify(doc))
@@ -599,15 +655,14 @@ export class LiveState extends DurableObject {
       this.liveCache.set(false, doc)
       return result
     })
-    if (hasGroups && saved !== false) {
+    if (hasGroups && saved !== false && !saved?.rejected) {
       await this.ctx.blockConcurrencyWhile(() => this.#scheduleRaids(this.pruneRaids()))
     }
     return saved
   }
 
-  #storeHistory(doc) {
-    let excluded = 0
-    let historyReceived = false
+  #storeHistory(doc, excluded = 0) {
+    let historyReceived = excluded > 0
     const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
     for (const spec of histories) delete doc[spec.field]
     const accepted = {}
@@ -721,19 +776,28 @@ export class LiveState extends DurableObject {
     return this.marketDocument
   }
 
-  putMarket(doc) {
+  putMarket(doc, receivedAt) {
     const old = this.market()
+    const previous = old && (old.projected ? old.value : projectMarket(old.value))
+    if (this.env.hosted && doc.generation != null) {
+      const rejected = documentOrder(doc, old?.value, 'market', receivedAt)
+      if (rejected) return {rejected}
+    }
     if (old) {
-      const previous = old.projected ? old.value : projectMarket(old.value)
       if (previous.generation != null && doc.generation == null) {
         doc = {...doc, generation: previous.generation, priceHistory: previous.priceHistory,
           historyCoverage: previous.historyCoverage}
-      } else if (generation(doc) < generation(previous)) return false
+        if (this.env.hosted && old.value.uploadClock) doc.uploadClock = old.value.uploadClock
+      } else if (!this.env.hosted && generation(doc) < generation(previous)) return false
       doc.scans = Object.assign(Object.create(null), doc.scans)
       for (const [id, rows] of Object.entries(previous.scans || {})) {
         const next = doc.scans[id] ??= {}
         for (const [section, value] of Object.entries(rows)) {
-          if ((next[section]?.data?.at ?? 0) < (value?.data?.at ?? 0)) next[section] = value
+          const at = value?.data?.at ?? 0
+          // A pre-clamp market can also have a future scan inside it. Do not
+          // merge it back over a corrected scan after accepting the envelope.
+          const prior = this.env.hosted && at > Date.now() / 1000 ? (receivedAt ?? 0) / 1000 : at
+          if ((next[section]?.data?.at ?? 0) < prior || (!next[section] && at > 0)) next[section] = value
         }
       }
     }

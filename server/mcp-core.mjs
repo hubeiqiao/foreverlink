@@ -206,9 +206,17 @@ export function reportSaveWait(feed, armoryOnly) {
 export function reportUploadFailure(feed, cloudUpload) {
   if (feed && cloudUpload) {
     feed.cloudUpload = cloudUpload
-    const {status, error} = cloudUpload
-    feed.explain = `Cloud upload failed (${status ? 'HTTP ' + status + ' ' : ''}${error}). ` +
-      (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)
+    const {status, error, path, reason} = cloudUpload
+    const failure = `Cloud upload failed (${status ? 'HTTP ' + status + ' ' : ''}${error}). `
+    if (error === 'outdated_upload') {
+      const why = reason === 'different_character' ? 'This upload belongs to a different character than the last save.'
+        : reason === 'identity_conflict' ? 'Two characters may share this ID. Use only the original character with ForeverLink enabled.'
+        : reason === 'future_record' ? 'The stored timestamp is ahead of the Cloud clock. A newer game observation is needed.'
+        : 'The upload is older than the stored data or conflicts with the same generation.'
+      feed.explain = failure + why + ' Cloud kept the previous ' + (path ?? 'game') + ' data. ' +
+        'Check the computer clock and automatic time sync. Log in on the intended character, type /reload, then /flk sync. ' +
+        'Recheck the upload time and heartbeat in character status. If they do not advance, check companion.log for the rejected path and stop duplicate helpers.'
+    } else feed.explain = failure + (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)
   }
 }
 
@@ -361,7 +369,8 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   if (out.leveling && out.shoppingList && !input.planPrices) {
     const ids = [...(out.shoppingList.unpriced ?? []), ...out.shoppingList.items.filter(row => row.source === 'auction')].map(row => row.item)
     ids.push(...(alternativeItems.get(out.leveling) ?? []))
-    return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}))
+    return bindPlanPrices(result, ids, planPrices => callTool(name, args, {...input, planPrices}, now, {renderCard, replacer}),
+      input.levelingRanges?.requestLimit ?? 3)
   }
   return out.sellRecommendations ? bindSellPage(out.sellRecommendations, result,
     (sellRecommendations, market) => render({...out, sellRecommendations: guardForever(sellRecommendations)}, market)) : result

@@ -116,9 +116,11 @@ const mcpDenied = origin => fail(401, 'invalid_token', 'Connect ForeverLink to c
 })
 export {mcpDenied}
 
+// Map keys and labels can embed a GUID next to a letter or underscore.
+const playerGuid = /Player-\d+-[0-9a-f]+/i
 const privateFields = /^(?:realm|realmName|playerGuid|ownerGuid|guid)$/i
 function discardIdentifiers(key, value) {
-  return privateFields.test(key) || (typeof value === 'string' && /^Player-\d+-[0-9a-f]+$/i.test(value)) ? undefined : value
+  return privateFields.test(key) || playerGuid.test(key) || (typeof value === 'string' && playerGuid.test(value)) ? undefined : value
 }
 function clean(doc) {
   const pending = [doc]
@@ -957,11 +959,12 @@ export class CloudAccount extends DurableObject {
     background(job => this.ctx.waitUntil(job), () => recordUpload(this.env, this.ctx.id.toString(), kind, bytes, day))
   }
 
-  #noteUploadFailure(status, error, retryAt) {
+  #noteUploadFailure(status, error, retryAt, path, reason) {
     // Do not advance lastLive for a quota refusal or serve a cached healthy status after a failure.
     const usage = this.#usage()
-    if (usage.uploadFailure?.error === error) return
-    usage.uploadFailure = {status, error, ...(retryAt ? {retryAt} : {})}
+    const prior = usage.uploadFailure
+    if (prior?.error === error && prior.path === path && prior.reason === reason) return
+    usage.uploadFailure = {status, error, ...(retryAt ? {retryAt} : {}), ...(path ? {path, reason} : {})}
     this.#kv.put('usage', usage)
     this.#recentReads = new Map()
   }
@@ -1020,7 +1023,7 @@ export class CloudAccount extends DurableObject {
     usage[lane] = (usage[lane] ?? 0) + 1
     if (lane === 'upload') {
       usage.bytes += bytes
-      delete usage.uploadFailure
+      if (!usage.uploadFailure?.path) delete usage.uploadFailure
     }
     if (question) {
       usage.lastQuestion = Date.now()
@@ -1043,7 +1046,9 @@ export class CloudAccount extends DurableObject {
   async #upload(path, input, account, {final = false, pull, checkpoint = false, http} = {}) {
     const upload = normalizeUpload(path, input, {hosted: true})
     const combatOnly = path === '/live/combat'
-    if (!upload || (combatOnly && (!upload.doc.currentCharacter || upload.doc.currentCharacter !== upload.doc.combat?.id ||
+    if (!upload || (upload.kind === 'snapshot' && playerGuid.test(upload.doc.characters[0].id)) ||
+        (upload.doc.characters && !upload.kind && Object.keys(upload.doc.characters).some(id => playerGuid.test(id))) ||
+        (combatOnly && (!upload.doc.currentCharacter || upload.doc.currentCharacter !== upload.doc.combat?.id ||
         !upload.doc.combat.encounters?.length))) {
       this.#noteUploadFailure(400, 'invalid_upload')
       return fail(400, 'invalid_upload', 'Check the upload document and the ForeverLink companion version.')
@@ -1052,11 +1057,17 @@ export class CloudAccount extends DurableObject {
     clean(doc)
     const state = this.#live()
     if (pull && !pull.followed) pull.gap = combatGap(doc, pull.combat, state)
-    const saved = kind ? await state.putDocument(kind, doc) : await state.put(doc, market, {checkpoint, combatOnly})
-    if (saved === false) {
-      this.#noteUploadFailure(409, 'outdated_upload')
-      return fail(409, 'outdated_upload', 'The upload conflicts with a newer capture or a different character.')
+    const saved = kind ? await state.putDocument(kind, doc, account.lastUpload)
+      : await state.put(doc, market, {checkpoint, combatOnly, receivedAt: account.lastUpload})
+    if (saved === false || saved?.rejected) {
+      // Released helpers recognize this code and retain their pending history.
+      const reason = saved?.rejected ?? 'conflicting_generation'
+      this.#noteUploadFailure(409, 'outdated_upload', undefined, path, reason)
+      return fail(409, 'outdated_upload', 'Cloud kept the existing record (' + reason + '). Check character status.')
     }
+    const usage = this.#usage()
+    const recovered = usage.uploadFailure?.path === path
+    if (recovered) delete usage.uploadFailure
     this.#recentReads = new Map()
     if (kind === 'snapshot' || path === '/live') this.#craftBackoff = undefined
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
@@ -1073,9 +1084,11 @@ export class CloudAccount extends DurableObject {
     // A delta is acknowledged normally. Only a full checkpoint may postpone the helper's
     // first fallback upload after a socket drop.
     if (saved?.checkpoint) headers['X-ForeverLink-Live-Checkpoint'] = '1'
-    if (kind) return empty(204, {...acceptGzip, ...headers})
+    if (kind) {
+      if (recovered) this.#kv.put('usage', usage)
+      return empty(204, {...acceptGzip, ...headers})
+    }
     // Socket replies identify the helper but only successful HTTP PUTs spend its local tally.
-    const usage = this.#usage()
     const helper = pull ? helperKind(doc.heartbeat, true) : http.kind
     const changed = helper && helper !== usage.helperKind
     if (changed) usage.helperKind = helper
@@ -1084,7 +1097,9 @@ export class CloudAccount extends DurableObject {
     // Only an accepted capture (including a late reply) can settle a missed question.
     const settled = path === '/live' && usage.lastQuestion && usage.reconnectPending !== false
     if (settled) usage.reconnectPending = false
-    if (changed || counted || settled) this.#kv.put('usage', usage)
+    const advance = path === '/live' && !pull && !final
+    if (advance) usage.lastLive = Date.now()
+    if (changed || counted || settled || recovered || advance) this.#kv.put('usage', usage)
     if (path !== '/live') return empty(204, {...acceptGzip, ...headers})
     if (this.#reconnect && !pull && state.captureAge() <= liveFresh) this.#reconnect.finish()
     if (doc.heartbeat?.gameRunning === false) this.#forgetContact()
@@ -1309,7 +1324,6 @@ export class CloudAccount extends DurableObject {
         if (live && !final && !checkpoint && wait > 0) {
           return rateLimited('live_interval', 'Live uploads are too frequent.', wait, {'X-Cloud-Quota-Lane': 'upload'})
         }
-        if (live && !final) usage.lastLive = Date.now()
         const limited = await this.#admit('upload', wire.byteLength, usage)
         if (limited) return limited
         const response = await this.#upload(url.pathname, input, account, {final, checkpoint, http})

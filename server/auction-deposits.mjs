@@ -8,7 +8,7 @@
 export const saleCutPercent = {faction: 5, neutral: 15}
 const depositPercent = {faction: 5, neutral: 25}
 const hours = [2, 8, 24]
-export const depositNote = 'The deposit is returned when the auction sells and lost if it expires. Deposit estimates are in copper for 2, 8 and 24 hours, in that order.'
+export const depositNote = 'Forever rates (wowfah.com, maxdps.com). Classic assumptions unverified for Forever include the 2/8/24h schedule and deposits returned when the auction sells or lost on expiry. Estimates in copper.'
 
 export function auctionDeposit(vendorSellEach, house, quantity = 1, buyPrice = null) {
   const vendorKnown = Number.isSafeInteger(vendorSellEach) && vendorSellEach >= 0

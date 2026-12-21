@@ -73,7 +73,9 @@ export function characterCard(view, out, input, lang) {
     : (loadout?.items ?? []).filter(item => item.id > 0 && ![4, 19].includes(item.slot)).map(item => {
       const catalogItem = gear?.items?.[item.id]
       return {name: shortText(item.name) ?? `Item #${item.id}`,
-        itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(catalogItem?.[1])}
+        itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(catalogItem?.[1]),
+        ...(catalogItem ? {catalogNote: 'Addon quality and fallback levels are unverified for Forever.'} : {}),
+        ...(!item.itemLevel && catalogItem?.[2] ? {levelFromCatalog: true} : {})}
     })
   const rated = equipment.filter(item => item.itemLevel > 0)
   const average = rated.length ? rated.reduce((sum, item) => sum + item.itemLevel, 0) / rated.length : null
@@ -87,6 +89,7 @@ export function characterCard(view, out, input, lang) {
     ...(experience ? {xp: experience.xp, xpMax: experience.xpMax, xpPercent: experience.percent} : {}),
     copper, ...(cashAt ? {cash_as_of: cashAt} : {}), ...(cashSource ? {cash_source: cashSource} : {}),
     itemLevel: average === null ? null : Math.round(average * 10) / 10,
+    ...(rated.some(row => row.levelFromCatalog) ? {itemLevelNote: 'Includes addon levels unverified for Forever.'} : {}),
     resistances: Object.fromEntries(resistanceTypes.filter(key => observed(resistances?.[key]) !== null)
       .map(key => [key, resistances[key]])),
     equipment: equipment.sort((a, b) => (b.itemLevel ?? -1) - (a.itemLevel ?? -1) ||

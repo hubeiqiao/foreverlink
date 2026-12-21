@@ -201,6 +201,7 @@ const options = {
           } finally { Date.now = now }
         }
         fixtureScanAt() { return this.readLive('m').scans.fixture.ahScan.data.at }
+        fixtureStoredCapture() { return new LiveState(this.ctx, {hosted: true}).get(false) }
         liveReconnectDeadline(finish, budget) {
           this.reconnects = (this.reconnects ?? 0) + 1
           this.reconnectBudget = budget
@@ -226,6 +227,12 @@ const options = {
         async fixtureLateReply(message) {
           if (!this.ctx.getWebSockets()[0]) throw Error('No fixture socket')
           return this.webSocketMessage(this.ctx.getWebSockets()[0], message)
+        }
+        seedLegacySnapshot(doc) {
+          new LiveState(this.ctx, {hosted: true}).replace('p', JSON.stringify(doc))
+        }
+        seedLegacyMarket(doc) {
+          new LiveState(this.ctx, {hosted: true}).replace('m', JSON.stringify(doc))
         }
         seedLegacyCapture(doc) {
           const {sql} = this.ctx.storage
@@ -606,6 +613,299 @@ await test('linked gear works for a unique bare name until a namesake is archive
     assert.doesNotMatch(JSON.stringify(out), /Fixture Bow/)
     assert.match(out.armoryWithheld, /same first name/)
   }
+}))
+
+await test('0.4.38 namesakes cannot overwrite the first character or return its sibling’s storage', () => runtime(async f => {
+  const [[save, live], [wrongSave, wrongLive], [backSave, backLive]] = JSON.parse(
+    (await run('python3', ['tests/legacy_namesakes.py'], {cwd: project})).stdout)
+  const id = live.currentCharacter
+  assert.equal(live.heartbeat.companionVersion, '0.4.38')
+  assert.equal(wrongSave.characters[0].id, id)
+  assert.equal(wrongLive.currentCharacter, id)
+  assert.equal(backLive.characters[id].sections.bank.data.items[0][0], 202, 'helper cached the other bank')
+  assert.doesNotMatch(JSON.stringify([save, live, wrongSave, wrongLive]), /Player-91-|Willow|Birch/)
+  for (const liveFirst of [false, true]) {
+    const account = await f.signUp()
+    const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+    const put = async (path, doc) => (await f.put(path, account.upload_token, doc,
+      {'X-ForeverLink-Live-Checkpoint': '1'})).status
+    const ask = async (view, section) => (await (await f.mcp(token, 'tools/call',
+      {name: 'character', arguments: {view, section}})).json()).result.structuredContent
+    const pair = async (snapshot, capture) => liveFirst
+      ? [await put('/live', capture), await put('/snapshot', snapshot)]
+      : [await put('/snapshot', snapshot), await put('/live', capture)]
+    assert.deepEqual(await pair(save, live), [204, 204])
+    assert.equal((await ask('overview')).identityConflict, undefined)
+    assert.deepEqual(await pair(wrongSave, wrongLive), [409, 409])
+    await f.reconfigure({FIXTURE_RESTART: 'collision-' + liveFirst})
+    for (const view of ['overview', 'status']) {
+      const result = await ask(view)
+      assert.match(result.identityConflict, /same first name.*(refused|blocked|kept)/i)
+      assert.deepEqual(result.knownCharacters.map(row => [row.id, row.job]), [[id, 'MAGE']])
+    }
+    const stored = async () => (await f.account(account.account_id)).readLive('s')
+    const first = (await stored()).characters[id].sections
+    assert.deepEqual([first.player.data.level, first.equip.data.items[0][1], first.skills.data.skills[0].name],
+      [30, 101, 'Alchemy'])
+    assert.equal(await put('/live', {...wrongLive, characters: {[id]: {sections: {bank: wrongLive.characters[id].sections.bank}}}}), 409)
+    assert.deepEqual(await pair(backSave, backLive), [204, 204])
+    const returned = (await stored()).characters[id].sections
+    assert.deepEqual([returned.player.data.level, returned.bank.data.items[0][0], returned.mail.data.mails[0].items[0][0]],
+      [31, 201, 301])
+    assert.equal((await ask('detail', 'bank')).bank.items[0].id, 201)
+    const reopened = structuredClone(backLive)
+    reopened.updatedAt += 2
+    const sections = reopened.characters[id].sections
+    sections.bank.eventTime = sections.mail.eventTime = reopened.updatedAt
+    sections.bank.data.items = [[203, 1]]
+    sections.mail.data.mails[0].items = [[303, 1]]
+    reopened.farm = {id, events: [{key: 'other', eventTime: wrongLive.updatedAt, kind: 'death', data: {}}]}
+    const receipt = await f.put('/live', account.upload_token, reopened, {'X-ForeverLink-Live-Checkpoint': '1'})
+    assert.equal(receipt.status, 204)
+    assert.equal(receipt.headers.get('X-ForeverLink-History-Excluded'), '1')
+    const fresh = (await stored()).characters[id].sections
+    assert.deepEqual([fresh.bank.data.items[0][0], fresh.mail.data.mails[0].items[0][0]], [203, 303])
+  }
+}))
+
+await test('a pre-guard mixed record withholds both storage sources without deleting the original', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const at = Math.floor(Date.now() / 1000) - 30, id = 'fixture-a'
+  const stub = await f.account(account.account_id)
+  const section = data => ({eventTime: at, source: 'general.log', data})
+  await stub.seedLegacySnapshot({markets: {}, characters: [{id, job: 'MAGE', bank: {6: [{id: 99901, count: 1}]}}]})
+  await stub.seedLegacyCapture({version: 1, currentCharacter: id, updatedAt: at, characters: {[id]: {sections: {
+    player: section({class: 'Priest', level: 12}), bank: section({items: [[99902, 1]]}),
+    mail: section({mails: [{kind: 'player', items: [[99903, 1]], days: 5}]}),
+  }}}})
+  await f.reconfigure({FIXTURE_RESTART: 'legacy-mixed'})
+  const read = async (view, section) => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view, section}})).json()).result.structuredContent
+  assert.match((await read('overview')).identityConflict, /same first name/)
+  for (const key of ['bank', 'mail']) assert.doesNotMatch(JSON.stringify(await read('detail', key)), /9990[123]/)
+  assert.equal((await (await f.account(account.account_id)).readLive('p')).characters[0].bank[6][0].id, 99901)
+}))
+
+await test('Cloud never uses a raw player GUID as a character ID or collision key', () => runtime(async f => {
+  const account = await f.signUp()
+  const raw = 'Player-91-AABBCCDD'
+  const put = (path, doc) => f.put(path, account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})
+  assert.equal((await put('/snapshot', {markets: {}, characters: [{id: raw}]})).status, 400)
+  assert.equal((await put('/live', {version: 1, currentCharacter: raw, characters: {[raw]: {sections: {}}}})).status, 400)
+  assert.equal((await put('/snapshot', {...fixtures.a, savedUTC: {[raw]: 'private', ['saved_' + raw]: 'private'},
+    characters: [{id: 'fixture-a', name: 'Oak', job: 'HUNTER', guid: raw}]})).status, 204)
+  const at = Math.floor(Date.now() / 1000)
+  assert.equal((await put('/live', {version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {player: {source: 'general.log', eventTime: at,
+      data: {name: 'Oak', class: 'Hunter', guid: raw, zone: 'Test_' + raw + '_zone'}}}}}})).status, 204)
+  const stub = await f.account(account.account_id)
+  assert.ok(!JSON.stringify([await stub.readLive('p'), await stub.readLive('s'), await stub.inspect()]).includes(raw))
+}))
+
+await test('outdated_upload recovers a future legacy capture only with newer game evidence', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const now = Math.floor(Date.now() / 1000) - 2, old = now - 4 * 86400
+  const capture = (at, eventTime, money) => ({version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+    heartbeat: {at, gameRunning: true, companionVersion: '0.4.38'}, characters: {'fixture-a': {sections: {
+      player: {eventTime, source: 'general.log', data: {class: 'HUNTER', level: 60, money}},
+    }}}})
+  const put = async doc => (await f.put('/live', account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  const feed = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent.feed
+  const poisoned = {...capture(old, old, 1), updatedAt: now + 7 * 86400}
+  await (await f.account(account.account_id)).seedLegacyCapture(poisoned)
+  await f.reconfigure({FIXTURE_RESTART: 'future'})
+  assert.equal(await put(capture(now - 1, old - 1, 2)), 409)
+  const stale = await feed()
+  assert.equal(stale.status, 'capture_stale')
+  assert.equal(stale.cloudUpload.error, 'outdated_upload')
+  assert.equal(await put(capture(now, now, 3)), 204)
+  const fresh = await feed()
+  assert.equal(fresh.status, 'live')
+  assert.equal(fresh.uploadedAt, new Date(now * 1000).toISOString())
+  assert.equal(fresh.cloudUpload, undefined)
+  assert.match(stale.explain, /clock.*\/reload.*\/flk sync/i)
+  assert.doesNotMatch(stale.explain, /aging capture is expected/)
+  assert.equal(await put(poisoned), 409)
+  assert.equal(await put(capture(old, old, 1)), 409)
+  assert.equal((await feed()).uploadedAt, fresh.uploadedAt)
+}))
+
+await test('outdated_upload recovers a character switch past a poisoned snapshot generation', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const now = Date.now() - 2000, old = now - 4 * day
+  const snap = (base, generation, at) => ({...base, generation, savedUTC: {'fixture-ForeverLink': new Date(at).toISOString()}})
+  const put = async (path, doc) => (await f.put(path, account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  const feed = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent.feed
+  const poisoned = snap(fixtures.a, now + 7 * day, old)
+  await (await f.account(account.account_id)).seedLegacySnapshot(poisoned)
+  await f.reconfigure({FIXTURE_RESTART: 'future-save'})
+  const live = {version: 1, updatedAt: now / 1000, currentCharacter: 'fixture-b',
+    heartbeat: {at: now / 1000, gameRunning: true, companionVersion: '0.4.38'}, characters: {'fixture-b': {sections: {}}}}
+  assert.equal(await put('/live', live), 409)
+  const mismatch = await feed()
+  assert.equal(await put('/snapshot', snap(fixtures.b, now - 1, old - 1)), 409)
+  assert.equal(await put('/snapshot', snap(fixtures.b, now, now - 1000)), 204)
+  assert.match(mismatch.explain, /character.*\/reload/i)
+  assert.equal(await put('/live', live), 204)
+  assert.equal((await feed()).cloudUpload, undefined)
+  assert.equal(await put('/snapshot', snap(fixtures.a, now - 1, old)), 409)
+  assert.equal(await put('/snapshot', snap(fixtures.a, now, now)), 409)
+  assert.equal(await put('/snapshot', poisoned), 409)
+}))
+
+await test('a 409 during a switch leaves ordinary HTTP fallback due until the right character succeeds', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const now = Math.floor(Date.now() / 1000) - 2, old = now - 4 * 86400
+  const capture = (id, at) => ({version: 1, updatedAt: at, currentCharacter: id,
+    heartbeat: {at, gameRunning: true, companionVersion: '0.4.38'}, characters: {[id]: {sections: {
+      player: {eventTime: at, source: 'general.log', data: {level: 60, class: id === 'fixture-a' ? 'Hunter' : 'Mage'}},
+    }}}})
+  const put = async (path, doc) => (await f.put(path, account.upload_token, doc)).status
+  const feed = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent.feed
+  const stub = await f.account(account.account_id)
+  assert.equal(await put('/snapshot', {...fixtures.a, generation: old}), 204)
+  assert.equal(await put('/live', capture('fixture-a', old)), 204)
+  await stub.expire('usage', {lastLive: old * 1000})
+  assert.equal((await feed()).status, 'capture_stale')
+  assert.equal(await put('/live', capture('fixture-b', now)), 409)
+  assert.equal(await put('/snapshot', {...fixtures.b, generation: now}), 204)
+  const failure = (await feed()).cloudUpload
+  assert.deepEqual([failure.path, failure.reason], ['/live', 'different_character'])
+  assert.equal((await stub.inspect()).data.usage.lastLive, old * 1000)
+  assert.equal(await put('/live', capture('fixture-b', now)), 204)
+  assert.equal((await feed()).status, 'live')
+  assert.equal((await feed()).cloudUpload, undefined)
+  assert.equal(await put('/live', capture('fixture-b', now)), 429)
+}))
+
+await test('a later level regression is isolated across switches without treating localized class labels as changes', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const now = Math.floor(Date.now() / 1000) - 10
+  const put = async (path, doc) => (await f.put(path, account.upload_token, doc,
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  const ask = async id => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status', id}})).json()).result.structuredContent
+  const save = (generation, job = 'HUNTER') => put('/snapshot', {...fixtures.a, generation,
+    characters: [{id: 'fixture-a', name: 'Oak', job, level: 59}]})
+  const live = (at, level) => put('/live', {version: 1, updatedAt: at, currentCharacter: 'fixture-a',
+    characters: {'fixture-a': {sections: {player: {eventTime: at, source: 'general.log',
+      data: {name: 'Oak', class: 'Jäger', level}}}}}})
+  assert.equal(await save(1), 204)
+  assert.equal(await live(now, 60), 204)
+  assert.equal(await save(2), 204, 'an older saved level is not a live regression')
+  assert.equal((await ask()).identityConflict, undefined)
+  assert.equal(await live(now - 1, 10), 409)
+  assert.equal((await ask()).identityConflict, undefined, 'a replay must not poison the identity')
+  assert.equal(await live(now + 1, 10), 409)
+  assert.match((await ask()).identityConflict, /same first name/)
+  assert.equal(await put('/snapshot', {...fixtures.b, generation: 3}), 204)
+  assert.equal(await save(4, 'Priest'), 409)
+  await f.reconfigure({FIXTURE_RESTART: 'level-drop'})
+  assert.equal((await ask()).knownCharacters[0].id, 'fixture-b')
+  assert.match((await ask('fixture-a')).identityConflict, /same first name/)
+}))
+
+for (const lead of [300, 7200]) await test(`fast helper +${lead}s keeps live, save and market order across restarts and clock correction`, () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const base = Math.floor(Date.now() / 1000) - 30
+  const id = 'fixture-a'
+  let stub = await f.account(account.account_id)
+  const uploads = (at, value) => ({
+    '/snapshot': {...fixtures.a, generation: at * 1000, savedUTC: {'fixture-ForeverLink': new Date(at * 1000).toISOString()},
+      characters: [{id, job: 'HUNTER', copper: value}]},
+    '/live': {version: 1, currentCharacter: id, updatedAt: at, heartbeat: {at, gameRunning: true, companionVersion: '0.4.38'},
+      characters: {[id]: {sections: {player: {source: 'general.log', eventTime: at, data: {class: 'HUNTER', money: value}}}}}},
+    '/live/market': {version: 1, generation: at * 1000, priceHistory: {}, scans: {[id]: {
+      ahScan: {source: 'general.log', eventTime: at, data: {at, market: 'faction', items: [[2, value, 1, 1, value]]}},
+    }}},
+  })
+  const send = async (received, docs) => {
+    const results = []
+    for (const [path, doc] of Object.entries(docs)) {
+      const reply = await stub.fixtureUpload({at: received, path, body: gzipSync(JSON.stringify(doc)), checkpoint: true})
+      results.push(reply.status)
+    }
+    return results
+  }
+  const check = async (receipt, value) => {
+    const save = await stub.readLive('p'), live = await stub.fixtureStoredCapture(), market = await stub.readLive('m')
+    const scan = market.scans[id].ahScan
+    assert.deepEqual([live.updatedAt, live.heartbeat.at, save.generation / 1000, market.generation / 1000,
+      Date.parse(save.savedUTC['fixture-ForeverLink']) / 1000, scan.data.at], Array(6).fill(receipt))
+    assert.deepEqual([save.characters[0].copper, live.characters[id].sections.player.data.money, scan.data.items[0][1]],
+      [value, value, value])
+  }
+  for (const step of [0, 5, 10]) {
+    assert.deepEqual(await send(base + step, uploads(base + step + lead, step + 1)), [204, 204, 204])
+    await check(base + step, step + 1)
+  }
+  await f.reconfigure({FIXTURE_RESTART: 'fast-clock'})
+  stub = await f.account(account.account_id)
+  const status = await f.mcp(token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
+  const {feed} = (await status.json()).result.structuredContent
+  assert.equal(feed.status, 'live')
+  assert.equal(feed.uploadedAt, new Date((base + 10) * 1000).toISOString())
+  assert.deepEqual(await send(base + 11, uploads(base + lead + 5, 6)), [409, 409, 409])
+  const last = uploads(base + lead + 10, 11)
+  assert.deepEqual(await send(base + 12, last), [204, 409, 204])
+  assert.deepEqual(await send(base + 13, {'/snapshot': uploads(base + lead + 10, 55)['/snapshot']}), [409])
+  await check(base + 10, 11)
+  const cached = {...last['/live/market'], generation: (base + lead + 14) * 1000}
+  assert.deepEqual(await send(base + 14, {'/live/market': cached}), [204])
+  assert.equal((await stub.readLive('m')).scans[id].ahScan.data.at, base + 10)
+  assert.deepEqual(await send(base + 15, uploads(base + lead + 15, 16)), [204, 204, 204])
+  await check(base + 15, 16)
+  assert.deepEqual(await send(base + 20, uploads(base + 20, 21)), [204, 204, 204])
+  await check(base + 20, 21)
+  await f.reconfigure({FIXTURE_RESTART: 'clock-corrected'})
+  stub = await f.account(account.account_id)
+  assert.deepEqual(await send(base + 21, last), [409, 409, 409])
+  assert.deepEqual(await send(base + 21, uploads(base + lead + 15, 16)), [409, 409, 409])
+  await check(base + 20, 21)
+}))
+
+await test('a fast heartbeat alone is clamped and a small clock lead cannot replay into fresh data', () => runtime(async f => {
+  const account = await f.signUp()
+  const now = Math.floor(Date.now() / 1000)
+  const put = async (at, heartbeat = at) => (await f.put('/live', account.upload_token, {version: 1, updatedAt: at,
+    heartbeat: {at: heartbeat, gameRunning: true}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {
+      player: {eventTime: now - 1, source: 'general.log', data: {level: 60}},
+    }}}}, {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  assert.equal(await put(now - 1, now + 86400), 204)
+  const stored = await (await f.account(account.account_id)).fixtureStoredCapture()
+  assert.equal(stored.updatedAt, now - 1)
+  assert.ok(stored.heartbeat.at <= Date.now() / 1000)
+  assert.equal(await put(now + 20), 204)
+  await f.reconfigure({FIXTURE_RESTART: 'skew'})
+  assert.equal(await put(now + 20), 409)
+  assert.equal(await put(now + 10), 409)
+  assert.equal(await put(now + 21), 204)
+}))
+
+await test('a legacy future market scan cannot overwrite the corrected scan during the merge', () => runtime(async f => {
+  const account = await f.signUp()
+  const stub = await f.account(account.account_id)
+  const now = Math.floor(Date.now() / 1000) - 2
+  const market = (stamp, price) => ({version: 1, generation: stamp * 1000, priceHistory: {}, scans: {fixture: {
+    ahScan: {source: 'general.log', eventTime: stamp, data: {at: stamp, market: 'faction', items: [[2, price, 1, 1, price]]}},
+  }}})
+  const poisoned = market(now + 7 * 86400, 111)
+  await stub.expire('account', {lastUpload: (now - 86400) * 1000})
+  await stub.seedLegacyMarket(poisoned)
+  const put = async data => (await f.put('/live/market', account.upload_token, data)).status
+  assert.equal(await put(market(now, 222)), 204)
+  const scan = (await stub.readLive('m')).scans.fixture.ahScan.data
+  assert.deepEqual([scan.at, scan.items[0][1]], [now, 222])
+  assert.equal(await put(poisoned), 409)
 }))
 
 await test('matching live and saved races clear the warning across cold reads and switches', () => runtime(async f => {
@@ -1145,6 +1445,64 @@ await runtime(async f => {
   },
 })
 console.log('CN auction routing, source attribution, cache, neutral availability, and scan detection passed.')
+
+await test('hosted economy resolves a guided estimate on the first legacy 120-recipe window', async () => {
+  const spells = [], guides = [], pages = []
+  await runtime(async f => {
+    const client = await (await f.register(callbacks[0])).json()
+    const account = await f.signUp()
+    const {access_token} = await f.link(account, client)
+    const id = fixtures.a.characters[0].id, now = Math.floor(Date.now() / 1000)
+    const recipes = Array.from({length: 120}, (_, i) => ({
+      id: 840000 + i, item: 850000 + i, name: 'Private fixture ' + i, min: 1, max: 1, mats: [[860000, 2]],
+    }))
+    assert.equal((await f.put('/snapshot', account.upload_token, {...fixtures.a, region: 'US'})).status, 204)
+    assert.equal((await f.put('/live', account.upload_token, {version: 1, updatedAt: now, currentCharacter: id,
+      characters: {[id]: {sections: {bags: {eventTime: now, data: {items: [[860000, 80]]}}},
+        recipes: {Engineering: {eventTime: now - 60, source: 'general.log', data: {
+          profession: 'Engineering', rank: 150, max: 225, count: 120, recipes}}}}}})).status, 204)
+    for (const recipe of ['leveling 175', 'leveling', 'leveling 300']) {
+      const {result} = await (await f.mcp(access_token, 'tools/call', {name: 'economy',
+        arguments: {view: 'craft', profession: 'Engineering', recipe}})).json()
+      const {leveling, shoppingList} = result.structuredContent
+      assert.equal(leveling.steps[0]?.recipeId, 840119)
+      assert.equal(leveling.steps[0]?.colorSource, 'forever_client_range')
+      assert.equal(leveling.to, 175)
+      assert.equal(leveling.missingColors, 111)
+      if (recipe === 'leveling 175') {
+        assert.equal(leveling.status, 'estimate')
+        assert.ok(!leveling.partial)
+      }
+      assert.equal(shoppingList.stockUsed[0].quantity, 50)
+      assert.deepEqual(guides, [{profession:'工程学', section:'plan'}])
+      assert.deepEqual(pages, ['/recipe/880119.md'])
+      assert.equal(spells.length, 8, 'one guide and one recipe page leave eight spell lookups')
+    }
+  }, {}, {durableObjects: auctionBindings, outboundService: async request => {
+    const url = new URL(request.url)
+    if (url.hostname === 'public-data.tradeskillmaster.com') return new Response(tsmCsv)
+    const page = spell => ['# Fixture', '| 配方 ID | ' + (spell + 40000) + ' |', '| 法术 ID | ' + spell + ' |',
+      '| 专业 | [工程学](https://wuxianwow.com/profession/202) |', '| 技能区间 | 175 变黄 · 195 变绿 · 215 变灰 |',
+      '---', '来源：国服客户端 1.60.1.99999'].join('\n')
+    if (url.href === 'https://wuxianwow.com/recipe/880119.md') {
+      pages.push(url.pathname)
+      return new Response(page(840119))
+    }
+    assert.equal(url.href, 'https://wuxianwow.com/mcp')
+    const rpc = await request.json()
+    if (rpc.params.name === 'profession_guide') {
+      guides.push(rpc.params.arguments)
+      const plan = [{band:'150–175', recipe_id:880119, name:'Guide fixture', colour:'橙色',
+        materials_per_craft:[{item_id:860000, count:99}]}]
+      return Response.json({jsonrpc:'2.0', id:rpc.id, result:{content:[{type:'text',
+        text:JSON.stringify({outcome:'ok', name:'工程学', id:202, plan})}]}})
+    }
+    const spell = Number(rpc.params.arguments.id.split(':')[1])
+    assert.deepEqual(rpc.params, {name: 'fetch', arguments: {id: 'spell:' + spell, format: 'markdown'}})
+    spells.push(spell)
+    return Response.json({jsonrpc:'2.0', id:rpc.id, result:{content:[{type:'text', text:page(spell)}]}})
+  }})
+})
 
 await test('US Cloud recipe fallback shares catalog data across owners while purchase history stays private', async () => {
   const upstream = []
