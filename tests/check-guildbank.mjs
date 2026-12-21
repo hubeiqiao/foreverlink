@@ -163,7 +163,9 @@ test('older addon capability bits still use the pre-guild-bank ordering', () => 
 
 test('an addon older than 0.4.48 is told to update before opening the guild bank', async () => {
   const {guildBankDetail} = await import('../server/guild-bank.mjs')
-  assert.match(guildBankDetail(null, 0, 0, null, '0.4.44').why, /Update the ForeverLink addon to 0\.4\.48 or later/)
-  assert.doesNotMatch(guildBankDetail(null, 0, 0, null, '0.4.48').why, /Update/)
+  const stale = guildBankDetail(null, 0, 0, null, '0.4.44')
+  assert.ok(stale.why.length <= 120)
+  assert.match(stale.step, /0\.4\.44\. Update it to 0\.4\.48 or later/)
+  assert.equal(guildBankDetail(null, 0, 0, null, '0.4.48').step, undefined)
   assert.match(guildBankDetail(null, 0, 0, null, null).why, /^Open the guild bank/)
 })
