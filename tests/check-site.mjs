@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL} from '../site/pages.mjs'
-import {CHATGPT_LISTING} from '../site/guide.mjs'
+import {CHATGPT_LISTING, pictureSrc} from '../site/guide.mjs'
 import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
@@ -925,13 +925,13 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
     assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
   }
   for (const id of imageIds) {
-    const src = `/guide/${id}-${lang}.webp`
+    const src = pictureSrc(id, lang)
     const img = images.find(image => image.includes(`src="${src}"`))
     assert.ok(img, src)
     // The addon flow's download picture repeats its "Install steps" link, so it is decorative.
     assert.match(img, id === 'download' ? /width="1024" height="512" alt="" / : /width="1024" height="512".*alt="[^"]+"/, src)
     assert.equal(img.includes('loading="lazy"'), id !== 'install', src)
-    assert.ok(existsSync(new URL(`../site/public${src}`, import.meta.url)), src)
+    assert.ok(existsSync(new URL(`../site/public${src.split('?')[0]}`, import.meta.url)), src)
   }
   const guideHeadings = [...html.matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
   assert.deepEqual([guideHeadings[0], guideHeadings[2], ...guideHeadings.slice(-2)], headings, path)

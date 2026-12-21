@@ -212,8 +212,12 @@ export function approvalBlock(lang, tag = 'h3') {
   return block({tag, title: c.approve, line: c.approveLine, aside: fallback, visual: approvalScreens(c), cls: 'approval'})
 }
 
+// Pictures stay in browser caches for 30 days: raise the version when one is redrawn.
+const PICTURE_VERSIONS = {chatgpt: 2}
+export const pictureSrc = (id, lang) => `/guide/${id}-${lang}.webp${PICTURE_VERSIONS[id] ? `?v=${PICTURE_VERSIONS[id]}` : ''}`
+
 const guideShot = (id, lang, alt) => {
-  const src = `/guide/${id}-${lang}.webp`
+  const src = pictureSrc(id, lang)
   return `<a class="enlarge" href="${src}"><img src="${src}" width="1024" height="512" loading="lazy" alt="${alt}"></a>`
 }
 
@@ -356,7 +360,7 @@ export function addonFlow(lang, {home, downloads, glyphs, sites, releases, label
     <ul class="addon-sites">${sites.map(({id, name, href}) => `<li><a href="${href}" rel="noopener"><img src="/guide/addon-${id}.webp" width="36" height="36" alt="" loading="lazy"><span>${name}<i aria-hidden="true"> ↗</i></span></a></li>`).join('')}</ul>
     ${disclosure(a.manual, a.manualLines(releases))}
   </div>`
-  const scene = (id, href, mac) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true"><span class="scene scene-${id}"><img src="/guide/${id}-${lang}.webp"${mac ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span></a>`
+  const scene = (id, href, mac) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true"><span class="scene scene-${id}"><img src="${pictureSrc(id, lang)}"${mac ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span></a>`
   const voice = player(lang, {cls: 'addon-voice'})
   return `<section class="guide-step addon-flow" id="addon">
     <div class="addon-head"><h2>${a.title}</h2><p>${a.line}</p></div>
