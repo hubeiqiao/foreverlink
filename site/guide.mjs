@@ -213,7 +213,7 @@ export function approvalBlock(lang, tag = 'h3') {
 }
 
 // Pictures stay in browser caches for 30 days: raise the version when one is redrawn.
-const PICTURE_VERSIONS = {chatgpt: 2}
+const PICTURE_VERSIONS = {chatgpt: 3}
 export const pictureSrc = (id, lang) => `/guide/${id}-${lang}.webp${PICTURE_VERSIONS[id] ? `?v=${PICTURE_VERSIONS[id]}` : ''}`
 
 const guideShot = (id, lang, alt) => {
