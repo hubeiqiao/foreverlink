@@ -1,6 +1,6 @@
 # ForeverLink submission packet
 
-Copy-ready listing text for the ChatGPT app directory, the Claude connector directory and the free MCP registries. The checklist and evidence requirements are in [DIRECTORY.md](DIRECTORY.md). Nothing here has been submitted.
+Copy-ready listing text for the ChatGPT app directory, the Claude connector directory and the free MCP registries. The checklist and evidence requirements are in [DIRECTORY.md](DIRECTORY.md). The ChatGPT listing was approved and is live as of 2026-12-21: https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa.
 
 ## Common packet
 
@@ -15,7 +15,7 @@ Copy-ready listing text for the ChatGPT app directory, the Claude connector dire
 | Endpoint | `https://mcp.wowforeverlink.com/mcp` |
 | Transport | `streamable-http` |
 | Authentication | OAuth 2.1 with PKCE S256 and Dynamic Client Registration, scope `mcp:read` |
-| Website / docs | `https://github.com/hubeiqiao/foreverlink` |
+| Website / docs | `https://wowforeverlink.com` |
 | Support | `https://mcp.wowforeverlink.com/support` · `support@wowforeverlink.com` |
 | Privacy / terms | `https://mcp.wowforeverlink.com/privacy` / `https://mcp.wowforeverlink.com/terms` |
 | Icon | `https://mcp.wowforeverlink.com/icon.png` (512 px), composer icon `https://mcp.wowforeverlink.com/apple-touch-icon.png` (192 px) |
@@ -96,7 +96,7 @@ At Claude Directory Manage, choose MCP connector:
 | One-liner, description, categories | Common packet |
 | Setup docs | `https://github.com/hubeiqiao/foreverlink#readme` |
 | Privacy / support | Common packet |
-| Company / website | Just Joe Technologies Inc. / `https://github.com/hubeiqiao/foreverlink` |
+| Company / website | Just Joe Technologies Inc. / `https://wowforeverlink.com` |
 | Screenshots | 3–5 PNGs from Claude, at least 1000 px wide, cropped to the response. Capture `p1-character-overview.png` with the overview card, `p2-raid-readiness.png` with the Onyxia checklist card, and `p4-bags-and-bank.png` with the inventory answer and no widget frame. Use prompts P1, P2 and P4 above. |
 
 Keep the reviewer code out of the Claude form. If a Verified reviewer asks for access, send the template through the channel they give.

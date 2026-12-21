@@ -25,35 +25,34 @@ export function copyUrl(lang, label, url) {
 
 export const auctionQuestion = {en: 'What should I sell today?', zh: '今天拍卖行挂什么最赚？'}
 
+// ForeverLink's listing in the ChatGPT plugin directory.
+export const CHATGPT_LISTING = 'https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa'
+
 export const chatgptSetup = {
   en: {
-    requirement: 'Needs a paid ChatGPT plan. On the free plan, use Claude instead.',
+    requirement: 'Plugin access depends on your ChatGPT plan and region. If you can’t connect, use Claude instead.',
     steps: [
-      'In ChatGPT on the web, open <strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>.',
-      'Enter a name, paste the server URL, choose <strong>OAuth</strong>, then select <strong>Create</strong>.',
-      'Select <strong>Install</strong> if prompted, then <strong>Connect</strong>.',
+      `Sign in to ChatGPT in your browser, then open <a href="${CHATGPT_LISTING}" rel="noopener">ForeverLink in ChatGPT</a>.`,
+      'Click <strong>Connect</strong>.',
     ],
-    desktop: 'Using the ChatGPT desktop app? You can upload <a href="/download/plugin">ForeverLink-plugin.zip</a> instead.',
     voiceTitle: 'Use ChatGPT Voice',
     voiceSteps: [
       '<a href="#app-chatgpt">Connect ForeverLink in ChatGPT</a>.',
-      'In a new chat, type <code>@</code> and choose <strong>ForeverLink</strong> or the name you gave it.',
+      'In a new chat, type <code>@</code> and choose <strong>ForeverLink</strong>.',
       'Tap the <strong>Voice</strong> button next to the message box.',
       `Ask as you play, “${auctionQuestion.en}”`,
     ],
   },
   zh: {
-    requirement: '需要 ChatGPT 付费账号。没有的话，可以用豆包或 Claude。',
+    requirement: 'ChatGPT 插件能否使用取决于你的套餐和地区。连不上的话，可以用豆包或 Claude。',
     steps: [
-      '在 ChatGPT 网页版打开 <strong>Plugins</strong> → <strong>Add</strong> → <strong>Add custom MCP server</strong>。',
-      '填写名称，粘贴服务器地址，认证选 <strong>OAuth</strong>，再点 <strong>Create</strong>。',
-      '如果出现 <strong>Install</strong> 就点击它，再点 <strong>Connect</strong>。',
+      `先在浏览器登录 ChatGPT，再打开 <a href="${CHATGPT_LISTING}" rel="noopener">ForeverLink 插件</a>。`,
+      '点 <strong>Connect</strong>（连接）。',
     ],
-    desktop: '使用 ChatGPT 桌面应用？也可以上传 <a href="/download/plugin">ForeverLink-plugin.zip</a>。',
     voiceTitle: '用 ChatGPT 语音提问',
     voiceSteps: [
       '<a href="#app-chatgpt">在 ChatGPT 里连接 ForeverLink</a>。',
-      '新开一个对话，输入 <code>@</code>，选择 <strong>ForeverLink</strong> 或你给它起的名字。',
+      '新开一个对话，输入 <code>@</code>，选择 <strong>ForeverLink</strong>。',
       '点输入框旁的<strong>语音按钮</strong>。',
       `边玩边问「${auctionQuestion.zh}」`,
     ],
@@ -173,7 +172,7 @@ const flowCopy = {
     pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink Pairing</strong> from the desktop and get a pairing code.',
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
     ask: 'Ask about <em>your gear</em>',
-    askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink (or the name you gave it).',
+    askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink.',
     askAlt: 'A chat answer about Demohunter’s gear, marked ForeverLink · read-only',
   },
   zh: {
@@ -194,7 +193,7 @@ const flowCopy = {
     pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
     ask: '试着问问<em>你的装备</em>',
-    askLine: '新开对话。豆包选「工作」模式。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink（或你填写的名称）。',
+    askLine: '新开对话。豆包选「工作」模式。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。',
     askAlt: '示例对话：回答上方显示 ForeverLink · 只读，内容是 Demohunter 的装备',
   },
 }
@@ -249,7 +248,7 @@ function chatShortcuts(lang) {
 }
 
 // Assistants whose setup asks you to paste the server URL get it next to their steps.
-const needsUrl = new Set(['chatgpt', 'gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
+const needsUrl = new Set(['gemini', 'grok', 'perplexity', 'lechat', 'doubao', 'qwen'])
 
 export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', guide = false}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
@@ -389,7 +388,7 @@ export const guideCopy = {
     stuck: 'Stuck?',
     trouble: ['Character missing? Log in to the character you want to connect and type <code>/reload</code>.',
       'No character data? Turn on the ForeverLink connector in the chat, or type <code>/flk guide</code> in WoW.'],
-    pictures: {chatgpt: 'ChatGPT setup with the server URL, Create, Install and Connect highlighted'},
+    pictures: {chatgpt: 'The ForeverLink page in ChatGPT Plugins, with Connect highlighted'},
   },
   zh: {
     title: 'ForeverLink 新手教程：把 ChatGPT、豆包接入《魔兽世界：无限》',
@@ -411,7 +410,7 @@ export const guideCopy = {
     trouble: ['没找到角色？登录要连接的角色，输入 <code>/reload</code>。',
       '回答里没有角色数据？在对话里启用 ForeverLink，或在游戏里输入 <code>/flk guide</code>。'],
     pictures: {
-      chatgpt: 'ChatGPT 添加页面，标出服务器地址、创建、安装和连接按钮',
+      chatgpt: 'ChatGPT 插件目录里的 ForeverLink 页面，标出 Connect（连接）按钮',
       doubao: '豆包电脑版的自定义连接器表单和「去授权」按钮',
       kimi: 'Kimi 工作依次展示创建插件、发送提示词和安装 ForeverLink',
     },

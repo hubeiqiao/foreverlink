@@ -23,6 +23,8 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. The free ForeverLink client on your computer reads those files and gives your assistant nine read-only tools and a feedback tool, through ForeverLink Cloud (`https://mcp.wowforeverlink.com/mcp`), locally, or through a Cloudflare Worker in your own account. On Windows, a setup wizard installs both. Website and setup: https://wowforeverlink.com
 >
+> **Using ChatGPT?** Open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and select **Connect**. Plugin access depends on your ChatGPT plan and region.
+>
 > To see the answers before installing, add `https://demo.wowforeverlink.com/mcp` as a custom connector. It serves a synthetic sample Hunter.
 >
 > Type `/flk` in game to check that it's recording.

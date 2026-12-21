@@ -2,7 +2,7 @@
 
 English | [简体中文](CHATGPT.zh-CN.md)
 
-ChatGPT web setup requires a paid plan. ForeverLink Cloud setup requires no Node.js or Python.
+ForeverLink is listed in the ChatGPT plugin directory. Plugin access depends on your ChatGPT plan, workspace and region. ForeverLink Cloud setup requires no Node.js or Python.
 
 ## ForeverLink Cloud (easiest)
 
@@ -43,18 +43,26 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 
 ## Add ForeverLink to ChatGPT
 
-1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add** → **Add custom MCP server**.
-2. Enter a name and paste `https://mcp.wowforeverlink.com/mcp`, and select **OAuth**. Leave the advanced OAuth settings at their defaults.
-3. Select **Create**, then **Install** if prompted. Select **Connect**.
-4. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
+1. Open [ForeverLink in the ChatGPT plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**.
+2. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
 
-Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
+Already added ForeverLink yourself, as a custom server or by uploading the ZIP? It keeps working, and you don’t need to change anything. The ZIP also includes skills that the listing doesn’t have.
+
+To switch from a custom server, connect the listing first and check that it answers. Then delete the old one, so ChatGPT doesn’t show two ForeverLinks.
+
+### Self-hosted Worker or the demo server
+
+The directory listing connects to ForeverLink Cloud. For your own Worker or the demo server, add a custom server instead:
+
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add** → **Add custom MCP server**. Your account or workspace must allow custom MCP servers.
+2. Enter a name, paste the server URL and select **OAuth** (the demo server needs no authentication). Leave the advanced OAuth settings at their defaults.
+3. Select **Create**, then **Install** if prompted. Select **Connect**.
 
 For a self-hosted Worker, use its printed `/mcp` URL in step 2. Check your own `workers.dev` hostname on the consent page, enter `owner_token` from `forever.config.json` in **Owner access key**, and select **Allow**.
 
 ## Check the connection
 
-In a new chat, type `@` and pick ForeverLink (or the name you chose), then ask:
+In a new chat, type `@` and pick ForeverLink, then ask:
 
 > Which data sources can you see for my character?
 

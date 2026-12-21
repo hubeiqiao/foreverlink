@@ -33,9 +33,7 @@ ForeverLink 页面按实际状态只说下一件事：
 
 ### 第 2 步：在 AI 里连接
 
-在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 从 [ForeverLink 官网](https://wowforeverlink.com/download/plugin) 下载插件包后上传并连接。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
-
-使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
+在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。Claude 从 [ForeverLink 官网](https://wowforeverlink.com/download/plugin) 下载插件包后上传并连接。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
 
 点 Connect 后，浏览器打开 ForeverLink 授权页：
 

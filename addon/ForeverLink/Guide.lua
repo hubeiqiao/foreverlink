@@ -5,6 +5,7 @@
 
 local SITE = "wowforeverlink.com/go"
 local MCP = "https://mcp.wowforeverlink.com/mcp"
+local CHATGPT = "https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa"
 local ISSUES = "https://github.com/hubeiqiao/foreverlink/issues"
 local MEDIA = "Interface\\AddOns\\ForeverLink\\Media\\"
 local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t "
@@ -55,15 +56,15 @@ local TEXT = {
           body = "打开千问办公电脑版：扩展 → 连接器 → 添加 → 手动填写配置。类型选 Streamable HTTP，填写连接器名称，URL 粘贴下面的地址，点「添加」。按下一步完成授权，再到「已安装 → 自定义」打开开关。" },
         { id = "kimi", name = "Kimi 工作", copy = KIMI,
           body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。打开授权页后按下一步操作。" },
-        { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "网页版（付费）：Plugins → Add → Add custom MCP server。粘贴地址，选 OAuth，点 Create。如有 Install 就点击，再点 Connect。\n用桌面版？可上传 wowforeverlink.com/download/plugin 的 ZIP。" },
+        { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
+          body = "先在浏览器登录 ChatGPT，再打开下面的地址，点 Connect（连接）。" },
       } },
       { id = "consent", head = "第 4 步：批准连接",
         body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。在授权页点「在这台电脑上批准」，核对角色和魔兽账号后，在本机页面点「允许并连接」，会自动回到 AI。" },
       { id = "approve", head = "批准没成功？用配对码",
         body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
-        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink（或你填写的名称），千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
+        body = "新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink，千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
       { head = "试试这些问题", art = "ask", tabWidth = 125, extraBodyHeight = 36, tabs = {
         scenario("团本与输出", {
           "可以分析这场 BOSS 战吗？告诉我应该如何改进",
@@ -103,8 +104,8 @@ local TEXT = {
       { id = "install", head = "Step 2: double-click it",
         body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When setup finishes and your browser opens ForeverLink, fully quit and reopen WoW, then continue at step 3." },
       { head = "Step 3: add ForeverLink", tabs = {
-        { id = "chatgpt", name = "ChatGPT", copy = MCP,
-          body = "Web (paid): Plugins → Add → Add custom MCP server. Paste URL, choose OAuth, Create, Install if asked, then Connect.\nDesktop app? Upload ZIP: wowforeverlink.com/download/plugin" },
+        { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
+          body = "Sign in to ChatGPT in your browser, open the address below, then click Connect." },
         { id = "claude", name = "Claude", copy = MCP,
           body = "ZIP: wowforeverlink.com/download/plugin. Customize → Plugins → Add → Upload plugin → Connect. No upload? Customize → Connectors → Add custom connector. Paste the URL below, then Connect." },
         { id = "gemini", name = "Gemini", copy = MCP,
@@ -121,7 +122,7 @@ local TEXT = {
       { id = "approve", head = "Approval didn’t work? Use a pairing code",
         body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
-        body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). Ask “" .. GEAR_QUESTION.en .. "”" },
+        body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink. Ask “" .. GEAR_QUESTION.en .. "”" },
       { head = "Try these questions", art = "ask", tabWidth = 125, extraBodyHeight = 80, tabs = {
         scenario("Raids", {
           "Can you analyse this boss fight and tell me how to improve?",

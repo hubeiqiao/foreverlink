@@ -1,7 +1,7 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
 import {player, playerScript} from './player.mjs'
-import {appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, remoteAssistantSteps, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -26,7 +26,7 @@ const ADDON = {
 }
 const addonSites = [['curseforge', 'CurseForge'], ['wago', 'Wago'], ['wowinterface', 'WoWInterface']]
 export const APPS = {
-  chatgpt: 'https://chatgpt.com/plugins',
+  chatgpt: CHATGPT_LISTING,
   claude: `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ForeverLink&connectorUrl=${encodeURIComponent(MCP_URL)}`,
   gemini: 'https://gemini.google.com/',
   grok: 'https://grok.com/connectors',
@@ -203,7 +203,6 @@ const en = {
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
   fallback: {
-    chatgpt: chatgptSetup.en.desktop,
     claude: claudeFallback('en', MCP_URL),
   },
   apps: {
@@ -225,7 +224,8 @@ const en = {
     ['Is it safe? Does it read game memory?', 'ForeverLink has nine read-only tools and one feedback tool. It never changes your character, reads game memory, presses keys, trades or posts auctions. Addons can’t reach the internet, so the open-source ForeverLink client passes on the log and SavedVariables files the game writes, like WeakAuras Companion or the Warcraft Logs uploader. Other players are kept only for your own group’s boss fights, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows warns about it only because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['Where is my data stored?', `Only your latest snapshot is kept, on ForeverLink Cloud on Cloudflare, and deleted 90 days after your last upload. You can also self-host or run everything on your computer. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
     ['Can it get my account banned?', 'ForeverLink can’t speak for Blizzard. Here is what it does: the addon uses only the standard WoW addon API, like any addon on CurseForge, and the ForeverLink client only reads files the game writes to disk. It doesn’t read game memory, inject code, press keys or play for you.'],
-    ['Does it work with Claude?', 'Yes. Upload the ForeverLink plugin in Claude, or add the server URL as a custom connector. It also works with ChatGPT on a paid plan, Gemini, Grok, Perplexity and Le Chat.'],
+    ['Does it work with Claude?', 'Yes. Upload the ForeverLink plugin in Claude, or add the server URL as a custom connector. It also works with ChatGPT, Gemini, Grok, Perplexity and Le Chat.'],
+    ['I already added ForeverLink to ChatGPT myself. Do I need to change anything?', 'No. It keeps working. If you want to switch to the ChatGPT plugin page, connect there first and check that it answers. Then delete the old one, so ChatGPT doesn’t show two ForeverLinks.'],
     ['Is ForeverLink free?', 'Yes. ForeverLink Cloud is free and the code is MIT licensed.'],
     ['Is ForeverLink official?', 'No. It is an unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.'],
   ],
@@ -286,7 +286,6 @@ const zh = {
   urlLabel: '服务器地址',
   open: name => /^\p{Script=Han}/u.test(name) ? `打开${name}` : `打开 ${name}`,
   fallback: {
-    chatgpt: chatgptSetup.zh.desktop,
     claude: claudeFallback('zh', MCP_URL),
   },
   apps: {
@@ -327,7 +326,8 @@ const zh = {
     ['安全吗？会读取游戏内存吗？', 'ForeverLink 有 9 个只读工具和 1 个反馈工具。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。游戏插件不能联网，所以由开源的 ForeverLink 客户端转交游戏自己写到硬盘的日志和 SavedVariables 文件，和 WeakAuras Companion、Warcraft Logs 上传器一样。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['数据存在哪里？', '只保留最新一份角色快照，存在 Cloudflare 上的 ForeverLink Cloud，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
     ['会不会被封号？', 'ForeverLink 无法代表暴雪表态。它做的事情是：插件只用标准的魔兽世界插件接口，和 CurseForge 上的其他插件一样；ForeverLink 客户端只读取游戏自己写到硬盘的文件。它不读游戏内存，不注入代码，不模拟按键，也不替你玩。'],
-    ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。豆包、Kimi 工作、千问办公、WorkBuddy、付费版 ChatGPT、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
+    ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。豆包、Kimi 工作、千问办公、WorkBuddy、ChatGPT、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
+    ['之前自己在 ChatGPT 里添加过 ForeverLink，需要改吗？', '不用，可以继续用。想换成 ChatGPT 插件页的版本，请先在插件页连接，确认能正常回答，再删掉旧的，避免 ChatGPT 里出现两个 ForeverLink。'],
     ['ForeverLink 免费吗？', '免费。ForeverLink Cloud 不收费，代码采用 MIT 许可证开源。'],
     ['ForeverLink 是官方的吗？', '不是。它是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。'],
   ],
@@ -610,7 +610,7 @@ ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 ## Setup
 
 1. Install the ForeverLink client on the computer where you play. On Windows, download and open ForeverLinkSetup.exe from ${SITE}/download/windows. On Mac, paste \`${macCommand}\` into Terminal and press Return.
-2. In ChatGPT on the web (paid plan), choose Plugins → Add → Add custom MCP server. Add ${MCP_URL} with OAuth and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
+2. In ChatGPT, open ForeverLink in the plugin directory (${CHATGPT_LISTING}) and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
 3. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. You return to your AI app automatically.
 
 If approval doesn’t work or your AI is on another device, open the ForeverLink Pairing desktop shortcut on the computer where you play. Get a pairing code there, then go back to the consent page and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.

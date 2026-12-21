@@ -1,14 +1,14 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foreverlink",
-  "version": "1.0.0",
-  "description": "Ask ChatGPT about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations, farming sessions and completed encounters.\n\nThe ForeverLink addon and companion app upload your character's captures to your ForeverLink Cloud account, and ChatGPT reads them through a read-only connection you approve with a pairing code. Players without the addon can connect a character from the official WoW Forever Armory instead, which covers equipped gear, talents, stats and professions.\n\nAnswers show when each record was captured and say when something is unknown. ForeverLink cannot change your character, post auctions or play the game. ForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
+  "version": "1.0.1",
+  "description": "Ask ChatGPT about your own World of Warcraft Forever character. Answers come from your actual gear, bags, bank, gold, quests, talents, recipes, auction scans and finished boss fights.\n\nAsk what to craft for gold with the recipes you know, what went wrong on the last boss, which quests to turn in and where to go next, or whether you are ready for Onyxia's Lair.\n\nTo set up, install the ForeverLink addon and client from wowforeverlink.com on the Windows PC or Mac where you play. Then select Connect and approve on that computer. No addon? Connect with your character's name from the official WoW Forever Armory, which covers equipped gear, talents, stats and professions.\n\nForeverLink is read-only. It cannot change your character, post auctions or play the game. Answers say when the data was recorded and when something is unknown.\n\n可以直接用中文提问，支持《魔兽世界：无限》。\n\nForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
   "author": {
     "name": "Just Joe Technologies Inc.",
     "email": "support@wowforeverlink.com",
     "url": "https://github.com/hubeiqiao/foreverlink"
   },
-  "homepage": "https://github.com/hubeiqiao/foreverlink",
+  "homepage": "https://wowforeverlink.com",
   "repository": "https://github.com/hubeiqiao/foreverlink",
   "license": "MIT",
   "keywords": [
@@ -26,7 +26,7 @@
       "interface": {
         "displayName": "ForeverLink",
         "shortDescription": "Your WoW Forever character",
-        "longDescription": "Ask ChatGPT about your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations, farming sessions and completed encounters.\n\nThe ForeverLink addon and companion app upload your character's captures to your ForeverLink Cloud account, and ChatGPT reads them through a read-only connection you approve with a pairing code. Players without the addon can connect a character from the official WoW Forever Armory instead, which covers equipped gear, talents, stats and professions.\n\nAnswers show when each record was captured and say when something is unknown. ForeverLink cannot change your character, post auctions or play the game. ForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
+        "longDescription": "Ask ChatGPT about your own World of Warcraft Forever character. Answers come from your actual gear, bags, bank, gold, quests, talents, recipes, auction scans and finished boss fights.\n\nAsk what to craft for gold with the recipes you know, what went wrong on the last boss, which quests to turn in and where to go next, or whether you are ready for Onyxia's Lair.\n\nTo set up, install the ForeverLink addon and client from wowforeverlink.com on the Windows PC or Mac where you play. Then select Connect and approve on that computer. No addon? Connect with your character's name from the official WoW Forever Armory, which covers equipped gear, talents, stats and professions.\n\nForeverLink is read-only. It cannot change your character, post auctions or play the game. Answers say when the data was recorded and when something is unknown.\n\n可以直接用中文提问，支持《魔兽世界：无限》。\n\nForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
         "developerName": "Just Joe Technologies Inc.",
         "category": "Entertainment",
         "capabilities": [
@@ -35,11 +35,11 @@
         "logo": "./assets/foreverlink-logo.png",
         "composerIcon": "./assets/foreverlink-icon.png",
         "defaultPrompt": [
-          "Summarize my character's gear and gold.",
-          "Am I ready for Onyxia's Lair?",
-          "Which quests can I turn in?"
+          "What can I craft to make gold?",
+          "How did I do in my last boss fight?",
+          "Am I ready for Onyxia's Lair?"
         ],
-        "websiteURL": "https://github.com/hubeiqiao/foreverlink",
+        "websiteURL": "https://wowforeverlink.com",
         "supportURL": "https://mcp.wowforeverlink.com/support",
         "privacyPolicyURL": "https://mcp.wowforeverlink.com/privacy",
         "termsOfServiceURL": "https://mcp.wowforeverlink.com/terms"
@@ -95,7 +95,7 @@
         }
       },
       "publication": {
-        "release_notes": "ForeverLink 1.0.0 brings read-only access to your WoW Forever character in ChatGPT. Eight data tools cover character and inventory, quests and attunements, equipment upgrades, gold and auction observations, farming activity, raid readiness, completed encounters and professions. A ninth read-only tool shows cards for character overviews and raid readiness assessments. The feedback tool reports data gaps and tool problems without changing your character. Connect with a companion pairing code or an Armory character."
+        "release_notes": "Clearer listing: what you can ask, how to set up, and approval on the computer where you play. The website link now opens the setup site. No tool changes."
       }
     }
   }

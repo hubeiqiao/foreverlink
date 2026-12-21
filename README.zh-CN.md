@@ -46,12 +46,10 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
 2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好 ForeverLink 客户端和插件，并打开 ForeverLink 网站，让你选择 AI。
 3. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
-4. 在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。
-
-   使用 ChatGPT 桌面应用？也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)。
+4. 在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。ChatGPT 插件能否使用取决于你的套餐和地区。之前手动添加过 ForeverLink 的，可以继续用。
 
    在 Claude 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)，打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。其他支持远程 MCP 的应用可添加同一服务器地址，认证选 OAuth，再点「连接」（Connect）。
-5. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 AI，直接提问。在 ChatGPT 的新对话里，输入 `@` 并选择 ForeverLink（或你填写的名称）。
+5. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 AI，直接提问。在 ChatGPT 的新对话里，输入 `@` 并选择 ForeverLink。
 
 如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
 
@@ -141,7 +139,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 英雄榜只显示 10 级以上的角色，而且要等角色下线后才更新。英雄榜没有背包、银行、任务、拍卖、货币和实时状态，所以插件仍是更完整的来源。插件发送过的部分以插件为准。来自英雄榜的数值带有 `source: "armory"` 和英雄榜的 `as_of`。ForeverLink 只在你提问时读取，每个账户每 30 分钟最多读取一次。
 
-用 ForeverLink Cloud 时，只靠英雄榜也能连接。在付费版 ChatGPT 网页端打开 **Plugins** → **Add** → **Add custom MCP server**。填写名称，粘贴 `https://mcp.wowforeverlink.com/mcp`，认证选 **OAuth**，再点 **Create**。如果出现 **Install** 就点击它，再点 **Connect**。Claude 可沿用上面的插件连接方式。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装ForeverLink 客户端，重新连接，并在玩游戏的电脑上批准。ForeverLink 客户端会用自己的账户，所以在那边再关联一次英雄榜角色。
+用 ForeverLink Cloud 时，只靠英雄榜也能连接。在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。Claude 可沿用上面的插件连接方式。打开登录页后选择 **没装插件？使用英雄榜角色**（英文界面为 **No addon? Use your Armory character**），输入名字和姓氏，选 US 或 EU，确认找到的角色，再允许读取。这个账户只保存这一个角色，90 天没有使用就会删除。以后想加上插件，安装ForeverLink 客户端，重新连接，并在玩游戏的电脑上批准。ForeverLink 客户端会用自己的账户，所以在那边再关联一次英雄榜角色。
 
 ## 开发者与自托管
 
@@ -150,7 +148,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 **从源码设置 ForeverLink Cloud**
 
 ```text
-按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在付费版 ChatGPT 网页端选择 Plugins → Add → Add custom MCP server，将 https://mcp.wowforeverlink.com/mcp 添加为 OAuth 自定义连接器，再点 Connect。请引导我依次点击「在这台电脑上批准」「允许并连接」，然后测试连接。请用中文回复。
+按 https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md 从源码安装 ForeverLink，并用 ForeverLink Cloud 把我的《魔兽世界：无限》角色接入 ChatGPT。引导我在 ChatGPT 打开 ForeverLink 插件页 https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa，再点 Connect。请引导我依次点击「在这台电脑上批准」「允许并连接」，然后测试连接。请用中文回复。
 ```
 
 **用自己的 Cloudflare 账号**

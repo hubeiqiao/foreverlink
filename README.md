@@ -46,12 +46,10 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
 2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens the ForeverLink website so you can choose your AI.
 3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
-4. In ChatGPT on the web, use a paid plan and choose **Plugins** → **Add** → **Add custom MCP server**. Enter a name, paste `https://mcp.wowforeverlink.com/mcp`, select **OAuth**, then select **Create**, **Install** if prompted, and **Connect**.
-
-   Using the ChatGPT desktop app? You can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) instead.
+4. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. Plugin access depends on your ChatGPT plan and region. Added ForeverLink as a custom server before? It keeps working.
 
    In Claude, download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin), open **Customize → Plugins → Add → Upload plugin**, then choose **Connect** under **ForeverLink → Connectors**. In other AI apps that support remote MCP, add the same server URL with OAuth and click **Connect**.
-5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink (or the name you chose).
+5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink.
 
 If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
@@ -143,7 +141,7 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT on the web, use a paid plan and choose **Plugins** → **Add** → **Add custom MCP server**. Enter a name, paste `https://mcp.wowforeverlink.com/mcp`, select **OAuth**, then select **Create**, **Install** if prompted, and **Connect**. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
 
 ## Developers and self-hosting
 
@@ -152,7 +150,7 @@ Paste the [setup prompt](docs/SETUP_PROMPT.md) into Claude Code, Codex, or Gemin
 **ForeverLink Cloud from source**
 
 ```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through adding https://mcp.wowforeverlink.com/mcp as a custom OAuth connector and selecting Connect in ChatGPT. Guide me through Approve on this computer and Allow and connect, then test the connection.
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to install ForeverLink from source and connect my WoW Forever character to ChatGPT using ForeverLink Cloud. Walk me through opening the ForeverLink plugin page https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa in ChatGPT and selecting Connect. Guide me through Approve on this computer and Allow and connect, then test the connection.
 ```
 
 **Your own Cloudflare account**

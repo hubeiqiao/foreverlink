@@ -73,9 +73,9 @@ QUESTION_ALLOWLIST = {
 }
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
 ASK_BODY = {
-    'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink (or the name you chose). '
+    'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink. '
           f'Ask “{ASK_QUESTION["en"]}”',
-    'zh': '新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink（或你填写的名称），千问办公开启连接器。'
+    'zh': '新开对话。豆包选「工作」，ChatGPT 输入 @ 选择 ForeverLink，千问办公开启连接器。'
           f'试着问「{ASK_QUESTION["zh"]}」',
 }
 VOICE = {
@@ -269,15 +269,10 @@ class GuideTest(unittest.TestCase):
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     url = 'https://mcp.wowforeverlink.com/mcp'
                     chatgpt = bodies[f'chatgpt-{lang}']
-                    primary, desktop = chatgpt.split('\n')
-                    self.assertIn('Plugins → Add → Add custom MCP server', primary)
-                    self.assertIn('OAuth', primary)
-                    self.assertIn('Connect', primary)
-                    self.assertIn('付费' if lang == 'zh' else 'Web (paid)', primary)
-                    self.assertNotIn('wowforeverlink.com/download/plugin', primary)
-                    self.assertIn('桌面版' if lang == 'zh' else 'Desktop app?', desktop)
-                    self.assertIn('wowforeverlink.com/download/plugin', desktop)
-                    self.assertIn((f'chatgpt-{lang}', url, chatgpt), pages)
+                    self.assertIn('Connect', chatgpt)
+                    self.assertNotRegex(chatgpt, r'custom MCP|OAuth|ZIP|付费|paid')
+                    listing = 'https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa'
+                    self.assertIn((f'chatgpt-{lang}', listing, chatgpt), pages)
                     plugin_tabs = {}
                     if lang == 'en':
                         plugin_tabs['claude'] = 'Customize → Plugins → Add → Upload plugin'

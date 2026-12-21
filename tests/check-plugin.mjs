@@ -152,7 +152,7 @@ for (const [name, data] of files) {
   assert.ok(!/[A-Za-z0-9_-]{32,}/.test(text.replace(/https:\/\/\S+/g, '')), `${name}: token-like string`)
   assert.ok(!/[\w.+-]+@[\w-]+\.[\w.]+/.test(text), `${name}: email address`)
   for (const url of text.match(/https?:\/\/[^\s)"'`]+/g) ?? []) {
-    assert.match(url, /^https:\/\/(?:mcp\.)?wowforeverlink\.com(?:\/|$)|^https:\/\/github\.com\/hubeiqiao\/foreverlink$|^https:\/\/agent-plugins\.org\/schemas\//, `${name}: ${url}`)
+    assert.match(url, /^https:\/\/(?:mcp\.)?wowforeverlink\.com(?:\/|$)|^https:\/\/github\.com\/hubeiqiao\/foreverlink$|^https:\/\/chatgpt\.com\/plugins\/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa$|^https:\/\/agent-plugins\.org\/schemas\//, `${name}: ${url}`)
   }
 }
 
