@@ -25,7 +25,7 @@ const HISTORY_ITEMS = 16_384
 const MEMORY_TTL = HOUR
 const FETCH_TIMEOUT_MS = 15_000
 export const MAX_REFERENCES_PER_CALL = 40
-export const needsReference = new Set(['price', 'price_history', 'professions', 'craft_plan', 'vendor_flips', 'inventory_lookup'])
+export const needsReference = new Set(['gear_upgrades', 'price', 'price_history', 'professions', 'craft_plan', 'vendor_flips', 'inventory_lookup'])
 const COLUMNS = ['itemId', 'marketValue', 'historical', 'avgSalePrice', 'saleRate', 'soldPerDay', 'updatedAt']
 
 // Keep CN separate. Wuxian reports house-specific listings and has no TSM region file.

@@ -480,7 +480,7 @@ function queryTool(name, args, input, now, reference = null) {
   }
   if (contextToolNames.has(name)) return contextQuery(d, live, name, args, now, db, gear)
   if (name === 'gear_upgrades') {
-    const out = gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory)
+    const out = gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory, {...input, reference})
     if (preRaidRequest(name, args)) return preRaidEstimate(out, input, now)
     if (out.slots?.length) out.preRaidGuide = 'For a pre-raid budget, use equipment view upgrades with where "pre-raid".'
     return out

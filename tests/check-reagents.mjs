@@ -1,6 +1,6 @@
 // node tests/check-reagents.mjs: every reagent states its quantity, an unreadable count is never shown
 // as one, and reagent cost is the sum of quantity times unit price (enchants have no product item).
-// Enchant recipes carry their verified effect, never one inferred from the name.
+// A learned recipe name does not establish an enchant amount.
 import assert from 'node:assert/strict'
 import { liveQuery } from '../server/live-tools.mjs'
 import { UNKNOWN_EFFECT } from '../server/enchant-effects.mjs'
@@ -45,30 +45,15 @@ assert.deepEqual(c.reagents.map(m => [m.item, m.need, m.costForNeed]), [[LRS, 1,
 assert.equal(c.reagentCostCopper, 4200)
 assert.equal(liveQuery(snap, live, 'craft_plan', {recipe: 'Chest - Stats', quantity: 2}, now).plans[0].reagentCostCopper, 8400)
 
-// Synthetic effect table: the names say Minor and Lesser, the amounts do not follow them.
-const agility = amount => ({verified: true, effect: {stat: 'agility', amount}, text: `+${amount} Agility`, source: 'fixture'})
-const db = {enchantEffects: {
-  enchants: {247: agility(1), 849: agility(3), 8204: agility(4), 928: {verified: false, effect: null, text: null}},
-  spells: {13419: {enchant: 247, slot: 'cloak', profession: 'enchanting'}, 13882: {enchant: 849, slot: 'cloak', profession: 'enchanting'},
-    13637: {enchant: 8204, slot: 'boots', profession: 'enchanting'}, 13941: {enchant: 928, slot: 'chest', profession: 'enchanting'}}}}
-const effects = rows => Object.fromEntries(rows.map(r => [r.name, [r.enchantId, r.effect ?? null, r.effectText]]))
-assert.deepEqual(effects(liveQuery(snap, live, 'professions', {lang: 'en'}, now, db).recipes.Enchanting.recipes), {
-  'Enchant Cloak - Minor Agility': [247, {stat: 'agility', amount: 1}, '+1 Agility'],
-  'Enchant Cloak - Lesser Agility': [849, {stat: 'agility', amount: 3}, '+3 Agility'],
-  'Enchant Boots - Lesser Agility': [8204, {stat: 'agility', amount: 4}, '+4 Agility'],
-  'Enchant Chest - Stats': [928, null, UNKNOWN_EFFECT],
-})
-const plans = liveQuery(snap, live, 'craft_plan', {recipe: 'Cloak', lang: 'en'}, now, db).plans
-assert.deepEqual(effects(plans.map(p => ({...p, name: p.recipe}))), {
-  'Enchant Cloak - Minor Agility': [247, {stat: 'agility', amount: 1}, '+1 Agility'],
-  'Enchant Cloak - Lesser Agility': [849, {stat: 'agility', amount: 3}, '+3 Agility'],
-})
-assert.deepEqual(plans.find(p => p.enchantId === 849).reagents.map(m => [m.item, m.need]), [[LNE, 1]])
-
-// Shipped Forever data: verified values for 13882, 13637 and 13941; 13419 is disputed and stays unknown.
-const shipped = effects(liveQuery(snap, live, 'professions', {lang: 'en'}, now).recipes.Enchanting.recipes)
-assert.deepEqual(shipped['Enchant Cloak - Lesser Agility'], [849, {stat: 'agility', amount: 3}, '+3 Agility'])
-assert.deepEqual(shipped['Enchant Boots - Lesser Agility'], [8204, {stat: 'agility', amount: 4}, '+4 Agility'])
-assert.deepEqual(shipped['Enchant Chest - Stats'], [928, {stat: 'all_stats', amount: 3}, '+3 All Stats'])
-assert.deepEqual(shipped['Enchant Cloak - Minor Agility'], [247, null, UNKNOWN_EFFECT])
+// Neither an injected legacy effect table nor the bundled ID fallback supplies recipe effects.
+const legacy = {enchantEffects: {enchants: {849: {verified: true, effect: {stat: 'agility', amount: 999}, text: '+999 Agility'}},
+  spells: {13882: {enchant: 849, slot: 'cloak', profession: 'enchanting', reagents: [[LNE, 80]]}}}}
+for (const db of [legacy, null]) {
+  const rows = liveQuery(snap, live, 'professions', {lang: 'en'}, now, db).recipes.Enchanting.recipes
+  const plans = liveQuery(snap, live, 'craft_plan', {recipe: 'Cloak', lang: 'en'}, now, db).plans
+  assert.equal(rows.length, 4)
+  assert.equal(plans.length, 2)
+  assert.ok([...rows, ...plans].every(r => r.effect === undefined && r.effectText === UNKNOWN_EFFECT))
+  assert.deepEqual(plans.find(p => p.recipeId === 13882).reagents.map(m => [m.item, m.need]), [[LNE, 1]])
+}
 console.log('reagents ok')

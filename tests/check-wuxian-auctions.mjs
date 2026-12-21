@@ -169,3 +169,16 @@ test('gear joins all matching cached CN listings with no extra upstream requests
   assert.equal(f.calls.length, count)
   assert.deepEqual(f.cache.cachedGear(key, [1000]).current, {})
 })
+
+test('gear options spend only the remaining recipe-call reservations on CN auctions', async () => {
+  const f = fixture()
+  const ids = [279272, 273633, 11175, 11178, 11176, 249410, 249430]
+  const {market} = await f.cache.market('cn/normal/alliance', ids, null, 3)
+  assert.equal(f.calls.length, 3)
+  assert.equal(f.map.get('budget').count, 3)
+  assert.equal(market.current[279272].median, 100)
+  assert.equal(market.current[273633].median, 100)
+  assert.equal(market.pendingItems.length, 5)
+  await f.cache.market('cn/normal/alliance', ids, null, 0)
+  assert.equal(f.calls.length, 3)
+})

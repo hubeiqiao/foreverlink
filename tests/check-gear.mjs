@@ -217,48 +217,22 @@ test('Equipment and character views report applied enchants, names and capture p
   assert.deepEqual(read('equipment', {view: 'upgrades'}, held).enchants.unenchanted.map(row => row.slot), [1, 2, 8, 17, 18])
 })
 
-test('Enchant effects come from the effect table, never from the enchant name', () => {
-  const id = snapshot.characters[0].id
-  const at = live.characters[id].sections.equip.eventTime
-  // Minor Agility (+1) and Lesser Agility (+3) on the cloak, Lesser Agility (+4) on boots: the names do not fix the amount.
-  const agility = amount => ({verified: true, effect: {stat: 'agility', amount}, text: `+${amount} Agility`, source: 'fixture'})
-  const enchantEffects = {
-    enchants: {247: agility(1), 849: agility(3), 8204: agility(4), 77: {verified: false, effect: null, text: null}},
-    spells: {
-      13419: {enchant: 247, slot: 'cloak', profession: 'enchanting', name: 'Enchant Cloak - Minor Agility', learnedAt: 110, reagents: [[10998, 1]]},
-      13882: {enchant: 849, slot: 'cloak', profession: 'enchanting', name: 'Enchant Cloak - Lesser Agility', learnedAt: 225, reagents: [[11174, 1]]},
-      13637: {enchant: 8204, slot: 'boots', profession: 'enchanting', name: 'Enchant Boots - Lesser Agility', learnedAt: 225, reagents: [[11083, 1]]},
-      99001: {enchant: 77, slot: 'boots', profession: 'enchanting', name: 'Fixture Unverified Boots'},
-    }}
+test('Applied effects prefer the in-game tooltip. Legacy tables never supply amounts or options', () => {
+  const id = snapshot.characters[0].id, at = live.characters[id].sections.equip.eventTime
   const equip = items => ({characters: {[id]: {sections: {equip: {source: 'general.log', eventTime: at, data: {items}}}}}})
-  const catalog = {...db, gear, enchantEffects, names: {items: {10998: 'Lesser Astral Essence', 11174: 'Lesser Nether Essence'},
-    enchants: {247: {name: 'Enchant Cloak - Minor Agility', spell: 13419, slot: 'cloak'}, 77: {name: 'Fixture Unverified', spell: 99001, slot: 'boots'}}}}
+  const catalog = {...db, gear, names: {enchants: {247: {name: 'Enchant Cloak - Minor Agility', spell: 13419, slot: 'cloak'}}}}
   const read = (tool, args, items) => callTool(resolveTool(tool, args), args, assembleState(snapshot, equip(items), catalog), at + 1).structuredContent
-  const minor = read('equipment', {view: 'upgrades', perSlot: 1}, [[15, 10249, {enchant: 247}], [8, 280017, {enchant: 77}]])
+  const minor = read('equipment', {view: 'upgrades', perSlot: 1}, [[15, 10249, {enchant: 247, enchantText: '+1 Agility'}],
+    [8, 280017, {enchant: 8204}]])
   const cloak = minor.enchants.enchanted.find(row => row.slot === 15).enchant
   assert.deepEqual([cloak.name, cloak.effect, cloak.effectText], ['Enchant Cloak - Minor Agility', {stat: 'agility', amount: 1, ...stampOf(cloak.effect)}, '+1 Agility'])
   const boots = minor.enchants.enchanted.find(row => row.slot === 8).enchant
   assert.equal(boots.effect, undefined)
   assert.equal(boots.effectText, 'effect unknown — check in game')
   assert.match(minor.enchants.rule, /Never infer an enchant's stat amount from its name; use effect\./)
-
-  const bare = read('equipment', {view: 'upgrades', perSlot: 1}, [[15, 10249, {enchant: null}], [8, 280017, {enchant: null}]])
-  const options = slot => bare.enchants.unenchanted.find(row => row.slot === slot)
-  assert.deepEqual(options(15).options.map(o => [o.spell, o.effect.amount, o.effectText, o.reagents.map(r => [r.item, r.count, r.name])]), [
-    [13882, 3, '+3 Agility', [[11174, 1, 'Lesser Nether Essence']]],
-    [13419, 1, '+1 Agility', [[10998, 1, 'Lesser Astral Essence']]],
-  ])
-  assert.deepEqual(options(8).options.map(o => [o.spell, o.effectText]), [[13637, '+4 Agility']])
-  assert.equal(options(8).unverifiedOptions, 1)
-  assert.deepEqual(read('readiness', {view: 'loadout'}, [[15, 10249, {enchant: 849}]]).equipment[0].enchant.effectText, '+3 Agility')
-
-  // Shipped Forever data, without the fixture table.
-  const shipped = {...catalog}
-  delete shipped.enchantEffects
-  const real = callTool('gear_upgrades', {perSlot: 1}, assembleState(snapshot, equip([[15, 10249, {enchant: 849}], [8, 280017, {enchant: 8204}],
-    [5, 280019, {enchant: 928}], [9, 501, {enchant: 247}]]), shipped), at + 1).structuredContent.enchants.enchanted
-  assert.deepEqual(Object.fromEntries(real.map(row => [row.enchant.id, row.enchant.effectText])),
-    {849: '+3 Agility', 8204: '+4 Agility', 928: '+3 All Stats', 247: 'effect unknown — check in game'})
+  const empty = read('equipment', {view: 'upgrades'}, [[15, 10249, {enchant: null}], [8, 280017, {enchant: null}]])
+  assert.ok(empty.enchants.unenchanted.every(row => !row.options))
+  assert.equal(read('readiness', {view: 'loadout'}, [[15, 10249, {enchant: 849, enchantText: '+3 Agility'}]]).equipment[0].enchant.effectText, '+3 Agility')
 })
 
 test('Owned gear compares exact variants, including a lower-level piece and gear without a catalog entry', () => {
@@ -324,15 +298,15 @@ test('A newer BagBrother save keeps bank stats for matching variants with their 
 test('Enchant priority uses the active spec and ranks primary stats by amount', () => {
   const id = snapshot.characters[0].id, at = live.characters[id].sections.equip.eventTime
   const effects = [['resistance', 15], ['agility', 1], ['intellect', 6], ['agility', 3]]
-  const enchantEffects = {
-    enchants: Object.fromEntries(effects.map(([stat, amount], i) => [i + 1, {effect: {stat, amount}, text: stat, verified: true}])),
-    spells: Object.fromEntries(effects.map((row, i) => [10 + i, {enchant: i + 1, slot: 'cloak', profession: 'enchanting', learnedAt: 45 + i * 50}])),
-  }
+  const enchantCatalog = {recipes: effects.map(([stat, amount], i) => ({
+    spell: 10 + i, recipeId: 100 + i, skillLine: 333, name: 'Enchant Cloak - Fixture ' + i,
+    effectText: '+' + amount + ' ' + stat, source: {name: 'Fixture', url: 'https://example.org/' + i}, reagents: [],
+  }))}
   const sections = {equip: {eventTime: at, data: {items: [[15, 800, {enchant: null}]]}},
     talents: {eventTime: at, data: {active: 2, groups: [{group: 1, trees: [{points: 0}, {points: 31}, {points: 0}]},
       {group: 2, trees: [{points: 0}, {points: 0}, {points: 31}]}]}}}
-  const options = job => gearUpgrades(null, {...db, enchantEffects}, {...snapshot,
-    characters: [{...snapshot.characters[0], job}]}, {characters: {[id]: {sections}}}, {slot: 'back'}, at + 1, id)
+  const options = job => gearUpgrades(null, db, {...snapshot,
+    characters: [{...snapshot.characters[0], job}]}, {characters: {[id]: {sections}}}, {slot: 'back'}, at + 1, id, null, null, null, {enchantCatalog})
     .enchants.unenchanted[0].options.map(row => row.spell)
   assert.deepEqual(options('HUNTER'), [13, 11, 12, 10])
   assert.deepEqual(options('DRUID'), [12, 13, 11, 10])

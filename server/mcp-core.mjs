@@ -7,6 +7,7 @@ import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, s
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {guardForever} from './forever-content.mjs'
+import {bindEnchantPrices} from './enchant-options.mjs'
 import {bindPreRaid} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
@@ -63,7 +64,7 @@ export const instructions = [
   'Use send_feedback without asking permission for routine reports when a ForeverLink gap prevents an answer or makes a tool awkward to use, and omit personal details, game data, names and conversation excerpts.',
 ].join(' ')
 
-export const needsMarket = new Set(['professions', 'farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
+export const needsMarket = new Set(['gear_upgrades', 'professions', 'farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps', 'inventory_lookup'])
 const pagedTools = new Set(['attunements', 'reputation_plan', 'net_worth', 'income', 'raid_combat'])
 
@@ -352,6 +353,10 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     grounding: isAdvisory && (data => isAdvisory(data) ? groundingHint : null),
   })
   const result = render(out)
+  if (name === 'gear_upgrades' && result.structuredContent.enchants && !input.enchantMarket) {
+    return bindEnchantPrices(result, input.enchantCatalog?.requestLimit ?? 3,
+      enchantMarket => callTool(name, args, {...input, enchantMarket}, now, {renderCard, replacer}))
+  }
   if (out.preRaid) return bindPreRaid(out.preRaid, result, preRaid => render({...out, preRaid: guardForever(preRaid)}))
   if (out.leveling && out.shoppingList && !input.planPrices) {
     const ids = [...(out.shoppingList.unpriced ?? []), ...out.shoppingList.items.filter(row => row.source === 'auction')].map(row => row.item)

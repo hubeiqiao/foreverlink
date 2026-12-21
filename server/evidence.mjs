@@ -3,6 +3,7 @@ import {referenceLookup, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
+import {enchantGroups} from './enchant-options.mjs'
 import {compactSell} from './sell-recommendations.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
@@ -208,7 +209,10 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const gearSlots = Array.isArray(out.slots) && (out.enchants || out.slots.some(slot => Array.isArray(slot.owned))) ? out.slots : []
   const upgradeLists = gearSlots.map(slot => slot.upgrades).filter(Array.isArray)
   const candidates = new Set(upgradeLists.flat())
-  const gearLists = [...upgradeLists, out.sets, ...gearSlots.map(slot => slot.owned)].filter(Array.isArray)
+  // Page whole options, including all reagent rows, sources and quotes. Prioritize
+  // the equipped scope and neck when an all-slot comparison spans multiple pages.
+  const optionLists = enchantGroups(out.enchants).map(row => row.options).filter(Array.isArray)
+  const gearLists = [...optionLists, ...upgradeLists, out.sets, ...gearSlots.map(slot => slot.owned)].filter(Array.isArray)
   let gearPage
   const sets = Array.isArray(out.sets) ? out.sets : []
   const setLists = sets.flatMap(set => [set.pieces, set.bonuses]).filter(Array.isArray)
@@ -217,11 +221,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     ...gearSlots.map(slot => slot.current), ...setLists, ...setRows.map(row => row.locations)].filter(Array.isArray)
   const inventoryRows = [...inventoryLists.flat(), ...gearSlots.flatMap(slot => slot.owned ?? []), ...sets]
   const gearGroups = new Set(gearSlots)
-  const options = (out.enchants?.unenchanted ?? []).flatMap(slot => slot.options ?? [])
-  const optionReagents = options.map(row => row.reagents).filter(Array.isArray)
+  const options = new Set(optionLists.flat())
   const inventory = new Set([out.enchants, out.live?.equip, gearSlots, ...gearGroups, ...inventoryLists, ...inventoryRows,
-    ...inventoryRows.map(row => row?.enchant), ...options, ...optionReagents, ...optionReagents.flat(),
-    ...options.map(row => row.effect), ...options.flatMap(row => row.effect ?? [])])
+    ...inventoryRows.map(row => row?.enchant)])
   const limitString = t => {
     if (t.length <= 2048) return t
     truncated = true
@@ -276,6 +278,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (pageable && v.length > start + cap) hasMore = true
       return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
     }
+    if (options.has(v)) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null

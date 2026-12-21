@@ -1,4 +1,5 @@
 import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, mailboxCapture, nameSuggestionWhy, sectionFreshness} from './live-tools.mjs'
+import {gearIdentity} from './gear-tools.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
@@ -89,5 +90,5 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
     : own ?? {copper: null, src: null, as_of: null}
   const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain || captureBank?.partial ? 'partial' : 'known'
   return {status, item, name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
-    observedTotal, bags, bank, mail, quote}
+    ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, quote}
 }

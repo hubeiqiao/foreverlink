@@ -150,7 +150,7 @@ function gearRow(slot, item) {
     ...(level > 0 ? {itemLevel: level} : {}), ...weaponStats(item.weapon),
     slot, id: item.id, name: label(item.name), quality: label(item.quality) ?? text(item.quality?.type),
     enchant: enchant ? {id: count(enchant.enchantment_id), text: text(enchant.display_string, 160),
-      ...(count(enchant.enchantment_id) ? enchantEffect(null, count(enchant.enchantment_id)) : {}), sourceItem: source} : null,
+      ...(count(enchant.enchantment_id) ? enchantEffect(text(enchant.display_string, 160), 'Armory tooltip') : {}), sourceItem: source} : null,
     stats: list(item.stats).map(stat => text(stat?.display?.display_string, 80) ??
       (Number.isFinite(stat?.value) && label(stat?.type) ? `+${stat.value} ${label(stat.type)}` : null)).filter(Boolean).slice(0, 12),
     equipEffects: list(item.spells).map(spell => text(spell?.description, 300)).filter(Boolean).slice(0, 4),

@@ -3,6 +3,7 @@ import {buildCompactResult, expandProvenance} from './evidence.mjs'
 import {auctionCost, englishItem, priceBook, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
 import {recipeKey} from './market-impact.mjs'
+import {enchantRequest} from './enchant-options.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
 
 const fold = value => String(value ?? '').normalize('NFKC').trim().toLowerCase()
@@ -26,7 +27,7 @@ function catalogName(input, id) {
 }
 
 function eligibleForFallback(name, args, out, input, saved) {
-  if (!isRecipeRead(name) || args.offset > 0 || ['ambiguous', 'truncated', 'not_in_forever'].includes(out.status)) return false
+  if (out.kind === 'gear' || !isRecipeRead(name) || args.offset > 0 || ['ambiguous', 'truncated', 'not_in_forever'].includes(out.status)) return false
   if (name === 'craft_plan') {
     return Boolean(args.recipe || args.item) && out.status === 'unknown' && !out.recipe &&
       (!args.profession || typeof args.profession === 'string')
@@ -95,6 +96,13 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
 // Keep the regular read path authoritative for captured recipes and owner inventory.
 export async function withForeverRecipe(call, load, name, args, input, now = Date.now() / 1000, options = {}) {
   const original = call(name, args, input, now, options)
+  if (load && name === 'gear_upgrades' && original.structuredContent.enchants) {
+    const request = enchantRequest(original.structuredContent.enchants, input)
+    if (!request) return original
+    const enchantCatalog = await load(request).catch(() => null)
+    if (!enchantCatalog) return original
+    return call(name, args, {...input, enchantCatalog}, now, options)
+  }
   if (!load || !isRecipeRead(name)) return original
   const {owner, snapshot, db} = input
   const saved = snapshot?.characters?.find(row => row.id === owner)

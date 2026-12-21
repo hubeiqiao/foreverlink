@@ -247,12 +247,12 @@ export class WuxianAuctionCache {
     return this.#records(house.slot.key, item).find(row => row.stamp.observedAt === house.stamp.observedAt)
   }
 
-  async market(key, items, scan) {
+  async market(key, items, scan, requestLimit = 10) {
     const slot = wuxianAuctionSlot(key)
     if (!slot) return {}
     const now = this.clock()
     this.#demand(key, now)
-    const permit = {remaining: 10}
+    const permit = {remaining: Math.max(0, Math.min(10, Math.floor(requestLimit)))}
     await this.#refresh(slot, permit)
     const wanted = [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
     const sample = [...new Set((scan?.ids ?? []).filter(validAuctionItem))].slice(0, CN_MATCH_ITEMS)

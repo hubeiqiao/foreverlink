@@ -35,8 +35,8 @@ export class PublicAuctionMarket extends DurableObject {
     return this.#recipes.resolve(request, pending => this.ctx.waitUntil(pending))
   }
 
-  cnMarket(key, items, scan) {
-    return cnAuctionsEnabled(this.env) ? this.#wuxian().market(key, items, scan) : null
+  cnMarket(key, items, scan, requestLimit) {
+    return cnAuctionsEnabled(this.env) ? this.#wuxian().market(key, items, scan, requestLimit) : null
   }
 
   cnCachedMarket(key, items, selected = false, gear = false) {

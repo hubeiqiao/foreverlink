@@ -452,7 +452,7 @@ export class LiveState extends DurableObject {
     // Cloud accounts pass their own reader; a self-hosted Worker reads its shared reference object.
     const loadReference = this.env.referencePrices ?? (this.env.LIVE
       ? (region, items) => this.env.LIVE.get(this.env.LIVE.idFromName(REFERENCE_OBJECT)).referencePrices(region, items) : null)
-    const loadPublic = publicAuctionTools.has(name) || preRaidRequest(name, args) ? this.env.publicMarket : null
+    const loadPublic = publicAuctionTools.has(name) || name === 'gear_upgrades' ? this.env.publicMarket : null
     const savedArmory = (needsReference.has(name) && loadReference) || loadPublic
       ? JSON.parse(this.read('a*') ?? 'null') : null
     let referencePrices = null

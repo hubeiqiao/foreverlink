@@ -1242,7 +1242,7 @@ function professionCooldowns(c, now, args, db, recipeName, itemName) {
 }
 
 // A roster refresh and a skill update are separate observations.
-function skillRank(c, prof, roster) {
+export function skillRank(c, prof, roster) {
   const sec = c?.sections?.skills
   const captures = [roster ?? {data: {}}, ...Object.entries(c?.recipes ?? {}).filter(([name]) => canonProf(name) === prof).map(([, r]) => r)]
   const line = captures.find(r => r.data?.skillLine)?.data.skillLine
@@ -1294,7 +1294,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     ...sectionMeta(r, now), ...skillRank(c, prof, r), count: r.data.count,
     recipes: (r.data.recipes ?? []).map(x => ({name: rname(x), recipeId: x.id ?? x.spell ?? null,
       ...(x.color ? {color: x.color} : {}), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
-      cooldown: timers.recipe(x, prof), ...recipeEffect(db, x.id ?? x.spell), ...reagentRows(x)})),
+      cooldown: timers.recipe(x, prof), ...recipeEffect(x, prof), ...reagentRows(x)})),
   }]))
   const ranks = Object.entries(recipes).filter(([, row]) => row.rank != null)
     .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
@@ -2015,7 +2015,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       for (const m of reagents) { delete m._full; delete m._missing }
       const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source,
         recipeId: x.id ?? x.spell ?? null, quantity: qty, as_of: iso(r.eventTime),
-        ...recipeEffect(db, x.id ?? x.spell), product, reagents,
+        ...recipeEffect(x, prof), product, reagents,
         reagentsComplete: !incomplete, reagentCostCopper: incomplete ? null : all.total,
         missingReagentCostCopper: incomplete ? null : missing.total,
         ...shopping,

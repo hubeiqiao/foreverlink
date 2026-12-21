@@ -223,7 +223,7 @@ export class CloudAccount extends DurableObject {
     const count = Math.min(currentScan?.prices.length ?? 0, CN_MATCH_ITEMS)
     const sample = currentScan && {at: currentScan.at,
       ids: Array.from({length: count}, (_, i) => currentScan.prices[Math.floor(i * currentScan.prices.length / count)][0])}
-    const result = await market.cnMarket(choice.key, request.items, sample)
+    const result = await market.cnMarket(choice.key, request.items, sample, request.requestLimit)
     if (!result?.market) return []
     if (!result.candidates || !currentScan) return [{...result.market, selection: choice.selection}]
     const saved = this.#kv.get(choice.storage)

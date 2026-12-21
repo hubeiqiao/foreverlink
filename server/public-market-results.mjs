@@ -1,5 +1,6 @@
 import {fullScan, priceBook, recipeSets} from './live-tools.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
+import {enchantPriceRequest} from './enchant-options.mjs'
 import {preRaidQuery} from './pre-raid.mjs'
 import {sellQuery} from './sell-recommendations.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup} from './reference-prices.mjs'
@@ -185,7 +186,15 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   if (!load) return reportOnly()
   const gear = preRaidQuery(result)
   if (gear) return withListedGear(gear, result, input, char, live, region, faction, load, now)
-  if (name === 'gear_upgrades') return result
+  if (name === 'gear_upgrades') {
+    const options = enchantPriceRequest(result)
+    const keys = wuxianAuctionDemand(faction)
+    if (!options || region?.toLowerCase() !== 'cn' || !keys.length) return result
+    const scan = fullScan(live, input.snapshot, char, 'faction')
+    const [market] = await load({region: 'cn', keys, items: options.ids, owner: input.owner,
+      requestLimit: options.requestLimit, scans: {faction: auctionScanSample(scan, now)}}).catch(() => [])
+    return market ? options.render(market) : result
+  }
   const plan = priceRequest(result)
   let items = plan ? plan.ids.filter(validAuctionItem).slice(0, AUCTION_ITEM_LIMIT)
     : resultItems(name, args, result.structuredContent, live, char)

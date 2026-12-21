@@ -1,7 +1,8 @@
 import {activeGearAdvice} from './live-schema.mjs'
 import {canonicalClass} from './character-records.mjs'
 import {enchantName, english, gearSource} from './name-catalog.mjs'
-import {ENCHANT_RULE, enchantEffect, orderEnchantOptions, slotOptions} from './enchant-effects.mjs'
+import {ENCHANT_RULE, enchantEffect} from './enchant-effects.mjs'
+import {addEnchantOptions} from './enchant-options.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
 import {preRaidRequest} from './pre-raid.mjs'
 import {preRaidSources} from './pre-raid-sources.mjs'
@@ -87,7 +88,11 @@ function enchantSlots(slot, row, detail) {
     if (type === 'Held In Off-hand' || loc === 'INVTYPE_HOLDABLE') return ['offhand']
     return row?.[4] === 2 || loc === 'INVTYPE_WEAPON' || loc === 'INVTYPE_WEAPONOFFHAND' ? ['weapon_1h'] : []
   }
-  if (slot === 18 && !SCOPE_WEAPONS.includes(detail.subclass ?? (row?.[4] === 2 ? row[5] : null))) return []
+  if (slot === 18) {
+    const subclass = detail.subclass ?? (row?.[4] === 2 ? row[5] : null)
+    // Old saves sometimes contain only the applied scope ID, without a weapon subclass.
+    if (!SCOPE_WEAPONS.includes(subclass) && !(subclass == null && (detail.enchant?.id ?? detail.enchant) === 664)) return []
+  }
   return ENCHANT_SLOT[slot] ? [ENCHANT_SLOT[slot]] : []
 }
 
@@ -97,6 +102,17 @@ function sourceKind(src) {
   if (src.includes('专业制作')) return 'crafted'
   if (src.startsWith('世界掉落')) return 'world'
   return src ? 'drop' : 'unknown'
+}
+
+// A name lookup may resolve an equipped piece even when no gear catalog is installed.
+export function gearIdentity(snapshot, char, player, db, item) {
+  const row = db?.gear?.items?.[item]
+  const eq = equipped(char, player, snapshot)
+  const worn = eq?.items.find(detail => detail.id === item)
+  const slot = INV[worn?.slot] ?? GEAR_SLOT[row?.[6]]
+  if (!slot) return {}
+  return {kind: 'gear', slot, ...(worn ? {equippedSlot: worn.slot} : {}),
+    ...(row?.[7] ? {sourceKind: sourceKind(row[7]), gearSource: row[7]} : {})}
 }
 
 function usable(row, job) {
@@ -236,7 +252,7 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
     const keys = enchantSlots(slot, gear?.items?.[id], detail)
     const enchantId = includeEnchants ? detail.enchant : undefined
     const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
-      id: enchantId, ...enchantEffect(db, enchantId), source: eq.from, ...stamp,
+      id: enchantId, ...enchantEffect(detail.enchantText), source: eq.from, ...stamp,
     } : enchantId === null ? 'none' : undefined
     const enchantLabel = enchant && typeof enchant === 'object' ? enchantName(db, enchantId, lang, keys) : null
     if (enchantLabel) enchant.name = enchantLabel
@@ -255,25 +271,32 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
   return {items, source: {from, at, ...(note ? {note} : {}), ...stamp}}
 }
 
-function enchantSummary(items, db, gear, lang, itemName, job, talents) {
+function enchantSummary(items, db, gear, lang, itemName, job, input, now) {
   const supported = new Set([...CLASSIC_ENCHANT_SLOTS, ...(db?.names?.enchantSlots ?? []), 'neck'])
-  const enchanted = [], unenchanted = []
+  const enchanted = [], unenchanted = [], targets = []
   for (const row of items) {
     const {slot, id, enchant, src, as_of} = row
     const slotName = lang === 'zh' ? SLOT_ZH[INV[slot]] : INV[slot]
     const keys = enchantSlots(slot, gear?.items?.[id], row)
-    if (enchant && enchant !== 'none') enchanted.push({slot, slotName, enchant, src, as_of})
-    else if (enchant === 'none' && id && keys.some(key => supported.has(key))) {
-      const found = keys.map(key => slotOptions(db, key, itemName))
-      const options = orderEnchantOptions(found.flatMap(x => x.options), job, talents)
-      const unverified = found.reduce((n, x) => n + x.unverified, 0)
-      unenchanted.push({slot, slotName, src, as_of, ...(options.length ? {options} : {}),
-        ...(unverified ? {unverifiedOptions: unverified} : {})})
+    const slotKey = keys[0]
+    const group = {slot, slotName, ...(slotKey ? {slotKey} : {}), src, as_of}
+    if (enchant && enchant !== 'none') {
+      group.enchant = enchant
+      enchanted.push(group)
+    } else if (enchant === 'none' && id && supported.has(slotKey)) unenchanted.push(group)
+    else continue
+    if (slotKey && id) {
+      const label = gear?.items?.[id]?.[7]
+      targets.push({group, slotKey, target: {kind: 'gear', item: id, name: row.name, slot, src, as_of,
+        ...(label ? {sourceKind: sourceKind(label)} : {})}})
     }
   }
-  return {enchanted, unenchanted, rule: ENCHANT_RULE + ' ' + UNKNOWN_NOTE}
+  const summary = {enchanted, unenchanted, rule: ENCHANT_RULE + ' ' + UNKNOWN_NOTE}
+  if (targets.length) addEnchantOptions(summary, targets, input, now, itemName, job, lang)
+  return summary
 }
-const UNKNOWN_NOTE = 'An enchant without effect is not verified for Forever: say effect unknown and check in game. options lists enchanting recipes with a verified effect; unverifiedOptions counts the others.'
+const UNKNOWN_NOTE = 'Check unknown effects and reagents in game. Unknown prices and missing options are not zero. ' +
+  'Options are enchants or scopes for target gear. Costs use copper per craft. A different stat does not prove higher DPS.'
 
 const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a compatible DungeonsForeverGear catalog. ' +
   'The catalog is optional by design. Its absence alone is not a setup or sync problem. Equipped and owned gear use recorded captures.'
@@ -403,7 +426,7 @@ function armoryLoadout(armory, job, now) {
     note: 'The linked Armory profile updates after logout. Gear may have changed since then.'}}
 }
 
-export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null, armory = null) {
+export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null, armory = null, input = {}) {
   const preRaid = preRaidRequest('gear_upgrades', args)
   if (preRaid) args = {...args, perSlot: 10}
   const excluded = blockedInstance(args.where)
@@ -439,7 +462,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   }
   const eqItems = wantSlots ? eq.items.filter(row => wantSlots.includes(INV[row.slot])) : eq.items
   const enchants = listings || preRaid ? null : {
-    ...enchantSummary(eqItems, db, gear, lang, name, job, liveChar?.sections?.talents?.data), src: eq.source.src, as_of: eq.source.at}
+    ...enchantSummary(eqItems, db, gear, lang, name, job, {...input, db, snapshot, live, owner: id}, now), src: eq.source.src, as_of: eq.source.at}
 
   const source = (itemId, fallback) => zh ? fallback : gearSource(db, itemId, fallback)
   const info = (itemId, displayName = name(itemId), owned = false) => {

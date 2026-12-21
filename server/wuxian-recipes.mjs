@@ -1,3 +1,4 @@
+import {enchantSlot, orderEnchantOptions, singleStat} from './enchant-effects.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, validAuctionItem} from './public-auctions.mjs'
 import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
 
@@ -11,7 +12,7 @@ const ranks = /^(?:劣质|初级|次级|强效|超强|极效|特效|卓越)/
 const spaces = value => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/[‐‑–—]/g, '-')
 const key = value => spaces(value).replace(/[\s-]/g, '')
 const canonical = value => key(value).replace(/^附魔胸甲状态$/, '附魔胸甲属性')
-const slots = {cloak: '披风', chest: '胸甲', bracer: '护腕', bracers: '护腕', gloves: '手套',
+const slots = {neck: '项链', necklace: '项链', cloak: '披风', chest: '胸甲', bracer: '护腕', bracers: '护腕', gloves: '手套',
   boots: '靴子', shield: '盾牌', weapon: '武器', '2h weapon': '双手武器', 'two-handed weapon': '双手武器', ring: '戒指'}
 const chineseSlots = [...new Set(Object.values(slots))].sort((a, b) => b.length - a.length)
 const stats = {agility: '敏捷', stats: '属性', 'all stats': '属性', 'all attributes': '属性',
@@ -22,9 +23,9 @@ const rankNames = {minor: '初级', lesser: '次级', greater: '强效', superio
 const slotPattern = Object.keys(slots).sort((a, b) => b.length - a.length).join('|')
 const englishEnchant = new RegExp('^(?:enchant )?(' + slotPattern + ')(?:\\s*-\\s*|\\s+)(.+)$')
 const knownRecipes = new Map([[13419, 'Enchant Cloak - Minor Agility'], [13882, 'Enchant Cloak - Lesser Agility'],
-  [13941, 'Enchant Chest - Stats'], [1219587, 'Enchant Cloak - Agility']])
+  [13941, 'Enchant Chest - Stats'], [1219587, 'Enchant Cloak - Agility'], [1249059, 'Enchant Necklace - Agility']])
 export const knownRecipeName = spell => knownRecipes.get(spell)
-const disputed = 7376 // See enchant 247 in data/enchant_effects.json for the conflicting in-game observation.
+const disputed = 7376 // A captured tooltip conflicts with the client record for this rank.
 
 const remoteId = (value, kind) => {
   const match = new RegExp('^' + kind + ':(\\d{1,9})$').exec(value)
@@ -42,7 +43,8 @@ const heading = (doc, name) => {
 // The item page links both the recipe and the scroll tooltip. The recipe is authoritative for materials.
 function parseItemPage(doc, id) {
   if (Number(tableField(doc, '物品 ID')) !== id) throw Error('Unrecognized Wuxian item page')
-  const recipe = Number(heading(doc, '教授配方[^\\n]*')?.match(/\]\(https:\/\/wuxianwow\.com\/recipe\/(\d{1,9})\)/)?.[1])
+  const section = heading(doc, '教授配方[^\\n]*') ?? heading(doc, '由以下配方制作')
+  const recipe = Number(section?.match(/\]\(https:\/\/wuxianwow\.com\/recipe\/(\d{1,9})\)/)?.[1])
   return {recipe: validAuctionItem(recipe) ? recipe : null, name: cleanText(doc.match(/^# (.+)/)?.[1], 120)}
 }
 
@@ -62,15 +64,25 @@ function parseRecipePage(doc, id) {
     }
     return {item: Number(match[2]), name: match[1], qty: Number(match[3])}
   })
-  if (!reagents.length || reagents.length > 12) return null
+  if (reagents.length > 12) return null
   const product = heading(doc, '产出')?.match(itemLink)
-  const scrolls = [...(heading(doc, '教授此配方的物品') ?? '').matchAll(new RegExp(itemLink.source, 'g'))]
+  const teachers = heading(doc, '教授此配方的物品') ?? ''
+  const scrolls = [...teachers.matchAll(new RegExp(itemLink.source, 'g'))]
   const scroll = Number(skill[2]) === enchantSkill ? scrolls.find(row => row[1].startsWith('附魔') && canonical(row[1]) === canonical(name)) : null
+  const teaching = scrolls.find(row => /^(?:结构图|公式)[：:]/.test(row[1]) &&
+    cleanText(row[1], 120) && validAuctionItem(Number(row[2])))
+  // Only retain client-proven acquisition notes on the teaching item itself.
+  // Third-party drop tables on item pages are outside this source.
+  const note = teaching && teachers.slice(teaching.index + teaching[0].length).split(/\r?\n/, 1)[0]
+  const acquisition = note && cleanText(note.split('·').find(part => /声望|^\s*来源[：:]/.test(part) && !/临时|Spyglass/i.test(part)))
+  const schematic = teaching && {item: Number(teaching[2]), name: teaching[1], url: WUXIAN_ORIGIN + '/item/' + teaching[2],
+    ...(acquisition ? {acquisition} : {})}
   const skillRange = tableField(doc, '技能区间') ?? ''
   const skillAt = color => Number(skillRange.match(new RegExp('(\\d+) 变' + color))?.[1]) || null
+  if ([product, scroll].some(row => row && (!validAuctionItem(Number(row[2])) || !cleanText(row[1], 120)))) return null
   const effectText = cleanText(tableField(doc, '效果'))
   return {recipeId: id, spell, name, ...(knownRecipes.has(spell) ? {nameEn: knownRecipes.get(spell)} : {}),
-    profession: skill[1], skillLine: Number(skill[2]), effectText, reagents,
+    profession: skill[1], skillLine: Number(skill[2]), effectText, reagents, ...(schematic ? {schematic} : {}),
     skillLevels: {learn: Number(tableField(doc, '学习需求（橙）')) || null, yellow: skillAt('黄'), green: skillAt('绿'), grey: skillAt('灰')},
     product: product ? {item: Number(product[2]), name: product[1]}
       : scroll ? {item: Number(scroll[2]), name: scroll[1], kind: 'enchant_scroll'} : null,
@@ -104,7 +116,7 @@ function enchantIntent(value) {
   return null
 }
 
-export const isEnchantQuery = value => Boolean(enchantIntent(value) || /^(?:enchant\s|item:273\d|附魔)/.test(spaces(value)))
+export const isEnchantQuery = value => Boolean(enchantIntent(value) || /^(?:enchant\s|item:273\d|附魔)|瞄准镜$/.test(spaces(value)))
 
 // Compare one slot and one stat family, with the rank kept separately for exact name selection.
 function family(value) {
@@ -120,7 +132,7 @@ const candidate = row => ({recipeId: row.recipeId, name: row.name,
 function indexRow(row) {
   const recipeId = remoteId(row?.id, 'recipe')
   const name = cleanText(row?.title, 120)
-  return recipeId && name ? {recipeId, name, effectText: cleanText(row.effect),
+  return recipeId && name ? {recipeId, name, effectText: cleanText(row.effect) ?? cleanText(row.snippet),
     ...(cleanText(row.profession, 60) ? {profession: row.profession} : {})} : null
 }
 const queryIsPublicName = query => /^[\p{L}\p{N} +.'’:\-()]{2,120}$/u.test(query)
@@ -207,8 +219,48 @@ export class WuxianRecipeCache {
     })
   }
 
+  // Use one permit across both indexes and all detail pages. Only public slot
+  // categories and a sort preference reach the shared cache, never a loadout.
+  async #equipment({enchantSlots, primary, cn}) {
+    this.#prune()
+    // Leave at least three reservations for CN house discovery and price lookups.
+    const auctionReserve = cn ? 3 : 0
+    const permit = {remaining: 10 - auctionReserve}
+    const keys = [...new Set(enchantSlots)]
+    const [enchants, scopes] = await Promise.all([
+      keys.some(key => key !== 'ranged') ? this.#index(permit).catch(() => null) : [],
+      keys.includes('ranged') ? this.#search('瞄准镜', permit).catch(() => null) : [],
+    ])
+    const groups = new Map()
+    for (const row of [...(enchants ?? []), ...(scopes ?? [])]) {
+      const slot = enchantSlot(row.name, row.profession === '工程学' ? 202 : 333)
+      if (!slot || !keys.includes(slot) || row.recipeId === disputed) continue
+      if (!groups.has(slot)) groups.set(slot, [])
+      groups.get(slot).push({...row, effect: singleStat(row.effectText)})
+    }
+    // Interleave slots so a large profession cannot consume the whole budget.
+    const lists = keys.filter(key => groups.has(key))
+      .map(key => orderEnchantOptions(groups.get(key), key === 'ranged' ? 'crit' : primary))
+    const ids = []
+    for (let i = 0; i < (lists.length > 1 ? 3 : 10); i++) {
+      for (const list of lists) if (list[i]) ids.push(list[i].recipeId)
+    }
+    // Include the damage baseline for an existing Sniper Scope alongside the crit replacement.
+    const sniper = groups.get('ranged')?.find(row => row.name === '狙击瞄准镜')
+    if (sniper) ids.splice(2, 0, sniper.recipeId)
+    const recipes = await Promise.all([...new Set(ids)].map(async id => {
+      const page = await this.#page('recipe', id, permit, parseRecipePage).catch(() => null)
+      if (!page || !keys.includes(enchantSlot(page.name, page.skillLine))) return null
+      const fetched = this.kv.get(prefix + 'recipe:' + id)?.expires - RECIPE_TTL
+      return {...page, as_of: Number.isFinite(fetched) ? new Date(fetched).toISOString() : null}
+    }))
+    const rows = recipes.filter(Boolean)
+    return {recipes: rows, partial: !enchants || !scopes || rows.length < lists.reduce((n, list) => n + list.length, 0),
+      requestLimit: auctionReserve + permit.remaining}
+  }
+
   async resolve(request, waitUntil) {
-    const pending = this.#resolve(request)
+    const pending = Array.isArray(request.enchantSlots) ? this.#equipment(request) : this.#resolve(request)
     if (!waitUntil) return pending
     waitUntil(pending)
     let timer
@@ -256,7 +308,7 @@ export class WuxianRecipeCache {
         return {candidates: await Promise.all(options.slice(0, 8).map(describe))}
       }
       const record = await detail(recipeId ?? filtered[0].recipeId)
-      if (!record || !professionMatches(requestedProfession, record)) return null
+      if (!record?.reagents.length || !professionMatches(requestedProfession, record)) return null
       if (itemId && record.product?.item !== itemId) return null
       if (intent?.amount !== undefined && !matchesEffect(record, intent.amount)) return null
       return {recipe: observedEffect(record), siblings: await Promise.all(related(family(record.name)).filter(row => row.recipeId !== record.recipeId)
