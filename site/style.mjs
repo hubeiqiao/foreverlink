@@ -318,18 +318,17 @@ ${tabRules('os', ['windows', 'mac'])}
 /* What it reads, how fast, and which addon it needs */
 .data-line { margin: -12px auto 28px; text-align: center; font-size: 1.0625rem; }
 .data-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.data-card:last-child { grid-template-rows: auto auto 1fr; }
 .data-card h3 { display: flex; align-items: center; gap: 10px; min-height: 32px; font: 700 1.35rem/1.3 var(--display); color: #fbf6ec; }
 .data-card h4 { justify-self: start; margin: 4px 0 -4px; padding: 4px 12px; border-radius: 6px; font: 600 .875rem/1.4 var(--sans); color: var(--gold-hi); background: rgba(231,194,124,.12); }
 .data-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .data-kinds li { display: flex; align-items: center; gap: 12px; line-height: 1.35; }
 .data-kinds li:only-child { grid-column: 1 / -1; }
-.data-addons { display: grid; }
-.data-addons li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 9px 0; }
+.data-addons { display: grid; align-content: space-between; }
+.data-addons li { display: grid; grid-template-columns: auto 8.5rem minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 0; line-height: 1.35; }
 .data-addons li + li { border-top: 1px solid var(--hair); }
-.data-addons .tile { grid-row: 1 / 3; }
-.data-addons a { align-self: end; justify-self: start; font-weight: 600; line-height: 1.35; }
-.data-addons span { color: var(--soft); }
-.data-addons li > span { align-self: start; font-size: .9375rem; line-height: 1.35; }
+.data-addons a { justify-self: start; font-weight: 600; }
+.data-card li > span { text-wrap: balance; word-break: keep-all; }
 
 /* Self-host or local */
 .advanced { padding: 0 20px; border-block: 1px solid var(--edge); }
@@ -444,6 +443,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 @media (max-width: 640px) {
   .wrap { padding: 0 18px; }
   .top .wrap { height: 56px; }
+  .data-addons li { grid-template-columns: auto 7.75rem minmax(0, 1fr); gap: 10px; font-size: .9375rem; }
   .top .wrap:has(.nav-guide) { gap: 8px; }
   .top .wrap:has(.nav-guide) .brand { gap: 6px; font-size: .9375rem; }
   .top nav:has(.nav-guide) a { padding-inline: 7px; font-size: .8125rem; }

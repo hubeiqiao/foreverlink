@@ -217,7 +217,7 @@ const en = {
       ['inv_misc_note_01', 'Journalator', 'journalator', 'Income and spending'],
       ['inv_misc_bag_10', 'Bagnon', 'bagnon', 'Last saved gear, bags and bank'],
       ['inv_misc_key_03', 'Attune', 'attune', 'Attunement progress'],
-      ['inv_misc_book_11', 'DungeonsForever', 'dungeonsforever', 'Gear ranks, recipes, reputation rewards'],
+      ['inv_misc_book_11', 'DungeonsForever', 'dungeonsforever', 'Gear ranks, recipes, reputation'],
     ],
   },
   connectTitle: 'Choose <em>your app</em>',
