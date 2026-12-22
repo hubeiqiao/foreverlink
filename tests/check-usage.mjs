@@ -159,7 +159,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
       {columns: ['timestamp', 'kind', 'tool', 'view', 'message'], rows: [['2026-12-12T01:00:00Z', 'missing_data', 'character', 'detail', report.message]]},
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
       {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
-        [day, 'character', 'detail', 'rejected', 3], [day, 'character', 'detail', 'silent', 2], [day, 'character', 'detail', 'backoff', 4]]},
+        [day, 'character', 'detail', 'rejected', 3], [day, 'character', 'detail', 'silent', 2], [day, 'character', 'detail', 'fresh', 9], [day, 'character', 'detail', 'backoff', 4]]},
       {columns: ['hasUploads'], rows: [[1]]},
     ]}})
   }})
@@ -172,6 +172,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
 2026-12-12  3 distinct accounts  20 calls  15.0% errors  p50 ≤10 ms  p95 ≤50 ms  p99 ≤5000 ms
   1 distinct accounts hit the daily question limit
   Helper HTTP accounts  <6 MiB 4  6–12 MiB 2  ≥12 MiB 1  upload quota hits 1
+  Live refreshes: fresh 9, backoff 4, rejected 3, silent 2, timeout 1
   character/detail: 19
   combat/group: 1
   Views by p95 latency

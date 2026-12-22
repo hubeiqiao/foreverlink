@@ -37,7 +37,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
-    toolViews: new Map(), buckets: new Map(), stats: new Map()})
+    toolViews: new Map(), buckets: new Map(), stats: new Map(), refreshes: new Map()})
   for (const {day, accounts: count, questionLimitedAccounts = 0} of accounts) {
     if (daily.has(day)) Object.assign(daily.get(day), {accounts: count, questionLimitedAccounts})
   }
@@ -67,18 +67,19 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     }
   }
   for (const {day, tool, view, outcome, calls} of pulls) {
+    if (daily.has(day)) increment(daily.get(day).refreshes, outcome, calls)
     const stat = daily.get(day)?.stats.get(route(tool, view))
     // The helper answered, but the account refused the capture (another character, outdated, quota).
     if (stat && outcome === 'rejected') stat.pullRejected += calls
     // Answered at once from the dated capture because the helper had just timed out or stopped pinging.
     else if (stat && ['silent', 'backoff'].includes(outcome)) stat.pullSkipped += calls
-    else if (stat) stat.pullTimeouts += calls
+    else if (stat && outcome === 'timeout') stat.pullTimeouts += calls
   }
   for (const {day, tool, view, reason, calls} of invalid) {
     const stat = daily.get(day)?.stats.get(route(tool, view))
     if (stat) increment(stat.invalidReasons, reason, calls)
   }
-  return {daily: [...daily.values()].map(({buckets, toolViews, stats, ...row}) => ({...row, toolViews: ranked(toolViews),
+  return {daily: [...daily.values()].map(({buckets, toolViews, stats, refreshes, ...row}) => ({...row, toolViews: ranked(toolViews), refreshes: ranked(refreshes),
     ...timing({buckets, calls: row.calls}),
     viewStats: [...stats.values()].map(({buckets, invalidReasons, ...stat}) => ({
       ...stat, ...timing({buckets, calls: stat.calls}), invalidReasons: ranked(invalidReasons),
@@ -106,7 +107,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
   }
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads} of daily) {
+  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, refreshes = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     if (Object.values(quota429).some(Boolean)) {
@@ -117,6 +118,8 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
       lines.push(`  Helper HTTP accounts  <6 MiB ${uploads.below6}  6–12 MiB ${uploads.from6To12}  ≥12 MiB ${uploads.atLeast12}  upload quota hits ${uploads.limited}`)
       if (uploads.livePuts != null) lines.push(`  Successful PUTs  live ${uploads.livePuts} (${uploads.checkpoints} explicit checkpoints, ${uploads.liveBytes} B)  market ${uploads.marketPuts} (${uploads.marketBytes} B)  combat ${uploads.combatPuts} (${uploads.combatBytes} B)  socket ${uploads.socketBytes} B  saves ${uploads.savedBytes} B`)
     }
+    // fresh ≤600 ms or already current, late over 600 ms, silent and backoff answered without waiting.
+    if (refreshes.length) lines.push('  Live refreshes: ' + refreshes.map(([outcome, count]) => `${outcome} ${count}`).join(', '))
     if (global503) lines.push(`  503: ${global503} global pool`)
     for (const [toolView, count] of toolViews) lines.push(`  ${toolView}: ${count}`)
     if (viewStats.length) lines.push('  Views by p95 latency')
@@ -171,7 +174,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     {sql: 'SELECT day, client, SUM(calls) AS calls FROM daily_calls WHERE day BETWEEN ? AND ? GROUP BY day, client',
       params: [first, last]},
     {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
-      WHERE day BETWEEN ? AND ? AND outcome IN ('timeout', 'rejected', 'silent', 'backoff') GROUP BY day, tool, view, outcome`, params: [first, last]},
+      WHERE day BETWEEN ? AND ? AND outcome <> '-' GROUP BY day, tool, view, outcome`, params: [first, last]},
     {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads", params: []},
   ]})
   if (result.error || result.results?.length !== 6) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
