@@ -85,16 +85,15 @@ h1, h2, h3, summary { word-break: keep-all; text-wrap: balance; }
 .hero { position: relative; isolation: isolate; padding: 0; background: url("/hero.jpg") center 40% / cover no-repeat, #0d191d; }
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1;
   background: linear-gradient(90deg, #070d12a6, transparent 70%), linear-gradient(0deg, var(--bg), transparent 45%); }
-.hero .wrap { display: grid; grid-template-columns: 1fr 1.15fr; gap: 4%; align-items: center; min-height: clamp(32rem, 41vw, 41rem); padding-block: 64px 90px; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, clamp(23rem, 31vw, 28rem)); gap: 5%; align-items: center; padding-block: 48px 88px; }
 .promise { text-shadow: 0 2px 10px #000; }
 h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); letter-spacing: -.035em; }
-.hero h1 { font-size: clamp(1.8rem, 3.7vw, 3.55rem); color: #fff4d9; }
+.hero h1 { font-size: clamp(1.75rem, 4.1vw, 3.75rem); color: #fff4d9; }
 .hero h1 span, .hero h1 em { white-space: nowrap; }
-.hero h1 em { display: block; font-size: 1.22em; color: #ffd77d; }
+.hero h1 em { display: block; color: #ffd77d; }
 :lang(zh) h1 { letter-spacing: .02em; }
-:lang(zh) .hero h1 em { display: inline; font-size: 1em; letter-spacing: -.035em; }
+:lang(zh) .hero h1 { font-size: clamp(2rem, 5vw, 4.5rem); line-height: 1.2; }
 .sub { margin-top: 18px; font-size: clamp(1.0625rem, 1.55vw, 1.3rem); line-height: 1.55; text-wrap: balance; color: #f1e6cf; }
-.game-title { white-space: nowrap; }
 .hero-actions { display: grid; justify-items: start; gap: 6px; margin-top: 26px; text-shadow: none; }
 .hero-actions [hidden] { display: none; }
 .download-note { margin-top: 6px; font-size: .8125rem; }
@@ -104,6 +103,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .download-links a:hover, .download-retry:hover { color: var(--gold-hi); text-decoration: underline; text-underline-offset: .2em; }
 .download-links a:active, .download-retry:active { scale: .96; }
 .addon-link { display: inline-flex; align-items: center; gap: 8px; min-height: var(--hit); margin-top: 4px; color: var(--gold-hi); font-weight: 600; font-size: .9375rem; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .24em; transition-property: color, scale; transition-duration: .15s; }
+.hero-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
 .addon-link:hover { color: #fff4d9; text-decoration-color: currentColor; }
 .addon-link:active { scale: .96; }
 .addon-link svg { width: 18px; height: 18px; }
@@ -185,7 +185,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .player:fullscreen { padding: 0; border-radius: 0; background: #000; box-shadow: none; }
 .player:fullscreen .player-screen { border-radius: 0; background-color: #000; background-size: contain; }
 .player:fullscreen video { object-fit: contain; outline: 0; background: #000; }
-.hero-video { justify-self: end; width: 100%; aspect-ratio: 16 / 9; }
+.hero-video { justify-self: end; width: 100%; aspect-ratio: 4 / 5; }
 
 /* Quest strip */
 .journey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 2vw, 32px); position: relative; margin-top: -40px; }
@@ -442,7 +442,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .scene { width: 52%; }
 }
 @media (max-width: 900px) {
-  .hero .wrap { min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .hero .wrap { grid-template-columns: minmax(0, 1fr) 42%; }
   .block { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 0; }
   .voice { max-width: 30rem; padding: 0; }
   .data-cards { max-width: 34rem; margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
@@ -462,11 +462,12 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .hero { background-position: 81% top; }
   .hero::before { background: linear-gradient(180deg, #06151cd6, #0b171a7d 37%, #0002 62%, var(--bg)); }
   .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 40px; padding-block: 40px 28px; text-align: center; }
-  .hero h1 { font-size: clamp(1.65rem, 9vw, 3.1rem); }
+  .hero h1, :lang(zh) .hero h1 { font-size: clamp(1.65rem, 9vw, 3.1rem); }
   .sub { margin-top: 12px; font-size: 1rem; }
   .hero-actions { margin-top: 18px; justify-items: center; }
   .hero-actions .download-primary { width: 100%; }
-  .hero-video { justify-self: center; }
+  .hero-video { justify-self: center; max-width: 26rem; }
+  .hero-links { justify-content: center; }
   .journey { margin-top: 0; max-width: 26rem; }
   .objective { justify-content: center; }
   .guide-map { font-size: 1rem; gap: 8px; }

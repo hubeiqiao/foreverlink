@@ -59,7 +59,7 @@ export const chatgptSetup = {
   },
 }
 
-// The plugin film with its chapters, on the home page and at the top of the guide. Times are seconds in the film.
+// The plugin film with its chapters, at the top of the guide. Times are seconds in the film.
 const film = {
   en: {
     title: 'See how to <em>connect and ask</em>',
