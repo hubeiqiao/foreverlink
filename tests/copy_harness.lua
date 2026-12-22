@@ -31,7 +31,7 @@ local function frame(kind, name)
   return f
 end
 -- A tooltip adds one green line for an enchant, and one for the player who made the item.
-local green = { [5] = "<Made by Crafterfriend>", [18] = "+7 Damage" }
+local green = { [5] = "<Made by Crafterfriend>", [18] = "Enchanted: +7 Damage" }
 local function tooltip(name)
   local f = frame("GameTooltip", name)
   local function lines(self, extra)
@@ -245,7 +245,14 @@ assert(#timers == queued, "every fixture item is loaded, so nothing should be sc
 assert(window.shown and box.focused and box.selected == text and box.multiLine)
 assert(window.scroll.child == box and window.scroll.scrolled == 0)
 assert(UISpecialFrames[#UISpecialFrames] == "ForeverLinkCopy" and window.scripts.OnDragStart)
-assert(window.hint.text == ForeverLinkGuideText().copy)
+local key = ForeverLinkGuideText().copy:match("^%S+") -- Ctrl+C, or Command+C on a Mac
+assert(window.hint.text:find(key, 1, true) and (window.hint.text:find("Nothing is sent", 1, true) or window.hint.text:find("不会自动发送", 1, true)))
+-- Text the addon sets itself is never written again, so the box cannot loop.
+local kept = box.value
+box.value = "different"
+box.scripts.OnTextChanged(box, false)
+assert(box:GetText() == text)
+box.value = kept
 -- Typing, deleting and clicking leave the whole text there and selected.
 for _, typed in ipairs({ "x", "", text .. "w" }) do
   box.selected = nil

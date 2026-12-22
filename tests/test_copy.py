@@ -124,8 +124,8 @@ class CopyTest(unittest.TestCase):
         self.assertNotIn('1436 ×1', copied('enUS', 'large'))
 
     def test_mac_shows_the_mac_copy_key(self):
-        copied('enUS', 'mac')  # the harness compares the hint with the guide's
-        self.assertIn('ForeverLinkGuideText().copy', (ROOT / 'tests/copy_harness.lua').read_text())
+        copied('enUS', 'mac')  # the harness compares the hint with the guide's key
+        self.assertIn('ForeverLinkGuideText().copy:match', (ROOT / 'tests/copy_harness.lua').read_text())
 
     def test_toc_loads_copy_after_the_main_file(self):
         toc = (ADDON / 'ForeverLink.toc').read_text().split()

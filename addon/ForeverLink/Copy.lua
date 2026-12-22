@@ -10,7 +10,7 @@ local LIMIT = 11800 -- characters, not bytes
 local UNKNOWN_QUALITY = 1
 
 local ZH = {
-  title = "复制给 AI", unknown = "未知", sep = "、", comma = "，", colon = "：", none = "无",
+  title = "复制给 AI", hint = "不会自动发送。看完再按 %s 复制，粘贴给 AI。", unknown = "未知", sep = "、", comma = "，", colon = "：", none = "无",
   open = "这是我自己的《魔兽世界：无限》（WoW Forever）角色快照，时间 %s，由游戏插件 ForeverLink 生成。写着未知或没提到的内容是没读到，不代表没有。",
   ask = "请根据上面的数据回答我的问题：",
   character = "角色", level = "等级", race = "种族", class = "职业", faction = "阵营", zone = "位置", gold = "金币",
@@ -33,7 +33,7 @@ local ZH = {
   captured = "%s 记录", capturedEarlier = "之前记录，时间没有保存", more = "还有 %d 项没列出", item = "物品 %d", emptyList = "空的",
 }
 local EN = {
-  title = "Copy for AI", unknown = "unknown", sep = ", ", comma = ", ", colon = ": ", none = "none",
+  title = "Copy for AI", hint = "Nothing is sent. Read it, press %s, then paste it into your AI.", unknown = "unknown", sep = ", ", comma = ", ", colon = ": ", none = "none",
   open = "This is a snapshot of my own WoW Forever character, taken %s by the ForeverLink addon. Anything unknown or not mentioned could not be read. It does not mean I have none.",
   ask = "Using the data above, please answer my question: ",
   character = "Character", level = "level", race = "race", class = "class", faction = "faction", zone = "Location", gold = "Gold",
@@ -278,6 +278,10 @@ local function render(data, lang)
         if positive(d.enchant) then
           local text = private(d.enchantText)
           if text and signature(text) then text = nil end
+          -- The tooltip line already starts with the word, as in "Enchanted: Agility +7".
+          for _, prefix in ipairs({ "附魔：", "附魔:", "Enchanted:" }) do
+            if text and text:sub(1, #prefix) == prefix then text = plain(text:sub(#prefix + 1)) end
+          end
           parts[#parts + 1] = text and string.format(L.enchant, text) or L.enchanted
         elseif d.enchantUnknown or secret(d.enchant) then parts[#parts + 1] = L.enchantUnknown
         elseif not NO_ENCHANT_SLOT[slot] and d.equipLoc ~= "INVTYPE_HOLDABLE"
@@ -646,8 +650,8 @@ local function build(guide, title)
   box:SetAutoFocus(false)
   box:SetFontObject(ChatFontNormal)
   box:SetWidth(W - 60)
-  box:SetScript("OnTextChanged", function(self)
-    if self.value and self:GetText() ~= self.value then
+  box:SetScript("OnTextChanged", function(self, typed)
+    if typed and self.value and self:GetText() ~= self.value then
       self:SetText(self.value)
       self:HighlightText()
     end
@@ -661,7 +665,7 @@ local function build(guide, title)
 
   f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.hint:SetPoint("BOTTOMLEFT", 20, 18)
-  f.hint:SetText(guide.copy)
+  f.hint:SetText(string.format((guide.lang == "zh" and ZH or EN).hint, guide.copy:match("^%S+")))
 
   f:SetScript("OnHide", function() box:ClearFocus() end)
   table.insert(UISpecialFrames, "ForeverLinkCopy")
