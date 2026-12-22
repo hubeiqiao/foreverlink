@@ -490,6 +490,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 }
 @media (max-width: 359px) {
   #data .head { font-size: 1.7rem; }
+  .data-kinds { grid-template-columns: minmax(0, 1fr); }
   .top .brand img { display: none; }
   .top .wrap { gap: 4px; }
   .top nav a.pill { margin-left: 2px; padding-inline: 10px; }

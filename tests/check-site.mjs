@@ -68,6 +68,8 @@ for (const [home, own] of [[en, 'With ForeverLink alone'], [zh, '只装 ForeverL
   assert.ok(data?.includes(own) && !/\balts?\b|小号/i.test(data.replace(/<[^>]*>/g, ' ')), own)
   assert.equal((data.match(/https:\/\/www\.curseforge\.com\/wow\/addons\//g) ?? []).length, 6, own)
 }
+// Two columns at 320 px would cut words such as "durability" in half.
+assert.match(en, /@media \(max-width: 359px\) \{[^@]*\.data-kinds \{ grid-template-columns: minmax\(0, 1fr\); \}/)
 // Download pages and the FAQ say why the client is needed and that players can host it themselves.
 for (const [pages, home, offline] of [[[downloadWinEn, downloadMacEn], [en, '#hosting'], /Addons can’t go online/], [[downloadWinZh, downloadMacZh], [zh, '#hosting'], /插件不能联网/]]) {
   for (const html of pages) assert.match(html.match(/<div class="download-instructions">([\s\S]*?)<\/p>/)[1], offline)
