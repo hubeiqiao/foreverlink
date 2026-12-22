@@ -68,6 +68,12 @@ for (const [home, own] of [[en, 'With ForeverLink alone'], [zh, '只装 ForeverL
   assert.ok(data?.includes(own) && !/\balts?\b|小号/i.test(data.replace(/<[^>]*>/g, ' ')), own)
   assert.equal((data.match(/https:\/\/www\.curseforge\.com\/wow\/addons\//g) ?? []).length, 6, own)
 }
+// Download pages and the FAQ say why the client is needed and that players can host it themselves.
+for (const [pages, home, offline] of [[[downloadWinEn, downloadMacEn], [en, '#hosting'], /Addons can’t go online/], [[downloadWinZh, downloadMacZh], [zh, '#hosting'], /插件不能联网/]]) {
+  for (const html of pages) assert.match(html.match(/<div class="download-instructions">([\s\S]*?)<\/p>/)[1], offline)
+  assert.ok(pages.every(html => html.includes(`<a href="${home[0] === en ? '/' : '/zh'}#hosting">`)))
+  assert.match(home[0].split('<section id="faq">')[1].split('</details>')[1], /<a href="#hosting">/)
+}
 // Link previews: each language has its own card, and the loop sits beside its still.
 for (const [lang, pages] of [['en', [en, guideEn, downloadWinEn, downloadMacEn]], ['zh', [zh, guideZh, downloadWinZh, downloadMacZh, privacy]]]) {
   const card = `https://wowforeverlink.com/media/og-home-${lang}-v1`
@@ -1022,7 +1028,7 @@ for (const html of [en, zh]) {
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
   const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
   assert.equal(faq.length, (html.match(/<details><summary>/g) || []).length)
-  assert.equal(faq.length, 8)
+  assert.equal(faq.length, 9)
   assert.match(html, /<meta name="twitter:title"/)
 }
 assert.match(en, /Unofficial fan project by Just Joe Technologies Inc\., not affiliated with or endorsed by Blizzard Entertainment\./)
@@ -1451,8 +1457,8 @@ eval "$(cat)"
     })
     assert.doesNotMatch(blocks[0][1], /joespeaking|private server|私服/i)
   }
-  for (const [html, questions] of [[en, ['Is it safe? Does it read game memory?', 'Can it get my account banned?', 'Does it work with Claude?', 'Is ForeverLink free?']],
-    [zh, ['安全吗？会读取游戏内存吗？', '会不会被封号？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
+  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Is it safe? Does it read game memory?', 'Can it get my account banned?', 'Does it work with Claude?', 'Is ForeverLink free?']],
+    [zh, ['为什么要装 ForeverLink 客户端？', '安全吗？会读取游戏内存吗？', '会不会被封号？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
     for (const question of questions) assert.ok(html.includes(`<summary>${question}</summary>`), question)
   }
   assert.doesNotMatch(en.replace(/<head>[\s\S]*?<\/head>/, ''), mainlandApps)

@@ -6,6 +6,8 @@ The ForeverLink addon records your own character's state while you play, so the 
 
 ## Install
 
+**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
+
 Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 
 For an addon-only install, use one of these sites. Pick the **Forever** game version where the site asks.

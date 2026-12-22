@@ -382,6 +382,7 @@ export const guideCopy = {
     links: ['Install', 'Connect', 'Ask'],
     os: 'Operating system',
     install: 'Install <em>ForeverLink</em>',
+    why: 'Addons can’t go online, so the client passes your character data to your AI.',
     windows: 'Open <strong>ForeverLinkSetup.exe</strong>. If SmartScreen appears, click <strong>More info</strong> → <strong>Run anyway</strong>.',
     windowsButton: 'Download ForeverLinkSetup.exe',
     windowsArt: 'Windows SmartScreen highlights More info and Run anyway',
@@ -403,6 +404,7 @@ export const guideCopy = {
     links: ['安装', '连接', '提问'],
     os: '操作系统',
     install: '安装 <em>ForeverLink 客户端</em>',
+    why: '插件不能联网，要靠客户端把角色数据交给 AI。',
     windows: '打开 <strong>ForeverLinkSetup.exe</strong>。如果弹出安全提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
     windowsButton: '下载 ForeverLinkSetup.exe',
     windowsArt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮',
@@ -433,8 +435,8 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
     <div class="panels">
-      <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: g.windows, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
-      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: g.mac, aside: copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<div class="shot">${guideShot('mac1', lang, g.macArt)}</div>`})}</div>
+      <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.windows}`, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
+      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.mac}`, aside: copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<div class="shot">${guideShot('mac1', lang, g.macArt)}</div>`})}</div>
     </div>
   </section>
   <section class="guide-step" id="guide-assistant">

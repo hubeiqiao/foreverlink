@@ -41,6 +41,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ## 试一试
 
+**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](#本地客户端设置)。
+
 ### ForeverLink Cloud 设置
 
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。

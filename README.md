@@ -41,6 +41,8 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 
+**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](#local-client-setup).
+
 ### ForeverLink Cloud setup
 
 1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.

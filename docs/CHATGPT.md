@@ -4,6 +4,8 @@ English | [简体中文](CHATGPT.zh-CN.md)
 
 ForeverLink is listed in the ChatGPT plugin directory. Plugin access depends on your ChatGPT plan, workspace and region. ForeverLink Cloud setup requires no Node.js or Python.
 
+**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
+
 ## ForeverLink Cloud (easiest)
 
 ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://mcp.wowforeverlink.com/privacy)

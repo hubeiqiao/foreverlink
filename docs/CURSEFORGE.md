@@ -21,7 +21,7 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > "Am I ready for Onyxia's Lair, Hyjal Summit and Barrow Deeps?" "Which quests can I turn in?" "What should I craft this week?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans. Asked about Onyxia, it found 0 → 41 fire resistance on the author's Hunter, 26 of it from items already in the bags and bank.
 >
-> **This addon alone does nothing visible.** It is the in-game half: it records your own character to the game's log and SavedVariables. The free ForeverLink client on your computer reads those files and gives your assistant nine read-only tools and a feedback tool, through ForeverLink Cloud (`https://mcp.wowforeverlink.com/mcp`), locally, or through a Cloudflare Worker in your own account. On Windows, a setup wizard installs both. Website and setup: https://wowforeverlink.com
+> **This addon alone does nothing visible.** Addons can't go online, so it is the in-game half: it records your own character to the game's log and SavedVariables. The free, open-source ForeverLink client on your computer reads those files and gives your assistant nine read-only tools and a feedback tool. Use ForeverLink Cloud (`https://mcp.wowforeverlink.com/mcp`), or host everything yourself: in your own Cloudflare account, where the free plan is enough, or only on your computer. On Windows, a setup wizard installs both. Website and setup: https://wowforeverlink.com
 >
 > **Using ChatGPT?** Open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and select **Connect**. Plugin access depends on your ChatGPT plan and region.
 >
