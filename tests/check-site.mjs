@@ -62,6 +62,12 @@ for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
   assert.doesNotMatch(html, /"@type":"VideoObject"/)
 }
+// The helper shares only the selected character, so no addon can promise alts the player has not logged in on.
+for (const [home, own] of [[en, 'With ForeverLink alone'], [zh, '只装 ForeverLink']]) {
+  const data = home.match(/<section id="data">([\s\S]*?)<\/section>/)?.[1]
+  assert.ok(data?.includes(own) && !/\balts?\b|小号/i.test(data.replace(/<[^>]*>/g, ' ')), own)
+  assert.equal((data.match(/https:\/\/www\.curseforge\.com\/wow\/addons\//g) ?? []).length, 6, own)
+}
 // Link previews: each language has its own card, and the loop sits beside its still.
 for (const [lang, pages] of [['en', [en, guideEn, downloadWinEn, downloadMacEn]], ['zh', [zh, guideZh, downloadWinZh, downloadMacZh, privacy]]]) {
   const card = `https://wowforeverlink.com/media/og-home-${lang}-v1`

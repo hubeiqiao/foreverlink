@@ -315,6 +315,22 @@ ${tabRules('os', ['windows', 'mac'])}
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips li { padding: 10px 16px; background: var(--paper); color: #30200f; font: 600 1rem/1.45 var(--display); border-radius: 4px; }
 
+/* What it reads, how fast, and which addon it needs */
+.data-line { margin: -12px auto 28px; text-align: center; font-size: 1.0625rem; }
+.data-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.data-card h3 { display: flex; align-items: center; gap: 10px; min-height: 32px; font: 700 1.35rem/1.3 var(--display); color: #fbf6ec; }
+.data-card h4 { justify-self: start; margin: 4px 0 -4px; padding: 4px 12px; border-radius: 6px; font: 600 .875rem/1.4 var(--sans); color: var(--gold-hi); background: rgba(231,194,124,.12); }
+.data-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.data-kinds li { display: flex; align-items: center; gap: 12px; line-height: 1.35; }
+.data-kinds li:only-child { grid-column: 1 / -1; }
+.data-addons { display: grid; }
+.data-addons li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 9px 0; }
+.data-addons li + li { border-top: 1px solid var(--hair); }
+.data-addons .tile { grid-row: 1 / 3; }
+.data-addons a { align-self: end; justify-self: start; font-weight: 600; line-height: 1.35; }
+.data-addons span { color: var(--soft); }
+.data-addons li > span { align-self: start; font-size: .9375rem; line-height: 1.35; }
+
 /* Self-host or local */
 .advanced { padding: 0 20px; border-block: 1px solid var(--edge); }
 .advanced summary { cursor: pointer; padding: 16px 0; font: 700 1.35rem/1.35 var(--display); }
@@ -419,6 +435,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .hero .wrap { min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .block { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 0; }
   .voice { max-width: 30rem; padding: 0; }
+  .data-cards { max-width: 34rem; margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
   .voice .player { grid-area: auto; max-width: 23rem; justify-self: center; }
   .picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .picker:has(> label:nth-child(7)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }

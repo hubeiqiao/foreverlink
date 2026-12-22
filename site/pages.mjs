@@ -193,6 +193,33 @@ const en = {
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
     line: 'Ask out loud while you play. ChatGPT Voice checks your real gold and works out how many hours of Maraudon still stand between you and the epic mount.',
   },
+  data: {
+    title: 'What your AI <em>can read</em>',
+    line: 'Changes in game reach your AI in seconds.',
+    own: 'With ForeverLink alone',
+    groups: [
+      ['1–3 seconds', [
+        ['inv_chest_plate04', 'Gear, stats and durability'], ['inv_misc_bag_08', 'Bags and gold'],
+        ['inv_scroll_03', 'Quests and reputation'], ['spell_holy_rune', 'Talents and buffs'],
+        ['ability_hunter_beastcall', 'Action bars, spells and pet'], ['inv_box_01', 'Loot'],
+      ]],
+      ['When you open it', [
+        ['trade_engraving', 'Profession recipes'], ['inv_misc_lockbox_1', 'Bank'],
+        ['inv_letter_15', 'Mailbox'], ['inv_misc_coin_01', 'Your auctions'],
+      ]],
+      ['After the fight', [['inv_sword_04', 'Boss fights: damage and deaths']]],
+    ],
+    more: 'Other addons add more',
+    moreWhen: 'Mostly after /reload',
+    addons: [
+      ['inv_misc_book_09', 'Questie', 'questie', 'Quest chains, completed quests'],
+      ['inv_misc_coin_02', 'Auctionator', 'auctionator', 'Auction prices and history'],
+      ['inv_misc_note_01', 'Journalator', 'journalator', 'Income and spending'],
+      ['inv_misc_bag_10', 'Bagnon', 'bagnon', 'Last saved gear, bags and bank'],
+      ['inv_misc_key_03', 'Attune', 'attune', 'Attunement progress'],
+      ['inv_misc_book_11', 'DungeonsForever', 'dungeonsforever', 'Gear ranks, recipes, reputation rewards'],
+    ],
+  },
   connectTitle: 'Choose <em>your app</em>',
   armory: ['No install? Use the Armory', [
     'Add ForeverLink to your AI as above.',
@@ -275,6 +302,33 @@ const zh = {
   voice: {
     title: '<span>用语音问</span> <em>ChatGPT</em>',
     line: '边玩边开口问，ChatGPT 看你的真实金币，算出今天还差多少、刷几个小时能拿到千金马。',
+  },
+  data: {
+    title: 'AI <em>能读到什么</em>',
+    line: '游戏里有变化，几秒后 AI 就能读到。',
+    own: '只装 ForeverLink',
+    groups: [
+      ['1–3 秒更新', [
+        ['inv_chest_plate04', '装备、属性和耐久'], ['inv_misc_bag_08', '背包和金币'],
+        ['inv_scroll_03', '任务和声望'], ['spell_holy_rune', '天赋和增益'],
+        ['ability_hunter_beastcall', '动作条、法术和宠物'], ['inv_box_01', '拾取'],
+      ]],
+      ['打开时更新', [
+        ['trade_engraving', '专业配方'], ['inv_misc_lockbox_1', '银行'],
+        ['inv_letter_15', '邮箱'], ['inv_misc_coin_01', '你挂的拍卖'],
+      ]],
+      ['打完后更新', [['inv_sword_04', '首领战：伤害和死亡']]],
+    ],
+    more: '加装其他插件',
+    moreWhen: '大多在 /reload 后更新',
+    addons: [
+      ['inv_misc_book_09', 'Questie', 'questie', '任务链、已完成的任务'],
+      ['inv_misc_coin_02', 'Auctionator', 'auctionator', '拍卖行价格和历史'],
+      ['inv_misc_note_01', 'Journalator', 'journalator', '每笔收入和支出'],
+      ['inv_misc_bag_10', 'Bagnon', 'bagnon', '上次保存的装备、背包和银行'],
+      ['inv_misc_key_03', 'Attune', 'attune', '开门任务进度'],
+      ['inv_misc_book_11', 'DungeonsForever', 'dungeonsforever', '装备排名、配方、声望奖励'],
+    ],
   },
   connectTitle: '选择你用的 <em>AI 应用</em>',
   armory: ['暂时不想装？用英雄榜', [
@@ -494,6 +548,22 @@ function downloadPage(t, os) {
   return page({...t, title: download.pageTitle[os], description: download.pageDescription[os], other, faq: null}, body, {path, refreshDownload: windows, noindex: windows})
 }
 
+// Facts: docs/DATA.md and docs/ADDONS.md. The left card is what the ForeverLink addon records by itself.
+function dataSources({data: d}) {
+  return `<section id="data"><div class="wrap">
+  <h2 class="head"><span>${d.title}</span></h2>
+  <p class="data-line">${d.line}</p>
+  <div class="data-cards">
+    <article class="card data-card"><h3><img src="${ICON}" alt="" width="32" height="32" loading="lazy">${d.own}</h3>
+      ${d.groups.map(([when, rows]) => `<h4>${when}</h4><ul class="data-kinds">${rows.map(([icon, name]) => `<li>${tile(icon)}<span>${name}</span></li>`).join('')}</ul>`).join('')}
+    </article>
+    <article class="card data-card"><h3>${d.more}</h3>
+      <h4>${d.moreWhen}</h4><ul class="data-addons">${d.addons.map(([icon, name, slug, adds]) => `<li>${tile(icon)}<a href="https://www.curseforge.com/wow/addons/${slug}">${name}</a><span>${adds}</span></li>`).join('')}</ul>
+    </article>
+  </div>
+</div></section>`
+}
+
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const guidePath = t.guideLink[0]
@@ -534,6 +604,8 @@ export function home(t, source = 'addon') {
     ${voiceSteps(lang)}
   </div>
 </div></section>
+
+${dataSources(t)}
 
 <section id="connect"><div class="wrap">
   <h2 class="head">${t.connectTitle}</h2>
@@ -620,6 +692,13 @@ ${facts}
 
 ${t.answers.map(([, label, ask]) => `- ${label}: "${ask}"`).join('\n')}
 
+## What it reads
+
+${t.data.line}
+
+${t.data.groups.map(([when, rows]) => `- ForeverLink addon alone, ${when[0].toLowerCase()}${when.slice(1)}: ${rows.map(row => row[1]).join('; ')}`).join('\n')}
+${t.data.addons.map(([, name, , adds]) => `- With ${name} installed too: ${adds}`).join('\n')}
+
 ## Setup
 
 1. Install the ForeverLink client on the computer where you play. On Windows, download and open ForeverLinkSetup.exe from ${SITE}/download/windows. On Mac, paste \`${macCommand}\` into Terminal and press Return.
@@ -665,6 +744,13 @@ export function llmsFull() {
 ### 三步开始
 
 ${steps}
+
+### 能读到什么
+
+${t.data.line}
+
+${t.data.groups.map(([when, rows]) => `- 只装 ForeverLink，${when}：${rows.map(row => row[1]).join('；')}`).join('\n')}
+${t.data.addons.map(([, name, , adds]) => `- 加装 ${name}：${adds}`).join('\n')}
 
 ### 常见问题
 
