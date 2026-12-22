@@ -333,6 +333,12 @@ const zh = {
   ],
 }
 
+// The picture and 4-second loop that link previews show. The loop's first frame is the picture.
+// Apps cache both by address: give a redrawn card a new file name.
+const shareCard = lang => lang === 'en'
+  ? {url: `${SITE}/media/og-home-en-v1`, alt: 'ChatGPT can read your WoW Forever character'}
+  : {url: `${SITE}/media/og-home-zh-v1`, alt: 'ChatGPT 能读懂你的《魔兽世界：无限》角色'}
+
 // Entity graph for search and AI answer engines. Every sameAs URL is a live ForeverLink listing.
 export const SUPPORT_EMAIL = 'support@wowforeverlink.com'
 export const SAME_AS = [REPO, ADDON.curseforge, ADDON.wago, ADDON.wowinterface,
@@ -348,7 +354,7 @@ const ld = t => {
       applicationCategory: 'GameApplication', applicationSubCategory: 'World of Warcraft addon and MCP connector', operatingSystem: 'Windows, macOS',
       offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'}, isAccessibleForFree: true, license: `${REPO}/blob/main/LICENSE`,
       downloadUrl: [`${SITE}/download/windows`, `${SITE}/download/mac`], installUrl: `${SITE}${t.guideLink[0]}`,
-      inLanguage: t.lang, image: `${SITE}/hero.jpg`, publisher: {'@id': `${SITE}/#org`},
+      inLanguage: t.lang, image: `${shareCard(t.lang).url}.jpg`, publisher: {'@id': `${SITE}/#org`},
       about: {'@type': 'VideoGame', name: 'WoW Forever', alternateName: '魔兽世界：无限'},
       sameAs: SAME_AS, featureList: t.answers.map(([, label]) => label)},
     {'@type': 'FAQPage', '@id': `${SITE}${t.path}#faq`, inLanguage: t.lang,
@@ -360,6 +366,7 @@ const ld = t => {
 export function page(t, body, {path, alternates = true, refreshDownload = false, noindex = false, preloadImage} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
   const zhPath = t.lang === 'en' ? t.other.path : path
+  const share = shareCard(t.lang)
   return `<!doctype html>
 <html lang="${t.lang}">
 <head>
@@ -379,17 +386,23 @@ ${preloadImage ? `<link rel="preload" href="${preloadImage}" as="image" type="im
 <meta property="og:title" content="${t.title}">
 <meta property="og:description" content="${t.description}">
 <meta property="og:url" content="${SITE}${path}">
-<meta property="og:image" content="${SITE}/hero.jpg">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="ForeverLink">
+<meta property="og:image" content="${share.url}.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${share.alt}">
+<meta property="og:video" content="${share.url}.mp4">
+<meta property="og:video:secure_url" content="${share.url}.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="1200">
+<meta property="og:video:height" content="630">
 <meta property="og:site_name" content="ForeverLink">
 <meta property="og:locale" content="${t.lang === 'en' ? 'en_US' : 'zh_CN'}">${alternates ? `\n<meta property="og:locale:alternate" content="${t.lang === 'en' ? 'zh_CN' : 'en_US'}">` : ''}
 <meta name="robots" content="${noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large'}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${t.title}">
 <meta name="twitter:description" content="${t.description}">
-<meta name="twitter:image" content="${SITE}/hero.jpg">
+<meta name="twitter:image" content="${share.url}.jpg">
+<meta name="twitter:image:alt" content="${share.alt}">
 <link rel="alternate" type="text/markdown" title="llms.txt" href="${SITE}/llms.txt">
 ${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
 <style>${css(t.lang === 'en' ? englishAppIds : Object.keys(APPS))}</style>

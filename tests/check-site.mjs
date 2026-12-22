@@ -60,7 +60,18 @@ const downloadMacZh = await page('/zh' + macStart)
 const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
 for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
-  assert.doesNotMatch(html, /"@type":"VideoObject"|<meta property="og:video"/)
+  assert.doesNotMatch(html, /"@type":"VideoObject"/)
+}
+// Link previews: each language has its own card, and the loop sits beside its still.
+for (const [lang, pages] of [['en', [en, guideEn, downloadWinEn, downloadMacEn]], ['zh', [zh, guideZh, downloadWinZh, downloadMacZh, privacy]]]) {
+  const card = `https://wowforeverlink.com/media/og-home-${lang}-v1`
+  for (const html of pages) {
+    for (const tag of [`property="og:image" content="${card}.jpg"`, `name="twitter:image" content="${card}.jpg"`,
+      `property="og:video" content="${card}.mp4"`, `property="og:video:secure_url" content="${card}.mp4"`,
+      'property="og:video:type" content="video/mp4"']) assert.equal(html.split(`<meta ${tag}>`).length, 2, `${lang}: ${tag}`)
+  }
+  const size = ext => statSync(new URL(`../site/public/media/og-home-${lang}-v1.${ext}`, import.meta.url)).size
+  assert.ok(size('jpg') < 180 * 1024 && size('mp4') < 2 * 1024 * 1024, `${lang} share card size`)
 }
 for (const [lang, home, guide, expected] of [
   ['en', en, guideEn, [/Connect ForeverLink in ChatGPT/, /new chat.*@.*ForeverLink/, /Voice.*next to the message box/, /What should I sell today\?/]],
@@ -1151,6 +1162,8 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   r = await at(null)
   assert.equal(r.status, 200); assert.equal(r.headers.get('Accept-Ranges'), 'bytes')
   assert.equal((await at(null, '/media/nope.mp4')).status, 404)
+  const still = await handle(new Request('https://wowforeverlink.com/media/og-home-en-v1.jpg'), {files: {fetch: async () => new Response('jpg', {headers: {'Content-Type': 'image/jpeg', 'Content-Length': '3'}})}})
+  assert.deepEqual([still.status, still.headers.get('Content-Type')], [200, 'image/jpeg'], 'share card picture')
   const head = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {method: 'HEAD'}), {files})
   assert.equal(methods.at(-1), 'HEAD')
   assert.equal(head.headers.get('Content-Length'), String(bytes.length))
