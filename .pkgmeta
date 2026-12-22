@@ -19,6 +19,12 @@ ignore:
   - "*.json"
   - "*.toml"
   - cloud
+  - demo
+  - installer
+  - integrations
+  - plugins
   - public
+  - scripts
+  - site
   - Setup-ForeverLink.cmd
   - "*.txt"

@@ -127,6 +127,13 @@ class CopyTest(unittest.TestCase):
         copied('enUS', 'mac')  # the harness compares the hint with the guide's key
         self.assertIn('ForeverLinkGuideText().copy:match', (ROOT / 'tests/copy_harness.lua').read_text())
 
+    def test_the_addon_download_contains_only_the_addon(self):
+        # Site videos once made the player download 29 MB.
+        ignored = set(re.findall(r'^  - "?([^"\n]+?)"?$', (ROOT / '.pkgmeta').read_text(), re.M))
+        folders = {line.split('/')[0] for line in subprocess.check_output(
+            ['git', 'ls-files'], cwd=ROOT, text=True).splitlines() if '/' in line}
+        self.assertEqual({name for name in folders if name[0] != '.'} - ignored, {'addon'})
+
     def test_toc_loads_copy_after_the_main_file(self):
         toc = (ADDON / 'ForeverLink.toc').read_text().split()
         self.assertEqual(toc.index('Copy.lua'), toc.index('ForeverLink.lua') + 1)
