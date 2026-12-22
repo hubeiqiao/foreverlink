@@ -51,7 +51,8 @@ code { font: .875em/1.4 var(--mono); color: var(--ink); background: var(--well);
 pre { margin: 10px 0 0; padding: 12px 14px; background: var(--well); border-radius: 12px; box-shadow: 0 0 0 1px var(--hair); white-space: pre-wrap; word-break: break-word; font: .8125rem/1.55 var(--mono); color: var(--ink); user-select: all; -webkit-user-select: all; }
 .wrap { width: 100%; max-width: 72rem; margin: 0 auto; padding: 0 28px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-p { margin: 0; color: var(--soft); text-wrap: pretty; }
+/* No text-wrap: pretty here: Safari evens out every line, which leaves paragraphs well short of the edge. */
+p { margin: 0; color: var(--soft); }
 ol, ul { margin: 0; padding: 0; list-style: none; }
 h2 { margin: 0; font: 700 clamp(1.875rem, 3.2vw, 2.75rem)/1.15 var(--display); letter-spacing: -.025em; text-wrap: balance; color: #fbf6ec; }
 h3 { margin: 0; font: 600 1.0625rem/1.3 var(--sans); letter-spacing: -.01em; }
@@ -75,7 +76,9 @@ h1, h2, h3, summary { word-break: keep-all; text-wrap: balance; }
 .top nav a { display: inline-flex; align-items: center; min-width: var(--hit); min-height: var(--hit); justify-content: center; padding: 0 12px; border-radius: 10px; color: var(--soft); font-size: .9375rem;
   transition-property: color, background-color, scale; transition-duration: .15s; }
 .top nav a:hover { color: var(--ink); background: rgba(255,240,210,.06); }
-.top nav a.pill { margin-left: 8px; padding: 0 14px; border-radius: 5px; color: #1d1408; font-weight: 600; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6); }
+/* The link keeps the full tap height; only the painted button is shorter. */
+.top nav a.pill { position: relative; isolation: isolate; margin-left: 8px; padding: 0 14px; color: #1d1408; font-weight: 600; background: none; }
+.top nav a.pill::before { content: ""; position: absolute; z-index: -1; inset: calc((100% - 34px) / 2) 0; border-radius: 5px; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: inset 0 1px 0 rgba(255,250,230,.6); }
 .top nav a.pill:hover { color: #1d1408; filter: brightness(1.06); }
 
 /* Hero and its voice clip */
@@ -195,8 +198,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .scene-download:has(img[src*="/download-"]) { background: white; }
 .scene-download img[src*="/download-"] { width: 179%; top: 67%; clip-path: inset(15% 0 36%); }
 .scene-download img[src*="/mac1-"] { width: 154%; top: 52%; }
-/* The Install and Connect controls are on the right of the source image. */
-.scene-chatgpt img { width: 215%; left: -23.7%; clip-path: inset(0 0 0 70%); }
+.scene-chatgpt img { width: 100%; }
 .scene-ask { display: grid; align-content: center; gap: 14px; padding: 0 6%; }
 .scene-ask .question { justify-self: end; margin: 0; padding: 10px 15px; text-wrap: pretty; background: var(--paper); color: #2b1a0c; border-radius: 16px 16px 3px 16px; font-weight: 500; font-size: 1.125rem; line-height: 1.4; }
 .linked { justify-self: start; padding: 3px 12px; border: 1px solid var(--edge); border-radius: 99px; background: var(--gold-dim); color: var(--gold-hi); font-size: .9375rem; font-weight: 600; }
@@ -225,13 +227,12 @@ section { padding: 72px 0 0; }
 .enlarge:focus-visible { outline-offset: -3px; }
 .shot img { display: block; width: 100%; height: auto; }
 /* Keep the voice demo beside the instructions, then between the intro and steps on phones. */
-.voice .block-line { text-wrap: balance; }
 .voice { max-width: 58rem; margin: auto; padding: 0; grid-template-columns: minmax(0, 1fr) 40%; row-gap: 24px; }
 .voice .block-text { align-self: end; }
 .voice .block-title span { white-space: nowrap; }
 .voice .block-title { line-height: 1.25; }
 .voice .player { grid-area: 1 / 2 / 3; width: 100%; }
-.voice-steps { align-self: start; text-wrap: pretty; }
+.voice-steps { align-self: start; }
 .p-chatgpt .more-line { margin-top: 12px; }
 /* The sample answer sits in the middle of its picture: show just the card. */
 .crop-ask { aspect-ratio: 840 / 370; }
@@ -452,6 +453,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .btn { min-height: 48px; padding: 0 18px; }
   section { padding-top: 72px; }
   .head { margin-bottom: 20px; }
+  .block-title { font-size: clamp(1.15rem, 5.7vw, 1.55rem); }
   .block-line { font-size: 1rem; }
   .definition { margin-top: 44px; font-size: 1rem; }
   .card { padding: 16px; }

@@ -280,7 +280,7 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, restart
   const ask = guide.match(/<section class="guide-step" id="guide-ask">([\s\S]*?)<\/section>/)[1]
   assert.ok(ask.indexOf(`<li>${first}</li>`) >= 0 && ask.indexOf(first) < ask.indexOf(`<li>${craft}</li>`), lang)
   for (const pic of ['install', 'mac1']) {
-    const illustration = guide.match(new RegExp(`<img src="/guide/${pic}-${lang}\\.webp"[^>]*>`))[0]
+    const illustration = guide.match(new RegExp(`<img src="/guide/${pic}-${lang}\\.webp(?:\\?v=\\d+)?"[^>]*>`))[0]
     const copy = guide.split(illustration)[0].split('<div class="block-text">').at(-1)
     assert.ok(copy.includes(`<p class="block-note">${restart}</p>`), pic)
   }
@@ -512,16 +512,22 @@ async function checkSetupInChrome() {
           assert.equal(await clip.locator('button:visible, [role="slider"]:visible').count(), 0, path)
         }
         if (width === 375) {
-          // Scale the original setup labels (26 px for download/Terminal and 22 px for Connect) with the crop.
+          // Scale the drawn setup labels (26 px for download/Terminal and 46 px for Connect on a 1024 px picture) with the crop.
           const labels = await homepage.locator('.journey .scene img').evaluateAll(images => Promise.all(images.map(async (img, i) => {
             img.loading = 'eager'
             await img.decode()
-            return (i === 0 ? 26 : 22) * img.getBoundingClientRect().width / img.naturalWidth
+            return (i === 0 ? 26 : 46) * img.getBoundingClientRect().width / 1024
           })))
           assert.ok(labels.length === 2 && labels.every(size => size >= 12), 'Setup labels at phone width')
+          const [scene, listing] = await Promise.all([homepage.locator('.scene-chatgpt').boundingBox(), homepage.locator('.scene-chatgpt img').boundingBox()])
+          assert.ok(listing.x >= scene.x - 1 && listing.x + listing.width <= scene.x + scene.width + 1, 'The ChatGPT picture is not cropped')
+          const wide = await homepage.locator('.block-title').evaluateAll(titles => titles.filter(title => title.scrollWidth > title.closest('.block, section').clientWidth).map(title => title.textContent))
+          assert.deepEqual(wide, [], 'Headings fit the phone column')
+          const pill = await homepage.locator('.top nav a.pill').evaluate(link => [link.offsetHeight, parseFloat(getComputedStyle(link, '::before').height)])
+          assert.deepEqual(pill, [44, 34], 'Connect keeps its tap height behind a shorter button')
         }
         assert.equal(await homepage.locator('.scene-download img').getAttribute('src'),
-          `/guide/${os === 'mac' ? 'mac1' : 'download'}-${path === '/' ? 'en' : 'zh'}.webp`, path)
+          pictureSrc(os === 'mac' ? 'mac1' : 'download', path === '/' ? 'en' : 'zh'), path)
         assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
         if (width === 375) {
           assert.ok(await homepage.locator('.top .nav-guide').isVisible(), path)
