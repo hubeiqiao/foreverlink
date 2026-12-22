@@ -336,3 +336,13 @@ test('an unrelated price does not prove a multi-unit reagent is missing depth', 
   snapshot.markets.m = {445: {copper: 24, scanDay: at.slice(0, 10)}}
   assert.equal(read('craft_plan', cost).addonHint, undefined)
 })
+
+test('seconds from the pull are never stamped as a capture date', () => {
+  const {id, snapshot, live, db} = fixture(now)
+  live.combat.encounters[0] = {...live.combat.encounters[0], casts: {total: 1, abilities: []},
+    taken: {total: 9000, abilities: [], killedBy: [{id: 18435, name: 'Flame Breath', at: 47.6}]}}
+  assert.equal(live.combat.id, id)
+  const text = JSON.stringify(callTool('my_combat', {}, assembleState(snapshot, live, db, {combat: live.combat}), now).structuredContent)
+  assert.match(text, /Flame Breath","at":47\.6/)
+  assert.doesNotMatch(text, /"19[67]\d-/)
+})

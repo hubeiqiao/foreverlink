@@ -9,7 +9,8 @@ import {compactSell} from './sell-recommendations.mjs'
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
   if (typeof value === 'string') return /^\d{4}-\d\d-\d\d(?:$|T)/.test(value) && Number.isFinite(Date.parse(value)) ? value : null
-  return Number.isFinite(value) && value > 0 && value < 1e11 ? new Date(value * 1000).toISOString() : null
+  // Smaller numbers are offsets, such as seconds from the pull, never capture times.
+  return Number.isFinite(value) && value >= 1e9 && value < 1e11 ? new Date(value * 1000).toISOString() : null
 }
 const chronology = a => a.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))
 const object = v => v && typeof v === 'object' && !Array.isArray(v)
