@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -138,10 +139,11 @@ class CompanionLogTests(unittest.TestCase):
         for path in [*bundle.rglob('*'), bundle, outside / 'kept.txt', outside]:
             if not path.is_symlink():
                 os.utime(path, (old, old))
-        config = Config(folder, folder / 'state', cloud=cloud, config_path=folder / 'forever.config.json')
+        config = Config(folder, folder / 'state', cloud=cloud, config_path=folder / 'forever.config.json', official_news=False)
         config.state_dir.mkdir()
         (folder / 'forever.config.json').write_text('{}')
         refreshed = []
+        threads = set(threading.enumerate())
 
         def choose_player(_config):
             before_capture(bundle)
@@ -166,6 +168,8 @@ class CompanionLogTests(unittest.TestCase):
                 patch.object(companion.live, 'run', side_effect=capture), redirect_stderr(errors):
             result = companion.run(SimpleNamespace(config=folder / 'forever.config.json', local=False, once=False))
         self.assertEqual(chosen.call_count, 1)
+        # A leftover loop would spin in later tests that replace time.sleep.
+        self.assertEqual(set(threading.enumerate()) - threads, set())
         return result, errors.getvalue(), refreshed, bundle, outside, old
 
     @unittest.skipUnless(os.name == 'posix', 'macOS and Linux clean the temporary folder by age')
