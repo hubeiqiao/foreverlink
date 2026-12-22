@@ -411,7 +411,7 @@ test('CN reserves three auction requests after a successful guide and releases u
 })
 
 // The character's captured skills decide what is learned. The guide is public and never adds a cost.
-function unlearnedFixture({skills = [['First Aid', 129]], plan, reply, wait} = {}) {
+function unlearnedFixture({skills = [['First Aid', 129]], plan, reply, wait, kv = null} = {}) {
   const state = fixture()
   const c = state.live.characters[owner]
   if (skills) c.sections.skills.data.skills = skills.map(([name, skillLine]) => ({name, skillLine, rank: 20, max: 75, kind: 'profession'}))
@@ -423,7 +423,7 @@ function unlearnedFixture({skills = [['First Aid', 129]], plan, reply, wait} = {
     materials_per_craft: ids.map(item_id => ({item_id, count: 99}))})
   const rows = plan ?? [row('45–80', 5002, '测试长袍', [2589, 2320]), row('1–45', 5001, '测试绷带', [2589]),
     row('80–300', 5003, '测试手套', [990001]), row('300–300', 5004, 'bad', [])]
-  const cache = new WuxianRecipeCache(null, async (url, req) => {
+  const cache = new WuxianRecipeCache(kv, async (url, req) => {
     const {name, arguments: params} = JSON.parse(req.body).params
     calls.push({name, ...params})
     if (reply) return reply()
@@ -502,6 +502,25 @@ test('gathering skills have no window or crafting outline, and mining opens Smel
   const {leveling} = await f.run('Mining')
   assert.match(leveling.nextAction, /open Smelting once/i)
   assert.equal(leveling.outline.status, 'known')
+})
+
+test('an unavailable guide says whether the shared limit, the site or one request stopped it', async () => {
+  const store = rows => {
+    const map = new Map(rows)
+    return {get: key => map.get(key), put: (key, value) => map.set(key, value), delete: key => map.delete(key), list: () => map}
+  }
+  const day = Math.floor((now * 1000 + 8 * 3600_000) / 86400_000)
+  const spent = unlearnedFixture({kv: store([['budget', {day, count: 300}]])})
+  const {outline} = (await spent.run('Tailoring')).leveling
+  assert.equal(outline.reason, 'daily_limit')
+  assert.equal(outline.retryAt, '2026-12-20T16:00:00.000Z') // Midnight in Beijing.
+  assert.equal(spent.calls.length, 0)
+  const limited = unlearnedFixture({kv: store([]), reply: () => new Response(null, {status: 429})})
+  const wait = (await limited.run('Tailoring')).leveling.outline
+  assert.equal(wait.reason, 'rate_limited')
+  assert.equal(wait.retryAt, '2026-12-20T12:15:00.000Z')
+  const failed = unlearnedFixture({kv: store([]), reply: () => new Response(null, {status: 503})})
+  assert.equal((await failed.run('Tailoring')).leveling.outline.reason, 'request_failed')
 })
 
 test('a failed, slow, empty or incomplete guide keeps the answer and says what is missing', async () => {

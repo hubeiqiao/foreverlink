@@ -63,6 +63,13 @@ export function levelingShortlist({from, target, rows, missing}, guide, limit) {
   return {levelingRecipes, levelingSpells, detailLimit: limit}
 }
 
+const guideBlocks = {daily_limit: 'ForeverLink has used today\'s shared lookups of the public Forever profession guide.',
+  rate_limited: 'The public Forever profession guide asked ForeverLink to wait.'}
+function unavailableGuide({reason = 'request_failed', retryAt} = {}) {
+  return {reason, why: guideBlocks[reason] ?? 'The public Forever profession guide could not be read. Ask again in about 15 minutes.',
+    ...(retryAt ? {retryAt: new Date(retryAt).toISOString()} : {})}
+}
+
 // Public guide order for a profession this character has not learned. It never
 // carries a quantity, craft count or price, so it cannot be read as a cost.
 function guideOutline({skillLine}, target, catalog, itemName, recipeName) {
@@ -72,7 +79,8 @@ function guideOutline({skillLine}, target, catalog, itemName, recipeName) {
     ? guide.bands.filter(b => b.from < target).sort((a, b) => a.from - b.from || a.to - b.to) : []
   if (!rows.length) return {...outline, ...(catalog?.pending
     ? {status: 'pending', why: 'The public Forever profession guide is refreshing. Ask again shortly for the outline.'}
-    : {status: 'unavailable', why: 'The public Forever profession guide is unavailable for this range.'})}
+    : guide ? {status: 'unavailable', why: 'The public Forever profession guide has no steps for this range.'}
+    : {status: 'unavailable', ...unavailableGuide(catalog?.guideBlock)})}
   const bands = []
   let reached = 1, gap = false, room = 12_000
   for (const {from, to, recipeId, spell, name, product, materials} of rows) {

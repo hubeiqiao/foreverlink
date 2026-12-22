@@ -5,11 +5,19 @@ export const WUXIAN_ORIGIN = 'https://wuxianwow.com'
 export const WUXIAN_SOURCE = '无限图鉴 wuxianwow.com'
 export const wuxianDay = now => Math.floor((now + 8 * AUCTION_HOUR) / AUCTION_DAY)
 
+const dailyRequests = 300
+// Why the last read found nothing, with the time a new request can be made.
+export function wuxianBlock(kv, now) {
+  const used = kv.get('budget'), day = wuxianDay(now), retryAt = kv.get('retryAt') ?? 0
+  if (used?.day === day && used.count >= dailyRequests) return {reason: 'daily_limit', retryAt: (day + 1) * AUCTION_DAY - 8 * AUCTION_HOUR}
+  return retryAt > now ? {reason: 'rate_limited', retryAt} : {reason: 'request_failed'}
+}
+
 export function reserveWuxianRequest(kv, now, permit) {
   const day = wuxianDay(now)
   const used = kv.get('budget')
   const count = used?.day === day ? used.count : 0
-  if (!permit.remaining || count >= 300 || (kv.get('retryAt') ?? 0) > now) return false
+  if (!permit.remaining || count >= dailyRequests || (kv.get('retryAt') ?? 0) > now) return false
   permit.remaining--
   kv.put('budget', {day, count: count + 1})
   return true

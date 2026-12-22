@@ -1,7 +1,7 @@
 import {parseClientFact} from './forever-facts.mjs'
 import {enchantSlot, orderEnchantOptions, singleStat, thriftyOrder} from './enchant-effects.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, validAuctionItem} from './public-auctions.mjs'
-import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
+import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianRequest, wuxianBlock, wuxianDay} from './wuxian-client.mjs'
 
 export const RECIPE_TTL = 30 * AUCTION_DAY
 const prefix = 'recipe-cache:'
@@ -316,7 +316,7 @@ export class WuxianRecipeCache {
       return page?.skillLine === plan.skillLine && page.recipeId === id
         ? {...band, spell: page.spell, product: page.product?.item} : band
     })}
-    return {guide, requestLimit: 9 + permit.remaining}
+    return {guide, ...(guide ? {} : {guideBlock: wuxianBlock(this.kv, now)}), requestLimit: 9 + permit.remaining}
   }
 
   // Resolve route IDs through the ordinary recipe page cache before spending
