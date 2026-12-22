@@ -758,6 +758,8 @@ await test('outdated_upload recovers a character switch past a poisoned snapshot
   assert.equal(await put('/snapshot', snap(fixtures.b, now - 1, old - 1)), 409)
   assert.equal(await put('/snapshot', snap(fixtures.b, now, now - 1000)), 204)
   assert.match(mismatch.explain, /character.*\/reload/i)
+  assert.match(mismatch.explain, /stopped sending saves. Restart it. macOS: .*launchctl kickstart/)
+  assert.doesNotMatch(mismatch.explain, /clock/)
   assert.equal(await put('/live', live), 204)
   assert.equal((await feed()).cloudUpload, undefined)
   assert.equal(await put('/snapshot', snap(fixtures.a, now - 1, old)), 409)
