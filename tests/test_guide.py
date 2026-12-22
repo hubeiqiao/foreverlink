@@ -405,7 +405,7 @@ class GuideTest(unittest.TestCase):
     def test_settings_registration_commands_and_localized_contents(self):
         url = 'https://mcp.wowforeverlink.com/mcp'
         for api, locale, lang, state, recording, helper in (
-            ('modern', 'enUS', 'en', 'helper', 'Addon installed and recording', 'Helper installed'),
+            ('modern', 'enUS', 'en', 'helper', 'Addon installed and recording', 'ForeverLink client installed'),
             ('legacy', 'zhCN', 'zh', 'new', '插件已装好，正在记录', '继续设置：安装 ForeverLink 客户端'),
             ('modern', 'zhTW', 'zh', 'helper', '插件已装好，正在记录', 'ForeverLink 客户端已装好'),
         ):

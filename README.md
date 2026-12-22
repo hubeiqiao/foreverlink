@@ -60,6 +60,7 @@ See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](d
 ### Other ways to try it
 
 - **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves Demohunter, a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
+- **Addon only:** type `/flk copy` in WoW chat. A window shows your character as text. Read it, copy it and paste it into any AI. Nothing is sent, and the text is a snapshot, so copy it again after things change.
 - **Armory only:** Add ForeverLink the same way and choose **No addon? Use your Armory character** on the consent page. [Armory setup](#without-the-addon-the-armory)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).

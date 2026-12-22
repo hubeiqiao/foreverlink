@@ -99,11 +99,11 @@ local TEXT = {
   en = {
     lang = "en", copyForAI = "Copy for AI", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
     otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
-    addon = "Addon installed and recording", helper = "Helper installed",
-    nudge = "Finish setup: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
+    addon = "Addon installed and recording", helper = "ForeverLink client installed",
+    nudge = "Finish setup: install the ForeverLink client (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
       { id = "intro", head = "Let your AI read your character", extraBodyHeight = 30,
-        body = "Install the helper to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
+        body = "Install the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the ForeverLink client", extraBodyHeight = 80,
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
