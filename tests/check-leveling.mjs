@@ -512,6 +512,8 @@ test('an unavailable guide says whether the shared limit, the site or one reques
   const day = Math.floor((now * 1000 + 8 * 3600_000) / 86400_000)
   const spent = unlearnedFixture({kv: store([['budget', {day, count: 300}]])})
   const {outline} = (await spent.run('Tailoring')).leveling
+  const reserved = unlearnedFixture({kv: store([['budget', {day, count: 288}]])})
+  assert.equal((await reserved.run('Tailoring')).leveling.outline.status, 'known')
   assert.equal(outline.reason, 'daily_limit')
   assert.equal(outline.retryAt, '2026-12-20T16:00:00.000Z') // Midnight in Beijing.
   assert.equal(spent.calls.length, 0)

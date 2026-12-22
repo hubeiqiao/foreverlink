@@ -183,7 +183,7 @@ export class WuxianRecipeCache {
     const cached = this.kv.get(storage)
     if (cached?.expires > now) return cached.value
     if (this.#pending.has(storage)) return this.#pending.get(storage)
-    if (!reserveWuxianRequest(this.kv, now, permit)) throw Error('Wuxian request budget unavailable')
+    if (!reserveWuxianRequest(this.kv, now, permit, name.startsWith('guide:'))) throw Error('Wuxian request budget unavailable')
     const request = (async () => {
       try {
         const value = await read()
