@@ -1076,6 +1076,9 @@ export class CloudAccount extends DurableObject {
     if (pull && !pull.followed) pull.gap = combatGap(doc, pull.combat, state)
     const saved = kind ? await state.putDocument(kind, doc, account.lastUpload)
       : await state.put(doc, market, {checkpoint, combatOnly, receivedAt: account.lastUpload})
+    if (saved?.retry) {
+      return rateLimited('helper_interval', 'Cloud is switching characters. Retry after the indicated delay.', saved.retry)
+    }
     if (saved === false || saved?.rejected) {
       // Released helpers recognize this code and retain their pending history.
       const reason = saved?.rejected ?? 'conflicting_generation'

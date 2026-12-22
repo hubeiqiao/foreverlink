@@ -28,6 +28,8 @@ const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
 // How long live data for another character waits for that character's save before it switches on its own.
 const switchWait = 3 * 60_000
+// Two computers playing at once never switch, so stop asking for auction retries after a while.
+const switchRetry = 10 * 60_000
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
 // The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
@@ -624,6 +626,11 @@ export class LiveState extends DurableObject {
       if (!this.env.hosted) return false
       if (!market && !combatOnly && this.#liveSwitch(doc, snapshot, previous, owner)) {
         return this.put(doc, market, {checkpoint, combatOnly, receivedAt})
+      }
+      // Released helpers never resend an auction scan after a permanent refusal. Ask for a retry while its character waits.
+      const waiting = market && this.#getSwitch('waiting')
+      if (waiting && ids.every(id => id === waiting.id) && Date.now() - waiting.since < switchRetry) {
+        return {rejected: 'different_character', retry: 60}
       }
       return {rejected: 'different_character'}
     }

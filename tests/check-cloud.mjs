@@ -827,20 +827,26 @@ await test('a helper that lost its saves can still switch characters from live d
   // The normal save gets three minutes to arrive first.
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 49)), 409)
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 48)), 409)
+  // An auction scan of the waiting character is retried, not lost. Any other character's is refused.
+  const market = id => ({version: 1, generation: (now - 49) * 1000, priceHistory: {}, scans: {[id]: {ahScan: {
+    eventTime: now - 49, source: 'general.log', data: {at: now - 49, market: 'faction', items: [[2589, 100, 5]]}}}}})
+  const retry = await f.put('/live/market', account.upload_token, market('fixture-a'))
+  assert.deepEqual([retry.status, retry.headers.get('Retry-After')], [429, '60'])
+  assert.equal(await put('/live/market', market('fixture-c')), 409)
   // The current character is still sending, for example from another computer. The wait starts again.
   assert.equal(await stub.ageSwitch(wait), 1)
   assert.equal(await put('/live', capture('fixture-b', now - 700, now - 47)), 204)
   assert.equal(await stub.ageSwitch(wait), 0)
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 46)), 409)
   await stub.ageSwitch(wait)
-  // Not a login after the current character, not the same character, and no running game.
+  // Not a login after the current character, and no running game.
   assert.equal(await put('/live', capture('fixture-a', now - 800, now - 45)), 409)
-  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 45, {class: 'WARRIOR'})), 409)
   const closed = capture('fixture-a', now - 50, now - 45)
   closed.heartbeat.gameRunning = false
   assert.equal(await put('/live', closed), 409)
 
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 44)), 204)
+  assert.equal(await put('/live/market', market('fixture-a')), 204)
   let current = await status()
   assert.equal(current.character, 'fixture-a')
   assert.equal(current.feed.status, 'live')
@@ -868,6 +874,12 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.deepEqual(current.knownCharacters.map(row => row.id).sort(), ['fixture-a', 'fixture-b', 'fixture-c'])
   assert.equal(await put('/snapshot', save('fixture-b', now - 30)), 409)
   assert.equal(await put('/snapshot', save('fixture-c', now - 10)), 204)
+  assert.equal((await status()).character, 'fixture-c')
+
+  // Another class under a known ID is a different character. It never takes over.
+  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 4, {class: 'WARRIOR'})), 409)
+  await stub.ageSwitch(wait)
+  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 3, {class: 'WARRIOR'})), 409)
   assert.equal((await status()).character, 'fixture-c')
 }))
 
