@@ -6,10 +6,12 @@ Run from the repository root with LuaJIT on `PATH`.
 
 ```sh
 luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua
-python3 -m unittest tests.test_guide
+python3 -m unittest tests.test_guide tests.test_copy
 ```
 
-The Lua harnesses stub WoW APIs. The guide tests check supported glyphs, all page and tab bodies, copy boxes, and the `/flk guide` fallback. The fit check assumes a 512 px body at 14 px with 1.55 line spacing. Bodies get three lines with a copy box and four without one.
+The Lua harnesses stub WoW APIs. The guide tests check supported glyphs, all page and tab bodies, copy boxes, and the `/flk guide` fallback. The fit check assumes a 512 px body at 14 px with 1.55 line spacing. Bodies get three lines with a copy box and four without one. Pages that grow the frame get what their own height allows.
+
+To see what `/flk copy` would show from saved data, run `luajit tests/copy_render.lua <account SavedVariables/ForeverLink.lua> [<character SavedVariables/ForeverLink.lua>] [zh|en]`. It prints locally and sends nothing. Saved data doesn't list group members, so check quest lines for other players' names before you share that output.
 
 New addon data must reach Cloud through [already installed helpers](OLD-HELPERS.md) without rerunning setup.
 Exercise every new field in the Lua harness and run `node tests/check-old-helpers.mjs` to verify the released uploaders.

@@ -3752,6 +3752,12 @@ local collectors = {
   achievements = collectAchievements, collections = collectCollections, combatIdentity = collectCombatIdentity,
 }
 
+-- Copy.lua reads the current state through these. They only read; run() is what logs and saves.
+if type(addon) == "table" then
+  addon.copySource = { equip = collectEquip, stats = collectStats, talents = collectTalents, skills = collectSkills, rep = collectRep,
+    quests = collectQuests, containers = containerLists, slots = containerSlots, item = containerItem, owner = characterKey }
+end
+
 local schedule
 local lastAchievementScan
 local achievementCombat = false
@@ -4330,9 +4336,11 @@ SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
   local locale = GetLocale and GetLocale()
   local chinese = locale == "zhCN" or locale == "zhTW"
-  if cmd == "guide" then
-    if type(ForeverLinkGuideShow) == "function" then
-      ForeverLinkGuideShow()
+  if cmd == "guide" or cmd == "copy" then
+    local show = ForeverLinkGuideShow
+    if cmd == "copy" then show = ForeverLinkCopyShow end
+    if type(show) == "function" then
+      show()
     else
       print(chinese and "如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。"
         or "If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).")
@@ -4350,7 +4358,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
     print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
       or "Questions or bugs? GitHub or X @hubeiqiao")

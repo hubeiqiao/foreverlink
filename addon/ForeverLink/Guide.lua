@@ -33,20 +33,25 @@ local VOICE = {
     body = "In ChatGPT on the web or desktop, start a chat, type @ and pick ForeverLink, then click the voice button. Back in WoW, ask “" .. TALENT_QUESTION.en .. "”" },
 }
 
+local WHY = {
+  zh = "插件不能联网，所以要靠 ForeverLink 客户端把数据交给 AI。它是开源的，你也可以全部自己部署，见 wowforeverlink.com 的「自部署」。",
+  en = "Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you can host everything yourself: see “Self-host” on wowforeverlink.com.",
+}
+
 local function scenario(name, questions)
   return { name = name, body = table.concat(questions, "\n"), copy = questions[1] }
 end
 
 local TEXT = {
   zh = {
-    lang = "zh", title = "ForeverLink 新手教程", prev = "上一步", next = "下一步", finish = "完成", copy = "Ctrl+C 复制",
+    lang = "zh", copyForAI = "复制给 AI", title = "ForeverLink 新手教程", prev = "上一步", next = "下一步", finish = "完成", copy = "Ctrl+C 复制",
     addon = "插件已装好，正在记录", helper = "ForeverLink 客户端已装好",
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
-      { id = "intro", head = "让 AI 读懂你的角色",
+      { id = "intro", head = "让 AI 读懂你的角色", extraBodyHeight = 30,
         body = "游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
-      { id = "download", head = "第 1 步：下载 ForeverLink 客户端",
-        body = "插件不能联网，需要 ForeverLink 客户端。点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
+      { id = "download", head = "第 1 步：下载 ForeverLink 客户端", extraBodyHeight = 44,
+        body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
         body = "只用官网或 GitHub 的文件。双击后若出现 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。安装完成、浏览器打开 ForeverLink 网页后，完全退出并重开魔兽世界，从第 3 步继续。" },
       { head = "第 3 步：在 AI 里添加", tabs = {
@@ -92,15 +97,15 @@ local TEXT = {
     },
   },
   en = {
-    lang = "en", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
+    lang = "en", copyForAI = "Copy for AI", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
     otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
     addon = "Addon installed and recording", helper = "Helper installed",
     nudge = "Finish setup: install the helper (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
-      { id = "intro", head = "Let your AI read your character",
+      { id = "intro", head = "Let your AI read your character", extraBodyHeight = 30,
         body = "Install the helper to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
-      { id = "download", head = "Step 1: download the helper on this PC",
-        body = "Click the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
+      { id = "download", head = "Step 1: download the ForeverLink client", extraBodyHeight = 80,
+        body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
         body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When setup finishes and your browser opens ForeverLink, fully quit and reopen WoW, then continue at step 3." },
       { head = "Step 3: add ForeverLink", tabs = {
@@ -155,14 +160,14 @@ local TEXT = {
 local MAC_CMD = "curl -fsSL https://wowforeverlink.com/mac | bash"
 local MAC = {
   zh = {
-    { id = "mac1", head = "第 1 步：打开「终端」",
-      body = "在 Mac 上同时按 Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
+    { id = "mac1", head = "第 1 步：打开「终端」", extraBodyHeight = 36,
+      body = WHY.zh .. "\n在 Mac 上同时按 Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
     { id = "mac2", head = "第 2 步：粘贴命令，回车",
       body = "点下面的输入框，按 Command+C 复制命令，粘贴到终端并回车，安装 ForeverLink 客户端和插件。安装完成、浏览器打开 ForeverLink 网页后，完全退出并重开魔兽世界，从第 3 步继续。", copy = MAC_CMD },
   },
   en = {
-    { id = "mac1", head = "Step 1: open Terminal",
-      body = "On your Mac press Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
+    { id = "mac1", head = "Step 1: open Terminal", extraBodyHeight = 56,
+      body = WHY.en .. "\nOn your Mac press Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
     { id = "mac2", head = "Step 2: paste one line, press Return",
       body = "Click the box and press Command+C. Paste into Terminal and press Return. When ForeverLink opens in your browser, fully quit and reopen WoW. Continue at step 3.", copy = MAC_CMD },
   },
@@ -203,7 +208,7 @@ function ForeverLinkGuideText()
   local t = text()
   return {
     addon = CHECK .. t.addon, helper = helperInstalled() and (CHECK .. t.helper) or t.nudge,
-    voice = VOICE[t.lang], feedback = FEEDBACK[t.lang], combat = COMBAT[t.lang], mcp = MCP, copy = t.copy,
+    voice = VOICE[t.lang], feedback = FEEDBACK[t.lang], combat = COMBAT[t.lang], mcp = MCP, copy = t.copy, lang = t.lang,
   }
 end
 
@@ -277,6 +282,13 @@ local function build()
   f.hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
   f.hint:SetText(t.copy)
 
+  -- Page 1 only, in the place of the copy box: try it before installing anything.
+  f.copyForAI = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.copyForAI:SetSize(140, 24)
+  f.copyForAI:SetPoint("BOTTOMLEFT", 24, 52)
+  f.copyForAI:SetText(t.copyForAI)
+  f.copyForAI:SetScript("OnClick", function() ForeverLinkCopyShow() end)
+
   f.prev = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.prev:SetSize(100, 24)
   f.prev:SetPoint("BOTTOMLEFT", 24, 16)
@@ -343,6 +355,7 @@ local function build()
     self.box:SetShown(item.copy ~= nil)
     self.hint:SetShown(item.copy ~= nil)
     if item.copy then self.box:SetText(item.copy); self.box:SetCursorPosition(0) end
+    self.copyForAI:SetShown(self.page == 1 and ForeverLinkCopyShow ~= nil)
     self.prev:SetShown(self.page > 1)
     self.next:SetText(self.page < #t.pages and t.next or t.finish)
     for i, dot in ipairs(self.dots) do

@@ -88,6 +88,7 @@ The addon has no options panel. Everything is a `/flk` command, and settings are
 | Command | What it does |
 | --- | --- |
 | `/flk guide` | Reopens the in-game picture setup guide. |
+| `/flk copy` | Shows a text snapshot of your character to read, copy and paste into any AI. It works without the ForeverLink client and leaves out your character name, realm, guild and other players. |
 | `/flk` | Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
 | `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |

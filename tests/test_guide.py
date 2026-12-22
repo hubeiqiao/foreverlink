@@ -72,6 +72,12 @@ QUESTION_ALLOWLIST = {
     },
 }
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
+WHY = {
+    'en': 'Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you '
+          'can host everything yourself: see “Self-host” on wowforeverlink.com.',
+    'zh': '插件不能联网，所以要靠 ForeverLink 客户端把数据交给 AI。它是开源的，你也可以全部自己部署，'
+          '见 wowforeverlink.com 的「自部署」。',
+}
 ASK_BODY = {
     'en': 'Start a new chat. In ChatGPT, type @ and pick ForeverLink. '
           f'Ask “{ASK_QUESTION["en"]}”',
@@ -175,6 +181,8 @@ class GlyphTest(unittest.TestCase):
                     continue
                 if path.name == 'ForeverLink.lua' and literal == '"[xX×]%s*(%d+)%D*$"':
                     continue  # Reads WoW's incoming loot multiplier. It is never displayed by the addon.
+                if path.name == 'Copy.lua':
+                    literal = literal.replace('×', '')  # "name ×count" in the chat font, which has Latin-1.
                 line = source.count('\n', 0, match.start()) + 1
                 for char in literal:
                     if char == '\n':
@@ -265,6 +273,8 @@ class GuideTest(unittest.TestCase):
                     self.assertIn('ForeverLink Pairing', bodies[f'approve-{lang}'])
                     intro = bodies[f'intro-{lang}']
                     ask = bodies[f'ask-{lang}']
+                    why = bodies[f"{'download' if state == 'new' else 'mac1'}-{lang}"].split('\n')[0]
+                    self.assertEqual(why, WHY[lang])
                     self.assertEqual(ask, ASK_BODY[lang])
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     url = 'https://mcp.wowforeverlink.com/mcp'
@@ -300,7 +310,8 @@ class GuideTest(unittest.TestCase):
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
                             lines = body_lines(body)
                             limit = 5 if body == voice else (3 if copy else 4)
-                            if i in scenarios:
+                            # Scenario pages, the first page (its button) and the page that explains the client grow the frame.
+                            if i in scenarios or app in {'intro', 'download', 'mac1'}:
                                 height, body_top, box_top = layout[i]
                                 limit = int((height - body_top - box_top - 8) // LINE_HEIGHT)
                             self.assertLessEqual(lines, limit, f'{page}: {lines} lines ({lines * LINE_HEIGHT:.1f} px), '
