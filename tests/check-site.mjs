@@ -95,7 +95,14 @@ for (const [lang, home, guide, expected] of [
   assert.ok(voice && home.indexOf(voice) > home.indexOf('class="hero"') && home.indexOf(voice) < home.indexOf('id="connect"'), lang)
   assert.equal(home.match(/<video /g)?.length, 2)
   // The guide's last step plays the same clip in the same player.
-  assert.equal(guide.match(/<video /g)?.length, 1)
+  assert.equal(guide.match(/<video /g)?.length, 2)
+  // The guide opens with the plugin film: it loads nothing until pressed and has chapters.
+  const film = guide.match(/<section[^>]* id="film">([\s\S]*?)<\/section>/)?.[1]
+  assert.ok(film && guide.indexOf(film) < guide.indexOf('id="install"'), lang)
+  const filmClip = film.match(/<video [^>]+>/)[0]
+  for (const attr of ['playsinline', 'preload="none"', `src="/media/plugin-${lang}.mp4"`, `poster="/media/plugin-${lang}.webp"`]) assert.ok(filmClip.includes(attr), attr)
+  assert.doesNotMatch(filmClip, /autoplay/)
+  assert.deepEqual([...film.matchAll(/data-seek="(\d+)"/g)].map(match => Number(match[1])), [0, 14, 34, 43, 50, 63], lang)
   assert.match(guide.match(/<section class="guide-step addon-flow" id="addon">[\s\S]*?<\/section>/)[0], /class="player addon-voice"[\s\S]*<video [^>]*preload="none"/)
   // One custom player everywhere: no native controls, a centre button, a bar and two corner buttons.
   for (const html of [home, guide]) {
@@ -189,9 +196,9 @@ for (const [prefix, lang, win, mac, copy] of [
 }
 const reads = tools.filter(tool => tool.annotations.readOnlyHint).length
 assert.equal(reads, 9)
-for (const [home, guidePath, count, gameTitle, headings] of [
-  [en, '/guide', 'nine read-only tools and one feedback tool', 'WoW Forever', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear']],
-  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, '《魔兽世界：无限》', ['ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
+for (const [home, guidePath, count, headings] of [
+  [en, '/guide', 'nine read-only tools and one feedback tool', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear']],
+  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, ['ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -204,30 +211,31 @@ for (const [home, guidePath, count, gameTitle, headings] of [
   const lang = home === en ? 'en' : 'zh'
   const intro = hero.match(/<p class="sub">(.*?)<\/p>/)[1]
   assert.equal(hero.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''),
-    lang === 'en' ? 'Ask ChatGPT about your character' : '边玩边问 ChatGPT')
-  assert.match(intro, lang === 'en' ? /Type or talk while you play/ : /打字或说话/)
+    lang === 'en' ? 'Play WoW Forever. Ask ChatGPT.' : '边玩魔兽无限 边问 ChatGPT')
+  assert.match(intro, lang === 'en' ? /Type or talk\..*within seconds/ : /打字或说话.*几秒/)
   const sample = lang === 'en' ? 'What should I sell today?' : '今天拍卖行挂什么最赚？'
   assert.doesNotMatch(hero, /<img\b|voice-chat-|class="excerpt"|class="(?:encounter|transcript|watch)"/)
-  // The introduction film plays muted and looped beside the promise; its poster is preloaded, not the video.
+  // The plugin film plays muted and looped beside the promise; its poster is preloaded, not the video.
   // The voice short appears once, in #voice, never in the hero.
   const clip = hero.match(/<video [^>]+>/)[0]
-  for (const attr of ['autoplay', 'muted', 'loop', 'playsinline', 'preload="metadata"', 'width="1600"', 'height="900"',
-    `poster="/media/film-${lang}.webp"`, 'aria-label="']) assert.ok(clip.includes(attr), attr)
-  assert.ok(hero.includes(`<source src="/media/film-${lang}.mp4" type="video/mp4">`), lang)
+  for (const attr of ['autoplay', 'muted', 'loop', 'playsinline', 'preload="metadata"', 'width="1080"', 'height="1350"',
+    `poster="/media/plugin-${lang}.webp"`, 'aria-label="']) assert.ok(clip.includes(attr), attr)
+  assert.ok(hero.includes(`<source src="/media/plugin-${lang}.mp4" type="video/mp4">`), lang)
   assert.doesNotMatch(hero, /hero-voice-/)
   assert.equal(home.match(/src="\/media\/hero-voice-(?:en|zh)\.mp4"/g)?.length, 1, 'voice short once on the home page')
-  assert.ok(home.includes(`<link rel="preload" href="/media/film-${lang}.webp" as="image" type="image/webp" fetchpriority="high">`), lang)
+  assert.ok(home.includes(`<link rel="preload" href="/media/plugin-${lang}.webp" as="image" type="image/webp" fetchpriority="high">`), lang)
   assert.doesNotMatch(home, /rel="preload"[^>]+\.mp4/)
   assert.match(hero, /<figure class="player hero-video" data-mode="hero" data-state="playing" data-muted tabindex="0" aria-label="[^"]+"/)
   for (const control of ['player-big', 'player-mute', 'player-full']) {
     assert.match(hero, new RegExp(`<button type="button" class="${control}" aria-label="[^"]+">`), control)
   }
-  for (const file of [`hero-voice-${lang}.mp4`, `hero-voice-${lang}.webp`, `film-${lang}.mp4`, `film-${lang}.webp`]) {
+  for (const file of [`hero-voice-${lang}.mp4`, `hero-voice-${lang}.webp`, `plugin-${lang}.mp4`, `plugin-${lang}.webp`]) {
     assert.ok(existsSync(new URL(`../site/public/media/${file}`, import.meta.url)), file)
     if (file.endsWith('.mp4')) assert.ok(statSync(new URL(`../site/public/media/${file}`, import.meta.url)).size < 12 * 1024 * 1024, `${file} under 12 MB`)
   }
-  const addonEntry = hero.match(/<a class="addon-link" href="([^"]+)">.*?<\/svg>(.*?)<\/a>/s)
-  assert.deepEqual(addonEntry?.slice(1), [guidePath + '#addon', lang === 'en' ? 'Download the addon' : '下载插件'], lang)
+  assert.ok(hero.includes(`<a class="addon-link" href="${CHATGPT_LISTING}" rel="noopener">`), 'straight to the ChatGPT listing')
+  const addonEntry = hero.match(/<a class="addon-link" href="([^"]+#addon)">.*?<\/svg>(.*?)<\/a>/s)
+  assert.deepEqual(addonEntry?.slice(1), [guidePath + '#addon', lang === 'en' ? 'Download the addon' : '下载游戏插件'], lang)
   assert.ok(home.includes(`<a class="hide" href="${guidePath}#addon">${lang === 'en' ? 'Get the addon' : '下载插件'}</a>`), lang)
   const journey = home.match(/<ol class="wrap journey">([\s\S]*?)<\/ol>/)[1]
   assert.deepEqual([...journey.matchAll(/<a href="([^"]+)"/g)].map(m => m[1]),
@@ -239,7 +247,7 @@ for (const [home, guidePath, count, gameTitle, headings] of [
   assert.doesNotMatch(hero + journey, /\bMCP\b|OAuth|demo-panel|class="chat |<small>/i)
   const description = home.match(/<meta name="description" content="([^"]+)">/)[1]
   assert.ok(home.includes(`<meta property="og:description" content="${description}">`), lang)
-  assert.ok(intro.includes(`<span class="game-title">${gameTitle}</span>`), lang)
+  assert.match(hero.match(/<h1>(.*?)<\/h1>/)[1], lang === 'en' ? /WoW Forever/ : /魔兽无限/, 'the headline names the game')
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
   assert.doesNotMatch(connect, /connect-steps/, lang)
   const blockTitles = [...connect.matchAll(/<h3 class="block-title">(.*?)<\/h3>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
@@ -402,7 +410,7 @@ async function checkSetupInChrome() {
         if (/^\/guide\/(download|mac1|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
           return route.fulfill({contentType: 'image/webp', body: await readFile(new URL('../site/public' + url.pathname, import.meta.url))})
         }
-        if (/^\/media\/(hero-voice|film)-(en|zh)\.(mp4|webp)$/.test(url.pathname)) {
+        if (/^\/media\/(hero-voice|plugin)-(en|zh)\.(mp4|webp)$/.test(url.pathname)) {
           const files = {fetch: async request => new Response(await readFile(new URL('../site/public' + new URL(request.url).pathname, import.meta.url)))}
           const response = await handle(new Request(url, {headers: route.request().headers()}), {files})
           return route.fulfill({status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer())})
@@ -481,7 +489,7 @@ async function checkSetupInChrome() {
       ]) {
         await homepage.goto(origin + path, {waitUntil: 'domcontentloaded'})
         const prefix = path === '/' ? '' : path
-        assert.ok(await homepage.locator('.hero .game-title').evaluate(title => {
+        assert.ok(await homepage.locator('.hero h1 span').evaluate(title => {
           return getComputedStyle(title).whiteSpace === 'nowrap' && title.getClientRects().length === 1 &&
             getComputedStyle(title.parentElement).textWrapStyle === 'balance'
         }), `${path} ${width}`)
@@ -514,10 +522,10 @@ async function checkSetupInChrome() {
           .evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))
         assert.equal(sizes.length, 2)
         assert.ok(sizes[0] >= 16 && sizes[1] >= 12, 'Question and connection chip')
-        // The hero film holds a 16:9 box from first paint. Reduced motion (or no JavaScript) keeps the controls honest.
+        // The hero film holds a 4:5 box from first paint. Reduced motion (or no JavaScript) keeps the controls honest.
         const clip = homepage.locator('.hero-video')
         const box = await clip.boundingBox()
-        assert.ok(Math.abs(box.width * 9 / 16 - box.height) < 2 && box.width >= (width === 375 ? 280 : 380), `hero clip ${path} ${width}`)
+        assert.ok(Math.abs(box.width * 5 / 4 - box.height) < 2 && box.width >= (width === 375 ? 280 : 380), `hero clip ${path} ${width}`)
         assert.ok(box.x >= 0 && box.x + box.width <= width, path)
         assert.ok(await clip.locator('video').evaluate(video => video.muted && video.loop && video.playsInline), path)
         if (javaScriptEnabled) {
@@ -674,6 +682,7 @@ async function checkSetupInChrome() {
         assert.equal(await video.evaluate(video => video.paused), false, path)
         // Controls fade about 2 s after the last pointer move and come back on the next one.
         // Time the last pointer move inside the page, so a slow round trip cannot skew the 2 s window.
+        await hero.locator('.player-bar').scrollIntoViewIfNeeded() // The tall film can end below a phone's first screen.
         const box = await hero.boundingBox()
         await watch.evaluate(() => {
           window.lastMove = null
@@ -727,6 +736,17 @@ async function checkSetupInChrome() {
       for (const path of ['/guide', '/zh/guide']) {
         await watch.goto(origin + path)
         assert.equal(await watch.locator('video[controls]').count(), 0, path)
+        // A chapter button starts the plugin film there, with sound, from its unloaded poster.
+        const film = watch.locator('#film')
+        await film.locator('[data-seek="34"]').click()
+        await state('#film .player', 'playing')
+        await film.locator('video').evaluate(video => new Promise(resolve => {
+          const check = () => { if (video.currentTime >= 34) { video.removeEventListener('timeupdate', check); resolve() } }
+          video.addEventListener('timeupdate', check)
+          check()
+        }))
+        assert.ok(await film.locator('video').evaluate(video => video.currentTime < 40 && !video.muted), `${path} ${viewportWidth} chapter starts the film there`)
+        await film.locator('video').evaluate(video => video.pause())
         const step = watch.locator('#addon .player')
         await step.scrollIntoViewIfNeeded()
         await lowDisc(step, `${path} ${viewportWidth} step 5`)
@@ -964,7 +984,8 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
     assert.equal(img.includes('loading="lazy"'), id !== 'install', src)
     assert.ok(existsSync(new URL(`../site/public${src.split('?')[0]}`, import.meta.url)), src)
   }
-  const guideHeadings = [...html.matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
+  // The setup steps, after the film's own heading.
+  const guideHeadings = [...html.slice(html.indexOf('id="install"')).matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
   assert.deepEqual([guideHeadings[0], guideHeadings[2], ...guideHeadings.slice(-2)], headings, path)
   assert.doesNotMatch(html, /class="guide-(?:heading|row|art)"/, path)
   assert.doesNotMatch(html, /src="\/guide\/(?:approve|trouble|qwen)-/, path)
@@ -1158,14 +1179,14 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
 // Range requests on the film (Safari needs 206).
 {
   const {readFileSync} = await import('node:fs')
-  const bytes = readFileSync(new URL('../site/public/media/film-en.mp4', import.meta.url))
+  const bytes = readFileSync(new URL('../site/public/media/plugin-en.mp4', import.meta.url))
   const methods = []
   const files = {fetch: async req => {
     methods.push(req.method)
-    if (new URL(req.url).pathname !== '/media/film-en.mp4') return new Response('no', {status: 404})
+    if (new URL(req.url).pathname !== '/media/plugin-en.mp4') return new Response('no', {status: 404})
     return new Response(req.method === 'HEAD' ? null : bytes, {headers: {'Content-Type': 'video/mp4', 'Content-Length': String(bytes.length)}})
   }}
-  const at = (range, path = '/media/film-en.mp4') => handle(new Request(`https://wowforeverlink.com${path}`, {headers: range ? {Range: range} : {}}), {files})
+  const at = (range, path = '/media/plugin-en.mp4') => handle(new Request(`https://wowforeverlink.com${path}`, {headers: range ? {Range: range} : {}}), {files})
   let r = await at('bytes=0-1')
   assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 0-1/${bytes.length}`); assert.equal((await r.arrayBuffer()).byteLength, 2)
   r = await at('bytes=100-')
@@ -1178,13 +1199,13 @@ for (const html of [await (await get('/')).text(), await (await get('/zh')).text
   assert.equal((await at(null, '/media/nope.mp4')).status, 404)
   const still = await handle(new Request('https://wowforeverlink.com/media/og-home-en-v1.jpg'), {files: {fetch: async () => new Response('jpg', {headers: {'Content-Type': 'image/jpeg', 'Content-Length': '3'}})}})
   assert.deepEqual([still.status, still.headers.get('Content-Type')], [200, 'image/jpeg'], 'share card picture')
-  const head = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {method: 'HEAD'}), {files})
+  const head = await handle(new Request('https://wowforeverlink.com/media/plugin-en.mp4', {method: 'HEAD'}), {files})
   assert.equal(methods.at(-1), 'HEAD')
   assert.equal(head.headers.get('Content-Length'), String(bytes.length))
   assert.equal(await head.text(), '')
   // Static Assets may stream a big file with no Content-Length: Range must still get a 206.
   const chunked = {fetch: async () => new Response(new ReadableStream({start(c) { c.enqueue(bytes.subarray(0, 50)); c.enqueue(bytes.subarray(50)); c.close() }}), {headers: {'Content-Type': 'video/mp4'}})}
-  r = await handle(new Request('https://wowforeverlink.com/media/film-en.mp4', {headers: {Range: 'bytes=10-19'}}), {files: chunked})
+  r = await handle(new Request('https://wowforeverlink.com/media/plugin-en.mp4', {headers: {Range: 'bytes=10-19'}}), {files: chunked})
   assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), `bytes 10-19/${bytes.length}`)
   assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [...bytes.subarray(10, 20)])
 }
@@ -1426,7 +1447,7 @@ eval "$(cat)"
     }
   }
   for (const html of [en, zh]) {
-    assert.ok(html.includes('<link rel="preload" href="/media/film-'), 'hero poster preload')
+    assert.ok(html.includes('<link rel="preload" href="/media/plugin-'), 'hero poster preload')
     assert.match(html, /<\/ol>\s*<p class="wrap definition">ForeverLink /, 'definition right after the journey')
   }
 

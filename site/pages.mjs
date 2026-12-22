@@ -156,8 +156,8 @@ const en = {
   nav: [['/guide#addon', 'Get the addon'], ['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#faq', 'FAQ']],
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
-  h1: '<span>Ask ChatGPT about</span> <em>your character</em>',
-  lead: 'Type or talk while you play <span class="game-title">WoW Forever</span>.',
+  h1: '<span>Play WoW Forever.</span> <em>Ask ChatGPT.</em>',
+  lead: 'Type or talk. Your gear, gold and quests reach it within seconds.',
   journey: ['Install the ForeverLink client', 'Add ForeverLink to your AI app', 'Ask about your character'],
   download: {
     guide: 'Setup guide', windows: 'Download for Windows', mac: 'Install on Mac',
@@ -189,7 +189,7 @@ const en = {
     ['trade_engraving', 'Professions', guideCopy.en.craft],
     ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
-  addonLink: 'Download the addon',
+  addonLink: 'Download the addon', pluginLink: 'ChatGPT plugin',
   voice: {
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
     line: 'Ask out loud while you play. ChatGPT Voice checks your real gold and works out how many hours of Maraudon still stand between you and the epic mount.',
@@ -268,8 +268,8 @@ const zh = {
   nav: [['/zh/guide#addon', '下载插件'], ['/zh/guide', '教程'], ['#hosting', '自部署'], ['#faq', '问答']],
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
-  h1: '<span>边玩边问</span> <em>ChatGPT</em>',
-  lead: '打字或说话，就能查你在<span class="game-title">《魔兽世界：无限》</span>里的装备、声望和金币。',
+  h1: '<span>边玩魔兽无限</span> <em>边问 ChatGPT</em>',
+  lead: '打字或说话都行。装备、金币、任务一变，几秒后它就能读到。',
   journey: ['安装 ForeverLink 客户端', '在 AI 应用里添加 ForeverLink', '问问你的角色'],
   download: {
     guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '在 Mac 上安装',
@@ -301,7 +301,7 @@ const zh = {
     ['trade_engraving', '专业技能', guideCopy.zh.craft],
     ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
-  addonLink: '下载插件',
+  addonLink: '下载游戏插件', pluginLink: 'ChatGPT 插件',
   voice: {
     title: '<span>用语音问</span> <em>ChatGPT</em>',
     line: '边玩边开口问，ChatGPT 看你的真实金币，算出今天还差多少、刷几个小时能拿到千金马。',
@@ -506,7 +506,7 @@ const guideGlyph = lineGlyph('M12 6v14m0-14C9 4 6 3.5 3 5v14c3-1.5 6-1 9 1m0-14c
 
 const addonGlyph = lineGlyph('M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17')
 
-function heroActions(download, guide, lang, addonLink) {
+function heroActions({download, addonLink, pluginLink}, guide, lang) {
   const prefix = lang === 'zh' ? '/zh' : ''
   return `<div class="hero-actions">
     <a class="btn gold download-primary" href="${guide}">${guideGlyph}<span>${download.guide}</span></a>
@@ -518,7 +518,10 @@ function heroActions(download, guide, lang, addonLink) {
     </div>
     <template data-os="windows">${windowsGlyph}<span>${download.windows}</span></template>
     <template data-os="mac">${macGlyph}<span>${download.mac}</span></template>
-    <a class="addon-link" href="${guide}#addon">${addonGlyph}${addonLink}</a>
+    <div class="hero-links">
+      <a class="addon-link" href="${appHref('chatgpt')}" rel="noopener">${LOGOS.chatgpt}${pluginLink} ↗</a>
+      <a class="addon-link" href="${guide}#addon">${addonGlyph}${addonLink}</a>
+    </div>
   </div>`
 }
 
@@ -572,7 +575,7 @@ function dataSources({data: d}) {
 export function home(t, source = 'addon') {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const guidePath = t.guideLink[0]
-  const {download, voice} = t
+  const {voice} = t
   const [armorySummary, armoryLines] = t.armory
   const journey = [
     {href: guidePath + '#install', image: 'download', icon: 'inv_scroll_03'},
@@ -584,7 +587,7 @@ export function home(t, source = 'addon') {
   <div class="promise">
     <h1>${t.h1}</h1>
     <p class="sub">${t.lead}</p>
-    ${heroActions(download, guidePath, lang, t.addonLink)}
+    ${heroActions(t, guidePath, lang)}
   </div>
   ${player(lang, {hero: true, cls: 'hero-video'})}
 </div></section>
@@ -632,7 +635,7 @@ ${hosting(t, lang)}
   <p class="note">${feedback[lang]}</p>
 </div></section>
 </main>`
-  return page(t, body, {path: t.path, preloadImage: `/media/film-${lang}.webp`})
+  return page(t, body, {path: t.path, preloadImage: `/media/plugin-${lang}.webp`})
 }
 
 function guide(t, otherPath, os) {

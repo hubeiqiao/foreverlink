@@ -59,6 +59,27 @@ export const chatgptSetup = {
   },
 }
 
+// The plugin film with its chapters, at the top of the guide. Times are seconds in the film.
+const film = {
+  en: {
+    title: 'See how to <em>connect and ask</em>',
+    chapters: [[0, 'Craft for steady gold'], [14, 'Connect ChatGPT'], [34, 'Review a wipe'], [43, 'Tier 0.5 quests'], [50, 'Ask by voice'], [63, 'What your AI can read']],
+  },
+  zh: {
+    title: '看看<em>怎么连、怎么问</em>',
+    chapters: [[0, '做什么能稳定赚钱'], [14, '连接 ChatGPT'], [34, '复盘灭团'], [43, 'T0.5 任务'], [50, '边玩边用语音问'], [63, 'AI 能读到什么']],
+  },
+}
+export function filmBlock(lang) {
+  const {title, chapters} = film[lang]
+  const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  return `<div class="block voice film">
+    <div class="block-text"><h2 class="block-title">${title}</h2></div>
+    ${player(lang, {plugin: true, cls: 'plugin-film'})}
+    <ol class="chapters" hidden>${chapters.map(([at, name]) => `<li><button type="button" data-seek="${at}"><span>${clock(at)}</span>${name}</button></li>`).join('')}</ol>
+  </div>`
+}
+
 export function voiceSteps(lang) {
   return `<ol class="steps voice-steps">${chatgptSetup[lang].voiceSteps.map(step => `<li>${step}</li>`).join('')}</ol>`
 }
@@ -431,6 +452,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
   <div class="guide-intro"><h1>${g.heading}</h1>
     <nav class="guide-map">${['install', 'guide-assistant', 'guide-ask'].map((id, i) => `<a href="#${id}">${g.links[i]}</a>`).join('')}</nav>
     <p class="quiet-links"><a href="#addon">${addonCopy[lang].link}</a><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
+  <section class="guide-film" id="film">${filmBlock(lang)}</section>
   <section class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
