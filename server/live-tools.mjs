@@ -1256,6 +1256,26 @@ const craftingTools = {
 }
 const cooldownProf = name => name === '煉金術' ? 'Alchemy' : canonProf(name)
 const cooldownKey = id => transmuteSpells.has(id) ? 'transmute' : id
+// Game skill lines identify a profession in any client language.
+const PROF_LINES = {Alchemy: 171, Blacksmithing: 164, Enchanting: 333, Engineering: 202, Herbalism: 182, Leatherworking: 165,
+  Mining: 186, Skinning: 393, Tailoring: 197, Cooking: 185, 'First Aid': 129, Fishing: 356}
+const SECONDARY_PROFS = new Set(['Cooking', 'First Aid', 'Fishing'])
+const knownProf = (name, db) => [canonProf(name), byKey(db?.names?.professions, name)].filter(Boolean)
+  .map(term => [...Object.keys(PROF_ZH), ...RECIPE_PROFS].find(prof => prof.toLowerCase() === term.toLowerCase())).find(Boolean)
+
+// Null unless a readable skill list, newer than any window capture, lacks this profession.
+function unlearnedProfession(c, prof, captured, args, db) {
+  const sec = c?.sections?.skills, skills = sec?.data?.skills, skillLine = byKey(PROF_LINES, prof)
+  if (!skillLine || !skills?.length || written(captured) > written(sec)) return null
+  const learned = skills.map(row => Object.keys(PROF_LINES).find(name => PROF_LINES[name] === row.skillLine) ?? knownProf(row.name, db))
+  if (learned.includes(prof) || skills.some((row, i) => row.kind === 'profession' && !learned[i])) return null
+  const label = profName(prof, args, db, skillLine)
+  return {skillLine, label, src: sec.source ?? 'ForeverLink/skills', as_of: iso(sec.eventTime),
+    window: NO_RECIPE_WINDOW.has(prof) ? null : prof === 'Mining' ? 'Smelting' : `the ${label} window`,
+    primaries: SECONDARY_PROFS.has(prof) ? [] : [...new Set(learned)]
+      .filter(name => byKey(PROF_LINES, name) && !SECONDARY_PROFS.has(name)).map(name => profName(name, args, db, PROF_LINES[name]))}
+}
+
 function professionCooldowns(c, now, args, db, recipeName, itemName) {
   const sec = c?.sections?.craftCooldowns
   const rows = sec?.data?.complete ? sec.data.rows : []
@@ -1918,13 +1938,15 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     const term = canonProf(args.profession.trim())
     const skills = c?.sections?.skills?.data?.skills ?? []
     const prof = [...Object.keys(sets), ...skills.map(row => canonProf(row.name))].find(name =>
-      name?.toLowerCase() === term.toLowerCase()) ?? term
+      name?.toLowerCase() === term.toLowerCase()) ?? knownProf(term, db) ?? term
     const roster = Object.hasOwn(sets, prof) ? sets[prof] : null
     const skill = skillRank(c, prof, roster)
     if (!roster && skills.some(row => row.kind === 'profession') &&
         !skills.some(row => canonProf(row.name) === prof)) skill.rank = null
+    const unlearned = roster ? null : unlearnedProfession(c, prof, recipeSets(c, snapChar)[prof], args, db)
     const timers = professionCooldowns(c, now, args, db, rname, itemName)
-    return {character: id, feed, ...levelingPlan({args, prof, skill, roster, timers,
+    return {character: id, feed, ...levelingPlan({args, prof, skill, roster, timers, unlearned,
+      unrecognized: !roster && skill.rank === null && !knownProf(prof, db),
       observed: roster?.source === 'savedvariables:DungeonsForeverProf' ? recipeSets(c)[prof] : null,
       lookup: context?.levelingLookup, catalog: context?.levelingRanges, professionZh: byKey(PROF_ZH, prof),
       review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now),

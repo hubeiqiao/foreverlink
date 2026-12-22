@@ -1,6 +1,7 @@
 // node tests/check-gear.mjs: gear_upgrades on synthetic items, equipment and a quest chain.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {developerItem} from '../server/forever-content.mjs'
 import { gearUpgrades, upgradePerGold } from '../server/gear-tools.mjs'
 import { projectLive } from '../server/live-schema.mjs'
 import {assembleState, callTool as compactCallTool, instructions} from '../server/mcp-core.mjs'
@@ -544,4 +545,43 @@ test('An empty upgrade list says why', () => {
   assert.match(read(90).upgradeReason, /loaded and was compared.*2 are no higher in item level/)
   assert.match(read(10, {where: 'Nowhere'}).upgradeReason, /2 do not match the source or place filter/)
   assert.match(read(10, {maxRequiredLevel: 20}).upgradeReason, /2 need a higher level/)
+})
+
+test('Developer items are recognised by whole markers only', () => {
+  for (const name of ['DNT HEAD', '(DNT) Moonglaive', '[DNT] Helm', "OLDSquire's Belt", 'zzOLDHelm', 'Helm (old)', 'OLD Helm', 'QA Helm',
+    'Fishing Pole (JEFFTEST)', 'Test Helm', 'Epic Test Helm', 'Helm Test 2', 'Deprecated Helm', 'Staff UNUSED', 'Stave DEP', '[TMP] Satyrbane',
+    'Template Item', '测试头盔', '头盔（测试）', '头盔（旧）', '已废弃的头盔']) assert.equal(developerItem(name), true, name)
+  for (const name of ['Testament of Hope', 'Old Guard Retaliator', 'Old Gloomlurker Eye', 'Unused Scraping Vial', 'Golden Helm', 'Test of Faith',
+    "Crown of the Test", 'Contested Band', 'Attested Ring', 'Goldthorn Band', '旧皮靴', '元帅的测试长靴', '破旧的皮带', '埃辛诺斯战刃（右）', '1级雷矛徽记', null, undefined]) {
+    assert.equal(developerItem(name), false, String(name))
+  }
+})
+
+test('No view suggests a developer item, and an owned one stays visible', () => {
+  const id = 'aaaa1111-h', item = name => [name, 3, 80, 60, 4, 0, 'Neck', '世界掉落']
+  const catalog = {version: 1, rank: {hunter: {bm: {neck: [[301, 1]]}}},
+    items: {300: item('Test Collar'), 301: item('DNT NECK'), 302: item('合成项链'), 303: item('合成饰链')}}
+  const db = {foreverItems: {303: {name: '测试项链', source: {}}}}
+  const wear = {characters: [{id, job: 'HUNTER', level: 60, equipment: [{slot: 2, id: 1, itemLevel: 10}]}]}
+  const read = (gear, listings = null, snapshot = wear) => gearUpgrades(gear, db, snapshot, null, {slot: 'neck'}, 0, id, null, listings)
+  assert.deepEqual(read(catalog).slots[0].upgrades.map(u => u.item), [302])
+  const listed = Object.fromEntries([300, 301, 302, 303].map(item => [item, {copper: 100}]))
+  assert.deepEqual(read(catalog, listed).upgrades.map(u => u.item), [302])
+  const {302: _, ...hidden} = catalog.items
+  const empty = read({...catalog, items: hidden})
+  assert.equal(empty.upgradesFound, 0)
+  assert.match(empty.upgradeReason, /3 are internal test items/)
+  const worn = structuredClone(wear)
+  worn.characters[0].equipment[0] = {slot: 2, id: 300, itemLevel: 80}
+  assert.equal(read(catalog, null, worn).slots[0].current[0].item, 300)
+})
+
+test('Known sources rank above unknown ones, below owned upgrades and BiS ranks', () => {
+  const id = 'aaaa1111-h', item = (level, source) => ['合成项链', 3, level, 60, 4, 0, 'Neck', source]
+  const items = {401: item(90, ''), 402: item(89, ''), 403: item(20, '世界掉落'), 404: item(30, '首领掉落|黑石深渊'), 405: item(15, ''), 406: item(12, '世界掉落')}
+  const wear = {characters: [{id, job: 'HUNTER', level: 60, equipment: [{slot: 2, id: 1, itemLevel: 10}]}]}
+  const read = perSlot => gearUpgrades({version: 1, items, rank: {hunter: {bm: {neck: [[405, 2]]}}}}, {}, wear, null, {slot: 'neck', perSlot}, 0, id).slots[0].upgrades
+  const all = [405, 404, 403, 406, 401, 402]
+  for (const cap of [1, 2, 3, 4, 5, 10]) assert.deepEqual(read(cap).map(u => u.item), all.slice(0, cap))
+  assert.ok(read(10).every(row => !Object.keys(row).some(key => key.startsWith('_'))))
 })

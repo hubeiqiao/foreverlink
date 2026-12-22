@@ -34,6 +34,44 @@ const currencies = {list: [{id: 7, name: 'Badge', quantity: 3, ...stamp}], sourc
 assert.deepEqual(read('economy', 'wealth').currencies, currencies)
 assert.deepEqual(read('character', 'overview').characters[0].currencies, currencies)
 
+// Each login or /reload starts an addon session, and the game writes its saved files when a session ends.
+{
+  const start = now - 4 * 3600
+  const session = (name, at, seenAt = at) => ({kind: 'loot', key: name + ':7', source: 'general.log', eventTime: at, lineTime: at,
+    observedAt: seenAt, data: {id: 2, count: 1}})
+  const sync = (events, {savedAt = start, view = 'sources', cloudUpload, archived} = {}) => {
+    const state = structuredClone(live)
+    Object.assign(state, {updatedAt: now - 5, currentCharacter: 'x-1', archived})
+    state.characters['x-1'].events = events
+    const saved = {...snapshot, savedUTC: savedAt ? {'x-ForeverLink': new Date(savedAt * 1000).toISOString()} : {}}
+    return expandResult(callTool(resolveTool('character', {view}), {view}, {...assembleState(saved, state), cloudUpload}, now))
+      .structuredContent.feed.savedDataSync
+  }
+  const missed = [session('a1', start + 600), session('b2', start + 3600), session('c3', start + 7200)]
+  for (const view of ['sources', 'status']) {
+    const stopped = sync(missed, {view})
+    assert.equal(stopped.status, 'stopped')
+    assert.equal(stopped.savedAt, new Date(start * 1000).toISOString())
+    assert.match(stopped.explain, /launchctl kickstart -k gui\/\$\(id -u\)\/local\.forever-mcp\.companion/)
+    assert.match(stopped.explain, /Windows: sign out/)
+    assert.doesNotMatch(stopped.explain, /download|install|update the helper/i)
+  }
+  assert.ok(sync([...missed, session('d4', now - 60)]), 'a new session does not hide two older missed saves')
+  // One long session never writes a save, and a crash ends one session without writing it.
+  assert.equal(sync(missed.slice(0, 1)), undefined)
+  assert.equal(sync(missed.slice(0, 2)), undefined)
+  // The snapshot holds a save from after the first session.
+  assert.equal(sync(missed, {savedAt: start + 3000}), undefined)
+  // A helper that just caught up has not had time to send the save yet.
+  assert.equal(sync(missed.map(e => ({...e, observedAt: now - 60}))), undefined)
+  assert.equal(sync([...missed.slice(0, 2), session('c3', now - 300)]), undefined)
+  assert.equal(sync(missed.map(e => ({...e, source: 'combatlog', key: 'enc:end:' + e.eventTime}))), undefined)
+  assert.equal(sync(missed, {savedAt: null}), undefined)
+  assert.equal(sync(missed, {archived: true}), undefined)
+  // A reported upload error is the better explanation.
+  assert.equal(sync(missed, {cloudUpload: {error: 'daily_upload_bytes', status: 429}}), undefined)
+}
+
 const q = liveQuery(snapshot, live, 'quests', {}, now)
 assert.equal(q.feed.status, 'live')
 assert.equal(q.count, 2)

@@ -1,5 +1,5 @@
-import {appliedSpell, enchantSlot, orderEnchantOptions, primaryStat, singleStat, supportedEnchantSlot, UNKNOWN_EFFECT} from './enchant-effects.mjs'
-import {auctionCost, priceBook, reagentQuantity, recipeReview, recipeSets, skillRank} from './live-tools.mjs'
+import {appliedSpell, enchantSlot, orderEnchantOptions, primaryStat, singleStat, supportedEnchantSlot, thriftyOrder, UNKNOWN_EFFECT} from './enchant-effects.mjs'
+import {auctionCost, characterCashObservation, characterLevelObservation, priceBook, reagentQuantity, recipeReview, recipeSets, skillRank} from './live-tools.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {AUCTION_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE} from './reference-prices.mjs'
@@ -11,19 +11,30 @@ const professions = {333: 'Enchanting', 202: 'Engineering'}
 export const enchantGroups = summary => [...(summary?.enchanted ?? []), ...(summary?.unenchanted ?? [])]
   .sort((a, b) => Number(b.slot === 18) - Number(a.slot === 18) || Number(b.slot === 2) - Number(a.slot === 2))
 
+// Gear below level 60 is soon replaced, so only a quarter of the cash counts there.
+export function enchantBudget({snapshot, live, owner}) {
+  const char = snapshot?.characters?.find(row => row.id === owner), player = live?.characters?.[owner]
+  const [cash] = characterCashObservation(snapshot, char, player)
+  if (cash === null) return null
+  const {level} = characterLevelObservation(char, player)
+  const leveling = level > 0 && level < 60
+  const limit = leveling ? cash / 4 : cash
+  return {cash, leveling, limit, thrifty: limit < 25 * 10000}
+}
+
 export function enchantRequest(summary, input) {
   const slots = [...new Set(enchantGroups(summary).map(row => row.slotKey).filter(supportedEnchantSlot))]
   if (!slots.length) return null
   const player = input.live?.characters?.[input.owner]?.sections
   const primary = primaryStat(player?.player?.data?.class ?? input.snapshot?.characters?.[0]?.job, player?.talents?.data)
-  return {enchantSlots: slots, primary, cn: (input.snapshot?.region ?? input.live?.region)?.toUpperCase() === 'CN'}
+  return {enchantSlots: slots, primary, ...(enchantBudget(input)?.thrifty ? {thrifty: true} : {}), cn: (input.snapshot?.region ?? input.live?.region)?.toUpperCase() === 'CN'}
 }
 
 // Rebuild through the normal response budget and redaction path after one market read.
 const queries = new WeakMap()
 export const enchantPriceRequest = result => queries.get(result)
-export function bindEnchantPrices(result, requestLimit, render) {
-  const groups = enchantGroups(result.structuredContent.enchants).map(row => row.options ?? [])
+export function bindEnchantPrices(result, requestLimit, render, thrifty = false) {
+  const groups = enchantGroups(result.structuredContent.enchants).map(row => thrifty ? thriftyOrder(row.options ?? []) : row.options ?? [])
   const items = []
   for (let rank = 0; rank < Math.max(0, ...groups.map(group => group.length)); rank++) {
     const options = groups.map(group => group[rank]).filter(Boolean)
@@ -135,6 +146,7 @@ export function addEnchantOptions(summary, targets, input, now, itemName, job, l
   const player = live?.characters?.[owner]
   const char = snapshot?.characters?.find(row => row.id === owner)
   const primary = primaryStat(job, player?.sections?.talents?.data)
+  const budget = enchantBudget(input)
   const recipes = recipesFor(input, player, char).filter(row => targets.some(t => t.slotKey === row.slot))
   if (enchantCatalog?.pending || enchantCatalog?.partial) summary.optionsStatus = enchantCatalog.pending ? 'pending' : 'partial'
   if (!recipes.length) {
@@ -206,7 +218,7 @@ export function addEnchantOptions(summary, targets, input, now, itemName, job, l
         reagents, reagentSource, ...(!complete ? {reagentNote: 'reagents unknown, check in game'} : {}),
         reagentCost, reagentCostCopper: reagentCost.copper})
     }
-    if (options.length) group.options = orderEnchantOptions(options, slotKey === 'ranged' ? 'crit' : primary)
+    if (options.length) group.options = orderEnchantOptions(options, slotKey === 'ranged' ? 'crit' : primary, budget)
     const unverified = options.filter(row => row.effectText === UNKNOWN_EFFECT).length
     if (unverified) group.unverifiedOptions = unverified
   }

@@ -8,7 +8,7 @@ import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {mergeGuildBank} from './guild-bank.mjs'
 import {guardForever} from './forever-content.mjs'
-import {bindEnchantPrices} from './enchant-options.mjs'
+import {bindEnchantPrices, enchantBudget} from './enchant-options.mjs'
 import {bindPreRaid} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
@@ -206,6 +206,31 @@ export function reportSaveWait(feed, armoryOnly) {
     feed.explain
 }
 
+// The game writes its saved files whenever an addon session ends (/reload, logout or exit), and the helper sends
+// them within minutes. A crash can end one session without a save. Two ended sessions after the newest save we
+// hold mean the helper stopped sending saves while live data kept arriving. An old save alone proves nothing.
+export function reportSavedDataSync(feed, {snapshot, live, owner}) {
+  const savedAt = Date.parse(snapshot?.savedUTC?.[owner?.split('-')[0] + '-ForeverLink']) / 1000
+  if (!feed || !(savedAt > 0) || !live || live.archived ||
+      !snapshot.characters?.some(row => row.id === owner)) return
+  const sessions = new Map()
+  for (const {key, source, eventTime, observedAt} of live.characters?.[owner]?.events ?? []) {
+    const session = source === 'general.log' && /^([0-9a-f]+):[0-9]+$/.exec(key)?.[1]
+    if (!session || !(eventTime > savedAt + 60)) continue
+    // observedAt is when the helper read it. After a late start, old sessions can arrive before the first save.
+    const first = sessions.get(session)
+    sessions.set(session, first ? {at: Math.min(first.at, eventTime), seen: Math.min(first.seen, observedAt)}
+      : {at: eventTime, seen: observedAt})
+  }
+  const third = [...sessions.values()].sort((a, b) => a.at - b.at)[2]
+  if (!third || !(Math.max(third.at, third.seen) <= live.updatedAt - 15 * 60)) return
+  feed.savedDataSync = {status: 'stopped', savedAt: new Date(savedAt * 1000).toISOString(),
+    explain: 'Live data kept arriving, but the helper stopped sending the files the game saves at /reload and logout. ' +
+      'Saved data (such as completed quests, saved bags and addon history) is from savedAt. Restarting the helper usually fixes this. ' +
+      'macOS: log out and back in, or run `launchctl kickstart -k gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
+      'Windows: sign out and back in. Saved data catches up a few minutes later.'}
+}
+
 export function reportUploadFailure(feed, cloudUpload) {
   if (feed && cloudUpload) {
     feed.cloudUpload = cloudUpload
@@ -326,6 +351,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
   if (name === 'live_status' || name === 'whoami') reportSaveWait(feed, input.armoryOnly)
+  if (!input.cloudUpload && (name === 'live_status' || name === 'whoami')) reportSavedDataSync(feed, input)
   reportUploadFailure(feed, input.cloudUpload)
   const compact = compactView(name, args)
   if (!compact) addObservationTimes(out, input, input.owner, now, name, args)
@@ -366,7 +392,8 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const result = render(out)
   if (name === 'gear_upgrades' && result.structuredContent.enchants && !input.enchantMarket) {
     return bindEnchantPrices(result, input.enchantCatalog?.requestLimit ?? 3,
-      enchantMarket => callTool(name, args, {...input, enchantMarket}, now, {renderCard, replacer}))
+      enchantMarket => callTool(name, args, {...input, enchantMarket}, now, {renderCard, replacer}),
+      enchantBudget(input)?.thrifty)
   }
   if (out.preRaid) return bindPreRaid(out.preRaid, result, preRaid => render({...out, preRaid: guardForever(preRaid)}))
   if (out.leveling && out.shoppingList && !input.planPrices) {

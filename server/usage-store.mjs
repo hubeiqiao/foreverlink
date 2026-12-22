@@ -29,6 +29,10 @@ export class UsageStore {
       day INTEGER, tool TEXT, view TEXT, waited INTEGER, outcome TEXT, bucket INTEGER, calls INTEGER NOT NULL,
       PRIMARY KEY (day, tool, view, waited, outcome, bucket)
     ) WITHOUT ROWID`)
+    // Counts distinct accounts per outcome, to show whether timeouts spread across players or come from a few helpers.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_pull_accounts (
+      day INTEGER, account_hash TEXT, outcome TEXT, PRIMARY KEY (day, account_hash, outcome)
+    ) WITHOUT ROWID`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, kind TEXT NOT NULL, tool TEXT, view TEXT,
       message TEXT NOT NULL, server_version TEXT NOT NULL, account_hash TEXT NOT NULL
@@ -49,6 +53,9 @@ export class UsageStore {
         const {waited, outcome, bucket} = row.pull
         this.sql.exec('INSERT INTO daily_pulls VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET calls = calls + 1',
           row.day, row.tool, row.view, Number(waited), outcome, bucket)
+        if (hash && waited) {
+          this.sql.exec('INSERT INTO daily_pull_accounts VALUES (?, ?, ?) ON CONFLICT DO NOTHING', row.day, hash, outcome)
+        }
       }
       if (hash) {
         this.sql.exec(`INSERT INTO daily_accounts (day, account_hash, question_limited) VALUES (?, ?, ?)
@@ -97,6 +104,7 @@ export class UsageStore {
       this.sql.exec('DELETE FROM daily_calls WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_invalid WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_pulls WHERE day < ?', oldest)
+      this.sql.exec('DELETE FROM daily_pull_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_uploads WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM feedback WHERE timestamp < ?', new Date(oldest * dayMs).toISOString())

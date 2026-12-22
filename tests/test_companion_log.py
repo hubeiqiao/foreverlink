@@ -2,10 +2,13 @@
 from contextlib import nullcontext, redirect_stderr
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -121,6 +124,82 @@ class CompanionLogTests(unittest.TestCase):
                 self.assertFalse(companion.refresh_snapshot(config, None))
         self.assertRegex(errors.getvalue(), r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d Snapshot refresh failed \(FileExistsError\)')
         self.assertIn('Snapshot refresh took 11.5s', errors.getvalue())
+
+    def run_with_bundle(self, folder, *, frozen=True, cloud=True, before_capture=lambda bundle: None):
+        """Run the companion over a synthetic unpacked bundle. Every bundled file is four days old."""
+        bundle, outside = folder / '_MEIfixture', folder / 'outside'
+        for path in (bundle / 'base_library.zip', bundle / 'companion/live.py', bundle / 'data/content.json',
+                     outside / 'kept.txt'):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('synthetic')
+        (bundle / 'linked-file').symlink_to(outside / 'kept.txt')
+        (bundle / 'linked-folder').symlink_to(outside, target_is_directory=True)
+        old = time.time() - 4 * 86400
+        for path in [*bundle.rglob('*'), bundle, outside / 'kept.txt', outside]:
+            if not path.is_symlink():
+                os.utime(path, (old, old))
+        config = Config(folder, folder / 'state', cloud=cloud, config_path=folder / 'forever.config.json')
+        config.state_dir.mkdir()
+        (folder / 'forever.config.json').write_text('{}')
+        refreshed = []
+
+        def choose_player(_config):
+            before_capture(bundle)
+            return config, SimpleNamespace(region='US')
+
+        def capture(*_args, stop_capture=None, **_kwargs):
+            deadline = time.monotonic() + 5
+            while not refreshed and time.monotonic() < deadline:
+                if stop_capture and stop_capture():
+                    return None
+                time.sleep(0.01)
+            raise ValueError('fixture finished')
+
+        errors = io.StringIO()
+        with patch.object(companion.sys, 'frozen', frozen, create=True), \
+                patch.object(companion.sys, '_MEIPASS', str(bundle), create=True), \
+                patch.object(companion, 'load_config', return_value=config), \
+                patch.object(companion, 'first_player', side_effect=choose_player) as chosen, \
+                patch.object(companion, 'register_stack_dump'), patch('pair_page.serve_in_background'), \
+                patch.object(companion, 'pull_feedback'), patch('helper_mark.mark_helper'), \
+                patch.object(companion, 'refresh_snapshot', side_effect=lambda *a, **k: refreshed.append(1) or True), \
+                patch.object(companion.live, 'run', side_effect=capture), redirect_stderr(errors):
+            result = companion.run(SimpleNamespace(config=folder / 'forever.config.json', local=False, once=False))
+        self.assertEqual(chosen.call_count, 1)
+        return result, errors.getvalue(), refreshed, bundle, outside, old
+
+    @unittest.skipUnless(os.name == 'posix', 'macOS and Linux clean the temporary folder by age')
+    def test_each_snapshot_pass_keeps_the_unpacked_bundle_recent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, log, refreshed, bundle, outside, old = self.run_with_bundle(Path(directory))
+            self.assertTrue(refreshed)
+            self.assertEqual(log, 'Live capture failed (ValueError)\n')
+            for path in [bundle, *bundle.rglob('*')]:
+                if not path.is_symlink():
+                    self.assertGreater(path.stat().st_mtime, old + 86400, path.name)
+                    self.assertGreater(path.stat().st_atime, old + 86400, path.name)
+            for path in (outside, outside / 'kept.txt'):
+                self.assertAlmostEqual(path.stat().st_mtime, old, delta=2)
+
+    @unittest.skipUnless(os.name == 'posix', 'macOS and Linux clean the temporary folder by age')
+    def test_a_bundle_that_lost_files_stops_the_helper_for_a_restart(self):
+        for cloud in (True, False):
+            with self.subTest(cloud=cloud), tempfile.TemporaryDirectory() as directory:
+                result, log, refreshed, *_ = self.run_with_bundle(
+                    Path(directory), cloud=cloud, before_capture=lambda bundle: (bundle / 'base_library.zip').unlink())
+                self.assertEqual(result, 1)
+                self.assertFalse(refreshed)
+                self.assertEqual(len(log.splitlines()), 1)
+                self.assertIn('temporary files were removed', log)
+
+    @unittest.skipUnless(os.name == 'posix', 'macOS and Linux clean the temporary folder by age')
+    def test_a_source_run_never_touches_or_stops_for_bundle_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, log, refreshed, bundle, _, old = self.run_with_bundle(
+                Path(directory), frozen=False, before_capture=lambda bundle: (bundle / 'base_library.zip').unlink())
+            self.assertTrue(refreshed)
+            self.assertNotIn('temporary files', log)
+            self.assertAlmostEqual((bundle / 'data/content.json').stat().st_mtime, old, delta=2)
 
 
 if __name__ == '__main__':

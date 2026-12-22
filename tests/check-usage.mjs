@@ -10,7 +10,7 @@ import {feedbackInput} from '../server/feedback.mjs'
 import {localUsage} from '../server/local-usage.mjs'
 import {metricRoute, toolNames, tools} from '../server/tool-query.mjs'
 import {accountHash, clientFamily, latencyBucket, startMetric, utcDay} from '../server/usage-metrics.mjs'
-import {aggregateReport, formatReport, readCloudUsage, uploadReportSql} from '../server/usage-report.mjs'
+import {aggregateReport, formatReport, readCloudUsage, uploadReportSql, pullAccountSql} from '../server/usage-report.mjs'
 import {reserveFeedback, UsageStore} from '../server/usage-store.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 
@@ -134,6 +134,12 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
         {columns: ['day', 'below6', 'from6To12', 'atLeast12', 'limited'], rows: [[day, 4, 2, 1, 1]]},
       ]}})
     }
+    if (queries.length === 1 && queries[0].sql.includes('FROM daily_pull_accounts')) {
+      assert.equal(queries[0].sql, pullAccountSql)
+      return Response.json({success: true, result: {results: [
+        {columns: ['day', 'asked', 'late', 'timedOut', 'onlyTimedOut'], rows: [[day, 5, 2, 1, 0]]},
+      ]}})
+    }
     if (queries.length === 1 && queries[0].sql.includes('SUM(question_limited)')) {
       assert.doesNotMatch(queries[0].sql, /account_hash/)
       return Response.json({success: true, result: {results: [
@@ -160,7 +166,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
       {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
         [day, 'character', 'detail', 'rejected', 3], [day, 'character', 'detail', 'silent', 2], [day, 'character', 'detail', 'fresh', 9], [day, 'character', 'detail', 'backoff', 4]]},
-      {columns: ['hasUploads'], rows: [[1]]},
+      {columns: ['hasUploads', 'hasPullAccounts'], rows: [[1, 1]]},
     ]}})
   }})
   assert.equal(new URL(endpoints[1]).pathname.split('/').at(-3), namespace)
@@ -173,6 +179,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
   1 distinct accounts hit the daily question limit
   Helper HTTP accounts  <6 MiB 4  6–12 MiB 2  ≥12 MiB 1  upload quota hits 1
   Live refreshes: fresh 9, backoff 4, rejected 3, silent 2, timeout 1
+  Helpers asked: 5 accounts, 2 answered late at least once, 1 timed out at least once, 0 never answered in time
   character/detail: 19
   combat/group: 1
   Views by p95 latency
@@ -251,6 +258,33 @@ test('upload buckets count distinct accounts, ignore other traffic and expire wi
     assert.doesNotMatch(uploadReportSql, /account_hash/)
     const report = aggregateReport([], [], [], day, day, [], [], [], [row])
     assert.match(formatReport(report), /<6 MiB 1.*6–12 MiB 1.*≥12 MiB 1.*quota hits 1/)
+  } finally { db.close() }
+})
+
+test('live refresh timeouts are counted per account without naming one', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    const store = new UsageStore({sql, transactionSync: work => work()})
+    const pull = (hash, outcome, waited = true, at = day) => store.record({day: at, tool: 'character', view: 'detail', outcome: 'ok',
+      client: 'other', durationMs: 1, resultBytes: 0, pull: {outcome, waited, bucket: 1}}, hash)
+    pull('a', 'fresh')
+    pull('a', 'timeout')
+    pull('b', 'timeout')
+    pull('b', 'timeout')
+    pull('c', 'late')
+    pull('d', 'backoff', false) // The helper was not asked.
+    pull(null, 'timeout')
+    pull('a', 'timeout', true, day - 31)
+    store.prune(day * 86400_000)
+    const [row] = db.prepare(pullAccountSql).all(day - 31, day)
+    assert.deepEqual({...row}, {day, asked: 3, late: 1, timedOut: 2, onlyTimedOut: 1})
+    const report = formatReport(aggregateReport([], [], [], day, day, [], [], [], [], [row]))
+    assert.match(report, /Helpers asked: 3 accounts, 1 answered late at least once, 2 timed out at least once, 1 never answered in time/)
   } finally { db.close() }
 })
 

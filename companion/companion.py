@@ -150,6 +150,32 @@ def register_stack_dump(stack):
         stack.callback(faulthandler.unregister, signal.SIGUSR1)
 
 
+def bundle_paths():
+    """Everything the one-file build unpacked into the temporary folder at this start."""
+    root = getattr(sys, '_MEIPASS', None) if getattr(sys, 'frozen', False) and os.name == 'posix' else None
+    if not root:
+        return []
+    # os.walk lists linked folders without entering them.
+    return [root, *(os.path.join(folder, name) for folder, folders, files in os.walk(root) for name in (*folders, *files))]
+
+
+def keep_bundle(paths):
+    """Mark the unpacked files as in use and return whether all of them still exist.
+
+    macOS deletes files in the temporary folder that nobody used for three days. Each snapshot
+    worker loads its modules and data from there, so a long-running helper would stop saving.
+    """
+    complete = True
+    for path in paths:
+        try:
+            os.utime(path, follow_symlinks=False)
+        except FileNotFoundError:
+            complete = False
+        except OSError:
+            pass
+    return complete
+
+
 def snapshot_worker(config, player, attempts, result, quiet_until):
     with result, redirect_stderr(io.StringIO()) as log:
         failure = None
@@ -206,6 +232,7 @@ def refresh_snapshot(config, player, *, attempts=1, retry=None):
 
 def run(args):
     startup = NetworkStartup() if not args.once else None
+    bundle, bundle_lost = bundle_paths() if not args.once else [], threading.Event()
     try:
         config = load_config(args.config, local=args.local)
     except (OSError, ValueError, TypeError) as error:
@@ -257,6 +284,12 @@ def run(args):
 
             retry = StartupRetry(startup)
             while not stop.is_set():
+                if not keep_bundle(bundle):
+                    # The Mac can sleep past the cleanup age. Only a new start unpacks the files again.
+                    print('Some of the helper\'s temporary files were removed. Stopping so it can restart with a fresh copy.',
+                          file=sys.stderr, flush=True)
+                    bundle_lost.set()
+                    return
                 if refresh_snapshot(config, current, retry=retry) and config.cloud:
                     try:
                         mark_helper(config.game)
@@ -265,6 +298,9 @@ def run(args):
                 if not retry.delay:
                     sync_feedback()
                 stop.wait(retry.delay or 300)
+
+        def stop_capture():
+            return bundle_lost.is_set() or bool(config.cloud and account_changed())
 
         def sync_feedback():
             try:
@@ -302,11 +338,13 @@ def run(args):
                     player = live.run(config.game, config.origin, config.state_dir / 'live-state.json',
                                       player=player, token=config.write_token, region=config.region,
                                       config=config, startup=startup,
-                                      stop_capture=account_changed if config.cloud else None, **cloud)
+                                      stop_capture=stop_capture, **cloud)
                 finally:
                     stop.set()
                     if worker:
                         worker.join()
+                if bundle_lost.is_set():
+                    return 1  # launchd and systemd start the helper again after any exit.
                 if player is None:
                     if not config.cloud:
                         break

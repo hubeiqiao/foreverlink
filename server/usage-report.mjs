@@ -33,7 +33,12 @@ export const uploadReportSql = `SELECT day,
   FROM (SELECT *, live_bytes + market_bytes + combat_bytes AS http FROM daily_uploads
     WHERE day BETWEEN ? AND ?) GROUP BY day`
 
-export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = []) {
+export const pullAccountSql = `SELECT day, COUNT(*) AS asked, SUM(late) AS late, SUM(timedOut) AS timedOut,
+  SUM(timedOut AND outcomes = 1) AS onlyTimedOut
+  FROM (SELECT day, MAX(outcome = 'late') AS late, MAX(outcome = 'timeout') AS timedOut, COUNT(*) AS outcomes
+    FROM daily_pull_accounts WHERE day BETWEEN ? AND ? GROUP BY day, account_hash) GROUP BY day`
+
+export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = [], pullAccounts = []) {
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
@@ -42,6 +47,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     if (daily.has(day)) Object.assign(daily.get(day), {accounts: count, questionLimitedAccounts})
   }
   for (const {day, ...row} of uploads) if (daily.has(day)) daily.get(day).uploads = row
+  for (const {day, ...row} of pullAccounts) if (daily.has(day)) daily.get(day).pullAccounts = row
   const outcomes = new Map()
   for (const {day, tool, view, outcome: storedOutcome, bucket, calls} of metrics) {
     const total = daily.get(day)
@@ -107,7 +113,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
   }
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, refreshes = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads} of daily) {
+  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, refreshes = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads, pullAccounts} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     if (Object.values(quota429).some(Boolean)) {
@@ -120,6 +126,8 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
     }
     // fresh ≤600 ms or already current, late over 600 ms, silent and backoff answered without waiting.
     if (refreshes.length) lines.push('  Live refreshes: ' + refreshes.map(([outcome, count]) => `${outcome} ${count}`).join(', '))
+    if (pullAccounts) lines.push(`  Helpers asked: ${pullAccounts.asked} accounts, ${pullAccounts.late} answered late at least once, ` +
+      `${pullAccounts.timedOut} timed out at least once, ${pullAccounts.onlyTimedOut} never answered in time`)
     if (global503) lines.push(`  503: ${global503} global pool`)
     for (const [toolView, count] of toolViews) lines.push(`  ${toolView}: ${count}`)
     if (viewStats.length) lines.push('  Views by p95 latency')
@@ -175,7 +183,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       params: [first, last]},
     {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
       WHERE day BETWEEN ? AND ? AND outcome <> '-' GROUP BY day, tool, view, outcome`, params: [first, last]},
-    {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads", params: []},
+    {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads, EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_pull_accounts') AS hasPullAccounts", params: []},
   ]})
   if (result.error || result.results?.length !== 6) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
   const unpack = ({columns, rows}) =>
@@ -187,6 +195,13 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       queries: [{sql: uploadReportSql, params: [first, last]}]})
     if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query upload counts.')
     uploads = unpack(result.results[0])
+  }
+  let pullAccounts = []
+  if (schema[0]?.hasPullAccounts) {
+    const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none',
+      queries: [{sql: pullAccountSql, params: [first, last]}]})
+    if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query live refresh counts per account.')
+    pullAccounts = unpack(result.results[0])
   }
   // Reports must also work before the first post-upgrade usage write creates this table.
   let invalid = []
@@ -204,7 +219,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     const limited = new Map(unpack(result.results[0]).map(row => [row.day, row.questionLimitedAccounts]))
     for (const row of accounts) row.questionLimitedAccounts = limited.get(row.day) ?? 0
   }
-  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid, uploads)
+  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid, uploads, pullAccounts)
 }
 
 async function main(args, env) {

@@ -673,3 +673,12 @@ test('in-game binding and a dungeon loot observation take priority over a confli
   assert.match(neck.source,/Blackrock Depths/)
   assert.match(neck.bindingSource,/loot/)
 })
+
+test('a developer item is never part of a pre-raid plan', () => {
+  const state = fixture()
+  state.gear.items[70101][0] = 'DNT HEAD'
+  state.gear.items[70104][0] = 'Test Gloves'
+  const plan = read(state).structuredContent.preRaid
+  assert.deepEqual(plan.pieces.map(p => p.item).sort(), [70103, 70109])
+  assert.ok(!plan.farmInstead.some(p => [70101, 70104].includes(p.item)))
+})

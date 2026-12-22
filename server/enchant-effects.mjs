@@ -77,7 +77,35 @@ export function primaryStat(job, talents) {
   return primaryByClass[job]?.[spec] ?? fallbackPrimary[job] ?? primaryByClass[job]?.[0]
 }
 
-export function orderEnchantOptions(options, primary) {
+const finite = value => value > 0 ? value : Infinity
+// The finished scroll or scope and its reagents are two ways to pay for one effect.
+const optionCost = option => Math.min(finite(option.productPrice?.copper), finite(option.reagentCost?.copper))
+
+// Options above budget.limit follow the ones that fit, cheapest first. An unknown cost sits between the two.
+// Without a budget, or when a level 60 character can pay for everything priced, only the effect decides.
+export function orderEnchantOptions(options, primary, budget = null) {
+  const ordered = orderByEffect(options, primary)
+  if (!budget) return ordered
+  const rows = ordered.map(option => {
+    const cost = optionCost(option)
+    return {option, cost, group: cost === Infinity ? 1 : cost > budget.limit ? 2 : 0}
+  })
+  if (!budget.leveling && !rows.some(row => row.group === 2)) return ordered
+  return rows.sort((a, b) => a.group - b.group || (a.group === 2 ? a.cost - b.cost : 0)).map(({option, cost, group}) =>
+    group < 2 ? option : {...option, costNote: cost > budget.cash ? 'Costs more than this character has.'
+      : 'Costs over a quarter of this character\'s gold. Gear below level 60 is soon replaced.'})
+}
+
+// Lookups are capped, so a small budget reads the easiest option for the leading stat first,
+// then the best one, then the rest from easy to hard.
+export function thriftyOrder(options) {
+  const [lead] = options
+  const same = options.filter(row => row.effect?.stat === lead?.effect?.stat).reverse()
+    .sort((a, b) => (a.learnedAt ?? 999) - (b.learnedAt ?? 999))
+  return [...new Set([...same.slice(0, 1), ...options.slice(0, 1), ...same, ...options])]
+}
+
+function orderByEffect(options, primary) {
   const rank = stat => (primary && stat === primary) || stat === 'all_stats' ? 0 : attributes.has(stat) ? 1 : 2
   return options.map(option => {
     const effects = Array.isArray(option.effect) ? option.effect : [option.effect]

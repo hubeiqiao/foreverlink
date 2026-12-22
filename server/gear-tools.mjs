@@ -6,7 +6,7 @@ import {addEnchantOptions} from './enchant-options.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
 import {preRaidRequest} from './pre-raid.mjs'
 import {observedDrops, preRaidSources} from './pre-raid-sources.mjs'
-import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from './forever-content.mjs'
+import {blockedInstance, blockedQuest, classicOrigin, developerItem, unavailableInstance} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
@@ -168,12 +168,16 @@ function likelyLevel(row, quest) {
 
 // An empty comparison looks the same as missing data, so say what ruled the candidates out.
 const SKIPPED = {level: 'need a higher level', gain: 'are no higher in item level than the equipped piece',
-  quest: 'are rewards of quests already completed or closed to this character', filter: 'do not match the source or place filter'}
+  quest: 'are rewards of quests already completed or closed to this character', filter: 'do not match the source or place filter',
+  developer: 'are internal test items'}
 function noUpgrades(skipped) {
   const parts = Object.entries(SKIPPED).filter(([key]) => skipped[key]).map(([key, text]) => `${skipped[key]} ${text}`)
   return 'The gear data loaded and was compared, but no listed item qualifies as an upgrade' +
     (parts.length ? `: ${parts.join(', ')}.` : ' for this class and these slots.')
 }
+
+// Names outside the gear row arrive separately, so primeGearIndex cannot cover them.
+const developerNamed = (db, item) => developerItem(db?.foreverItems?.[item]?.name, db?.items?.[item]?.n, db?.items?.[item]?.zn, db?.names?.items?.[item])
 
 const gearIndexes = new WeakMap()
 
@@ -189,7 +193,7 @@ export function primeGearIndex(gear) {
     bySlot.get(slot).push(entry)
     return [entry]
   })
-  const index = {entries, bySlot}
+  const index = {entries, bySlot, developer: new Set(entries.filter(([, row]) => developerItem(row[0])).map(([id]) => Number(id)))}
   gearIndexes.set(gear, index)
   return index
 }
@@ -340,7 +344,8 @@ export const IN_GAME_GEAR = 'DungeonsForeverGear (in game)'
 
 // Ranks are not item levels. Only compare ranks within the captured spec and
 // slot, keeping unknown gains null and using the existing inventory observations.
-function rankedOptions(advice, group, current, owned, name, source, args, eligible, clientItems, drops) {
+function rankedOptions(advice, group, current, owned, name, source, args, eligible, db, drops) {
+  const clientItems = db?.foreverItems
   const {spec, slots} = advice.data
   const rows = slots[group] ?? []
   // The short in-game ranking lacks the weapon subclass needed to verify proficiency.
@@ -354,6 +359,7 @@ function rankedOptions(advice, group, current, owned, name, source, args, eligib
   for (const [item, rank, label] of rows) {
     if (rank >= worst || equipped.includes(item)) continue
     const have = owned.get(item)
+    if (!have && (developerNamed(db, item) || developerItem(name(item)))) continue
     const fact = clientItems?.[item], lootSource = drops.get(item)
     const origin = lootSource?.instance ?? (fact?.sourceKind ? originLabels[fact.sourceKind] : label)
     const from = source(item, origin) || null
@@ -550,14 +556,14 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const twoHand = eq.items.some(row => row.slot === 16 && row.equipLoc === 'INVTYPE_2HWEAPON')
     for (const g of Object.keys(SLOT_ZH)) {
       if (wantSlots && !wantSlots.includes(g)) continue
-      const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args, eligible, db?.foreverItems, drops)
+      const upgrades = g === 'off' && twoHand ? [] : rankedOptions(advice, g, current[g] ?? [], owned, name, source, args, eligible, db, drops)
       if (upgrades.length || current[g] || ownedBySlot[g]) {
         slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
       }
     }
     const upgradesFound = slots.reduce((sum, row) => sum + row.upgrades.length, 0)
     return {character: id, status: 'known', class: job, level, ...(preRaid ? {} : {upgradesFound, ...(upgradesFound ? {} : {upgradeReason:
-      'The in-game ranking loaded, but it lists at most five items per slot and none ranks above the equipped gear' +
+      'The in-game ranking loaded, but it lists at most five items per slot and no obtainable one ranks above the equipped gear' +
       (args.where || args.source && args.source !== 'any' ? ' and matches the source or place filter.' : '.')})}), enchants, slots, ...(sets.length ? {sets} : {}),
       sources: {equipment: eq.source, ...inventorySources, items: {from: IN_GAME_GEAR, spec: advice.data.spec,
         as_of: new Date(advice.eventTime * 1000).toISOString(),
@@ -595,12 +601,12 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const ownedUpgrade = item => Number(Boolean(item.owned && item.gain > 0))
   const order = (a, b) => ownedUpgrade(b) - ownedUpgrade(a) ||
     Number(a.gain === null) - Number(b.gain === null) ||
-    a._rank - b._rank || (b.gain ?? 0) - (a.gain ?? 0) || ownedUpgrade(b) - ownedUpgrade(a) || b.quality - a.quality
+    a._rank - b._rank || a._unsourced - b._unsourced || (b.gain ?? 0) - (a.gain ?? 0) || (b.quality ?? 0) - (a.quality ?? 0) || a.item - b.item
   // Quest follow-up and auction rankings use acquisition candidates.
   const bySlot = {}
   const auctionUpgrades = []
-  const skipped = {level: 0, gain: 0, quest: 0, filter: 0}
-  const index = listings ? null : primeGearIndex(gear)
+  const skipped = {level: 0, gain: 0, quest: 0, filter: 0, developer: 0}
+  const index = primeGearIndex(gear)
   const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
     : wantSlots ? wantSlots.flatMap(g => index.bySlot.get(g) || []) : index.entries
   for (const [itemId, raw, g = GEAR_SLOT[raw[6]]] of entries) {
@@ -616,6 +622,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (ownedItem && r[3] > (level ?? 0)) continue
     if (g === 'off' && twoHand) continue
     if ((current[g] || []).some(x => x.item === item)) continue
+    if (!ownedItem && (index.developer.has(item) || developerNamed(db, item))) { skipped.developer++; continue }
     const base = baseBySlot[g]
     const itemLevel = ownedItem?.itemLevel ?? r[2]
     const gain = base === null || !Number.isFinite(itemLevel) ? null : itemLevel - base
@@ -657,7 +664,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (gain !== null && gain <= 0 && !bis) { skipped.gain++; continue }
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
     const candidates = bySlot[g] ??= []
-    const score = {gain, _rank: bestRank, quality: r[1], ...(ownedItem ? {owned: true} : {})}
+    // A BiS rank is evidence in itself, so a missing source only decides within one rank.
+    const score = {item, gain, _rank: bestRank, _unsourced: Number(!ownedItem && !quest && k === 'unknown'), quality: r[1], ...(ownedItem ? {owned: true} : {})}
     if (candidates.length === perSlot && order(score, candidates.at(-1)) >= 0) continue
     candidates.push({...info(item, ownedItem?.name, Boolean(ownedItem)), ...classicOrigin, itemLevel, slot: r[6], ...score, bis,
       ...(ownedItem ? {...itemAttributes(ownedItem), location: ownedItem.location, src: ownedItem.src, as_of: ownedItem.as_of,
@@ -676,7 +684,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (wantSlots && !wantSlots.includes(g)) continue
     const list = bySlot[g] || []
     if (!list.length && !current[g]?.length && !ownedBySlot[g]?.length) continue
-    slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: preRaid ? list : list.map(({_rank, ...x}) => x)})
+    slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: preRaid ? list : list.map(({_rank, _unsourced, ...x}) => x)})
   }
 
   // Chain progress and pickup place for the quest rewards shown (at most 20 chains).

@@ -1,5 +1,5 @@
 import {parseClientFact} from './forever-facts.mjs'
-import {enchantSlot, orderEnchantOptions, singleStat} from './enchant-effects.mjs'
+import {enchantSlot, orderEnchantOptions, singleStat, thriftyOrder} from './enchant-effects.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, validAuctionItem} from './public-auctions.mjs'
 import {WUXIAN_ORIGIN, WUXIAN_SOURCE, readWuxian, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
 
@@ -246,7 +246,7 @@ export class WuxianRecipeCache {
 
   // Use one permit across both indexes and all detail pages. Only public slot
   // categories and a sort preference reach the shared cache, never a loadout.
-  async #equipment({enchantSlots, primary, cn, factIds = []}) {
+  async #equipment({enchantSlots, primary, thrifty, cn, factIds = []}) {
     this.#prune()
     // Leave at least three reservations for CN house discovery and price lookups.
     const auctionReserve = cn ? 3 : 0
@@ -267,6 +267,7 @@ export class WuxianRecipeCache {
     // Interleave slots so a large profession cannot consume the whole budget.
     const lists = keys.filter(key => groups.has(key))
       .map(key => orderEnchantOptions(groups.get(key), key === 'ranged' ? 'crit' : primary))
+      .map(list => thrifty ? thriftyOrder(list) : list)
     const ids = []
     for (let i = 0; i < (lists.length > 1 ? 3 : 10); i++) {
       for (const list of lists) if (list[i]) ids.push(list[i].recipeId)

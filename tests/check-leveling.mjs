@@ -409,3 +409,123 @@ test('CN reserves three auction requests after a successful guide and releases u
   }
   assert.deepEqual(limits,[3,10])
 })
+
+// The character's captured skills decide what is learned. The guide is public and never adds a cost.
+function unlearnedFixture({skills = [['First Aid', 129]], plan, reply, wait} = {}) {
+  const state = fixture()
+  const c = state.live.characters[owner]
+  if (skills) c.sections.skills.data.skills = skills.map(([name, skillLine]) => ({name, skillLine, rank: 20, max: 75, kind: 'profession'}))
+  else delete c.sections.skills
+  state.db = {items: {2320: {n: 'Coarse Thread', zn: '粗线'}}, names: {recipeAliases: {'测试绷带': 'Test Wrap'}}}
+  state.snapshot.auctionItems.itemNamesZh = {2589: '亚麻布'}
+  const calls = [], lines = {'裁缝': 197, '采矿': 186, '烹饪': 185}
+  const row = (band, recipe_id, name, ids) => ({band, recipe_id, name, colour: '橙色', craft_count: 987, unit_price: 654321,
+    materials_per_craft: ids.map(item_id => ({item_id, count: 99}))})
+  const rows = plan ?? [row('45–80', 5002, '测试长袍', [2589, 2320]), row('1–45', 5001, '测试绷带', [2589]),
+    row('80–300', 5003, '测试手套', [990001]), row('300–300', 5004, 'bad', [])]
+  const cache = new WuxianRecipeCache(null, async (url, req) => {
+    const {name, arguments: params} = JSON.parse(req.body).params
+    calls.push({name, ...params})
+    if (reply) return reply()
+    const data = {outcome: 'ok', id: lines[params.profession], name: params.profession, plan: rows}
+    return Response.json({jsonrpc: '2.0', id: 1, result: {content: [{type: 'text', text: JSON.stringify(data)}]}})
+  }, () => now * 1000)
+  const run = async (profession, extra) => (await withForeverRecipe(callTool, req => cache.resolve(req, wait), 'craft_plan',
+    {...args, profession, recipe: 'leveling 300', ...extra}, state, now)).structuredContent
+  return {state, c, calls, run, row}
+}
+
+test('an unlearned profession gets the real steps and a public outline without a cost', async () => {
+  const f = unlearnedFixture()
+  const {leveling, shoppingList} = await f.run('tailoring')
+  assert.equal(leveling.status, 'rank_unknown')
+  assert.equal(leveling.notLearned, true)
+  assert.equal(leveling.profession, 'Tailoring')
+  assert.equal(leveling.skillsCapturedAt, new Date((now - 600) * 1000).toISOString())
+  assert.match(leveling.why, /has not learned Tailoring/)
+  assert.match(leveling.nextAction, /trainer.*open.*window once.*ask again/i)
+  assert.doesNotMatch(leveling.nextAction, /unlearn/)
+  assert.equal(shoppingList.totalCopper, null)
+  assert.deepEqual(shoppingList.items, [])
+  const {outline} = leveling
+  assert.equal(outline.status, 'known')
+  assert.equal(outline.url, 'https://wuxianwow.com/profession/197')
+  assert.equal(outline.as_of, new Date(now * 1000).toISOString())
+  assert.match(outline.note, /quantities and total cost are unknown until/)
+  assert.deepEqual(outline.bands.map(b => [b.from, b.to, b.recipeId, b.name]),
+    [[1, 45, 5001, 'Test Wrap'], [45, 80, 5002, '测试长袍'], [80, 300, 5003, '测试手套']])
+  assert.deepEqual(outline.bands[1].materials.map(m => [m.item, m.name]), [[2589, 'Linen Cloth'], [2320, 'Coarse Thread']])
+  assert.equal(outline.bands[2].materials[0].item, 990001)
+  assert.doesNotMatch(JSON.stringify(outline), /987|654321|"count"|"quantity"|copper/i)
+  assert.deepEqual(f.calls, [{name: 'profession_guide', profession: '裁缝', section: 'plan'}])
+  const cn = (await f.run('裁缝', {lang: 'zh', recipe: '冲级 60'})).leveling
+  assert.match(cn.why, /裁缝/)
+  assert.deepEqual(cn.outline.bands.map(b => [b.from, b.to, b.name]), [[1, 45, '测试绷带'], [45, 60, '测试长袍']])
+  assert.equal(cn.outline.bands[0].materials[0].name, '亚麻布')
+  assert.equal(f.calls.length, 1, 'the second answer uses the cached guide')
+})
+
+test('two learned primary professions block a third one but not a secondary skill', async () => {
+  const f = unlearnedFixture({skills: [['Herbalism', 182], ['Alchemie', 171]]})
+  assert.match((await f.run('Tailoring')).leveling.nextAction, /two primary professions.*Herbalism, Alchemy.*unlearn/i)
+  assert.doesNotMatch((await f.run('Cooking')).leveling.nextAction, /unlearn/)
+  // A localized name with a matching skill line is learned, not missing.
+  assert.equal((await f.run('Alchemy')).leveling.notLearned, undefined)
+})
+
+test('missing skills, unreadable skills and unrecognised names are never reported as unlearned', async () => {
+  for (const [skills, profession] of [[null, 'Tailoring'], [[], 'Tailoring'], [[['Kochkunst']], 'Cooking'],
+    [undefined, 'Basket Weaving'], [undefined, 'constructor']]) {
+    const f = unlearnedFixture({skills})
+    const {leveling} = await f.run(profession)
+    assert.equal(leveling.status, 'rank_unknown')
+    assert.equal(leveling.notLearned, undefined)
+    assert.equal(leveling.outline, undefined)
+    assert.equal(/not a recognised profession/.test(leveling.why), skills === undefined)
+    assert.equal(f.calls.length, 0)
+  }
+  // A window captured after the skill list proves the profession was just learned.
+  const f = unlearnedFixture()
+  f.c.recipes.Tailoring = {...capture({count: 0, recipes: []}), eventTime: now - 60}
+  assert.equal((await f.run('Tailoring')).leveling.notLearned, undefined)
+})
+
+test('gathering skills have no window or crafting outline, and mining opens Smelting', async () => {
+  const f = unlearnedFixture()
+  for (const profession of ['Fishing', 'Herbalism', 'Skinning', '钓鱼']) {
+    const {leveling} = await f.run(profession)
+    assert.equal(leveling.notLearned, true)
+    assert.match(leveling.nextAction, /trainer.*no recipe window/i)
+    assert.equal(leveling.outline.status, 'not_applicable')
+  }
+  assert.equal(f.calls.length, 0)
+  const {leveling} = await f.run('Mining')
+  assert.match(leveling.nextAction, /open Smelting once/i)
+  assert.equal(leveling.outline.status, 'known')
+})
+
+test('a failed, slow, empty or incomplete guide keeps the answer and says what is missing', async () => {
+  const failed = unlearnedFixture({reply: () => new Response(null, {status: 503})})
+  const slow = unlearnedFixture({reply: () => new Promise(() => {}), wait: () => {}})
+  for (const [f, status] of [[failed, 'unavailable'], [unlearnedFixture({plan: []}), 'unavailable'], [slow, 'pending']]) {
+    const {leveling, shoppingList} = await f.run('Tailoring')
+    assert.equal(leveling.notLearned, true)
+    assert.match(leveling.nextAction, /trainer/)
+    assert.equal(leveling.outline.status, status)
+    assert.ok(leveling.outline.why)
+    assert.equal(leveling.outline.bands, undefined)
+    assert.equal(shoppingList.totalCopper, null)
+    assert.equal(f.calls.length, 1)
+  }
+  const {row} = failed
+  const gap = unlearnedFixture({plan: [row('1–40', 5001, '测试绷带', [2589]), row('60–300', 5003, '测试手套', [2589])]})
+  assert.equal((await gap.run('Tailoring')).leveling.outline.status, 'partial')
+  const long = unlearnedFixture({plan: Array.from({length: 299}, (_, i) =>
+    row((i + 1) + '–' + (i + 2), 6000 + i, '测'.repeat(110), Array.from({length: 12}, (_, n) => 990001 + n)))})
+  const result = await long.run('Tailoring')
+  assert.equal(result.leveling.outline.status, 'partial')
+  assert.ok(result.leveling.outline.bands.length > 5)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 24 * 1024)
+  assert.equal(callTool('craft_plan', {...args, profession: 'Tailoring'}, failed.state, now)
+    .structuredContent.leveling.outline.status, 'unavailable')
+})

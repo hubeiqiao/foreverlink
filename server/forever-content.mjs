@@ -97,3 +97,14 @@ export function guardForever(value) {
   if (namedInstance && safe.forever_verified == null) safe.forever_verified = verifiedInstance(namedInstance)
   return safe
 }
+
+// Client data ships internal items under names such as "DNT HEAD", "OLDSquire's Belt" or "Fishing Pole (JEFFTEST)".
+// Upper-case markers stay case-sensitive so "Old Guard Retaliator" or "Unused Scraping Vial" are kept.
+const developerNames = [
+  /(?<![A-Za-z0-9])(?:DNT|DND|OLD|QA|DEP|UNUSED|[A-Z]*TEST)(?![A-Za-z0-9])|^(?:zz)?OLD(?=[A-Z][a-z])/,
+  /(?<![a-z0-9])(?:dnt|deprecated)(?![a-z0-9])|^template item$/i,
+  /(?<![a-z0-9])(?<!(?:\b(?:of|the|an?|final|first|last)|['’]s) )test(?![a-z0-9'’])(?! (?:of|subject|pilot|tube)\b)/i,
+  /[[(（【] *(?:tmp|ph|old|qa|旧|舊|废弃|廢棄|弃用|棄用) *[\])）】]/i,
+  /(?<!\p{Script=Han})(?:测试|測試)(?![者员員])|(?:测试|測試)(?!\p{Script=Han})|已(?:废弃|廢棄|弃用|棄用)/u,
+]
+export const developerItem = (...names) => names.some(name => typeof name === 'string' && developerNames.some(re => re.test(name)))

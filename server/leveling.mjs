@@ -1,7 +1,9 @@
 import {craftShopping} from './craft-shopping.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {alternativeItems, planBook, priceAge} from './plan-prices.mjs'
+import {WUXIAN_SOURCE} from './wuxian-client.mjs'
 
+const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
 const factors = {orange: 1, yellow: 1.5, green: 3}
 const freshWindow = 'Open your own profession window with ForeverLink enabled to refresh learned recipes, colors and reagent counts.'
@@ -61,9 +63,39 @@ export function levelingShortlist({from, target, rows, missing}, guide, limit) {
   return {levelingRecipes, levelingSpells, detailLimit: limit}
 }
 
+// Public guide order for a profession this character has not learned. It never
+// carries a quantity, craft count or price, so it cannot be read as a cost.
+function guideOutline({skillLine}, target, catalog, itemName, recipeName) {
+  const outline = {src: WUXIAN_SOURCE, as_of: null}
+  const {guide} = catalog ?? {}
+  const rows = guide?.skillLine === skillLine
+    ? guide.bands.filter(b => b.from < target).sort((a, b) => a.from - b.from || a.to - b.to) : []
+  if (!rows.length) return {...outline, ...(catalog?.pending
+    ? {status: 'pending', why: 'The public Forever profession guide is refreshing. Ask again shortly for the outline.'}
+    : {status: 'unavailable', why: 'The public Forever profession guide is unavailable for this range.'})}
+  const bands = []
+  let reached = 1, gap = false, room = 12_000
+  for (const {from, to, recipeId, spell, name, product, materials} of rows) {
+    const item = id => ({item: id, ...(itemName(id) ? {name: itemName(id)} : {})})
+    const label = recipeName({id: spell, item: product, name}) || (product && itemName(product))
+    const band = {from, to: Math.min(to, target), recipeId, ...(label ? {name: label} : {}),
+      ...(product ? {product: item(product)} : {}), materials: materials.map(item)}
+    room -= encoder.encode(JSON.stringify(band)).byteLength
+    if (room < 0) break
+    gap ||= from > reached
+    reached = Math.max(reached, band.to)
+    bands.push(band)
+  }
+  const partial = gap || reached < target
+  return {...outline, as_of: guide.as_of, url: guide.url, status: partial ? 'partial' : 'known',
+    ...(partial ? {why: 'The outline does not cover every skill point up to the target.'} : {}),
+    note: 'Public guide order only. Material quantities and total cost are unknown until the profession is learned and its window is captured.',
+    bands}
+}
+
 export function levelingPlan({args, prof, skill, roster, review, timers, stock, inventory, stockIncomplete,
   catalog, lookup, professionZh, observed,
-  book, publicPrices, facts, makers, itemName, recipeName, recipeStamp, auctionCost, now}) {
+  unlearned, unrecognized, book, publicPrices, facts, makers, itemName, recipeName, recipeStamp, auctionCost, now}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
   const target = Math.min(300, Number(args.recipe.trim().split(/\s+/)[1] ?? bracket))
@@ -73,6 +105,19 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   const stop = (status, why, nextAction = freshWindow) => ({
     leveling: {...leveling, status, needsFreshCapture: true, nextAction, why}, why,
     shoppingList: {items: [], totalCopper: null, pricedSubtotalCopper: 0}})
+  if (unlearned) {
+    const {label, window, primaries, src, as_of} = unlearned
+    if (lookup && window) Object.assign(lookup, {outline: true, profession: professionZh})
+    Object.assign(leveling, {src, as_of, notLearned: true, skillsCapturedAt: as_of, outline: window
+      ? guideOutline(unlearned, target, catalog, itemName, recipeName)
+      : {status: 'not_applicable', why: `${label} rises by gathering, so there is no crafting route.`}})
+    const slots = primaries.length > 1
+      ? `Both slots for the two primary professions are in use (${primaries.join(', ')}), so unlearn one first. ` : ''
+    return stop('rank_unknown', `The captured skill list shows this character has not learned ${label}.`,
+      `${slots}Learn ${label} from a trainer` + (window ? `, open ${window} once with ForeverLink enabled, then ask again.`
+        : `, then level it by gathering. ${label} has no recipe window to capture.`))
+  }
+  if (unrecognized) return stop('rank_unknown', 'This is not a recognised profession name.', 'Ask again with the profession name shown in game.')
   if (!from || from > 300) return stop('rank_unknown', 'No current profession skill was captured.')
   if (target <= from) return {leveling: {...leveling, status: from === 300 ? 'at_cap' : 'target_reached'},
     shoppingList: {items: [], totalCopper: 0}}

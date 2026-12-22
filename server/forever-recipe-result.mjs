@@ -101,6 +101,11 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   if (load && levelingRequest(name, args)) {
     const lookup = {}
     const original = call(name, args, {...input, levelingLookup: lookup}, now, options)
+    // An unlearned profession has no roster to compare. One guide read supplies its outline.
+    if (lookup.outline) {
+      const plan = await load({levelingGuide: lookup.profession}).catch(() => null)
+      return plan ? call(name, args, {...input, levelingRanges: plan}, now, options) : original
+    }
     if (!lookup.missing?.length) return original
     const cn = (input.snapshot?.region ?? input.live?.region)?.toUpperCase() === 'CN'
     // Keep rank, goal, names and the learned roster local to this account.

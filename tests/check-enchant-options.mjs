@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {orderEnchantOptions} from '../server/enchant-effects.mjs'
+import {enchantBudget} from '../server/enchant-options.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {withForeverRecipe} from '../server/forever-recipe-result.mjs'
 import {withPublicMarket} from '../server/public-market-results.mjs'
@@ -31,7 +33,7 @@ function page([recipe, spell, name, effect, learn, mats, product, pattern]) {
     '---', '- 来源：国服客户端 1.60.1.70000（数据构建 2026-12-20）'].join('\n')
 }
 
-function fixture({items, recipes, region = 'CN', skill = 300, rows = pages, own = [], saved, referencePrices} = {}) {
+function fixture({items, recipes, region = 'CN', skill = 300, rows = pages, own = [], saved, referencePrices, level = 60, copper} = {}) {
   const calls = [], markets = []
   const cache = new WuxianRecipeCache(null, async (url, request) => {
     const path = new URL(url).pathname
@@ -52,7 +54,7 @@ function fixture({items, recipes, region = 'CN', skill = 300, rows = pages, own 
   const sections = {equip: {eventTime: now - 20, data: {items: equip}},
     skills: {eventTime: now - 10, data: {skills: [{name: 'Engineering', skillLine: 202, rank: skill}]}},
     ahScan: {eventTime: now - 60, data: {market: 'faction', at: now - 60, items: own}}}
-  const state = assembleState({region, characters: [{id: owner, faction: 'Alliance', job: 'HUNTER', level: 60, savedRecipes: saved}]},
+  const state = assembleState({region, characters: [{id: owner, faction: 'Alliance', job: 'HUNTER', level, copper, savedRecipes: saved}]},
     projectLive({currentCharacter: owner, characters: {[owner]: {sections, recipes}}}), {
       gear: {items: {710: ['食人魔的力量珠串', 3, 60, 60, 4, 0, 'Neck', '任务奖励|Fixture']}},
       enchantEffects: {spells: {1249059: {slot: 'neck', name: neck, profession: 'enchanting', enchant: 111, reagents: [[11178, 8], [249430, 4]]}},
@@ -252,4 +254,60 @@ test('the legacy ID fallback can only join an applied enchant to a client record
   const wrongSlot = (await fixture({items: [[2, 710, {enchant: 849}]]}).run()).enchants.enchanted[0]
   assert.equal(wrongSlot.enchant.effect, undefined)
   assert.equal(wrongSlot.options, undefined)
+})
+
+test('cost moves options a character cannot reasonably pay for below the ones that fit', () => {
+  const option = (spell, amount, reagents, product) => ({spell, effect: {stat: 'agility', amount},
+    reagentCost: {copper: reagents ?? null}, ...(product ? {productPrice: {copper: product}} : {})})
+  const options = [option(1, 9, 450000), option(2, 7, 30000), option(3, 5), option(4, 3, 900000, 10000), option(5, 1, 500)]
+  const spells = budget => orderEnchantOptions(options, 'agility', budget).map(row => row.spell)
+  const budget = (copper, level) => enchantBudget({owner, snapshot: {characters: [{id: owner, level, copper}]}})
+  assert.equal(budget(undefined, 12), null)
+  assert.deepEqual(spells(null), [1, 2, 3, 4, 5])
+  assert.deepEqual(spells(budget(5000000, 60)), [1, 2, 3, 4, 5], 'nothing is out of reach')
+  assert.deepEqual(spells(budget(80000, 12)), [4, 5, 3, 2, 1])
+  assert.deepEqual(spells(budget(80000, 60)), [2, 4, 5, 3, 1])
+  assert.deepEqual(spells(budget(80000, undefined)), [2, 4, 5, 3, 1], 'an unknown level is not a low level')
+  assert.deepEqual(spells(budget(0, 12)), [3, 5, 4, 2, 1])
+  const notes = orderEnchantOptions(options, 'agility', budget(80000, 12)).map(row => row.costNote)
+  assert.deepEqual(notes.slice(0, 3), [undefined, undefined, undefined])
+  assert.match(notes[3], /over a quarter/)
+  assert.match(notes[4], /more than this character has/)
+})
+
+test('the capped market read still prices cheap options for a poor low-level character', async () => {
+  const rows = Array.from({length: 9}, (_, i) => [700 + i, 70000 + i, '附魔项链 - 敏捷' + i, '敏捷+' + (9 - i), 300 - i * 30,
+    [[1000 + i * 10, 1], [1001 + i * 10, 1], [1002 + i * 10, 1], [1003 + i * 10, 1]], 2000 + i, 3000 + i])
+  const items = [[2, 710, {name: 'Fixture Necklace'}]]
+  const current = Object.fromEntries(rows.flatMap((row, i) => row[5].map(([id]) => [id, {median: i < 5 ? 100000 : 100,
+    quantity: 50, observedAt: Date.parse(seen)}])))
+  const read = async extra => {
+    const f = fixture({items, rows, ...extra})
+    return {f, options: (await f.run({market: {current}})).enchants.unenchanted[0].options}
+  }
+  const poor = await read({level: 12, copper: 80000})
+  assert.equal(poor.options[0].reagentCostCopper, 400)
+  assert.equal(poor.options.at(-1).reagentCostCopper, 400000)
+  assert.match(poor.options.at(-1).costNote, /more than this character has/)
+  assert.ok(poor.f.markets[0].items.length <= 16)
+  const rich = await read({level: 60, copper: 90000000}), unknown = await read({level: 12})
+  for (const {options, f} of [rich, unknown]) {
+    assert.deepEqual(options.map(row => row.effect.amount), options.map(row => row.effect.amount).toSorted((a, b) => b - a))
+    assert.ok(options.every(row => !row.costNote))
+    assert.ok(f.markets[0].items.includes(1000))
+  }
+})
+
+test('a slot-limited recipe lookup includes an easy option for a small budget', async () => {
+  const slots = ['项链', '披风', '胸甲', '护腕', '手套', '靴子', '戒指', '盾牌']
+  const rows = slots.flatMap((slot, s) => Array.from({length: 4}, (_, i) => [800 + s * 10 + i, 80000 + s * 10 + i,
+    `附魔${slot} - 敏捷${i}`, '敏捷+' + (9 - i), 300 - i * 60, [[1100 + s, 1]], 2100 + s * 10 + i, 3100 + s * 10 + i]))
+  const items = [[2, 1], [15, 2], [5, 3], [9, 4], [10, 5], [8, 6], [11, 7]].map(([slot, id]) => [slot, id, {name: 'Fixture ' + id}])
+  const poor = fixture({items, rows, level: 12, copper: 80000})
+  const {enchants} = await poor.run()
+  assert.ok(enchants.unenchanted.some(row => row.options?.some(option => option.effect.amount === 6)))
+  const rich = fixture({items, rows, copper: 90000000})
+  await rich.run()
+  assert.ok(!rich.calls.includes('/recipe/803.md'))
+  assert.ok(poor.calls.length <= 10 && rich.calls.length <= 10)
 })
