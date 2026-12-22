@@ -158,6 +158,23 @@ function preRaidFit(row, job, level, zh) {
   return {armor: types[sub], ...(sub < preferred ? {armorFallback: true, preferredArmor: types[preferred]} : {})}
 }
 
+// The catalog writes 0 or 1 when an item states no level requirement. Use the quest's own level,
+// since some level 60 quests can be picked up at level 1, or the usual five-level gap between an item's level and the level that can wear it.
+function likelyLevel(row, quest) {
+  if (row[3] > 1) return row[3]
+  if (quest?.rl > 0 || quest?.l > 0) return Math.min(60, Math.max(quest.rl ?? 0, (quest.l ?? 0) - 5))
+  return Number.isFinite(row[2]) ? Math.min(60, row[2] - 5) : 0
+}
+
+// An empty comparison looks the same as missing data, so say what ruled the candidates out.
+const SKIPPED = {level: 'need a higher level', gain: 'are no higher in item level than the equipped piece',
+  quest: 'are rewards of quests already completed or closed to this character', filter: 'do not match the source or place filter'}
+function noUpgrades(skipped) {
+  const parts = Object.entries(SKIPPED).filter(([key]) => skipped[key]).map(([key, text]) => `${skipped[key]} ${text}`)
+  return 'The gear data loaded and was compared, but no listed item qualifies as an upgrade' +
+    (parts.length ? `: ${parts.join(', ')}.` : ' for this class and these slots.')
+}
+
 const gearIndexes = new WeakMap()
 
 export function primeGearIndex(gear) {
@@ -538,7 +555,10 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
         slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] ?? [], ...ownedInSlot(g), upgrades})
       }
     }
-    return {character: id, status: 'known', class: job, level, enchants, slots, ...(sets.length ? {sets} : {}),
+    const upgradesFound = slots.reduce((sum, row) => sum + row.upgrades.length, 0)
+    return {character: id, status: 'known', class: job, level, ...(preRaid ? {} : {upgradesFound, ...(upgradesFound ? {} : {upgradeReason:
+      'The in-game ranking loaded, but it lists at most five items per slot and none ranks above the equipped gear' +
+      (args.where || args.source && args.source !== 'any' ? ' and matches the source or place filter.' : '.')})}), enchants, slots, ...(sets.length ? {sets} : {}),
       sources: {equipment: eq.source, ...inventorySources, items: {from: IN_GAME_GEAR, spec: advice.data.spec,
         as_of: new Date(advice.eventTime * 1000).toISOString(),
         note: 'Up to five ranked items per slot. Required levels and item-level gains are unverified. Check usability in game.'}}}
@@ -579,6 +599,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   // Quest follow-up and auction rankings use acquisition candidates.
   const bySlot = {}
   const auctionUpgrades = []
+  const skipped = {level: 0, gain: 0, quest: 0, filter: 0}
   const index = listings ? null : primeGearIndex(gear)
   const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
     : wantSlots ? wantSlots.flatMap(g => index.bySlot.get(g) || []) : index.entries
@@ -589,7 +610,8 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const k = lootSource ? 'drop' : sourceKind(r[7] || '')
     const origin = lootSource?.instance ?? r[7]
     if (!g || (listings && wantSlots && !wantSlots.includes(g))) continue
-    if (r[3] > maxReq || !usable(r, job)) continue
+    if (!usable(r, job)) continue
+    if (r[3] > maxReq) { skipped.level++; continue }
     const item = Number(itemId), ownedItem = owned.get(item)
     if (ownedItem && r[3] > (level ?? 0)) continue
     if (g === 'off' && twoHand) continue
@@ -600,14 +622,15 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     if (preRaid && (ownedItem || !(gain > 0) || !(level > 0) || !Number.isFinite(r[3]))) continue
     let quest = null
     if (!ownedItem) {
-      if (where && !origin?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) continue
-      if (kind && k !== kind) continue
+      if (where && !origin?.includes(where) && (zh || !source(itemId, r[7])?.toLowerCase().includes(where.toLowerCase()))) { skipped.filter++; continue }
+      if (kind && k !== kind) { skipped.filter++; continue }
       // The catalog can index a shared reward under the other faction's quest.
       if (blockedInstance(origin)) continue
       quest = lootSource || (fact?.sourceKind && fact.sourceKind !== 'quest') ? null
         : rewardQuests?.get(item)?.find(q => questOk(q) && !done.has(q)) ?? (r[8] || null)
       if (blockedQuest(quest, db?.quests?.[quest]?.n)) continue
-      if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) continue
+      if (quest && (!questOk(quest) || (done.has(quest) && !args.includeDoneQuests))) { skipped.quest++; continue }
+      if (likelyLevel(r, db?.quests?.[quest]) > maxReq) { skipped.level++; continue }
     }
     // Keep every measurable candidate until the auction join. The ordinary
     // spec shortlist and value view each have their own unrelated display caps.
@@ -631,7 +654,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       continue
     }
     const bis = bisRank(gear, job, g, item)
-    if (gain !== null && gain <= 0 && !bis) continue
+    if (gain !== null && gain <= 0 && !bis) { skipped.gain++; continue }
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
     const candidates = bySlot[g] ??= []
     const score = {gain, _rank: bestRank, quality: r[1], ...(ownedItem ? {owned: true} : {})}
@@ -670,8 +693,10 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   }
   for (const s of slots) for (const u of s.upgrades) if (chains[u.quest]) u.chain = chains[u.quest]
 
+  const upgradesFound = slots.reduce((sum, row) => sum + row.upgrades.length, 0)
   return {
-    character: id, class: job, level, maxRequiredLevel: maxReq, ...(eq.source.src === 'armory' ? {status: 'known'} : {}),
+    character: id, class: job, level, maxRequiredLevel: maxReq,
+    ...(preRaid ? {} : {upgradesFound, ...(upgradesFound ? {} : {upgradeReason: noUpgrades(skipped)})}), ...(eq.source.src === 'armory' ? {status: 'known'} : {}),
     ...(where ? {where} : {}), ...(kind ? {source: kind} : {}),
     enchants, slots, ...(sets.length ? {sets} : {}),
     sources: {

@@ -582,7 +582,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (start || end < rows.length || truncated) data.page = {src: 'ForeverLink/response budget',
         as_of: evidence.as_of, truncated: true, offset: requested,
         ...(end < rows.length ? {nextOffset: GEAR_CONTINUATION_BASE + end} : {}),
-        why: end < rows.length ? 'Response capped by size. Pass nextOffset as offset for more records.' : 'Final page of gear records.'}
+        why: end < rows.length ? 'Response capped by size. An empty list here can have rows on another page. Pass nextOffset as offset for more records.' : 'Final page of gear records. An empty list here can have rows on an earlier page.'}
       return finish(data)
     }
     let best

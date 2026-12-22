@@ -521,3 +521,27 @@ test('In-game ranks are scoped to this character and yield to the helper catalog
     assert.equal(read(capture(data)).upgradeStatus, 'unknown')
   }
 })
+
+test('A catalog row without a level requirement is not offered far above the character', () => {
+  const item = (level, required, quest = 0) => ['合成头盔', 4, level, required, 4, 3, 'Head', '任务奖励', quest, 0]
+  const catalog = {version: 1, rank: {hunter: {bm: {head: [[201, 1]]}}},
+    items: {201: item(60, 0), 202: item(16, 0), 203: item(30, 0, 30), 204: item(15, 0, 31), 205: item(20, 18), 206: item(43, 1), 207: item(40, 0, 32)}}
+  const quests = {30: {n: 'Early', l: 12, rl: 10}, 31: {n: 'Late', l: 50, rl: 45}, 32: {n: 'Fish', l: 60, rl: 1}}
+  const read = level => gearUpgrades(catalog, {quests}, {characters: [{id: 'aaaa1111-low', job: 'HUNTER', level,
+    equipment: [{slot: 1, id: 1, itemLevel: 5}]}]}, null, {perSlot: 10}, 0, 'aaaa1111-low')
+  assert.deepEqual(read(12).slots[0].upgrades.map(u => u.item).sort(), [202, 203])
+  assert.equal(read(12).upgradesFound, 2)
+  assert.deepEqual(read(60).slots[0].upgrades.map(u => u.item).sort(), [201, 202, 203, 204, 205, 206, 207])
+})
+
+test('An empty upgrade list says why', () => {
+  const id = 'aaaa1111-h'
+  const wear = itemLevel => ({characters: [{id, job: 'HUNTER', level: 60, equipment: [{slot: 2, id: 1, itemLevel}]}]})
+  const catalog = {version: 1, items: {101: gear.items[101], 110: gear.items[110]}, rank: {}}
+  const read = (itemLevel, args = {}) => gearUpgrades(catalog, {}, wear(itemLevel), null, {slot: 'neck', ...args}, 0, id)
+  assert.equal(read(10).upgradeReason, undefined)
+  assert.equal(read(90).upgradesFound, 0)
+  assert.match(read(90).upgradeReason, /loaded and was compared.*2 are no higher in item level/)
+  assert.match(read(10, {where: 'Nowhere'}).upgradeReason, /2 do not match the source or place filter/)
+  assert.match(read(10, {maxRequiredLevel: 20}).upgradeReason, /2 need a higher level/)
+})
