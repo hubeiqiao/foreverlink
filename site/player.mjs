@@ -1,15 +1,17 @@
-// One small video player for the hero film, the home voice demo and the guide's last step.
+// One small video player for the hero film, the plugin film, the home voice demo and the guide's last step.
 // With JavaScript: the poster, one centre button, a thin progress bar and two corner buttons.
 export const playerCopy = {
   en: {
     hero: 'ForeverLink film: ChatGPT reads a WoW Forever character',
     voice: 'Asking ChatGPT Voice while playing WoW Forever: will I get my epic mount today?',
+    plugin: 'ForeverLink plugin for ChatGPT: ask, connect, ask out loud',
     play: 'Play video', pause: 'Pause video', replay: 'Replay video', seek: 'Video progress',
     on: 'Turn sound on', off: 'Turn sound off', full: 'Full screen', exit: 'Exit full screen',
   },
   zh: {
     hero: 'ForeverLink 宣传片：ChatGPT 读取《魔兽世界：无限》角色',
     voice: '玩《魔兽世界：无限》时用 ChatGPT 语音问：今天能拿到千金马吗？',
+    plugin: 'ForeverLink 的 ChatGPT 插件：提问、连接、语音问',
     play: '播放视频', pause: '暂停视频', replay: '重新播放', seek: '播放进度',
     on: '打开声音', off: '关闭声音', full: '全屏', exit: '退出全屏',
   },
@@ -31,14 +33,14 @@ const icons = {
 
 // hero: muted autoplay loop until the visitor clicks it (it loops without JavaScript too).
 // watch: poster first, plays with sound; its native controls are the no-JavaScript fallback.
-export function player(lang, {hero = false, label, cls = ''} = {}) {
+export function player(lang, {hero = false, plugin = false, label, cls = ''} = {}) {
   const c = playerCopy[lang]
-  const name = label ?? (hero ? c.hero : c.voice)
-  // The hero plays the 16:9 introduction film; the voice demo is the 3:4 short.
-  const file = hero ? `film-${lang}` : `hero-voice-${lang}`
+  const name = label ?? (hero ? c.hero : plugin ? c.plugin : c.voice)
+  // The hero plays the 16:9 introduction film; the plugin film is 4:5 and the voice demo is the 3:4 short.
+  const file = hero ? `film-${lang}` : plugin ? `plugin-${lang}` : `hero-voice-${lang}`
   const poster = `/media/${file}.webp`
   const src = `/media/${file}.mp4`
-  const size = hero ? 'width="1600" height="900"' : 'width="720" height="960"'
+  const size = hero ? 'width="1600" height="900"' : plugin ? 'width="1080" height="1350"' : 'width="720" height="960"'
   const tag = hero ? 'figure' : 'div'
   const video = hero
     ? `<video autoplay muted loop playsinline preload="metadata" poster="${poster}" ${size} aria-label="${name}"><source src="${src}" type="video/mp4"></video>`
@@ -128,6 +130,12 @@ for (const player of players) {
     video.currentTime = Math.max(0, Math.min(video.duration, time))
     describe()
   }
+  // Chapter buttons beside a film start it there. Nothing is loaded before the first press.
+  function jump(time) {
+    watch()
+    if (video.readyState) seek(time)
+    else video.addEventListener('loadedmetadata', () => seek(time), {once: true})
+  }
   function fullscreen() {
     if (document.fullscreenElement) return document.exitFullscreen()
     if (player.requestFullscreen) return player.requestFullscreen().catch(() => {})
@@ -135,6 +143,10 @@ for (const player of players) {
   }
 
   video.addEventListener('click', toggle)
+  for (const chapters of player.parentElement.querySelectorAll(':scope > .chapters')) {
+    chapters.hidden = false
+    for (const button of chapters.querySelectorAll('button')) button.addEventListener('click', () => jump(Number(button.dataset.seek)))
+  }
   big.addEventListener('click', toggle)
   mute.addEventListener('click', () => {
     if (!engaged && hero) return watch()

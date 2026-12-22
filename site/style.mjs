@@ -233,6 +233,15 @@ section { padding: 72px 0 0; }
 .voice .block-title { line-height: 1.25; }
 .voice .player { grid-area: 1 / 2 / 3; width: 100%; }
 .voice-steps { align-self: start; }
+.plugin-film { aspect-ratio: 4 / 5; }
+.chapters[hidden] { display: none; }
+.chapters { align-self: start; width: 100%; max-width: 24rem; }
+.chapters li + li { border-top: 1px solid var(--hair); }
+.chapters button { display: flex; align-items: baseline; gap: 16px; width: 100%; min-height: var(--hit); padding: 10px 0; border: 0; background: none; color: var(--soft); font: inherit; text-align: start; cursor: pointer; transition: color .15s var(--ease); }
+.chapters button:hover { color: var(--gold-hi); }
+.chapters button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.chapters span { min-width: 2.5em; color: var(--gold); font-variant-numeric: tabular-nums; }
+.guide-film { padding-top: 32px; }
 .p-chatgpt .more-line { margin-top: 12px; }
 /* The sample answer sits in the middle of its picture: show just the card. */
 .crop-ask { aspect-ratio: 840 / 370; }

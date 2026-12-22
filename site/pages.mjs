@@ -1,7 +1,7 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
 import {player, playerScript} from './player.mjs'
-import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, filmBlock, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -611,6 +611,10 @@ export function home(t, source = 'addon') {
 </div></section>
 
 ${dataSources(t)}
+
+<section id="film"><div class="wrap">
+  ${filmBlock(lang)}
+</div></section>
 
 <section id="connect"><div class="wrap">
   <h2 class="head">${t.connectTitle}</h2>

@@ -93,9 +93,18 @@ for (const [lang, home, guide, expected] of [
 ]) {
   const voice = home.match(/<section id="voice">([\s\S]*?)<\/section>/)?.[1]
   assert.ok(voice && home.indexOf(voice) > home.indexOf('class="hero"') && home.indexOf(voice) < home.indexOf('id="connect"'), lang)
-  assert.equal(home.match(/<video /g)?.length, 2)
+  assert.equal(home.match(/<video /g)?.length, 3)
   // The guide's last step plays the same clip in the same player.
-  assert.equal(guide.match(/<video /g)?.length, 1)
+  assert.equal(guide.match(/<video /g)?.length, 2)
+  // The plugin film sits before the setup steps on both pages, loads nothing until pressed, and has chapters.
+  for (const [html, next] of [[home, 'id="connect"'], [guide, 'id="install"']]) {
+    const film = html.match(/<section[^>]* id="film">([\s\S]*?)<\/section>/)?.[1]
+    assert.ok(film && html.indexOf(film) < html.indexOf(next), lang)
+    const clip = film.match(/<video [^>]+>/)[0]
+    for (const attr of ['playsinline', 'preload="none"', `src="/media/plugin-${lang}.mp4"`, `poster="/media/plugin-${lang}.webp"`]) assert.ok(clip.includes(attr), attr)
+    assert.doesNotMatch(clip, /autoplay/)
+    assert.deepEqual([...film.matchAll(/data-seek="(\d+)"/g)].map(match => Number(match[1])), [0, 14, 34, 43, 50, 63], lang)
+  }
   assert.match(guide.match(/<section class="guide-step addon-flow" id="addon">[\s\S]*?<\/section>/)[0], /class="player addon-voice"[\s\S]*<video [^>]*preload="none"/)
   // One custom player everywhere: no native controls, a centre button, a bar and two corner buttons.
   for (const html of [home, guide]) {
@@ -222,7 +231,7 @@ for (const [home, guidePath, count, gameTitle, headings] of [
   for (const control of ['player-big', 'player-mute', 'player-full']) {
     assert.match(hero, new RegExp(`<button type="button" class="${control}" aria-label="[^"]+">`), control)
   }
-  for (const file of [`hero-voice-${lang}.mp4`, `hero-voice-${lang}.webp`, `film-${lang}.mp4`, `film-${lang}.webp`]) {
+  for (const file of [`hero-voice-${lang}.mp4`, `hero-voice-${lang}.webp`, `film-${lang}.mp4`, `film-${lang}.webp`, `plugin-${lang}.mp4`, `plugin-${lang}.webp`]) {
     assert.ok(existsSync(new URL(`../site/public/media/${file}`, import.meta.url)), file)
     if (file.endsWith('.mp4')) assert.ok(statSync(new URL(`../site/public/media/${file}`, import.meta.url)).size < 12 * 1024 * 1024, `${file} under 12 MB`)
   }
@@ -402,7 +411,7 @@ async function checkSetupInChrome() {
         if (/^\/guide\/(download|mac1|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
           return route.fulfill({contentType: 'image/webp', body: await readFile(new URL('../site/public' + url.pathname, import.meta.url))})
         }
-        if (/^\/media\/(hero-voice|film)-(en|zh)\.(mp4|webp)$/.test(url.pathname)) {
+        if (/^\/media\/(hero-voice|film|plugin)-(en|zh)\.(mp4|webp)$/.test(url.pathname)) {
           const files = {fetch: async request => new Response(await readFile(new URL('../site/public' + new URL(request.url).pathname, import.meta.url)))}
           const response = await handle(new Request(url, {headers: route.request().headers()}), {files})
           return route.fulfill({status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer())})
@@ -722,6 +731,17 @@ async function checkSetupInChrome() {
         await state('#voice .player', 'playing')
         await voice.locator('video').click({position: {x: 30, y: 80}})
         await state('#voice .player', 'paused')
+        // A chapter button starts the plugin film there, with sound, from its unloaded poster.
+        const film = watch.locator('#film')
+        await film.locator('[data-seek="34"]').click()
+        await state('#film .player', 'playing')
+        await film.locator('video').evaluate(video => new Promise(resolve => {
+          const check = () => { if (video.currentTime >= 34) { video.removeEventListener('timeupdate', check); resolve() } }
+          video.addEventListener('timeupdate', check)
+          check()
+        }))
+        assert.ok(await film.locator('video').evaluate(video => video.currentTime < 40 && !video.muted), `${path} ${viewportWidth} chapter starts the film there`)
+        await film.locator('video').evaluate(video => video.pause())
       }
       // The guide's last step uses the same player.
       for (const path of ['/guide', '/zh/guide']) {
@@ -964,7 +984,8 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
     assert.equal(img.includes('loading="lazy"'), id !== 'install', src)
     assert.ok(existsSync(new URL(`../site/public${src.split('?')[0]}`, import.meta.url)), src)
   }
-  const guideHeadings = [...html.matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
+  // The setup steps, after the film's own heading.
+  const guideHeadings = [...html.slice(html.indexOf('id="install"')).matchAll(/<h2 class="block-title">(.*?)<\/h2>/g)].map(match => match[1].replace(/<[^>]+>/g, ''))
   assert.deepEqual([guideHeadings[0], guideHeadings[2], ...guideHeadings.slice(-2)], headings, path)
   assert.doesNotMatch(html, /class="guide-(?:heading|row|art)"/, path)
   assert.doesNotMatch(html, /src="\/guide\/(?:approve|trouble|qwen)-/, path)
