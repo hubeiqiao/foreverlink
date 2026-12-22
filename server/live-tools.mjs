@@ -169,7 +169,7 @@ function lastAddonRecord(c) {
 const startHelper = 'On Windows, the ForeverLink helper runs in the background with no window or tray icon. The pairing page is not the helper. ' +
   'Run your original ForeverLinkSetup.exe again to restart it, or sign out of Windows and back in. ' +
   'Advanced users can open Task Scheduler and run “Forever MCP Companion”. ' +
-  'On macOS, log out and back in or run `launchctl kickstart gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
+  'On macOS, restart the Mac or log out and back in. ' +
   'Then type /reload or /flk sync in WoW with ForeverLink enabled. Recheck character status for a fresh heartbeat and capture.'
 const checkLog = ' If the startup entry is missing, rerun your existing helper installer. ' +
   'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +

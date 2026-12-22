@@ -26,6 +26,8 @@ import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs
 
 const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
+// How long live data for another character waits for that character's save before it switches on its own.
+const switchWait = 3 * 60_000
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
 // The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
@@ -260,6 +262,11 @@ export class LiveState extends DurableObject {
       const next = doc.characters[0]
       const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
       previous = returning ? JSON.parse(this.read('z' + next.id + ':p*')) : current
+      // After a switch without a save, the active save can be older than an archived one or missing. A delayed
+      // save must then also be newer than its own archive, or a retry would bring the old character back.
+      if (this.env.hosted && returning && previous && this.#getSwitch('live') && version <= generation(previous, kind)) {
+        return {rejected: 'older_generation'}
+      }
       if (this.env.hosted && !replay) {
         const saved = previous?.characters?.[0]
         const live = returning ? JSON.parse(this.read('z' + next.id + ':s*')) : this.get(false)
@@ -282,6 +289,8 @@ export class LiveState extends DurableObject {
       if (kind === 'snapshot') {
         const next = doc.characters[0]
         this.#switchCharacter(current, next.id)
+        this.#setSwitch('waiting')
+        this.#setSwitch('live')
         const sameOwner = previous?.characters?.[0]?.id === next.id ? previous : undefined
         this.#observe(next.id, sameOwner, this.get(false)?.characters?.[next.id]?.sections?.player, next)
       }
@@ -354,6 +363,48 @@ export class LiveState extends DurableObject {
     sql.exec("DELETE FROM live_meta WHERE k IN ('capture', 'delta')")
     this.capture = this.checkpointContent = this.lastCheckpoint = this.marketDocument = undefined
     this.liveCache.clear()
+  }
+
+  #getSwitch(key) {
+    return JSON.parse(this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'switch:' + key).toArray()[0]?.v ?? 'null')
+  }
+
+  #setSwitch(key, value) {
+    const {sql} = this.ctx.storage
+    if (value) sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'switch:' + key, JSON.stringify(value))
+    else if (this.#getSwitch(key)) sql.exec('DELETE FROM live_meta WHERE k = ?', 'switch:' + key)
+  }
+
+  // A character's save normally starts the switch. A released helper can lose the ability to send saves while its live
+  // feed keeps working, and then the new character would never get in. Switch without the save once the new character
+  // has waited out the normal save delay, logged in after everything known about the old one, and the old one sent nothing.
+  #liveSwitch(doc, snapshot, previous, owner) {
+    const [id, ...others] = Object.keys(doc.characters)
+    const player = doc.characters[id]?.sections?.player
+    if (others.length || doc.currentCharacter !== id || doc.heartbeat?.gameRunning !== true ||
+        player?.source !== 'general.log' || !player.data?.class || !/^[\w-]{1,64}$/.test(id)) return false
+    const saved = Date.parse(snapshot?.savedUTC?.[owner.split('-')[0] + '-ForeverLink']) / 1000 || 0
+    if (!(player.eventTime > Math.max(saved, previous?.characters?.[owner]?.sections?.player?.eventTime ?? 0))) return false
+    const waiting = this.#getSwitch('waiting')
+    if (waiting?.id !== id) {
+      this.#setSwitch('waiting', {id, since: Date.now()})
+      return false
+    }
+    if (Date.now() - waiting.since < switchWait) return false
+    const returning = this.hasAlt(id)
+    const restored = returning ? JSON.parse(this.read('z' + id + ':p*')) : null
+    const live = returning ? JSON.parse(this.read('z' + id + ':s*')) : null
+    if (latestAt(doc) <= latestAt(live) || this.#guard(id, restored?.characters?.[0],
+      live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) return false
+    return this.ctx.storage.transactionSync(() => {
+      this.#switchCharacter(snapshot, id)
+      if (!this.hasAlt(owner)) return false
+      this.replace('p', restored ? JSON.stringify(restored) : '')
+      this.documents.set('snapshot', restored)
+      this.#setSwitch('waiting')
+      this.#setSwitch('live', {id})
+      return true
+    })
   }
 
   hasAlt(id) {
@@ -570,7 +621,11 @@ export class LiveState extends DurableObject {
       (this.env.hosted && existing.length === 1 ? existing[0] : undefined)
     const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
     if ((owner && ids.some(id => id !== owner)) || (combatOnly && (!owner || doc.combat?.id !== owner))) {
-      return this.env.hosted ? {rejected: 'different_character'} : false
+      if (!this.env.hosted) return false
+      if (!market && !combatOnly && this.#liveSwitch(doc, snapshot, previous, owner)) {
+        return this.put(doc, market, {checkpoint, combatOnly, receivedAt})
+      }
+      return {rejected: 'different_character'}
     }
     const { sql } = this.ctx.storage
     const hasGroups = doc.combat?.encounters?.some(row => row?.raid)
@@ -660,6 +715,8 @@ export class LiveState extends DurableObject {
       }
       this.liveCache.clear()
       this.liveCache.set(false, doc)
+      // The active character is still sending, so another one waiting to take over starts again.
+      if (this.env.hosted) this.#setSwitch('waiting')
       return result
     })
     if (hasGroups && saved !== false && !saved?.rejected) {

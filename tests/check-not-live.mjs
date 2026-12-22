@@ -27,7 +27,7 @@ test('stale and missing heartbeats explain how to restart the hidden helper from
       assert.match(explain, /Windows.*no window or tray icon/i)
       assert.match(explain, /pairing page is not the helper/i)
       assert.match(explain, /ForeverLinkSetup\.exe.*(?:again|already used).*restart.*sign out of Windows.*back in.*Task Scheduler.*Forever MCP Companion/i)
-      assert.match(explain, /macOS.*launchctl kickstart gui\/\$\(id -u\)\/local\.forever-mcp\.companion/)
+      assert.match(explain, /macOS, restart the Mac or log out and back in/)
       assert.match(explain, /\/reload or \/flk sync.*recheck.*heartbeat.*(?:capture|record)/i)
       assert.doesNotMatch(explain, /download|upgrade.*helper/i)
       // Only a player who never connected needs the installer link.

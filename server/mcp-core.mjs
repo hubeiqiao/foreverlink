@@ -206,9 +206,6 @@ export function reportSaveWait(feed, armoryOnly) {
     feed.explain
 }
 
-const restartHelper = 'macOS: log out and back in, or run `launchctl kickstart -k gui/$(id -u)/local.forever-mcp.companion` in Terminal. ' +
-  'Windows: sign out and back in.'
-
 // The game writes its saved files whenever an addon session ends (/reload, logout or exit), and the helper sends
 // them within minutes. A crash can end one session without a save. Two ended sessions after the newest save we
 // hold mean the helper stopped sending saves while live data kept arriving. An old save alone proves nothing.
@@ -230,7 +227,7 @@ export function reportSavedDataSync(feed, {snapshot, live, owner}) {
   feed.savedDataSync = {status: 'stopped', savedAt: new Date(savedAt * 1000).toISOString(),
     explain: 'Live data kept arriving, but the helper stopped sending the files the game saves at /reload and logout. ' +
       'Saved data (such as completed quests, saved bags and addon history) is from savedAt. Restarting the helper usually fixes this. ' +
-      restartHelper + ' Saved data catches up a few minutes later.'}
+      'Restart the computer, or sign out and back in. Saved data catches up a few minutes later.'}
 }
 
 export function reportUploadFailure(feed, cloudUpload) {
@@ -244,11 +241,10 @@ export function reportUploadFailure(feed, cloudUpload) {
         : reason === 'future_record' ? 'The stored timestamp is ahead of the Cloud clock. A newer game observation is needed.'
         : 'The upload is older than the stored data or conflicts with the same generation.'
       feed.explain = failure + why + ' Cloud kept the previous ' + (path ?? 'game') + ' data. ' +
-        // After a character switch, live data waits for that character's save. A helper that stopped sending saves blocks it for good.
-        (reason === 'different_character' ? 'This clears after a character switch once that character\'s save arrives. ' +
-          'Log in on the intended character, type /reload, then /flk sync, and wait a few minutes. ' +
-          'If it stays, the helper has probably stopped sending saves. Restart it. ' + restartHelper +
-          ' If that does not help, stop duplicate helpers.'
+        // After a character switch, live data waits a few minutes for that character's save, then switches without it.
+        (reason === 'different_character' ? 'This is normal right after a character switch and clears by itself within a few minutes. ' +
+          'Keep playing on the intended character, then ask again. No command is needed. ' +
+          'If it stays for more than 10 minutes, type /reload in game, and check that only one computer is running the game.'
         : 'Check the computer clock and automatic time sync. Log in on the intended character, type /reload, then /flk sync. ' +
           'Recheck the upload time and heartbeat in character status. If they do not advance, check companion.log for the rejected path and stop duplicate helpers.')
     } else feed.explain = failure + (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)

@@ -99,7 +99,7 @@ test('Missing heartbeat guides the player in both diagnostic views', () => {
     for (const view of ['status', 'sources']) {
       const {feed} = read(assembleState(snapshot, live), 'character', {view})
       assert.match(feed.explain, /Task Scheduler/)
-      assert.match(feed.explain, /launchctl kickstart/)
+      assert.match(feed.explain, /On macOS, restart the Mac or log out/)
       assert.match(feed.explain, /\/flk sync/)
     }
   }

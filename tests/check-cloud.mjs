@@ -248,6 +248,9 @@ const options = {
         beforeIdentityTracking(id) {
           this.ctx.storage.sql.exec("DELETE FROM live_meta WHERE k = ?", "identity:" + id)
         }
+        ageSwitch(ms) {
+          return this.ctx.storage.sql.exec("UPDATE live_meta SET v = json_set(v, '$.since', json_extract(v, '$.since') - ?) WHERE k = 'switch:waiting' RETURNING k", ms).toArray().length
+        }
         expireIdentityWarning(id) {
           const {sql} = this.ctx.storage
           const key = "identity:" + id
@@ -758,8 +761,8 @@ await test('outdated_upload recovers a character switch past a poisoned snapshot
   assert.equal(await put('/snapshot', snap(fixtures.b, now - 1, old - 1)), 409)
   assert.equal(await put('/snapshot', snap(fixtures.b, now, now - 1000)), 204)
   assert.match(mismatch.explain, /character.*\/reload/i)
-  assert.match(mismatch.explain, /stopped sending saves. Restart it. macOS: .*launchctl kickstart/)
-  assert.doesNotMatch(mismatch.explain, /clock/)
+  assert.match(mismatch.explain, /clears by itself/)
+  assert.doesNotMatch(mismatch.explain, /clock|launchctl/)
   assert.equal(await put('/live', live), 204)
   assert.equal((await feed()).cloudUpload, undefined)
   assert.equal(await put('/snapshot', snap(fixtures.a, now - 1, old)), 409)
@@ -792,6 +795,80 @@ await test('a 409 during a switch leaves ordinary HTTP fallback due until the ri
   assert.equal((await feed()).status, 'live')
   assert.equal((await feed()).cloudUpload, undefined)
   assert.equal(await put('/live', capture('fixture-b', now)), 429)
+}))
+
+await test('a helper that lost its saves can still switch characters from live data', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  let stub = await f.account(account.account_id)
+  const restart = async name => {
+    await f.reconfigure({FIXTURE_RESTART: name})
+    stub = await f.account(account.account_id)
+  }
+  const now = Math.floor(Date.now() / 1000) - 60, wait = 3 * 60_000
+  const classes = {'fixture-a': 'HUNTER', 'fixture-b': 'MAGE', 'fixture-c': 'DRUID'}
+  const save = (id, at) => ({region: 'US', savedUTC: {'fixture-ForeverLink': new Date(at * 1000).toISOString()}, markets: {},
+    generation: at * 1000, characters: [{id, job: classes[id], copper: 10101}]})
+  const capture = (id, login, at, data = {}) => ({version: 1, updatedAt: at, currentCharacter: id,
+    heartbeat: {at, gameRunning: true, companionVersion: '0.4.44'}, characters: {[id]: {sections: {
+      player: {eventTime: login, source: 'general.log', data: {level: 60, class: classes[id], money: at, ...data}}}}}})
+  const put = async (path, doc) => {
+    await stub.expire('usage', {lastLive: 0})
+    return (await f.put(path, account.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  }
+  const status = async args => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status', ...args}})).json()).result.structuredContent
+  const oldA = save('fixture-a', now - 900)
+  assert.equal(await put('/snapshot', oldA), 204)
+  assert.equal(await put('/live', capture('fixture-a', now - 950, now - 900)), 204)
+  assert.equal(await put('/snapshot', save('fixture-b', now - 600)), 204)
+  assert.equal(await put('/live', capture('fixture-b', now - 700, now - 600)), 204)
+
+  // The normal save gets three minutes to arrive first.
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 49)), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 48)), 409)
+  // The current character is still sending, for example from another computer. The wait starts again.
+  assert.equal(await stub.ageSwitch(wait), 1)
+  assert.equal(await put('/live', capture('fixture-b', now - 700, now - 47)), 204)
+  assert.equal(await stub.ageSwitch(wait), 0)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 46)), 409)
+  await stub.ageSwitch(wait)
+  // Not a login after the current character, not the same character, and no running game.
+  assert.equal(await put('/live', capture('fixture-a', now - 800, now - 45)), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 45, {class: 'WARRIOR'})), 409)
+  const closed = capture('fixture-a', now - 50, now - 45)
+  closed.heartbeat.gameRunning = false
+  assert.equal(await put('/live', closed), 409)
+
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 44)), 204)
+  let current = await status()
+  assert.equal(current.character, 'fixture-a')
+  assert.equal(current.feed.status, 'live')
+  assert.equal(current.feed.cloudUpload, undefined)
+  assert.deepEqual(current.knownCharacters.map(row => [row.id, row.job, row.current]),
+    [['fixture-a', 'HUNTER', true], ['fixture-b', 'MAGE', false]])
+  assert.equal((await status({id: 'fixture-b'})).character, 'fixture-b')
+  await restart('live-switch')
+  assert.equal((await status()).character, 'fixture-a')
+
+  // A delayed save of the old character cannot take over again. Its next real one can.
+  assert.equal(await put('/snapshot', save('fixture-b', now - 600)), 409)
+  assert.equal(await put('/snapshot', save('fixture-a', now - 40)), 204)
+  assert.equal((await status()).character, 'fixture-a')
+  assert.equal(await put('/snapshot', save('fixture-b', now - 30)), 204)
+  assert.equal((await status()).character, 'fixture-b')
+
+  // A character that never had a save works too, and keeps the others apart.
+  assert.equal(await put('/live', capture('fixture-c', now - 20, now - 19)), 409)
+  await stub.ageSwitch(wait)
+  assert.equal(await put('/live', capture('fixture-c', now - 20, now - 18)), 204)
+  await restart('live-switch-new')
+  current = await status()
+  assert.equal(current.character, 'fixture-c')
+  assert.deepEqual(current.knownCharacters.map(row => row.id).sort(), ['fixture-a', 'fixture-b', 'fixture-c'])
+  assert.equal(await put('/snapshot', save('fixture-b', now - 30)), 409)
+  assert.equal(await put('/snapshot', save('fixture-c', now - 10)), 204)
+  assert.equal((await status()).character, 'fixture-c')
 }))
 
 await test('a later level regression is isolated across switches without treating localized class labels as changes', () => runtime(async f => {

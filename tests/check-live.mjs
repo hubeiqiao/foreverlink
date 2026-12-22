@@ -52,8 +52,7 @@ assert.deepEqual(read('character', 'overview').characters[0].currencies, currenc
     const stopped = sync(missed, {view})
     assert.equal(stopped.status, 'stopped')
     assert.equal(stopped.savedAt, new Date(start * 1000).toISOString())
-    assert.match(stopped.explain, /launchctl kickstart -k gui\/\$\(id -u\)\/local\.forever-mcp\.companion/)
-    assert.match(stopped.explain, /Windows: sign out/)
+    assert.match(stopped.explain, /Restart the computer, or sign out and back in/)
     assert.doesNotMatch(stopped.explain, /download|install|update the helper/i)
   }
   assert.ok(sync([...missed, session('d4', now - 60)]), 'a new session does not hide two older missed saves')
