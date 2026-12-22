@@ -10,7 +10,8 @@ import {blockedInstance, blockedQuest, classicOrigin, unavailableInstance} from 
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
-import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, loadedAddonVersion, priceBook, vendorFacts } from './live-tools.mjs'
+import { scanStepFor } from './addon-hints.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -686,7 +687,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 // Says whether the faction house full scan this view needs has arrived, so an empty answer names the next step.
 function factionScanNote(c, snapshot, char, now) {
   const at = fullScan(c, snapshot, char, 'faction')?.at
-  if (!(at > 0)) return {factionFullScan: null, step: 'No full scan of the faction auction house has reached ForeverLink. Run a full scan at a faction auction house (not the neutral one), close the auction house window, and keep the helper running so it uploads.'}
+  if (!(at > 0)) return {factionFullScan: null, step: 'No full scan of the faction auction house has reached ForeverLink. Use a faction auction house (not the neutral one) and keep the helper running so it uploads. ' + scanStepFor(loadedAddonVersion(c))}
   return {factionFullScan: new Date(at * 1000).toISOString(), ...(now - at > 86400 ? {step: 'The newest faction full scan is over 24 hours old. Run a new full scan at a faction auction house and close the window.'} : {})}
 }
 

@@ -553,6 +553,7 @@ function priceNow(d, live, args, now, db, reference) {
   const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
     const latest = h.series?.[house]?.latest
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
+      ...(latest.estimate ? {estimate: latest.estimate} : {}),
       totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
   }))
   if (saved && saved.status !== 'unknown') {

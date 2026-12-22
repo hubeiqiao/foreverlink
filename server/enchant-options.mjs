@@ -50,7 +50,7 @@ function quoteFor({snapshot, live, owner, reference, enchantMarket}, now, ids) {
     const p = book[item]
     if (p?.house === 'faction' && p.current && !p.stale && Date.parse(p.seen) <= now * 1000) {
       const copper = p.unitsAtLowest >= count ? p.copper * count : auctionCost(p, count)
-      if (p.kind === 'lowest' && copper > 0) return {copper, source: p.source, as_of: p.seen, basis: 'own scan', house: 'faction'}
+      if (p.kind === 'lowest' && copper > 0) return {copper, source: p.source, as_of: p.seen, basis: p.estimate ? 'own scan, lowest price only' : 'own scan', house: 'faction'}
     }
     const row = matched && enchantMarket.current?.[item]
     const age = now * 1000 - row?.observedAt

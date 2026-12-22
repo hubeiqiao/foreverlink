@@ -2173,6 +2173,124 @@ if scenario == "heavy" then
   io.write(table.concat(lines, "\n"), "\n")
   return
 end
+if scenario == "deaths" then
+  -- The client's death recap is restricted until combat ends. Creature names stay; other players' never leave.
+  local restricted, combat, secret = true, true, {}
+  function issecretvalue(v) return v == secret end
+  InCombatLockdown = function() return combat end
+  IsEncounterInProgress = function() return false end
+  GetRealZoneText = function() return "Fixture Depths" end
+  GetInstanceInfo = function() return "Fixture Depths", "party", 1, "Normal", 5, 0, false, 230 end
+  local events = {}
+  C_DeathRecap = {GetRecapEvents = function() return restricted and secret or events end,
+    GetRecapMaxHealth = function() return 3000 end}
+  local function step() local due = timers; timers = {}; for _, fn in ipairs(due) do fn() end end
+  local function sent()
+    local n = 0
+    for _, line in ipairs(lines) do if line:find("!FLK2:deaths", 1, true) then n = n + 1 end end
+    return n
+  end
+  local died = now
+  fire("PLAYER_DEAD")
+  step(); assert(sent() == 0, "read in combat")
+  combat = false
+  step(); assert(sent() == 0 and not (ForeverLinkCharDB or {}).deaths, "published a restricted recap")
+  restricted = false
+  events = {{timestamp = died - 400, amount = 5, sourceGUID = "Creature-0-1-1-1-1-1", sourceName = "Stale Mob"}}
+  step(); assert(sent() == 0, "published an earlier death's recap")
+  events = {
+    {timestamp = died - 0.5, event = "SPELL_DAMAGE", spellId = 13341, spellName = "Fire Blast", amount = 900, overkill = 120,
+      currentHP = 780, sourceName = "Fixture Geomancer", sourceGUID = "Creature-0-1-230-1-8000-1"},
+    {timestamp = died - 4, event = "SWING_DAMAGE", amount = 1500, overkill = -1, currentHP = 2280,
+      sourceName = "Fixture Guard", sourceGUID = "Creature-0-1-230-1-8001-1"},
+    {timestamp = died - 2, event = "SPELL_DAMAGE", spellId = 133, spellName = "Fireball", amount = 10, currentHP = 790,
+      sourceName = "PrivatePlayer", sourceGUID = "Player-1-0001"},
+    {timestamp = died - 3, event = "ENVIRONMENTAL_DAMAGE", environmentalType = "Lava", amount = 20, currentHP = 800},
+  }
+  step()
+  assert(sent() > 0, "recap was not sent after combat")
+  local before = sent()
+  step(); assert(sent() == before, "sent the same death twice")
+  assert(not table.concat(lines):find("PrivatePlayer", 1, true), "another player's name was sent")
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "summary" then
+  -- Auctionator's default full scan: browse results, never a listing download. Nothing here may query.
+  local bus, requests = {}, 0
+  local secret = 987654321
+  function issecretvalue(v) return v == secret end
+  local function forbidden() requests = requests + 1 end
+  C_AuctionHouse = {ReplicateItems = forbidden, SendSearchQuery = forbidden, SendBrowseQuery = forbidden,
+    RequestMoreBrowseResults = forbidden, QueryOwnedAuctions = function() end,
+    GetNumOwnedAuctions = function() return 0 end, GetNumReplicateItems = function() return 0 end}
+  Auctionator = {IncrementalScan = {Events = {ScanComplete = "done"}}, EventBus = {
+    Register = function(_, listener, names)
+      assert(#names == 1 and names[1] == "done")
+      bus[#bus + 1] = listener
+    end}}
+  local function complete(rows) for _, l in ipairs(bus) do l:ReceiveEvent("done", rows) end end
+  local function finish() while #timers > 0 do table.remove(timers, 1)() end end
+  local function records()
+    local out, body = {}, ""
+    for _, line in ipairs(lines) do
+      local part, total, chunk = line:match("^FLK1 %S+ %d+ ahScan (%d+)/(%d+) %d+ (.*)$")
+      if part then
+        body = body .. chunk
+        if part == total then out[#out + 1], body = body, "" end
+      end
+    end
+    return out
+  end
+  local function row(id, price, count) return {itemKey = {itemID = id, itemLevel = 1}, minPrice = price, totalQuantity = count, private = "PrivateSeller"} end
+  local function open(zone, map)
+    now = now + 1000
+    GetRealZoneText = function() return zone end
+    C_Map.GetBestMapForUnit = function() return map end
+    fire("AUCTION_HOUSE_SHOW"); finish()
+  end
+  open("Elwynn Forest", 1429)
+  local rows = {row(201, 90, 4), row(202, 15, 1), row(201, 80, 3), row(203, 0, 5), row(204, 10, 0), row(secret, 5, 5),
+    row(205, secret, 5), {minPrice = 1, totalQuantity = 1}, "broken"}
+  complete(rows)
+  assert(#records() == 0, "read the scan inside Auctionator's callback")
+  finish()
+  local expected = '{"at":' .. now .. ',"items":[[201,80,0,7,80,[]],[202,15,0,1,15,[]]],"market":"faction","ref":[]}'
+  assert(#records() == 1 and records()[1] == expected, records()[1])
+  fire("AUCTION_HOUSE_CLOSED"); finish()
+  complete(rows); finish()
+  assert(#records() == 1, "read a scan outside a visit")
+  open("Tanaris", 1446)
+  assert(#bus == 1, "registered again on the second visit")
+  complete(nil); complete({}); finish()
+  assert(#records() == 1, "an empty scan was published")
+  -- The window can close before a large scan is read; it still belongs to that visit.
+  rows = {}
+  for i = 1, 5000 do rows[i] = row(3000 + i, i, 2) end
+  complete(rows)
+  table.remove(timers, 1)()
+  fire("AUCTION_HOUSE_CLOSED"); finish()
+  local scans = records()
+  assert(#scans == 2 and scans[2]:find('"market":"neutral"', 1, true) and scans[2]:find("[8000,5000,0,2,5000,[]]", 1, true))
+  -- A listing scan from this visit has the quantity at each price: a quick scan minutes later must not replace it.
+  open("Elwynn Forest", 1429)
+  C_AuctionHouse.GetNumReplicateItems = function() return 1 end
+  C_AuctionHouse.GetReplicateItemInfo = function()
+    return "Fixture", nil, 2, nil, nil, nil, nil, nil, nil, 200, nil, nil, nil, nil, nil, nil, 301, true
+  end
+  fire("REPLICATE_ITEM_LIST_UPDATE"); finish()
+  now = now + 60
+  complete({row(301, 100, 2)}); finish()
+  assert(#records() == 3, "a quick scan replaced a listing scan")
+  now = now + 900
+  complete({row(301, 95, 2)}); finish()
+  scans = records()
+  assert(#scans == 4 and scans[4]:find("[301,95,0,2,95,[]]", 1, true), "a later quick scan was dropped")
+  assert(requests == 0, "ForeverLink queried the auction house")
+  assert(not table.concat(lines):find("Private", 1, true))
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
 if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" or scenario == "replicate-logout" then
   local event = "REPLICATE_ITEM_LIST_UPDATE"
   local rows, reads, requests, count, largest, callbacks = {}, 0, 0, 0, 0, 0

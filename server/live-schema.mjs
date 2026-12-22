@@ -214,6 +214,9 @@ const sections = {
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
   equip: equipment, repair, gearAdvice,
+  deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
+    hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
+      overkill: number, hp: number}))}))}),
   rep: shape({factions: list(shape({id: number, name: text, group: text, groupID: number, standing: number, label: text,
     value: number, min: number, max: number})), collapsed: list(text)}),
   offers: shape({npcs: list(shape({npc: number, t: number, since: number, lvl: number, q: list(number), full: boolean})),
@@ -449,16 +452,16 @@ const liveDocument = shape({
 const supplements = {
   bank: ['emptySlots'],
   guildbank: ['guild', 'viewableTabs', 'tabs'],
-  encounterEnd: ['id'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
+  encounterEnd: ['id'], deaths: ['list'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
   travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player'}
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')

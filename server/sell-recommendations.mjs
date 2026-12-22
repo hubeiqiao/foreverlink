@@ -1,6 +1,7 @@
 // Read-only estimates from saved full scans and cached public summaries. Keep the original
 // price books intact for the craft plan, shopping list and exact-price reads.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {priceLevels} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
 import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
@@ -41,7 +42,7 @@ export function masterChef(legacy) {
 // at half the next price or less. Never extrapolate the unobserved tail.
 function depthPrice(p, house) {
   if (p?.house !== house || p.kind !== 'lowest' || p.ageSeconds == null || !positive(p.totalUnits)) return null
-  const levels = (p.depth?.length ? p.depth : [[p.copper, p.unitsAtLowest]])
+  const levels = (p.depth?.length || p.estimate ? priceLevels(p) : [[p.copper, p.unitsAtLowest]])
     .filter(([price, units]) => positive(price) && positive(units)).sort((a, b) => a[0] - b[0])
   if (!levels.length) return null
   let observed = levels.reduce((sum, [, units]) => sum + units, 0)
@@ -53,7 +54,7 @@ function depthPrice(p, house) {
   const warnings = []
   if (bait) warnings.push('bait_listing')
   if (p.ageSeconds > STALE) warnings.push('stale_scan')
-  if (observed < Math.min(3, p.totalUnits) && !bait) warnings.push('insufficient_depth')
+  if (p.estimate || (observed < Math.min(3, p.totalUnits) && !bait)) warnings.push('insufficient_depth')
   // Value purchases at least at the robust price, walking dearer levels for larger orders.
   return {...p, copper, depth: levels.map(([price, units]) => [Math.max(copper, price), units]),
     accessible: levels.reduce((sum, [price, units]) => sum + (price <= copper ? units : 0), 0),

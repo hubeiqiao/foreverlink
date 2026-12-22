@@ -263,6 +263,7 @@ const addonUpdates = [
   ['0.4.40', 'each warlock demon\'s spells and ranks, including demons not summoned now'],
   ['0.4.41', 'battleground results with rank points, honor, marks and reputation per match, and rank point progress'],
   ['0.4.42', 'whether you are in a party or raid, with each member\'s class and level'],
+  ['0.4.51', 'Auctionator\'s default quick scan, and the last hits before each death'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -560,12 +561,22 @@ export function fullScanSources(c, snapshot, char, scanTimes) {
   return result
 }
 
+// The addon writes 0 units at the lowest price when Auctionator's quick summary scan did not report them.
+const summaryRow = (lowest, unitsAtLowest, totalUnits) => lowest > 0 && unitsAtLowest === 0 && totalUnits > 0
+export const summaryScan = scan => (scan?.items || []).some(([, lowest, units, total]) => summaryRow(lowest, units, total))
+
+// Costs may use up to a quarter of that supply at the lowest price, the same share a public summary allows.
+// Only calculations use this: a returned price never lists these assumed units as an observed level.
+export const priceLevels = p => p.depth?.length ? p.depth : p.estimate ? [[p.copper, Math.ceil(p.totalUnits / 4)]] : []
+
 function scanPrices(scan, house, now) {
   const book = {}
   const add = (id, [lowest, unitsAtLowest, totalUnits, reference, depth = []]) => {
     const ageSeconds = age(scan.at, now)
+    const summary = summaryRow(lowest, unitsAtLowest, totalUnits)
+    if (summary) unitsAtLowest = null
     book[id] = {kind: lowest > 0 ? 'lowest' : 'reference', copper: lowest ?? reference, lowest, reference, depth,
-      unitsAtLowest, totalUnits, listed: totalUnits, source: fullSource, house, seen: iso(scan.at), ageSeconds,
+      ...(summary ? {estimate: 'lowest_price_only'} : {}), unitsAtLowest, totalUnits, listed: totalUnits, source: fullSource, house, seen: iso(scan.at), ageSeconds,
       ageDays: ageSeconds === null ? null : ageSeconds / DAY}
   }
   for (const [id, row] of Object.entries(scan?.prices || {})) add(id, row.length === 2 ? [null, null, row[1], row[0]] : row)
@@ -584,7 +595,7 @@ export function factionListings(c, snapshot, char, now, wanted) {
   const book = scanPrices(scan, 'faction', now)
   for (const item of wanted) {
     const p = book[item]
-    if (p?.kind === 'lowest' && p.unitsAtLowest > 0 && p.totalUnits > 0) listings[item] = p
+    if (p?.kind === 'lowest' && (p.unitsAtLowest > 0 || p.estimate) && p.totalUnits > 0) listings[item] = p
   }
   return {at, listings}
 }
@@ -707,9 +718,10 @@ function reagentUnit(item, book, facts) {
 export function auctionCost(p, need) {
   if (!need) return 0
   if (p?.kind !== 'lowest') return null
-  if (!p.depth?.length) return need === 1 ? p.copper : null
+  const levels = priceLevels(p)
+  if (!levels.length) return need === 1 ? p.copper : null
   let cost = 0
-  for (const [price, units] of p.depth) {
+  for (const [price, units] of levels) {
     const take = Math.min(need, units)
     cost += price * take
     need -= take
@@ -1752,7 +1764,10 @@ function compactCraftCost({x, r, recipe, qty, makes, onlyAt, mats, incomplete, b
   if (missingCost === null || fullCost === null || shopping.shoppingList.totalCopper === null) flags.add('cost_unknown')
   if (shopping.shoppingList.comparisonLimitReached) flags.add('craft_comparison_limit')
   if (!bags || !bank || !mail || mail.uncertain) flags.add('stock_incomplete')
+  const estimated = [...all.raw, ...missing.raw].some(row => row.auction?.estimate) ||
+    shopping.shoppingList.items.some(row => row.source !== 'vendor' && book[row.item]?.estimate)
   const note = 'Costs use scan depth, vendors or learned recipes. Collect bank and mail stock.' +
+    (estimated ? ' Costs from a quick scan assume every unit is listed at the lowest price, so expect to pay more.' : '') +
     (flags.has('stock_incomplete') ? ' Stock may be incomplete.' : '')
   return {status: flags.size ? 'partial' : 'known', recipe, recipeId: x.id ?? x.spell ?? null, quantity: qty,
     src: r.source, as_of: iso(r.eventTime), product: {item: x.item, total: makes == null ? null : makes * qty},

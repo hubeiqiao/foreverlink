@@ -52,7 +52,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     if (tool === 'mcp' && (outcome === '429' || storedOutcome === '503:global')) total.sampledQuota = true
     const toolView = route(tool, view)
     const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, invalidArguments: 0,
-      pullTimeouts: 0, pullRejected: 0, invalidReasons: new Map(), buckets: new Map()}
+      pullTimeouts: 0, pullRejected: 0, pullSkipped: 0, invalidReasons: new Map(), buckets: new Map()}
     total.stats.set(toolView, stat)
     stat.calls += calls
     if (outcome === 'timeout') stat.timeouts += calls
@@ -70,6 +70,8 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     const stat = daily.get(day)?.stats.get(route(tool, view))
     // The helper answered, but the account refused the capture (another character, outdated, quota).
     if (stat && outcome === 'rejected') stat.pullRejected += calls
+    // Answered at once from the dated capture because the helper had just timed out or stopped pinging.
+    else if (stat && ['silent', 'backoff'].includes(outcome)) stat.pullSkipped += calls
     else if (stat) stat.pullTimeouts += calls
   }
   for (const {day, tool, view, reason, calls} of invalid) {
@@ -122,6 +124,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
       const reasons = stat.invalidReasons.map(([key, n]) => `${plain(key)} ${n}`).join(', ')
       lines.push(`    ${plain(stat.toolView)}  ${stat.calls} calls  p95 ${duration(stat.p95)}  ${stat.timeouts} timeouts  ` +
         `${stat.pullTimeouts} pull timeouts  ${stat.pullRejected ? `${stat.pullRejected} pull rejections  ` : ''}` +
+        `${stat.pullSkipped ? `${stat.pullSkipped} unanswered helper skips  ` : ''}` +
         `${stat.invalidArguments} invalid (-32602)` + (reasons ? ` (${reasons})` : ''))
     }
   }
@@ -168,7 +171,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     {sql: 'SELECT day, client, SUM(calls) AS calls FROM daily_calls WHERE day BETWEEN ? AND ? GROUP BY day, client',
       params: [first, last]},
     {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
-      WHERE day BETWEEN ? AND ? AND outcome IN ('timeout', 'rejected') GROUP BY day, tool, view, outcome`, params: [first, last]},
+      WHERE day BETWEEN ? AND ? AND outcome IN ('timeout', 'rejected', 'silent', 'backoff') GROUP BY day, tool, view, outcome`, params: [first, last]},
     {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads", params: []},
   ]})
   if (result.error || result.results?.length !== 6) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')

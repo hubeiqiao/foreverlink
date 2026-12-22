@@ -1104,6 +1104,15 @@ class LiveTest(unittest.TestCase):
             price = 100000000 + i
             self.assertEqual(row, [100000 + i, price, 3, 3, price, [[price, 3]]])
 
+    def test_quick_auctionator_scans_reach_market_history(self):
+        st = self.state_from(as_general_log(addon_lines('summary')), chunks=9, now=lambda: 1796410000)
+        market = st.market_snapshot()
+        scans = market['scans']['id-Hunterx']
+        self.assertEqual(scans['ahScan']['data']['items'], [[301, 95, 0, 2, 95, []]])
+        self.assertEqual(len(scans['ahScanNeutral']['data']['items']), 5000)
+        history = market['priceHistory']['id-Hunterx']['faction']
+        self.assertEqual(history[201][0][1:], [80, 80, 7])
+
     def test_unresolved_auction_rows_stay_local(self):
         lines = addon_lines('replicate-coverage')
         st = self.state_from(as_general_log(lines), chunks=7, now=lambda: 1796400030)

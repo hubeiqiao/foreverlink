@@ -1,7 +1,7 @@
 // node tests/check-price-freshness.mjs: the newest observation wins, every price carries its time and age,
 // and a price seen only before the newest full scan is labelled stale and never offered as current.
 import assert from 'node:assert/strict'
-import { liveQuery, priceBook } from '../server/live-tools.mjs'
+import { auctionCost, liveQuery, priceBook } from '../server/live-tools.mjs'
 import { assembleState, callTool } from '../server/mcp-core.mjs'
 import { resolveTool, tools } from '../server/tool-query.mjs'
 
@@ -60,3 +60,17 @@ assert.ok(newer.seen && Number.isFinite(newer.ageDays), 'every price carries its
 const aged = priceBook({sections: {ahScan: {data: oldScan}}}, {characters: [{id: owner}]}, {id: owner}, now, 'faction', [DUST])[DUST]
 assert.deepEqual([aged.copper, aged.stale, aged.ageDays], [500, true, 4])
 console.log('price freshness ok')
+
+// Auctionator's quick scan has only the lowest price and total quantity (0 units at the lowest = unknown).
+// Costs become labelled estimates for up to a quarter of the supply; assumed units are never returned as observed.
+const quick = {at: now - 60, market: 'faction', items: [[ORE, 100, 0, 40, 100, []]], ref: []}
+const quickLive = {currentCharacter: owner, characters: {[owner]: {sections: {ahScan: {data: quick}}}}}
+const estimated = priceBook(quickLive.characters[owner], snap, snap.characters[0], now, 'faction', [ORE])[ORE]
+assert.deepEqual([estimated.copper, estimated.unitsAtLowest, estimated.totalUnits, estimated.depth, estimated.estimate],
+  [100, null, 40, [], 'lowest_price_only'])
+assert.deepEqual([1, 10, 11].map(n => auctionCost(estimated, n)), [100, 1000, null])
+const quickHistory = liveQuery(snap, quickLive, 'price_history', {item: String(ORE), house: 'faction'}, now)
+assert.deepEqual(quickHistory.series.faction.latest.depth, [])
+assert.ok(!quickHistory.warnings.some(w => w.code === 'insufficient_at_lowest'))
+assert.equal(auctionCost(fresh, 4), 400, 'a listing scan keeps its real depth')
+assert.equal(fresh.estimate, undefined)

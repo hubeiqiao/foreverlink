@@ -81,7 +81,7 @@ const advisoryResults = new Map([
     data.crossHouse?.length || data.craftAndVendor?.length],
   ['gear_upgrades', data => data.preRaid?.pieces?.length || data.preRaid?.farmInstead?.length || data.preRaid?.requiresPvpRank?.length || data.slots?.some(slot => slot.upgrades?.length)],
   ['upgrade_per_gold', data => data.upgrades?.length],
-  ['my_combat', data => data.encounters?.length],
+  ['my_combat', data => data.encounters?.length || data.recentDeaths?.length],
   ['raid_combat', data => data.players?.length],
   ['talents', data => data.groups?.some(group => group.trees?.length) || data.trees?.length ||
     data.legacy?.trees?.length || data.pet?.talents?.length],

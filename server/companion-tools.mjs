@@ -1,6 +1,6 @@
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
-import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
+import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
 import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
@@ -484,9 +484,23 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
   const match = closestEncounter(encounters, pending)
   const recentDamageTaken = !term ? recentDamage(c, now) : null
   const recentKnown = recentDamageTaken?.status === 'known'
-  return {...base, status: rows.length || recentKnown ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? null,
+  // The client's own death recap, so trash and open-world deaths are covered too. Newest first.
+  const recap = c?.sections?.deaths
+  const recentDeaths = (recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
+    (!term || instanceKey(d.instance ?? d.zone).includes(term) || (requested && instanceInfo(d.instance)?.name === requested.name)))
+    .slice(0, 5).map(({at, hits, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
+      secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
+      ...(id ? {spellId: id} : {}), what: (id && named({id, name: spell}).name) || spell || env || 'Melee',
+      source: by ?? (player ? 'a player' : env ? 'environment' : null), ...h}))}))
+  const addon = loadedAddonVersion(c)
+  const deathInfo = recentDeaths.length ? {recentDeaths, recentDeathsSource: {src: 'ForeverLink/deaths', as_of: iso(recap.eventTime)},
+    recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. hp is health at the hit.'}
+    : addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
+      ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
+  const known = rows.length || recentKnown || recentDeaths.length
+  return {...base, ...deathInfo, status: known ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? recentDeaths[0]?.diedAt ?? null,
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
-    ...(rows.length || recentKnown ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
     ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))

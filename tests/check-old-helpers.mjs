@@ -9,7 +9,7 @@ import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
-  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout',
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
   'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
@@ -149,6 +149,18 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
         assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
       }
+      if (scenario === 'deaths') {
+        const carrier = requests['/live'].characters.fixture.recipes['!FLK2:deaths'.padEnd(121, '_')]
+        expected.deaths = advice(carrier.data)
+        const [death] = expected.deaths.list
+        assert.deepEqual([death.instance, death.boss, death.maxHealth, death.hits.length], ['Fixture Depths', false, 3000, 4])
+        const {recentDeaths, status} = companionQuery(null, live, 'my_combat', {instance: 'Fixture Depths', lang: 'en'}, death.at + 60, {encounters: []})
+        assert.equal(status, 'known')
+        assert.deepEqual(recentDeaths[0].hits.map(h => [h.secondsBeforeDeath, h.what, h.source, h.amount, h.overkill ?? null]), [
+          [0, 'Fire Blast', 'Fixture Geomancer', 900, 120], [1.5, 'Fireball', 'a player', 10, null],
+          [2.5, 'Lava', 'environment', 20, null], [3.5, 'Melee', 'Fixture Guard', 1500, null]])
+        assert.equal(companionQuery(null, live, 'my_combat', {instance: 'Elsewhere'}, death.at + 60, {encounters: []}).recentDeaths, undefined)
+      }
       assert.deepEqual(data(character.sections), expected, scenario)
       const recipes = data(raw.recipes)
       for (const key of Object.keys(recipes)) if (key.startsWith('!FLK2:')) delete recipes[key]
@@ -197,6 +209,12 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         assert.deepEqual(result.encounters[0].threat, {maxPct: 100, aggroCount: 2, samples: 5})
       }
       if (scenario === 'replicate') assert.equal(market.scans.fixture.ahScan.data.items.length, 1000)
+      if (scenario === 'summary') {
+        const {ahScan, ahScanNeutral} = market.scans.fixture
+        assert.deepEqual(ahScan.data.items, [[301, 95, 0, 2, 95, []]])
+        assert.equal(ahScanNeutral.data.items.length, 5000)
+        assert.deepEqual(ahScanNeutral.data.items.at(-1), [8000, 5000, 0, 2, 5000, []])
+      }
       if (scenario === 'replicate-logout') assert.deepEqual(market.scans.fixture.ahScan.data.items.map(row => row[0]), [204])
       if (scenario === 'ah') assert.equal(market.scans.fixture.ahScanNeutral.data.market, 'neutral')
     }

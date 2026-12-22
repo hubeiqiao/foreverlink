@@ -32,6 +32,8 @@ const liveFresh = 5_000
 const pullBudget = 2500
 const reconnectWait = 2100 // One normal 1–2 s retry, inside the existing tool deadline.
 const recentContact = 45_000
+// Helpers ping every 15 s and give up after 23 s. Allow one lost ping and scheduling delay.
+const socketSilence = 40_000
 // The candidate budget from the latency audit; keep the full deadline while measuring late successes.
 const livePullTarget = 600
 const recentQuestion = 15 * 60_000
@@ -162,7 +164,7 @@ export class CloudAccount extends DurableObject {
   // still answers; its capture is newer than anything stored and must not be dropped.
   #latePulls = new Map()
   #lastCombatCheck
-  #craftBackoff
+  #pullBackoff
   #exempt
   #recentReads = new Map()
   #quotaSamples = new Map()
@@ -746,7 +748,7 @@ export class CloudAccount extends DurableObject {
     const foreground = this.#reconnect || (this.#pull && !this.#pull.background)
     this.#disconnect(true)
     // Keep timeout deduplication on the same socket, but let a retry join the replacement.
-    for (const entry of this.#recentReads.values()) if (entry.timedOut) entry.disconnected = true
+    for (const entry of this.#recentReads.values()) if (entry.unanswered) entry.disconnected = true
     const {0: client, 1: server} = new WebSocketPair()
     const session = random(12)
     const renewal = this.#renew(req, account, hash)
@@ -808,6 +810,22 @@ export class CloudAccount extends DurableObject {
     return this.#reconnect.promise
   }
 
+  // The runtime answers helper pings without waking this object and keeps the time of the last one.
+  lastPing(socket) { return this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() }
+
+  // No recorded ping proves nothing, so that socket is still asked.
+  #silent(socket) {
+    const pinged = this.lastPing(socket)
+    return pinged !== undefined && Date.now() - Math.max(pinged, this.#usage().lastSocketAt ?? 0) > socketSilence
+  }
+
+  // Answer from the dated capture now, and let the next connection refresh it.
+  #unasked(outcome) {
+    const usage = this.#usage()
+    if (!usage.reconnectPending) this.#kv.put('usage', {...usage, lastQuestion: Date.now(), reconnectPending: true})
+    return {outcome, unanswered: true}
+  }
+
   async #freshLive(name) {
     if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
     let socket = this.#openSocket()
@@ -816,10 +834,9 @@ export class CloudAccount extends DurableObject {
     if (age <= liveFresh) return {outcome: socket ? 'fresh' : 'no_socket'}
     // A burst of different recipe queries otherwise waits 2.5 s on the same
     // unresponsive socket each time. Reuse the dated capture for one retry window.
-    const craft = name === 'craft_plan' && Number.isFinite(age)
-    if (craft && socket && !this.#pull && this.#craftBackoff?.socket === socket && this.#craftBackoff.until > Date.now()) {
-      return {outcome: 'backoff'}
-    }
+    const held = Number.isFinite(age) && socket && !this.#pull
+    if (held && this.#silent(socket)) return this.#unasked('silent')
+    if (held && this.#pullBackoff?.socket === socket && this.#pullBackoff.until > Date.now()) return this.#unasked('backoff')
     const started = performance.now()
     const deadline = this.#pull?.deadline ?? this.#reconnect?.deadline ?? Date.now() + pullBudget
     let status = 'no_socket'
@@ -837,7 +854,7 @@ export class CloudAccount extends DurableObject {
       if (replacement === socket) break
       socket = replacement
     }
-    if (craft && status === 'timeout') this.#craftBackoff = {socket, until: Date.now() + readRetryWindow}
+    if (status === 'timeout') this.#pullBackoff = {socket, until: Date.now() + readRetryWindow}
     const waitMs = performance.now() - started
     // A reply the account refused (an outdated capture, another character, a quota) is not a timeout.
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
@@ -1069,7 +1086,7 @@ export class CloudAccount extends DurableObject {
     const recovered = usage.uploadFailure?.path === path
     if (recovered) delete usage.uploadFailure
     this.#recentReads = new Map()
-    if (kind === 'snapshot' || path === '/live') this.#craftBackoff = undefined
+    if (kind === 'snapshot' || path === '/live') this.#pullBackoff = undefined
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
     if (final || !account.lastUpload || Date.now() - account.lastUpload >= uploadFreshnessInterval ||
         (label !== undefined && (!account.saved || account.label !== label))) {
@@ -1215,6 +1232,7 @@ export class CloudAccount extends DurableObject {
         if (entry) {
           entry.disconnected = pull.outcome === 'no_socket'
           entry.reconnecting = pull.reconnecting
+          entry.unanswered = pull.timedOut || pull.unanswered
         }
         metric?.pull(pull)
         if (pull.timedOut) {

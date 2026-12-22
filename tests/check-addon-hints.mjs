@@ -227,6 +227,26 @@ test('depth comes from an Auctionator full scan and a missing recipe capture jus
   assert.equal(read('professions').addonHint?.action, 'capture')
   assert.match(read('craft_plan', cost).addonHint.step, /profession window/i)
 })
+test('a quick Auctionator scan and an addon that cannot read it each get their own step', () => {
+  const {read, input, char, sections, seen, scan} = sample()
+  seen('Auctionator')
+  const client = input.live.characters[char.id].client ??= {data: {}}
+  for (const [version, old] of [['0.4.50', true], ['0.4.51', false]]) {
+    client.data = {...client.data, version}
+    const {step} = read('price', price).addonHint
+    assert.equal(/cannot read Auctionator's default quick scan/.test(step), old, version)
+    assert.equal(/alternate slower scan mode/.test(step), old, version)
+    assert.match(step, /full scan.*close/i)
+    assert.doesNotMatch(step, /helper/i)
+  }
+  scan()
+  const live = input.live.characters[char.id].sections
+  const items = live.ahScan.data.items
+  live.ahScan = {...live.ahScan, data: {...live.ahScan.data, items: items.map(([id, low,, total]) => [id, low, 0, total, low, []])}}
+  const hint = read('craft_plan', {...cost, quantity: 500}).addonHint
+  assert.equal(hint?.action, 'capture')
+  assert.match(hint.step, /only the lowest price and total quantity.*alternate slower scan mode/)
+})
 test('missing context readers, static modules and Hunter reference data are specific to their views', () => {
   const {read, char, snapshot, sections} = sample()
   char.context = {saved_at: {}}

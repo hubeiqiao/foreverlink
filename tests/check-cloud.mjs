@@ -207,6 +207,12 @@ const options = {
           this.reconnectBudget = budget
           return super.liveReconnectDeadline(finish, budget)
         }
+        lastPing(socket) {
+          const at = super.lastPing(socket)
+          return at && at - (this.pingAge ?? 0)
+        }
+        fixtureHeard() { return super.lastPing(this.ctx.getWebSockets()[0]) ?? null }
+        fixturePingAge(ms) { this.pingAge = ms }
         fixtureDeadlines() {
           return {waits: this.reconnects ?? 0, wait: this.reconnectBudget, pull: this.pullBudget}
         }
@@ -6616,4 +6622,76 @@ await test('a helper handoff keeps each character\'s own live record, bank and m
   // A newly opened bank replaces the kept read.
   assert.equal((await live(base + 80, 'char-a', 'Hunter', 111)).status, 204)
   assert.deepEqual((await ask('character', {view: 'detail', section: 'bank'})).bank.items.map(row => row.id), [111])
+}))
+
+const silentViews = ['status', 'detail', 'talents', 'overview']
+async function silentHelper(f) {
+  const owner = await f.signUp()
+  const tokens = await f.link(owner, await (await f.register(callbacks[0])).json())
+  const doc = at => ({version: 1, updatedAt: at, heartbeat: {at, gameRunning: true},
+    currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+  const at = Math.floor(Date.now() / 1000) - 600
+  assert.equal((await f.put('/live', owner.upload_token, doc(at))).status, 204)
+  const connect = async () => {
+    const pulls = []
+    const {webSocket: socket} = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+    socket.addEventListener('message', ({data}) => { if (data !== 'pong') pulls.push(JSON.parse(data)) })
+    socket.accept()
+    return {socket, pulls}
+  }
+  const ask = async view => {
+    const started = Date.now()
+    const {result} = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view}})).json()
+    return {ms: Date.now() - started, text: JSON.stringify(result.structuredContent)}
+  }
+  return {owner, doc, at, connect, ask, stub: await f.account(owner.account_id)}
+}
+const until = async check => {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(check())
+}
+await test('different questions to a silent helper wait once, and its late answer ends the pause', () => runtime(async f => {
+  const {doc, at, connect, ask} = await silentHelper(f)
+  const {socket, pulls} = await connect()
+  const answers = []
+  for (const view of silentViews) answers.push(await ask(view))
+  assert.ok(answers[0].ms >= 2300, 'the first question waits for the helper')
+  assert.ok(answers.slice(1).every(({ms}) => ms < 1000), JSON.stringify(answers.map(a => a.ms)))
+  assert.equal(pulls.filter(p => p.type === 'pull').length, 1)
+  assert.ok(answers[0].text.includes(new Date(at * 1000).toISOString().slice(0, 16)), 'the stored capture keeps its date')
+  const totals = {}
+  for (const {outcome, calls} of await pullRows(f, 4)) totals[outcome] = (totals[outcome] ?? 0) + calls
+  assert.deepEqual(totals, {timeout: 1, backoff: 3})
+  // The late capture is stored, so the next stale question asks the helper again.
+  socket.send(JSON.stringify({type: 'live', id: pulls[0].id, doc: doc(at + 60)}))
+  await until(() => pulls.some(p => p.type === 'ack'))
+  await ask('talents')
+  assert.equal(pulls.filter(p => p.type === 'pull').length, 2)
+  socket.close()
+}, {}, quotaUsageBindings))
+await test('a helper that stopped pinging is not waited for, and its reconnect refreshes at once', () => runtime(async f => {
+  const {connect, ask, stub} = await silentHelper(f)
+  const {socket, pulls} = await connect()
+  assert.equal(await stub.fixtureHeard(), null)
+  socket.send('ping')
+  for (let i = 0; i < 100 && await stub.fixtureHeard() === null; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(await stub.fixtureHeard())
+  await stub.fixturePingAge(60_000)
+  for (const view of ['status', 'talents']) assert.ok((await ask(view)).ms < 1000)
+  assert.equal(pulls.length, 0)
+  assert.deepEqual([...new Set((await pullRows(f, 2)).map(row => row.outcome))], ['silent'])
+  await stub.fixturePingAge(0)
+  const next = await connect()
+  await until(() => next.pulls.some(p => p.type === 'pull'))
+  next.socket.close()
+}, {}, quotaUsageBindings))
+await test('a helper with a recent ping is still asked', () => runtime(async f => {
+  const {connect, ask, stub} = await silentHelper(f)
+  const {socket, pulls} = await connect()
+  socket.send('ping')
+  for (let i = 0; i < 100 && await stub.fixtureHeard() === null; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  await stub.fixturePingAge(30_000)
+  await ask('status')
+  assert.equal(pulls.filter(p => p.type === 'pull').length, 1)
+  socket.close()
 }))

@@ -1,4 +1,4 @@
-import {fullScan} from './live-tools.mjs'
+import {fullScan, loadedAddonVersion, summaryScan} from './live-tools.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
@@ -77,6 +77,13 @@ function summary(seen, observed) {
 }
 
 const scanStep = 'Run a full scan in the auction house, then close the auction house window.'
+const alternateScan = 'In Auctionator\'s options under Advanced, turn on "Use alternate slower scan mode by default" (默认使用较慢的备用扫描模式)'
+const depthStep = 'The last scan was Auctionator\'s quick scan, which has only the lowest price and total quantity. For the quantity at each price: ' +
+  alternateScan + ', run a full scan, then close the auction house window.'
+// Addons before 0.4.51 cannot read Auctionator's default quick scan, so a plain full scan would never arrive.
+export const scanStepFor = version => version && version.localeCompare('0.4.51', 'en', {numeric: true}) < 0
+  ? `The loaded ForeverLink addon is ${version}, which cannot read Auctionator's default quick scan. Update the ForeverLink addon to 0.4.51 or later and /reload. Or: ${alternateScan}. Then run a full scan and close the auction house window.`
+  : scanStep
 const questStep = 'Log in on this character with Questie enabled and /reload.'
 const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
 const attuneStep = 'Open Attune on this character and /reload.'
@@ -129,10 +136,13 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
     // A scan without a listing isn't evidence of a missing addon.
     if (scan(house) || populated(snapshot.markets?.[char.market]) ||
         priceSections.some(key => sections?.[key]?.data?.prices?.some(p => p.min > 0))) return
-    need('Auctionator', scanStep)
+    need('Auctionator', scanStepFor(loadedAddonVersion(current)))
   }
   // ForeverLink 0.4.32 records an Auctionator full scan directly; DungeonsForeverProf is only an alternative.
-  const depth = () => { if (!scan('faction')) need('Auctionator', scanStep) }
+  const depth = () => {
+    if (!scan('faction')) need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    else if (summaryScan(fullScan(current, snapshot, char, 'faction'))) capture('Auctionator', depthStep)
+  }
   const ledger = () => {
     const data = context?.ledger
     if (!data?.entries?.length && !data?.observed_from && !data?.unreadable_archives)

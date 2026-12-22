@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.50"
+local VERSION = "0.4.51"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -223,60 +223,63 @@ local supplementFields = {
   guildbank = {"guild", "viewableTabs", "tabs"},
   bank = {"emptySlots"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
-  encounterEnd = {"id"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
+  encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
 }
--- Pack repeated fields by position. Only include the columns missing from older auction rows.
--- A missing optional value differs from false (e.g. an incomplete challenge).
-local function packRows(rows, columns, criteria)
-  if not rows then return nil end
-  local out = {}
-  for i, row in ipairs(rows) do
-    local values = {}
-    for j, field in ipairs(columns) do
-      local value = row[field]
-      if field == "criteria" then value = packRows(value, criteria) end
-      if value == nil then value = jsonNull end
-      values[j] = value
+local packSupplement
+do
+  -- Pack repeated fields by position. Only include the columns missing from older auction rows.
+  -- A missing optional value differs from false (e.g. an incomplete challenge).
+  local function packRows(rows, columns, criteria)
+    if not rows then return nil end
+    local out = {}
+    for i, row in ipairs(rows) do
+      local values = {}
+      for j, field in ipairs(columns) do
+        local value = row[field]
+        if field == "criteria" then value = packRows(value, criteria) end
+        if value == nil then value = jsonNull end
+        values[j] = value
+      end
+      while values[#values] == jsonNull do values[#values] = nil end
+      out[i] = values
     end
-    while values[#values] == jsonNull do values[#values] = nil end
-    out[i] = values
+    return out
   end
-  return out
-end
 
-local function packSupplement(key, extra)
-  if key == "legacyChallenges" then
-    extra.items = packRows(extra.items, {"id", "completed", "criteriaCount", "criteria", "date", "accountWide", "wasEarnedByMe"},
-      {"i", "done", "have", "need", "id"})
-  elseif key == "achievements" then
-    extra.open = packRows(extra.open, {"id", "name", "category", "done", "total", "criteria", "criteriaTruncated"},
-      {"name", "have", "need"})
-  elseif key == "auctionResults" then
-    extra.items = packRows(extra.items, {"item", "at", "status", "pricePaid", "deliveredAt"})
-  elseif key == "exploration" then
-    extra.zones = packRows(extra.zones, {"mapID", "artID", "explored"})
-    -- Overlay IDs are sorted and often consecutive. Keep the native list untouched.
-    for _, zone in ipairs(extra.zones) do
-      local gaps, previous = {}, 0
-      for i, id in ipairs(zone[3]) do gaps[i], previous = id - previous, id end
-      zone[3] = gaps
+  function packSupplement(key, extra)
+    if key == "legacyChallenges" then
+      extra.items = packRows(extra.items, {"id", "completed", "criteriaCount", "criteria", "date", "accountWide", "wasEarnedByMe"},
+        {"i", "done", "have", "need", "id"})
+    elseif key == "achievements" then
+      extra.open = packRows(extra.open, {"id", "name", "category", "done", "total", "criteria", "criteriaTruncated"},
+        {"name", "have", "need"})
+    elseif key == "auctionResults" then
+      extra.items = packRows(extra.items, {"item", "at", "status", "pricePaid", "deliveredAt"})
+    elseif key == "exploration" then
+      extra.zones = packRows(extra.zones, {"mapID", "artID", "explored"})
+      -- Overlay IDs are sorted and often consecutive. Keep the native list untouched.
+      for _, zone in ipairs(extra.zones) do
+        local gaps, previous = {}, 0
+        for i, id in ipairs(zone[3]) do gaps[i], previous = id - previous, id end
+        zone[3] = gaps
+      end
+    elseif key == "hello" then
+      local names, bits = {}, {}
+      for name in pairs(extra.caps) do names[#names + 1] = name end
+      table.sort(names)
+      for i, name in ipairs(names) do bits[i] = extra.caps[name] and "1" or "0" end
+      extra.caps = table.concat(bits)
     end
-  elseif key == "hello" then
-    local names, bits = {}, {}
-    for name in pairs(extra.caps) do names[#names + 1] = name end
-    table.sort(names)
-    for i, name in ipairs(names) do bits[i] = extra.caps[name] and "1" or "0" end
-    extra.caps = table.concat(bits)
   end
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -294,7 +297,7 @@ local function supplement(kind, payload, now, targets)
   -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
   -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
-    or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello"
+    or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -369,6 +372,64 @@ local function api(fn, ...)
   -- Keep nil holes, including GetItemInfo's bind type and set ID at positions 14 and 16.
   local ok, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p = pcall(fn, ...)
   if ok then return a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p end
+end
+
+-- What hit the player before each death, from the client's own death recap. The client hides it until
+-- combat ends, so retry for five minutes. Only creature names are kept, never another player's.
+local function recordDeath()
+  local at, tries = time(), 0
+  local zone, instance, kind = GetRealZoneText and GetRealZoneText(), GetInstanceInfo()
+  local boss = IsEncounterInProgress and IsEncounterInProgress()
+  local function plain(v, want)
+    if issecretvalue and issecretvalue(v) then error("restricted") end
+    if type(v) == want then return v end
+  end
+  local function clip(v)
+    v = plain(v, "string")
+    if v and v ~= "" and #v <= 96 then return v end
+  end
+  local function read()
+    local events = C_DeathRecap.GetRecapEvents()
+    if type(events) ~= "table" then return end
+    local rows = {}
+    for _, e in ipairs(events) do
+      local stamp = plain(e.timestamp, "number")
+      -- Skip an earlier death's recap that is still the newest one.
+      if stamp and math.abs(stamp - at) <= 15 then
+        local guid = plain(e.sourceGUID, "string") or ""
+        local creature = guid:find("^Creature%-") or guid:find("^Vehicle%-")
+        rows[#rows + 1] = {stamp = stamp, id = plain(e.spellId, "number"), spell = clip(e.spellName),
+          env = clip(e.environmentalType), by = creature and clip(e.sourceName) or nil,
+          player = guid:find("^Player%-") and true or nil, amount = plain(e.amount, "number"),
+          overkill = plain(e.overkill, "number"), hp = plain(e.currentHP, "number")}
+        local row = rows[#rows]
+        if row.overkill and row.overkill <= 0 then row.overkill = nil end
+      end
+    end
+    if #rows == 0 then return end
+    table.sort(rows, function(a, b) return a.stamp > b.stamp end)
+    local last = rows[1].stamp
+    for i = #rows, 1, -1 do
+      if i > 8 then rows[i] = nil else rows[i].before, rows[i].stamp = last - rows[i].stamp, nil end
+    end
+    return rows, plain(C_DeathRecap.GetRecapMaxHealth and C_DeathRecap.GetRecapMaxHealth(), "number")
+  end
+  local function attempt()
+    tries = tries + 1
+    local ok, hits, maxHealth
+    if not api(InCombatLockdown) then ok, hits, maxHealth = pcall(read) end
+    if not (ok and hits) then
+      if tries < 100 then C_Timer.After(3, attempt) end
+      return
+    end
+    local list = chardb.deaths or {}
+    chardb.deaths = list
+    table.insert(list, 1, {at = at, zone = zone, instance = kind ~= "none" and instance or nil,
+      boss = boss and true or false, maxHealth = maxHealth, hits = hits})
+    while #list > 1 and (#list > 10 or #json(list) > 10000) do list[#list] = nil end
+    supplement("deaths", {list = list}, time(), activeSinks())
+  end
+  if C_DeathRecap and C_DeathRecap.GetRecapEvents then C_Timer.After(1, attempt) end
 end
 
 local function itemIDFromLink(link)
@@ -2320,6 +2381,7 @@ do
         scan.unresolved = unresolved > 0 and unresolved or nil
         scan.at, scan.byID, scan.pending = time(), nil, nil
         v.ready = scan
+        v.fullAt = scan.at
       end
     end
     local function step()
@@ -2335,7 +2397,65 @@ do
     C_Timer.After(0, step)
   end
 
+  -- Auctionator's default full scan browses every item instead of downloading every listing. Its completed
+  -- result has the lowest unit price and total quantity per item, so slot 3 (units at the lowest price) is
+  -- 0 for unknown and there are no price levels. A listing scan from the last 15 minutes says more: keep it.
+  function auctionScan.summary(rows)
+    local v = visit
+    if not openAuction or not v or v.reading or type(rows) ~= "table" then return end
+    if not db.sinks.clog or not (C_Log and C_Log.LogMessage) then return end
+    if v.fullAt and time() - v.fullAt < 900 then return end
+    local scan, byID, index, total = {items = {}, ref = {}}, {}, 1, #rows
+    v.reading = scan
+    local function slice()
+      for i = index, math.min(index + 499, total) do
+        local row = rows[i]
+        local id = type(row) == "table" and type(row.itemKey) == "table" and row.itemKey.itemID
+        local price, count = row and row.minPrice, row and row.totalQuantity
+        if positive(id) and positive(price) and positive(count) then
+          local item = byID[id]
+          if not item then
+            item = {id, price, 0, 0, price, {}}
+            byID[id], scan.items[#scan.items + 1] = item, item
+          end
+          -- Item variants (suffixes, item levels) share one row, as in a listing scan.
+          if price < item[2] then item[2], item[5] = price, price end
+          item[4] = item[4] + count
+        end
+        index = i + 1
+      end
+      if index <= total then return true end
+      if #scan.items > 0 then
+        scan.at = time()
+        v.ready = scan
+      end
+    end
+    local function step()
+      if v.reading ~= scan then return end
+      local ok, more = pcall(slice)
+      if ok and more then
+        C_Timer.After(0, step)
+      else
+        v.reading = nil
+        pcall(finish, v)
+      end
+    end
+    C_Timer.After(0, step)
+  end
+
+  -- Listen once for the end of that scan. An error here would interrupt Auctionator, so none may escape.
+  local listening
+  local function listen()
+    local bus = Auctionator and Auctionator.EventBus
+    local done = bus and Auctionator.IncrementalScan and Auctionator.IncrementalScan.Events
+      and Auctionator.IncrementalScan.Events.ScanComplete
+    if listening or not done then return end
+    listening = true
+    bus:Register({ReceiveEvent = function(_, _, rows) pcall(auctionScan.summary, rows) end}, {done})
+  end
+
   function auctionScan.open(v)
+    pcall(listen)
     if visit then -- a new visit cannot safely resume an earlier visit's buffer
       visit.reading = nil
       finish(visit)
@@ -4051,6 +4171,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if type(arg1) == "number" and type(level) == "number" then emit("played", { totalSeconds = arg1, levelSeconds = level }) end
   elseif event == "PLAYER_DEAD" then
     emit("death", { at = time() }, true)
+    pcall(recordDeath)
   elseif event == "CHAT_MSG_MONEY" then
     local copper = ownLootMoney(arg1)
     if copper then emit("moneyLoot", { copper = copper, at = time() }, true) end
