@@ -3,9 +3,9 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.54"
+local VERSION = "0.4.55"
 local PREFIX = "FLK1"
-local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
+local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
 local seq = 0
 local lastHash = {}
@@ -158,15 +158,6 @@ sinks.console = function(line)
   return true
 end
 
--- Sends a whisper to your own character. Server traffic, so it is never on
--- unless you enable it with /flk sink whisper.
-sinks.whisper = function(line)
-  if type(SendChatMessage) ~= "function" then return false end
-  local me = UnitName("player")
-  if not me then return false end
-  SendChatMessage(line, "WHISPER", nil, me)
-  return true
-end
 
 local function activeSinks()
   local list = {}
@@ -208,7 +199,7 @@ local function publish(kind, body, now, targets)
   seq = seq + 1
   local written = true
   for _, sinkName in ipairs(targets) do
-    local list = chunks(body, sinkName == "whisper" and 200 or CHUNK)
+    local list = chunks(body, CHUNK)
     for part, chunk in ipairs(list) do
       if not writePart(sinkName, seq, kind, part, #list, now, chunk) then written = false end
     end
@@ -3982,7 +3973,15 @@ function combatLog.update(recheck)
   local want = db.combatlog and (itype == "party" or itype == "raid") or false
   if (combatLog.settled == want or combatLog.retrying) and not recheck then return end
   combatLog.settled = nil
-  if not want then combatLog.announce = nil end
+  if not want then combatLog.announce, combatLog.confirmed = nil, nil end
+  if want then
+    -- It was on during this visit and somebody switched it off. Leave it off until the player asks.
+    if combatLog.confirmed and combatLog.read() == false then
+      combatLog.stopped, combatLog.confirmed, db.combatOwned = true, nil, nil
+      if type(addon) == "table" and addon.notice then addon.notice("logOff") end
+    end
+    if combatLog.stopped then combatLog.settled = want; return end
+  end
   if want or db.combatOwned then
     local on = combatLog.read()
     if on ~= nil and (on and true or false) ~= want then
@@ -3999,7 +3998,7 @@ function combatLog.update(recheck)
       end
       return
     end
-    combatLog.announce = nil
+    combatLog.announce, combatLog.confirmed = nil, want or nil
   end
   combatLog.settled = want
 end
@@ -4008,6 +4007,7 @@ if type(addon) == "table" then
   function addon.combatLogEnabled(value)
     if value ~= nil then
       db.combatlog, combatLog.announce = value and true or false, value or nil
+      combatLog.stopped, combatLog.confirmed = nil, nil
       combatLog.update(true)
     end
     return db.combatlog
@@ -4053,7 +4053,6 @@ local function probe(announce)
   if C_Log and C_Log.LogMessage then pcall(C_Log.LogMessage, mark("clog-nopad")) end
   if db.sinks.chat then writeLine("chat", mark("chat")) end
   for _, name in ipairs({ "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
-  if db.sinks.whisper then writeLine("whisper", mark("whisper")) end
   C_Timer.After(10, function() writeLine("clog", mark("clog-padded")) end)
   if announce then print("|cff88ccffForeverLink|r probe sent: " .. token) end
 end
@@ -4178,6 +4177,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     ForeverLinkCharDB = ForeverLinkCharDB or {}
     db, chardb = ForeverLinkDB, ForeverLinkCharDB
     db.sinks = db.sinks or { clog = true }
+    -- Removed in 0.4.55: records were never meant to travel as chat.
+    db.sinks.whisper = nil
+    if not next(db.sinks) then db.sinks.clog = true end
     if db.combatlog == nil then db.combatlog = true end
     pcall(frame.watchPosts)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
@@ -4311,7 +4313,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
-      -- Another addon, /combatlog or a refused call can leave the log off. A boss pull is the last chance.
+      -- A refused call can leave the log off. A boss pull is the last chance.
       combatLog.announce = true
       combatLog.update(true)
       threat = type(UnitDetailedThreatSituation) == "function" and type(arg1) == "number"
@@ -4450,7 +4452,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | ask | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | ask | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(combatLog.read()))
     print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
       or "Questions or bugs? GitHub or X @hubeiqiao")

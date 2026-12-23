@@ -18,6 +18,7 @@ local TEXT = {
     improve = { "装备和补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
     log = { "战斗记录没开，AI 没法复盘 BOSS 战。%s", "点这里打开" },
     logOn = "战斗记录刚才关着，已经打开。",
+    logOff = "战斗记录已被关掉，不会再自动打开。想再开，去 /flk settings。",
   },
   en = {
     prefix = "|cff88ccffForeverLink|r: ", title = "Ask your AI", paste = ", then paste it into your AI",
@@ -27,6 +28,7 @@ local TEXT = {
     improve = { "Is your gear and food ready? %s and let your AI price what is missing.", "Copy the question" },
     log = { "Combat logging is off, so your AI can’t review boss fights. %s", "Turn it on" },
     logOn = "Combat logging was off. It is on now.",
+    logOff = "Combat logging was switched off, so ForeverLink will leave it off. To turn it back on: /flk settings.",
   },
 }
 

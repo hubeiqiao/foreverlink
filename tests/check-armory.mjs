@@ -58,7 +58,7 @@ const good = respond(html())
 test('fetches the official locale and extracts only normalized JSON', async () => {
   const result = await fetchArmory({...link, slug: 'Testy-Fixturewood'}, async (url, options) => {
     assert.equal(String(url), 'https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/character/testy-fixturewood')
-    assert.match(new Headers(options.headers).get('User-Agent'), /Mozilla/)
+    assert.match(new Headers(options.headers).get('User-Agent'), /^ForeverLink/)
     assert.equal(options.method, 'GET')
     assert.equal(options.redirect, 'manual')
     assert.ok(options.signal instanceof AbortSignal)

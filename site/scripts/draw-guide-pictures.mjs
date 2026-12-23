@@ -26,7 +26,7 @@ const download = {
 const ask = {
   en: ['ChatGPT', '<b>@ForeverLink</b> Which character can you see? Which gear has no enchant?',
     'read-only', 'updated 10 seconds ago', 'No enchant: gloves and boots.'],
-  zh: ['豆包 · 工作', '你能看到我的哪个角色？什么时候更新的？<br>哪几件装备没附魔？',
+  zh: ['ChatGPT', '<b>@ForeverLink</b> 你能看到我的哪个角色？<br>哪几件装备没附魔？',
     '只读', '10 秒前更新', '有两件装备没附魔：手套和靴子。'],
 }
 const listing = `<style>
@@ -51,6 +51,7 @@ const pictures = {
   // The page crops this one to the panel (see .crop-ask).
   ask: lang => {
     const [app, question, mode, updated, answer] = ask[lang]
+    const who = lang === 'zh' ? '你的角色' : 'Your character'
     return `<style>
     .panel { left: 92px; top: 70px; width: 840px; height: 372px; padding: 22px 30px; font-size: 32px; }
     .app { color: #c8c8c8; font-size: 28px; font-weight: 600; }
@@ -59,7 +60,7 @@ const pictures = {
     .linked { display: inline-block; margin-bottom: 10px; padding: 2px 18px; border: 2px solid #8b6d35; border-radius: 40px; background: #3a2f1c; color: #ffdf8f; font-size: 28px; }
     .who { color: #ffdf8f; font-weight: 700; }
     </style><div class="panel"><p class="app">${app}</p><p class="question">${question}</p>
-    <p class="linked">✓ ForeverLink · ${mode}</p><p><span class="who">Demohunter</span> · ${updated}</p><p>${answer}</p></div>`
+    <p class="linked">✓ ForeverLink · ${mode}</p><p><span class="who">${who}</span> · ${updated}</p><p>${answer}</p></div>`
   },
   // The home page crops this one to the wordmark and button (see .scene-download).
   download: lang => {

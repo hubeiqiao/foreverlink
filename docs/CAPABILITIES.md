@@ -12,7 +12,7 @@ This reference covers ForeverLink addon 0.4.10. The original channel notes date 
 | `Logs/WoWChatLog.txt` | Source: buffered until close on Classic-family clients unless toggled | Community reports (dustinlyons/nixos-config, BabelChat). Only used for the probe | Blizzard feature |
 | SavedVariables (BagBrother, Questie, Auctionator, ForeverLink) | No: written only at /reload, logout or exit | Verified (existing prototype) | Normal addon storage |
 | Official Armory page `/{en-us,en-gb}/forever/{us,eu}/armory/character/{name-surname}` | No: Blizzard updates it after logout | Checked 2026-12-08: the public page embeds `characterProfileInitialState` with gear, talents, stats and professions. Missing or unlisted characters answer HTTP 500 | Public Blizzard page; robots.txt disallows only login. Read only for the one linked character, on request, at most once every 30 minutes per account |
-| Battle.net Game Data / Profile API | n/a | The `profile-forever-{region}` namespace needs client credentials and its realmless character route was reported as not routed | Official, but not used |
+| Battle.net Game Data / Profile API | n/a | The `profile-forever-{region}` namespace needs client credentials and its realmless character route was reported as not routed | Official. Only ForeverLink Cloud uses it, for public auction data, kept at most 30 days |
 | Pixel strip, OCR, memory, input automation | Excluded | | Excluded by the brief |
 
 ## Fields

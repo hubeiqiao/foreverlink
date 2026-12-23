@@ -242,7 +242,7 @@ const en = {
     local: 'Local only', localLine: 'For Claude Desktop, Claude Code, Codex or Cursor.', localAction: 'Local setup in the README',
   },
   footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [REPO, 'GitHub']],
-  footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
+  footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft names, icons and images belong to Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
     ['What is ForeverLink?', 'ForeverLink connects WoW Forever to AI apps. An in-game addon records your own character, the ForeverLink client on your Windows PC or Mac passes it on, and an MCP connector lets ChatGPT, Claude, Gemini, Grok and other AI assistants read your gear, bags, gold, quests, professions, auctions and raid readiness. It gives your assistant read-only access to your character.'],
@@ -260,7 +260,7 @@ const en = {
 const zh = {
   lang: 'zh-CN', path: '/zh', other: {path: '/', label: 'EN', lang: 'en'},
   title: 'ForeverLink：《魔兽世界：无限》AI 插件，让 ChatGPT、豆包读懂你的角色',
-  description: 'ForeverLink 是免费开源的《魔兽世界：无限》插件和客户端，让 ChatGPT、豆包、Kimi 工作、Claude 根据你的角色数据规划赚金币、复盘首领战、准备团本。只读，近实时。',
+  description: 'ForeverLink 是免费开源的《魔兽世界：无限》插件和客户端，让 ChatGPT、豆包、Kimi 工作、Claude 根据你的角色数据分析该卖什么、复盘首领战、准备团本。只读，近实时。',
   definition: 'ForeverLink 是免费开源的《魔兽世界：无限》插件和桌面客户端，让 ChatGPT、豆包、Claude 等 AI 应用只读访问你角色的装备、背包、金币、任务和专业技能。',
   nav: [['/zh/guide#addon', '下载插件'], ['/zh/guide', '教程'], ['#hosting', '自部署'], ['#faq', '问答']],
   navCta: '连接',
@@ -370,7 +370,7 @@ const zh = {
     local: '纯本地', localLine: '适合 Claude Desktop、Claude Code、Codex 或 Cursor。', localAction: '查看本地配置和命令',
   },
   footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [REPO, 'GitHub']],
-  footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
+  footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。魔兽世界的名称、图标和画面归暴雪娱乐所有。',
   faqTitle: '常见问题',
   faq: [
     ['ForeverLink 是什么？', 'ForeverLink 把《魔兽世界：无限》和 AI 应用连起来：游戏插件记录你自己的角色，电脑上的 ForeverLink 客户端负责转交，MCP 连接器让 ChatGPT、豆包、Kimi 工作、Claude 等 AI 助手读取你的装备、背包、金币、任务、专业技能、拍卖行和团本准备。助手对角色数据的访问是只读的。'],

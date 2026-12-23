@@ -39,8 +39,8 @@ MAIN_QUESTIONS = {
                 'and at what price?',
         'flip': 'What is worth flipping now? Check the trend, supply and official changes, then tell me how many '
                 'to buy and when to stop.',
-        'fight': 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, '
-                 'keybinds and pet?',
+        'fight': 'Review my last boss fight. Compared with my earlier pulls and best practice for my class and role, '
+                 'what should I change in my play and keybinds?',
         'improve': 'What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.',
         'wipe': 'I lead the raid. Review that wipe: how did the first player die, and which three things do we '
                 'change next pull?',
@@ -48,14 +48,10 @@ MAIN_QUESTIONS = {
     'zh': {
         'sell': '看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？',
         'flip': '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。',
-        'fight': '复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？',
+        'fight': '复盘我上一场 BOSS 战：和我之前几次、和本职业的最佳打法比，手法和键位该怎么改？',
         'improve': '我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？',
         'wipe': '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？',
     },
-}
-NO_PET = {
-    'en': 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation and keybinds?',
-    'zh': '复盘我上一场 BOSS 战：和我之前几次比，输出循环和键位该怎么改？',
 }
 QUESTION_ALLOWLIST = {
     'en': {
@@ -64,13 +60,13 @@ QUESTION_ALLOWLIST = {
             'Which of my recipes make the most money? Can I at least break even selling them to a vendor?',
             'What has sold on the auction house but not reached my mailbox yet?',
         ),
-        'Flip': (MAIN_QUESTIONS['en']['flip'], 'At my current pace, how long until I reach 900 gold?'),
+        'Flip': (MAIN_QUESTIONS['en']['flip'], 'At my current pace, how long until I can afford my mount?'),
         'My fight': (MAIN_QUESTIONS['en']['fight'], 'Is my talent build OK?'),
         'Improve': (
             MAIN_QUESTIONS['en']['improve'],
-            'Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, '
+            'Which of my gear still has no enchant? Which enchants are best value, '
             'and which auction house sells the materials cheapest?',
-            'How far am I in the Onyxia attunement chain, and where do I go next?',
+            'How far am I in my current quests, and where do I go next?',
         ),
         'Wipe review': (MAIN_QUESTIONS['en']['wipe'],),
     },
@@ -80,16 +76,17 @@ QUESTION_ALLOWLIST = {
             '我的配方里做哪些最赚钱？做出来卖商人能不能打平？',
             '拍卖行已经卖出去、还没到邮箱的有哪些？',
         ),
-        '倒卖': (MAIN_QUESTIONS['zh']['flip'], '按照我现在这个速度，多久能到 900 金币？'),
+        '倒卖': (MAIN_QUESTIONS['zh']['flip'], '按我现在攒钱的速度，多久买得起坐骑？'),
         '复盘自己': (MAIN_QUESTIONS['zh']['fight'], '我这个天赋可以的吧？'),
         '提升角色': (
             MAIN_QUESTIONS['zh']['improve'],
-            '明天开团，我靴子、披风、胸甲都还没附魔，上啥附魔最划算？材料去哪个拍卖行买最便宜？',
-            '黑龙门任务我做到哪里了，需要去哪里？',
+            '开团前看看我哪几件还没附魔，上什么最划算？材料去哪个拍卖行买最便宜？',
+            '我手上的任务做到哪里了，下一步去哪里？',
         ),
         '灭团复盘': (MAIN_QUESTIONS['zh']['wipe'],),
     },
 }
+USES = ('sell', 'flip', 'fight', 'improve', 'wipe')
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
 WHY = {
     'en': 'Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you '
@@ -268,12 +265,12 @@ class GuideTest(unittest.TestCase):
                     self.assertEqual(scenarios, list(range(len(pages) - 7, len(pages) - 2)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages],
-                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'] * 6)
-                    for i, (name, questions) in zip(scenarios, QUESTION_ALLOWLIST[lang].items()):
-                        self.assertEqual(pages[i], (f'ask-{lang}', questions[0], '\n'.join(questions)))
+                                          [f'{id}-{lang}' for id in expected | {'voice'}] + [f'ask-{use}-{lang}' for use in USES])
+                    for i, use, (name, questions) in zip(scenarios, USES, QUESTION_ALLOWLIST[lang].items()):
+                        self.assertEqual(pages[i], (f'ask-{use}-{lang}', questions[0], '\n'.join(questions)))
                         self.assertIn(f'tab\t{SCENARIO_HEADING[lang]}\t{name}\t', output)
                     _, heading, voice = VOICE[lang]
-                    self.assertEqual(pages[-2], (f'ask-{lang}', '', voice))
+                    self.assertEqual(pages[-2], (f'voice-{lang}', '', voice))
                     self.assertEqual(headings[-2], heading)
                     layout = [tuple(map(int, line.split('\t')[1:])) for line in output.splitlines()
                               if line.startswith('layout\t')]
@@ -297,8 +294,8 @@ class GuideTest(unittest.TestCase):
                     self.assertEqual(ask, ASK_BODY[lang])
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
                     self.assertEqual(intro.split('\n')[0], {
-                        'en': 'Make gold, review your fights and improve your character.',
-                        'zh': '让 AI 帮你赚金币、复盘战斗、提升角色。'}[lang])
+                        'en': 'Find out what to sell from your professions, stock and prices, review your fights and improve your character.',
+                        'zh': '让 AI 按你的专业、库存和行情分析该卖什么，也能复盘战斗、提升角色。'}[lang])
                     url = 'https://mcp.wowforeverlink.com/mcp'
                     chatgpt = bodies[f'chatgpt-{lang}']
                     self.assertIn('Connect', chatgpt)
@@ -422,7 +419,7 @@ class GuideTest(unittest.TestCase):
             header = art.read_bytes()
             width, height = int.from_bytes(header[12:14], 'little'), int.from_bytes(header[14:16], 'little')
             self.assertEqual((width, height), (1024, 512), art)
-            if name.rsplit('-', 1)[0] in {'ask', 'intro'}:
+            if name.startswith(('ask', 'intro', 'voice')):
                 self.assertEqual(header[2], 10, art)  # RLE true color
                 self.assertEqual(header[16:18], bytes((24, 0)), art)  # RGB, no alpha, bottom-left origin
 
@@ -474,7 +471,7 @@ class HintTest(unittest.TestCase):
                     boxes = [row[1:] for row in play(locale, scenario) if row[0] == 'box']
                     self.assertEqual([row[0] for row in boxes], ['wipe', 'fight', 'sell', 'improve'])
                     for kind, width, height, hint, question in boxes:
-                        wanted = NO_PET[lang] if scenario == 'priest' and kind == 'fight' else MAIN_QUESTIONS[lang][kind]
+                        wanted = MAIN_QUESTIONS[lang][kind]
                         self.assertEqual(question, wanted)
                         self.assertIn(key, hint)
                         # 40 px above the question, 36 px below it for the copy key.

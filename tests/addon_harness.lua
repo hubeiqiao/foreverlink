@@ -499,7 +499,7 @@ if scenario == "achievement-events" or scenario == "achievement-size" then
   function GetTime() return now - 1796400000 end
   if large then
     ForeverLinkDB = { sinks = { whisper = true } }
-    function SendChatMessage(line) lines[#lines + 1] = line end
+    function SendChatMessage() error("a record was sent as chat") end
   end
   function GetCategoryList()
     achievementScans = achievementScans + 1
@@ -1208,9 +1208,7 @@ if scenario == "craft-cooldowns" and arg[3] ~= "discovery" then
     recipes = {{id = 18560, name = "Mooncloth"}}}}}
   if arg[3] == "sinks" then
     ForeverLinkDB = {sinks = {clog = true, whisper = true}}
-    function SendChatMessage(line)
-      if line:find("!FLK2:craftCooldowns", 1, true) then f.whisper = true end
-    end
+    function SendChatMessage() f.whisper = true end
   end
   if arg[3] == "evidence" then
     f.bags, f.arcDuration, f.saltDuration = {15846}, 169200, 255600
@@ -2006,7 +2004,7 @@ if scenario == "craft-cooldowns" then
     end
     error("unfiltered cast registration")
   elseif mode == "sinks" then
-    assert(not f.whisper and observed:find("!FLK2:craftCooldowns", 1, true), "timer sent to optional whisper sink")
+    assert(not f.whisper and observed:find("!FLK2:craftCooldowns", 1, true), "a record was sent as chat")
     return
   elseif mode == "legionite" then
     assert(observed:find("1317279", 1, true), "learned Legionite missing after discovery")
@@ -3101,10 +3099,17 @@ if scenario == "combat-log" then
   calls = 0
   for _ = 1, 40 do fire("GROUP_ROSTER_UPDATE") end
   assert(calls == 0, "roster events in the raid asked the client " .. calls .. " times")
-  -- Another addon switches it off after a kill. The next pull switches it on again.
+  -- The player switches it off. Neither a pull nor a loading screen turns it back on.
   on, budget = false, 5
   fire("ENCOUNTER_START", 1084, "Fixture", 9, 40); drain()
-  assert(on, "logging stayed off for a boss pull")
+  assert(not on and not db.combatOwned, "a manual off was overridden by a boss pull")
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  place = "none"; fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  place, budget = "raid", 5; fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(not on, "a manual off was overridden on the next visit")
+  -- Asking for it in the settings turns it on again.
+  addon.combatLogEnabled(true); drain()
+  assert(on and db.combatOwned, "the setting did not turn logging back on")
   -- Refused on the way out: still switched off later, because the addon switched it on.
   place, budget = "none", 0
   fire("PLAYER_ENTERING_WORLD", false, false)

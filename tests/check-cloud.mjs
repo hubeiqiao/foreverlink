@@ -128,7 +128,7 @@ const options = {
         fixtureAuctionRetention(now) {
           const {sql} = this.ctx.storage
           const day = 86400000
-          for (const [days, daily] of [[8, 0], [8, 1], [91, 1]]) {
+          for (const [days, daily] of [[8, 0], [8, 1], [30, 1]]) {
             const at = now - days * day + daily
             sql.exec('INSERT INTO auction_snapshots VALUES (?, ?, NULL, ?)', at, at, daily)
             sql.exec("INSERT INTO auction_summaries VALUES (?, 9, 9, '[]')", at)
@@ -1370,7 +1370,7 @@ await runtime(async f => {
   await house.fixtureAuctionRetention(retentionAt)
   const retained = await readStorage()
   assert.ok(retained.snapshots.some(row => row.observed === retentionAt - 8 * day + 1))
-  assert.ok(!retained.snapshots.some(row => row.observed === retentionAt - 8 * day || row.observed === retentionAt - 91 * day + 1))
+  assert.ok(!retained.snapshots.some(row => row.observed === retentionAt - 8 * day || row.observed === retentionAt - 30 * day + 1))
   assert.equal(retained.summary.length, 3)
 }, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {
   durableObjects: auctionBindings,

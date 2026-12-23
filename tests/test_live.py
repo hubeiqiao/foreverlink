@@ -753,7 +753,7 @@ class LiveTest(unittest.TestCase):
         stress = uploaded()
         self.assertLessEqual(len(json.dumps(stress, ensure_ascii=False, separators=(',', ':')).encode()), 144 * 1024)
 
-    def test_large_achievement_record_reassembles_from_whisper_chunks(self):
+    def test_large_achievement_record_survives_a_saved_whisper_setting(self):
         lines = addon_lines('achievement-size')
         state = self.state_from(as_general_log(lines))
         data = state.data['characters']['id-Hunterx']['sections']['achievements']['data']

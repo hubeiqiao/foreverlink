@@ -27,9 +27,9 @@ local TALENT_QUESTION = {
   en = "Is my talent build OK?",
 }
 local VOICE = {
-  zh = { id = "voice", art = "ask", button = "打开图文教程", head = "边玩边语音问 ChatGPT",
+  zh = { id = "voice", button = "打开图文教程", head = "边玩边语音问 ChatGPT",
     body = "在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点语音按钮。回到游戏，问「" .. TALENT_QUESTION.zh .. "」" },
-  en = { id = "voice", art = "ask", button = "Open the setup guide", head = "Talk to ChatGPT while you play",
+  en = { id = "voice", button = "Open the setup guide", head = "Talk to ChatGPT while you play",
     body = "In ChatGPT on the web or desktop, start a chat, type @ and pick ForeverLink, then click the voice button. Back in WoW, ask “" .. TALENT_QUESTION.en .. "”" },
 }
 
@@ -43,29 +43,20 @@ local QUESTIONS = {
   zh = {
     sell = "看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？",
     flip = "现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。",
-    fight = "复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？",
-    fightNoPet = "复盘我上一场 BOSS 战：和我之前几次比，输出循环和键位该怎么改？",
+    fight = "复盘我上一场 BOSS 战：和我之前几次、和本职业的最佳打法比，手法和键位该怎么改？",
     improve = "我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？",
     wipe = "我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？",
   },
   en = {
     sell = "Look at my professions, my stock and both auction houses. What should I sell today, how many, and at what price?",
     flip = "What is worth flipping now? Check the trend, supply and official changes, then tell me how many to buy and when to stop.",
-    fight = "Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, keybinds and pet?",
-    fightNoPet = "Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation and keybinds?",
+    fight = "Review my last boss fight. Compared with my earlier pulls and best practice for my class and role, what should I change in my play and keybinds?",
     improve = "What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.",
     wipe = "I lead the raid. Review that wipe: how did the first player die, and which three things do we change next pull?",
   },
 }
-do
-  local class = UnitClass and select(2, UnitClass("player")) or "HUNTER"
-  if class ~= "HUNTER" and class ~= "WARLOCK" then
-    for _, q in pairs(QUESTIONS) do q.fight = q.fightNoPet end
-  end
-end
-
-local function scenario(name, questions)
-  return { name = name, body = table.concat(questions, "\n"), copy = questions[1] }
+local function scenario(id, name, questions)
+  return { name = name, art = "ask-" .. id, body = table.concat(questions, "\n"), copy = questions[1] }
 end
 
 local TEXT = {
@@ -75,7 +66,7 @@ local TEXT = {
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
       { id = "intro", head = "让 AI 读懂你的角色", extraBodyHeight = 52,
-        body = "让 AI 帮你赚金币、复盘战斗、提升角色。\n游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
+        body = "让 AI 按你的专业、库存和行情分析该卖什么，也能复盘战斗、提升角色。\n游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
       { id = "download", head = "第 1 步：下载 ForeverLink 客户端", extraBodyHeight = 44,
         body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
@@ -96,23 +87,23 @@ local TEXT = {
         body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。ChatGPT 输入 @ 选择 ForeverLink，豆包选「工作」，千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
-      { id = "questions", head = "试试这些问题", art = "ask", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 36, tabs = {
-        scenario("卖东西", {
+      { id = "questions", head = "试试这些问题", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 36, tabs = {
+        scenario("sell", "卖东西", {
           QUESTIONS.zh.sell,
           "我的配方里做哪些最赚钱？做出来卖商人能不能打平？",
           "拍卖行已经卖出去、还没到邮箱的有哪些？",
         }),
-        scenario("倒卖", {
+        scenario("flip", "倒卖", {
           QUESTIONS.zh.flip,
-          "按照我现在这个速度，多久能到 900 金币？",
+          "按我现在攒钱的速度，多久买得起坐骑？",
         }),
-        scenario("复盘自己", { QUESTIONS.zh.fight, TALENT_QUESTION.zh }),
-        scenario("提升角色", {
+        scenario("fight", "复盘自己", { QUESTIONS.zh.fight, TALENT_QUESTION.zh }),
+        scenario("improve", "提升角色", {
           QUESTIONS.zh.improve,
-          "明天开团，我靴子、披风、胸甲都还没附魔，上啥附魔最划算？材料去哪个拍卖行买最便宜？",
-          "黑龙门任务我做到哪里了，需要去哪里？",
+          "开团前看看我哪几件还没附魔，上什么最划算？材料去哪个拍卖行买最便宜？",
+          "我手上的任务做到哪里了，下一步去哪里？",
         }),
-        scenario("灭团复盘", { QUESTIONS.zh.wipe }),
+        scenario("wipe", "灭团复盘", { QUESTIONS.zh.wipe }),
       } },
       VOICE.zh,
       { id = "trouble", head = "卡住了？",
@@ -125,8 +116,8 @@ local TEXT = {
     addon = "Addon installed and recording", helper = "ForeverLink client installed",
     nudge = "Finish setup: install the ForeverLink client (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
-      { id = "intro", head = "Let your AI read your character", extraBodyHeight = 52,
-        body = "Make gold, review your fights and improve your character.\nInstall the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
+      { id = "intro", head = "Let your AI read your character", extraBodyHeight = 68,
+        body = "Find out what to sell from your professions, stock and prices, review your fights and improve your character.\nInstall the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the ForeverLink client", extraBodyHeight = 80,
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
@@ -139,9 +130,9 @@ local TEXT = {
         { id = "gemini", name = "Gemini", copy = MCP,
           body = "US only, 18+, personal Google account. gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app. Paste the URL below and sign in." },
         { id = "grok", name = "Grok", copy = MCP,
-          body = "On a paid plan, open grok.com/connectors → New Connector → Custom. Paste the URL below and sign in." },
+          body = "Open grok.com/connectors → New Connector → Custom. Paste the URL below and sign in." },
         { id = "perplexity", name = "Perplexity", copy = MCP,
-          body = "On Perplexity Pro or higher, open Settings → Connectors → + Custom connector → Remote. Paste the URL below and sign in." },
+          body = "Open Settings → Connectors → + Custom connector → Remote. Paste the URL below and sign in." },
         { id = "lechat", name = "Le Chat by Mistral", width = 148, copy = MCP,
           body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
@@ -151,23 +142,23 @@ local TEXT = {
         body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink. Ask “" .. GEAR_QUESTION.en .. "”" },
-      { id = "questions", head = "Try these questions", art = "ask", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 104, tabs = {
-        scenario("Sell", {
+      { id = "questions", head = "Try these questions", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 104, tabs = {
+        scenario("sell", "Sell", {
           QUESTIONS.en.sell,
           "Which of my recipes make the most money? Can I at least break even selling them to a vendor?",
           "What has sold on the auction house but not reached my mailbox yet?",
         }),
-        scenario("Flip", {
+        scenario("flip", "Flip", {
           QUESTIONS.en.flip,
-          "At my current pace, how long until I reach 900 gold?",
+          "At my current pace, how long until I can afford my mount?",
         }),
-        scenario("My fight", { QUESTIONS.en.fight, TALENT_QUESTION.en }),
-        scenario("Improve", {
+        scenario("fight", "My fight", { QUESTIONS.en.fight, TALENT_QUESTION.en }),
+        scenario("improve", "Improve", {
           QUESTIONS.en.improve,
-          "Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, and which auction house sells the materials cheapest?",
-          "How far am I in the Onyxia attunement chain, and where do I go next?",
+          "Which of my gear still has no enchant? Which enchants are best value, and which auction house sells the materials cheapest?",
+          "How far am I in my current quests, and where do I go next?",
         }),
-        scenario("Wipe review", { QUESTIONS.en.wipe }),
+        scenario("wipe", "Wipe review", { QUESTIONS.en.wipe }),
       } },
       VOICE.en,
       { id = "trouble", head = "Stuck?",
@@ -417,7 +408,10 @@ watcher:SetScript("OnEvent", function(_, _, isLogin)
   if isLogin == false and (done() or not helperInstalled()) then return end
   watcher:UnregisterEvent("PLAYER_ENTERING_WORLD")
   if done() then
-    if not helperInstalled() then print("|cff88ccffForeverLink|r " .. text().nudge) end
+    if not helperInstalled() and not ForeverLinkDB.nudged then
+      ForeverLinkDB.nudged = true
+      print("|cff88ccffForeverLink|r " .. text().nudge)
+    end
   else
     C_Timer.After(4, function() ForeverLinkGuideShow() end)
   end

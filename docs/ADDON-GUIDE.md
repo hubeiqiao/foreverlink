@@ -112,7 +112,7 @@ Settings are saved for your account.
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
 | `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |
 | `/flk sinks` | Lists the output channels in use. The default is `clog` (`General.log`). |
-| `/flk sink <name>` | Turns one output channel on or off: `clog`, `chat`, `hiddenchat`, `frame`, `console` or `whisper`. Only for troubleshooting a client whose logs stay empty. `whisper` sends records as whispers to yourself, which is server traffic, so it is off unless you turn it on. |
+| `/flk sink <name>` | Turns one output channel on or off: `clog`, `chat`, `hiddenchat`, `frame` or `console`. Only for troubleshooting a client whose logs stay empty. |
 | `/flk pad <0-100>` | Sets how many filler lines follow a batch of records (default 25). `0` turns padding off, which can delay records by minutes. |
 
 ## Troubleshooting

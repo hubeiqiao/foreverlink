@@ -187,7 +187,8 @@ export class PublicAuctionMarket extends DurableObject {
   #prune(now) {
     const {kv, sql} = this.ctx.storage
     const remove = 'observed <= ? AND (daily = 0 OR observed < ?)'
-    const startDaily = Math.floor(now / AUCTION_DAY) * AUCTION_DAY - 89 * AUCTION_DAY
+    // Blizzard's API terms allow keeping its data for 30 days at most.
+    const startDaily = Math.floor(now / AUCTION_DAY) * AUCTION_DAY - 28 * AUCTION_DAY
     const hourly = now - 7 * AUCTION_DAY
     sql.exec(`DELETE FROM auction_summaries WHERE observed IN (SELECT observed FROM auction_snapshots WHERE ${remove})`, hourly, startDaily)
     sql.exec(`DELETE FROM auction_snapshots WHERE ${remove}`, hourly, startDaily)

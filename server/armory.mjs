@@ -3,6 +3,7 @@
 // JSON.parse, never evaluated. Only a compact summary is kept: no media, render, avatar or PvP data.
 
 import {enchantEffect} from './enchant-effects.mjs'
+import {USER_AGENT} from './reference-prices.mjs'
 
 const HOST = 'https://worldofwarcraft.blizzard.com'
 const LOCALES = {us: 'en-us', eu: 'en-gb'}
@@ -11,7 +12,6 @@ const TIMEOUT_MS = 10_000
 export const ARMORY_WINDOW_MS = 30 * 60 * 1000
 const SLUG = /^[a-z\p{L}]{2,24}-[a-z\p{L}]{2,24}$/u
 const MARKER = 'characterProfileInitialState'
-const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 export const NOT_FOUND = 'The Armory shows a character from level 10 after it logs out.'
 const INVALID_LINK = 'Pass the character name and surname as name-surname (letters only) and region us or eu.'
 export const ARMORY_LIMITS = 'The Armory updates only after the character logs out and has no bags, bank, quests, auctions, currencies or live state.'

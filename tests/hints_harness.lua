@@ -238,7 +238,7 @@ S["no-client"] = function()
   fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
   worn[5] = ""; enter("none"); enter("raid")
   logging = false; fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
-  assert(logging, "logging still has to come on")
+  assert(not logging, "a manual off holds without the client too")
   expect("")
   for _, line in ipairs(printed) do assert(line:find("wowforeverlink.com/go", 1, true), "said before the client: " .. line) end
 end
@@ -299,17 +299,16 @@ S["log-off"] = function()
   assert(#printed == 2, "one confirmation")
 end
 function S.relog()
-  -- Switched off behind our back, for example by another addon.
+  -- Switched off by hand after it was seen on: it stays off, and the player hears about it once.
   logging = false
   local before = #printed
   fire("ENCOUNTER_START", 1, "Fixture", 9, 40); combat = true; drain()
-  assert(logging, "a boss pull must switch logging on")
+  assert(not logging, "a boss pull overrode a manual off")
   assert(#printed == before, "nothing is said in combat")
   peace()
   assert(#printed == before + 1, "said once")
-  logging = false
   fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
-  assert(logging and #printed == before + 1, "not said again")
+  assert(not logging and #printed == before + 1, "not said again")
 end
 function S.ask()
   SlashCmdList.FOREVERLINK("ask")

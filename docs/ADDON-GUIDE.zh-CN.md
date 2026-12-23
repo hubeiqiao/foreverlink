@@ -112,7 +112,7 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 | `/flk sync` | 立刻把所有记录完整发送一遍。回答看起来过时时用它。 |
 | `/flk probe` | 往每个输出通道写一个测试标记。ForeverLink 客户端的日志会报告哪些日志文件收到了标记、延迟多久。 |
 | `/flk sinks` | 列出正在使用的输出通道。默认是 `clog`（`General.log`）。 |
-| `/flk sink <名称>` | 打开或关闭一个输出通道：`clog`、`chat`、`hiddenchat`、`frame`、`console` 或 `whisper`。只在客户端日志一直为空时排查用。`whisper` 会把记录作为密语发给你自己，这会产生服务器通信，所以只有你手动打开才会启用。 |
+| `/flk sink <名称>` | 打开或关闭一个输出通道：`clog`、`chat`、`hiddenchat`、`frame` 或 `console`。只在客户端日志一直为空时排查用。 |
 | `/flk pad <0-100>` | 设置每批记录后的填充行数（默认 25）。`0` 关闭填充，记录可能延迟几分钟。 |
 
 ## 常见问题
