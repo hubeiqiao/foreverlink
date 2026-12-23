@@ -870,8 +870,8 @@ function holdingVerdict(ctx, item, move, winner, rescan) {
     else if (stock.warnings.length) parts.push(zh ? '先确认物品可取用且未绑定。' : 'Check that the units are available and unbound.')
     else if (!move?.changePercent) parts.push(zh ? '先核实本地价格走势。' : 'Check the local price trend first.')
     else if (up) parts.push(zh ? '可卖出多余部分。' : 'Good time to sell spares.')
-    else parts.push(zh ? '自用的留着，多余的可考虑现在卖出，以防继续下跌。' :
-      'Keep what you use. Consider selling spares before prices fall further.')
+    else parts.push(zh ? '自用的留着。行情表建议卖时，再卖多余的。' :
+      'Keep what you use. Sell spares only when the board says so.')
   }
   return parts.filter(Boolean).join(zh ? '' : ' ')
 }
