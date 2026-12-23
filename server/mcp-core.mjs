@@ -270,6 +270,7 @@ export function reportUploadFailure(feed, cloudUpload) {
         (reason === 'different_character' ? 'This is normal right after a character switch and clears by itself within a few minutes. ' +
           'Keep playing on the intended character, then ask again. No command is needed. ' +
           'If it stays for more than 10 minutes, type /reload in game, and check that only one computer is running the game.'
+        : reason === 'identity_conflict' && path === '/snapshot' ? 'Live answers still work. If both characters already did this, the next save at /reload or logout is checked again.'
         : reason === 'identity_conflict' ? 'Nothing else is needed.'
         : 'Check the computer clock and automatic time sync. Log in on the intended character, type /reload, then /flk sync. ' +
           'Recheck the upload time and heartbeat in character status. If they do not advance, restart the computer where you play and check that only one computer is running the game.')

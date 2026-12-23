@@ -6,6 +6,7 @@ import {observeIdentity} from './character-records.mjs'
 import {loadArmory} from './armory.mjs'
 import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
 import {mergeSavedBank} from './bank.mjs'
+import {readSaveClaim} from './namesakes.mjs'
 import {feedbackName, submitFeedback} from './feedback.mjs'
 import {accountHash, byteLength, clientFamily, outcomeOf, startMetric, timeoutError, usageObject} from './usage-metrics.mjs'
 
@@ -107,7 +108,13 @@ export default {async fetch(req, env, ctx) {
 
 export function normalizeUpload(path, doc, {hosted = false} = {}) {
   if (!record(doc) || !validGeneration(doc)) return null
-  if (path === '/snapshot') return validSnapshot(doc) ? {kind: 'snapshot', doc: hosted ? projectSnapshot(doc) : doc} : null
+  if (path === '/snapshot') {
+    if (!validSnapshot(doc)) return null
+    if (!hosted) return {kind: 'snapshot', doc}
+    const claim = readSaveClaim(doc.characters[0]), projected = projectSnapshot(doc)
+    if (claim && projected.characters?.[0]) projected.characters[0].claim = claim
+    return {kind: 'snapshot', doc: projected}
+  }
   if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc: hosted ? projectCatalog(doc) : doc} : null
   const market = path === '/live/market'
   if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null

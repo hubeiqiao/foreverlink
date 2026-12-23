@@ -7,9 +7,10 @@ import {canonicalClass, identityLabel} from './character-records.mjs'
 
 const token = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value)
 const time = value => Number.isFinite(value) && value > 0 ? value : 0
-const maxRecords = 8, maxTokens = 16, maxLogins = 12
+const maxRecords = 8, maxTokens = 16, maxLogins = 12, maxSaves = 12
 // Item data can load a few seconds after login. Then stop waiting for evidence and keep the login separate.
 const equipmentWait = 120
+const addonRecord = 'SavedVariables:ForeverLink identity'
 
 // The token belongs to exactly one player observation. A record left over from another login, or a newer login
 // line without its player yet, proves nothing.
@@ -26,6 +27,13 @@ export function readClaim(row, character) {
   return {token: data.token, since: data.since, siblings, open: data.open === true}
 }
 
+// The addon stores the same token with the equipment in its save, which released helpers pass on unchanged.
+export function readSaveClaim(saved) {
+  const equip = saved?.readiness?.equip, login = equip?.data?.login, at = Date.parse(saved?.levelAt) / 1000
+  if (saved?.levelSource === addonRecord && token(login?.token) && time(login.since) &&
+      login.since <= equip.eventTime && login.since <= at) return {token: login.token, since: login.since}
+}
+
 const newest = (doc, base, since) => {
   const row = doc.characters[base]
   const times = [...Object.entries(row.sections ?? {}).filter(([key]) => key !== 'craftCooldowns').map(([, entry]) => entry),
@@ -34,7 +42,8 @@ const newest = (doc, base, since) => {
   if (doc.currentCharacter === base) times.push(Math.floor(time(doc.sources?.['general.log']?.lastLineAt)))
   return times.reduce((latest, at) => Math.max(latest, at), since)
 }
-export const proven = (record, at) => time(at) > 0 && record.logins?.some(([start, end]) => at >= start && at <= end)
+// saves holds the player record times of filed saves. They prove those moments, not the time between.
+export const proven = (record, at) => time(at) > 0 && (record.saves?.includes(at) || !!record.logins?.some(([start, end]) => at >= start && at <= end))
 export const ownerAt = (family, at) => {
   const owners = family.records.filter(record => proven(record, at))
   return owners.length === 1 ? owners[0] : undefined
@@ -197,6 +206,8 @@ export function claimRecord(family, claim, doc, base, evidence) {
   // From here on nothing is filed under this ID without a proven login, even while this one is undecided.
   const ends = record === 'wait' || separated(family) || claim.siblings.length || evidence(base).identity?.collision
     ? track(family, base, evidence) : {}
+  // A namesake known only from a class lock is kept out by its class. One known by its token can be any class.
+  if (family.strict) family.siblings = !!family.siblings || claim.siblings.length > 0
   if (!record || record === 'wait') return {ends}
   if (!record.tokens.includes(claim.token)) {
     if (!record.tokens.length) {
@@ -286,19 +297,32 @@ export function renameLive(doc, base, id) {
   for (const field of ['farm', 'combat']) if (doc[field]?.id === base) doc[field].id = id
 }
 
-// A save names no surname. Only its own player record's time can prove the owner. Most other fields have no time
-// of their own or are keyed by first name, so they never move between characters.
-const addonRecord = 'SavedVariables:ForeverLink identity'
-export function saveOwner(family, doc) {
+// A save names no surname, but the helper compares the full name before it adds ForeverLink's own player record,
+// equipment, pet and stats. All of those belong to one character, so a proven time of any of them proves the rest.
+// /live follows only a question, so the player record is usually newer than the last proven moment. Most other fields
+// have no time of their own or are keyed by first name, so they never move between characters.
+export function saveOwner(family, doc, claim) {
   const [saved] = doc.characters
-  return saved.levelSource === addonRecord ? ownerAt(family, Date.parse(saved.levelAt) / 1000) : undefined
+  const at = Date.parse(saved.levelAt) / 1000
+  if (saved.levelSource !== addonRecord || !time(at)) return
+  const times = [at, ...Object.values(saved.readiness ?? {}).map(entry => entry?.eventTime).filter(seen => seen <= at)]
+  const owners = new Set(times.map(seen => ownerAt(family, seen)).filter(Boolean))
+  if (claim) {
+    const named = family.records.find(record => record.tokens.includes(claim.token))
+    if (!named) return
+    owners.add(named)
+  }
+  return owners.size === 1 ? [...owners][0] : undefined
+}
+export function noteSave(record, doc) {
+  const at = Date.parse(doc.characters[0].levelAt) / 1000
+  if (!proven(record, at)) record.saves = [...record.saves ?? [], at].slice(-maxSaves)
 }
 const personal = ['equipment', 'bags', 'bank', 'questieCompleted', 'savedRecipes', 'context']
 export function isolateSave(doc, record, prior, player) {
   const [saved] = doc.characters, own = at => proven(record, at)
   const before = prior?.characters?.[0]
   const next = {...saved, id: record.id, job: player?.class ?? null, race: player?.race ?? null}
-  delete next.readiness
   for (const key of personal) {
     if (before?.[key] === undefined) delete next[key]
     else next[key] = before[key]
@@ -308,8 +332,6 @@ export function isolateSave(doc, record, prior, player) {
     delete next.cashAt
     delete next.cashSource
   }
-  const readiness = Object.fromEntries(Object.entries(saved.readiness ?? {}).filter(([, entry]) => own(entry.eventTime)))
-  if (Object.keys(readiness).length) next.readiness = readiness
   doc.characters = [next]
   // What was carried over keeps the date of its own save.
   doc.savedUTC = {...prior?.savedUTC, ...Object.fromEntries(Object.entries(doc.savedUTC ?? {}).filter(([key]) => key.endsWith('-ForeverLink')))}

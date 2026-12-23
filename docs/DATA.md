@@ -38,7 +38,7 @@ How Cloud files an upload after the split:
 
 - **Live data** needs a token whose player record is at least as new as the last login line. Without one it is refused with `identity_conflict`. Data observed before that login is kept only if it falls inside an earlier login of the same character.
 - **Fights, activity and auction scans** are filed by their own time, inside a login that a token proved. The house price history does not say who visited, so new history is not added.
-- **Saves** are filed by the time of ForeverLink's own player record. Fields without a reliable owner, such as completed quests and saved bags, stay at the last save from before the split.
+- **Saves** are filed by the time of ForeverLink's own player record, or of the equipment, pet or stats saved with it. The helper adds those only when the full name matches, so one proven time proves the save. An addon that stores its token with the equipment also proves a save from a session without any question. A save that arrives after a switch goes to its own character without switching back. Fields without a reliable owner, such as completed quests and saved bags, stay at the last save from before the split.
 
 Without the updated addon, Cloud keeps the earlier record and refuses a different class or a level drop. A second character of the same class at an equal or higher level looks like progress and cannot be detected. A race change alone produces a warning.
 

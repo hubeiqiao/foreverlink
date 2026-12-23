@@ -51,7 +51,19 @@ def addon_captures(root, start):
         previous = state.snapshot(include_market=False)
         previous['updatedAt'] = at + 5
         previous['heartbeat'] = dict(at=at + 5, gameRunning=True, companionVersion=live.COMPANION_VERSION)
-        yield dict(snapshot(config, player), generation=at * 1000), live.project_upload(previous)
+        save = dict(snapshot(config, player), generation=at * 1000)
+        # The client writes the file again at logout. Money changed since the last capture, the gear did not.
+        out = at + 40
+        body = json.dumps(json.dumps({'name': 'Oak', 'realm': surname, 'level': int(level), 'class': 'MAGE', 'money': step + 100}))
+        # The addon's own saved record keeps the token of the login.
+        stored = json.loads(next(line for line in lines if line.startswith('SAVED '))[6:])
+        gear = json.dumps(json.dumps({**extra[0][1], 'login': stored['login']}))
+        saved.write_text(f'ForeverLinkDB = {{ last = {{ player = {{t={out}, owner="Oak-{surname}", body={body}}}, '
+                         f'equip = {{t={at + 1}, owner="Oak-{surname}", body={gear}}} }} }}')
+        for file in (saved, folder / 'ForeverLink.lua'):
+            os.utime(file, (out, out))
+        logout = dict(snapshot(config, discover(config)), generation=(out + 5) * 1000)
+        yield save, live.project_upload(previous), logout
 
 
 def captures(root):

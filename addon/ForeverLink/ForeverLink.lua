@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.58"
+local VERSION = "0.4.59"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -338,7 +338,10 @@ local function emit(kind, payload, force)
     db.last[previous], lastHash[previous] = nil, nil
   end
   if kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" and kind ~= "threat" then
-    db.last[kind] = { t = time(), body = body, owner = characterKey(), session = session }
+    -- A save can be the only upload of a session. Its equipment names the login it belongs to. The log line does not.
+    local stored = kind == "equip" and frame.login and body:sub(-1) == "}" and #body > 2
+      and body:sub(1, -2) .. ',"login":' .. json(frame.login) .. "}" or body
+    db.last[kind] = { t = time(), body = stored, owner = characterKey(), session = session }
   end
   local now = time()
   local targets = kind == "combatIdentity" and {"clog"} or activeSinks()
@@ -2274,6 +2277,7 @@ function frame.ownerRecord()
   end
   table.sort(siblings)
   while #siblings > 8 do table.remove(siblings) end
+  frame.login = { token = mine.token, since = frame.since }
   return { token = mine.token, since = frame.since, siblings = siblings[1] and siblings or nil, open = open }
 end
 

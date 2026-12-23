@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {test} from 'node:test'
+import {reportUploadFailure} from '../server/mcp-core.mjs'
 import {A1, A2, B, B1, T0, X, account, bank, capture, cooldown, craftKey, death, fight, items, mail, recipe, save, section, vault} from './namesake-fixture.mjs'
 
 // Everything A observed. The numbers are unique to A, so any of them under B is a leak.
@@ -115,8 +116,8 @@ test('saves are filed only by a proven time, and undated saved data never crosse
   // Not proven: a time outside every known login, and one with no time at all.
   assert.ok(reason(await f.save(save({at: T0 + 361, player: T0 + 200}), T0 + 362)))
   assert.ok(reason(await f.save(save({at: T0 + 362, player: T0 + 330, extra: {levelAt: undefined}}), T0 + 363)))
-  // A's logout save arrives after B took over. It must not switch back.
-  assert.ok(reason(await f.save(save({at: T0 + 363, player: T0 + 20}), T0 + 364)))
+  // A's logout save arrives after B took over. It is A's, and must not switch back.
+  assert.equal(await f.save(save({at: T0 + 363, player: T0 + 20}), T0 + 364), true)
   let state = await f.read(T0 + 365)
   assert.equal(state.current, B)
   assert.ok(!state.rows[B].save)
@@ -134,6 +135,100 @@ test('saves are filed only by a proven time, and undated saved data never crosse
   assert.equal(state.rows[X].save.characters[0].level, 31)
   assert.deepEqual(state.rows[X].save.characters[0].questieCompleted, [77])
   assert.equal(state.rows[X].save.characters[0].bank[6][0].id, 7002)
+})
+
+// With an open socket the helper sends /live only when the player asks, so a login is usually proven only up to an
+// earlier moment than its save. The helper compares the full name before it adds saved equipment, pet and stats.
+const worn = (who, at) => ({cashSource: 'SavedVariables:ForeverLink identity', readiness: {equip: {eventTime: at, data: {items: items(who)}}}})
+const split = async f => {
+  assert.ok((await f.live(capture({since: T0, at: T0 + 60, equip: items('A'), owner: {token: A1}}))).checkpoint)
+  assert.ok((await f.live(capture({since: T0 + 300, at: T0 + 360, equip: items('B'), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+}
+test('a save newer than the last capture is filed by its own equipment record', async () => {
+  const f = account()
+  await split(f)
+  assert.equal(await f.save(save({at: T0 + 910, player: T0 + 900, extra: {copper: 7, ...worn('B', T0 + 303)}}), T0 + 950), true)
+  let {current, rows} = await f.read(T0 + 951)
+  assert.deepEqual([current, rows[B].save.characters[0].copper, rows[X].save ?? null], [B, 7, null])
+  assert.ok(rows[B].save.characters[0].readiness.equip)
+  // The first character plays again without a question. Its save proves the switch.
+  assert.equal(await f.save(save({at: T0 + 1300, player: T0 + 1290, extra: {copper: 8, ...worn('A', T0 + 3)}}), T0 + 1310), true)
+  ;({current, rows} = await f.read(T0 + 1311))
+  assert.deepEqual([current, rows[X].save.characters[0].copper, rows[B].save.characters[0].copper], [X, 8, 7])
+  // The next login of the other one still gets in at once.
+  assert.ok((await f.live(capture({since: T0 + 1400, at: T0 + 1460, equip: items('B'), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+  assert.equal((await f.read(T0 + 1461)).rows[B].save.characters[0].copper, 7)
+})
+
+test('a save from a session without any question is filed by the token saved with its equipment', async () => {
+  const f = account(), login = (token, since) => ({equip: {eventTime: since + 3, data: {items: items('A'), login: {token, since}}}})
+  await split(f)
+  const doc = (at, token, since, extra) => save({at, player: at - 5, extra: {cashSource: 'SavedVariables:ForeverLink identity', readiness: login(token, since), ...extra}})
+  assert.equal(await f.save(doc(T0 + 900, B1, T0 + 600, {copper: 7}), T0 + 910), true)
+  assert.equal(await f.save(doc(T0 + 1200, A1, T0 + 1000, {copper: 8}), T0 + 1210), true)
+  const {current, rows} = await f.read(T0 + 1211)
+  assert.deepEqual([current, rows[X].save.characters[0].copper, rows[B].save.characters[0].copper], [X, 8, 7])
+  assert.doesNotMatch(text(rows), new RegExp(A1 + '|' + B1 + '|"login"|"claim"'))
+  // An unknown token, a login after the save, or a token that contradicts a proven time.
+  for (const [i, bad] of [doc(T0 + 1300, A2, T0 + 1250), doc(T0 + 1301, B1, T0 + 1299), doc(T0 + 1302, 'b'.repeat(23), T0 + 1250),
+    {...doc(T0 + 1303, B1, T0 + 20), characters: [{...doc(T0 + 1303, B1, T0 + 20).characters[0], levelAt: new Date((T0 + 50) * 1000).toISOString()}]}].entries()) {
+    assert.ok(reason(await f.save(bad, T0 + 1310 + i)), 'case ' + i)
+  }
+})
+
+test('a save that arrives after the switch is filed with its own character, without switching back', async () => {
+  const f = account()
+  await split(f)
+  assert.equal(await f.save(save({at: T0 + 295, player: T0 + 290, extra: {copper: 7, ...worn('A', T0 + 3)}}), T0 + 500), true)
+  const {current, rows} = await f.read(T0 + 501)
+  assert.deepEqual([current, rows[X].save.characters[0].copper, rows[B].save ?? null], [B, 7, null])
+  // Only a newer save may replace it.
+  assert.ok(reason(await f.save(save({at: T0 + 200, player: T0 + 190, extra: {copper: 6, ...worn('A', T0 + 3)}}), T0 + 510)))
+  assert.equal((await f.read(T0 + 511)).rows[X].save.characters[0].copper, 7)
+  const status = await f.ask(T0 + 512)
+  assert.equal(status.knownCharacters.length, 2)
+  assert.equal(status.identityConflict, undefined)
+})
+
+test('a save without proof of its character stays refused', async () => {
+  const f = account()
+  await split(f)
+  const before = await f.read(T0 + 800)
+  const cases = [{}, worn('B', T0 + 700), worn('A', T0 + 200), {...worn('B', T0 + 303), levelSource: 'SavedVariables:BagBrother'},
+    {readiness: {equip: {eventTime: T0 + 303, data: {items: items('B')}}, stats: {eventTime: T0 + 30, data: {hit: 1}}}}, worn('A', T0 + 3)]
+  for (const [i, extra] of cases.entries()) {
+    // The last one names a login of the first character that the second one's has already ended.
+    const player = i === 5 ? T0 + 340 : T0 + 900
+    assert.ok(reason(await f.save(save({at: T0 + 910 + i, player, extra}), T0 + 950 + i)), 'case ' + i)
+  }
+  assert.deepEqual((await f.read(T0 + 990)).rows, before.rows)
+})
+
+test('a save of a character whose namesake was never uploaded needs the same proof', async () => {
+  const f = account()
+  assert.ok((await f.live(capture({since: T0, at: T0 + 60, equip: items('A'), owner: {token: A1, siblings: [B1]}}))).checkpoint)
+  assert.equal(await f.save(save({at: T0 + 910, player: T0 + 900, extra: worn('A', T0 + 3)}), T0 + 911), true)
+  assert.ok(reason(await f.save(save({at: T0 + 1210, player: T0 + 1200, extra: worn('B', T0 + 1003)}), T0 + 1211)))
+})
+
+test('a refused save says what happens next', () => {
+  for (const [path, says] of [['/snapshot', /next save at \/reload or logout is checked again/], ['/live', /Nothing else is needed/]]) {
+    const feed = {}
+    reportUploadFailure(feed, {status: 409, error: 'outdated_upload', path, reason: 'identity_conflict'})
+    assert.match(feed.explain, says)
+    assert.match(feed.explain, /Update the ForeverLink addon, then log in once on each character/)
+  }
+})
+
+test('a class lock from the last release does not refuse the first character’s own saves', async () => {
+  for (const old of [true, false]) {
+    const f = account({old})
+    assert.ok((await f.live(capture({since: T0, at: T0 + 60, equip: items('A')}))).checkpoint)
+    assert.equal(reason(await f.live(capture({since: T0 + 100, at: T0 + 160, job: 'WARRIOR', equip: items('B')}))), 'identity_conflict')
+    if (!old) assert.ok((await f.live(capture({since: T0 + 200, at: T0 + 260, equip: items('A'), owner: {token: A1}}))).checkpoint)
+    assert.equal(await f.save(save({at: T0 + 910, player: T0 + 900}), T0 + 950), true, 'old ' + old)
+    assert.equal(reason(await f.save(save({at: T0 + 990, player: T0 + 980, job: 'WARRIOR'}), T0 + 1000)), 'identity_conflict')
+  }
 })
 
 test('standalone fights and scans are filed by a proven login, or refused', async () => {
@@ -457,7 +552,8 @@ test('random logins, replays, saves, scans, fights and restarts never cross', as
         // A replay, sometimes stamped as if it were new.
         result = await f[path](path === 'live' && random(2) ? {...doc, updatedAt: t} : doc, t)
       } else if (kind === 8) {
-        const doc = save({at: t, player: since, level: p.level, extra: {copper: p.item + 1, questieCompleted: [p.item + 2],
+        // Usually later than anything /live has proven.
+        const doc = save({at: t, player: since + random(Math.max(1, t - since)), level: p.level, extra: {copper: p.item + 1, questieCompleted: [p.item + 2],
           bags: {0: [{slot: 1, id: p.item + 3, count: 1}]}, readiness: {equip: {eventTime: since + 1, data: {items: [1, 2, 3, 5, 6].map(slot => [slot, p.item + slot])}}}}})
         sent.push(['save', doc])
         result = await f.save(doc, t)
@@ -507,7 +603,7 @@ for (const tag of ['v0.4.38', 'v0.4.44', 'current']) {
     assert.doesNotMatch(JSON.stringify(logins), /Player-91-|Willow|Birch/)
     assert.equal(logins[1][1].characters[id].sections.bank.data.items[0][0], 202)
     const f = account()
-    for (const [step, [save, live]] of logins.entries()) {
+    for (const [step, [save, live, logout]] of logins.entries()) {
       const at = Math.ceil(live.updatedAt) + 1
       assert.ok((await f.live(live, at)).checkpoint, 'login ' + (step + 1))
       assert.equal(await f.save(save, at + 1), true, 'save ' + (step + 1))
@@ -523,6 +619,13 @@ for (const tag of ['v0.4.38', 'v0.4.44', 'current']) {
       assert.equal(sessions.reduce((sum, set) => sum + set.size, 0), step + 1, 'a login is filed under one character')
       assert.equal(new Set(sessions.flatMap(set => [...set])).size, step + 1)
       assert.doesNotMatch(JSON.stringify(rows), /!FLK|"token"|siblings/)
+      // With an open socket no /live follows until the player asks again. The logout save is newer than the last one.
+      assert.equal(logout.characters[0].readiness.equip.data.login.since > 0, true, 'a released helper passes the saved login on')
+      assert.equal(await f.save(logout, at + 46), true, 'logout save ' + (step + 1))
+      const after = await f.read(at + 47)
+      assert.equal(after.current, current)
+      assert.equal(after.rows[current].save.characters[0].copper, step + 101)
+      assert.deepEqual(Object.keys(after.rows).filter(id => after.rows[id].save?.characters[0].copper === step + 101), [current])
     }
     const status = await f.ask(start + 400)
     assert.deepEqual(status.knownCharacters.map(row => row.level).sort(), [30, 31])

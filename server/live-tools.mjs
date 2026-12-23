@@ -281,6 +281,7 @@ const addonUpdates = [
   ['0.4.56', 'total, used and free slots for each bag, measured honor per battleground, and recipe lists that load late'],
   ['0.4.57', 'combat logging that stays off after you turn it off'],
   ['0.4.58', 'a separate record for each character that shares a first name'],
+  ['0.4.59', 'saved data for characters that share a first name'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper

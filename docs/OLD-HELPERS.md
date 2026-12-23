@@ -254,7 +254,8 @@ The Worker and local reader require the same profession, timestamp, rank and ord
 A reserved `!FLK2:owner` record follows every `player` record with the same time. It carries a random `token` for the
 character, `since` (when this login loaded the addon), `siblings` (tokens of other known characters with the same first
 name in the same realm group) and `open` (an older addon recorded another such name). `open` alone never creates a second
-record, because it can be this character before a rename. The record never contains a GUID, name or realm. The addon sends a
+record, because it can be this character before a rename. In the saved file only, the last equipment record also carries `login` with `token` and
+`since`. Helpers pass it on in the snapshot, and Cloud removes it after filing the save. The record never contains a GUID, name or realm. The addon sends a
 fresh `player` record before each `hello`, because Cloud ignores a token older than the last login line.
 `server/namesakes.mjs` reads it, and `tests/check-namesakes.mjs` replays it through 0.4.38, 0.4.44 and the current helper.
 `tests/check-ordinary-player.mjs` sends random play of one character to the release before this record existed and to the

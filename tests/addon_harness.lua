@@ -3591,7 +3591,7 @@ if scenario == "namesake" then
       if i == 3 then willow.level = 31 end
       login(character); drain()
       if i == 2 then now = now + 20; fire("PLAYER_ENTERING_WORLD", false, false); drain() end
-      io.write("LOGIN ", character.surname, " ", character.level, " ", now, "\n", table.concat(lines, "\n"), "\n")
+      io.write("LOGIN ", character.surname, " ", character.level, " ", now, "\n", table.concat(lines, "\n"), "\nSAVED ", ForeverLinkDB.last.equip.body, "\n")
     end
     return
   end
@@ -3599,6 +3599,9 @@ if scenario == "namesake" then
   login(willow); drain()
   local a = assert(owner(), "no token")
   assert(#a.token == 24 and a.since == now and a.siblings == "" and not a.open)
+  -- The save names its login beside the equipment. The log line does not.
+  assert(ForeverLinkDB.last.equip.body:find('"login":{', 1, true) and ForeverLinkDB.last.equip.body:find(a.token, 1, true))
+  for _, record in ipairs(sent()) do assert(record.kind ~= "equip" or not record.body:find(a.token, 1, true)) end
   now, lines = now + 30, {}
   fire("PLAYER_ENTERING_WORLD", false, false); drain()
   local zone = assert(owner(), "a zone change must repeat the token")

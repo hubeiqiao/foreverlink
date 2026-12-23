@@ -18,7 +18,7 @@ import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
-import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteUnproven, ownerAt, proven,
+import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
@@ -251,6 +251,9 @@ export class LiveState extends DurableObject {
 
   async putDocument(kind, doc, receivedAt) {
     if (kind !== 'snapshot' && kind !== 'catalog') throw Error('Unknown document kind')
+    // Used once to file the save, never stored.
+    const claim = kind === 'snapshot' ? doc.characters?.[0]?.claim : undefined
+    if (claim) delete doc.characters[0].claim
     await this.document(kind)
     const current = this.documents.get(kind)
     const version = generation(doc, kind)
@@ -263,7 +266,8 @@ export class LiveState extends DurableObject {
     } else if (current && version < prior) return false
     let previous
     if (kind === 'snapshot') {
-      const refused = this.env.hosted && this.#routeSave(doc, current)
+      const refused = this.env.hosted && this.#routeSave(doc, current, claim)
+      if (refused?.archive) return this.#archiveSave(doc, refused)
       if (refused) return refused
       const next = doc.characters[0]
       const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
@@ -496,7 +500,7 @@ export class LiveState extends DurableObject {
     return this.#activate(snapshot, record.id, active.id)
   }
 
-  #routeSave(doc, snapshot) {
+  #routeSave(doc, snapshot, claim) {
     const id = doc.characters[0].id
     if (derivedId(id)) return {rejected: 'identity_conflict'}
     const family = this.#family(id)
@@ -505,8 +509,11 @@ export class LiveState extends DurableObject {
     const at = Date.parse(doc.characters[0].levelAt) / 1000
     if (!separated(family)) {
       const [record] = family.records
-      if ((!record.tokens.length && !family.strict) || proven(record, at)) return
+      if ((!record.tokens.length && !family.strict) || proven(record, at) || saveOwner(family, doc, claim)) return
       const prior = this.#evidence(id, snapshot, live, owner)
+      // The class lock below already refuses the only other character known here.
+      const lock = prior.identity?.collision
+      if (family.siblings === false && lock?.job && !lock.minLevel && lock.job === canonicalClass(doc.characters[0].job)) return
       const gear = [prior.live?.sections?.equip, prior.saved?.readiness?.equip].filter(Boolean).sort((a, b) => b.eventTime - a.eventTime)[0]
       const same = sameGear(gear, doc.characters[0].readiness?.equip)
       if (same) return
@@ -514,12 +521,34 @@ export class LiveState extends DurableObject {
       this.#noteUnproven(id, family, at, prior)
       return
     }
-    const record = saveOwner(family, doc)
+    const record = saveOwner(family, doc, claim)
     if (!record) return {rejected: 'identity_conflict'}
-    // Live data already decides which of the two is playing.
-    if (record.id !== owner && ((owner && baseId(owner) === id) || at < lastLogin(record)[0])) return {rejected: 'different_character'}
+    // The helper reads saves every few minutes, so one can arrive after the switch it precedes. It then belongs in
+    // the archive. Only a save newer than anything known about the current character shows who is playing.
+    const active = owner && baseId(owner) === id && record.id !== owner && family.records.find(other => other.id === owner)
+    const late = active && !(at > Math.max(lastLogin(active)?.[1] ?? 0, Date.parse(snapshot?.characters?.[0]?.levelAt) / 1000 || 0))
+    if (record.id !== owner && (late ? !this.hasAlt(record.id) : at < lastLogin(record)[0])) return {rejected: 'different_character'}
     const prior = this.#evidence(record.id, snapshot, live, owner)
+    noteSave(record, doc)
     isolateSave(doc, record, prior.snapshot, prior.live?.sections?.player?.data)
+    if (late) return {archive: record.id, family, prior}
+    this.#saveFamily(id, family)
+  }
+
+  // File a late save of the character that is not playing. Nothing about the current one changes.
+  #archiveSave(doc, {archive: id, family, prior}) {
+    if (generation(doc, 'snapshot') <= generation(prior.snapshot, 'snapshot') ||
+        Date.parse(doc.characters[0].levelAt) < Date.parse(prior.saved?.levelAt)) return {rejected: 'older_generation'}
+    mergeSavedBank(doc, prior.snapshot)
+    this.ctx.storage.transactionSync(() => {
+      const {sql} = this.ctx.storage, key = 'alt:' + id
+      this.#saveFamily(baseId(id), family)
+      this.replace('z' + id + ':p', JSON.stringify(doc))
+      const {observedName, identity} = JSON.parse(sql.exec('SELECT v FROM live_meta WHERE k = ?', key).one().v)
+      sql.exec('UPDATE live_meta SET v = ? WHERE k = ?',
+        JSON.stringify({...describeCharacter(doc, JSON.parse(this.read('z' + id + ':s*'))), observedName, identity}), key)
+    })
+    return true
   }
 
   #observe(id, snapshot, player, nextSaved, nextPlayer) {
