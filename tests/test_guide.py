@@ -41,7 +41,7 @@ MAIN_QUESTIONS = {
                 'to buy and when to stop.',
         'fight': 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, '
                  'keybinds and pet?',
-        'improve': 'What should I improve next? Count enchants, food and potions together, with the gold cost of each.',
+        'improve': 'What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.',
         'wipe': 'I lead the raid. Review that wipe: how did the first player die, and which three things do we '
                 'change next pull?',
     },
@@ -49,7 +49,7 @@ MAIN_QUESTIONS = {
         'sell': '看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？',
         'flip': '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。',
         'fight': '复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？',
-        'improve': '我的角色接下来先补什么？附魔、食物、药剂一起算，列出每项花多少金。',
+        'improve': '我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？',
         'wipe': '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？',
     },
 }
