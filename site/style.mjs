@@ -73,7 +73,7 @@ h1, h2, h3, summary { word-break: keep-all; text-wrap: balance; }
 .brand { display: flex; align-items: center; min-height: var(--hit); gap: 10px; color: var(--gold); font: 700 1.0625rem/1 "Cinzel", Georgia, serif; letter-spacing: .04em; }
 .brand img { width: 26px; height: 26px; }
 .top nav { display: flex; align-items: center; gap: 2px; }
-.top nav a { display: inline-flex; align-items: center; min-width: var(--hit); min-height: var(--hit); justify-content: center; padding: 0 12px; border-radius: 10px; color: var(--soft); font-size: .9375rem;
+.top nav a { white-space: nowrap; display: inline-flex; align-items: center; min-width: var(--hit); min-height: var(--hit); justify-content: center; padding: 0 12px; border-radius: 10px; color: var(--soft); font-size: .9375rem;
   transition-property: color, background-color, scale; transition-duration: .15s; }
 .top nav a:hover { color: var(--ink); background: rgba(255,240,210,.06); }
 /* The link keeps the full tap height; only the painted button is shorter. */
@@ -212,6 +212,7 @@ section { padding: 72px 0 0; }
 .head::after { transform: scaleX(-1); }
 .block { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 5vw, 64px); align-items: center; padding: 32px 0; }
 .approval, .ask { border-top: 1px solid var(--edge); }
+.ask { padding: 32px 0; }
 .block-text { display: grid; justify-items: start; align-content: center; gap: 14px; min-width: 0; }
 .block-title { margin: 0; font: 700 clamp(1.55rem, 2.45vw, 2.125rem)/1.2 var(--display); letter-spacing: -.02em; color: #fbf6ec; text-wrap: balance; }
 .block-title em { white-space: nowrap; }
@@ -243,9 +244,6 @@ section { padding: 72px 0 0; }
 .chapters span { min-width: 2.5em; color: var(--gold); font-variant-numeric: tabular-nums; }
 .guide-film { padding-top: 32px; }
 .p-chatgpt .more-line { margin-top: 12px; }
-/* The sample answer sits in the middle of its picture: show just the card. */
-.crop-ask { aspect-ratio: 840 / 370; }
-.crop-ask img { width: 121.9%; max-width: none; margin: -8.33% 0 0 -10.95%; }
 
 /* Steps: gold diamonds, only where a short list is unavoidable */
 .steps { display: grid; gap: 10px; }
@@ -321,8 +319,15 @@ ${tabRules('os', ['windows', 'mac'])}
 .guide .note { margin: 0; text-align: left; }
 
 /* Example prompts */
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chips li { padding: 10px 16px; background: var(--paper); color: #30200f; font: 600 1rem/1.45 var(--display); border-radius: 4px; }
+.uses { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.use { position: relative; grid-column: span 2; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 10px 12px; }
+.use:nth-child(-n + 2) { grid-column: span 3; }
+.use h3 { font: 700 1.25rem/1.3 var(--display); color: #fbf6ec; }
+.copy-use { display: contents; }
+.copy-use > p { grid-area: 2 / 1 / auto / -1; line-height: 1.6; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.copy-use .copy-button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.use:hover .copy-button span { background: var(--edge); }
+.ask .uses { margin-top: 24px; }
 
 /* What it reads, how fast, and which addon it needs */
 .data-line { margin: -12px auto 28px; text-align: center; font-size: 1.0625rem; }
@@ -445,6 +450,8 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .hero .wrap { grid-template-columns: minmax(0, 1fr) 42%; }
   .block { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 28px 0; }
   .voice { max-width: 30rem; padding: 0; }
+  .uses { max-width: 34rem; margin-inline: auto; }
+  .use, .use:nth-child(-n + 2) { grid-column: 1 / -1; }
   .data-cards { max-width: 34rem; margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
   .voice .player { grid-area: auto; max-width: 23rem; justify-self: center; }
   .picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -456,6 +463,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .top .wrap { height: 56px; }
   .top .wrap:has(.nav-guide) { gap: 8px; }
   .top .wrap:has(.nav-guide) .brand { gap: 6px; font-size: .9375rem; }
+  .top nav a { padding-inline: 8px; }
   .top nav:has(.nav-guide) a { padding-inline: 7px; font-size: .8125rem; }
   .top nav:has(.nav-guide) .pill { margin-left: 2px; }
   .top nav a.hide { display: none; }

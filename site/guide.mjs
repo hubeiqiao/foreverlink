@@ -157,9 +157,29 @@ export const otherAssistants = {
   zh: '其他支持远程 MCP（OAuth 登录）的助手：添加服务器地址并登录即可。',
 }
 
-export const firstQuestion = {
-  en: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
-  zh: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
+// The five main uses: icon, name, and the question to copy. The AI's own menu and the addon use the same words.
+export const uses = {
+  en: [
+    ['inv_misc_coin_02', 'Sell', 'Look at my professions, my stock and both auction houses. What should I sell today, how many, and at what price?'],
+    ['inv_misc_coin_17', 'Flip', 'What is worth flipping now? Check the trend, supply and official changes, then tell me how many to buy and when to stop.'],
+    ['ability_marksmanship', 'My fight', 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, keybinds and pet?'],
+    ['inv_chest_plate04', 'Improve', 'What should I improve next? Count enchants, food and potions together, with the gold cost of each.'],
+    ['inv_misc_bone_humanskull_01', 'Wipe review', 'I lead the raid. Review that wipe: how did the first player die, and which three things do we change next pull?'],
+  ],
+  zh: [
+    ['inv_misc_coin_02', '卖东西', '看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？'],
+    ['inv_misc_coin_17', '倒卖', '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。'],
+    ['ability_marksmanship', '复盘自己', '复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？'],
+    ['inv_chest_plate04', '提升角色', '我的角色接下来先补什么？附魔、食物、药剂一起算，列出每项花多少金。'],
+    ['inv_misc_bone_humanskull_01', '灭团复盘', '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？'],
+  ],
+}
+
+// The copy button's hit area covers its whole card, so one tap anywhere copies the question.
+export function usesList(lang, tile, tag = 'h3') {
+  const {copy, copied} = copyLabels[lang]
+  return `<ul class="uses">${uses[lang].map(([icon, name, question]) => `<li class="card use">${tile(icon)}<${tag}>${name}</${tag}>
+    <div class="copy-value copy-use"><p>${question}</p><button type="button" class="copy-button" aria-label="${copy} ${name}" data-copied="${copied}" hidden><span aria-live="polite">${copy}</span></button></div></li>`).join('')}</ul>`
 }
 
 // One block = one idea: a heading with its key phrase in gold, at most one short line, and one visual.
@@ -178,7 +198,6 @@ const flowCopy = {
   en: {
     picker: 'Choose your app',
     instructions: 'How to add it',
-    examples: 'More questions to try',
     consentAlt: 'Allow read access after entering a pairing code',
     add: name => `${name}: <em>add ForeverLink</em>`,
     helper: (windows, mac) => `Need the client? <a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
@@ -192,14 +211,13 @@ const flowCopy = {
     stuck: 'Approval didn’t work?',
     pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink Pairing</strong> from the desktop and get a pairing code.',
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
-    ask: 'Ask about <em>your gear</em>',
+    ask: 'Ask about <em>your character</em>',
     askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink.',
-    askAlt: 'A chat answer about Demohunter’s gear, marked ForeverLink · read-only',
+    pick: 'Start with one of <a href="#uses">these five questions</a>.',
   },
   zh: {
     picker: '选择你用的 AI 应用',
     instructions: '查看添加步骤',
-    examples: '还可以这样问',
     consentAlt: '输入配对码后，核对角色并允许读取',
     add: name => `${name}：<em>添加 ForeverLink</em>`,
     helper: (windows, mac) => `安装 ForeverLink 客户端：<a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
@@ -213,9 +231,9 @@ const flowCopy = {
     stuck: '批准没成功？',
     pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
-    ask: '试着问问<em>你的装备</em>',
+    ask: '试着问问<em>你的角色</em>',
     askLine: '新开对话。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。豆包选「工作」模式。',
-    askAlt: '示例对话：回答上方显示 ForeverLink · 只读，内容是 Demohunter 的装备',
+    pick: '先从<a href="#uses">这五个问题</a>里挑一个。',
   },
 }
 
@@ -234,7 +252,7 @@ export function approvalBlock(lang, tag = 'h3') {
 }
 
 // Pictures stay in browser caches for 30 days: raise the version when one is redrawn.
-const PICTURE_VERSIONS = {chatgpt: 4, ask: 2, download: 2}
+const PICTURE_VERSIONS = {chatgpt: 4, download: 2}
 export const pictureSrc = (id, lang) => `/guide/${id}-${lang}.webp${PICTURE_VERSIONS[id] ? `?v=${PICTURE_VERSIONS[id]}` : ''}`
 
 const guideShot = (id, lang, alt) => {
@@ -242,13 +260,10 @@ const guideShot = (id, lang, alt) => {
   return `<a class="enlarge" href="${src}"><img src="${src}" width="1024" height="512" loading="lazy" alt="${alt}"></a>`
 }
 
-// The sample chat, cropped to its card.
-const askShot = (lang, alt) => `<div class="shot crop-ask">${guideShot('ask', lang, alt)}</div>`
-
-export function askBlock(lang, {tag = 'h3', chips = []} = {}) {
+// The last step. The guide lists the questions right here; the home page has them near its top.
+export function askBlock(lang, {tag = 'h3', list = ''} = {}) {
   const c = flowCopy[lang]
-  const examples = chips.length ? `<details class="more-line"><summary>${c.examples}</summary><ul class="chips">${chips.map(chip => `<li>${chip}</li>`).join('')}</ul></details>` : ''
-  return block({tag, title: c.ask, line: c.askLine, aside: examples, visual: askShot(lang, c.askAlt), cls: 'ask'})
+  return `<div class="ask"><div class="block-text"><${tag} class="block-title">${c.ask}</${tag}><p class="block-line">${c.askLine}${list ? '' : `<br>${c.pick}`}</p></div>${list}</div>`
 }
 
 function chatShortcuts(lang) {
@@ -260,7 +275,11 @@ function chatShortcuts(lang) {
     '角色 / me → character_card {"view":"overview"}',
     '团本 / raid → character_card {"view":"raid"}',
     '今天做什么 / today → journal {"view":"next"}',
-    '卖什么 / 市场 / market → economy {"view":"craft"} ' + (zh
+    '复盘 / review → combat {"view":"encounters"}',
+    '灭团 / wipe → combat {"view":"group"}',
+    '提升 / improve → equipment {"view":"value"} → character_card {"view":"raid"}',
+    '倒卖 / flip → economy {"view":"flips"} → economy {"view":"history"} → journal {"view":"news"}',
+    '卖什么 / sell → economy {"view":"craft"} ' + (zh
       ? '（不加筛选）→ journal {"view":"news"} 查看暴雪改动 → 能联网时再搜索《魔兽世界：无限》社区讨论。'
       : '(no filters) → journal {"view":"news"} for Blizzard changes → search WoW Forever community posts if available.'),
     zh ? '搜索时不带玩家数据。分列近 7 天稳定畅销的物品、机会和风险。数字注明来源和时间，缺数据时说明。'
@@ -410,7 +429,6 @@ export const guideCopy = {
     mac: 'Press <strong>⌘ Space</strong> to find Terminal. Open it, paste this command and press <strong>Return</strong>.',
     macArt: 'Spotlight search shows how to open Terminal',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
-    craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     stuck: 'Stuck?',
     trouble: ['Character missing? Log in to the character you want to connect and type <code>/reload</code>.',
       'No character data? Turn on the ForeverLink connector in the chat, or type <code>/flk guide</code> in WoW.'],
@@ -432,7 +450,6 @@ export const guideCopy = {
     mac: '按 <strong>⌘ 空格</strong> 搜索并打开「终端」，粘贴命令后按<strong>回车</strong>。',
     macArt: '在 Spotlight 中搜索并打开「终端」',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
-    craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     stuck: '卡住了？',
     trouble: ['没找到角色？登录要连接的角色，输入 <code>/reload</code>。',
       '回答里没有角色数据？在对话里启用 ForeverLink，或在游戏里输入 <code>/flk guide</code>。'],
@@ -444,7 +461,7 @@ export const guideCopy = {
   },
 }
 
-export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windows', addon}) {
+export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windows', addon, tile}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
   const restart = `<p class="block-note">${g.restart}</p>`
@@ -466,7 +483,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
     ${disclosure(lang === 'en' ? 'Using a different app?' : '用的是其他应用？', [otherAssistants[lang]])}
   </section>
   <section class="guide-step" id="guide-ask">
-    ${askBlock(lang, {tag: 'h2', chips: [firstQuestion[lang], g.craft]})}
+    ${askBlock(lang, {tag: 'h2', list: usesList(lang, tile)})}
     ${chatShortcuts(lang)}
   </section>
   ${addonFlow(lang, {home: t.path, ...addon})}

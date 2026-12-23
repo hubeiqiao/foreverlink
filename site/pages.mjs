@@ -1,7 +1,7 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
 import {player, playerScript} from './player.mjs'
-import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -180,15 +180,12 @@ const en = {
   },
   appNames: englishAppNames,
   answers: [
-    ['ability_marksmanship', 'Boss fight review', 'How did my last boss fight go?'],
-    ['spell_holy_rune', 'Raid review', 'How did my raid do on the last boss?'],
-    ['inv_chest_plate04', 'Gear', 'What are my best upgrades, and where do I get them?'],
+    ...uses.en,
     ['inv_misc_coin_01', 'Gold', 'Where did I earn the most gold per hour this week?'],
     ['inv_scroll_03', 'Quests and attunements', 'Which quests can I turn in now, and what’s next?'],
     ['inv_misc_head_dragon_01', 'Raid readiness', 'Am I ready for Onyxia’s Lair tonight?'],
-    ['trade_engraving', 'Professions', guideCopy.en.craft],
-    ['inv_misc_coin_02', 'Auctions', 'Should I relist or undercut any of my auctions?'],
   ],
+  usesTitle: 'What to <em>ask first</em>',
   addonLink: 'Download the addon', pluginLink: 'ChatGPT plugin',
   voice: {
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
@@ -292,15 +289,12 @@ const zh = {
   },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
   answers: [
-    ['ability_marksmanship', '首领战复盘', '我上一场首领战打得怎么样？'],
-    ['spell_holy_rune', '团队复盘', '上一个首领我们团打得怎么样？'],
-    ['inv_chest_plate04', '装备', '现在最值得换的装备是什么，去哪拿？'],
+    ...uses.zh,
     ['inv_misc_coin_01', '金币', '这周在哪刷金每小时最多？'],
     ['inv_scroll_03', '任务和开门', '哪些任务现在能交，接下来做什么？'],
     ['inv_misc_head_dragon_01', '团本准备', '今晚打奥妮克希亚，我还差什么？'],
-    ['trade_engraving', '专业技能', guideCopy.zh.craft],
-    ['inv_misc_coin_02', '拍卖行', '我挂的拍卖要不要压价或重新上架？'],
   ],
+  usesTitle: '装好先<em>问这些</em>',
   addonLink: '下载游戏插件', pluginLink: 'ChatGPT 插件',
   voice: {
     title: '<span>用语音问</span> <em>ChatGPT</em>',
@@ -602,6 +596,11 @@ export function home(t, source = 'addon') {
 
 <p class="wrap definition">${t.definition}</p>
 
+<section id="uses"><div class="wrap">
+  <h2 class="head">${t.usesTitle}</h2>
+  ${usesList(lang, tile)}
+</div></section>
+
 <section id="voice"><div class="wrap">
   <div class="block voice">
     <div class="block-text">
@@ -647,7 +646,7 @@ function guide(t, otherPath, os) {
     glyphs: {windows: windowsGlyph, mac: macGlyph}, labels: t.download, releases: REPO + '/releases/latest',
     sites: addonSites.map(([id, name]) => ({id, name, href: ADDON[id]})),
   }
-  const body = guideBody(t, {ids: setupIds[lang], mcpUrl: MCP_URL, appHref, logos: LOGOS, feedback: feedback[lang], os, addon})
+  const body = guideBody(t, {ids: setupIds[lang], mcpUrl: MCP_URL, appHref, logos: LOGOS, feedback: feedback[lang], os, addon, tile})
   return page({
     lang: t.lang, path: t.path, title, description, footer: t.footer, footerNav: t.footerNav,
     other: {...t.other, path: otherPath}, nav: [], navCta: t.navCta,
