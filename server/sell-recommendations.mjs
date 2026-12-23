@@ -878,6 +878,10 @@ function holdingVerdict(ctx, item, move, winner, rescan) {
 
 // Suggested first posting. Without own sales, a small test says more than an estimate.
 const TEST_UNITS = [2, 5]
+const TEST_COPPER = 10_000, TEST_SHARE = 0.05
+// What to list first without own sales. Arrows and herbs sell by the stack: a trial may net up to one gold, within a small share of the day's sales.
+export const trialUnits = (daily, marketSalesPerDay, netCopper) => Math.floor(Math.max(Math.min(TEST_UNITS[1], Math.max(TEST_UNITS[0], Math.round(daily))),
+  netCopper > 0 ? Math.min(TEST_COPPER / netCopper, marketSalesPerDay * TEST_SHARE) : 0))
 const WELL_ABOVE = 5, WELL_BELOW = -10 // percent against the 7-day median
 const HEAVY_SUPPLY_DAYS = 3
 const BOARD_HELD = 4
@@ -918,7 +922,8 @@ function sellBoard(ctx, {items, routes, held, byHouse}, picks, outdated, region,
     const marketSalesPerDay = Math.max(liquidity.marketSalesPerDay ?? 0, liquidity.sold > 0 ? liquidity.salesPerDay : 0)
     const [action, reason] = sellAction(row, {stats, changed, outdated: outdated.has(item), supplyDays: marketSalesPerDay > 0 ? quote.totalUnits / marketSalesPerDay : null})
     const daily = liquidity.salesPerDay ?? 0
-    const units = Math.min(row.availableUnits ?? Infinity, liquidity.sold > 0 ? Math.max(1, Math.ceil(daily)) : Math.min(TEST_UNITS[1], Math.max(TEST_UNITS[0], Math.round(daily))))
+    const units = Math.min(row.availableUnits ?? Infinity, liquidity.sold > 0 ? Math.max(1, Math.ceil(daily))
+      : trialUnits(daily, marketSalesPerDay, row.profitPerUnitCopper ?? row.netPerUnitCopper))
     return boardRow({item, name: row.name, house, copper: quote.unitPriceCopper, stats, unitsOnSale: quote.totalUnits, marketSalesPerDay,
       salesPerDay: liquidity.salesPerDay, netCopper: row.profitPerUnitCopper ?? row.netPerUnitCopper,
       units: ['avoid', 'hold', 'check_first'].includes(action) ? 0 : Math.floor(units), action,

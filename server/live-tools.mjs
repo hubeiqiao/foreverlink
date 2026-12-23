@@ -1606,7 +1606,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
     sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets}),
     ...flips, craftAndVendor: crafts,
-    ...(news?.checkedAt ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
+    ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
     directionNote: 'Use buyHouse and sellHouse as shown. Ask which direction only if the player did not specify it. Never swap the houses.',
     depositNote: depositNote + ' Vendor sales have no auction deposit. Cross-house profitEach includes the sale cut and excludes the refundable deposit. netProfitEach also subtracts expected lost deposits.',

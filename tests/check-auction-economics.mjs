@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {dayOf, expectedSales, listingUnitPrice, money, weekStats} from '../server/auction-economics.mjs'
 import {crossHouseFlips} from '../server/auction-flips.mjs'
+import {trialUnits} from '../server/sell-recommendations.mjs'
 import {contextQuery} from '../server/context-tools.mjs'
 import {liveQuery} from '../server/live-tools.mjs'
 
@@ -157,4 +158,20 @@ test('herbs and potions share one budget', () => {
   const {crossHouse, rejected} = flipsFor({items: [1, 2, 3, 4, 5], cash: 4000, consumable: () => true})
   assert.deepEqual(crossHouse.map(r => r.unitsToBuy), [2, 2, 2, 2])
   assert.deepEqual(rejected.map(r => [r.item, r.code]), [[5, 'category_budget']])
+})
+
+test('a first listing of cheap stackables is worth listing, and dear or slow items stay at a few units', () => {
+  assert.equal(trialUnits(3, 9000, 5), 450) // arrows: 5% of a day's sales
+  assert.equal(trialUnits(3, 9_000_000, 5), 2000) // never over one gold
+  assert.equal(trialUnits(3, 9000, 6505), 3)
+  assert.equal(trialUnits(0.2, 4, 5), 2)
+  assert.equal(trialUnits(3, 9000, null), 3)
+})
+
+test('the flips view says when official changes were not read, and only then', () => {
+  const f = auctions([]), flips = news => liveQuery(f.snapshot, f.live, 'vendor_flips', {lang: 'en'}, now, null, null, news).officialChanges
+  assert.equal(flips({market: [], marketCheckedAt: {fixture: now * 1000}}), undefined)
+  assert.equal(flips({checkedAt: now * 1000}), undefined)
+  assert.match(flips(null), /did not run/)
+  assert.match(flips({marketCheckedAt: {fixture: now * 1000}, marketUnavailable: true}), /did not run/)
 })
