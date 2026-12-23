@@ -86,7 +86,8 @@ const checks = {
   pendingSales() {
     const own = structuredClone(live)
     const sections = own.characters['fixture-owner'].sections
-    const saved = {...snap, characters: [{...snap.characters[0], context: {}}]}
+    const saved = {...snap, characters: [{...snap.characters[0], context: {}, postingAccount: 'a'}],
+      auctionPostings: {a: {2: [[now - 4300, 200, 3]]}}}
     const iso = t => new Date(t * 1000).toISOString()
     const sale = now - 3700
     const seen = sale + 10

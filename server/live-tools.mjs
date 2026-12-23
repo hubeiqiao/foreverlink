@@ -15,6 +15,7 @@ import {companionReleaseVersion, playerName} from './live-schema.mjs'
 import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
+import {listingUnitPrice} from './auction-economics.mjs'
 import {masterChef, sellRecommendations} from './sell-recommendations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
@@ -780,6 +781,28 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   return {houses, results, byHouse, postings, since, observedDays, live, id}
 }
 
+// Resolve each own stack to a unit price and a whole-lot price. Unknown stays null with its basis, never a guess.
+export function ownListingPricer(live, id, c, snapshot, snapChar, now) {
+  const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] ?? {}
+  const quotes = new Map()
+  const quoteFor = (house, item) => {
+    const key = house + ':' + item
+    if (!quotes.has(key)) {
+      const q = house === unknownHouse ? null : priceBook(c, snapshot, snapChar, now, house, [item])[item]
+      const observed = (q?.kind === 'lowest' || q?.lastSeenKind === 'lowest') && q.house === house && q.copper > 0 && q.ageDays != null
+        ? {copper: q.copper, ageDays: q.ageDays} : null
+      const past = observed ? null : live?.priceHistory?.[id]?.[house]?.[item]?.findLast(([day, low]) => low > 0 && day <= dayOf(now))
+      quotes.set(key, observed ?? (past ? {copper: past[1], ageDays: dayOf(now) - past[0]} : null))
+    }
+    return quotes.get(key)
+  }
+  return (row, house, at) => {
+    const price = listingUnitPrice(row, {posts: postings[row.item], at, quote: row.quantity > 1 ? quoteFor(house, row.item) : null})
+    return {...price, lotCopper: price.unitCopper == null || (row.buyout == null && row.quantity > 1) ? null
+      : price.buyoutIs === 'total' || row.quantity === 1 ? row.buyout ?? price.unitCopper : price.unitCopper * row.quantity}
+  }
+}
+
 // Units that left all listings at one house between daily observations (sales, expiries and cancellations alike).
 function marketDrops(live, id, house, item, since, now) {
   const rows = (live?.priceHistory?.[id]?.[house]?.[item] || [])
@@ -824,10 +847,11 @@ const RATE_FIELD = {own_sales: 'ownSoldPerDay', market_drops: 'marketUnitsDroppe
 const perDay = (unitProfit, t) => unitProfit == null || t?.salesPerDay == null ? null : Math.round(unitProfit * t.salesPerDay)
 
 const DELIVERY_DELAY = 3600
+const SALE_MAIL_OVERDUE = DAY // starting value: a day after the sale its mail was delivered or missed, not pending
 const INVOICE_TIME_TOLERANCE = 120 // inbox expiry is itself an estimate of delivery time
 const positiveCopper = value => Number.isSafeInteger(value) && value > 0
 
-export function pendingAuctionSales(c, snapshot, snapChar, args, now, db) {
+export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live = null, id = snapChar?.id) {
   const capture = c?.sections?.auctionPending
   if (!capture?.data) return null
   const {notices = [], owned = [], lots = []} = capture.data
@@ -879,29 +903,46 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db) {
     if (match) received.add(match)
   }
 
-  const items = rows.filter(row => !received.has(row)).sort((a, b) => (b.saleAt ?? b.seenAt) - (a.saleAt ?? a.seenAt)).map(row => {
+  const unitPrice = ownListingPricer(live, id, c, snapshot, snapChar, now)
+  const all = rows.filter(row => !received.has(row)).sort((a, b) => (b.saleAt ?? b.seenAt) - (a.saleAt ?? a.seenAt)).map(row => {
     const at = row.saleAt ?? row.seenAt
     const candidates = lots.filter(lot => lot.item != null && lot.quantity > 0 && lot.at <= at && (lot.lastSeenAt ?? lot.at) >= at - 2 * DAY &&
       itemMatches(row, lot) && (!row.quantity || row.quantity === lot.quantity) && (!row.house || row.house === lot.house))
     // A name-only observation cannot choose between different lots, or estimate from a bid-only listing.
     const lot = candidates.length === 1 && positiveCopper(candidates[0].buyout) ? candidates[0] : null
     const ownedPrice = positiveCopper(row.gross)
-    const grossCopper = ownedPrice ? row.gross : lot?.buyout ?? null
+    const listed = !ownedPrice && lot ? unitPrice(lot, lot.house, lot.at) : null
+    const grossCopper = ownedPrice ? row.gross : listed?.lotCopper ?? null
+    const house = row.house ?? lot?.house ?? null
+    // Without a house the higher neutral cut gives the low estimate, and the faction cut the high one.
+    const cut = saleCutPercent[house] ?? saleCutPercent.neutral
+    const proceeds = percent => grossCopper == null ? null
+      : grossCopper - Math.floor(grossCopper * percent / 100) + (depositReturnedCopper ?? 0)
     const depositReturnedCopper = deposits.get(row) ?? null
     const item = row.item ?? lot?.item ?? null
     return {item, name: (zh(args) ? names[item] || row.name : englishItem(db, item, names[item], row.name)) ?? null,
-      quantity: row.quantity ?? lot?.quantity ?? null, house: row.house ?? lot?.house ?? null, grossCopper,
-      depositReturnedCopper, estimatedProceedsCopper: grossCopper == null ? null
-        : grossCopper - Math.floor(grossCopper * AH_CUT) + (depositReturnedCopper ?? 0),
-      basis: ownedPrice ? 'owned-list amount' : lot ? 'listing price' : null,
+      quantity: row.quantity ?? lot?.quantity ?? null, house, grossCopper,
+      depositReturnedCopper, saleCutPercent: cut, estimatedProceedsCopper: proceeds(cut),
+      ...(saleCutPercent[house] ? {} : {cutBasis: 'house_unknown', highEstimateCopper: proceeds(saleCutPercent.faction)}),
+      basis: ownedPrice ? 'owned-list amount' : grossCopper != null ? 'listing price' : null,
+      ...(listed ? {unitBasis: listed.basis} : {}),
       saleAt: iso(row.saleAt), seenAt: iso(row.seenAt), expectedMailAt: row.saleAt != null ? iso(row.saleAt + DELIVERY_DELAY) : null,
-      expectedMailBy: row.saleAt == null ? iso(row.seenAt + DELIVERY_DELAY) : null, mailMayHaveArrived: now >= at + DELIVERY_DELAY}
+      expectedMailBy: row.saleAt == null ? iso(row.seenAt + DELIVERY_DELAY) : null, mailMayHaveArrived: now >= at + DELIVERY_DELAY,
+      overdue: now > at + DELIVERY_DELAY + SALE_MAIL_OVERDUE}
   })
+  const items = all.filter(row => !row.overdue).map(({overdue, ...row}) => row)
+  const late = all.filter(row => row.overdue)
+  const latePriced = late.filter(row => row.estimatedProceedsCopper != null)
   const priced = items.filter(row => row.estimatedProceedsCopper != null)
   return {source: sectionMeta(capture, now), count: items.length, items: items.slice(0, 50),
     unpricedCount: items.length - priced.length, unknownDepositCount: priced.filter(row => row.depositReturnedCopper == null).length,
     estimatedProceedsCopper: priced.length || !items.length ? priced.reduce((total, row) => total + row.estimatedProceedsCopper, 0) : null,
-    notes: 'Estimates use a 5% cut and add the returned deposit when the pending invoice shows it. Totals cover priced rows only. When sale time is unknown, expect mail within about an hour of seenAt. After the estimate passes, delivery still needs an inbox observation.'}
+    ...(late.length ? {overdue: {count: late.length, unpricedCount: late.length - latePriced.length,
+      estimatedProceedsCopper: latePriced.length ? latePriced.reduce((total, row) => total + row.estimatedProceedsCopper, 0) : null,
+      items: late.slice(0, 10).map(({item, name, quantity, house, estimatedProceedsCopper, saleAt, seenAt}) =>
+        ({item, name, quantity, house, estimatedProceedsCopper, saleAt, seenAt})),
+      why: 'The mail was due over a day ago, so it was probably collected or read without a matching invoice. Not money on the way. Open the mailbox to check.'}} : {}),
+    notes: 'Estimates use the sale cut of the selling house (faction 5%, neutral 15%). When the house is unknown, estimatedProceedsCopper uses 15% as the low estimate and highEstimateCopper uses 5%. They add the returned deposit when the pending invoice shows it. Totals cover priced rows only. When sale time is unknown, expect mail within about an hour of seenAt. After the estimate passes, delivery still needs an inbox observation.'}
 }
 
 function myAuctions(live, snapshot, args, now, db) {
@@ -911,20 +952,27 @@ function myAuctions(live, snapshot, args, now, db) {
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const name = (item, fallback) => zh(args) ? names[item] || fallback : englishItem(db, item, names[item], fallback, snapshot?.auctionItems?.itemNamesZh?.[item])
   const facts = vendorFacts(c, snapChar, snapshot)
-  const listings = Object.entries(houses).flatMap(([house, {at, items}]) => {
+  const unitPrice = ownListingPricer(live, id, c, snapshot, snapChar, now)
+  const pricedHouses = Object.fromEntries(Object.entries(houses).map(([house, {at, items}]) => [house, {at, items: items.map(r => {
+    const {unitCopper, basis, buyoutIs, lotCopper} = unitPrice(r, house, at)
+    return {...r, unitBuyout: unitCopper, unitBasis: basis, ...(buyoutIs ? {buyoutIs} : {}), lotBuyoutCopper: lotCopper,
+      ...(unitCopper == null ? {why: basis === 'no_buyout' ? 'No buyout price on this listing.'
+        : 'The client may report this stack price per unit or in total, and no own post or dated house quote settles it.'} : {})}
+  })}]))
+  const listings = Object.entries(pricedHouses).flatMap(([house, {at, items}]) => {
     const book = priceBook(c, snapshot, snapChar, now, house, items.map(r => r.item))
     return items.map(r => {
       const quote = book[r.item]
       const lowest = quote?.kind === 'lowest' && quote.house === house ? quote : null
       return {...r, house, name: zh(args) ? names[r.item] : name(r.item, r.name), observedAt: iso(at), lowest,
-        vsLowestCopper: lowest && r.unitBuyout > 0 ? r.unitBuyout - lowest.copper : null,
+        vsLowestCopper: lowest && r.unitBuyout > 0 ? Math.round(r.unitBuyout - lowest.copper) : null,
         deposit: auctionDeposit(facts[r.item]?.sell, house, r.quantity ?? null),
         warnings: warnings(r.item, quote)}
     })
   })
   return {character: id, feed: feedStatus(live, c, now), listings,
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
-    pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db),
+    pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
     recentResults: results.concat(auctionPurchases(c, snapChar, now))
       .reverse().sort((a, b) => b.at - a.at)
@@ -932,10 +980,10 @@ function myAuctions(live, snapshot, args, now, db) {
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
     accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
       [item, rows.filter(([at]) => at >= since && at <= now).reduce((sum, row) => sum + row[2], 0)]).filter(([, units]) => units)),
-    recentPostings: recentPostings(postings, houses, results, since, now, name),
+    recentPostings: recentPostings(postings, pricedHouses, results, since, now, name),
     ...(listings.length ? {depositNote: depositNote + ' Estimates use the lot size. Remaining time does not identify the original posting duration.'} : {}),
     sellGuidance,
-    notes: 'Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
+    notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the raw client number and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
 }
 
 // The last few posts per item from the account posting log, newest items first.

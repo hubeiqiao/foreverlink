@@ -1,6 +1,6 @@
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, feedStatus, englishItem, itemNames, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, feedStatus, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -65,14 +65,14 @@ function quote(book, item) {
   return p?.copper > 0 && !p.stale ? p : null
 }
 
-function netWorth({snapshot, ctx, char, c, now, args, name, book}) {
+function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   const [cash, cashAt, cashSource] = characterCashObservation(snapshot, char, c)
   const houses = c?.sections?.auctions?.data?.houses || {}
   const active = Object.fromEntries(Object.entries(houses).filter(([, h]) => h.at <= now && h.at > now - 2 * DAY))
-  const listings = Object.values(active).flatMap(h => h.items || [])
-  const exactLot = r => Number.isSafeInteger(r.buyout) && r.buyout >= 0 ? r.buyout
-    : r.quantity === 1 && Number.isSafeInteger(r.unitBuyout) && r.unitBuyout >= 0 ? r.unitBuyout : null
-  const auctions = Object.keys(active).length && listings.every(r => exactLot(r) !== null) ? sum(listings, exactLot) : null
+  const lotPrice = ownListingPricer(live, char?.id ?? args.id, c, snapshot, char, now)
+  const lots = Object.entries(active).flatMap(([house, h]) => (h.items || []).map(r => r.buyout === 0 ? {lotCopper: 0} : lotPrice(r, house, h.at)))
+  const unknownLots = lots.filter(r => r.lotCopper === null).length
+  const auctions = Object.keys(active).length && !unknownLots ? sum(lots, r => r.lotCopper) : null
   const vendor = vendorFacts(c, char, snapshot)
   let unpriced = 0
   const items = []
@@ -100,7 +100,8 @@ function netWorth({snapshot, ctx, char, c, now, args, name, book}) {
     as_of: latest(cashAt, ctx.saved_at?.bindings, ctx.saved_at?.ledger,
       ...Object.values(active).map(h => iso(h.at))),
     cash_copper: copper(cash), cash_as_of: cashAt, cash_source: cashSource,
-    auctions_copper: copper(auctions), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
+    auctions_copper: copper(auctions), ...(unknownLots ? {auctions_unknown_lots: unknownLots,
+      auctions_why: 'The stack price of these listings could be per unit or in total, and nothing dated settles it.'} : {}), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
     inventory_copper: inventory, inventory_as_of: ctx.saved_at?.bindings ?? null,
     inventory: limit(items.sort((a, b) => b.value_copper - a.value_copper), args),
     unpriced_item_types: unpriced, total_copper: total,
@@ -454,7 +455,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   const currencies = toolName === 'net_worth' ? characterCurrencies(c) : undefined
   const balances = currencies ? {currencies} : {}
   const pending = toolName === 'income' ? {pendingSales: pendingAuctionSales(c, snapshot,
-    char ?? snapshot?.characters?.find(saved => saved.id === id), args, now, db)} : {}
+    char ?? snapshot?.characters?.find(saved => saved.id === id), args, now, db, live, id)} : {}
   const feed = feedStatus(live, c, now)
   if (!char && toolName === 'attunements') {
     return {character: args.id ?? null, feed, ...attunements({ctx: {}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}

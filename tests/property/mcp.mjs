@@ -156,7 +156,9 @@ test('bounded_mcp_response for multibyte inventories, nested arrays, and large m
 test('lossless_currency preserves exact signed copper and rejects stale/future evidence', () => {
   const random = rng(44)
   for (let i = 0; i < 40; i++) {
-    const f = sample(i), lot = random(9501) + 5, quantity = random(19) + 2
+    const f = sample(i), quantity = random(19) + 2, unit = random(500) + 5, lot = unit * quantity
+    f.snapshot.characters[0].postingAccount = 'posts'
+    f.snapshot.auctionPostings = {posts: {2453: [[NOW - i - 600, unit, quantity]]}}
     const c = f.live.characters[f.id]
     c.sections.auctions.data.houses.faction.items = [{item: 2453, quantity, buyout: lot, unitBuyout: Math.round(lot / quantity)}]
     assert.equal(call(f, 'net_worth').auctions_copper, lot)
