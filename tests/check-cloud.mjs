@@ -1358,6 +1358,9 @@ await runtime(async f => {
   const wide = await house.quotes([...Array.from({length: 210}, (_, i) => 100 + i), 2], 0, Date.now(), true)
   assert.equal(wide.current[2][5], 6)
   assert.deepEqual(wide.history[2].hourly, next.history.hourly)
+  assert.ok(wide.history[2].daily.length)
+  assert.deepEqual(wide.history[2].daily.slice(-next.history.daily.length),
+    next.history.daily.map(row => [Math.floor(row[0] / day), row[2], row[4]]), 'the wide read sends only the day, p25 and units')
   assert.equal(next.history.hourly[1].at(-1), true)
   assert.equal((await call('price', {item: '4'})).publicMarket.houses[0].items[0].commodity, false)
   const updated = await readStorage()
