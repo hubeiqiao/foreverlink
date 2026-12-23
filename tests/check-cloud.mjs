@@ -1346,12 +1346,17 @@ await runtime(async f => {
   const failed = blizzardRequests.length
   await cron(tick + 2 * 3600_000)
   assert.equal(blizzardRequests.length, failed, 'failed houses back off for two hours')
+  const demand = async () => JSON.parse(await (await f.auction('demand')).fixtureAuctionDemand())
+  const broken = (await demand())['eu/normal/alliance']
+  assert.match(broken.failure, /^invalid_\w+$/)
+  assert.equal(broken.retryAt, tick + 3 * 3600_000)
   assert.equal(blizzardRequests.filter(path => path === '/token').length, 1, 'cron reuses the OAuth token')
 
   brokenAuctionShape = false
   updatedAuction = true
   auctionObserved = new Date(Date.now() - 15 * 60_000).toUTCString()
   await cron(tick + 3 * 3600_000)
+  assert.equal((await demand())['eu/normal/alliance'].failure, undefined)
   const next = marketOf(await call('history', {item: '2', days: 2}))
   assert.equal(next.removedQuantity, 6)
   assert.equal(next.history.hourly.length, 2)
@@ -5645,7 +5650,7 @@ await test('a refused socket answer is recorded as rejected, not as a pull timeo
     await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
     assert.deepEqual(await acks.afterResponse(), [[false, 409]])
     const rows = await pullRows(f, 1)
-    assert.deepEqual(rows.map(row => row.outcome), ['rejected'])
+    assert.deepEqual(rows.map(row => row.outcome), ['rejected:different_character'])
   } finally { socket.close() }
 }, {}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
 

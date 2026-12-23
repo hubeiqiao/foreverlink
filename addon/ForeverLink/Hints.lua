@@ -221,7 +221,9 @@ function on.PLAYER_ENTERING_WORLD(login, reload)
   local entered = before ~= "raid" and not login and not reload
   C_Timer.After(5, function() -- buffs and item links are complete by then
     if place() ~= "raid" then return end
-    if addon.combatLogEnabled and not addon.combatLogEnabled() then hint("log")
+    if addon.combatLogEnabled and not addon.combatLogEnabled() then
+      -- A player who switched it off by hand was already told how to turn it back on.
+      if not ForeverLinkDB.combatStopped then hint("log") end
     elseif entered and (missingEnchant() or hungry()) then hint("improve") end
   end)
 end

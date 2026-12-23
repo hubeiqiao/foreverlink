@@ -271,7 +271,7 @@ export function reportUploadFailure(feed, cloudUpload) {
           'Keep playing on the intended character, then ask again. No command is needed. ' +
           'If it stays for more than 10 minutes, type /reload in game, and check that only one computer is running the game.'
         : 'Check the computer clock and automatic time sync. Log in on the intended character, type /reload, then /flk sync. ' +
-          'Recheck the upload time and heartbeat in character status. If they do not advance, check companion.log for the rejected path and stop duplicate helpers.')
+          'Recheck the upload time and heartbeat in character status. If they do not advance, restart the computer where you play and check that only one computer is running the game.')
     } else feed.explain = failure + (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)
   }
 }

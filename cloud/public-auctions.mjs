@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {
-  AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MATCH_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE, SELL_ITEM_LIMIT,
-  auctionCandidateKeys, auctionClient, auctionSlot, auctionTargets,
+  AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MATCH_LIMIT, AUCTION_MAX_AGE, AUCTION_RETRY, AUCTION_STALE, SELL_ITEM_LIMIT,
+  auctionCandidateKeys, auctionClient, auctionFailure, auctionSlot, auctionTargets,
   fetchAuctionData, hasAuctionCredentials, packAuctionRows, parseAuctionIndex,
   summarizeAuctions, validAuctionItem,
 } from '../server/public-auctions.mjs'
@@ -13,7 +13,7 @@ const historyHours = 24
 const demandInterval = 5 * 60_000
 const indexKey = region => 'market-index:' + region
 const emptyRun = () => ({attempted: 0, refreshed: 0, unchanged: 0, failed: 0, unmapped: 0,
-  oldestAgeMinutes: null, newestAgeMinutes: null})
+  oldestAgeMinutes: null, newestAgeMinutes: null, failures: []})
 export const cnAuctionsEnabled = env => env.CLOUD_ENABLED === '1' && Boolean(env.PUBLIC_AUCTIONS)
 export const publicAuctionsEnabled = env => cnAuctionsEnabled(env) && hasAuctionCredentials(env)
 export const auctionCoordinator = env => env.PUBLIC_AUCTIONS.get(env.PUBLIC_AUCTIONS.idFromName('demand'))
@@ -69,9 +69,11 @@ export class PublicAuctionMarket extends DurableObject {
       const id = mapping?.[slot.ruleset + '/' + slot.side] ?? null
       if (!(old?.demandAt > now - demandInterval)) kv.put(stored, {...old, demandAt: now, id})
       if (id && items.length) reads.push(this.#house(slot.region, id).quotes(items, days, now, mode)
-        .then(quotes => quotes && {...slot, ...quotes}))
+        .then(quotes => quotes && {...slot, ...quotes, ...(old?.failure ? {refreshFailure: old.failure} : {})})
+        // A house that could not be read now is different from one without a snapshot.
+        .catch(() => ({key, unread: true})))
     }
-    return (await Promise.allSettled(reads)).flatMap(row => row.status === 'fulfilled' && row.value ? [row.value] : [])
+    return (await Promise.all(reads)).filter(Boolean)
   }
 
   async candidates(fallback, items, at) {
@@ -157,15 +159,17 @@ export class PublicAuctionMarket extends DurableObject {
         const outcome = await this.#house(slot.region, id).refresh(slot.region, id, access)
         if (outcome.status === 401) { this.#client.invalidate(); access = undefined }
         if (Number.isFinite(outcome.ageMinutes)) ages.push(outcome.ageMinutes)
-        if (!outcome.ok) throw Error('Auction snapshot unavailable')
+        if (!outcome.ok) throw outcome
         if (outcome.unchanged) metrics.unchanged++
         else metrics.refreshed++
-        record({id, failures: 0, retryAt: 0, observedAt: outcome.observedAt})
-      } catch {
+        record({id, failures: 0, failure: undefined, retryAt: 0, observedAt: outcome.observedAt})
+      } catch (error) {
         // No vendor errors, response bodies, request headers or tokens are emitted.
         metrics.failed++
-        const failures = Math.min((row.failures ?? 0) + 1, 4)
-        record({id, failures, retryAt: now + Math.min(12, 2 ** failures) * AUCTION_HOUR})
+        const failure = auctionFailure(error)
+        metrics.failures.push(row.key + ':' + failure)
+        const failures = (row.failures ?? 0) + 1
+        record({id, failures, failure, retryAt: now + AUCTION_RETRY})
       }
     }
     metrics.oldestAgeMinutes = ages.length ? Math.max(...ages) : null
@@ -233,11 +237,11 @@ export class PublicAuctionMarket extends DurableObject {
       const fetched = Date.now()
       const next = results.map(({modifiedAt}) => ({at: modifiedAt ?? fetched, modified: modifiedAt}))
       if (next.some(({at}, i) => at < fetched - AUCTION_MAX_AGE || at > fetched + 60_000 || at < feeds?.[i].at)) {
-        return {ok: false, ageMinutes}
+        return {ok: false, reason: next.some(({at}) => at < fetched - AUCTION_MAX_AGE) ? 'too_old' : next.some(({at}) => at > fetched + 60_000) ? 'future' : 'older_feed', ageMinutes}
       }
       const observedAt = Math.min(...next.map(feed => feed.at))
       const observed = Math.max(...next.map(feed => feed.at))
-      if (observed < last?.observed) return {ok: false, ageMinutes}
+      if (observed < last?.observed) return {ok: false, reason: 'older_snapshot', ageMinutes}
       const elapsed = feeds ? next.map((feed, i) => feed.at - feeds[i].at) : []
       if (elapsed.length && elapsed.every(gap => gap === 0)) return unchanged
       const slot = Math.floor(observed / AUCTION_DAY) * AUCTION_DAY
@@ -264,8 +268,8 @@ export class PublicAuctionMarket extends DurableObject {
         kv.put('feeds', next)
       })
       return {ok: true, observedAt, ageMinutes: ageOf(observedAt)}
-    } catch {
-      return {ok: false, ageMinutes}
+    } catch (error) {
+      return {ok: false, reason: auctionFailure(error), ageMinutes}
     }
   }
 

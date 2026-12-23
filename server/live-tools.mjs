@@ -175,14 +175,19 @@ function lastAddonRecord(c) {
   return t || null
 }
 
-const startHelper = 'On Windows, the ForeverLink helper runs in the background with no window or tray icon. The pairing page is not the helper. ' +
-  'Run your original ForeverLinkSetup.exe again to restart it, or sign out of Windows and back in. ' +
-  'Advanced users can open Task Scheduler and run “Forever MCP Companion”. ' +
-  'On macOS, restart the Mac or log out and back in. ' +
+// The helper starts at sign-in, so a restart is the one step that works on every system. Never send a connected
+// player to an installer, a log file or a system tool.
+const startHelper = 'Restart the computer where you play, or sign out and back in. The ForeverLink helper then starts by itself. ' +
+  'On Windows it runs in the background with no window or tray icon. The pairing page is not the helper. ' +
   'Then type /reload or /flk sync in WoW with ForeverLink enabled. Recheck character status for a fresh heartbeat and capture.'
+// Setup steps, only for an account that has never sent anything.
 const checkLog = ' If the startup entry is missing, rerun your existing helper installer. ' +
   'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +
   'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
+
+// After a character switch the helper reads the combat log from its start. A fight from before the first login it
+// saw goes to the character playing now, without an instance. Such a fight may be another character's.
+export const placedFight = e => e.source !== 'combatlog' || !!e.data?.instance || (e.alsoSeenIn ?? []).some(s => s !== 'combatlog')
 
 export const lastClosedReport = 'The game was closed at the helper’s last report. Data is from the last play session. ' +
   'If you’re in game now, syncing may still be catching up. Ask again in a minute. ' +
@@ -218,12 +223,12 @@ export function feedStatus(live, c, now) {
     explain = lastClosedReport + (captureIsCurrent ? '' : ' ' + startHelper)
   } else if (hbAge === null) {
     status = 'companion_offline'
-    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper + checkLog
+    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper
   } else if (hbAge > HEARTBEAT_OK) {
     // Cloud captures can age while the companion is healthy because it uploads on demand.
     status = 'capture_stale'
     explain = `The capture is ${captureAge ?? hbAge} s old and the heartbeat is ${hbAge} s old. Uploads are on demand. State the age without assuming a lost link.`
-    if (!captureIsCurrent) explain += ' If in-game changes still don’t appear, restart the helper. ' + startHelper
+    if (!captureIsCurrent) explain += ' If in-game changes still don’t appear: ' + startHelper
   } else if (hb.gameRunning === false) {
     status = 'game_closed'
     explain = 'The game is not running. Data is from the last play session.'
@@ -274,6 +279,7 @@ const addonUpdates = [
   ['0.4.42', 'whether you are in a party or raid, with each member\'s class and level'],
   ['0.4.51', 'Auctionator\'s default quick scan, and the last hits before each death'],
   ['0.4.56', 'total, used and free slots for each bag, measured honor per battleground, and recipe lists that load late'],
+  ['0.4.57', 'combat logging that stays off after you turn it off'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -1488,7 +1494,7 @@ function dungeonLog(live, snapshot, args, now, db) {
   const feed = feedStatus(live, c, now)
   const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
   const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
-  const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since).reverse().map(e => {
+  const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since && (e.kind !== 'encounter' || placedFight(e))).reverse().map(e => {
     const data = zh(args) ? e.data : locationNames(db, e.data)
     const {id, name, count, instance} = data
     const event = e.kind === 'loot' ? {item: id, name: zh(args) ? (name && !english(name) ? name : names[id] || name)
@@ -1630,7 +1636,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
   return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
-    sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets}),
+    sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: crafts,
     ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),

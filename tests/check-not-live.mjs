@@ -27,13 +27,13 @@ test('stale and missing heartbeats explain how to restart the hidden helper from
       const {explain} = feed
       assert.match(explain, /Windows.*no window or tray icon/i)
       assert.match(explain, /pairing page is not the helper/i)
-      assert.match(explain, /ForeverLinkSetup\.exe.*(?:again|already used).*restart.*sign out of Windows.*back in.*Task Scheduler.*Forever MCP Companion/i)
-      assert.match(explain, /macOS, restart the Mac or log out and back in/)
+      assert.match(explain, /restart the computer where you play, or sign out and back in/i)
       assert.match(explain, /\/reload or \/flk sync.*recheck.*heartbeat.*(?:capture|record)/i)
       assert.doesNotMatch(explain, /download|upgrade.*helper/i)
       // Only a player who never connected needs the installer link.
       if (feed.status === 'no_live_data') assert.match(explain, /never installed.*wowforeverlink\.com/i)
-      else assert.doesNotMatch(explain, /wowforeverlink\.com/i)
+      // A connected player is never sent to an installer, a log file or a system tool.
+      else assert.doesNotMatch(explain, /wowforeverlink\.com|ForeverLinkSetup|installer|Task Scheduler|companion\.log|LOCALAPPDATA/i)
       if (feed.status === 'capture_stale') {
         assert.equal(feed.companionHeartbeatAgeSeconds, 72000)
         assert.match(explain, /on demand.*if /i)

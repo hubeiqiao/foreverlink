@@ -3192,6 +3192,20 @@ if scenario == "combat-log" then
   -- Asking for it in the settings turns it on again.
   addon.combatLogEnabled(true); drain()
   assert(on and db.combatOwned, "the setting did not turn logging back on")
+  -- Switched off by hand and gone before another pull: the exit notices it, and it is saved for the next session.
+  on, budget = false, 5
+  place = "none"; fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  place, budget = "raid", 5; fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(not on and db.combatStopped, "leaving at once lost the manual off")
+  assert(addon.combatLogEnabled() == false, "the settings box still shows it on")
+  budget = 5; addon.combatLogEnabled(true); drain()
+  assert(on and not db.combatStopped, "the setting did not clear the manual off")
+  -- Switched off by hand, then /reload before anything else looks.
+  on, budget = false, 5
+  fire("PLAYER_LOGOUT")
+  assert(db.combatStopped and not db.combatOwned, "a reload would forget the manual off")
+  budget = 5; addon.combatLogEnabled(true); drain()
+  assert(on)
   -- Refused on the way out: still switched off later, because the addon switched it on.
   place, budget = "none", 0
   fire("PLAYER_ENTERING_WORLD", false, false)

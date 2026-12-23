@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {
-  AUCTION_HOUR, AUCTION_ROW_BYTES, auctionClient, auctionDemand, auctionSlot, auctionTargets, detectAuctionHouse, packAuctionRows,
+  AUCTION_RETRY, auctionFailure, AUCTION_HOUR, AUCTION_ROW_BYTES, auctionClient, auctionDemand, auctionSlot, auctionTargets, detectAuctionHouse, packAuctionRows,
   parseAuctionIndex, parseAuctionListings, summarizeAuctions, unpackAuctionSummary,
 } from '../server/public-auctions.mjs'
-import {withPublicMarket} from '../server/public-market-results.mjs'
+import {marketDeadline, marketWithin, withPublicMarket} from '../server/public-market-results.mjs'
 
 const now = Date.parse('2026-12-13T14:00:00Z')
 const id = 'test-id', secret = 'test-secret'
@@ -23,7 +23,8 @@ test('OAuth uses client credentials, caches until expiry and starts no requests 
   assert.equal(await client.token(), 'test-token')
   assert.deepEqual(calls[0], ['https://oauth.battle.net/token', {
     method: 'POST', redirect: 'manual', signal: calls[0][1].signal,
-    headers: {Authorization: 'Basic ' + btoa(id + ':' + secret), 'Content-Type': 'application/x-www-form-urlencoded'},
+    headers: {Authorization: 'Basic ' + btoa(id + ':' + secret), 'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'ForeverLink (+https://github.com/hubeiqiao/foreverlink)'},
     body: 'grant_type=client_credentials',
   }])
   time += AUCTION_HOUR / 2
@@ -123,6 +124,30 @@ test('cron prioritizes oldest attempts, caps house attempts and excludes elapsed
   const entries = [...eligible, {key: 'old', demandAt: now - 49 * AUCTION_HOUR},
     {key: 'retry', demandAt: now, retryAt: now + 1}, {key: 'same-hour', demandAt: now, triedAt: now - 1}]
   assert.deepEqual(auctionTargets(entries, now).map(row => row.key), ['9', '8', '7', '6', '5', '4', '3', '2'])
+  // A failure stored with the earlier 12-hour wait is due again after two hours.
+  const failed = {key: 'failed', demandAt: now, failures: 4, triedAt: now - 2 * AUCTION_HOUR, retryAt: now + 10 * AUCTION_HOUR}
+  assert.deepEqual(auctionTargets([failed, {...failed, key: 'waiting', triedAt: now - AUCTION_HOUR},
+    {...failed, key: 'unmapped', failures: 0}], now).map(row => row.key), ['failed'])
+})
+
+test('a wide read gets the time it needs, and a missing answer says whether it was late', async () => {
+  const slow = (ms, value) => new Promise(resolve => setTimeout(() => resolve(value), ms))
+  assert.equal(marketDeadline({items: [1]}), 750)
+  assert.ok(marketDeadline({items: Array(4096).fill(1), sell: true}) >= 3000, 'flips compare thousands of items')
+  assert.deepEqual([...await marketWithin(slow(5, [{house: 'faction'}]), 100)], [{house: 'faction'}])
+  assert.equal((await marketWithin(slow(5, []), 100)).late, undefined)
+  assert.equal((await marketWithin(slow(50, [{house: 'faction'}]), 5)).late, true)
+  assert.equal((await marketWithin(Promise.reject(Error('fixture')), 100)).late, true)
+})
+
+test('a failing house is retried within two hours and a stale one says why', () => {
+  // A run of failures must not leave players without prices for half a day.
+  assert.equal(AUCTION_RETRY, 2 * AUCTION_HOUR)
+  assert.equal(auctionFailure({status: 503}), 'http_503')
+  assert.equal(auctionFailure({reason: 'older_snapshot'}), 'older_snapshot')
+  assert.equal(auctionFailure(Error('Bearer do-not-store')), 'error', 'no vendor text is kept')
+  assert.equal(auctionFailure(Error('Invalid Blizzard auction row')), 'invalid_row')
+  assert.equal(auctionFailure(Error('Durable Object exceeded its memory limit and was reset.')), 'memory')
 })
 
 test('large snapshots split without skipping records or exceeding a DO row', () => {

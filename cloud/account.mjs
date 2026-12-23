@@ -11,6 +11,7 @@ import {needsLivePull} from './live-pull.mjs'
 import {helperDelay, helperKind, recordHelperUpload, refusalDelay} from './helper-budget.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
+import {marketDeadline, marketWithin} from '../server/public-market-results.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
 import {accessLifetime, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
@@ -198,12 +199,9 @@ export class CloudAccount extends DurableObject {
       this.ctx.waitUntil(this.#readCnPublicMarket(request).catch(() => []))
       return cached
     }
-    const pending = this.#readPublicMarket(request).catch(() => [])
-    this.ctx.waitUntil(pending)
-    let timer
-    try {
-      return await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve([]), 750) })])
-    } finally { clearTimeout(timer) }
+    const pending = this.#readPublicMarket(request)
+    this.ctx.waitUntil(pending.catch(() => {}))
+    return marketWithin(pending, marketDeadline(request))
   }
 
   #cnSelection({keys: [fallback], owner}) {
@@ -267,7 +265,9 @@ export class CloudAccount extends DurableObject {
       return {key: stored?.detected ?? fallback, selection: stored?.detected ? 'detected from your scan' : 'assumed'}
     }))
     const quotes = await market.market(selected.map(row => row.key), items, days, gear ? 'gear' : sell)
-    return quotes.map(row => ({...row, selection: selected.find(choice => choice.key === row.key)?.selection ?? 'assumed'}))
+    const read = quotes.filter(row => !row.unread)
+      .map(row => ({...row, selection: selected.find(choice => choice.key === row.key)?.selection ?? 'assumed'}))
+    return read.length < quotes.length ? Object.assign(read, {late: true}) : read
   }
 
   #account() {
@@ -858,7 +858,7 @@ export class CloudAccount extends DurableObject {
     const waitMs = performance.now() - started
     // A reply the account refused (an outdated capture, another character, a quota) is not a timeout.
     const outcome = status === true ? (waitMs > livePullTarget ? 'late' : 'fresh')
-      : status === 'no_socket' ? status : status === false ? 'rejected' : 'timeout'
+      : status === 'no_socket' ? status : String(status).startsWith('rejected:') ? status : 'timeout'
     // A new authenticated session may still be preparing its first capture. An old close
     // cannot establish that the game is closed now, even if the handshake already succeeded.
     const syncing = status === 'timeout' && (interrupted || this.#live().get(false)?.heartbeat?.gameRunning === false)
@@ -945,7 +945,9 @@ export class CloudAccount extends DurableObject {
         socket.send(JSON.stringify({type: 'pull', id: pending.id}))
         this.#lastCombatCheck = pending.gap
       } catch { pending.finish(true) }
-    } else if (pending.id === data.id) pending.finish(ok)
+    } else if (pending.id === data.id) {
+      pending.finish(ok || 'rejected:' + (result.status === 429 ? 'quota' : pending.refused ?? 'other'))
+    }
     if (retry) socket.close(1000, 'Session ended')
   }
 
@@ -1084,6 +1086,7 @@ export class CloudAccount extends DurableObject {
       // Released helpers recognize this code and retain their pending history.
       const reason = saved?.rejected ?? 'conflicting_generation'
       this.#noteUploadFailure(409, 'outdated_upload', undefined, path, reason)
+      if (pull) pull.refused = reason
       // A socket reply answers one question and a final capture is sent once. Only polling repeats.
       if (path === '/live' && !pull && !final) {
         const usage = this.#usage()

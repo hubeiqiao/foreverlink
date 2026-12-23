@@ -167,7 +167,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
       {columns: ['timestamp', 'kind', 'tool', 'view', 'message'], rows: [['2026-12-12T01:00:00Z', 'missing_data', 'character', 'detail', report.message]]},
       {columns: ['day', 'client', 'calls'], rows: [[day, 'chatgpt', 15], [day, 'claude', 4], [day, 'cursor', 1]]},
       {columns: ['day', 'tool', 'view', 'outcome', 'calls'], rows: [[day, 'combat', 'group', 'timeout', 1],
-        [day, 'character', 'detail', 'rejected', 3], [day, 'character', 'detail', 'silent', 2], [day, 'character', 'detail', 'fresh', 9], [day, 'character', 'detail', 'backoff', 4]]},
+        [day, 'character', 'detail', 'rejected', 1], [day, 'character', 'detail', 'rejected:quota', 2], [day, 'character', 'detail', 'silent', 2], [day, 'character', 'detail', 'fresh', 9], [day, 'character', 'detail', 'backoff', 4]]},
       {columns: ['hasUploads', 'hasPullAccounts'], rows: [[1, 1]]},
     ]}})
   }})
@@ -181,6 +181,7 @@ test('authenticated report formats synthetic daily counts, histograms, errors an
   1 distinct accounts hit the daily question limit
   Helper HTTP accounts  <6 MiB 4  6–12 MiB 2  ≥12 MiB 1  upload quota hits 1
   Live refreshes: fresh 9, backoff 4, rejected 3, silent 2, timeout 1
+  Refused refreshes: quota 2, unknown 1
   Helpers asked: 5 accounts, 2 answered late at least once, 1 timed out at least once, 0 never answered in time
   character/detail: 19
   combat/group: 1

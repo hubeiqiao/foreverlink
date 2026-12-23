@@ -252,6 +252,8 @@ export function migrateArmoryRecord(value) {
   return current
 }
 
+const ARMORY_KEEP_MS = 30 * 86400_000
+
 // The linked character has a stored result. A separate timestamp limits public lookups of other characters.
 export class ArmoryCache {
   #store
@@ -279,8 +281,11 @@ export class ArmoryCache {
     const value = await this.#store.read()
     if (!record(value)) return null
     const current = migrateArmoryRecord(value)
-    if (current !== value) await this.#store.write(current)
-    return current
+    // Blizzard's data is kept 30 days at most. The link stays, so the next question reads the page again.
+    const at = Date.parse(current.result?.as_of)
+    const kept = Number.isFinite(at) && this.#now() - at > ARMORY_KEEP_MS ? {...current, result: null} : current
+    if (kept !== value) await this.#store.write(kept)
+    return kept
   }
 
   migrate() {

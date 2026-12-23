@@ -149,6 +149,27 @@ test('boss fights without combat log data are listed', () => {
   assert.equal(companionQuery(snapshot, live(), 'raid_combat', {}, now, {raid: {id, latestCombatAt: now - 100, encounters: []}}).unrecorded, undefined)
 })
 
+// The helper reads the combat log from the start after a character switch. It cannot tell who fought before the
+// first login it saw, so it files those fights under the character playing now, without an instance.
+test('a fight the helper could not place is not listed under the character playing now', () => {
+  const logged = (ago, phase, over = {}) => ({key: phase + ago, kind: 'encounter', eventTime: now - ago, source: 'combatlog',
+    data: {id: 720, name: 'Other Lord', phase, ...(phase === 'end' ? {success: true} : {})}, ...over})
+  const events = [logged(3000, 'start'), logged(2700, 'end'), logged(2000, 'start')]
+  const out = read([], {}, liveWith({}, {events}))
+  assert.equal(out.unrecorded, undefined)
+  assert.equal(out.encounterSync, undefined)
+  const recent = [logged(200, 'end')]
+  const outside = {player: sec({class: 'DRUID', level: 12, instance: {type: 'none'}})}
+  assert.equal(read([], {}, liveWith(outside, {events: recent})).encounterSync, undefined)
+  const group = companionQuery(snapshot, liveWith({}, {events}), 'raid_combat', {}, now, {raid: {id, latestCombatAt: 0, encounters: []}})
+  assert.equal(group.unrecorded, undefined)
+  // The addon saw it too, or the helper knew the instance: the fight belongs to this character.
+  const seen = [logged(2700, 'end', {alsoSeenIn: ['general.log']})]
+  assert.equal(read([], {}, liveWith({}, {events: seen})).unrecorded.length, 1)
+  const placed = [logged(2700, 'end')].map(e => ({...e, data: {...e.data, instance: 'Fixture Raid'}}))
+  assert.equal(read([], {}, liveWith({}, {events: placed})).unrecorded.length, 1)
+})
+
 test('a fight without an end is listed from its start or a boss death', () => {
   const start = ago => ({key: 's' + ago, kind: 'encounter', eventTime: now - ago, source: 'general.log', data: {id: 710, name: 'Fixture Lord', instance: 'Fixture Raid', phase: 'start'}})
   const end = ago => ({...start(ago), key: 'e' + ago, data: {...start(ago).data, phase: 'end', success: true}})

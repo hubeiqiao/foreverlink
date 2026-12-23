@@ -1,6 +1,6 @@
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
-import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, profName, sectionFreshness } from './live-tools.mjs'
+import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
 import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
@@ -479,7 +479,9 @@ function encounterSync({c, encounters, raid, args, now, db, base}) {
   let end = c?.encounterEnd
   for (const e of c?.events ?? []) {
     if (e.kind !== 'encounter' || e.data?.phase !== 'end' || !Number.isFinite(e.eventTime) ||
-        !['general.log', 'general.log:clog', 'combatlog'].includes(e.source)) continue
+        !['general.log', 'general.log:clog', 'combatlog'].includes(e.source) ||
+        // Only a player who is in an instance now can have just finished a fight the helper could not place.
+        (!placedFight(e) && !['party', 'raid'].includes(c?.sections?.player?.data?.instance?.type))) continue
     if (!end || e.eventTime >= end.at) {
       end = {id: e.data.id, at: e.eventTime, instance: e.data.instance, source: e.source}
     }
@@ -530,7 +532,7 @@ const HISTORY_SECONDS = 14 * 86400
 const LONGEST_FIGHT = 1800
 function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope}) {
   const seen = []
-  const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) &&
+  const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) && placedFight(e) &&
     (e.kind === 'encounter' && e.data?.phase === 'end' || e.kind === 'bosskill'))
     // An encounter end says more than the boss kill the client reports beside it.
     .sort((a, b) => (a.kind === 'bosskill') - (b.kind === 'bosskill'))
@@ -542,7 +544,7 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
   }
   const end = c?.encounterEnd
   if (end && !seen.some(row => same(row, end))) seen.push({...end})
-  const starts = (c?.events ?? []).filter(e => e.kind === 'encounter' && e.data?.phase === 'start' && Number.isFinite(e.eventTime))
+  const starts = (c?.events ?? []).filter(e => e.kind === 'encounter' && e.data?.phase === 'start' && Number.isFinite(e.eventTime) && placedFight(e))
     .map(e => ({id: e.data.id, name: e.data.name, instance: e.data.instance, at: e.eventTime})).sort((a, b) => a.at - b.at)
   starts.forEach((start, i) => {
     const next = starts.slice(i + 1).find(row => row.id === start.id && row.at - start.at > 5)

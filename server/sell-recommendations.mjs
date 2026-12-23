@@ -513,7 +513,7 @@ export function sellRecommendations(ctx) {
     if (ctx.books.faction[id]) wanted.add(Number(id))
   }
   const ids = [...wanted].filter(validAuctionItem).slice(0, SELL_ITEM_LIMIT)
-  queries.set(block, {ids, rank: async (markets, now, {news, listingTrends, marketRegion = region, referencePrices, inspectCandidate, requested} = {}) => {
+  queries.set(block, {ids, rank: async (markets, now, {news, listingTrends, marketRegion = region, referencePrices, inspectCandidate, requested, late} = {}) => {
     const changes = (news && news !== ctx.news) || marketRegion !== region ? impactGraph(ctx, marketRegion, news) : graph
     const same = changes.outdated.size === graph.outdated.size &&
       [...changes.outdated.keys()].every(item => graph.outdated.has(item))
@@ -525,7 +525,7 @@ export function sellRecommendations(ctx) {
       ? await withReferenceHistory(referencePrices, researchIds(current, changes)) : null
     const reference = scoped ? referenceLookup(scoped, now / 1000, REPORT_HISTORY_LIMIT) : ctx.reference
     return report({...selected.ctx, reference}, current, changes, marketRegion, listingTrends, inspectCandidate,
-      priceSources(markets, ctx.scanAt, now, {requested}))
+      priceSources(markets, ctx.scanAt, now, {requested, late}))
   }})
   return block
 }
@@ -622,7 +622,7 @@ export function dailySeries(own, snapshot, item, house, quote) {
 }
 
 // Which view of each house the answer used, and whether another scan by hand would add anything.
-export function priceSources(snapshots, scanAt, now, {requested = false} = {}) {
+export function priceSources(snapshots, scanAt, now, {requested = false, late = false} = {}) {
   return houses.map(house => {
     const snapshot = snapshots.find(m => m.house === house && m.observedAt <= now && now - m.observedAt < AUCTION_MAX_AGE)
     const own = scanAt[house] > 0 && scanAt[house] <= now ? scanAt[house] : 0
@@ -632,10 +632,11 @@ export function priceSources(snapshots, scanAt, now, {requested = false} = {}) {
     const fresh = at > 0 && now - at < AUCTION_STALE
     const why = snapshot?.selection === 'assumed' ? 'One full scan identifies your house. Hourly snapshots then replace scans.'
       : fresh ? null
-      : requested && !snapshot ? 'The hourly snapshot was late. Ask again in a minute before scanning.'
+      : late && !snapshot ? 'The hourly snapshot did not arrive in time. Ask again in a minute before scanning.'
+      : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. A full scan gives prices sooner.'
       : 'Nothing under 3 hours old. A full scan would refresh it.'
     return {house, used, as_of: at ? new Date(at).toISOString() : null, ageHours: at ? round((now - at) / AUCTION_HOUR) : null,
-      ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !(requested && !snapshot)), ...(why ? {why} : {})}
+      ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !(late && !snapshot)), ...(why ? {why} : {})}
   })
 }
 

@@ -178,6 +178,17 @@ async function withListedGear(query, result, input, char, live, region, faction,
   return query.render(query.rank({prices, absent, at: observedAt / 1000, complete: !cn && market.complete, stamp}))
 }
 
+// One item needs a few rows. The sell and flip comparisons read thousands of items across a week and two houses,
+// and never finished in the short wait.
+export const marketDeadline = ({sell}) => sell ? 3500 : 750
+export async function marketWithin(pending, ms) {
+  let timer
+  const missed = () => Object.assign([], {late: true})
+  try {
+    return await Promise.race([Promise.resolve(pending).catch(missed), new Promise(resolve => { timer = setTimeout(() => resolve(missed()), ms) })])
+  } finally { clearTimeout(timer) }
+}
+
 export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate, options) {
   const char = input.snapshot?.characters?.[0]
   const live = input.live?.characters?.[input.owner]
@@ -218,15 +229,16 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
       scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
   } catch (error) {
     if (!query && !flips) throw error
-    quotes = []
+    quotes = Object.assign([], {late: true})
   }
-  quotes = quotes.map(market => matchOwnScan(market, scans[market.house]))
+  const {late} = quotes
+  quotes = Object.assign(quotes.map(market => matchOwnScan(market, scans[market.house])), late ? {late} : {})
   // The first answer used saved scans only. Check every candidate again against the newest view of each house.
   if (flips) {
     result = callTool(name, args, {...input, auctionMarkets: quotes}, now / 1000, options)
     items = resultItems(name, args, result.structuredContent, live, char)
   }
-  const sell = query ? await query.rank(quotes, now, {...research, requested: true}) : null
+  const sell = query ? await query.rank(quotes, now, {...research, requested: true, late}) : null
   if (sell) items = [...new Set([...sell.items.map(row => row.item), ...items])].slice(0, AUCTION_ITEM_LIMIT)
   const sources = []
   let tsmUsed = false, historyUsed = false
@@ -262,6 +274,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
       mapping: market.mapping, selection: market.selection, region: market.region.toUpperCase(),
       fetchedAt: new Date(market.fetchedAt).toISOString(), as_of: new Date(market.observedAt).toISOString(),
       ageHours: Math.round(age / AUCTION_HOUR * 100) / 100, stale: age >= AUCTION_STALE,
+      ...(age >= AUCTION_STALE && market.refreshFailure ? {refreshFailure: market.refreshFailure} : {}),
       ...(compared ? {ownScanAgrees: agreed * 2 > compared} : {}),
       ...(assumed && scanAt > 0 ? {ownScan: new Date(scanAt).toISOString()} : {}), items: rows})
   }

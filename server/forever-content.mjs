@@ -109,5 +109,7 @@ const developerNames = [
   /(?<![a-z0-9])(?<!(?:\b(?:of|the|an?|final|first|last)|['’]s) )test(?![a-z0-9'’])(?! (?:of|subject|pilot|tube)\b)/i,
   /[[(（【] *(?:tmp|ph|old|qa|旧|舊|废弃|廢棄|弃用|棄用) *[\])）】]/i,
   /(?<!\p{Script=Han})(?:测试|測試)(?![者员員])|(?:测试|測試)(?!\p{Script=Han})|已(?:废弃|廢棄|弃用|棄用)/u,
+  // Internal items whose names carry no marker. Match the whole name only.
+  /^(?:90 Green Warrior Cloak|Aura Proc Damage Sword|Durability (?:Boots|Bow|Cloak|Gloves|Hat|Shield|Staff|Sword)|Twain Random Sword(?: FOO)?)$/,
 ]
 export const developerItem = (...names) => names.some(name => typeof name === 'string' && developerNames.some(re => re.test(name)))

@@ -30,6 +30,7 @@ const houseSlots = new Map([
 const names = {alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater (neutral)'}
 const rulesets = {normal: 'Normal', pvp: 'PvP', hardcore: 'Hardcore', rp: 'RP', 'rp-pvp': 'RP-PvP'}
 const encoder = new TextEncoder()
+const USER_AGENT = 'ForeverLink (+https://github.com/hubeiqiao/foreverlink)'
 const validId = n => Number.isSafeInteger(n) && n > 0
 export const validAuctionItem = n => validId(n) && n < 1e9
 export const hasAuctionCredentials = env => Boolean(env.BLIZZARD_CLIENT_ID && env.BLIZZARD_CLIENT_SECRET)
@@ -72,7 +73,7 @@ export function auctionClient(env, fetchImpl = (...args) => fetch(...args), cloc
     const response = await fetchImpl('https://oauth.battle.net/token', {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20_000),
       headers: {Authorization: 'Basic ' + btoa(env.BLIZZARD_CLIENT_ID + ':' + env.BLIZZARD_CLIENT_SECRET),
-        'Content-Type': 'application/x-www-form-urlencoded'},
+        'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': USER_AGENT},
       body: 'grant_type=client_credentials',
     })
     if (!response.ok) {
@@ -95,7 +96,7 @@ export async function fetchAuctionData(region, access, {houseId = null, modified
   const path = houseId === null ? '' : String(houseId) + (commodity ? '/commodities' : '')
   const url = `https://${region}.api.blizzard.com/data/wow/ruleset/2/auctions/${path}?namespace=dynamic-forever-${region}&locale=en_US`
   const response = await fetchImpl(url, {redirect: 'manual', signal: AbortSignal.timeout(25_000),
-    headers: {Authorization: 'Bearer ' + access, Accept: 'application/json',
+    headers: {Authorization: 'Bearer ' + access, Accept: 'application/json', 'User-Agent': USER_AGENT,
       ...(modifiedAt ? {'If-Modified-Since': new Date(modifiedAt).toUTCString()} : {})}})
   if (response.status === 304 && modifiedAt) return {unchanged: true}
   if (!response.ok) {
@@ -215,10 +216,23 @@ export function matchOwnScan(market, scan) {
   return compared >= minimumOverlap && agreed >= compared * MATCH_SHARE ? {...market, selection: MATCHED_SELECTION} : market
 }
 
+// Players keep asking for a wanted house, so a failure delays it by two hours at most.
+export const AUCTION_RETRY = 2 * AUCTION_HOUR
+// A fixed code says why a refresh failed. Vendor text, headers and tokens are never kept.
+const refreshErrors = new Map([['Blizzard response too large', 'too_large'], ['Invalid Blizzard response', 'invalid_response'],
+  ['Invalid Blizzard auction snapshot', 'invalid_snapshot'], ['Invalid Blizzard auction row', 'invalid_row'],
+  ['Invalid Blizzard auction price', 'invalid_price'], ['Auction row exceeds storage limit', 'row_limit'],
+  ['Blizzard authentication failed', 'authentication'], ['Auction index unavailable', 'index']])
+export const auctionFailure = failure => Number.isInteger(failure?.status) ? 'http_' + failure.status
+  : typeof failure?.reason === 'string' && /^[a-z_]{1,40}$/.test(failure.reason) ? failure.reason
+  : failure?.name === 'TimeoutError' ? 'timeout'
+  : refreshErrors.get(failure?.message) ?? (/memory/i.test(failure?.message) ? 'memory' : /\breset\b|overloaded/i.test(failure?.message) ? 'object_reset' : 'error')
+
 export function auctionTargets(rows, now) {
   return rows.filter(row => (row.demandAt > now - AUCTION_MAX_AGE ||
     (row.probeAt > now - AUCTION_STALE && !(Math.abs(row.probeAt - row.observedAt) <= AUCTION_STALE))) &&
-    (row.retryAt ?? 0) <= now && (row.triedAt ?? 0) <= now - AUCTION_HOUR)
+    // Rows written before AUCTION_RETRY can hold a wait of up to 12 hours.
+    (row.failures ? Math.min(row.retryAt ?? 0, (row.triedAt ?? 0) + AUCTION_RETRY) : row.retryAt ?? 0) <= now && (row.triedAt ?? 0) <= now - AUCTION_HOUR)
     .sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0) ||
       (b.demandAt ?? b.probeAt) - (a.demandAt ?? a.probeAt) || a.key.localeCompare(b.key)).slice(0, 8)
 }

@@ -211,6 +211,12 @@ test('persists one link and throttles per account across replacement, failures a
   assert.equal((await cache().peek()).status, 'known')
   assert.equal(requests, 3)
 
+  // A page read more than 30 days ago is dropped, and the link still works.
+  now = Date.parse(asOf) + 30 * 86400_000 + 1
+  assert.equal((await cache().peek()).status, 'unavailable')
+  assert.equal(record.result, null)
+  assert.deepEqual(record.link, next)
+
   const other = new ArmoryCache({read: () => null, write: () => {}}, {fetchImpl, now: () => now})
   assert.equal(await other.get(), null)
   assert.equal(await other.peek(), null)

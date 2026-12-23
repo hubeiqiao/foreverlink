@@ -376,8 +376,8 @@ async function publicCraft(f, markets, referencePrices) {
   // The sell ranking is bound to the exact result object, so expand only the final response.
   const base = compactCallTool('craft_plan', args, input, now)
   const result = expandResult(await withPublicMarket(base, 'craft_plan', args, input, null, async request => {
-    return markets.map(market => ({...market, ...Object.fromEntries(['current', 'history'].map(field =>
-      [field, Object.fromEntries(Object.entries(market[field]).filter(([id]) => request.items.includes(+id)))]))}))
+    return Object.assign(markets.map(market => ({...market, ...Object.fromEntries(['current', 'history'].map(field =>
+      [field, Object.fromEntries(Object.entries(market[field]).filter(([id]) => request.items.includes(+id)))]))})), {late: markets.late})
   }, now * 1000))
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
   assert.ok(Buffer.byteLength(JSON.stringify(result)) + 1024 <= 48 * 1024)
@@ -572,9 +572,13 @@ test('a newer snapshot of an assumed house replaces the own scan once most price
 test('a late snapshot is reported as late, not as a reason to scan', async () => {
   const f = fixture()
   f.sections.ahScan.data.at = now - 5 * 3600
-  const [source] = (await publicCraft(f, [])).sellRecommendations.priceSources
+  const [source] = (await publicCraft(f, Object.assign([], {late: true}))).sellRecommendations.priceSources
   assert.deepEqual([source.used, source.scanHelps], ['own_scan', false])
   assert.match(source.why, /Ask again/)
+  // The read finished and the house has no snapshot yet. Asking again in a minute cannot change that.
+  const [absent] = (await publicCraft(f, [])).sellRecommendations.priceSources
+  assert.deepEqual([absent.used, absent.scanHelps], ['own_scan', true])
+  assert.match(absent.why, /no hourly snapshot of this house yet/i)
 })
 
 test('flips are checked again with the public snapshots of both houses', async () => {

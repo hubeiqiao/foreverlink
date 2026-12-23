@@ -551,7 +551,10 @@ test('Developer items are recognised by whole markers only', () => {
   for (const name of ['DNT HEAD', '(DNT) Moonglaive', '[DNT] Helm', "OLDSquire's Belt", 'zzOLDHelm', 'Helm (old)', 'OLD Helm', 'QA Helm',
     'Fishing Pole (JEFFTEST)', 'Test Helm', 'Epic Test Helm', 'Helm Test 2', 'Deprecated Helm', 'Staff UNUSED', 'Stave DEP', '[TMP] Satyrbane',
     'Template Item', '测试头盔', '头盔（测试）', '头盔（旧）', '已废弃的头盔']) assert.equal(developerItem(name), true, name)
-  for (const name of ['Testament of Hope', 'Old Guard Retaliator', 'Old Gloomlurker Eye', 'Unused Scraping Vial', 'Golden Helm', 'Test of Faith',
+  for (const name of ['90 Green Warrior Cloak', 'Aura Proc Damage Sword', 'Durability Boots', 'Durability Hat', 'Twain Random Sword', 'Twain Random Sword FOO']) {
+    assert.equal(developerItem(name), true, name)
+  }
+  for (const name of ['Boots of Durability', 'Durability Boots of the Bear', 'Green Warrior Cloak', 'Testament of Hope', 'Old Guard Retaliator', 'Old Gloomlurker Eye', 'Unused Scraping Vial', 'Golden Helm', 'Test of Faith',
     "Crown of the Test", 'Contested Band', 'Attested Ring', 'Goldthorn Band', '旧皮靴', '元帅的测试长靴', '破旧的皮带', '埃辛诺斯战刃（右）', '1级雷矛徽记', null, undefined]) {
     assert.equal(developerItem(name), false, String(name))
   }

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.56"
+local VERSION = "0.4.57"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -4026,6 +4026,14 @@ function combatLog.read()
   return on -- nil: unknown
 end
 
+-- It was on during this visit and somebody switched it off. Leave it off until the player asks, in later
+-- sessions too. Look before leaving, reloading or logging out: after that nobody can tell who did it.
+function combatLog.check()
+  if not (combatLog.confirmed and db.combatlog) or combatLog.read() ~= false then return end
+  db.combatStopped, combatLog.confirmed, db.combatOwned = true, nil, nil
+  if type(addon) == "table" and addon.notice then addon.notice("logOff") end
+end
+
 function combatLog.update(recheck)
   if not (has("LoggingCombat") and has("IsInInstance")) then return end
   local _, itype = api(IsInInstance)
@@ -4033,15 +4041,9 @@ function combatLog.update(recheck)
   local want = db.combatlog and (itype == "party" or itype == "raid") or false
   if (combatLog.settled == want or combatLog.retrying) and not recheck then return end
   combatLog.settled = nil
+  combatLog.check()
   if not want then combatLog.announce, combatLog.confirmed = nil, nil end
-  if want then
-    -- It was on during this visit and somebody switched it off. Leave it off until the player asks.
-    if combatLog.confirmed and combatLog.read() == false then
-      combatLog.stopped, combatLog.confirmed, db.combatOwned = true, nil, nil
-      if type(addon) == "table" and addon.notice then addon.notice("logOff") end
-    end
-    if combatLog.stopped then combatLog.settled = want; return end
-  end
+  if want and db.combatStopped then combatLog.settled = want; return end
   if want or db.combatOwned then
     local on = combatLog.read()
     if on ~= nil and (on and true or false) ~= want then
@@ -4067,10 +4069,10 @@ if type(addon) == "table" then
   function addon.combatLogEnabled(value)
     if value ~= nil then
       db.combatlog, combatLog.announce = value and true or false, value or nil
-      combatLog.stopped, combatLog.confirmed = nil, nil
+      db.combatStopped, combatLog.confirmed = nil, nil
       combatLog.update(true)
     end
-    return db.combatlog
+    return db.combatlog and not db.combatStopped
   end
 end
 
@@ -4416,6 +4418,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "BANKFRAME_CLOSED" or event == "PLAYER_LOGOUT" then
     bankOpen, scheduled.bank, pending.bank = false, nil, nil
     if event == "PLAYER_LOGOUT" then
+      pcall(combatLog.check)
       -- Logout can precede the delayed cooldown read after a successful cast.
       local due = scheduled.craftCooldowns or pending.craftCooldowns or crafting.dirtyBags
       scheduled.craftCooldowns, pending.craftCooldowns = nil, nil
