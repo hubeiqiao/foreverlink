@@ -502,6 +502,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         normalized.publicMarket = {...craft.publicMarket, truncated: true,
           houses: craft.publicMarket.houses.map(h => h.items ? {...h, items: h.items.slice(0, 1)} : h)}
       }
+      // The professions view repeats this notice, so a full craft answer drops it before any compared item.
+      if (!fits(buildPage(first))) delete normalized.recipeCapture
     }
     const trimSell = () => {
       // The tail of the board repeats items below it. Shorten that before losing a compared item.

@@ -153,21 +153,17 @@ test('Questie completion is independent of the active log and an observed zero i
   assert.equal(read('quests').addonHint, undefined)
   assert.match(read('quest_chain', {quest: '90001'}).addonHint.step, /QuestieDB/)
 })
-test('uncaptured alt bags need BagBrother, but a bank visit and known empty bags do not need an install', () => {
+test('uncaptured bags and bank need a login or a bank visit, never another addon', () => {
   const {snapshot, char, sections, read, seen} = sample()
   delete snapshot.savedUTC['f00dcafe-BagBrother']
   delete sections.bags
   char.bags = {}
   char.equipment = []
   const bags = () => read('character', {section: 'bags'})
-  assert.equal(bags().addonHint?.addon, 'BagBrother')
-  installStep(bags().addonHint, 'Bagnon')
-  assert.match(bags().addonHint.step, /BagBrother/)
-  assert.match(bags().addonHint.unlocks, /alt/i)
+  assert.deepEqual([bags().addonHint?.addon, bags().addonHint?.action], ['ForeverLink', 'capture'])
+  assert.match(bags().addonHint.step, /log in/i)
   assert.equal(read('character', {section: 'bank'}).addonHint?.action, 'capture')
   assert.equal(read('character', {section: 'mail'}).addonHint, undefined)
-  seen('BagBrother')
-  assert.match(bags().addonHint.step, /log.*alt/i)
   char.bags = {0: []}
   assert.equal(bags().addonHint, undefined)
   delete char.bags

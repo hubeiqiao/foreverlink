@@ -28,7 +28,7 @@ Everything is about your own character. Records update when the game reports a c
 
 | Area | Updates when |
 | --- | --- |
-| Level, XP, zone and position | You level, change zone, or move a noticeable distance (checked every 10 seconds) |
+| Level, XP, rested XP, zone and position | You level, change zone, or move a noticeable distance (checked every 10 seconds) |
 | Equipped gear, enchants and durability | You change gear or durability changes |
 | Stats, resistances and buffs | Gear or buffs change, and again when combat ends |
 | Bags, free slots and gold | Your bags or money change |
@@ -72,7 +72,7 @@ With ForeverLink Cloud, the companion keeps one connection open while you play a
 | Gear, bags, gold, quests, position, buffs | Nothing: 1–3 seconds |
 | Bank contents | Open the bank |
 | Mailbox contents | Open the mailbox |
-| Recipes | Open the profession window |
+| Recipes | Open each profession window once, Cooking and First Aid included. The list stays recorded and updates when you open it again |
 | Auction prices | Run a scan with Auctionator or DungeonsForeverProf, then close the auction house |
 | Repair cost | Open a merchant |
 | Played time | Type `/played` |

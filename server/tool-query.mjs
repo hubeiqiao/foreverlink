@@ -398,11 +398,16 @@ function containerUse(kind, section, names) {
     containers, as_of: iso(section.eventTime)}
 }
 
+// The response keeps a why of at most 120 characters.
+const UNREAD = {
+  bags: 'The ForeverLink addon records bags at login. No other addon is needed. Log in with its desktop helper running.',
+  bank: 'The ForeverLink addon records the bank when you open it. No other addon is needed. Keep its desktop helper running.',
+}
 function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   capture = kind === 'mail' ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)) {
   const mail = kind === 'mail'
   if (!capture) return {status: 'unknown', items: [], count: null, as_of: null,
-    why: mail ? MAIL_UNREAD : `No ${kind === 'bags' ? 'bag' : 'bank'} capture is available`}
+    why: mail ? MAIL_UNREAD : UNREAD[kind]}
   const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const held = mail ? capture.items : capture.counts
   const count = held.size

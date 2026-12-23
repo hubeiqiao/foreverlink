@@ -312,8 +312,10 @@ test('ledger_coverage_and_run_window distinguish measured zero and unavailable i
     char.context.ledger.entries = []
     char.context.ledger.observed_from = i % 2 ? start - 1 : null
     char.context.ledger.unreadable_archives = i % 4 === 3 ? 1 : 0
+    // An empty ledger is a measured zero only when the helper says that it skipped no other rows.
+    if (i % 8 === 1) char.context.ledger.other_entries = 0
     const {net_copper: net, runs} = call(f, 'income')
-    if (i % 4 === 1) assert.equal(net, 0)
+    if (i % 8 === 1) assert.equal(net, 0)
     else assert.equal(net, null)
     assert.notEqual(runs, undefined)
   }

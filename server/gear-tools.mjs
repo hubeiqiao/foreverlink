@@ -248,7 +248,7 @@ export function missingEquipment(liveChar) {
 // after the last live equip record, so it wins on time. The live detail of the same item in the same slot is still
 // valid; durability is not carried over because it can change after that record. The saved enchant wins when the
 // link carried one; the live one fills in only when the link was collapsed to a bare item ID.
-const LIVE_ITEM_DETAIL = ['itemLevel', 'name', 'equipLoc', 'subclass', 'setID', 'setName']
+const LIVE_ITEM_DETAIL = ['itemLevel', 'quality', 'name', 'equipLoc', 'subclass', 'setID', 'setName']
 const LINK_DETAIL = ['displayName', 'suffixID', 'suffixName', 'stats']
 function withLiveDetail(saved, live) {
   if (!live?.length) return saved
@@ -284,12 +284,14 @@ function itemName(gear, db, snapshot, char, id, lang, clientName) {
   return en || null
 }
 
+export const RARITIES = ['poor', 'common', 'uncommon', 'rare', 'epic', 'legendary', 'artifact', 'heirloom', 'token']
+
 export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 'en', liveOnly = false, includeEnchants = true) {
   const eq = equipped(snapChar, liveChar, snapshot, liveOnly)
   if (!eq) return null
   const stamp = {src: eq.src, as_of: eq.at}
   const items = eq.items.map(detail => {
-    const {slot, id, count, cur, max, itemLevel, equipLoc, subclass, why} = detail
+    const {slot, id, count, cur, max, itemLevel, quality, equipLoc, subclass, why} = detail
     const keys = enchantSlots(slot, gear?.items?.[id], detail)
     const enchantId = includeEnchants ? detail.enchant : undefined
     const enchant = Number.isSafeInteger(enchantId) && enchantId > 0 ? {
@@ -305,6 +307,7 @@ export function equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang = 
     return {slot, id, name, ...itemAttributes(detail),
       ...(count != null ? {count} : {}), ...(cur != null ? {cur} : {}), ...(max != null ? {max} : {}),
       ...(Number.isFinite(itemLevel) && itemLevel > 0 ? {itemLevel} : {}),
+      ...(RARITIES[quality] ? {quality, rarity: RARITIES[quality]} : {}),
       ...(equipLoc ? {equipLoc} : {}), ...(subclass != null ? {subclass} : {}),
       ...(enchant !== undefined ? {enchant} : {}), ...(why ? {why} : {}), ...stamp}
   })

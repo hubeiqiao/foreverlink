@@ -1,5 +1,5 @@
 import {cardHtml} from './character-card-html.mjs'
-import {equipmentLoadout} from './gear-tools.mjs'
+import {equipmentLoadout, RARITIES} from './gear-tools.mjs'
 import {characterCashObservation, characterLevelObservation, characterExperience, observedCharacterName} from './live-tools.mjs'
 
 const standardUri = 'ui://foreverlink/character-card-v1.html'
@@ -43,6 +43,8 @@ export const returnsCharacterCard = name => name === 'character' || name === car
 
 const shortText = value => typeof value === 'string' && value.trim() ? value.slice(0, 100) : null
 const observed = value => Number.isFinite(value) && value >= 0 ? value : null
+// The Armory names the quality in the page's language. Only the English names map to the game's number.
+const rarityNumber = name => typeof name === 'string' && RARITIES.includes(name.toLowerCase()) ? RARITIES.indexOf(name.toLowerCase()) : null
 const resistanceTypes = ['fire', 'frost', 'nature', 'shadow', 'arcane', 'holy']
 
 function raidCard(out) {
@@ -69,12 +71,12 @@ export function characterCard(view, out, input, lang) {
   // Without addon equipment, the card shows the linked Armory character.
   const armory = !loadout && input.armory?.status === 'known' ? input.armory.data : null
   const equipment = armory ? armory.gear.filter(item => !['shirt', 'tabard'].includes(item.slot))
-    .map(item => ({name: shortText(item.name) ?? `Item #${item.id}`, itemLevel: null, quality: null}))
+    .map(item => ({name: shortText(item.name) ?? `Item #${item.id}`, itemLevel: null, quality: rarityNumber(item.quality)}))
     : (loadout?.items ?? []).filter(item => item.id > 0 && ![4, 19].includes(item.slot)).map(item => {
       const catalogItem = gear?.items?.[item.id]
       return {name: shortText(item.name) ?? `Item #${item.id}`,
-        itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(catalogItem?.[1]),
-        ...(catalogItem ? {catalogNote: 'Addon quality and fallback levels are unverified for Forever.'} : {}),
+        itemLevel: observed(item.itemLevel ?? catalogItem?.[2]), quality: observed(item.quality ?? catalogItem?.[1]),
+        ...(catalogItem && (item.quality == null || !item.itemLevel) ? {catalogNote: 'Addon quality and fallback levels are unverified for Forever.'} : {}),
         ...(!item.itemLevel && catalogItem?.[2] ? {levelFromCatalog: true} : {})}
     })
   const rated = equipment.filter(item => item.itemLevel > 0)
@@ -86,7 +88,8 @@ export function characterCard(view, out, input, lang) {
     name: observedCharacterName(current, char) ?? null,
     race: shortText(char?.race ?? player?.race ?? armory?.race), class: shortText(player?.class ?? char?.job ?? armory?.class),
     ...(armory && !player?.level && !char?.level ? {level: observed(armory.level)} : characterLevelObservation(char, current)),
-    ...(experience ? {xp: experience.xp, xpMax: experience.xpMax, xpPercent: experience.percent} : {}),
+    ...(experience ? {xp: experience.xp, xpMax: experience.xpMax, xpPercent: experience.percent,
+      ...(experience.rested ? {restedXp: experience.rested.xp, restedPercent: experience.rested.percentOfLevel} : {})} : {}),
     copper, ...(cashAt ? {cash_as_of: cashAt} : {}), ...(cashSource ? {cash_source: cashSource} : {}),
     itemLevel: average === null ? null : Math.round(average * 10) / 10,
     ...(rated.some(row => row.levelFromCatalog) ? {itemLevelNote: 'Includes addon levels unverified for Forever.'} : {}),

@@ -250,6 +250,10 @@ test('bag and bank details list each container with its free slots, or say they 
   assert.deepEqual(slots.containers.map(({slot, type, item, name, free}) => [slot, type, item, name, free]), [
     ['backpack', 'ordinary', undefined, undefined, 0], ['bag 1', 'herb bag', 22251, 'Fixture Herb Bag', 17],
     ['bag 2', 'ordinary', null, null, 4], ['reagent bag', 'reagent bag', 184937, null, 11]])
+  bank.data.items = [[2589, 10], [77001, 4]]
+  bank.data.itemNames = {14046: 'Fixture Runecloth Bag', 77001: 'Fixture Stored Ore'}
+  assert.equal(show('bank').slots.containers[1].name, 'Fixture Runecloth Bag')
+  assert.equal(show('bank').items.find(row => row.id === 77001).name, 'Fixture Stored Ore')
   const stored = show('bank').slots
   assert.deepEqual(stored.containers.map(row => [row.slot, row.type, row.size, row.used]),
     [['built-in bank', 'ordinary', 98, 40], ['bank bag 2', 'unknown', 24, 0]])
@@ -263,4 +267,21 @@ test('bag and bank details list each container with its free slots, or say they 
   bags.data.slots = [[0, 16, 0, 0, 0]]
   bags.data.items = Array.from({length: 40}, (_, i) => [i + 100, 1])
   assert.equal(show('bags', {offset: 24}).slots, undefined, 'only the first page repeats the containers')
+})
+
+test('missing bags and bank say that ForeverLink records them and no other addon is needed', () => {
+  const {snapshot} = fixture()
+  delete snapshot.characters[0].bank
+  // A saved character with no live companion data.
+  for (const live of [null, {currentCharacter: id, characters: {}}]) {
+    for (const [kind, step] of [['bags', /at login/], ['bank', /when you open it/]]) {
+      const out = read('character', {view: 'detail', section: kind}, snapshot, live)
+      assert.equal(out[kind].status, 'unknown')
+      assert.equal(out[kind].count, null)
+      assert.match(out[kind].why, /ForeverLink addon records/)
+      assert.match(out[kind].why, step)
+      assert.match(out[kind].why, /No other addon is needed/)
+      assert.notEqual(out.addonHint?.action, 'install')
+    }
+  }
 })

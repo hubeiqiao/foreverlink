@@ -87,7 +87,6 @@ export const scanStepFor = version => version && version.localeCompare('0.4.51',
 const questStep = 'Log in on this character with Questie enabled and /reload.'
 const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
 const attuneStep = 'Open Attune on this character and /reload.'
-const altStep = 'Log in on the alt once, /reload and select that character in the helper.'
 const visitBank = 'Open the bank on this character.'
 
 // Decorate the shared query result before MCP pagination. Never attach one hint per item.
@@ -146,7 +145,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
   }
   const ledger = () => {
     const data = context?.ledger
-    if (!data?.entries?.length && !data?.observed_from && !data?.unreadable_archives)
+    if (!data?.entries?.length && (!data?.observed_from || data.other_entries > 0) && !data?.unreadable_archives)
       need('Journalator', 'Record a transaction on this character and /reload.')
   }
   const bindings = () => { if (!context?.bindings) need('Syndicator', 'Log in, open the bank and mailbox, then /reload.') }
@@ -192,7 +191,10 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
       break
     case 'craft_plan': {
       const plans = out.plans ?? (out.product ? [out] : [])
-      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char.savedRecipes?.professions)) recipes(out.reason)
+      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char.savedRecipes?.professions)) {
+        recipes(out.reason)
+        if (hints.length) depth()
+      }
       if (plans.some(p => (p.reagentsComplete && p.reagentCostCopper == null) ||
           p.product.item && p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) prices()
       if (!hints.length && plans.some(p => p.missingDepth || p.warnings.some(w => w.code === 'unknown_depth'))) depth()
@@ -209,7 +211,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
       if (args.section === 'savedRecipes' && !char.savedRecipes)
         need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.')
       if ((!args.section || args.section === 'bags') && !Array.isArray(sections?.bags?.data?.items) && !populated(char.bags))
-        need('BagBrother', altStep)
+        capture('ForeverLink', 'Log in to this character with ForeverLink enabled.', 'Bags')
       if (args.section === 'bank' && out.bank?.status === 'unknown')
         capture('ForeverLink', visitBank, 'Personal bank')
       break

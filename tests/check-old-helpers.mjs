@@ -10,7 +10,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -42,7 +42,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 14)
+assert.equal(Object.keys(heavyRecipes).length, 16)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -107,6 +107,13 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       assert.doesNotMatch(JSON.stringify(live), /!FLK[12]:|Private(Sender|Player|Seller|Buyer|Bidder|Subject)|Dawnbringer/)
       assert.doesNotMatch(JSON.stringify(requests), /PartyOtherguy|OtherRealm/, 'a group member name left the PC')
       const expected = expectedSections(raw.sections, version)
+      if (scenario === 'heavy' && version >= 10 && version < Infinity) {
+        // 882 distinct names exceed the carrier's limit. The names that fit are right and the rest stay unknown.
+        const {itemNames} = character.sections.bank.data
+        assert.ok(Object.keys(itemNames).length > 50)
+        for (const [item, name] of Object.entries(itemNames)) assert.equal(name, expected.bank.itemNames[item])
+        expected.bank.itemNames = itemNames
+      }
       if (scenario.startsWith('guildbank')) {
         const sent = requests['/live'].characters.fixture
         const key = '!FLK2:guildbank'.padEnd(121, '_')
@@ -122,6 +129,12 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         const local = assembleState(null, structuredClone(requests.local ?? requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.guildbank.data, expected.guildbank)
         assert.equal(local.recipes[key], undefined)
+      }
+      if (scenario === 'recipes-replay') {
+        // The lists were read before any helper followed this character. The addon sends them at login.
+        const {Alchemy, Cooking, Tailoring} = character.recipes
+        assert.deepEqual([Cooking.data.recipes[0].id, Alchemy.data.recipes[0].id, Tailoring], [990203, 3171, undefined])
+        assert.ok(Cooking.eventTime <= character.sections.player.eventTime)
       }
       if (scenario === 'namesake') {
         const owner = requests['/live'].characters.fixture.recipes['!FLK2:owner'.padEnd(121, '_')]
@@ -243,6 +256,12 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       assert.equal(heavy.bank.gear.length, 30)
     }
     assert.equal(basic.player.name, 'Hunterx')
+    assert.equal(basic.player.rested, 450)
+    assert.equal(captures.traits.talents.unspent, 4)
+    assert.equal(basic.equip.items.find(row => row[0] === 2)[2].quality, 3)
+    assert.equal(basic.equip.items.find(row => row[0] === 11)[2].quality, 1)
+    assert.deepEqual(captures['bags-forever'].bank.itemNames,
+      {4306: 'Item4306', 13463: 'Item13463', 14046: 'Item14046'})
     assert.equal(basic.quests.quests[0].objectives[0].have, 3)
     assert.ok(basic.offers.nextWeeklyReset > basic.offers.npcs[0].since)
     assert.ok(basic.pet.lastSeen.abilities.length && basic.pet.lastSeen.actionBar.length)

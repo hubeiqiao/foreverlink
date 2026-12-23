@@ -282,6 +282,7 @@ const addonUpdates = [
   ['0.4.57', 'combat logging that stays off after you turn it off'],
   ['0.4.58', 'a separate record for each character that shares a first name'],
   ['0.4.59', 'saved data for characters that share a first name'],
+  ['0.4.60', 'recipe lists sent again at login, bank item names, item quality, unspent talents and rested XP'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -507,11 +508,12 @@ const MAX_LEVEL = 60
 // Experience on the current level, from the addon's player section. Max-level characters report xpMax 0.
 export function characterExperience(c) {
   const sec = c?.sections?.player
-  const {xp, xpMax, level} = sec?.data ?? {}
+  const {xp, xpMax, level, rested} = sec?.data ?? {}
   // The client still reports the next level's requirement at the level cap.
   if (level >= MAX_LEVEL || !Number.isSafeInteger(xp) || !Number.isSafeInteger(xpMax) || xp < 0 || xpMax <= 0 || xp > xpMax) return undefined
   return {level: Number.isSafeInteger(level) ? level : null, xp, xpMax, xpToLevel: xpMax - xp,
-    percent: Math.floor(xp / xpMax * 1000) / 10, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime)}
+    percent: Math.floor(xp / xpMax * 1000) / 10,
+    ...(Number.isSafeInteger(rested) && rested >= 0 ? {rested: {xp: rested, percentOfLevel: Math.floor(rested / xpMax * 1000) / 10}} : {}), source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime)}
 }
 
 function missing(c, kind, hint) {
@@ -1041,7 +1043,7 @@ export function inventoryNames(snapshot, char, current, db, lang) {
   const catalog = snapshot?.auctionItems
   const en = itemNames(current, char, {lang: 'en'}, null, catalog?.itemNames)
   const zh = itemNames(current, char, {lang: 'zh'}, null, catalog?.itemNamesZh)
-  const seen = {...current?.sections?.bags?.data?.itemNames}
+  const seen = {...current?.sections?.bank?.data?.itemNames, ...current?.sections?.bags?.data?.itemNames}
   for (const row of [...(current?.sections?.bags?.data?.gear ?? []), ...(current?.sections?.bank?.data?.gear ?? []),
     ...(current?.sections?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail]),
     ...(char?.readiness?.equip?.data?.items ?? []).map(([, id, detail]) => [id, 1, detail])]) {
@@ -1300,12 +1302,24 @@ function recipeStatus(c, sets, args, db) {
 // One in-game step for the recipe lists still missing, limited to one profession when the question names it.
 function recipeStep(c, sets, args, db, wanted = () => true) {
   const missing = Object.entries(recipeStatus(c, sets, args, db)).filter(([name]) => wanted(name))
-  const windows = missing.filter(([, row]) => row.status === 'not_captured')
-    .map(([name]) => canonProf(name) === 'Mining' ? 'Smelting' : `the ${name} window`)
+  const names = missing.filter(([, row]) => row.status === 'not_captured').map(([name]) => name)
+  const crafts = names.filter(name => canonProf(name) !== 'Mining')
+  const windows = [...(crafts.length ? [`the ${crafts.join(', ').replace(/, ([^,]+)$/, ' and $1')} window${crafts.length > 1 ? 's' : ''}`] : []),
+    ...(crafts.length < names.length ? ['Smelting'] : [])]
   if (windows.length) return `Open ${windows.join(' and ')} in game once, wait for the recipe list, then ask again.`
   if (missing.length && !Object.keys(sets).some(prof => wanted(profName(prof, args, db)))) {
     return `No recipe window exists for ${missing.map(([name]) => name).join(', ')}, so there is nothing to open.`
   }
+}
+
+// Name every list still missing, beside whatever the captured ones answer.
+function recipeGaps(c, sets, args, db) {
+  const names = Object.entries(recipeStatus(c, sets, args, db)).filter(([, row]) => row.status === 'not_captured')
+    .map(([name]) => canonProf(name) === 'Mining' ? `${name} (Smelting window)` : name)
+  // A character has at most two primary professions. The cap keeps odd saves inside the craft answer's budget.
+  const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '')
+  return names.length ? {recipeCapture: `No recipe list yet for ${shown}. Open each window once in game and it stays recorded. ` +
+    'Ranks, prices and leveling outlines still work.'} : {}
 }
 
 // The planner, vendor comparisons and profession roster price the same
@@ -1487,6 +1501,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
       const status = recipeStatus(c, sets, args, db)
       return Object.keys(status).length ? {recipeStatus: status} : {}
     })(),
+    ...recipeGaps(c, sets, args, db),
     ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
     ...(reference?.used ? {regionReference: reference.summary()} : {})}
 }
@@ -2358,6 +2373,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
       ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
     plans,
+    ...recipeGaps(c, sets, args, db),
     ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
       : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
       (Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.')})}

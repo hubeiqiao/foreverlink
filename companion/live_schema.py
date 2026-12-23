@@ -90,7 +90,7 @@ ITEM_DETAIL = fields(numbers='suffixID setID subclass', strings='displayName nam
                      stats=item_stats,
                      itemLevel=lambda v: v if type(v) in (int, float) and math.isfinite(v) and v > 0 else DROP)
 EQUIP_DETAIL = fields(numbers='cur max enchant', strings='enchantText',
-                      flags='enchantUnknown',
+                      flags='enchantUnknown', quality=lambda v: v if type(v) is int and 0 <= v <= 8 else DROP,
                       **ITEM_DETAIL)
 def equipment_row(value):
     schema = PAIR if isinstance(value, list) and len(value) == 2 else (*PAIR, EQUIP_DETAIL)
@@ -218,7 +218,7 @@ def guild_bank(value):
 
 
 SECTIONS = {
-    'player': fields(numbers='region level money xp xpMax', strings='class race faction zone subzone', instance=INSTANCE,
+    'player': fields(numbers='region level money xp xpMax rested', strings='class race faction zone subzone', instance=INSTANCE,
                      name=lambda v: v if isinstance(v, str) and 0 < len(v) <= 64 and not re.search(r'[\x00-\x1f\x7f|]', v) else DROP),
     'pos': fields(numbers='mapID x y instanceID', strings='map instance instanceType localMap zone subzone'),
     'recentDamageTaken': fields(rows=[fields(strings='npc spell', numbers='lastAt', total=positive, hits=positive)]),
@@ -230,7 +230,8 @@ SECTIONS = {
     'skills': fields(skills=[fields(numbers='rank max bonus skillLine', strings='name kind')]),
     'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], itemNames=bag_item_names,
                    ammo=fields(numbers='id count', flags='usesAmmo'), slots=container_slots),
-    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive, slots=container_slots),
+    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive, slots=container_slots,
+                   itemNames=bag_item_names),
     'guildbank': guild_bank,
     'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),
@@ -375,7 +376,8 @@ def events(rows, schemas):
     return clean_rows
 
 
-NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'guildbank', 'hello', 'bagSlots', 'bankSlots')}
+NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'guildbank', 'hello', 'bagSlots', 'bankSlots',
+                                                                 'bankNames', 'equipQuality')}
 
 
 def character(value):

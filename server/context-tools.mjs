@@ -123,9 +123,28 @@ function runWindow(runs, now) {
     : times.length < WINDOW_LIMIT ? 0 : Math.ceil((times.at(-WINDOW_LIMIT) + HOUR - now) / 60)}
 }
 
+const ledgerReason = {unreadable: 'Part of the Journalator archive could not be read.', not_found: 'No Journalator save was found.',
+  no_entries_for_character: 'Journalator has no recent entries for this character.', empty: 'Journalator has no entries from the last 30 days.',
+  unmatched: 'No Journalator entry was matched to this character. Income is unknown, not zero.'}
+// Why the ledger gives no total. Current Journalator versions save the ruleset (PvP, PvE) in place of the realm.
+// Helpers without other_entries only know that name from a Bagnon save, so their empty ledger proves nothing.
+function ledgerGap({ledger, saved_at}) {
+  if (ledger?.unreadable_archives) return {status: 'unreadable', detail: 'Part of the saved Journalator archive could not be read, so totals are incomplete.'}
+  if (ledger?.entries?.length) return
+  if (!ledger && !saved_at?.ledger) return {status: 'not_found', detail: 'No Journalator save was found for this WoW account.'}
+  if (ledger?.other_entries > 0) return {status: 'no_entries_for_character', otherEntries: ledger.other_entries,
+    detail: 'Journalator has entries from the last 30 days, but none carry this character’s name.'}
+  if (ledger?.other_entries === 0 || !ledger?.observed_from) return {status: 'empty', detail: 'The Journalator save was read. It has no entries from the last 30 days.'}
+  return {status: 'unmatched', detail: 'The Journalator save was found and read, but no entry was matched to this character, so income is unknown, not zero. ' +
+    'Current Journalator versions label entries with the ruleset (PvP, PvE) instead of the realm, which this capture can miss. ' +
+    'Journalator’s own window has the totals. Activity view farm shows the loot and coin ForeverLink saw itself.'}
+}
+
 function income({ctx, now, args, db, zh}) {
   const entries = (ctx.ledger?.entries || []).filter(e => e.t >= now - 30 * DAY && e.t <= now).sort((a, b) => a.t - b.t)
-  const ledgerKnown = !!ctx.ledger && (entries.length > 0 || !!ctx.ledger.observed_from) && !ctx.ledger.unreadable_archives
+  const ledgerKnown = !!ctx.ledger && (entries.length > 0 || !!ctx.ledger.observed_from && ctx.ledger.other_entries === 0) &&
+    !ctx.ledger.unreadable_archives
+  const gap = ledgerGap(ctx)
   const byKind = {}
   const byDay = new Map()
   const sessions = []
@@ -154,7 +173,7 @@ function income({ctx, now, args, db, zh}) {
   return {
     as_of: latest(ctx.saved_at?.ledger, ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
     ledger_as_of: ctx.saved_at?.ledger ?? null, runs_as_of: latest(ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
-    status: ledgerKnown ? 'known' : 'unknown', net_copper: ledgerKnown ? sum(entries, e => e.gold_copper) : null,
+    status: ledgerKnown ? 'known' : 'unknown', ...(gap ? {ledger: gap, reason: ledgerReason[gap.status]} : {}), net_copper: ledgerKnown ? sum(entries, e => e.gold_copper) : null,
     by_kind: byKind, by_day: limit([...byDay.values()].reverse(), args),
     repair_cost_copper: ledgerKnown ? -(byKind.Repairing ?? 0) - (byKind.VendorRepairs ?? 0) : null,
     taxi_cost_copper: ledgerKnown ? -(byKind.Taxis ?? 0) : null,

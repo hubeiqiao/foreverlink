@@ -109,6 +109,26 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(sum(next(iter(ledger['daily'].values())).values()), 1320)
         self.assertNotIn('private name', str(ledger))
 
+    def test_ledger_reads_journalator_ruleset_realms(self):
+        # Journalator since 61d7095 saves the ruleset as the realm on Forever: PvP, PvE, RP, RPPvP or HC.
+        quest = dict(time=NOW-2, questID=25, rewardMoney=1500)
+        for ruleset in ('PvP', 'PvE', 'RP', 'RPPvP', 'HC'):
+            rows = [{**quest, 'source': {'character': who, 'realm': ruleset}} for who in (NAME, 'Oak Otherrealm', 'Oak', 'Elm Testrealm')]
+            self.save('Journalator', JOURNALATOR_ARCHIVE={'stores': {'SometimesLocked': {
+                'Logs-1799990000': {'data': archive({'Questing': rows})}}}}, JOURNALATOR_ARCHIVE_TIMES=[1799990000])
+            ledger = self.context()['ledger']
+            self.assertEqual([row['gold_copper'] for row in ledger['entries']], [1500])
+            # Only a count of the other rows leaves the PC.
+            self.assertEqual(ledger['other_entries'], 3)
+            self.assertNotIn('Elm', str(ledger))
+
+    def test_ledger_counts_other_rows_only_inside_the_window(self):
+        other = dict(source={'character': 'Elm Testrealm', 'realm': 'PvP'}, questID=25, rewardMoney=5)
+        self.save('Journalator', JOURNALATOR_LOGS={'Questing': [{**other, 'time': NOW-5}, {**other, 'time': NOW-40*86400}]},
+                  JOURNALATOR_ARCHIVE_TIMES=[1799990000])
+        ledger = self.context()['ledger']
+        self.assertEqual((ledger['entries'], ledger['other_entries']), ([], 1))
+
     def test_journalator_purchases_keep_public_item_details_for_the_owner(self):
         purchase = dict(source={'character': NAME, 'realm': REALM}, time=NOW-10, invoiceType='buyer', value=1234,
                         count=2, itemLink='|Hitem:11174:0|h[Fixture Essence]|h', itemName='Fixture Essence', playerName='PrivateSeller')

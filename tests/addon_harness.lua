@@ -93,6 +93,13 @@ function UnitClass() if scenario == "warlock-pet" then return "Warlock", "WARLOC
 function UnitLevel() return 58 end
 function UnitXP() return 100 end
 function UnitXPMax() return 1000 end
+-- Rested experience: nil when there is none. Rest state 1 is rested and 2 is normal.
+local restedXP, restState = nil, nil
+if scenario == "basic" then
+  restedXP, restState = 450, 1
+  function GetXPExhaustion() return restedXP end
+  function GetRestState() return restState end
+end
 function UnitName() return "Hunterx" end
 function GetMoney() return 123456 end
 function GetRealZoneText() return "Stranglethorn Vale" end
@@ -137,7 +144,9 @@ local classNodes = {
 if scenario == "traits" or scenario == "gear-advice" then
   GetNumTalentTabs = nil
   C_ClassTalents = { GetActiveConfigID = function() return 88 end }
+  UnitCharacterPoints = nil -- Forever does not have it
 end
+local classPoints = 4
 C_Traits = {
   GetConfigsByType = function(kind) return kind == 3 and { 77 } or {} end,
   GetConfigInfo = function(cid) return cid == 88 and { treeIDs = { 950 } } or { treeIDs = { 1187, 1118 } } end,
@@ -150,6 +159,10 @@ C_Traits = {
   GetEntryInfo = function(_, eid) return { definitionID = eid > 1000 and eid or 60 } end,
   GetDefinitionInfo = function(def) if def > 1000 then return { overrideName = classNodes[def - 1000].name, spellID = 2000 + def } end return { spellID = 1234 } end,
   GetTreeCurrencyInfo = function(cid, tid, excludeStaged)
+    if cid == 88 then
+      assert(tid == 950 and excludeStaged == false)
+      return classPoints and { {traitCurrencyID = 9001, quantity = classPoints, spent = 11}, {traitCurrencyID = 9002, quantity = 7, spent = 0} } or {}
+    end
     assert(cid == 77 and tid == 1187 and excludeStaged == false)
     return { {traitCurrencyID = 3820, quantity = 12, maxQuantity = 51},
       {traitCurrencyID = 4225, quantity = 6, spent = 2, maxQuantity = 8} }
@@ -242,10 +255,14 @@ if scenario ~= "no-state-apis" then
     end
   end
 end
+local ringCached
 C_Item = { GetItemInfo = function(id)
   if type(id) == "string" then id = tonumber(id:match("item:(%d+)")) end
   if scenario == "basic" and id == 10249 then return "大师披风", nil, 1, 25, 1, "", "", 1, "INVTYPE_CLOAK", 0, 50, 4, 1 end
-  if id and id ~= 3030 then return "Item" .. id, nil, 1, ({ [10249] = 25 })[id], 1, "", "", 20, "", 0, 50, nil, nil, 0 end
+  -- The ring's quality is not cached on the first read either.
+  local quality = id == 15411 and 3 or (id ~= 19325 or ringCached or scenario ~= "basic") and 1 or nil
+  if id == 19325 then ringCached = true end
+  if id and id ~= 3030 then return "Item" .. id, nil, quality, ({ [10249] = 25 })[id], 1, "", "", 20, "", 0, 50, nil, nil, 0 end
 end }
 local statReads = {}
 local function fixtureItemStats(link)
@@ -259,11 +276,13 @@ end
 local bagCape = "|Hitem:10249::::::-16:42|h[大师披风 of the Falcon]|h"
 local bankCape = "|Hitem:10249::::::-17:42|h[大师披风 of the Tiger]|h"
 if scenario == "basic" then C_Item.GetItemStats = fixtureItemStats end
+local lateBankName
 if scenario == "bags-forever" then
   GetItemStats = fixtureItemStats
   local itemInfo = C_Item.GetItemInfo
   C_Item.GetItemInfo = function(item)
     if item == bankCape or item == 10249 then return "大师披风", nil, 1, 25, 1, "", "", 1, "INVTYPE_CLOAK", 0, 50, 4, 1, 2, 0, 999 end
+    if item == 13463 and not lateBankName then return end
     return itemInfo(item)
   end
   C_Item.GetItemSetInfo = function(id) if id == 999 then return "Fixture Set" end end
@@ -1301,6 +1320,18 @@ end
 chunk("ForeverLink", addon)
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
+if scenario == "recipes-replay" then
+  -- Every window was opened while no helper followed the log. The account save keeps only the last one.
+  local function saved(profession, line, id)
+    return {profession = profession, rank = 100, max = 150, skillLine = line, count = 1,
+      recipes = {{id = id, name = "Fixture " .. id, item = id + 1, min = 1, max = 1, mats = {{2453, 1}}}}}
+  end
+  ForeverLinkDB = {last = {recipes = {t = now - 7200, owner = "Hunterx-Dawnbringer", body = "{}"}}}
+  ForeverLinkCharDB = {
+    recipes = {Alchemy = saved("Alchemy", 171, 990201), Cooking = saved("Cooking", 185, 990203), Tailoring = saved("Tailoring", 197, 990205)},
+    recipeSaves = {Alchemy = {t = now - 7200, colors = "o"}, Tailoring = {t = now - 7200}},
+  }
+end
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
 if scenario == "craft-cooldowns" and arg[3] == "discovery" then
@@ -2683,6 +2714,88 @@ if scenario == "recipes-empty" then
   assert(reads == 0, "read a closed profession window")
   return
 end
+if scenario == "recipes-replay" then
+  drain()
+  local function sent(profession)
+    local found = {}
+    for _, line in ipairs(lines) do
+      local at, body = line:match("^FLK1 %S+ %d+ recipes 1/1 (%d+) (.*)$")
+      if body and body:find('"profession":"' .. profession .. '"', 1, true) then found[#found + 1] = {at = tonumber(at), body = body} end
+    end
+    return found
+  end
+  local alchemy, cooking = sent("Alchemy"), sent("Cooking")
+  assert(#alchemy == 1 and alchemy[1].at == now - 7200, "a saved list must return with its own capture time")
+  assert(alchemy[1].body:find("Fixture 990201", 1, true), "saved recipes missing")
+  assert(table.concat(lines, "\n"):find("_Alchemy", 1, true), "saved colors missing")
+  -- Older addons kept no time. The list dates from the first release, so any dated copy wins.
+  assert(#cooking == 1 and cooking[1].at <= 1796448664 and cooking[1].at <= now, "undated list must not look recent")
+  assert(#sent("Tailoring") == 0, "a profession this character dropped came back")
+  -- A loading screen repeats the sync, not the lists.
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(#sent("Alchemy") == 1, "saved lists repeated after a loading screen")
+  -- Opening the window stores the time that the next login sends.
+  now = now + 60
+  fire("TRADE_SKILL_SHOW"); drain()
+  assert(ForeverLinkCharDB.recipeSaves.Alchemy.t == now, "capture time not saved")
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "recipes-tabs" then
+  drain()
+  -- The Forever window switches professions on side tabs. Each one is on screen for half a second.
+  local timed, open = {}, nil
+  local books = {[171] = {"Alchemy", 3171}, [129] = {"First Aid", 3275}, [185] = {"Cooking", 2538}}
+  local lists, changing, unloaded = nil, false, {}
+  C_Timer.After = function(delay, fn) timed[#timed + 1] = {at = now + delay, run = fn} end
+  local function advance(seconds)
+    local stop = now + seconds
+    while true do
+      table.sort(timed, function(a, b) return a.at < b.at end)
+      if not timed[1] or timed[1].at > stop then break end
+      now = math.max(now, timed[1].at)
+      table.remove(timed, 1).run()
+    end
+    now = stop
+  end
+  C_TradeSkillUI.IsDataSourceChanging = function() return changing end
+  C_TradeSkillUI.GetBaseProfessionInfo = function()
+    local book = books[open]
+    return {professionName = book and book[1] or "", skillLevel = 1, maxSkillLevel = 75, professionID = book and open or 0}
+  end
+  C_TradeSkillUI.GetAllRecipeIDs = function() local book = books[lists or open]; return book and {book[2], book[2] + 1} or {} end
+  C_TradeSkillUI.GetRecipeInfo = function(id) if not unloaded[id] then return {name = "Fixture " .. id, learned = true} end end
+  local function show(line) open = line; fire("TRADE_SKILL_SHOW") end
+  local function close() open = nil; fire("TRADE_SKILL_CLOSE") end
+  local book = ForeverLinkCharDB
+  book.recipes = {}
+  for _, line in ipairs({171, 129, 185}) do show(line); advance(0.5) end
+  close(); advance(10)
+  for _, row in pairs(books) do
+    assert(book.recipes[row[1]] and book.recipes[row[1]].recipes[1].id == row[2], row[1] .. " was on screen but not captured")
+  end
+  -- While the client swaps lists, the new profession still has the old recipes.
+  book.recipes = {}
+  changing, lists = true, 171
+  show(185); advance(0.4)
+  assert(not book.recipes.Cooking, "captured the previous profession's recipes as Cooking")
+  changing, lists = false, nil
+  advance(3)
+  assert(book.recipes.Cooking.recipes[1].id == 2538, "list missed after the swap")
+  close(); advance(10)
+  -- A half-loaded list waits for the rest, but one unreadable recipe cannot block the others for good.
+  book.recipes, unloaded[3276] = {}, true
+  show(129); advance(0.4)
+  assert(not book.recipes["First Aid"], "captured half a list")
+  unloaded[3276] = nil
+  advance(3)
+  assert(#book.recipes["First Aid"].recipes == 2, "late half missed")
+  close(); advance(10)
+  book.recipes, unloaded[3276] = {}, true
+  show(129); advance(10)
+  assert(#book.recipes["First Aid"].recipes == 1, "one unreadable recipe hid the list")
+  return
+end
 if scenario == "pvp-location" then
   assert(ForeverLinkDB.last.pos.body:find('"instance":"Fixture Depths"', 1, true), "instance lost without a map")
   assert(not ForeverLinkDB.last.pos.body:find('"x":', 1, true), "instance coordinates were guessed")
@@ -3335,6 +3448,12 @@ if containers then
     assert(not bags:find("9998", 1, true), "keyring scanned")
     -- Container, size, used, bag item, family.
     assert(bags:find('"slots":[[0,16,1,0,0],[1,20,0,22251,32],[5,12,1,184937,0]]', 1, true), "bag slots: " .. bags)
+    -- Names of stored items and of the bank bags themselves. One name arrives after the bank was read.
+    assert(bank:find('"itemNames":{"14046":"Item14046","4306":"Item4306"}', 1, true), "bank names: " .. bank)
+    lateBankName = true
+    fire("GET_ITEM_INFO_RECEIVED", 13463, true); drain()
+    local named = ForeverLinkDB.last.bank.body
+    assert(named:find('"13463":"Item13463"', 1, true), "bank name not read again once loaded: " .. named)
     -- A tab holding something that is not a bag leaves the bag unknown.
     assert(bank:find('"slots":[[6,28,1,0,0],[7,24,0,14046,0],[14,14,2,0,0]]', 1, true), "bank slots: " .. bank)
   else
@@ -3350,19 +3469,20 @@ if containers then
   -- A move inside an open bank tab or bank bag only fires the generic bag events.
   local tab = scenario == "bags-forever" and 14 or 10
   now = now + 5
+  local reads = #records("bank")
   containers[tab][1].stackCount = 4
   fire("BAG_UPDATE_DELAYED"); drain()
-  assert(#records("bank") == 2 and records("bank")[2]:find("[13463,4]", 1, true), "bank change while open not refreshed")
+  assert(#records("bank") == reads + 1 and records("bank")[reads + 1]:find("[13463,4]", 1, true), "bank change while open not refreshed")
   now = now + 5
   fire("BANKFRAME_CLOSED")
   bankOpen = false
   containers[0][1].stackCount = 8
   fire("BAG_UPDATE_DELAYED"); drain()
-  assert(#records("bank") == 2, "closed bank was read")
+  assert(#records("bank") == reads + 1, "closed bank was read")
   assert(not table.concat(lines, "\n"):find(" bank.unavailable ", 1, true), "closed bank reported as unavailable")
   -- Closing the bank before the deferred read must not record an empty bank.
   fire("BANKFRAME_OPENED"); fire("BANKFRAME_CLOSED"); drain()
-  assert(#records("bank") == 2, "bank read after it closed")
+  assert(#records("bank") == reads + 1, "bank read after it closed")
 end
 if scenario == "threat" then
   local main
@@ -3411,11 +3531,40 @@ if scenario ~= "no-state-apis" then
   fire("UNIT_PET", "player")
   drain()
 end
+if scenario == "traits" then
+  local function unspent() return ForeverLinkDB.last.talents.body:match('"unspent":(%d+)') end
+  assert(unspent() == "4", "unspent class talent points missing")
+  classPoints = 5
+  fire("TRAIT_TREE_CURRENCY_INFO_UPDATED", 950); drain()
+  assert(unspent() == "5", "a point gained on level up was not read")
+  classPoints = 0
+  fire("TRAIT_CONFIG_UPDATED", 88); drain()
+  assert(unspent() == "0", "no points left is a known zero")
+  classPoints = nil
+  fire("TRAIT_CONFIG_UPDATED", 88); drain()
+  assert(unspent() == nil, "an unreadable count must stay unknown")
+  classPoints = 4
+  fire("TRAIT_CONFIG_UPDATED", 88); drain()
+end
+if scenario == "basic" then
+  local function rested() return ForeverLinkDB.last.player.body:match('"rested":(%d+)') end
+  assert(rested() == "450", "rested experience missing")
+  restedXP, restState = nil, 2
+  fire("PLAYER_XP_UPDATE", "player"); drain()
+  assert(rested() == "0", "the normal rest state means no rested experience")
+  restState = nil
+  fire("PLAYER_XP_UPDATE", "player"); drain()
+  assert(rested() == nil, "unreadable rested experience must stay unknown")
+  restedXP, restState = 450, 1
+  fire("PLAYER_XP_UPDATE", "player"); drain()
+end
 local output = table.concat(lines, "\n")
 if scenario == "basic" then
   local equipment = assert(output:match(" equip 1/[^\n]+"), "missing equipment")
   assert(equipment:find('"name":"Item15411"', 1, true), "missing equipped item name")
   assert(equipment:find('"enchantText":"+7 Fixture Agility"', 1, true), "missing applied enchant text")
+  assert(equipment:match('%[2,15411,(%b{})'):find('"quality":3', 1, true), "missing equipped item quality")
+  assert(not equipment:match('%[11,19325,(%b{})'):find("quality", 1, true), "uncached quality was guessed")
   assert(not equipment:find("Soulbound", 1, true), "inventory-only line is not an enchant")
   assert(not equipment:find("enchantUnknown", 1, true), "empty enchant field means no enchant")
   assert(equipment:find('"suffixID":-15', 1, true), "missing signed suffix ID")

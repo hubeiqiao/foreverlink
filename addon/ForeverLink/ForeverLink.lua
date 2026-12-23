@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.59"
+local VERSION = "0.4.60"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -212,10 +212,10 @@ end
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
   guildbank = {"guild", "viewableTabs", "tabs"},
-  bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, recipeColors = {"rank", "check", "colors"},
+  bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, bankNames = {"itemNames", "slots"}, equipQuality = {"items"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
-  travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
+  travel = {"flights", "options"}, player = {"name"}, group = {"group", "rested"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
@@ -265,13 +265,36 @@ do
       table.sort(names)
       for i, name in ipairs(names) do bits[i] = extra.caps[name] and "1" or "0" end
       extra.caps = table.concat(bits)
+    elseif key == "equipQuality" then
+      -- Pairs of inventory slot and quality. Every other item field already reaches released helpers.
+      local quality = {}
+      for _, row in ipairs(extra.items) do
+        if row[3] and row[3].quality then quality[#quality + 1] = { row[1], row[3].quality } end
+      end
+      extra.items, extra.quality = nil, quality[1] and quality or nil
+    elseif key == "bankNames" then
+      -- "id name|id name", the bank bags first, then the newest items, which addon catalogs lack most often.
+      -- Released helpers resend this with every reply, so stop at 1500 bytes. Newer helpers send every name.
+      local names, ids, first, list, size = extra.itemNames or {}, {}, {}, {}, 0
+      for _, row in ipairs(extra.slots or {}) do first[tostring(row[4])] = true end
+      for id in pairs(names) do ids[#ids + 1] = id end
+      table.sort(ids, function(a, b)
+        if first[a] ~= first[b] then return first[a] == true end
+        return tonumber(a) > tonumber(b)
+      end)
+      for _, id in ipairs(ids) do
+        local entry = id .. " " .. names[id]
+        if size + #entry + 1 > 1500 then break end
+        if not entry:find("|", 1, true) then list[#list + 1], size = entry, size + #entry + 1 end
+      end
+      extra.slots, extra.itemNames = nil, list[1] and table.concat(list, "|") or nil
     end
   end
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -282,16 +305,18 @@ local function supplement(kind, payload, now, targets)
     for _, field in ipairs(fields) do extra[field] = payload[field] end
     if not next(extra) then return end
     packSupplement(key, extra)
+    if not next(extra) then return end
   elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice" then
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
-  -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
-  -- Later helpers also drop !FLK2:bank, so container sizes have keys of their own.
+  -- bank slots and crafting cooldowns) under !FLK2:. Group and rested experience share a key beside the player name.
+  -- Later helpers also drop !FLK2:bank, so container sizes and bank names have keys of their own.
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
+    or key == "bankNames" or key == "equipQuality"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -353,7 +378,11 @@ local function emit(kind, payload, force)
     frame.ownerSent = read and who and supplement("owner", who, now, targets) or nil
   end
   if kind == "bags" then supplement("bagSlots", payload, now, targets) end
-  if kind == "bank" then supplement("bankSlots", payload, now, targets) end
+  if kind == "bank" then
+    supplement("bankSlots", payload, now, targets)
+    supplement("bankNames", payload, now, targets)
+  end
+  if kind == "equip" then supplement("equipQuality", payload, now, targets) end
   if kind == "achievements" then db.last[kind].supplemented = true end
   return now
 end
@@ -440,6 +469,9 @@ local function itemIDFromLink(link)
 end
 
 local function collectPlayer()
+  -- The API returns nil both for no rested experience and for a failed read. Rest state 2 is "normal", which means none.
+  local rested = api(GetXPExhaustion)
+  if type(rested) ~= "number" then rested = api(GetRestState) == 2 and 0 or nil end
   local name, realm = UnitFullName("player")
   local inst = { GetInstanceInfo() }
   local _, classFile = UnitClass("player")
@@ -453,7 +485,7 @@ local function collectPlayer()
     zone = GetRealZoneText and GetRealZoneText() or nil,
     subzone = GetSubZoneText and GetSubZoneText() or nil,
     instance = { name = inst[1], type = inst[2], difficultyID = inst[3], difficulty = inst[4], instanceID = inst[8] },
-    xp = UnitXP("player"), xpMax = UnitXPMax("player"),
+    xp = UnitXP("player"), xpMax = UnitXPMax("player"), rested = rested,
   }
 end
 
@@ -650,9 +682,40 @@ function crafting.publishRecipes(data, colors)
   local at = emit("recipes", data, refresh)
   if not at then return end
   crafting.lastColors = colors
+  chardb.recipeSaves = chardb.recipeSaves or {}
+  chardb.recipeSaves[data.profession] = {t = at, colors = colors}
+  crafting.replayed[data.profession] = true
+  crafting.publishColors(data, colors, at)
+end
+
+function crafting.publishColors(data, colors, at)
   if colors and colors:find("[oygt]") and #colors <= 4096 then
     supplement("recipeColors", {profession = data.profession, rank = data.rank, colors = colors,
       check = crafting.check(data)}, at, {"clog"})
+  end
+end
+
+-- General.log starts again with each game launch and the account save keeps only the last window read.
+-- A list read while no helper followed this character would be lost, so each login sends every saved
+-- list once, with its own capture time. Only for professions the character still has.
+crafting.replayed = {}
+function crafting.replay(skills)
+  for _, s in ipairs(skills) do
+    for name, data in pairs(s.kind == "profession" and s.skillLine and chardb.recipes or {}) do
+      if not crafting.replayed[name] and type(data) == "table" and data.skillLine == s.skillLine and #(data.recipes or {}) > 0 then
+        crafting.replayed[name] = true
+        local ok, body = pcall(json, data)
+        local save = chardb.recipeSaves and chardb.recipeSaves[name]
+        local last = db.last and db.last.recipes
+        -- Addons up to 0.4.59 kept no time. Date those lists from the first release, so any dated copy wins.
+        local at = save and save.t or ok and last and last.owner == characterKey() and last.body == body and last.t
+          or math.min(1796448664, time())
+        if ok then
+          publish("recipes", body, at, activeSinks())
+          crafting.publishColors(data, save and save.colors, at)
+        end
+      end
+    end
   end
 end
 
@@ -696,12 +759,16 @@ local function collectRecipes()
     if type(base) == "table" then
       profession, rank, maxRank, skillLine = base.professionName, base.skillLevel, base.maxSkillLevel, base.professionID
     end
+    -- Blizzard's own window skips updates while the client swaps the list between professions.
+    if api(ui.IsDataSourceChanging) == true then return nil, "loading" end
     local ids = ui.GetAllRecipeIDs()
     if not ids then return nil, "no recipe list" end
     readable = #ids > 0
+    local partial = false
     for _, rid in ipairs(ids) do
       listed[rid] = true
       local info = ui.GetRecipeInfo(rid)
+      partial = partial or not info
       if not info or type(info.learned) ~= "boolean" then readable = false end
       if info and info.learned then
         local color = crafting.color(info.relativeDifficulty) or crafting.color(info.skillType)
@@ -746,6 +813,8 @@ local function collectRecipes()
         recipes[#recipes + 1] = r
       end
     end
+    -- Wait for the rest of the list, but never let one unreadable recipe hide the others.
+    if partial and #recipes > 0 and (crafting.emptyReads or 0) < 3 then return nil, "loading" end
   elseif GetNumTradeSkills and GetTradeSkillInfo then
     if GetTradeSkillLine then profession, rank, maxRank = GetTradeSkillLine() end
     for i = 1, GetNumTradeSkills() or 0 do
@@ -820,12 +889,13 @@ local function collectGroup()
 end
 
 local function itemDetail(link, id, gearOnly)
-  local name, _, _, baseLevel, _, _, _, _, equipLoc, _, _, classID, subclass, _, _, setID = api(ItemInfo, link or id)
+  local name, _, quality, baseLevel, _, _, _, _, equipLoc, _, _, classID, subclass, _, _, setID = api(ItemInfo, link or id)
   if gearOnly and (type(equipLoc) ~= "string" or not equipLoc:match("^INVTYPE_") or equipLoc == "INVTYPE_NON_EQUIP"
       or equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" or equipLoc == "INVTYPE_AMMO") then return end
   local detail = {
     name = boundedText(name, 160),
     itemLevel = itemNumber((api(DetailedItemLevel, link or id)), 0, 10000) or itemNumber(baseLevel, 0, 10000),
+    quality = not gearOnly and itemNumber(quality, -1, 9) or nil, -- worn items only, to keep bag records small
   }
   if itemNumber(setID, 0, 1e9) then
     detail.setID = setID
@@ -881,7 +951,7 @@ local function containerItem(bag, slot, strict)
   return id or itemIDFromLink(link), count, link
 end
 
-local containerUse = {names = {}} -- names: bag item names read so far
+local containerUse = {names = {}, bankNames = {}} -- bag and bank item names read so far
 
 local function countBags(list, includeGear, previousNames, bankSizes)
   local counts, links, names = {}, {}, {}
@@ -987,6 +1057,17 @@ function containerUse.rows(list, itemOf)
   end
   return rows[1] and rows or nil
 end
+-- One name per distinct item ID, the bags themselves included. False marks a name the client has not loaded yet.
+function containerUse.named(key, names, slots)
+  for _, row in ipairs(slots or {}) do
+    local id = row[4]
+    if id > 0 and not names[id] then names[id] = containerUse[key][id] or boundedText((api(ItemInfo, id)), 100) or false end
+  end
+  containerUse[key] = names
+  local out = {}
+  for id, name in pairs(names) do if name then out[tostring(id)] = name end end
+  return next(out) and out or nil
+end
 
 local function collectBags()
   if not ((C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots)
@@ -998,14 +1079,7 @@ local function collectBags()
   local list = containerLists()
   local items, gear, names = countBags(list, true, containerUse.names)
   local slots = containerUse.rows(list, containerUse.worn)
-  for _, row in ipairs(slots or {}) do
-    local id = row[4]
-    if id > 0 and not names[id] then names[id] = containerUse.names[id] or boundedText((api(ItemInfo, id)), 100) or false end
-  end
-  containerUse.names = names
-  local itemNames = {}
-  -- One name per distinct item ID; leave the compact ID/count pairs unchanged.
-  for id, name in pairs(names) do if name then itemNames[tostring(id)] = name end end
+  local itemNames = containerUse.named("names", names, slots)
   local slot = INVSLOT_AMMO or 0
   local uses = api(UnitUsesAmmo, "player")
   local id = api(GetInventoryItemID, "player", slot) or itemIDFromLink(api(GetInventoryItemLink, "player", slot))
@@ -1017,7 +1091,7 @@ local function collectBags()
   elseif uses ~= nil then
     ammo = { usesAmmo = uses }
   end
-  return { money = GetMoney(), items = items, ammo = ammo, gear = gear, slots = slots, itemNames = next(itemNames) and itemNames or nil }
+  return { money = GetMoney(), items = items, ammo = ammo, gear = gear, slots = slots, itemNames = itemNames }
 end
 
 local bankOpen, bankRetries = false, 0
@@ -1071,7 +1145,7 @@ local function collectBank()
   end
   -- Without purchase APIs, a missing container is ambiguous. A smaller equipped bag is still readable.
   if total == 0 or tabbed and not required and loaded < (chardb.bankTabCount or 0) then return end
-  local items, gear = countBags(list, true, nil, sizes)
+  local items, gear, names = countBags(list, true, containerUse.bankNames, sizes)
   if not items then return end
   -- Nil item info alone cannot distinguish a free slot from an item that hasn't loaded.
   if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
@@ -1082,7 +1156,11 @@ local function collectBank()
     local slot = kind and itemNumber((api(C_Bank and C_Bank.BankBagTypeAndIDToInvSlot, kind, bag - base + 1)), 0, 1000)
     return containerUse.item(slot and slot + 1)
   end)
-  return { items = items, gear = gear, slots = slots, emptySlots = #items == 0 and total or nil }
+  local itemNames = containerUse.named("bankNames", names, slots)
+  for _, row in ipairs(gear or {}) do
+    if itemNames and row[3].name then itemNames[tostring(row[1])] = nil end -- its gear row has the name
+  end
+  return { items = items, gear = gear, slots = slots, itemNames = itemNames and next(itemNames) and itemNames or nil, emptySlots = #items == 0 and total or nil }
 end
 
 -- The client loads the selected tab. Never select or query a tab ourselves.
@@ -1285,7 +1363,10 @@ local function traitTalents()
     end
     table.sort(trees[t].talents, function(a, b) return a.tier < b.tier or (a.tier == b.tier and a.col < b.col) end)
   end
-  return { active = 1, source = "C_ClassTalents", unspent = UnitCharacterPoints and UnitCharacterPoints("player") or nil,
+  -- Forever has no UnitCharacterPoints. Its talent window shows the first currency of the tree, staged changes included.
+  local rows = api(T.GetTreeCurrencyInfo, cid, ci.treeIDs[1], false)
+  local currency = type(rows) == "table" and type(rows[1]) == "table" and rows[1] or {}
+  return { active = 1, source = "C_ClassTalents", unspent = itemNumber(currency.quantity, -1, 1000),
     groups = { { group = 1, trees = trees } } }
 end
 
@@ -1660,7 +1741,7 @@ local function collectEquip(durabilityOnly)
         end
         if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
         if slot == 18 and classID == 2 then detail.subclass = subclassID end
-        if not detail.itemLevel then missing = true end
+        if not detail.itemLevel or not detail.quality then missing = true end
       end
       out[#out + 1] = { slot, id, next(detail) and detail or nil }
     end
@@ -3965,6 +4046,7 @@ local function run(kind)
   end
   if kind == "talents" then refreshGearAdvice(data) end
   if kind == "skills" then
+    if data then crafting.replay(data.skills) end
     if crafting.skills(data) then schedule("craftCooldowns", 1) end
     -- A partial startup roster would also look like removal to the server.
     if not crafting.ready and GetProfessions and GetProfessionInfo and next(chardb.craftPublished or {}) then return end
@@ -3979,8 +4061,8 @@ local function run(kind)
   end
   if kind == "recipes" then
     -- The list can load after the window opens without another event.
-    crafting.emptyReads = data == nil and reason == "no learned recipes" and (crafting.emptyReads or 0) + 1 or nil
-    if crafting.emptyReads and crafting.emptyReads <= 3 then schedule("recipes", 2); return end
+    crafting.emptyReads = data == nil and (reason == "no learned recipes" or reason == "loading") and (crafting.emptyReads or 0) + 1 or nil
+    if crafting.emptyReads and crafting.emptyReads <= 3 then schedule("recipes", 2 ^ (crafting.emptyReads - 2)); return end
   end
   if data == nil then
     emit(kind .. ".unavailable", { reason = reason })
@@ -4387,6 +4469,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("bags", 1)
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     if containerUse.names[arg1] == false and ... == true then schedule("bags") end
+    if bankOpen and containerUse.bankNames[arg1] == false and ... == true then schedule("bank") end
   elseif event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
     if arg1 == PVP_RANK_FACTION then schedule("pvp") end
   elseif event == "UNIT_AURA" and arg1 == "player" then
@@ -4503,7 +4586,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     local kind = events[event]
     if kind then
       if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
-      if event == "TRADE_SKILL_SHOW" then crafting.opening, crafting.craftOpen, crafting.emptyReads = true, nil, nil end
+      if event == "TRADE_SKILL_SHOW" then
+        crafting.opening, crafting.craftOpen, crafting.emptyReads = true, nil, nil
+        scheduled.recipes = nil -- each side tab is a new window: read it before the player moves on
+      end
       if event == "CRAFT_SHOW" then crafting.craftOpen = true end
       if event == "CRAFT_UPDATE" and not crafting.craftOpen then return end
       if kind == "skills" or event == "SPELLS_CHANGED" then crafting.ready = false end
@@ -4513,7 +4599,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         if crafting.window then schedule("recipes", 1) end
       end
       if kind == "player" then combatLog.update() end
-      if event == "TRAIT_CONFIG_UPDATED" then schedule("talents") end
+      if event == "TRAIT_CONFIG_UPDATED" or event == "TRAIT_TREE_CURRENCY_INFO_UPDATED" then schedule("talents") end
       if event == "BANKFRAME_OPENED" then bankOpen = true end
       if kind == "bank" and not bankOpen then return end
       if event == "BAG_UPDATE" then
@@ -4534,7 +4620,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if kind == "achievements" then
         scheduleAchievements(0.5)
       else
-        schedule(kind, kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and 1 or 0.5)
+        schedule(kind, kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and (event == "TRADE_SKILL_SHOW" and 0.2 or 1) or 0.5)
       end
       if event == "ACHIEVEMENT_EARNED" then schedule("legacyChallenges", 5) end
       if (event == "CRITERIA_UPDATE" or event == "MAP_EXPLORATION_UPDATED") and type(GetCategoryList) == "function" then

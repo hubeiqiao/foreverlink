@@ -243,6 +243,22 @@ The expanded capability bit string uses `!FLK2:hello` so 0.4.35–47 can forward
 flags. The Worker also decodes the shorter `!FLK1:hello` bit string from earlier addons.
 `tests/check-cloud.mjs` replays a 0.4.47 upload through the hosted account and a cold restart.
 
+## Saved recipe lists
+
+`General.log` starts again with each game launch, and `ForeverLinkDB.last.recipes` keeps only the last profession window read. A list read while no helper followed the character was therefore lost. At login the addon sends every list in `ForeverLinkCharDB.recipes` once, as an ordinary `recipes` record with its original capture time from `recipeSaves`, for professions the character still has. Lists saved before `recipeSaves` existed carry the date of the first release, so any dated copy wins. `recipes-replay` in `tests/check-old-helpers.mjs` replays this through each released helper.
+
+## Bank names, item quality and rested experience
+
+Released strict helpers drop these fields, so each also has a log supplement with the time of its native record.
+
+* `!FLK2:bankNames` is one string, `id name|id name`, with the bank bags first and then the highest item IDs. It stops
+  at 1500 bytes because released helpers repeat it in every reply. Items with a gear row are left out, since that row
+  carries the name. Names beyond the limit stay unknown until the helper sends `bank.itemNames` itself.
+* `!FLK2:equipQuality` lists pairs of inventory slot and item quality for the equipped items.
+* `!FLK2:group` also carries `rested`. It is left out when the client gives no readable value.
+
+Unspent talent points use the native `talents.unspent`, which every helper passes.
+
 ## Recipe difficulty
 
 The native recipe rows already carry learned spells, products, yields and reagent counts. The addon adds a General.log-only `!FLK2:recipeColors` record. The prefix is padded with underscores to 121 characters and followed by the profession name so that opening a second window does not replace the first. Each 500-byte recipe-name chunk carries part of a JSON object with rank, an ordered roster checksum and one character per recipe. The codes `o`, `y`, `g`, `t` and `?` mean orange, yellow, green, grey and unknown. A color change refreshes both records even when the native rows are unchanged.

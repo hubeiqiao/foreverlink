@@ -161,6 +161,36 @@ test('Overview, sources and the card report experience and the live level over a
   assert.equal(read(maxed, 'character', {view: 'overview'}).characters[0].experience, undefined)
 })
 
+test('rested experience is an amount and a share of the level, and stays out while unknown', () => {
+  const overview = extra => {
+    const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {sections: {
+      player: {eventTime: at, source: 'general.log', data: {level: 9, xp: 4000, xpMax: 6500, class: 'MAGE', ...extra}}}}}}
+    return read(assembleState(snapshot, live), 'character', {view: 'overview'}, true)
+  }
+  const rested = overview({rested: 3250})
+  assert.deepEqual(rested.characters.find(char => char.id === id).experience.rested, {xp: 3250, percentOfLevel: 50})
+  assert.deepEqual([rested.card.restedXp, rested.card.restedPercent], [3250, 50])
+  assert.deepEqual(overview({rested: 0}).characters.find(char => char.id === id).experience.rested, {xp: 0, percentOfLevel: 0})
+  for (const bad of [{}, {rested: -1}, {rested: 1.5}]) {
+    const unknown = overview(bad)
+    assert.equal(unknown.characters.find(char => char.id === id).experience.rested, undefined)
+    assert.equal(unknown.card.restedXp, undefined)
+  }
+})
+
+test('equipped item quality comes from the game and reaches the card without a gear catalog', () => {
+  const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {sections: {
+    equip: {eventTime: at, source: 'general.log', data: {items: [
+      [1, 990001, {name: 'Fixture Hood', itemLevel: 40, quality: 3}], [5, 990002, {name: 'Fixture Robe', itemLevel: 35}],
+      [15, 990003, {name: 'Fixture Rag', itemLevel: 5, quality: 0}]]}}}}}}
+  const state = assembleState(snapshot, live)
+  const {equipment} = read(state, 'character', {view: 'detail', section: 'equipment'})
+  assert.deepEqual(equipment.map(row => [row.slot, row.quality, row.rarity]),
+    [[1, 3, 'rare'], [5, undefined, undefined], [15, 0, 'poor']])
+  assert.deepEqual(read(state, 'character', {view: 'overview'}, true).card.equipment.map(row => [row.name, row.quality]),
+    [['Fixture Hood', 3], ['Fixture Robe', null], ['Fixture Rag', 0]])
+})
+
 test('Professions say which recipe lists were never captured, apart from skills without a recipe window', () => {
   const skill = (name, rank, kind = 'Secondary Skills') => ({name, rank, max: 300, bonus: 0, kind})
   const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {
@@ -240,6 +270,65 @@ test('An empty recipe list never replaces a good one, in the addon, storage or a
   const smelt = {eventTime: at - 5, source: 'general.log', data: {profession: 'Smelting', count: 1, recipes: [potion]}}
   assert.deepEqual(Object.values(read(assembleState(snapshot, doc({Smelting: smelt}, skills(['Mining', 186]))), 'professions', {view: 'recipes'}).recipeStatus)
     .map(row => row.status).filter(Boolean), ['captured'])
+})
+
+test('A profession switched within a second, and a list saved while no helper listened, are both captured', () => {
+  for (const scenario of ['recipes-tabs', 'recipes-replay']) {
+    execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario])
+  }
+})
+
+test('Recipe answers name each missing profession, the one step that records it and what works without it', () => {
+  const skill = (name, skillLine) => ({name, skillLine, rank: 150, max: 225, bonus: 0, kind: 'profession'})
+  const tailoring = {Tailoring: {eventTime: at - 40, source: 'general.log', data: {profession: 'Tailoring', rank: 150, max: 225,
+    skillLine: 197, count: 1, recipes: [{id: 9900001, name: 'Fixture Robe', item: 9900002, min: 1, max: 1, mats: [[9900003, 2]]}]}}}
+  const state = (recipes, ...rows) => assembleState(snapshot, {currentCharacter: id, heartbeat: {at}, characters: {[id]: {recipes,
+    sections: {skills: {eventTime: at - 50, source: 'general.log', data: {skills: rows.map(row => skill(...row))}}}}}})
+  const all = [['Alchemy', 171], ['Tailoring', 197], ['First Aid', 129], ['Cooking', 185], ['Fishing', 356]]
+  for (const [tool, view] of [['professions', 'recipes'], ['economy', 'craft']]) {
+    // The captured list answers. The gaps are still named.
+    const some = read(state(tailoring, ...all), tool, {view})
+    assert.match(some.recipeCapture, /^No recipe list yet for Alchemy, First Aid, Cooking\. Open each window once in game/)
+    assert.match(some.recipeCapture, /stays recorded.*still work/)
+    assert.doesNotMatch(some.recipeCapture, /Tailoring|Fishing/)
+    assert.ok(some.recipeCapture.length < 260)
+    // Nothing captured: the reason itself is the step, never "no supporting observation".
+    const none = read(state({}, ...all), tool, {view})
+    const row = tool === 'professions' ? none.recipes : none
+    assert.equal(row.reason, 'Open the Alchemy, Tailoring, First Aid and Cooking windows in game once, wait for the recipe list, then ask again.')
+    assert.equal(row.why, row.reason)
+    // Complete, or nothing to open: no notice.
+    assert.equal(read(state(tailoring, ['Tailoring', 197], ['Fishing', 356]), tool, {view}).recipeCapture, undefined)
+  }
+  // A recipe from an uncaptured profession is not proof that nobody knows it.
+  assert.match(read(state(tailoring, ...all), 'economy', {view: 'craft', recipe: 'Fixture Roast'}).recipeCapture, /Cooking/)
+  // Missing recipes do not hide the missing auction scan.
+  const hints = read(state({}, ...all), 'economy', {view: 'craft'})
+  assert.deepEqual([hints.addonHint, ...hints.additionalAddonHints].map(row => row.addon), ['ForeverLink', 'Auctionator'])
+})
+
+test('Income separates a ledger that is missing, empty, another character’s, or not recognised', () => {
+  const income = (ledger, saved_at = {ledger: new Date(at * 1000).toISOString()}) => {
+    const saved = structuredClone(snapshot)
+    saved.characters[0].context = {saved_at, ...(ledger ? {ledger} : {})}
+    return read(assembleState(saved, null), 'economy', {view: 'income'})
+  }
+  const empty = {entries: [], daily: {}, observed_from: at - 86400 * 3, unreadable_archives: 0}
+  // Released helpers drop the rows of current Journalator versions. That is an unknown total, never zero.
+  const unmatched = income(empty)
+  assert.deepEqual([unmatched.status, unmatched.net_copper, unmatched.repair_cost_copper, unmatched.ledger.status], ['unknown', null, null, 'unmatched'])
+  assert.match(unmatched.ledger.detail, /found and read, but no entry was matched.*Journalator’s own window/)
+  assert.equal(unmatched.why, 'No Journalator entry was matched to this character. Income is unknown, not zero.')
+  assert.doesNotMatch(JSON.stringify(unmatched), /download|update the helper|terminal/i)
+  const others = income({...empty, other_entries: 12})
+  assert.deepEqual([others.status, others.net_copper, others.ledger.status, others.ledger.otherEntries], ['unknown', null, 'no_entries_for_character', 12])
+  const none = income({...empty, other_entries: 0})
+  assert.deepEqual([none.status, none.net_copper, none.ledger.status], ['known', 0, 'empty'])
+  assert.equal(income(null, {}).ledger.status, 'not_found')
+  assert.equal(income({...empty, unreadable_archives: 1}).ledger.status, 'unreadable')
+  const row = {t: at - 60, kind: 'Vendoring', gold_copper: 25}
+  const known = income({...empty, entries: [row]})
+  assert.deepEqual([known.status, known.net_copper, known.ledger], ['known', 25, undefined])
 })
 
 test('A recipe capture with an empty profession name is ignored', () => {

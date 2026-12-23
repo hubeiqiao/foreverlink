@@ -13,6 +13,8 @@ from journalator_archive import decode_archive
 
 DAY = 86400
 WINDOW_LIMIT = 5
+# On Forever, Journalator saves the ruleset in place of the realm name, because names are unique by region.
+RULESETS = {'pvp', 'pve', 'rp', 'rppvp', 'hc'}
 KEY_ITEMS = {
     12344: 'Seal of Ascension', 12219: 'Unadorned Seal of Ascension',
     16309: 'Drakefire Amulet', 11000: 'Shadowforge Key', 13704: 'Skeleton Key', 7146: 'The Scarlet Key',
@@ -124,19 +126,21 @@ def ledger_rows(saved, realm, now, *, name, realm_name):
             unreadable += 1
 
     entries = []
+    other = 0
     archived = Counter()
     for image in images:
         seen = Counter()
         for kind, rows in image.items():
             for row in map(table, array(rows)):
                 source = table(row.get('source'))
-                if realm_key(text(source.get('realm'))) not in {realm_key(realm), realm_key(realm_name)}:
-                    continue
-                if not character_matches(source.get('character'), name, realm_name,
-                                         scoped=realm_key(text(source.get('realm'))) == realm_key(realm_name)):
-                    continue
                 t = number(row.get('time'))
                 if not cutoff <= t <= now:
+                    continue
+                source_realm = realm_key(text(source.get('realm')))
+                # A ruleset alone names no owner. It needs the full name, including the part after the first name.
+                if source_realm not in {realm_key(realm), realm_key(realm_name), *RULESETS} or not character_matches(
+                        source.get('character'), name, realm_name, scoped=source_realm == realm_key(realm_name)):
+                    other += 1
                     continue
                 entry = ledger_entry(kind, row, int(t))
                 if entry is None:
@@ -154,7 +158,7 @@ def ledger_rows(saved, realm, now, *, name, realm_name):
         daily[day][entry['kind']] += entry['gold_copper']
     observed_from = min([*(e['t'] for e in entries), *starts], default=None)
     return {'entries': sorted(entries, key=lambda x: x['t']), 'daily': dict(daily),
-            'observed_from': observed_from, 'unreadable_archives': unreadable}
+            'observed_from': observed_from, 'unreadable_archives': unreadable, 'other_entries': other}
 
 
 def ledger_entry(kind, row, t):

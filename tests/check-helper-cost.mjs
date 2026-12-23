@@ -48,7 +48,8 @@ assert.ok(Object.values(gear.slots).every(rows => rows.length === 5))
 console.table(sizes)
 console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
 // Keep the existing 11-key socket budget independently enforced. Each pull repeats the
-// whole recipes dictionary, even when the addon only emitted gear advice once.
+// whole recipes dictionary, even when the addon only emitted gear advice once. Bank names and equipped
+// item quality add at most 3 KiB to each full snapshot of this worst case.
 const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
 // Add only the last complete addon carrier to the heavy login. A single log
 // write is repeated in all thirteen full snapshots by the released uploaders.
@@ -74,8 +75,8 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
     assert.equal(row.requests, 14) // 13 distinct snapshots and one market upload
-    assert.ok(row.bytes - cost.native[i].bytes < (i === 0 ? 64 : 96) * 1024, 'HTTP overhead')
-    assert.ok(cost.withoutGear[i].socket - cost.native[i].socket < 352 * 1024, '13 pulls without gear')
+    assert.ok(row.bytes - cost.native[i].bytes < (i === 0 ? 68 : 96) * 1024, 'HTTP overhead')
+    assert.ok(cost.withoutGear[i].socket - cost.native[i].socket < 384 * 1024, '13 pulls without gear')
     assert.ok(row.socket - cost.withoutGear[i].socket < 56 * 1024, 'gear overhead across 13 pulls')
     assert.ok(row.maxSocket < socketLiveLimit)
     for (const [name, socketKiB, warmKiB, coldKiB] of [['ordinary', 18, 5, 7], ['near', 220, 24, 44]]) {

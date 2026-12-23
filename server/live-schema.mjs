@@ -56,7 +56,9 @@ const stats = value => {
 }
 const itemDetail = {suffixID: number, suffixName: text, name: text, displayName: text, equipLoc: text,
   setID: positiveNumber, setName: text, subclass: number, itemLevel: positiveNumber, stats}
-const equipDetail = shape({...itemDetail, cur: number, max: number, enchant: number, enchantUnknown: boolean, enchantText: text})
+// The game's item quality, 0 poor to 8.
+const itemQuality = value => Number.isInteger(value) && value >= 0 && value <= 8 ? value : undefined
+const equipDetail = shape({...itemDetail, quality: itemQuality, cur: number, max: number, enchant: number, enchantUnknown: boolean, enchantText: text})
 const inventoryGear = list(tuple(3, positiveNumber, positiveNumber, shape(itemDetail)))
 const equipment = shape({items: list(tuple(2, number, number, equipDetail))})
 const stack = tuple(2, number, number)
@@ -216,7 +218,7 @@ const groupStatus = shape({inGroup: boolean, kind: oneOf('party', 'raid'), size:
 
 const sections = {
   player: shape({name: playerName, class: text, race: text, faction: text, region: number, level: number, money: number,
-    zone: text, subzone: text, xp: number, xpMax: number,
+    zone: text, subzone: text, xp: number, xpMax: number, rested: whole,
     instance: shape({name: text, type: text, difficultyID: number, difficulty: text, instanceID: number}), group: groupStatus}),
   pos: shape({mapID: number, map: text, x: number, y: number, instance: text, instanceType: text, instanceID: number,
     localMap: text, zone: text, subzone: text}),
@@ -229,7 +231,8 @@ const sections = {
   skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
   bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
     ammo: shape({id: number, count: number, usesAmmo: boolean}), slots: containerSlots}),
-  bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive, slots: containerSlots}),
+  bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive, slots: containerSlots,
+    itemNames: bagItemNames}),
   guildbank: guildBankData,
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
@@ -471,10 +474,10 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  bank: ['emptySlots'], bagSlots: ['slots'], bankSlots: ['slots'],
+  bank: ['emptySlots'], bagSlots: ['slots'], bankSlots: ['slots'], bankNames: ['itemNames'], equipQuality: ['quality'],
   guildbank: ['guild', 'viewableTabs', 'tabs'],
   encounterEnd: ['id'], deaths: ['list'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
-  travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
+  travel: ['flights', 'options'], player: ['name'], group: ['group', 'rested'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
@@ -483,9 +486,9 @@ const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctio
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
-  'bagSlots', 'bankSlots'])
+  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality'])
 // A carrier that extends another kind's native record.
-const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank'}
+const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip'}
 // Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).
 const ownerKey = '!FLK2:owner'.padEnd(121, '_')
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
@@ -520,6 +523,9 @@ function unpackSupplement(kind, data) {
       let id = 0
       zone.explored = zone.explored.map(gap => (id += gap))
     }
+  } else if (kind === 'bankNames') {
+    const names = typeof data.itemNames === 'string' ? data.itemNames.split('|') : []
+    data.itemNames = Object.fromEntries(names.map(entry => /^(\d+) (.+)$/s.exec(entry)?.slice(1)).filter(Boolean))
   } else if (kind === 'hello') {
     const bits = data.caps
     const keys = bits?.length === legacyCapKeys.length ? legacyCapKeys : capKeys
@@ -556,6 +562,12 @@ function restoreSupplement(c, kind, row, name = supplementName(kind)) {
     return
   }
   if (!record(decoded)) return
+  if (kind === 'equipQuality') {
+    // Pairs of inventory slot and quality for the equipment read at the same moment.
+    const quality = new Map(list(tuple(2, positive, itemQuality))(decoded.quality) ?? [])
+    for (const row of base.data?.items ?? []) if (quality.has(row[0])) row[2] = {quality: quality.get(row[0]), ...row[2]}
+    return
+  }
   const selected = pick(decoded, supplements[kind])
   unpackSupplement(kind, selected)
   const extra = kind === 'hello' ? client({data: selected}).data : sections[section](selected)
@@ -833,7 +845,7 @@ const savedContext = shape({
     .map(key => [key, shape({bound: number, unbound: number, unknown: number})])))),
   ledger: shape({entries: list(shape({kind: text, t: number, gold_copper: number, item: number, qty: number, item_name: text,
     quest: number, source: oneOf('purchase', 'sell', 'buyback')})), daily: keyed(numbers),
-    observed_from: maybeNumber, unreadable_archives: number}),
+    observed_from: maybeNumber, unreadable_archives: number, other_entries: number}),
   attune: list(shape({id: text, name: text, nameZh: maybeText, group: maybeText, percent: number,
     next: list(attuneStep), key_items: ids, hidden_in_addon: boolean})),
   reputation: list(shape({id: number, name: text, value: number, standing: number, min: number, max: maybeNumber})),

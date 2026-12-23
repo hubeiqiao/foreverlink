@@ -590,8 +590,8 @@ class LiveTest(unittest.TestCase):
                 self.assertEqual(data['stats'].get('itemHitPercent'), 1 if scenario == 'basic' else None)
                 self.assertEqual(data['stats'].get('rangedHitModifier'), 5.25 if scenario == 'basic' else None)
                 self.assertNotIn('meleeCrit', data['stats'])
-                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411', 'displayName': 'Neck'}
-                ring = {'name': 'Item19325', 'displayName': 'Ring'}
+                expected = {'enchant': 1503, 'cur': 30, 'max': 40, 'name': 'Item15411', 'displayName': 'Neck', 'quality': 3}
+                ring = {'name': 'Item19325', 'displayName': 'Ring', 'quality': 1}
                 if scenario == 'basic':
                     expected.update(enchantText='+7 Fixture Agility', itemLevel=63)
                     ring['itemLevel'] = 60  # read again once the client cached the item
@@ -630,8 +630,8 @@ class LiveTest(unittest.TestCase):
         c = st.snapshot()['characters']['id-Hunterx']
         self.assertTrue({'stats', 'pet', 'auras', 'repair'}.issubset(c['unavailable']))
         self.assertEqual(c['sections']['equip']['data']['items'], [
-            [2, 15411, {'name': 'Item15411', 'enchantUnknown': True}],
-            [11, 19325, {'name': 'Item19325', 'enchantUnknown': True}],
+            [2, 15411, {'name': 'Item15411', 'enchantUnknown': True, 'quality': 3}],
+            [11, 19325, {'name': 'Item19325', 'enchantUnknown': True, 'quality': 1}],
         ])
 
     def test_mail_sales_and_expirations(self):
@@ -1046,6 +1046,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([t['points'] for t in trees], [6, 5, 0])
         self.assertEqual([(x['name'], x['tier'], x['col']) for x in trees[0]['talents']], [('凶暴', 1, 1), ('狂野怒火', 2, 2)])
         self.assertEqual(tal['source'], 'C_ClassTalents')
+        self.assertEqual(tal['unspent'], 4)
         self.assertEqual([x['spell'] for x in trees[0]['talents']], [3011, 3012])
 
     def test_prices_split_by_auction_house(self):
