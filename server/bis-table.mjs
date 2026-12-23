@@ -90,7 +90,7 @@ export function bisTable({candidates, slots, specs, limit = 3, version, src, as_
           zoneLabel(bonus) + (bonus.inBiome ? `: ${bonus.base} to ${bonus.inBiome}` : ''), Object.entries(bonus.raids).map(([raid, value]) => `${raid}: ${value}`).join('; ')]),
         source: [zoneItems[0].bonus.url, zoneItems[0].bonus.raidSource], src: zoneItems[0].bonus.src, as_of: zoneItems[0].bonus.as_of}} : {}),
       ...(version != null ? {addonVersion: version} : {}), forever_verified: false, note: NOTE, hint: HINT, src, as_of,
-      ...(as_of ? {} : {why: 'No recorded source timestamp'})}
+      why: 'An empty cell means not owned, not measured or not known.' + (as_of ? '' : ' No recorded source timestamp.')}
   }
   let table = build(false)
   while (bytes(table) > BIS_BYTES) {

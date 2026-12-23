@@ -288,7 +288,7 @@ export function reviewGroup(row, rows, {spellIn, nameOf}) {
       : {noDeaths: 'No member death was recorded in this pull.'}),
     damageSources: (raid.abilities ?? []).filter(([, , hits]) => hits >= 3).map(([id, damage, hits]) =>
       ({spellId: id, spell: cause(id, spell), damage, hits, ...spreadOf(id, raid.players)})),
-    interrupts: {total: interrupts, bySpell: tally(raid.players.flatMap(p => p.interrupted ?? [])).slice(0, 6)
+    interrupts: {total: interrupts, bySpell: tally(raid.players.flatMap(p => p.interrupted ?? [])).slice(0, 5)
       .map(([id, n]) => ({spellId: id, spell: cause(id, spell), interrupts: n})), note: 'Casts that nobody interrupted are not recorded.'},
     healing: {effective: healing, hps: round(healing / duration), overheal, overhealPct: percent(overheal, healing + overheal), absorbs: totals.absorbs ?? 0},
     attempts: pulls,
