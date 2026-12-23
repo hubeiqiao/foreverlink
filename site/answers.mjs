@@ -48,10 +48,10 @@ export const answerPages = [
     slug: '/auction-house', asks: [sell, flip],
     en: {
       nav: 'What to sell',
-      title: 'WoW Forever auction house: what should I sell today? | ForeverLink',
-      description: 'What to sell on the WoW Forever auction house depends on your stock, your recipes and today’s prices. See how ChatGPT checks all three, and what to ask it.',
+      title: 'What to sell on the WoW Forever auction house today | ForeverLink',
+      description: 'What to sell on the WoW Forever auction house depends on your stock, your recipes and today’s prices. A free addon lets ChatGPT check all three.',
       h1: 'What should I sell on the <em>WoW Forever auction house?</em>',
-      answer: 'On the WoW Forever auction house, sell what you already have, or can craft, where today’s price beats your costs and enough of it really sells. No fixed list can tell you that, because it depends on your bags, your recipes and the prices right now. With ForeverLink, ChatGPT reads all three and works it out for your character.',
+      answer: 'On the WoW Forever auction house, sell what you already have, or can craft, where today’s price beats your costs and enough of it really sells. No fixed list can tell you that, because it depends on your bags, your recipes and the prices right now. ForeverLink is a free addon that lets ChatGPT read all three and work it out for your character.',
       sections: [
         ['What it checks', [
           'What is in your bags, bank and mailbox',
@@ -66,10 +66,10 @@ export const answerPages = [
     },
     zh: {
       nav: '拍卖行卖什么',
-      title: '魔兽世界无限拍卖行今天卖什么？按你的专业和库存算 | ForeverLink',
-      description: '《魔兽世界：无限》拍卖行卖什么，要看你的库存、专业配方和今天的价格。看看 ChatGPT、豆包怎么把这三样一起算，以及该怎么问。',
+      title: '魔兽世界无限拍卖行卖什么、倒卖什么？按你的库存算 | ForeverLink',
+      description: '《魔兽世界：无限》拍卖行卖什么，要看你的库存、专业配方和今天的价格。装个免费插件，让 ChatGPT、豆包把这三样一起算。',
       h1: '《魔兽世界：无限》拍卖行，<em>今天卖什么？</em>',
-      answer: '卖你手上有的，或者做得出来的：今天的价格要高过成本，还得真有人买。固定的清单回答不了这个问题，因为它取决于你的背包、你的配方和此刻的价格。装上 ForeverLink，ChatGPT、豆包能读到你《魔兽世界：无限》角色的这三样，再替你算。',
+      answer: '卖你手上有的，或者做得出来的：今天的价格要高过成本，还得真有人买。固定的清单回答不了这个问题，因为它取决于你的背包、你的配方和此刻的价格。ForeverLink 是免费插件，让 ChatGPT、豆包读到你《魔兽世界：无限》角色的这三样，再一起算。',
       sections: [
         ['它会看什么', [
           '背包、银行和邮箱里有什么',
@@ -87,10 +87,10 @@ export const answerPages = [
     slug: '/gear-upgrades', asks: [improve],
     en: {
       nav: 'Gear upgrades',
-      title: 'WoW Forever gear upgrades and BiS for your character | ForeverLink',
-      description: 'Find your next WoW Forever gear upgrade from what you wear now. ChatGPT compares your gear, bags and bank with BiS options, enchants and auction prices.',
+      title: 'WoW Forever gear upgrades and pre-raid BiS for you | ForeverLink',
+      description: 'Find your next WoW Forever gear upgrade from what you wear now. A free addon lets ChatGPT compare your gear, bags and bank with BiS and auction prices.',
       h1: 'What is my next <em>gear upgrade in WoW Forever?</em>',
-      answer: 'Your next WoW Forever upgrade is the weakest slot you can realistically replace, not the top line of a BiS list. A list doesn’t know what you wear, what is in your bank or how much gold you have. With ForeverLink, ChatGPT reads your character, for any class, and starts from there.',
+      answer: 'Your next WoW Forever upgrade is the weakest slot you can realistically replace, not the top line of a BiS list. A list doesn’t know what you wear, what is in your bank or how much gold you have. ForeverLink is a free addon that lets ChatGPT read your character, whatever your class, and start from there.',
       sections: [
         ['What it checks', [
           'Every slot you wear, with enchants, item level and stats',
@@ -99,16 +99,16 @@ export const answerPages = [
           'Bind-on-equip pieces on the auction house, by item levels gained per gold',
           'Missing or weaker enchants',
         ]],
-        ['Ask about BiS', 'Tell it your spec and role, and ask it to compare your gear with a current BiS guide for your class. ForeverLink supplies your side, and your AI looks up the guide. Installing <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a> adds its gear ranks and item sources.'],
+        ['Pre-raid BiS', 'Tell it your spec and role, and ask it to compare your gear with a current BiS guide for your class. ForeverLink supplies your side, and your AI looks up the guide. Installing <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a> adds its gear ranks and item sources.'],
         ['Check before you buy', 'ForeverLink ranks its own suggestions by item level. The better stats for your spec can sit on a lower item, so ask why a piece wins, and check it is still for sale.'],
       ],
     },
     zh: {
       nav: '装备提升',
-      title: '魔兽世界无限装备提升和毕业装：从你身上的装备算起 | ForeverLink',
-      description: '《魔兽世界：无限》下一件装备换什么？ChatGPT、豆包对照你身上、背包和银行里的装备，把毕业装、附魔和拍卖行价格一起比。',
+      title: '魔兽世界无限装备提升、团本前毕业装：下一件换什么 | ForeverLink',
+      description: '《魔兽世界：无限》下一件装备换什么？装个免费插件，ChatGPT、豆包就能对照你身上、背包和银行里的装备，把毕业装、附魔和拍卖行价格一起比。',
       h1: '《魔兽世界：无限》<em>下一件装备换什么？</em>',
-      answer: '先换你现在最弱、又真能换到的那个部位，而不是照着毕业装清单从头追。清单不知道你身上穿什么、银行里有什么、手里有多少金。装上 ForeverLink，ChatGPT、豆包能读到你的《魔兽世界：无限》角色，任何职业都从你的现状算起。',
+      answer: '先换你现在最弱、又真能换到的那个部位，而不是照着毕业装清单从头追。清单不知道你身上穿什么、银行里有什么、手里有多少金。ForeverLink 是免费插件，让 ChatGPT、豆包读到你的《魔兽世界：无限》角色，任何职业都从你的现状算起。',
       sections: [
         ['它会看什么', [
           '每个部位的装备、附魔、物品等级和属性',
@@ -117,7 +117,7 @@ export const answerPages = [
           '拍卖行上的装绑装备，按每金提升多少装等来排',
           '还没附魔，或者附魔偏弱的部位',
         ]],
-        ['怎么问毕业装', '告诉它你的天赋和职责，让它拿你的装备和本职业最新的毕业装攻略对比。ForeverLink 提供你的现状，AI 去查攻略。装上 <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a>，还能多出装备排名和来源。'],
+        ['团本前毕业装怎么问', '告诉它你的天赋和职责，让它拿你的装备和本职业最新的毕业装攻略对比。ForeverLink 提供你的现状，AI 去查攻略。装上 <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a>，还能多出装备排名和来源。'],
         ['买之前看一眼', 'ForeverLink 自己的推荐按物品等级排序。装等低一点的装备，属性可能更适合你的天赋，所以要问清楚为什么选它，也要确认东西还在卖。'],
       ],
     },
@@ -126,10 +126,10 @@ export const answerPages = [
     slug: '/wipe-review', asks: [wipe, fight],
     en: {
       nav: 'Wipe review',
-      title: 'WoW Forever wipe review: ask ChatGPT about your raid log | ForeverLink',
-      description: 'Find out why your WoW Forever raid wiped. ChatGPT reads the boss fight from your combat log: deaths, killing blows, interrupts, dispels, damage and healing.',
+      title: 'Why did we wipe? WoW Forever combat log analyzer | ForeverLink',
+      description: 'See why your WoW Forever raid wiped. A free addon lets ChatGPT read your combat log: deaths, interrupts, dispels, damage and healing.',
       h1: 'Why did we wipe? <em>Ask ChatGPT about the fight</em>',
-      answer: 'Start with the first death: who died, what killed them, and what was missed just before. With ForeverLink, ChatGPT reads that from your WoW Forever combat log after a boss fight, so you can ask between pulls.',
+      answer: 'Start with the first death: who died, what killed them, and what was missed just before. ForeverLink is a free addon that lets ChatGPT read that from your WoW Forever combat log after a boss fight, so you can ask between pulls.',
       sections: [
         ['For the raid leader', [
           'Who died and to which ability',
@@ -143,17 +143,17 @@ export const answerPages = [
           'What hit you and what killed you',
           'How much damage went to the boss instead of adds',
         ]],
-        ['Turn it on', 'There is nothing to start. The addon turns on combat logging in dungeons and raids, and turns it off when you leave. The game can take a few minutes to write the log, so if the last pull is missing, ask again shortly.'],
+        ['Turning on the combat log', 'There is nothing to start. The addon turns on combat logging in dungeons and raids, and turns it off when you leave. The game can take a few minutes to write the log, so if the last pull is missing, ask again shortly.'],
         ['Next to Warcraft Logs', 'Warcraft Logs is the place for public rankings and full timelines. ForeverLink is for asking questions in plain words about your own group’s fights. They read the same log file, so you can use both.'],
         ['Your group’s privacy', 'Your group’s fights are visible only in your account, are kept for 14 days and are never public. You can ask for the review without names.'],
       ],
     },
     zh: {
       nav: '灭团复盘',
-      title: '魔兽世界无限灭团复盘：让 ChatGPT 看战斗日志 | ForeverLink',
-      description: '《魔兽世界：无限》为什么灭团？ChatGPT、豆包读取首领战的战斗日志，看谁先死、被什么打死、打断驱散、伤害和治疗，再告诉你先改什么。',
+      title: '魔兽世界无限为什么灭团？用 AI 分析战斗日志 | ForeverLink',
+      description: '《魔兽世界：无限》为什么灭团？装个免费插件，让 ChatGPT、豆包读战斗日志，看谁先死、被什么打死、打断驱散、伤害和治疗，再告诉你先改什么。',
       h1: '为什么灭团？<em>让 AI 看这场战斗</em>',
-      answer: '先看第一个死的人：是谁，被什么打死，之前漏了什么。装上 ForeverLink，首领战打完后，ChatGPT、豆包就能从《魔兽世界：无限》的战斗日志里读到这些，开下一把之前就能问。',
+      answer: '先看第一个死的人：是谁，被什么打死，之前漏了什么。ForeverLink 是免费插件，首领战打完后，ChatGPT、豆包就能从《魔兽世界：无限》的战斗日志里读到这些，开下一把之前就能问。',
       sections: [
         ['团长能看到', [
           '谁死了，死在哪个技能上',
@@ -167,7 +167,7 @@ export const answerPages = [
           '你被什么打中，被什么打死',
           '伤害有多少打在首领身上，多少打在小怪身上',
         ]],
-        ['怎么打开', '不用手动开。进地下城和团本时，插件会打开战斗日志，离开时再关掉。游戏写日志有时要几分钟，刚打完的那一把没出来，就稍后再问。'],
+        ['战斗日志怎么打开', '不用手动开。进地下城和团本时，插件会打开战斗日志，离开时再关掉。游戏写日志有时要几分钟，刚打完的那一把没出来，就稍后再问。'],
         ['和 Warcraft Logs（WCL）的区别', '公开排名和完整时间轴，看 Warcraft Logs。想用大白话问自己队伍的战斗，用 ForeverLink。两边读的是同一份日志，可以一起用。'],
         ['队友的隐私', '队伍的战斗记录只有你的账号能看到，保留 14 天，从不公开。也可以让它复盘时不显示名字。'],
       ],
@@ -177,10 +177,10 @@ export const answerPages = [
     slug: '/professions',
     en: {
       nav: 'Professions',
-      title: 'WoW Forever professions: what should I craft or level? | ForeverLink',
-      description: 'Which WoW Forever recipes are worth crafting, and what is the cheapest way to level? ChatGPT works it out from the recipes and materials you really have.',
+      title: 'What to craft for profit in WoW Forever, and level cheaply | ForeverLink',
+      description: 'Which WoW Forever recipes are worth crafting, and what is the cheapest way to level? A free addon lets ChatGPT check the recipes and materials you have.',
       h1: 'What should I craft <em>with my professions?</em>',
-      answer: 'Craft the recipes where the finished item sells for more than its materials, counting what you already own. To level up, compare what each skill point costs. With ForeverLink, ChatGPT reads the WoW Forever recipes you have learned and does both sums for your character.',
+      answer: 'Craft the recipes where the finished item sells for more than its materials, counting what you already own. To level up, compare what each skill point costs. ForeverLink is a free addon that lets ChatGPT read the WoW Forever recipes you have learned and do both sums for your character.',
       cards: [
         ['trade_engraving', 'Craft', 'Which of my recipes are worth crafting today? Count the materials I already have, and tell me what I would still need to buy.'],
         ['inv_scroll_03', 'Level up', 'What is the cheapest way to level my profession from where I am now? Give me the shopping list for the next steps.'],
@@ -199,13 +199,13 @@ export const answerPages = [
     },
     zh: {
       nav: '专业做什么',
-      title: '魔兽世界无限专业做什么、怎么冲技能更省钱？ | ForeverLink',
-      description: '《魔兽世界：无限》哪些配方值得做，专业怎么升最省钱？ChatGPT、豆包按你学会的配方和手上的材料来算。',
+      title: '魔兽世界无限专业做什么赚钱、怎么冲最省钱？ | ForeverLink',
+      description: '《魔兽世界：无限》哪些配方值得做，冲专业怎么最省钱？装个免费插件，ChatGPT、豆包按你学会的配方和手上的材料来算。',
       h1: '《魔兽世界：无限》专业，<em>做什么划算？</em>',
-      answer: '做成品卖价高过材料成本的配方，手上已有的材料也要算进去。想冲技能，就比每一点技能要花多少钱。装上 ForeverLink，ChatGPT、豆包能读到你在《魔兽世界：无限》里学会的配方，这两笔账都按你的角色来算。',
+      answer: '做成品卖价高过材料成本的配方，手上已有的材料也要算进去。想冲专业，就比每一点技能要花多少钱。ForeverLink 是免费插件，让 ChatGPT、豆包读到你在《魔兽世界：无限》里学会的配方，这两笔账都按你的角色来算。',
       cards: [
         ['trade_engraving', '做什么', '我会的配方里，今天哪些值得做？把我已有的材料算进去，再告诉我还要买什么。'],
-        ['inv_scroll_03', '冲技能', '我的专业从现在的等级往上冲，怎么最省钱？列出接下来几步的购物清单。'],
+        ['inv_scroll_03', '冲专业', '我的专业从现在的等级往上冲，怎么最省钱？列出接下来几步的购物清单。'],
       ],
       sections: [
         ['它会看什么', [
@@ -225,8 +225,8 @@ export const answerPages = [
 export const answerPath = (lang, slug) => (lang === 'en' ? '' : '/zh') + slug
 
 const labels = {
-  en: {ask: 'Ask this', guide: 'Set up ForeverLink', open: 'Open ForeverLink in ChatGPT', more: 'More answers'},
-  zh: {ask: '这样问', guide: '安装 ForeverLink', open: '在 ChatGPT 打开 ForeverLink', more: '更多问题'},
+  en: {ask: 'Ask this', guide: 'Get the free addon', open: 'Open ForeverLink in ChatGPT', more: 'More answers'},
+  zh: {ask: '这样问', guide: '免费安装', open: '在 ChatGPT 打开 ForeverLink', more: '更多问题'},
 }
 
 export const answerLinks = (lang, skip) => `<nav class="answer-links" aria-label="${labels[lang].more}">${answerPages.filter(({slug}) => slug !== skip)

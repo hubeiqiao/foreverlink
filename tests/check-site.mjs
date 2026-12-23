@@ -1502,6 +1502,11 @@ eval "$(cat)"
     assert.ok(webPage.about.sameAs.includes(CHATGPT_LISTING), path)
     assert.ok(llmsBody.includes(webPage.url + ')'), `llms.txt lists ${path}`)
   }
+  // Someone who has never heard of ForeverLink learns what it is in the first paragraph and the search result.
+  for (const {en, zh} of answerPages) for (const [copy, free] of [[en, /free (in-game )?addon/], [zh, /免费(的游戏)?插件/]]) {
+    assert.match(copy.answer, free, copy.title)
+    assert.match(copy.description, /free addon|免费(的游戏)?插件/, copy.title)
+  }
   assert.ok(answers['/chatgpt-plugin'].includes(`class="btn gold" href="${CHATGPT_LISTING}"`))
 
   // JSON-LD: parses, names every listing, and the FAQ matches the visible FAQ word for word.
