@@ -10,7 +10,7 @@ Copy-ready listing text for the ChatGPT app directory, the Claude connector dire
 | Slug / identifier | `foreverlink` |
 | Publisher / company | Just Joe Technologies Inc. (Canada) |
 | One-liner (80 characters) | Ask your AI assistant about your own WoW Forever character, read-only and live. |
-| Short subtitle (ChatGPT, 30 max) | Your WoW Forever character |
+| Short subtitle (ChatGPT, 30 max) | Your WoW Forever gear & gold |
 | Description | ForeverLink lets ChatGPT and Claude read your own World of Warcraft Forever character: gear and enchants, bags and bank, gold, quests and attunements, raid preparation, profession recipes, auction observations, farming sessions and completed encounters, including a per-member breakdown of boss fights in your own party or raid. The ForeverLink addon and companion app upload your character's captures to your ForeverLink Cloud account, and the assistant reads them through a read-only connection you approve on your computer. A pairing code is available as a fallback. Players without the addon can connect a character from the official WoW Forever Armory instead. Answers show when each record was captured and say when something is unknown. ForeverLink cannot change your character, post auctions or play the game. It is an unofficial fan project and is not affiliated with or endorsed by Blizzard Entertainment. |
 | Endpoint | `https://mcp.wowforeverlink.com/mcp` |
 | Transport | `streamable-http` |
@@ -76,7 +76,9 @@ Reviewer instructions template (private field only; replace the placeholder):
 
 ## ChatGPT
 
-Upload the ZIP built by `npm run plugin` (written to `dist/foreverlink-plugin-1.0.0.zip`). It contains `plugin.json`, `mcp.json` with DCR auth, the 512 px logo and the 192 px composer icon. Fill in the portal:
+The ChatGPT introduction, starter prompts and keywords live in [plugins/foreverlink/plugin.json](../plugins/foreverlink/plugin.json). Directory searches on 2026-12-23 found ForeverLink by words in its keywords (`companion`, `auction house`) but not by words that appear only in the introduction (`armory`, `onyxia`, `魔兽世界：无限`), so put every search term, Chinese ones included, in `keywords`.
+
+Upload the ZIP built by `npm run plugin` (written to `dist/foreverlink-plugin-<version>.zip`). It contains `plugin.json`, `mcp.json` with DCR auth, the 512 px logo and the 192 px composer icon. Fill in the portal:
 
 - Category: confirm the closest dashboard title (the package says Entertainment).
 - Reviewer credentials: the template above, in Review details.

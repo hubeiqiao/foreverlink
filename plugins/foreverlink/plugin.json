@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foreverlink",
-  "version": "1.0.1",
-  "description": "Ask ChatGPT about your own World of Warcraft Forever character. Answers come from your actual gear, bags, bank, gold, quests, talents, recipes, auction scans and finished boss fights.\n\nAsk what to craft for gold with the recipes you know, what went wrong on the last boss, which quests to turn in and where to go next, or whether you are ready for Onyxia's Lair.\n\nTo set up, install the ForeverLink addon and client from wowforeverlink.com on the Windows PC or Mac where you play. Then select Connect and approve on that computer. No addon? Connect with your character's name from the official WoW Forever Armory, which covers equipped gear, talents, stats and professions.\n\nForeverLink is read-only. It cannot change your character, post auctions or play the game. Answers say when the data was recorded and when something is unknown.\n\n可以直接用中文提问，支持《魔兽世界：无限》。\n\nForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
+  "version": "1.0.2",
+  "description": "Ask ChatGPT about your own World of Warcraft Forever character. Answers use your actual gear, bags, bank, gold, quests, talents, recipes, auction prices and finished boss fights.\n\nFind gear upgrades from quests, crafting, vendors, dungeons, raids and the auction house. See which of your recipes are worth crafting and selling. Get raid ready, finish attunements, and review your own play or a group wipe.\n\nThe ForeverLink addon and client from wowforeverlink.com give full coverage on Windows and Mac. Without them, connect your official WoW Forever Armory character for gear, talents, stats and professions. Read-only: ForeverLink cannot play the game or change your character.\n\n支持《魔兽世界：无限》，可以直接用中文提问：配装提升、专业制造、拍卖行价格、任务、团本准备和灭团复盘。\n\nUnofficial fan project, not affiliated with or endorsed by Blizzard Entertainment.",
   "author": {
     "name": "Just Joe Technologies Inc.",
     "email": "support@wowforeverlink.com",
@@ -12,32 +12,58 @@
   "repository": "https://github.com/hubeiqiao/foreverlink",
   "license": "MIT",
   "keywords": [
+    "World of Warcraft",
     "World of Warcraft Forever",
     "WoW Forever",
-    "character",
-    "gear",
-    "raid readiness",
-    "quests",
+    "WoW addon",
+    "WoW character",
+    "WoW Armory",
+    "gear upgrades",
+    "best in slot",
+    "enchants",
     "auction house",
-    "addon companion"
+    "gold making",
+    "crafting",
+    "professions",
+    "quests",
+    "attunement",
+    "raid readiness",
+    "boss fight review",
+    "wipe analysis",
+    "talents",
+    "inventory",
+    "魔兽世界",
+    "魔兽世界：无限",
+    "魔兽无限",
+    "魔兽插件",
+    "拍卖行"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "ForeverLink",
-        "shortDescription": "Your WoW Forever character",
-        "longDescription": "Ask ChatGPT about your own World of Warcraft Forever character. Answers come from your actual gear, bags, bank, gold, quests, talents, recipes, auction scans and finished boss fights.\n\nAsk what to craft for gold with the recipes you know, what went wrong on the last boss, which quests to turn in and where to go next, or whether you are ready for Onyxia's Lair.\n\nTo set up, install the ForeverLink addon and client from wowforeverlink.com on the Windows PC or Mac where you play. Then select Connect and approve on that computer. No addon? Connect with your character's name from the official WoW Forever Armory, which covers equipped gear, talents, stats and professions.\n\nForeverLink is read-only. It cannot change your character, post auctions or play the game. Answers say when the data was recorded and when something is unknown.\n\n可以直接用中文提问，支持《魔兽世界：无限》。\n\nForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
+        "shortDescription": "Your WoW Forever gear & gold",
+        "longDescription": "ForeverLink lets ChatGPT read your own World of Warcraft Forever character, so you can ask about your gear, gold, quests and raids without typing any of it in. It works for every class, whether you are leveling, gearing up or leading a raid.\n\nWHAT YOU CAN ASK\n\nGear and upgrades\n- What should I upgrade next, and where does it come from? Options cover quests, crafting, vendors, reputation, dungeons, raids and the auction house.\n- Which enchants am I missing, and what would the materials cost?\n- Is there something better already sitting in my bank?\n\nCrafting and the auction house\n- Which of my recipes are worth crafting today, after materials and auction fees?\n- What should I sell now, and what should I keep? See price trends, your own listings and your past sales.\n- What is this item worth, and how many do I have across bags, bank and mail?\n\nQuests and attunements\n- Which quests can I turn in, and what should I do next?\n- What is left on my raid attunement?\n\nRaids and boss fights\n- Am I ready for Onyxia's Lair? Check gear, enchants, consumables and attunement.\n- What should I improve after my last boss? Review casts, idle time, mana, deaths and pet damage.\n- Why did we wipe? See the first death, what caused it, damage taken and interrupts for your own group.\n\nProfessions and character\n- Which recipes do I know, and which crafting cooldowns are ready?\n- Show my talents, stats, reputations and gold.\n\nChatGPT can also search current WoW Forever guides and compare them with what your character has.\n\nHOW TO SET UP\n\nFull coverage: install the ForeverLink addon and client from wowforeverlink.com on the Windows PC or Mac where you play. Select Connect here, then approve on that computer. The game doesn't let addons use the internet, so the client sends what the addon records to your ForeverLink account.\n\nNo addon: select Connect and choose your official WoW Forever Armory character. This covers equipped gear, talents, stats and professions. Bags, bank, gold, quests, auctions and boss fights need the addon.\n\nGOOD TO KNOW\n\n- Read-only. ForeverLink cannot play the game, post auctions or change your character.\n- Answers say when the data was recorded, and say so when something is unknown. Some records need you to open the bank, a profession window or the auction house in game first.\n- Prices are observations, and profit figures are estimates.\n- The code is open source, and you can host it yourself.\n\n中文介绍\n\nForeverLink 让 ChatGPT 读取你自己的《魔兽世界：无限》角色，可以直接用中文提问，各个职业都适用。\n\n- 配装：下一件换什么、从哪里拿、还缺哪些附魔、大概要花多少金币\n- 专业和拍卖行：我会的配方今天做什么划算，哪些该卖、哪些该留\n- 任务：哪些可以交，团本开门任务还差哪一步\n- 团本：准备好了没有，上一个首领哪里可以打得更好，灭团是从谁先倒下开始的\n- 角色：背包、银行、天赋、声望、金币和制造冷却\n\n在玩游戏的 Windows 或 Mac 电脑上安装 wowforeverlink.com 的插件和客户端，就能读取完整数据。不装插件也可以连接官方英雄榜角色，查看装备、天赋、属性和专业。ForeverLink 只读取数据，不会操作你的角色。\n\nForeverLink is an unofficial fan project by Just Joe Technologies Inc. and is not affiliated with or endorsed by Blizzard Entertainment.",
         "developerName": "Just Joe Technologies Inc.",
         "category": "Entertainment",
         "capabilities": [
-          "Read"
+          "Read",
+          "Find gear upgrades from every source, with enchants and costs",
+          "Rank your own recipes by estimated profit",
+          "Check auction prices, trends and your own listings",
+          "Count items across bags, bank and mail",
+          "Track quests, attunements and reputations",
+          "Check raid readiness",
+          "Review your own boss fights",
+          "Review a group wipe",
+          "See talents, stats, recipes and crafting cooldowns"
         ],
         "logo": "./assets/foreverlink-logo.png",
         "composerIcon": "./assets/foreverlink-icon.png",
         "defaultPrompt": [
-          "What can I craft to make gold?",
-          "How did I do in my last boss fight?",
-          "Am I ready for Onyxia's Lair?"
+          "Which of my recipes should I craft and sell today?",
+          "What gear should I upgrade next, and where do I get it?",
+          "Review my last boss fight. What should I fix first?"
         ],
         "websiteURL": "https://wowforeverlink.com",
         "supportURL": "https://mcp.wowforeverlink.com/support",
@@ -95,7 +121,7 @@
         }
       },
       "publication": {
-        "release_notes": "Clearer listing: what you can ask, how to set up, and approval on the computer where you play. The website link now opens the setup site. No tool changes."
+        "release_notes": "A fuller listing: what you can ask about gear, crafting, the auction house, quests, raids and boss fights, what works with and without the addon, and a Chinese introduction. New starter prompts and search keywords. No tool changes."
       }
     }
   }
