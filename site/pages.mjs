@@ -1,6 +1,7 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
 import {player, playerScript} from './player.mjs'
+import {answerBody, answerLinks, answerPages, answerPath} from './answers.mjs'
 import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
@@ -138,6 +139,7 @@ if (os === 'mac') for (const install of document.querySelectorAll('.scene-downlo
 ` + playerScript
 
 export function scriptsFor(path) {
+  if (answerPages.some(({slug}) => path === slug || path === '/zh' + slug)) return [copyScript]
   if (path === '/' || path === '/zh') return [copyScript, platformScript]
   if (path === '/guide' || path === '/zh/guide') return [copyScript, guidePlatformScript]
   if (path === DOWNLOAD_START.mac || path === '/zh' + DOWNLOAD_START.mac) return [copyScript]
@@ -150,7 +152,7 @@ const setupIds = {en: englishAppIds, zh: ['chatgpt', 'doubao', 'qwen', 'kimi', '
 
 const en = {
   lang: 'en', path: '/', other: {path: '/zh', label: '中文', lang: 'zh-CN'},
-  title: 'ForeverLink: ChatGPT and Claude for your WoW Forever character',
+  title: 'ForeverLink: ChatGPT plugin and AI addon for WoW Forever',
   description: 'ForeverLink lets ChatGPT, Claude and other AI apps read your WoW Forever character to plan gold, review boss fights and prep for raids. Free, open source, read-only.',
   definition: 'ForeverLink is a free, open-source WoW Forever addon and desktop client. It gives ChatGPT, Claude and other AI apps read-only access to your character’s gear, bags, gold, quests and professions.',
   nav: [['/guide#addon', 'Get the addon'], ['/guide', 'Guide'], ['#hosting', 'Self-host'], ['#faq', 'FAQ']],
@@ -393,7 +395,7 @@ const shareCard = lang => lang === 'en'
 
 // Entity graph for search and AI answer engines. Every sameAs URL is a live ForeverLink listing.
 export const SUPPORT_EMAIL = 'support@wowforeverlink.com'
-export const SAME_AS = [REPO, ADDON.curseforge, ADDON.wago, ADDON.wowinterface,
+export const SAME_AS = [CHATGPT_LISTING, REPO, ADDON.curseforge, ADDON.wago, ADDON.wowinterface,
   'https://registry.modelcontextprotocol.io/v0/servers?search=io.github.hubeiqiao/foreverlink',
   'https://glama.ai/mcp/connectors/io.github.hubeiqiao/foreverlink']
 const ld = t => {
@@ -408,12 +410,19 @@ const ld = t => {
       downloadUrl: [`${SITE}/download/windows`, `${SITE}/download/mac`], installUrl: `${SITE}${t.guideLink[0]}`,
       inLanguage: t.lang, image: `${shareCard(t.lang).url}.jpg`, publisher: {'@id': `${SITE}/#org`},
       about: {'@type': 'VideoGame', name: 'WoW Forever', alternateName: '魔兽世界：无限'},
-      sameAs: SAME_AS, featureList: t.answers.map(([, label]) => label)},
+      sameAs: SAME_AS, featureList: t.answers.map(([, label, ask]) => `${label}: ${ask}`)},
     {'@type': 'FAQPage', '@id': `${SITE}${t.path}#faq`, inLanguage: t.lang,
       mainEntity: t.faq.map(([q, a]) => ({'@type': 'Question', name: q, acceptedAnswer: {'@type': 'Answer', text: a}}))},
   ]
   return JSON.stringify({'@context': 'https://schema.org', '@graph': graph}).replaceAll('<', '\\u003c')
 }
+
+const answerLd = (t, path) => JSON.stringify({'@context': 'https://schema.org', '@graph': [
+  {'@type': 'WebPage', '@id': `${SITE}${path}#page`, url: SITE + path, name: t.title, description: t.description, inLanguage: t.lang,
+    isPartOf: {'@type': 'WebSite', '@id': `${SITE}/#website`, name: 'ForeverLink', url: `${SITE}/`},
+    about: {'@type': 'SoftwareApplication', '@id': `${SITE}/#app`, name: 'ForeverLink', url: `${SITE}/`, applicationCategory: 'GameApplication',
+      operatingSystem: 'Windows, macOS', offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'}, sameAs: SAME_AS}},
+]}).replaceAll('<', '\\u003c')
 
 export function page(t, body, {path, alternates = true, refreshDownload = false, noindex = false, preloadImage} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
@@ -456,7 +465,7 @@ ${preloadImage ? `<link rel="preload" href="${preloadImage}" as="image" type="im
 <meta name="twitter:image" content="${share.url}.jpg">
 <meta name="twitter:image:alt" content="${share.alt}">
 <link rel="alternate" type="text/markdown" title="llms.txt" href="${SITE}/llms.txt">
-${t.faq ? `<script type="application/ld+json">${ld(t)}</script>\n` : ''}
+${t.faq || t.answer ? `<script type="application/ld+json">${t.answer ? answerLd(t, path) : ld(t)}</script>\n` : ''}
 <style>${css(t.lang === 'en' ? englishAppIds : Object.keys(APPS))}</style>
 </head>
 <body>
@@ -599,6 +608,7 @@ export function home(t, source = 'addon') {
 <section id="uses"><div class="wrap">
   <h2 class="head">${t.usesTitle}</h2>
   ${usesList(lang, tile)}
+  ${answerLinks(lang)}
 </div></section>
 
 <section id="voice"><div class="wrap">
@@ -653,6 +663,12 @@ function guide(t, otherPath, os) {
   }, body, {path: t.guideLink[0]})
 }
 
+function answerPage(t, item, lang) {
+  const {title, description} = item[lang]
+  return page({...t, title, description, faq: null, answer: true, other: {...t.other, path: answerPath(lang === 'en' ? 'zh' : 'en', item.slug)}},
+    answerBody(item, lang, tile), {path: answerPath(lang, item.slug)})
+}
+
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html
   .replace(/<button type="button" class="copy-button"[^>]*>.*?<\/button>/g, '')
@@ -683,6 +699,8 @@ const facts = `## Product identity and sources
 
 - [Home](${SITE}/) · [中文首页](${SITE}/zh)
 - [Picture setup guide](${SITE}/guide) · [中文图文教程](${SITE}/zh/guide)
+- [ChatGPT plugin listing](${CHATGPT_LISTING})
+${answerPages.map(({slug, en, zh}) => `- [${en.title.replace(' | ForeverLink', '')}](${SITE}${slug}) · [${zh.title.replace(' | ForeverLink', '')}](${SITE}/zh${slug})`).join('\n')}
 - [Install on Mac](${SITE}${DOWNLOAD_START.mac}) · [Download for Windows](${SITE}/download/windows)
 - [Privacy policy](${CLOUD}/privacy) · [隐私政策](${SITE}/zh/privacy)
 - [Full text for AI assistants](${SITE}/llms-full.txt)
@@ -777,6 +795,10 @@ export const pages = {
   ['/zh' + DOWNLOAD_START.windows]: () => downloadPage(zh, 'windows'),
   [DOWNLOAD_START.mac]: () => downloadPage(en, 'mac'),
   ['/zh' + DOWNLOAD_START.mac]: () => downloadPage(zh, 'mac'),
+  ...Object.fromEntries(answerPages.flatMap(item => [en, zh].map(t => {
+    const lang = t === en ? 'en' : 'zh'
+    return [answerPath(lang, item.slug), () => answerPage(t, item, lang)]
+  }))),
 }
 
 export {REPO}

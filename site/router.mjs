@@ -2,6 +2,7 @@
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
 import {pages, llms, llmsFull, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
+import {answerPages} from './answers.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -336,7 +337,8 @@ export function handle(request, assets = {}) {
   }
   if (path === '/sitemap.xml') {
     // The Windows start pages refresh into the installer download and are noindex, so they stay out.
-    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac]]
+    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
+      ...answerPages.map(({slug}) => [slug, '/zh' + slug])]
     const urls = [...pairs.flatMap(([en, zh]) => {
       const alternates = sitemapAlternates(en, zh)
       return [[en, alternates], [zh, alternates]]

@@ -176,9 +176,9 @@ export const uses = {
 }
 
 // The copy button's hit area covers its whole card, so one tap anywhere copies the question.
-export function usesList(lang, tile, tag = 'h3') {
+export function usesList(lang, tile, tag = 'h3', cards = uses[lang]) {
   const {copy, copied} = copyLabels[lang]
-  return `<ul class="uses">${uses[lang].map(([icon, name, question]) => `<li class="card use">${tile(icon)}<${tag}>${name}</${tag}>
+  return `<ul class="uses">${cards.map(([icon, name, question]) => `<li class="card use">${tile(icon)}<${tag}>${name}</${tag}>
     <div class="copy-value copy-use"><p>${question}</p><button type="button" class="copy-button" aria-label="${copy} ${name}" data-copied="${copied}" hidden><span aria-live="polite">${copy}</span></button></div></li>`).join('')}</ul>`
 }
 

@@ -12,6 +12,7 @@ import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL} from '../site/pages.mjs'
 import {CHATGPT_LISTING, pictureSrc, uses} from '../site/guide.mjs'
+import {answerPages} from '../site/answers.mjs'
 import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
@@ -1440,6 +1441,13 @@ eval "$(cat)"
 // Search and answer engines: canonical, hreflang, unique titles, sitemap, llms files, JSON-LD.
 {
   const indexable = {'/': en, '/zh': zh, '/guide': guideEn, '/zh/guide': guideZh, [macStart]: downloadMacEn, ['/zh' + macStart]: downloadMacZh, '/zh/privacy': privacy}
+  const answers = {}
+  for (const {slug} of answerPages) for (const path of [slug, '/zh' + slug]) {
+    const response = await get(path)
+    assert.equal(response.status, 200, path)
+    answers[path] = await response.text()
+  }
+  Object.assign(indexable, answers)
   const all = {...indexable, [windowsStart]: downloadWinEn, ['/zh' + windowsStart]: downloadWinZh}
   const attr = (html, re) => html.match(re)?.[1]
   const alternatesOf = html => Object.fromEntries([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map(([, lang, href]) => [lang, href]))
@@ -1448,7 +1456,7 @@ eval "$(cat)"
     assert.ok(html.includes(`<link rel="canonical" href="https://wowforeverlink.com${path}">`), `self canonical ${path}`)
     const title = attr(html, /<title>(.*?)<\/title>/)
     const description = attr(html, /<meta name="description" content="([^"]+)">/)
-    assert.match(title, /^ForeverLink/, path)
+    assert.match(title, answers[path] ? / \| ForeverLink$/ : /^ForeverLink/, path)
     assert.ok(description.length >= 50 && description.length <= 200, `description length ${path}`)
     assert.ok(!titles.has(title) && !descriptions.has(description), `unique title and description ${path}`)
     titles.add(title)
@@ -1471,6 +1479,35 @@ eval "$(cat)"
     assert.ok(html.includes('<link rel="preload" href="/media/plugin-'), 'hero poster preload')
     assert.match(html, /<\/ol>\s*<p class="wrap definition">ForeverLink /, 'definition right after the journey')
   }
+
+  // Question pages: the answer comes before anything else, copy works, and each page links the others.
+  assert.equal(answerPages.length, 5)
+  for (const item of answerPages) for (const lang of ['en', 'zh']) {
+    const path = (lang === 'en' ? '' : '/zh') + item.slug, html = answers[path], copy = item[lang]
+    assert.equal(html.match(/<h1/g).length, 1, path)
+    assert.match(html, /<h1>.*<\/h1>\s*<p class="answer-lead">/, path)
+    assert.ok(html.includes(`<p class="answer-lead">${copy.answer}</p>`) && copy.answer.includes(lang === 'en' ? 'WoW Forever' : '《魔兽世界：无限》'), `${path} names the game in its answer`)
+    for (const [, , question] of copy.cards ?? item.asks.map(index => uses[lang][index])) assert.ok(html.includes(`<p>${question}</p>`), question)
+    for (const {slug} of answerPages) {
+      const link = `<a href="${lang === 'en' ? '' : '/zh'}${slug}">`
+      assert.equal(html.includes(link), slug !== item.slug, `${path} links ${slug}`)
+      assert.ok((lang === 'en' ? en : zh).includes(link), `home links ${slug}`)
+    }
+    const text = html.replace(/<style>[\s\S]*?<\/style>/g, '')
+    assert.doesNotMatch(text, /private server|私服|\brealms?\b|美服|国服|助手|\bhelper\b|\bflying\b|joespeaking/i, path)
+    if (lang === 'en') assert.doesNotMatch(text, mainlandApps, path)
+    const [, json] = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)
+    const [webPage] = JSON.parse(json)['@graph']
+    assert.equal(webPage.url, 'https://wowforeverlink.com' + path)
+    assert.ok(webPage.about.sameAs.includes(CHATGPT_LISTING), path)
+    assert.ok(llmsBody.includes(webPage.url + ')'), `llms.txt lists ${path}`)
+  }
+  // Someone who has never heard of ForeverLink learns what it is in the first paragraph and the search result.
+  for (const {en, zh} of answerPages) for (const [copy, free] of [[en, /free (in-game )?addon/], [zh, /免费(的游戏)?插件/]]) {
+    assert.match(copy.answer, free, copy.title)
+    assert.match(copy.description, /free addon|免费(的游戏)?插件/, copy.title)
+  }
+  assert.ok(answers['/chatgpt-plugin'].includes(`class="btn gold" href="${CHATGPT_LISTING}"`))
 
   // JSON-LD: parses, names every listing, and the FAQ matches the visible FAQ word for word.
   const text = value => value.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
