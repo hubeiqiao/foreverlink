@@ -354,11 +354,13 @@ for (const [lang, html] of [['en', guideEn], ['zh', guideZh]]) {
   assert.match(ask, lang === 'en' ? /ChatGPT Custom Instructions.*Claude Project instructions.*a Doubao agent/ :
     /ChatGPT 自定义指令.*Claude 项目指令.*豆包智能体/)
   assert.match(text, /ForeverLink/)
-  for (const [words, tool, view] of [
+  for (const [words, tool, view, more] of [
     ['卖什么 / sell', 'economy', 'craft'], ['倒卖 / flip', 'economy', 'flips'],
-    ['复盘 / review', 'combat', 'encounters'], ['灭团 / wipe', 'combat', 'group'], ['提升 / improve', 'equipment', 'value'], ['今天做什么 / today', 'journal', 'next'],
+    ['复盘 / review', 'combat', 'encounters', {limit: 5}], ['灭团 / wipe', 'combat', 'group'], ['提升 / improve', 'equipment', 'upgrades'], ['今天做什么 / today', 'journal', 'next'],
     ['角色 / me', 'character_card', 'overview'], ['团本 / raid', 'character_card', 'raid'],
-  ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view})), words)
+  ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view, ...more})), words)
+  assert.match(text, /upgrades"\} → readiness \{"view":"raid"\} → economy \{"view":"history"\}/, 'improve also prices enchants and consumables')
+  assert.ok(text.length < 1500, 'fits ChatGPT custom instructions')
   assert.match(text, lang === 'en'
     ? /craft.*no filters.*journal \{"view":"news"\}.*Blizzard.*community.*2–3 numbered.*digit.*last/s
     : /craft.*不加筛选.*journal \{"view":"news"\}.*暴雪.*社区.*2–3.*编号.*数字.*上次/s)
@@ -846,6 +848,12 @@ async function checkSetupInChrome() {
           assert.ok(Math.abs(video.width * 4 / 3 - video.height) < 1, path)
           await rendered.locator('#voice a').click()
           assert.ok(await rendered.locator('#app-chatgpt').isChecked(), path)
+          // Let the smooth scroll finish, so the next click lands on its label.
+          await rendered.evaluate(() => new Promise(resolve => {
+            let last
+            const check = () => { if (scrollY === last) return resolve(); last = scrollY; setTimeout(check, 150) }
+            check()
+          }))
         } else {
           await rendered.locator('label[for="app-chatgpt"]').click()
           await rendered.locator('.p-chatgpt summary').click()

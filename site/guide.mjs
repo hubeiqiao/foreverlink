@@ -275,9 +275,9 @@ function chatShortcuts(lang) {
     '角色 / me → character_card {"view":"overview"}',
     '团本 / raid → character_card {"view":"raid"}',
     '今天做什么 / today → journal {"view":"next"}',
-    '复盘 / review → combat {"view":"encounters"}',
+    '复盘 / review → combat {"view":"encounters","limit":5}',
     '灭团 / wipe → combat {"view":"group"}',
-    '提升 / improve → equipment {"view":"value"} → character_card {"view":"raid"}',
+    '提升 / improve → equipment {"view":"upgrades"} → readiness {"view":"raid"} → economy {"view":"history"} ' + (zh ? '查每件的价格' : 'for each item’s price'),
     '倒卖 / flip → economy {"view":"flips"} → economy {"view":"history"} → journal {"view":"news"}',
     '卖什么 / sell → economy {"view":"craft"} ' + (zh
       ? '（不加筛选）→ journal {"view":"news"} 查看暴雪改动 → 能联网时再搜索《魔兽世界：无限》社区讨论。'
