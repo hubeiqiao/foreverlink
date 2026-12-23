@@ -290,7 +290,9 @@ export function siteError(request) {
 
 export function handle(request, assets = {}) {
   const url = new URL(request.url)
-  if (url.hostname.startsWith('www.')) return redirect(SITE + url.pathname + url.search, 301)
+  if (url.hostname.startsWith('www.') || (url.protocol === 'http:' && url.origin === SITE.replace('https', 'http'))) {
+    return redirect(SITE + url.pathname + url.search, 301)
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return respond(request, 'Method not allowed\n', 405, 'text/plain; charset=utf-8', {Allow: 'GET, HEAD'})
   }

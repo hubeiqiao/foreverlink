@@ -1147,6 +1147,15 @@ assert.equal(response.status, 405)
 response = await get('/', {method: 'HEAD'})
 assert.equal(response.status, 200)
 assert.equal(await response.text(), '')
+{
+  // Baidu reads this tag from the served home page, and removing it ends the verification.
+  assert.ok((await (await get('/')).text()).split('</head>')[0].includes('<meta name="baidu-site-verification" content="codeva-9qrXBg25jE" />'))
+  // One address per page: plain http goes to https, and a local preview over http is left alone.
+  const insecure = await handle(new Request('http://wowforeverlink.com/zh/guide?a=1'), {hero, font})
+  assert.equal(insecure.status, 301)
+  assert.equal(insecure.headers.get('Location'), 'https://wowforeverlink.com/zh/guide?a=1')
+  assert.equal((await handle(new Request('http://localhost:8787/zh'), {hero, font})).status, 200)
+}
 assert.match(await (await get('/robots.txt')).text(), /User-agent: GPTBot\nAllow: \/[\s\S]*Sitemap: https:\/\/wowforeverlink\.com\/sitemap\.xml/)
 const llmsTxt = await get('/llms.txt')
 assert.match(llmsTxt.headers.get('Content-Type'), /text\/markdown/)
