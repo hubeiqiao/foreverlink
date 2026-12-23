@@ -149,6 +149,23 @@ test('boss fights without combat log data are listed', () => {
   assert.equal(companionQuery(snapshot, live(), 'raid_combat', {}, now, {raid: {id, latestCombatAt: now - 100, encounters: []}}).unrecorded, undefined)
 })
 
+test('a fight without an end is listed from its start or a boss death', () => {
+  const start = ago => ({key: 's' + ago, kind: 'encounter', eventTime: now - ago, source: 'general.log', data: {id: 710, name: 'Fixture Lord', instance: 'Fixture Raid', phase: 'start'}})
+  const end = ago => ({...start(ago), key: 'e' + ago, data: {...start(ago).data, phase: 'end', success: true}})
+  const rows = (events, list = [], encounters = []) => (read(encounters, {}, liveWith({deaths: sec({list})}, {events})).unrecorded ?? [])
+    .map(r => [r.boss, r.startedAt ?? r.diedAt ?? r.endedAt, r.reasonCode])
+  // Two wipes the player left early, then a kill with both markers.
+  assert.deepEqual(rows([start(9000), start(7000), start(3000), end(2200)]), [['Fixture Lord', stamp(now - 2200), 'combat_logging_off'],
+    ['Fixture Lord', stamp(now - 7000), 'cut_short'], ['Fixture Lord', stamp(now - 9000), 'cut_short']])
+  assert.deepEqual(rows([start(300)]), [], 'a fight that may still be running')
+  assert.deepEqual(rows([start(7000)], [], [pull(6500, 500, {id: 710})]), [], 'a measured fight')
+  const death = {at: now - 6500, boss: true, instance: 'Fixture Raid', hits: [{before: 0, id: 9002, spell: 'Fixture Slam', by: 'Fixture Lord', amount: 900}]}
+  assert.deepEqual(rows([start(7000)], [death]), [['Fixture Lord', stamp(now - 7000), 'cut_short']], 'the death belongs to that fight')
+  assert.deepEqual(rows([], [death]), [['Fixture Lord', stamp(now - 6500), 'cut_short']])
+  assert.deepEqual(rows([], [{...death, boss: false}]), [])
+  assert.deepEqual(rows([], [death], [pull(6400, 300)]), [], 'a death inside a measured fight')
+})
+
 const member = (name, over = {}) => ({name, damage: 1000, ...over})
 const group = (ago, duration, players, over = {}) => ({key: 'k' + ago, id: 700, encounter: 'Fixture Boss', difficulty: 9, instance: 'Fixture Raid',
   start: now - ago - duration, eventTime: now - ago, duration, success: false, raid: {players, spells: [[9001, 'Fixture Wave'], [9002, 'Fixture Slam'], [9003, 'Fixture Bolt']],

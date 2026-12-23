@@ -505,8 +505,10 @@ function uniqueDeaths(list) {
   return kept.reverse()
 }
 
-// Boss fights the addon or the log saw end, without a measured encounter to review.
+// Boss fights the addon or the log saw, without a measured encounter to review. Releasing outside or a reload during
+// a fight cuts its log short, and then the game reports no end: such a fight is known by its start, or by a boss death.
 const HISTORY_SECONDS = 14 * 86400
+const LONGEST_FIGHT = 1800
 function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope}) {
   const seen = []
   const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) &&
@@ -521,19 +523,35 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
   }
   const end = c?.encounterEnd
   if (end && !seen.some(row => same(row, end))) seen.push({...end})
+  const starts = (c?.events ?? []).filter(e => e.kind === 'encounter' && e.data?.phase === 'start' && Number.isFinite(e.eventTime))
+    .map(e => ({id: e.data.id, name: e.data.name, instance: e.data.instance, at: e.eventTime})).sort((a, b) => a.at - b.at)
+  starts.forEach((start, i) => {
+    const next = starts.slice(i + 1).find(row => row.id === start.id && row.at - start.at > 5)
+    const until = Math.min(next?.at ?? Infinity, start.at + LONGEST_FIGHT)
+    if (until > now || seen.some(row => row.id === start.id && Math.abs(row.at - start.at) <= 5 || row.id === start.id && row.at > start.at && row.at <= until)) return
+    seen.push({...start, until, cut: true})
+  })
+  const during = (fight, at) => at >= (fight.start ?? fight.at) - 5 && at <= (fight.cut ? fight.until : fight.eventTime ?? fight.at) + 60 ||
+    !fight.start && !fight.cut && at <= fight.at && fight.at - at < LONGEST_FIGHT
+  for (const death of uniqueDeaths((c?.sections?.deaths?.data?.list ?? []).filter(d => d.at > 0))) {
+    if (death.boss !== true || !death.instance || [...encounters, ...measured, ...seen].some(f => during(f, death.at))) continue
+    seen.push({name: death.hits?.find(hit => hit.by)?.by, instance: death.instance, at: death.at, died: true, cut: true, until: death.at})
+  }
   const newest = Math.max(latestMeasuredAt, ...measured.map(e => e.eventTime))
   const client = c?.client
   const rows = seen.filter(f => f.at > now - HISTORY_SECONDS && f.at <= now + 2 && !blockedInstance(f.instance) && inScope(f.instance) &&
     // The sync notice already covers a fight that ended moments ago.
     !(base.encounterSync?.status === 'syncing' && Math.abs(Date.parse(base.encounterSync.endedAt) / 1000 - f.at) <= 2) &&
-    ![...encounters, ...measured].some(e => same({id: e.id, name: e.encounter, at: e.eventTime}, f)))
+    ![...encounters, ...measured].some(e => same({id: e.id, name: e.encounter, at: f.cut ? e.start : e.eventTime}, f)))
     .sort((a, b) => b.at - a.at).slice(0, 5).map(f => {
       const loggingOn = client?.data?.combatLogging === true && client.eventTime <= f.at && f.at - client.eventTime < 12 * 3600
-      const [reasonCode, reason] = f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity.']
+      const [reasonCode, reason] = f.cut ? ['cut_short', 'The record stopped before the fight ended. This happens when the player releases outside, disconnects or reloads during the fight. Staying in the instance until the boss resets keeps the next one complete.']
+        : f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity. Releasing outside, disconnecting or reloading during the fight causes this.']
         : loggingOn ? ['log_incomplete', `Combat logging was on at ${iso(client.eventTime)}, so the log was probably turned off later, incomplete or not read yet.`]
           : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.']
       return {boss: f.name ? bossName({encounter: f.name}) : bossName(encounters.find(e => e.id === f.id) ?? {encounter: null}),
-        ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}), endedAt: iso(f.at),
+        ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}),
+        ...(f.died ? {diedAt: iso(f.at), bossBasis: 'the source of the killing hit'} : f.cut ? {startedAt: iso(f.at)} : {endedAt: iso(f.at)}),
         ...(typeof f.success === 'boolean' ? {success: f.success} : {}), newerThanLastMeasured: f.at > newest, reasonCode, reason,
         src: f.logged ? 'combatlog/encounter' : 'ForeverLink/encounter'}
     })
