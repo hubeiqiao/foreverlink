@@ -9,14 +9,16 @@ import {levelingPlan, levelingRequest} from './leveling.mjs'
 import {recipeColors} from './recipe-colors.mjs'
 import {identityWarning} from './character-records.mjs'
 import {craftShopping} from './craft-shopping.mjs'
-import {priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
+import {crossHouseFlips} from './auction-flips.mjs'
+import {PUBLIC_AUCTION_SOURCE, SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
+import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
 import {knownRecipeName} from './wuxian-recipes.mjs'
 import {companionReleaseVersion, playerName} from './live-schema.mjs'
 import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {listingUnitPrice} from './auction-economics.mjs'
-import {masterChef, sellRecommendations} from './sell-recommendations.mjs'
+import {dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2} from './auction-economics.mjs'
+import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
 
@@ -812,7 +814,6 @@ function marketDrops(live, id, house, item, since, now) {
   return {units, days: Math.max(1, rows.at(-1)[0] - rows[0][0])}
 }
 
-const round2 = n => Math.round(n * 100) / 100
 // A region rate in an answer counts toward the per-call reference cap; past the cap it is withheld and marked.
 function regionShown(row, item, reference) {
   if (reference?.soldPerDay(item) != null) {
@@ -824,25 +825,26 @@ function regionShown(row, item, reference) {
   row.regionWithheld = true
 }
 // Sales-per-day evidence for one item at one house, best source first: the player's own outcomes there, then units
-// leaving that house's listings, then TradeSkillMaster's region-wide soldPerDay. Unknown stays null.
-export function turnoverFor(own, item, house, now, regionSoldPerDay = null) {
+// leaving that house's listings (discounted for cancellations and competing sellers), then TradeSkillMaster's region-wide soldPerDay. Unknown stays null.
+export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quote = null) {
   const m = own?.byHouse?.[house]?.[item]
-  const resolved = m ? m.sold + m.expired + m.cancelled : 0
-  const ownSoldPerDay = resolved && own.observedDays ? round2(m.sold / own.observedDays) : null
-  const drops = house === unknownHouse ? null : marketDrops(own?.live, own?.id, house, item, own?.since ?? now - 30 * DAY, now)
-  const marketUnitsDroppedPerDay = drops ? round2(drops.units / drops.days) : null
+  const outcomes = own ? ownOutcomes(own, house, item, now) : null
+  const drops = house === unknownHouse ? null : dailyDrops(own?.live?.priceHistory?.[own.id]?.[house]?.[item], now)
+  const marketUnitsDroppedPerDay = drops ? round2(drops.dropsPerDay) : null
   const region = Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
-  const [salesPerDay, salesBasis] = ownSoldPerDay !== null ? [ownSoldPerDay, 'own_sales']
-    : marketUnitsDroppedPerDay !== null ? [marketUnitsDroppedPerDay, 'market_drops']
-    : region !== null ? [region, 'region_reference'] : [null, 'none']
+  const estimate = expectedSales({own: outcomes, dropsPerDay: drops?.dropsPerDay, scans: drops?.scans, regionPerDay: region,
+    units: quote?.totalUnits ?? null, priceLevels: quote?.depth?.length || null})
+  const {marketSalesPerDay, ...shown} = estimate
+  const {salesPerDay, salesBasis} = estimate
+  const ownSoldPerDay = salesBasis === 'own_sales' ? salesPerDay : null
   // Flat fields, spread into each plan or row. salesPerDay is the rate named by salesBasis; the other known rates sit
   // beside it, and unknown ones are left out to keep answers within the response budget.
   const others = {ownSoldPerDay, ownSellThrough: m?.sellThroughRate ?? null, medianTimeToSellSeconds: m?.medianTimeToSellSeconds ?? null,
     marketUnitsDroppedPerDay, regionSoldPerDay: region}
-  const used = RATE_FIELD[salesBasis]
-  return {salesPerDay, salesBasis, ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
+  // The raw market and region rates stay visible: salesPerDay is only this player's expected part of them.
+  const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : region === salesPerDay ? 'regionSoldPerDay' : null
+  return {...shown, ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
 }
-const RATE_FIELD = {own_sales: 'ownSoldPerDay', market_drops: 'marketUnitsDroppedPerDay', region_reference: 'regionSoldPerDay'}
 // Profit per day from a unit profit and a turnover estimate; null when either is unknown.
 const perDay = (unitProfit, t) => unitProfit == null || t?.salesPerDay == null ? null : Math.round(unitProfit * t.salesPerDay)
 
@@ -983,7 +985,7 @@ function myAuctions(live, snapshot, args, now, db) {
     recentPostings: recentPostings(postings, pricedHouses, results, since, now, name),
     ...(listings.length ? {depositNote: depositNote + ' Estimates use the lot size. Remaining time does not identify the original posting duration.'} : {}),
     sellGuidance,
-    notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the raw client number and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
+    notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the number the addon stored and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
 }
 
 // The last few posts per item from the account posting log, newest items first.
@@ -1496,28 +1498,61 @@ const CLASS_TREES = {
   DRUID: [['平衡', 'Balance'], ['野性战斗', 'Feral Combat'], ['恢复', 'Restoration']],
 }
 
-function vendorFlips(live, snapshot, args, now, db, reference, news) {
+const flipBooks = (c, snapshot, snapChar, now, wanted) => {
+  const scans = {books: {}, scanAt: {}}
+  const books = Object.fromEntries(['faction', 'neutral'].map(house => [house, priceBook(c, snapshot, snapChar, now, house, wanted, scans)]))
+  return {books, scans}
+}
+
+// Public item IDs worth reading for the flips view: everything seen at both houses first, then the rest with a known vendor price.
+export function flipItems(live, snapshot, args, now) {
+  const [, c] = pickCharacter(live, args, snapshot)
+  const snapChar = snapshot?.characters?.find(x => x.id === args.id) ?? snapshot?.characters?.[0]
+  const facts = vendorFacts(c, snapChar, snapshot)
+  const {scans: {books}} = flipBooks(c, snapshot, snapChar, now)
+  const either = new Set([...Object.keys(books.faction), ...Object.keys(books.neutral)].map(Number))
+  const both = [...either].filter(item => books.faction[item] && books.neutral[item])
+  const vendor = Object.keys(facts).map(Number).filter(item => facts[item]?.sell > 0)
+  return [...new Set([...both, ...either, ...vendor])].filter(validAuctionItem).slice(0, SELL_ITEM_LIMIT)
+}
+
+function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const facts = vendorFacts(c, snapChar, snapshot)
-  const own = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const own = weeklyOutcomes(ownAuctionData(live, id, c, snapshot, snapChar, now), now)
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
-  const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
+  const englishName = item => englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
+  const itemName = item => zh(args) ? names[item] : englishName(item)
   const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
     (c?.sections?.[k]?.data?.prices || []).map(p => p.id)), ...['faction', 'neutral'].flatMap(house => {
     const scan = fullScan(c, snapshot, snapChar, house)
     return [...Object.keys(scan?.prices || {}), ...(scan?.items || []).map(([id]) => id)]
   })]
-  const faction = priceBook(c, snapshot, snapChar, now, 'faction', wanted)
-  const neutral = priceBook(c, snapshot, snapChar, now, 'neutral', wanted)
+  const {books, scans} = flipBooks(c, snapshot, snapChar, now, wanted)
+  // Set by the public market reader, which runs this view again once the shared snapshots have arrived.
+  const markets = context?.auctionMarkets ?? [], nowMs = now * 1000
+  const {byHouse, price} = newestQuotes(scans, markets, nowMs)
   const rank = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) || b.profitEach - a.profitEach).slice(0, 60)
+  // A newer snapshot of the player's own house replaces an old scan row, or shows that the listing is gone.
+  const newest = (item, p, house) => {
+    const market = byHouse.get(house)
+    if (!market || market.selection === 'assumed' || (p && Date.parse(p.seen ?? p.day) >= market.observedAt)) return p
+    const [copper, , , units] = market.current[item] ?? []
+    if (!(copper > 0 && units > 0)) return market.complete ? null : p
+    return {copper, kind: 'lowest', house, source: PUBLIC_AUCTION_SOURCE, seen: iso(market.observedAt / 1000),
+      ageSeconds: Math.max(0, Math.round(now - market.observedAt / 1000)), unitsAtLowest: null}
+  }
   const list = (book, house) => {
-    const rows = Object.entries(book)
-    if (!rows.length) return {status: 'unknown', items: []}
+    const market = byHouse.get(house)
+    const keys = new Set([...Object.keys(book), ...(market && market.selection !== 'assumed' ? Object.keys(market.current) : [])])
+    if (!keys.size) return {status: 'unknown', items: []}
     const items = []
-    for (const [key, p] of rows) {
-      const item = Number(key), vendorSellEach = facts[key]?.sell
-      if (p.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
+    let gone = 0
+    for (const key of keys) {
+      const item = Number(key), vendorSellEach = facts[key]?.sell, saved = book[key], p = newest(item, saved, house)
+      if (saved?.kind === 'lowest' && vendorSellEach > saved.copper && !(vendorSellEach > p?.copper)) gone++
+      if (p?.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
       const flags = warnings(item, p)
       items.push({item, name: itemName(item), buyHouse: p.house, sellHouse: 'vendor', buyPrice: p.copper,
         sellPrice: vendorSellEach, ...(facts[key].sellStamp ? {vendorObserved:true, vendorSource:facts[key].sellStamp} : {}), saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
@@ -1525,52 +1560,57 @@ function vendorFlips(live, snapshot, args, now, db, reference, news) {
         profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
         seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
     }
-    return {fullScanAt: iso(fullScan(c, snapshot, snapChar, house)?.at), itemsCompared: rows.length, found: items.length, items: rank(items)}
+    return {fullScanAt: iso(fullScan(c, snapshot, snapChar, house)?.at), itemsCompared: keys.size, found: items.length,
+      ...(gone ? {goneSinceScan: gone} : {}), items: rank(items)}
   }
-  const directions = []
-  for (const [buyHouse, sellHouse, buy, sell] of [['faction', 'neutral', faction, neutral], ['neutral', 'faction', neutral, faction]]) {
-    const direction = []
-    directions.push(direction)
-    const cut = saleCutPercent[sellHouse]
-    for (const [key, p] of Object.entries(buy)) {
-      const q = sell[key], item = Number(key)
-      if (p.kind !== 'lowest' || q?.kind !== 'lowest' || p.house !== buyHouse || q.house !== sellHouse || facts[key]?.bop) continue
-      const saleCutCopper = Math.floor(q.copper * cut / 100)
-      const profitEach = q.copper - saleCutCopper - p.copper
-      if (profitEach <= 0) continue
-      const flags = [...warnings(item, p), ...warnings(item, q)]
-      if (differs(p, q)) flags.push({item, code: 'source_disagreement', house: 'both'})
-      const turnover = turnoverFor(own, item, q.house, now, reference?.soldPerDay(item, true))
-      direction.push({item, name: itemName(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse,
-        buyPrice: p.copper, sellPrice: q.copper, saleCutPercent: cut, saleCutCopper, profitEach,
-        deposit: auctionDeposit(facts[key]?.sell, sellHouse, 1, p.copper),
-        profitPerDayCopper: perDay(profitEach, turnover), ...turnover, buy: p, sell: q, warnings: flags, recommendBuy: flags.length === 0})
-    }
+
+  const used = new Map()
+  const quotes = (item, house) => {
+    const key = house + item
+    if (used.has(key)) return used.get(key)
+    const quote = price(item, house), older = depthPrice(scans.books[house][item], house)
+    const view = {quote, older, ...dailySeries(own, byHouse.get(house), item, house, quote),
+      day: quote ? dayOf(Date.parse(quote.seen) / 1000) : null,
+      // A wide gap to the player's own scan of the last day means two houses were mixed up, or one of the two is bait.
+      disagreement: books[house][item]?.comparison === 'source_disagreement' ||
+        !!(quote && older && quote.source !== older.source && older.ageSeconds < DAY && differs(quote, older))}
+    used.set(key, view)
+    return view
   }
-  // Resale needs buyers: rank by profit per day, rows without sales evidence after those with it, unit profit second.
-  const byTurnover = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) ||
-    Number(b.profitPerDayCopper > 0) - Number(a.profitPerDayCopper > 0) ||
-    Number(b.profitPerDayCopper == null) - Number(a.profitPerDayCopper == null) ||
-    (b.profitPerDayCopper ?? 0) - (a.profitPerDayCopper ?? 0) || b.profitEach - a.profitEach)
-  // Interleave the house-specific ranks so both directions can appear on the first page.
-  const [toNeutral, toFaction] = directions.map(rows => byTurnover(rows).slice(0, 30))
-  const resale = []
-  for (let index = 0; index < Math.max(toNeutral.length, toFaction.length); index++) {
-    if (toFaction[index]) resale.push(toFaction[index])
-    if (toNeutral[index]) resale.push(toNeutral[index])
+  const assessed = new Map()
+  const assess = (item, quote) => {
+    const key = quote.house + item
+    if (!assessed.has(key)) assessed.set(key, houseMarket(item, quote, own, facts[item]?.sell, c?.sections?.auctionResults))
+    return assessed.get(key)
   }
-  for (const row of resale) if (row.salesBasis === 'region_reference' || row.regionSoldPerDay != null) regionShown(row, row.item, reference)
+  const items = [...new Set([...Object.keys(scans.books.faction), ...Object.keys(scans.books.neutral), ...markets.flatMap(m => Object.keys(m.current))].map(Number))]
+    .filter(item => item > 0 && !facts[item]?.bop && facts[item]?.bind !== 4)
+  const region = (snapshot?.region || live?.region || 'US').toUpperCase()
+  let changes
+  const changedOn = item => {
+    changes ??= priceEvents({items, captured: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes ?? []), db,
+      itemNames: snapshot?.auctionItems?.itemNames ?? {}, cache: news, region, now: nowMs, days: 5, limit: Infinity}).marketEvents
+    return recentChange(changes, item, now)
+  }
+  const consumable = item => {
+    const name = englishName(item) ?? ''
+    return herbs.has(itemNameKey(name)) || /\b(potion|elixir|flask)\b/i.test(name)
+  }
+  const flips = crossHouseFlips({items, quotes, assess, facts, cash: characterCash(snapshot, snapChar, c)[0], changedOn, consumable, name: itemName, now,
+    regionPerDay: item => reference?.soldPerDay(item, true)})
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db, null, news)
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
-  return {character: id, buyAndVendor: list(faction, 'faction'), buyAtNeutralAndVendor: list(neutral, 'neutral'),
-    sellGuidance,
-    crossHouse: resale, craftAndVendor: crafts, ...(reference?.used ? {regionReference: reference.summary()} : {}),
+  return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
+    sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets}),
+    ...flips, craftAndVendor: crafts,
+    ...(news?.checkedAt ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
+    ...(reference?.used ? {regionReference: reference.summary()} : {}),
     directionNote: 'Use buyHouse and sellHouse as shown. Ask which direction only if the player did not specify it. Never swap the houses.',
-    depositNote: depositNote + ' Vendor sales have no auction deposit. Cross-house profitEach includes the sale cut and excludes the refundable deposit.',
-    notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Each cross-house direction ranks by profitEach times the selling-house turnover estimate when sales evidence exists.'}
+    depositNote: depositNote + ' Vendor sales have no auction deposit. Cross-house profitEach includes the sale cut and excludes the refundable deposit. netProfitEach also subtracts expected lost deposits.',
+    notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Vendor prices without vendorSource come from an undated catalog and can change without a note: check one unit first. Cross-house rows passed every check in flipRules. rejected lists the largest gaps that did not, with a code.'}
 }
 
 // Forever's three legacy trees (DungeonsForeverClass TREE_NAME). The addon has no English locale for them,
@@ -1784,6 +1824,32 @@ const RANKS = {
   vendor: p => p.copper?.vendorProfitBuyingAll,
   neutral: p => p.copper?.neutralProfitBuyingAll,
 }
+
+// Turnover: positive profit per day with sales evidence first, then crafts with no evidence (by unit profit),
+// then those whose evidence shows no profitable sales.
+function rankPlans(plans, rank) {
+  const score = p => RANKS[rank](p) ?? -Infinity
+  const recommends = p => !p.warnings.length && score(p) > 0
+  const tier = p => rank !== 'turnover' || !p.copper ? 0 : p.profitPerDayCopper > 0 ? 2
+    : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
+  const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
+  return plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
+    secondary(b) - secondary(a))
+}
+
+// sellRecommendations is ranked again once the public snapshot arrives. Give the plans the same sales estimate, so one
+// answer never shows two rates for an item. Order only within a page: the next page is built without the snapshot.
+export function withPlanRates(plans, rates = {}) {
+  return plans.map(plan => {
+    const rate = rates[plan.product?.item]
+    if (!plan.copper || plan.salesBasis === 'vendor_sale' || rate?.salesPerDay == null) return plan
+    const {ownSoldPerDay, marketUnitsDroppedPerDay, sharePercent, shareBasis, ...rest} = plan
+    return {...rest, salesPerDay: rate.salesPerDay, salesBasis: rate.salesBasis, profitPerDayCopper: perDay(plan.profitPerUnitCopper, rate),
+      ...(rate.sharePercent != null ? {sharePercent: rate.sharePercent, shareBasis: rate.shareBasis} : {}),
+      ...(rate.dropsPerDay != null ? {marketUnitsDroppedPerDay: rate.dropsPerDay} : {})}
+  })
+}
+export const rankPlanPage = plans => rankPlans([...plans], 'turnover')
 
 const exactName = (term, ...names) => names.some(name => typeof name === 'string' && name.trim().toLowerCase() === term)
 
@@ -2195,9 +2261,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       // Sales rate at the house this ranking sells to; the region rate is only peeked here and shown for listed plans.
       // Sell-through and timing already sit in product.sellThrough, so plans carry only the rates.
       const {ownSellThrough, medianTimeToSellSeconds, ...turnover} = f.bop ? {} : turnoverFor(own, x.item,
-        rank === 'neutral' ? 'neutral' : 'faction', now, reference?.soldPerDay(x.item, true))
-      // A region-wide rate is only a weak fallback for one seller on one realm.
-      if (turnover.salesBasis === 'region_reference') turnover.salesPerDay = Math.min(3, turnover.salesPerDay)
+        rank === 'neutral' ? 'neutral' : 'faction', now, reference?.soldPerDay(x.item, true), rank === 'neutral' ? nout : out)
       if (plan.copper) {
         const neutralSale = rank === 'neutral', vendorSale = !neutralSale && plan.copper.bestOutlet === 'vendor'
         const profit = neutralSale ? plan.copper.neutralProfitBuyingAll ?? null
@@ -2207,7 +2271,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         plan.profitPerDayCopper = vendorSale ? plan.copper.bestProfitBuyingAll : perDay(plan.profitPerUnitCopper, turnover)
         if (vendorSale) {
           // Auction evidence stays listed beside the vendor basis.
-          if (RATE_FIELD[turnover.salesBasis]) turnover[RATE_FIELD[turnover.salesBasis]] = turnover.salesPerDay
+          if (turnover.salesBasis === 'own_sales') turnover.ownSoldPerDay = turnover.salesPerDay
           Object.assign(turnover, {salesPerDay: null, salesBasis: 'vendor_sale'})
         }
       }
@@ -2224,15 +2288,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         : matches[0].onlyAt && !withBound ? 'Pass includeLocationBound: true to estimate the cost for this location-bound recipe.'
           : 'The learned recipe has no captured reagent list.'}
   }
-  const score = p => RANKS[rank](p) ?? -Infinity
-  const recommends = p => !p.warnings.length && score(p) > 0
-  // Turnover: positive profit per day with sales evidence first, then crafts with no evidence (by unit profit),
-  // then those whose evidence shows no profitable sales.
-  const tier = p => rank !== 'turnover' || !p.copper ? 0 : p.profitPerDayCopper > 0 ? 2
-    : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
-  const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
-  plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
-    secondary(b) - secondary(a))
+  rankPlans(plans, rank)
   const priced = plans.filter(p => p.copper)
   return {character: id, feed, quantity: qty, rankedBy: rank,
     ...(recommend ? {sellRecommendations: sellRecommendations({plans:plans.map(p => historical.get(p) ?? p), captured, news, db,
@@ -2310,7 +2366,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   }
   if (name === 'my_auctions') return myAuctions(live, snapshot, {...args, id}, now, questdb)
   if (name === 'craft_plan') return craftPlan(live, snapshot, args, now, questdb, reference, news, context)
-  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb, reference, news)
+  if (name === 'vendor_flips') return vendorFlips(live, snapshot, {...args, id}, now, questdb, reference, news, context)
   if (name === 'talents') return talents(live, snapshot, {...args, id}, now, questdb)
   if (name === 'reputation') return reputation(live, snapshot, {...args, id}, now, questdb)
   throw Error('Invalid query')

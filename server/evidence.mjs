@@ -1,10 +1,10 @@
-import {craftPageReferences, feedStatus, profName, sectionFreshness} from './live-tools.mjs'
+import {craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
 import {enchantGroups} from './enchant-options.mjs'
-import {compactSell} from './sell-recommendations.mjs'
+import {compactSell, LEAN_BOARD_ROWS} from './sell-recommendations.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
@@ -251,6 +251,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         return v.map(({slot, id, name, source, as_of}) => ({slot, id, name, source, src: source, as_of,
           ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
       }
+      // The board is a small printable table of plain values. Its lists and tuples stay whole.
+      if (v === out.board?.rows || v === out.board?.columns) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.
@@ -429,7 +431,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (fits(compact)) return compact
   }
   if (craft && Array.isArray(out.plans)) {
-    const {plans, sellRecommendations, ...summary} = out
+    const {plans: saved, sellRecommendations, ...summary} = out
+    const plans = sellRecommendations ? withPlanRates(saved, sellRecommendations.planRates) : saved
     const normalized = visit(summary, evidence, 64)
     if (sellRecommendations) normalized.sellRecommendations = compactSell(sellRecommendations)
     if (craft.publicMarket) normalized.publicMarket = craft.publicMarket
@@ -439,8 +442,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     let reportFocus = false
     const buildPage = (count, list = plans) => {
       const end = start + count
-      const selected = reportFocus ? {plans: list.slice(start, end)} :
-        craftPageReferences(list.slice(start, end), referenceLookup(craft.referencePrices, craft.now))
+      const shown = sellRecommendations ? rankPlanPage(list.slice(start, end)) : list.slice(start, end)
+      const selected = reportFocus ? {plans: shown} :
+        craftPageReferences(shown, referenceLookup(craft.referencePrices, craft.now))
       const reference = selected.regionReference
       // Row-level stamps survive even when the same provenance does not fit
       // a second time in the summary. Keep a representative recipe source.
@@ -480,6 +484,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
     const trimSell = () => {
+      // The tail of the board repeats items below it. Shorten that before losing a compared item.
+      if (sell.board?.rows.length > LEAN_BOARD_ROWS) return void sell.board.rows.pop()
       sell.items.pop()
       sell.truncated = true
     }

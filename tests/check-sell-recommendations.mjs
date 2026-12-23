@@ -332,7 +332,7 @@ test('a new product can lead at the neutral house on steady churn without any pr
   const [row] = f.ranked()
   assert.deepEqual([row.item, row.source, row.bestHouse, row.previouslySold], [101, 'craft', 'neutral', false])
   assert.equal(row.netPerUnitCopper, 322)
-  assert.equal(row.profitPerDayCopper, 2270)
+  assert.equal(row.profitPerDayCopper, 454) // one seller's 20% of the market
   if (process.argv.includes('--example')) console.log(JSON.stringify(row))
 })
 
@@ -433,11 +433,11 @@ test('houses select independently, a mixed-age flip requires verification, and z
   f.neutral.push(lot(101, 800))
   f.series.neutral[101] = history(800)
   const fresh = publicHouse('faction', {101: publicLot(600)})
-  const stale = publicHouse('neutral', {101: publicLot(900)}, 5 * 3600)
+  const stale = publicHouse('neutral', {101: publicLot(590)}, 5 * 3600)
   const [row] = (await publicCraft(f, [fresh, stale])).sellRecommendations.items
   assert.equal(row.unitCostCopper, 200)
   assert.match(row.houses.faction.src, /full scan/)
-  assert.equal(row.houses.neutral.unitPriceCopper, 900)
+  assert.equal(row.houses.neutral.unitPriceCopper, 590)
   assert.equal(row.houses.neutral.stale, true)
   assert.ok(row.warnings.includes('mixed_age'))
   assert.equal(row.action, 'verify')
@@ -491,7 +491,7 @@ test('first page keeps five recommendations, public prices and a plan across 210
   assert.equal(top.masterChef.rank, 1)
   assert.equal(data.sellRecommendations.items[1].reagents[0].quoteFromItem, top.item)
   assert.equal(data.sellRecommendations.items[1].reagents[2].unitCopper, 40)
-  assert.equal(top.liquidity.salesPerDay, 5.5)
+  assert.equal(top.liquidity.salesPerDay, 4) // 48 leaving a day, half sold, one of six sellers
   assert.equal(data.regionReference.source, 'TradeSkillMaster')
   assert.equal(top.reagents[0].ageSeconds, 3600)
   assert.equal(top.reagents[0].src, 'Blizzard Game Data API')
@@ -533,6 +533,87 @@ test('public removals alone can establish turnover for an observed cross-house i
     publicHouse('neutral', {101: publicLot(350)})])
   const [row] = data.sellRecommendations.items
   assert.equal(row.source, 'flip')
-  assert.equal(row.liquidity.salesPerDay, 24)
+  assert.equal(row.liquidity.salesPerDay, 4)
   assert.equal(row.liquidity.salesBasis, 'public_removals')
+})
+
+const daily = (price, units = 40) => Array.from({length: 7}, (_, i) => [day - 7 + i, price, units])
+
+test('a newer snapshot of an assumed house replaces the own scan once most prices match it', async () => {
+  const f = fixture()
+  f.sections.ahScan.data.at = now - 2 * 3600
+  const current = {101: publicLot(300, 40)}
+  for (let item = 700; item < 720; item++) {
+    f.faction.push(lot(item, 50))
+    f.series.faction[item] = history(50)
+    current[item] = publicLot(50)
+  }
+  const assumed = {...publicHouse('faction', current), selection: 'assumed'}
+  assumed.history[101].daily = daily(250)
+  const data = await publicCraft(f, [assumed])
+  const [row] = data.sellRecommendations.items
+  assert.equal(row.houses.faction.src, 'Blizzard Game Data API')
+  const [source] = data.sellRecommendations.priceSources
+  assert.deepEqual([source.used, source.ageHours, source.selection, source.scanHelps], ['public_snapshot', 1, 'matched to your scan', false])
+  // The plan and the report quote one rate, and the board prints it.
+  const plan = data.plans.find(p => p.product.item === 101)
+  assert.deepEqual([plan.salesPerDay, plan.salesBasis], [row.liquidity.salesPerDay, 'public_removals'])
+  const cells = data.sellRecommendations.board.rows.find(r => r[0] === 101)
+  assert.deepEqual(cells.slice(2, 6), ['faction', '3s', 20, '▁▁▁▁▁▁█'])
+  assert.equal(cells[7], plan.salesPerDay)
+  // Different prices mean a different house: the own scan stays.
+  for (const [item, values] of Object.entries(current)) if (+item >= 700) values[0] = values[1] = 90
+  const other = await publicCraft(f, [assumed])
+  assert.match(other.sellRecommendations.items[0].houses.faction.src, /full scan/)
+  const [kept] = other.sellRecommendations.priceSources
+  assert.deepEqual([kept.used, kept.scanHelps], ['own_scan', true])
+})
+
+test('a late snapshot is reported as late, not as a reason to scan', async () => {
+  const f = fixture()
+  f.sections.ahScan.data.at = now - 5 * 3600
+  const [source] = (await publicCraft(f, [])).sellRecommendations.priceSources
+  assert.deepEqual([source.used, source.scanHelps], ['own_scan', false])
+  assert.match(source.why, /Ask again/)
+})
+
+test('flips are checked again with the public snapshots of both houses', async () => {
+  const f = fixture()
+  f.recipes.length = 0
+  f.snapshot.region = 'EU'
+  f.char.faction = 'Alliance'
+  f.sections.player = capture({money: 5_000_000})
+  f.sections.ahScan.data.at = f.sections.ahScanNeutral.data.at = now - 9 * 3600
+  // 101 is sound, 102 has gone since the scan, 103 has no buyers, 104 is falling into rising supply.
+  f.faction.length = 0
+  for (const item of [101, 102, 103, 104]) {
+    f.vendor[item] = [10, null, 0]
+    f.faction.push(lot(item, 400))
+    f.neutral.push(lot(item, 200))
+  }
+  f.vendor[105] = [90, null, 0]
+  f.faction.push(lot(105, 50))
+  const faction = publicHouse('faction', {101: publicLot(400, 40), 102: publicLot(400), 103: publicLot(400, 40, 0), 104: publicLot(400, 40)})
+  for (const [item, rows] of [[101, daily(420)], [102, daily(400)], [103, daily(400)], [104, daily(600, 20)]]) faction.history[item].daily = rows
+  const neutral = publicHouse('neutral', {101: publicLot(200), 103: publicLot(200), 104: publicLot(200)})
+  let request
+  const input = assembleState(f.snapshot, f.live, null, {news: {checkedAt: now * 1000, changes: []}})
+  const base = compactCallTool('vendor_flips', {}, input, now)
+  assert.ok(base.structuredContent.buyAndVendor.items.some(r => r.item === 105))
+  const result = expandResult(await withPublicMarket(base, 'vendor_flips', {}, input, null, async r => {
+    request = r
+    return [faction, neutral].map(h => ({...h, complete: true}))
+  }, now * 1000))
+  const out = result.structuredContent
+  assert.ok(request.sell && [101, 102, 103, 104].every(item => request.items.includes(item)))
+  assert.deepEqual(out.crossHouse.map(r => [r.item, r.buyHouse, r.buyPrice, r.sellPrice, r.salesBasis]), [[101, 'neutral', 200, 400, 'public_removals']])
+  assert.deepEqual(Object.fromEntries(out.rejected.map(r => [r.item, r.code])),
+    {102: 'no_units', 103: 'no_sales_evidence', 104: 'falling_price_rising_supply'})
+  assert.ok(!out.buyAndVendor.items.some(r => r.item === 105), 'the cheap lot is no longer listed')
+  assert.equal(out.buyAndVendor.goneSinceScan, 1)
+  assert.deepEqual(out.priceSources.map(s => [s.used, s.scanHelps]), [['public_snapshot', false], ['public_snapshot', false]])
+  assert.deepEqual(out.board.rows.map(r => [r[0], r[10]]), [[101, 'buy'], [102, 'avoid'], [103, 'avoid'], [104, 'avoid']])
+  assert.ok(!out.publicMarket.houses.some(h => h.items.some(r => r.history)))
+  assert.deepEqual(JSON.parse(result.content[0].text), out)
+  if (process.argv.includes('--example')) console.log(JSON.stringify(out.board), JSON.stringify(out.crossHouse[0]))
 })

@@ -580,7 +580,8 @@ export class LiveState extends DurableObject {
     const result = await withForeverRecipe(callTool, loadRecipe, name, args, input, undefined,
       {renderCard, replacer: this.env.discardIdentifiers, loadMarketNotes})
     if (!loadPublic && !report) return result
-    return withPublicMarket(result, name, args, input, savedArmory, loadPublic).catch(() => result)
+    return withPublicMarket(result, name, args, input, savedArmory, loadPublic, undefined, undefined,
+      {renderCard, replacer: this.env.discardIdentifiers}).catch(() => result)
   }
 
   captureAge() {

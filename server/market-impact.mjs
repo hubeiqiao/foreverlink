@@ -10,7 +10,7 @@ const percent = (after, before) => Math.round((after - before) / before * 10000)
 const day = time => new Date(time).toISOString().slice(0, 10)
 // The general node note excludes scarce, quest and zone-specific resources.
 // Only match ordinary named herbs. Never apply this to every alchemy input.
-const herbs = new Set(['Peacebloom', 'Silverleaf', 'Earthroot', 'Mageroyal', 'Briarthorn', 'Bruiseweed',
+export const herbs = new Set(['Peacebloom', 'Silverleaf', 'Earthroot', 'Mageroyal', 'Briarthorn', 'Bruiseweed',
   'Wild Steelbloom', 'Kingsblood', 'Liferoot', 'Fadeleaf', 'Goldthorn', 'Khadgar\'s Whisker', 'Sungrass',
   'Blindweed', 'Gromsblood', 'Golden Sansam', 'Dreamfoil', 'Mountain Silversage', 'Plaguebloom'].map(itemNameKey))
 

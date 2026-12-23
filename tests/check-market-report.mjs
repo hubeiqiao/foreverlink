@@ -537,7 +537,9 @@ test('short flip pages retain every warning including the final code and its hou
   const original = liveQuery(f.snapshot,f.live,'vendor_flips',{lang:'en'},now,null,null,news)
   const out = await serializedEconomy(f,news,{view:'flips'})
   assert.ok(out.page?.truncated)
-  const groups = data => [data.buyAndVendor.items,data.buyAtNeutralAndVendor.items,data.crossHouse,data.craftAndVendor]
+  const groups = data => [data.buyAndVendor.items,data.buyAtNeutralAndVendor.items,data.craftAndVendor]
+  assert.deepEqual(out.crossHouse,[],'a gap without sales evidence is not a flip')
+  assert.match(out.crossHouseResult,/complete answer/)
   for (const [i,rows] of groups(out).entries()) {
     assert.ok(rows.length)
     for (const [j,row] of rows.entries()) {
@@ -1113,7 +1115,7 @@ test('S3 retained coverage keeps one weekly sale below the floor despite unrelat
     assert.ok(!find([...r.stable,...r.opportunities],flask))
     const line = find(r.items,flask)
     assert.equal(line.liquidity.sold,1)
-    assert.equal(line.liquidity.salesPerDay,0.03) // 1/7, discounted for ten units of supply
+    assert.equal(line.liquidity.salesPerDay,0.15) // one sale since the start of a seven-day UTC window
   }
 })
 
