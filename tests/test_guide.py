@@ -32,43 +32,62 @@ ASK_QUESTION = {
     'en': 'You can see my gear, right? Which pieces have no enchant?',
     'zh': '你能看到我的装备吧，哪几件没附魔？',
 }
-QUESTION_ALLOWLIST = {
+# The five main questions. The website, the hints and this page use the same wording.
+MAIN_QUESTIONS = {
     'en': {
-        'Raids': ('Can you analyse this boss fight and tell me how to improve?', 'Is my talent build OK?'),
-        'Gold': (
-            'Based on every recipe I know and auction prices, neutral house included, what can I craft to make gold?',
-            'Which of my recipes make the most money? Can I at least break even selling them to a vendor?',
-            'At my current pace, how long until I reach 900 gold?',
-            'What has sold on the auction house but not reached my mailbox yet?',
-        ),
-        'Quests': (
-            'Where should I go to get a better cloak?',
-            'How far am I in the Onyxia attunement chain, and where do I go next?',
-            'Are there Alterac Mountains quests I should do for good gear?',
-        ),
-        'Gear': (
-            'Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, '
-            'and which auction house sells the materials cheapest?',
-            ASK_QUESTION['en'],
-        ),
+        'sell': 'Look at my professions, my stock and both auction houses. What should I sell today, how many, '
+                'and at what price?',
+        'flip': 'What is worth flipping now? Check the trend, supply and official changes, then tell me how many '
+                'to buy and when to stop.',
+        'fight': 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, '
+                 'keybinds and pet?',
+        'improve': 'What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.',
+        'wipe': 'I lead the raid. Review that wipe: how did the first player die, and which three things do we '
+                'change next pull?',
     },
     'zh': {
-        '团本与输出': ('可以分析这场 BOSS 战吗？告诉我应该如何改进', '我这个天赋可以的吧？'),
-        '赚金币': (
-            '基于我所有学会的图纸和拍卖行行情（包括中立），我能做什么来赚钱？',
+        'sell': '看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？',
+        'flip': '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。',
+        'fight': '复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？',
+        'improve': '我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？',
+        'wipe': '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？',
+    },
+}
+NO_PET = {
+    'en': 'Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation and keybinds?',
+    'zh': '复盘我上一场 BOSS 战：和我之前几次比，输出循环和键位该怎么改？',
+}
+QUESTION_ALLOWLIST = {
+    'en': {
+        'Sell': (
+            MAIN_QUESTIONS['en']['sell'],
+            'Which of my recipes make the most money? Can I at least break even selling them to a vendor?',
+            'What has sold on the auction house but not reached my mailbox yet?',
+        ),
+        'Flip': (MAIN_QUESTIONS['en']['flip'], 'At my current pace, how long until I reach 900 gold?'),
+        'My fight': (MAIN_QUESTIONS['en']['fight'], 'Is my talent build OK?'),
+        'Improve': (
+            MAIN_QUESTIONS['en']['improve'],
+            'Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, '
+            'and which auction house sells the materials cheapest?',
+            'How far am I in the Onyxia attunement chain, and where do I go next?',
+        ),
+        'Wipe review': (MAIN_QUESTIONS['en']['wipe'],),
+    },
+    'zh': {
+        '卖东西': (
+            MAIN_QUESTIONS['zh']['sell'],
             '我的配方里做哪些最赚钱？做出来卖商人能不能打平？',
-            '按照我现在这个速度，多久能到 900 金币？',
             '拍卖行已经卖出去、还没到邮箱的有哪些？',
         ),
-        '任务': (
-            '我应该去哪里换披风？',
-            '黑龙门任务我做到哪里了，需要去哪里？',
-            '海山有没有特别需要我做的任务，为了好装备的？',
-        ),
-        '装备': (
+        '倒卖': (MAIN_QUESTIONS['zh']['flip'], '按照我现在这个速度，多久能到 900 金币？'),
+        '复盘自己': (MAIN_QUESTIONS['zh']['fight'], '我这个天赋可以的吧？'),
+        '提升角色': (
+            MAIN_QUESTIONS['zh']['improve'],
             '明天开团，我靴子、披风、胸甲都还没附魔，上啥附魔最划算？材料去哪个拍卖行买最便宜？',
-            ASK_QUESTION['zh'],
+            '黑龙门任务我做到哪里了，需要去哪里？',
         ),
+        '灭团复盘': (MAIN_QUESTIONS['zh']['wipe'],),
     },
 }
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
@@ -114,7 +133,7 @@ def allowed_glyph(char):
             unicodedata.name(char, '').startswith('CJK UNIFIED IDEOGRAPH-'))
 
 
-def body_lines(body):
+def body_lines(body, limit=BODY_WIDTH):
     count = 0
     for paragraph in body.split('\n'):
         count += 1
@@ -122,9 +141,9 @@ def body_lines(body):
         # Wrap ASCII words as units and allow wrapping between CJK glyphs.
         for token in re.findall(r'[!-~]+| +|[^ -~]', paragraph):
             pixels = sum(0.55 if ' ' <= char <= '~' else 1 for char in token) * FONT_SIZE
-            if pixels > BODY_WIDTH:
-                raise AssertionError(f'Guide body word exceeds {BODY_WIDTH} px: {token!r}')
-            if width + pixels > BODY_WIDTH:
+            if pixels > limit:
+                raise AssertionError(f'Guide body word exceeds {limit} px: {token!r}')
+            if width + pixels > limit:
                 count += 1
                 width = 0
             if width or not token.isspace():
@@ -246,10 +265,10 @@ class GuideTest(unittest.TestCase):
                     pages = list(rendered_bodies(output))
                     headings = [line.removeprefix('head=') for line in output.splitlines() if line.startswith('head=')]
                     scenarios = [i for i, head in enumerate(headings) if head == SCENARIO_HEADING[lang]]
-                    self.assertEqual(scenarios, list(range(len(pages) - 6, len(pages) - 2)))
+                    self.assertEqual(scenarios, list(range(len(pages) - 7, len(pages) - 2)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages],
-                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'] * 5)
+                                          [f'{id}-{lang}' for id in expected] + [f'ask-{lang}'] * 6)
                     for i, (name, questions) in zip(scenarios, QUESTION_ALLOWLIST[lang].items()):
                         self.assertEqual(pages[i], (f'ask-{lang}', questions[0], '\n'.join(questions)))
                         self.assertIn(f'tab\t{SCENARIO_HEADING[lang]}\t{name}\t', output)
@@ -259,9 +278,9 @@ class GuideTest(unittest.TestCase):
                     layout = [tuple(map(int, line.split('\t')[1:])) for line in output.splitlines()
                               if line.startswith('layout\t')]
                     self.assertEqual(len(layout), len(pages))
-                    self.assertGreaterEqual(layout[-2][0] - layout[-7][0], LINE_HEIGHT)
-                    self.assertEqual(layout[-1][0], layout[-7][0])
-                    bodies = {page: body for page, _, body in pages[:-6] + pages[-1:]}
+                    self.assertGreaterEqual(layout[-2][0] - layout[-8][0], LINE_HEIGHT)
+                    self.assertEqual(layout[-1][0], layout[-8][0])
+                    bodies = {page: body for page, _, body in pages[:-7] + pages[-1:]}
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
                     consent = bodies[f'consent-{lang}']
@@ -277,6 +296,9 @@ class GuideTest(unittest.TestCase):
                     self.assertEqual(why, WHY[lang])
                     self.assertEqual(ask, ASK_BODY[lang])
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
+                    self.assertEqual(intro.split('\n')[0], {
+                        'en': 'Make gold, review your fights and improve your character.',
+                        'zh': '让 AI 帮你赚金币、复盘战斗、提升角色。'}[lang])
                     url = 'https://mcp.wowforeverlink.com/mcp'
                     chatgpt = bodies[f'chatgpt-{lang}']
                     self.assertIn('Connect', chatgpt)
@@ -349,7 +371,7 @@ class GuideTest(unittest.TestCase):
 
     def test_every_example_question_is_on_the_allowlist(self):
         for locale, lang in (('enUS', 'en'), ('zhCN', 'zh'), ('zhTW', 'zh')):
-            allowed = {question for questions in QUESTION_ALLOWLIST[lang].values() for question in questions}
+            allowed = {question for questions in QUESTION_ALLOWLIST[lang].values() for question in questions} | {ASK_QUESTION[lang]}
             output = run(locale, 'new')
             headings = [line.removeprefix('head=') for line in output.splitlines() if line.startswith('head=')]
             examples = set()
@@ -374,6 +396,14 @@ class GuideTest(unittest.TestCase):
                      'guide-command', locale], capture_output=True, encoding='utf-8', check=True)
                 lang = 'zhCN' if locale == 'zhTW' else locale
                 self.assertEqual(result.stdout.splitlines(), [f'restart={RESTART[lang]}', f'feedback={FEEDBACK[lang]}'])
+
+    def test_tab_names_fit_their_buttons(self):
+        for locale in ('enUS', 'zhCN'):
+            for line in run(locale, 'new').splitlines():
+                if line.startswith('tab\t'):
+                    name, width = line.split('\t')[2], int(line.split('\t')[5])
+                    pixels = sum(0.55 if ' ' <= char <= '~' else 1 for char in name) * 12
+                    self.assertLessEqual(pixels, width - 12, name)
 
     def test_reload_stays_quiet(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'reload'))
@@ -419,8 +449,81 @@ class GuideTest(unittest.TestCase):
         self.assertEqual(run('enUS', 'new', 'none'), '')
 
 
-if __name__ == '__main__':
-    unittest.main()
+def play(locale, scenario):
+    result = subprocess.run(['luajit', str(ROOT / 'tests/hints_harness.lua'), str(ADDON), locale, scenario],
+                            capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
+    if result.returncode:
+        raise AssertionError(f'{locale} {scenario}: {result.stderr}')
+    return [line.split('\t') for line in result.stdout.splitlines()]
+
+
+@unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
+class HintTest(unittest.TestCase):
+    def test_moments_limits_and_links(self):
+        for scenario in ('combat', 'leader', 'assistant', 'party', 'kill', 'reset', 'release', 'limits', 'ignored',
+                         'clicked', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
+                         'relog', 'ask'):
+            for locale in ('enUS', 'zhCN'):
+                with self.subTest(scenario=scenario, locale=locale):
+                    play(locale, scenario)
+
+    def test_the_box_holds_the_agreed_question_and_fits(self):
+        for locale, lang in (('enUS', 'en'), ('zhCN', 'zh'), ('zhTW', 'zh')):
+            for scenario, key in (('box', 'Ctrl+C'), ('mac', 'Command+C'), ('priest', 'Ctrl+C')):
+                with self.subTest(locale=locale, scenario=scenario):
+                    boxes = [row[1:] for row in play(locale, scenario) if row[0] == 'box']
+                    self.assertEqual([row[0] for row in boxes], ['wipe', 'fight', 'sell', 'improve'])
+                    for kind, width, height, hint, question in boxes:
+                        wanted = NO_PET[lang] if scenario == 'priest' and kind == 'fight' else MAIN_QUESTIONS[lang][kind]
+                        self.assertEqual(question, wanted)
+                        self.assertIn(key, hint)
+                        # 40 px above the question, 36 px below it for the copy key.
+                        self.assertLessEqual(body_lines(question, int(width)) * LINE_HEIGHT, int(height) - 76, question)
+
+    def test_every_hint_is_one_short_line_with_one_link(self):
+        for locale, limit in (('enUS', 110), ('zhCN', 50)):
+            seen = set()
+            for scenario in ('leader', 'combat', 'auction', 'improve', 'log-off'):
+                for row in play(locale, scenario):
+                    kinds = re.findall(r'\|Haddon:ForeverLink:(\w+)\|h', row[1]) if row[0] == 'chat' else []
+                    if kinds:
+                        self.assertEqual(len(kinds), 1)
+                        seen.update(kinds)
+                        plain = re.sub(r'\|H.*?\|h|\|h|\|c\w{8}|\|r', '', row[1])
+                        self.assertNotIn('|', plain)
+                        self.assertLessEqual(len(plain), limit, plain)
+            self.assertEqual(seen, {'wipe', 'fight', 'sell', 'improve', 'log'})
+
+    def test_settings_name_both_switches_and_fit(self):
+        for locale in ('enUS', 'zhCN'):
+            options = [row[1] for row in play(locale, 'options') if row[0] == 'option']
+            self.assertEqual(len(options), 2)
+            for text in options:
+                self.assertEqual(body_lines(text, 480), 1, text)
+
+    def test_hints_load_after_the_box_and_the_questions(self):
+        toc = (ADDON / 'ForeverLink.toc').read_text().split()
+        self.assertLess(toc.index('Copy.lua'), toc.index('Hints.lua'))
+        self.assertLess(toc.index('Guide.lua'), toc.index('Hints.lua'))
+        self.assertLess(toc.index('Hints.lua'), toc.index('Options.lua'))
+
+
+@unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
+class AddonStateTest(unittest.TestCase):
+    def test_combat_log_survives_the_client_call_limit(self):
+        for args in (['combat-log'], ['combat-log', 'query']):
+            with self.subTest(args=args):
+                lua(*args)
+
+    def test_owned_auction_prices_are_read_per_row(self):
+        lua('owned-prices')
+
+
+def lua(*args):
+    result = subprocess.run(['luajit', str(ROOT / 'tests/addon_harness.lua'), str(ADDON / 'ForeverLink.lua'), *args],
+                            capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
+    if result.returncode:
+        raise AssertionError(result.stderr)
 
 
 class HelperMarkTest(unittest.TestCase):
@@ -441,3 +544,7 @@ class HelperMarkTest(unittest.TestCase):
             (addon / 'Helper.lua').write_text(shipped)
             self.assertTrue(mark_helper(game))
             self.assertEqual((addon / 'Helper.lua').read_text(), MARK)
+
+
+if __name__ == '__main__':
+    unittest.main()

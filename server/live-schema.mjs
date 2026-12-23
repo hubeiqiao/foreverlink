@@ -170,21 +170,36 @@ function gearAdvice(value) {
   return Object.keys(slots).length ? {class: value.class, spec: value.spec, slots} : {}
 }
 
+const activePoints = character => {
+  const talents = character?.sections?.talents?.data
+  const trees = talents?.groups?.find(group => group.group === talents.active)?.trees
+  return trees?.length === 3 ? trees.map(t => t.points ?? 0) : null
+}
+
 // A talent switch may reach the helper before the sliced gear read finishes.
 export function activeGearAdvice(character, job) {
   const capture = character?.sections?.gearAdvice
   const data = capture?.data
   if (!data?.slots || data.class !== job || !positive(capture.eventTime) || capture.eventTime >= 1e11 ||
       character.unavailable?.gearAdvice?.eventTime >= capture.eventTime) return
-  const talents = character.sections.talents?.data
-  const trees = talents?.groups?.find(group => group.group === talents.active)?.trees
-  if (trees?.length === 3) {
-    const points = trees.map(t => t.points ?? 0)
+  const points = activePoints(character)
+  if (points) {
     const best = Math.max(...points)
     const spec = gearSpecs[job]?.[points.indexOf(best)]
     if (!best || (spec !== data.spec && !(spec === 'cat' && data.spec === 'bear'))) return
   }
   return capture
+}
+
+// The specs the active talents fit: one, both feral roles for a feral druid, or none when no tree leads.
+export function activeSpecs(character, job) {
+  const advice = activeGearAdvice(character, job)
+  if (advice) return [advice.data.spec]
+  const points = activePoints(character)
+  const best = points ? Math.max(...points) : 0
+  if (!best || points.filter(n => n === best).length > 1 || !Object.hasOwn(gearSpecs, job)) return []
+  const spec = gearSpecs[job][points.indexOf(best)]
+  return spec === 'cat' ? ['cat', 'bear'] : [spec]
 }
 
 // The player's own group. Other members carry only a class token and a level: never a name or GUID.

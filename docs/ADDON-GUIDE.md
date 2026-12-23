@@ -54,7 +54,7 @@ It does not record chat text, macro text, mail text or subjects, other players' 
 ### What the addon changes in your client
 
 - **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
-- **Combat logging.** In dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights. When you leave, it turns logging off again, but only if it was the one that turned it on.
+- **Combat logging.** In dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. A checkbox under Options → AddOns → ForeverLink switches this off.
 - **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. `/flk pad` changes the count.
 
 ## How the companion gets it
@@ -81,13 +81,32 @@ With ForeverLink Cloud, the companion keeps one connection open while you play a
 
 Every answer from ForeverLink includes when each source was last observed. Ask *"Which data sources can you see for my character?"* to check.
 
+## Questions to ask, at the right moment
+
+`/flk ask` opens the page with questions worth asking: what to sell, what to flip, how your last fight went, what to improve next, and why the raid wiped. Each one has a copy box.
+
+Once the ForeverLink client is installed, the addon also suggests one of these in chat when it helps:
+
+| When | Question |
+| --- | --- |
+| A raid or dungeon boss wipes you | The raid leader and assistants get the wipe review, everyone else their own fight |
+| You kill a raid boss | Your own fight |
+| You close the auction house after posting or looking at your auctions | What to sell today |
+| You enter a raid with an unenchanted chest, boots, bracers, gloves, cloak or main weapon, or without a food buff | What to improve next |
+
+Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Nothing is sent by the click.
+
+Hints never appear in combat. You get at most two a day and one of each kind. A kind stops after you have clicked it twice, or after five that you ignored. To turn hints off, untick the box under Options → AddOns → ForeverLink.
+
 ## Commands
 
-The addon has no options panel. Everything is a `/flk` command, and settings are saved for your account.
+Settings are saved for your account.
 
 | Command | What it does |
 | --- | --- |
 | `/flk guide` | Reopens the in-game picture setup guide. |
+| `/flk ask` | Opens the questions you can ask your AI. |
+| `/flk settings` | Opens the ForeverLink page in the game's options. |
 | `/flk copy` | Shows a text snapshot of your character to read, copy and paste into any AI. It works without the ForeverLink client and leaves out your character name, realm, guild and other players. |
 | `/flk` | Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
@@ -112,7 +131,7 @@ The addon has no options panel. Everything is a `/flk` command, and settings are
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 
-**Boss damage is missing.** Damage comes from the combat log, which the addon turns on only inside dungeons and raids. If you turn it off by hand during a fight, that fight has no damage.
+**Boss damage is missing.** Damage comes from the combat log, which the addon turns on only inside dungeons and raids. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
 
 For anything else, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with your operating system, `/flk` output and the companion log. Keep pairing codes and your config file private.
 

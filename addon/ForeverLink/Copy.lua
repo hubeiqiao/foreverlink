@@ -608,16 +608,18 @@ end
 ---------------------------------------------------------------------------
 local W, H = 560, 460
 local window
-local function build(guide, title)
-  local ok, f = pcall(CreateFrame, "Frame", "ForeverLinkCopy", UIParent, "BasicFrameTemplateWithInset")
+
+-- Hints.lua shows its question in the same kind of window and box.
+local function newWindow(name, width, height, title)
+  local ok, f = pcall(CreateFrame, "Frame", name, UIParent, "BasicFrameTemplateWithInset")
   if not ok then
-    f = CreateFrame("Frame", "ForeverLinkCopy", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     if f.SetBackdrop then
       f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
         tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
     end
   end
-  f:SetSize(W, H)
+  f:SetSize(width, height)
   f:SetPoint("CENTER", 0, 20)
   f:SetFrameStrata("DIALOG")
   f:SetToplevel(true)
@@ -632,6 +634,37 @@ local function build(guide, title)
   heading:SetPoint("TOP", 0, -6)
   heading:SetText(title)
 
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.hint:SetPoint("BOTTOMLEFT", 20, 18)
+  table.insert(UISpecialFrames, name)
+  return f
+end
+
+local function newBox(parent, f, width)
+  local box = CreateFrame("EditBox", nil, parent)
+  box:SetMultiLine(true)
+  box:SetMaxLetters(0)
+  box:SetAutoFocus(false)
+  box:SetFontObject(ChatFontNormal)
+  box:SetWidth(width)
+  box:SetScript("OnTextChanged", function(self, typed)
+    if typed and self.value and self:GetText() ~= self.value then
+      self:SetText(self.value)
+      self:HighlightText()
+    end
+  end)
+  box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+  -- A click would drop the selection, and the copy key would then copy nothing.
+  box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Hide() end)
+  f:SetScript("OnHide", function() box:ClearFocus() end)
+  f.box = box
+  return box
+end
+addon.newWindow, addon.newBox = newWindow, newBox
+
+local function build(guide, title)
+  local f = newWindow("ForeverLinkCopy", W, H, title)
   local made, scroll = pcall(CreateFrame, "ScrollFrame", "ForeverLinkCopyScroll", f, "UIPanelScrollFrameTemplate")
   if not made then
     scroll = CreateFrame("ScrollFrame", "ForeverLinkCopyScroll", f)
@@ -644,31 +677,8 @@ local function build(guide, title)
   scroll:SetPoint("BOTTOMRIGHT", -36, 42)
   f.scroll = scroll
 
-  local box = CreateFrame("EditBox", nil, scroll)
-  box:SetMultiLine(true)
-  box:SetMaxLetters(0)
-  box:SetAutoFocus(false)
-  box:SetFontObject(ChatFontNormal)
-  box:SetWidth(W - 60)
-  box:SetScript("OnTextChanged", function(self, typed)
-    if typed and self.value and self:GetText() ~= self.value then
-      self:SetText(self.value)
-      self:HighlightText()
-    end
-  end)
-  box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-  -- A click would drop the selection, and the copy key would then copy nothing.
-  box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
-  box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Hide() end)
-  scroll:SetScrollChild(box)
-  f.box = box
-
-  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.hint:SetPoint("BOTTOMLEFT", 20, 18)
+  scroll:SetScrollChild(newBox(scroll, f, W - 60))
   f.hint:SetText(string.format((guide.lang == "zh" and ZH or EN).hint, guide.copy:match("^%S+")))
-
-  f:SetScript("OnHide", function() box:ClearFocus() end)
-  table.insert(UISpecialFrames, "ForeverLinkCopy")
   return f
 end
 

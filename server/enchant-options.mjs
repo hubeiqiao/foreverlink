@@ -30,11 +30,34 @@ export function enchantRequest(summary, input) {
   return {enchantSlots: slots, primary, ...(enchantBudget(input)?.thrifty ? {thrifty: true} : {}), cn: (input.snapshot?.region ?? input.live?.region)?.toUpperCase() === 'CN'}
 }
 
+// A crowded page keeps what an option does and costs. Its reagent rows come back when the player asks for one slot.
+export const COMPACT_NOTE = 'Reagent rows are left out to fit. Pass slot for the materials of one slot.'
+const knownPrice = price => price?.copper > 0 ? price : null
+export function compactOption({kind, spell, name, item, effect, effectText, comparison, profession, recipeKnown, canCraft,
+  productPrice, reagents, reagentCost, reagentCostCopper, src, as_of}) {
+  return {kind, spell, name, ...(item ? {item} : {}), ...(effect ? {effect: {...effect}} : {effectText}), ...(comparison ? {comparison} : {}), profession,
+    ...(recipeKnown == null ? {} : {recipeKnown}), ...(canCraft == null ? {} : {canCraft}), ...(knownPrice(productPrice) ? {productPrice} : {}), reagentCostCopper,
+    ...(knownPrice(reagentCost) ? {reagentCostBasis: reagentCost.basis, reagentCostAsOf: reagentCost.as_of, reagentCostSource: reagentCost.source, ...(reagentCost.stale ? {reagentCostStale: true} : {})} : {}), ...(reagentCost.scope ? {scope: reagentCost.scope, credit: REFERENCE_CREDIT, link: REFERENCE_LINK} : {}), reagentsOmitted: reagents.length, src, as_of}
+}
+// The enchant summary holds the full record of each applied enchant, so a worn item only names it.
+export const LEAN_NOTE = 'Stats and sources of worn items are left out to fit. Pass slot for one slot in full.'
+export function compactWorn({enchant, itemLevelSource, quality, requiredLevel, ...row}, lean) {
+  if (lean) for (const key of ['stats', 'source', 'clientSource', 'armor']) delete row[key]
+  const {id, name, effectText} = enchant ?? {}
+  return {...row, ...(enchant === undefined ? {} : {enchant: id ? {id, name: name ?? effectText} : enchant}),
+    ...(itemLevelSource && itemLevelSource !== row.src ? {itemLevelSource} : {})}
+}
+export const compactApplied = ({text, source, ...enchant}) => ({...enchant, ...(source && !enchant.src ? {source} : {}), ...(text && text !== enchant.effectText ? {text} : {})})
+// The price lookup still needs the reagents that a compact page leaves out.
+const fullOptions = new WeakMap()
+export const keepOptions = (result, lists) => fullOptions.set(result, lists)
+
 // Rebuild through the normal response budget and redaction path after one market read.
 const queries = new WeakMap()
 export const enchantPriceRequest = result => queries.get(result)
 export function bindEnchantPrices(result, requestLimit, render, thrifty = false) {
-  const groups = enchantGroups(result.structuredContent.enchants).map(row => thrifty ? thriftyOrder(row.options ?? []) : row.options ?? [])
+  const shown = fullOptions.get(result) ?? enchantGroups(result.structuredContent.enchants).map(row => row.options ?? [])
+  const groups = shown.map(options => thrifty ? thriftyOrder(options) : options)
   const items = []
   for (let rank = 0; rank < Math.max(0, ...groups.map(group => group.length)); rank++) {
     const options = groups.map(group => group[rank]).filter(Boolean)

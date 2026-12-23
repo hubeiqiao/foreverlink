@@ -9,7 +9,7 @@ import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
-  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
   'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],

@@ -1,10 +1,11 @@
-import {craftPageReferences, feedStatus, profName, sectionFreshness} from './live-tools.mjs'
+import {craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
-import {enchantGroups} from './enchant-options.mjs'
-import {compactSell} from './sell-recommendations.mjs'
+import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
+import {SHORT_HINT} from './auction-economics.mjs'
+import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
@@ -176,7 +177,7 @@ const MAX_RESPONSE = 48 * 1024
 const GEAR_CONTINUATION_BASE = 1_000_000
 const gearCandidateFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned', 'location', 'source', 'sourceKind',
   'clientSource', 'current_unknown', 'needsLevel', 'quest', 'questState', 'origin', 'forever_verified',
-  'stats', 'suffixID', 'suffixName', 'setID', 'setName'])
+  'stats', 'suffixID', 'suffixName', 'setID', 'setName', 'zoneBonus'])
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
 
 // Compact projections already stamp their fact groups. Keep both MCP representations.
@@ -210,11 +211,12 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const gearSlots = Array.isArray(out.slots) && (out.enchants || out.slots.some(slot => Array.isArray(slot.owned))) ? out.slots : []
   const upgradeLists = gearSlots.map(slot => slot.upgrades).filter(Array.isArray)
   const candidates = new Set(upgradeLists.flat())
-  // Page whole options, including all reagent rows, sources and quotes. Prioritize
-  // the equipped scope and neck when an all-slot comparison spans multiple pages.
+  // Page whole options with their sources and quotes, the equipped scope and neck first.
+  // Upgrades come before options, so a crowded first page still has one for every slot.
   const optionLists = enchantGroups(out.enchants).map(row => row.options).filter(Array.isArray)
-  const gearLists = [...optionLists, ...upgradeLists, out.sets, ...gearSlots.map(slot => slot.owned)].filter(Array.isArray)
+  const gearLists = [...upgradeLists, ...optionLists, out.sets, ...gearSlots.map(slot => slot.owned)].filter(Array.isArray)
   let gearPage
+  let compactGear = false, leanGear = false
   const sets = Array.isArray(out.sets) ? out.sets : []
   const setLists = sets.flatMap(set => [set.pieces, set.bonuses]).filter(Array.isArray)
   const setRows = setLists.flat()
@@ -225,6 +227,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const options = new Set(optionLists.flat())
   const inventory = new Set([out.enchants, out.live?.equip, gearSlots, ...gearGroups, ...inventoryLists, ...inventoryRows,
     ...inventoryRows.map(row => row?.enchant)])
+  const wornRows = new Set(gearSlots.flatMap(slot => slot.current ?? []))
+  const appliedEnchants = new Set((out.enchants?.enchanted ?? []).map(row => row.enchant))
   const limitString = t => {
     if (t.length <= 2048) return t
     truncated = true
@@ -235,6 +239,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
+    // The BiS table is a small printable table that bounds itself. Never cut it.
+    if (v === out.bis) return v
     if (depth > 16) { truncated = true; return null }
     if (v === challenges) {
       // All challenge rows and counts describe the same addon capture. Stamp the group once.
@@ -251,6 +257,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         return v.map(({slot, id, name, source, as_of}) => ({slot, id, name, source, src: source, as_of,
           ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
       }
+      // The board is a small printable table of plain values. Its lists and tuples stay whole.
+      if (v === out.board?.rows || v === out.board?.columns) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.
@@ -279,7 +287,17 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (pageable && v.length > start + cap) hasMore = true
       return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
     }
-    if (options.has(v)) cap = Infinity
+    const inventoryRow = inventory.has(v), gearRow = wornRows.has(v) || candidates.has(v)
+    if (compactGear) {
+      if (options.has(v)) return visit(compactOption(v), inherited, Infinity, depth)
+      const slim = wornRows.has(v) ? compactWorn(v, leanGear) : appliedEnchants.has(v) ? compactApplied(v) : null
+      if (slim) {
+        v = slim
+        inventory.add(slim.enchant)
+      }
+    }
+    // The fight review is bounded where it is computed. Cutting its rows would change its meaning.
+    if (options.has(v) || v === out.review) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
@@ -294,12 +312,16 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const keys = Object.keys(v)
     let selected = keys
     if (cap === 1 && candidates.has(v)) selected = keys.filter(key => gearCandidateFields.has(key))
-    else if (depth > 1 && keys.length > cap && !inventory.has(v) && !candidates.has(v) && !completeRows.has(v)) selected = keys.slice(0, cap)
+    else if (depth > 1 && keys.length > cap && !inventoryRow && !candidates.has(v) && !completeRows.has(v)) selected = keys.slice(0, cap)
     if (selected.length < keys.length) truncated = true
+    // The response's catalogNote already says that every catalog row is unverified for Forever.
+    if (compactGear && out.catalogNote && gearRow) selected = selected.filter(key => key !== 'origin' && key !== 'forever_verified')
     const entries = selected.filter(k => k !== 'src' && k !== 'as_of' && k !== 'why').map(k => {
       // Item stat maps inherit the item's stamp. A follow-up call's arguments must remain valid input.
       if (completeRows.has(v) && Array.isArray(v[k]) &&
           ['hours', 'estimatedCopper', 'worstCaseIfExpiresCopper'].includes(k)) return [k, v[k]]
+      // A zone bonus is one cited fact, and a stat without its amount says nothing. Keep both whole.
+      if (k === 'zoneBonus' || (k === 'effect' && v[k]?.amount > 0)) return [k, v[k]]
       if ((['stats', 'weapon'].includes(k) && (v.item != null || v.id != null && v.slot != null) && object(v[k])) ||
           (k === 'args' && v === out.history)) return [k, v[k]]
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
@@ -307,6 +329,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const childCap = k === 'warnings' && completeRows.has(v) ? Infinity : cap
       return [k, visit(v[k], localTime ? {...stamp, as_of: localTime} : stamp, childCap, depth + 1)]
     })
+    if (compactGear && v === out.enchants) entries.push(['compacted', leanGear ? COMPACT_NOTE + ' ' + LEAN_NOTE : COMPACT_NOTE])
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
     if ((v.why && out.leveling) || !at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
@@ -428,7 +451,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (fits(compact)) return compact
   }
   if (craft && Array.isArray(out.plans)) {
-    const {plans, sellRecommendations, ...summary} = out
+    const {plans: saved, sellRecommendations, ...summary} = out
+    const plans = sellRecommendations ? withPlanRates(saved, sellRecommendations.planRates) : saved
     const normalized = visit(summary, evidence, 64)
     if (sellRecommendations) normalized.sellRecommendations = compactSell(sellRecommendations)
     if (craft.publicMarket) normalized.publicMarket = craft.publicMarket
@@ -438,8 +462,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     let reportFocus = false
     const buildPage = (count, list = plans) => {
       const end = start + count
-      const selected = reportFocus ? {plans: list.slice(start, end)} :
-        craftPageReferences(list.slice(start, end), referenceLookup(craft.referencePrices, craft.now))
+      const shown = sellRecommendations ? rankPlanPage(list.slice(start, end)) : list.slice(start, end)
+      const selected = reportFocus ? {plans: shown} :
+        craftPageReferences(shown, referenceLookup(craft.referencePrices, craft.now))
       const reference = selected.regionReference
       // Row-level stamps survive even when the same provenance does not fit
       // a second time in the summary. Keep a representative recipe source.
@@ -479,6 +504,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
     const trimSell = () => {
+      // The tail of the board repeats items below it. Shorten that before losing a compared item.
+      if (sell.board && sell.board.hint !== SHORT_HINT) return void (sell.board.hint = SHORT_HINT)
+      if (sell.board?.rows.length > MIN_BOARD_ROWS) return void sell.board.rows.pop()
       sell.items.pop()
       sell.truncated = true
     }
@@ -573,28 +601,37 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     // Existing offsets skip a rank in every slot. Issued continuations can resume within a rank.
     const start = requested >= GEAR_CONTINUATION_BASE ? Math.min(requested - GEAR_CONTINUATION_BASE, rows.length)
       : gearLists.reduce((count, list) => count + Math.min(requested, list.length), 0)
-    const buildPage = (count, cap) => {
+    const buildPage = (count, cap, compact, lean) => {
       const end = start + count
+      compactGear = compact
+      leanGear = lean
       gearPage = new Map(gearLists.map(list => [list, []]))
       for (const [list, row] of rows.slice(start, end)) gearPage.get(list).push(row)
       truncated = false
-      const data = withEvidence(visit(out, evidence, cap))
+      // Later pages carry only more records. The table is complete on the first one.
+      const {bis, ...later} = out
+      const data = withEvidence(visit(start && bis ? later : out, evidence, cap))
       if (start || end < rows.length || truncated) data.page = {src: 'ForeverLink/response budget',
         as_of: evidence.as_of, truncated: true, offset: requested,
         ...(end < rows.length ? {nextOffset: GEAR_CONTINUATION_BASE + end} : {}),
         why: end < rows.length ? 'Response capped by size. An empty list here can have rows on another page. Pass nextOffset as offset for more records.' : 'Final page of gear records. An empty list here can have rows on an earlier page.'}
-      return finish(data)
+      const result = finish(data)
+      if (compact) keepOptions(result, optionLists.map(list => gearPage.get(list)))
+      return result
     }
     let best
     const remaining = rows.length - start
     // Keep full ancillary details on small comparisons. On crowded pages, make room for
-    // at least one rank across the gear lists by trimming recipe lists and secondary details.
+    // at least one rank across the gear lists by trimming secondary details, then enchant reagents.
     const target = Math.min(remaining, gearLists.filter(list => list.length).length)
-    for (const cap of [64, 8, 2, 1]) {
+    const firstUpgrades = upgradeLists.filter(list => list.length).length
+    for (const [cap, compact, lean] of [[64], [8], ...(optionLists.length ? [[8, true], [2, true]] : [[2], [1]]), [1, true], [1, true, true]]) {
+      // Reagents give way first. Give up the stats of worn items only when a slot would otherwise lose its first upgrade.
+      if ((lean || (compact && !optionLists.length)) && (start || best?.count >= firstUpgrades)) break
       let low = (best?.count ?? (remaining ? 0 : -1)) + 1, high = Math.min(remaining, 256)
       while (low <= high) {
         const count = Math.floor((low + high) / 2)
-        const result = buildPage(count, cap)
+        const result = buildPage(count, cap, compact, lean)
         if (fits(result)) {
           best = {count, result}
           low = count + 1
@@ -603,6 +640,18 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (best && best.count >= target) break
     }
     if (best) return best.result
+  }
+  if (out.review && Array.isArray(out.encounters)) {
+    // Leave out whole older fights before the caps below cut fields such as damage from every fight.
+    const total = out.encounters.length, start = offset ?? 0
+    for (let end = total; end > start; end--) {
+      truncated = hasMore = false
+      const data = withEvidence(visit({...out, encounters: out.encounters.slice(0, end)}, evidence, 64))
+      if (end < total || truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
+        ...(end < total ? {nextOffset: end} : {}), why: 'Response capped by size. Pass nextOffset as offset for older fights.'}
+      const result = finish(data)
+      if (fits(result)) return result
+    }
   }
   for (const cap of achievementList ? [128, 64, 24, 8, 2] : [64, 24, 8, 2]) {
     if (gearLists.length) break

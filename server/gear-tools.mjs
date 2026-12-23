@@ -1,12 +1,14 @@
-import {activeGearAdvice} from './live-schema.mjs'
+import {activeGearAdvice, activeSpecs} from './live-schema.mjs'
 import {canonicalClass} from './character-records.mjs'
 import {enchantName, english, gearSource, placeName} from './name-catalog.mjs'
 import {ENCHANT_RULE, enchantEffect} from './enchant-effects.mjs'
 import {addEnchantOptions} from './enchant-options.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
+import {bisRoute, bisTable} from './bis-table.mjs'
+import {zoneBonus} from './biomes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
-import {observedDrops, preRaidSources} from './pre-raid-sources.mjs'
-import {blockedInstance, blockedQuest, classicOrigin, developerItem, unavailableInstance} from './forever-content.mjs'
+import {observedDrops, preRaidSources, rankReward} from './pre-raid-sources.mjs'
+import {blockedInstance, blockedQuest, classicOrigin, developerItem, unavailableInstance, unconfirmedRaid} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { questChain, questAllowedFor } from './quest-tools.mjs'
@@ -368,7 +370,8 @@ function rankedOptions(advice, group, current, owned, name, source, args, eligib
     if (eligible && !have && !route) continue
     if (!have && (blockedInstance(origin) || (args.source && args.source !== 'any' && kind !== args.source) ||
         (where && !origin?.toLowerCase().includes(where) && !from?.toLowerCase().includes(where)))) continue
-    upgrades.push({item, name: have?.name ?? name(item), slot: group, bis: {[spec]: rank}, gain: null,
+    const bonus = zoneBonus(item, have?.stats)
+    upgrades.push({item, name: have?.name ?? name(item), slot: group, ...(bonus ? {zoneBonus: bonus} : {}), bis: {[spec]: rank}, gain: null,
       itemLevel: have?.itemLevel ?? fact?.itemLevel ?? null, ...classicOrigin,
       ...(fact ? {clientSource: fact.source} : {}), ...(lootSource ? {lootSource} : {}),
       ...(have ? {owned: true, location: have.location, sourceKind: 'owned', src: have.src, as_of: have.as_of,
@@ -474,6 +477,12 @@ function armoryLoadout(armory, job, now) {
     note: 'The linked Armory profile updates after logout. Gear may have changed since then.'}}
 }
 
+const MAX_CHAINS = 20
+function addZoneBonus(row) {
+  const bonus = zoneBonus(row.item, row.stats)
+  if (bonus) row.zoneBonus = bonus
+}
+
 export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null, rewardQuests = null, listings = null, armory = null, input = {}) {
   const preRaid = preRaidRequest('gear_upgrades', args)
   if (preRaid) args = {...args, perSlot: 10}
@@ -501,6 +510,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const bank = considerOwned ? inventoryCapture(snapshot, snapChar, liveChar, 'bank', now) : null
   const {bySlot: ownedBySlot, byItem: owned} = ownedGear(gear, bags, bank, name, advice, db?.foreverItems)
   const sets = considerOwned && !preRaid ? ownedSets({...db?.itemSets, ...shippedSets}, eq?.items, bags, bank, name, lang) : []
+  for (const row of Object.values(ownedBySlot).flat()) addZoneBonus(row)
   const ownedInSlot = g => ownedBySlot[g]?.length ? {owned: ownedBySlot[g]} : {}
   const inventorySources = {...(bags ? {bags: bags.meta} : {}), ...(bank ? {bank: bank.meta} : {})}
   if (!eq || (preRaid && !eq.items.length)) {
@@ -550,6 +560,30 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     const bis = rankFor(g, itemId)
     ;(current[g] ||= []).push({...item, slot, ...itemAttributes(row), ...(row.weapon ? {weapon: row.weapon} : {}), ...(enchant !== undefined ? {enchant} : {}),
       ...(bis ? {bis} : {}), ...(itemLevel > 0 ? {itemLevelSource: src} : {}), src, as_of})
+    addZoneBonus(current[g].at(-1))
+  }
+  // The ranked options of every slot in one printable table. candidates are the items that are not worn.
+  const bisFor = (candidates, twoHand, ranked, specs, progress, stamp) => {
+    const worn = Object.entries(current).flatMap(([group, rows]) => rows.flatMap(row => row.bis
+      ? [{group, item: row.item, name: row.name, ranks: row.bis, label: drops.get(row.item)?.instance ?? gear?.items?.[row.item]?.[7], source: row.source, have: 'equipped'}] : []))
+    const factions = new Set([...Object.values(db?.names?.factionIds ?? {}), ...(liveChar?.sections?.rep?.data?.factions ?? []).map(row => row.name)]
+      .filter(Boolean).map(text => String(text).toLowerCase()))
+    const side = String(p?.faction ?? snapChar?.faction ?? armory?.data?.faction ?? '').toLowerCase()
+    const rows = [...worn, ...candidates].flatMap(row => {
+      const names = [row.name, gear?.items?.[row.item]?.[0]]
+      const reward = !row.have && side && rankReward(row.item, [row.label, ...names].filter(Boolean))
+      if (reward && reward.alliance !== reward.horde && !reward[side]) return []
+      return [{...row, slot: zh ? SLOT_ZH[row.group] : row.group, diff: row.diff ?? null, bonus: zoneBonus(row.item),
+        kind: bisRoute({item: row.item, kind: row.kind ?? (drops.has(row.item) ? 'drop' : sourceKind(row.label ?? '')), label: row.label, names, factions}),
+        unconfirmed: !row.have && unconfirmedRaid(row.label)}]
+    })
+    const zoneItems = new Map()
+    for (const row of [...Object.values(current).flat().map(row => ({...row, location: 'equipped'})), ...(wantSlots ?? Object.keys(SLOT_ZH)).flatMap(g => ownedBySlot[g] ?? [])]) {
+      if (row.zoneBonus && !zoneItems.has(row.item)) zoneItems.set(row.item, {item: row.item, name: row.name, have: row.location, bonus: row.zoneBonus})
+    }
+    return bisTable({candidates: rows, specs, limit: wantSlots ? 8 : 3, progress, zoneItems: [...zoneItems.values()], ...stamp,
+      slots: Object.keys(RANK_KEY).filter(g => (!wantSlots || wantSlots.includes(g)) && !(g === 'off' && twoHand)).map(g =>
+        ({group: g, slot: zh ? SLOT_ZH[g] : g, capacity: g === 'finger' || g === 'trinket' ? 2 : 1, ranked: ranked(g)}))})
   }
   if (advice) {
     const slots = []
@@ -562,9 +596,15 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
       }
     }
     const upgradesFound = slots.reduce((sum, row) => sum + row.upgrades.length, 0)
+    const spec = advice.data.spec
+    const bis = preRaid ? null : bisFor(Object.entries(advice.data.slots).flatMap(([g, rows]) => (wantSlots && !wantSlots.includes(g)) || (g === 'off' && twoHand) ? []
+      : rankedOptions(advice, g, current[g] ?? [], owned, name, source, {...args, perSlot: rows.length}, null, db, drops).map(row =>
+        ({group: g, item: row.item, name: row.name, ranks: row.bis, source: row.source, ...(row.owned ? {have: row.location} : {kind: row.sourceKind, needsLevel: null}),
+          label: row.lootSource?.instance ?? rows.find(([item]) => item === row.item)?.[2]}))),
+    twoHand, g => !!advice.data.slots[g]?.length, [spec], () => ({}), {src: IN_GAME_GEAR, as_of: new Date(advice.eventTime * 1000).toISOString()})
     return {character: id, status: 'known', class: job, level, ...(preRaid ? {} : {upgradesFound, ...(upgradesFound ? {} : {upgradeReason:
       'The in-game ranking loaded, but it lists at most five items per slot and no obtainable one ranks above the equipped gear' +
-      (args.where || args.source && args.source !== 'any' ? ' and matches the source or place filter.' : '.')})}), enchants, slots, ...(sets.length ? {sets} : {}),
+      (args.where || args.source && args.source !== 'any' ? ' and matches the source or place filter.' : '.')})}), ...(bis ? {bis} : {}), enchants, slots, ...(sets.length ? {sets} : {}),
       sources: {equipment: eq.source, ...inventorySources, items: {from: IN_GAME_GEAR, spec: advice.data.spec,
         as_of: new Date(advice.eventTime * 1000).toISOString(),
         note: 'Up to five ranked items per slot. Required levels and item-level gains are unverified. Check usability in game.'}}}
@@ -604,7 +644,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     a._rank - b._rank || a._unsourced - b._unsourced || (b.gain ?? 0) - (a.gain ?? 0) || (b.quality ?? 0) - (a.quality ?? 0) || a.item - b.item
   // Quest follow-up and auction rankings use acquisition candidates.
   const bySlot = {}
-  const auctionUpgrades = []
+  const auctionUpgrades = [], ranked = []
   const skipped = {level: 0, gain: 0, quest: 0, filter: 0, developer: 0}
   const index = primeGearIndex(gear)
   const entries = listings ? Object.keys(listings).filter(id => Object.hasOwn(gear.items, id)).map(id => [id, gear.items[id]])
@@ -662,6 +702,14 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     }
     const bis = bisRank(gear, job, g, item)
     if (gain !== null && gain <= 0 && !bis) { skipped.gain++; continue }
+    const rankedRow = {item, name: ownedItem?.name ?? name(item), source: ownedItem ? null : source(itemId, r[7]), label: origin, kind: k,
+      have: ownedItem?.location ?? null, diff: base ? gain : null, quest, needsLevel: r[3] > (level || 0) ? r[3] : null}
+    if (bis) ranked.push({...rankedRow, group: g, ranks: bis})
+    // One-hand weapons are filed under the main hand, but the ranking can place them in the off hand.
+    if (g === 'main' && r[6] === 'One-Hand' && !twoHand && !(current.off ?? []).some(x => x.item === item)) {
+      const ranks = bisRank(gear, job, 'off', item)
+      if (ranks) ranked.push({...rankedRow, group: 'off', ranks, diff: baseBySlot.off ? itemLevel - baseBySlot.off : null})
+    }
     const bestRank = bis ? Math.min(...Object.values(bis)) : 99
     const candidates = bySlot[g] ??= []
     // A BiS rank is evidence in itself, so a missing source only decides within one rank.
@@ -687,18 +735,29 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     slots.push({...(preRaid ? {group: g} : {}), slot: zh ? SLOT_ZH[g] : g, current: current[g] || [], ...ownedInSlot(g), upgrades: preRaid ? list : list.map(({_rank, _unsourced, ...x}) => x)})
   }
 
-  // Chain progress and pickup place for the quest rewards shown (at most 20 chains).
+  // Chain progress and pickup place for the quest rewards shown.
   const chains = {}
-  if (!preRaid && db?.quests) {
-    const quests = [...new Set(slots.flatMap(s => s.upgrades.map(u => u.quest)).filter(Boolean))].slice(0, 20)
-    for (const q of quests) {
+  const loadChains = quests => {
+    if (preRaid || !db?.quests) return chains
+    for (const q of new Set(quests.filter(Boolean))) {
+      if (Object.keys(chains).length >= MAX_CHAINS) break
+      if (chains[q]) continue
       const c = questChain(db, snapshot, live, {id, quest: String(q), lang: args.lang}, now, defaultId)
       if (!c?.steps) continue
       const nx = c.next?.[0]
       chains[q] = {...classicOrigin, name: c.target?.name, done: c.doneCount, steps: c.stepCount,
         next: nx ? {quest: nx.quest, name: nx.name, state: nx.state, pickUpFrom: nx.pickUpFrom, turnInTo: nx.turnInTo} : null}
     }
+    return chains
   }
+  // The table's quests come first: it is the part every reader sees.
+  const rankSlots = gear.rank?.[String(job).toLowerCase()]
+  const active = activeSpecs(liveChar, job).filter(spec => rankSlots?.[spec])
+  const bis = rankSlots && !preRaid && rewardQuests === null ? bisFor(ranked, twoHand,
+    g => (active.length ? active : Object.keys(rankSlots)).some(spec => RANK_KEY[g].some(key => rankSlots[spec][key]?.length)),
+    active.length ? active : null, loadChains, {version: gear.version, src: 'DungeonsForeverGear', as_of: gear.as_of ?? null}) : null
+  loadChains(slots.flatMap(s => s.upgrades.map(u => u.quest)))
+  for (const s of slots) for (const u of s.upgrades) addZoneBonus(u)
   for (const s of slots) for (const u of s.upgrades) if (chains[u.quest]) u.chain = chains[u.quest]
 
   const upgradesFound = slots.reduce((sum, row) => sum + row.upgrades.length, 0)
@@ -706,7 +765,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     character: id, class: job, level, maxRequiredLevel: maxReq,
     ...(preRaid ? {} : {upgradesFound, ...(upgradesFound ? {} : {upgradeReason: noUpgrades(skipped)})}), ...(eq.source.src === 'armory' ? {status: 'known'} : {}),
     ...(where ? {where} : {}), ...(kind ? {source: kind} : {}),
-    enchants, slots, ...(sets.length ? {sets} : {}),
+    ...(bis ? {bis} : {}), enchants, slots, ...(sets.length ? {sets} : {}),
     sources: {
       equipment: eq.source,
       ...inventorySources,

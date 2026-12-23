@@ -5,6 +5,7 @@ import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
+import {reviewFight, reviewGroup} from './combat-review.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -123,7 +124,19 @@ function macroReferences(body) {
   })
 }
 
-function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) {
+// The newest recorded fight in which the player used each spell, keyed by spell family.
+function recentCasts(encounters, familyOf) {
+  const casts = new Map()
+  for (const e of [...encounters].sort((a, b) => b.eventTime - a.eventTime)) {
+    for (const a of [...e.casts?.abilities ?? [], ...(e.abilities ?? []).filter(row => !row.pet)]) {
+      const family = familyOf(a)
+      if (!casts.has(family)) casts.set(family, e.eventTime)
+    }
+  }
+  return casts
+}
+
+function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, encounters}) {
   const sections = c?.sections || {}
   const bars = sections.actionbars?.data?.slots
   const macros = sections.macros?.data?.items
@@ -207,14 +220,22 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear}) 
   const triggeredByBoundShot = [...using].some(id => HUNTER_SHOTS.has(id))
   const pet = readinessObservation('pet', characterState(live, id, now), char, observedPet)
   const covered = id => using.has(id) || (id === 75 && triggeredByBoundShot) || (id === 883 && pet?.present === true)
+  const casts = recentCasts(encounters, a => families.get(a.id)?.ids[0] ?? labels.get(normalized(a.name))?.ids[0] ??
+    observed.get(a.id) ?? knownNames.get(normalized(a.name)) ?? a.id)
+  const offBars = [...recommended].filter(id => known.has(id) && !covered(id))
+  const spellRow = id => ({id: known.get(id).id, name: name(id, known.get(id).name)})
+  const castAnyway = offBars.filter(id => casts.has(id)).slice(0, 20).map(id => ({...spellRow(id),
+    lastCastAt: iso(casts.get(id)), src: 'Combat log/encounters', as_of: iso(casts.get(id))}))
   return {...out, status: 'known', spec, sources: {spellbook: asOf(c, 'spellbook'), bars: asOf(c, 'actionbars'),
     macros: asOf(c, 'macros'), knowledge: snapshot?.knowledge?.sources?.DungeonsForeverClass ?? null},
     learned: known.size, occupiedSlots: bars.length, macroCount: macros?.length ?? null,
     ...(hunter && known.has(75) ? {autoShot: {bound: using.has(75), triggeredByBoundShot}} : {}),
     ...(hunter ? {} : {classNote: 'Missing and unlearned ability checks cover Hunters only. Action bars, macros and ranks are audited for every class.'}),
-    missing: [...recommended].filter(id => known.has(id) && !covered(id))
-      .map(id => ({id: known.get(id).id, name: name(id, known.get(id).name)})).slice(0, 20),
-    unlearned: [...recommended].filter(id => families.has(id) && !known.has(id))
+    missing: offBars.filter(id => !casts.has(id)).map(spellRow).slice(0, 20),
+    ...(castAnyway.length ? {castRecentlyButNotSeenOnBars: castAnyway,
+      castRecentlyNote: 'The player cast these in recorded fights, so they are bound somewhere this capture cannot see, such as an unresolved macro. ' +
+        'They are not missing. lastCastAt is the end of the newest fight that used the spell.'} : {}),
+    unlearned: [...recommended].filter(id => families.has(id) && !known.has(id) && !casts.has(id))
       .map(id => ({id, ...classicOrigin, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
     lowerRank: lowerRank.slice(0, 20), unknownMacroSpells: unknownMacroSpells.slice(0, 20),
   }
@@ -465,7 +486,81 @@ function encounterSync({c, encounters, raid, args, now, db, base}) {
       : 'This fight is probably still syncing. Check again in about 30 s. Any earlier result is a different fight.')}
 }
 
-function combat({encounters, args, snapshot, base, db, c, now}) {
+// The addon stores one death twice when it reads the same game recap again. The copies carry the same hits,
+// within the 15 s the addon allows between a death and its recap. The first time is the death.
+function sameRecap(a, b) {
+  const [x, y] = [a.hits ?? [], b.hits ?? []]
+  const shared = Math.min(x.length, y.length)
+  return shared > 0 && Math.abs(a.at - b.at) <= 20 && x.slice(0, shared).every((hit, i) =>
+    ['id', 'spell', 'env', 'by', 'amount', 'overkill', 'hp'].every(k => (hit[k] ?? null) === (y[i][k] ?? null)) &&
+    Math.abs((hit.before ?? 0) - (y[i].before ?? 0)) < 0.2)
+}
+function uniqueDeaths(list) {
+  const kept = []
+  for (const death of [...list].sort((a, b) => a.at - b.at)) {
+    const i = kept.findIndex(row => sameRecap(row, death))
+    if (i < 0) kept.push(death)
+    else if ((death.hits?.length ?? 0) > kept[i].hits.length) kept[i] = {...kept[i], hits: death.hits}
+  }
+  return kept.reverse()
+}
+
+// Boss fights the addon or the log saw, without a measured encounter to review. Releasing outside or a reload during
+// a fight cuts its log short, and then the game reports no end: such a fight is known by its start, or by a boss death.
+const HISTORY_SECONDS = 14 * 86400
+const LONGEST_FIGHT = 1800
+function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope}) {
+  const seen = []
+  const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) &&
+    (e.kind === 'encounter' && e.data?.phase === 'end' || e.kind === 'bosskill'))
+    // An encounter end says more than the boss kill the client reports beside it.
+    .sort((a, b) => (a.kind === 'bosskill') - (b.kind === 'bosskill'))
+  const same = (a, b) => (a.id === b.id || (a.name && a.name === b.name)) && Math.abs(a.at - b.at) <= 60
+  for (const e of events) {
+    const fight = {id: e.data.id, name: e.data.name, instance: e.data.instance, at: e.eventTime,
+      success: e.kind === 'bosskill' ? true : e.data.success, logged: [e.source, ...e.alsoSeenIn ?? []].includes('combatlog')}
+    if (!seen.some(row => same(row, fight))) seen.push(fight)
+  }
+  const end = c?.encounterEnd
+  if (end && !seen.some(row => same(row, end))) seen.push({...end})
+  const starts = (c?.events ?? []).filter(e => e.kind === 'encounter' && e.data?.phase === 'start' && Number.isFinite(e.eventTime))
+    .map(e => ({id: e.data.id, name: e.data.name, instance: e.data.instance, at: e.eventTime})).sort((a, b) => a.at - b.at)
+  starts.forEach((start, i) => {
+    const next = starts.slice(i + 1).find(row => row.id === start.id && row.at - start.at > 5)
+    const until = Math.min(next?.at ?? Infinity, start.at + LONGEST_FIGHT)
+    if (until > now || seen.some(row => row.id === start.id && Math.abs(row.at - start.at) <= 5 || row.id === start.id && row.at > start.at && row.at <= until)) return
+    seen.push({...start, until, cut: true})
+  })
+  const during = (fight, at) => at >= (fight.start ?? fight.at) - 5 && at <= (fight.cut ? fight.until : fight.eventTime ?? fight.at) + 60 ||
+    !fight.start && !fight.cut && at <= fight.at && fight.at - at < LONGEST_FIGHT
+  for (const death of uniqueDeaths((c?.sections?.deaths?.data?.list ?? []).filter(d => d.at > 0))) {
+    if (death.boss !== true || !death.instance || [...encounters, ...measured, ...seen].some(f => during(f, death.at))) continue
+    seen.push({name: death.hits?.find(hit => hit.by)?.by, instance: death.instance, at: death.at, died: true, cut: true, until: death.at})
+  }
+  const newest = Math.max(latestMeasuredAt, ...measured.map(e => e.eventTime))
+  const client = c?.client
+  const rows = seen.filter(f => f.at > now - HISTORY_SECONDS && f.at <= now + 2 && !blockedInstance(f.instance) && inScope(f.instance) &&
+    // The sync notice already covers a fight that ended moments ago.
+    !(base.encounterSync?.status === 'syncing' && Math.abs(Date.parse(base.encounterSync.endedAt) / 1000 - f.at) <= 2) &&
+    ![...encounters, ...measured].some(e => same({id: e.id, name: e.encounter, at: f.cut ? e.start : e.eventTime}, f)))
+    .sort((a, b) => b.at - a.at).slice(0, 5).map(f => {
+      const loggingOn = client?.data?.combatLogging === true && client.eventTime <= f.at && f.at - client.eventTime < 12 * 3600
+      const [reasonCode, reason] = f.cut ? ['cut_short', 'The record stopped before the fight ended. This happens when the player releases outside, disconnects or reloads during the fight. Staying in the instance until the boss resets keeps the next one complete.']
+        : f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity. Releasing outside, disconnecting or reloading during the fight causes this.']
+        : loggingOn ? ['log_incomplete', `Combat logging was on at ${iso(client.eventTime)}, so the log was probably turned off later, incomplete or not read yet.`]
+          : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.']
+      return {boss: f.name ? bossName({encounter: f.name}) : bossName(encounters.find(e => e.id === f.id) ?? {encounter: null}),
+        ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}),
+        ...(f.died ? {diedAt: iso(f.at), bossBasis: 'the source of the killing hit'} : f.cut ? {startedAt: iso(f.at)} : {endedAt: iso(f.at)}),
+        ...(typeof f.success === 'boolean' ? {success: f.success} : {}), newerThanLastMeasured: f.at > newest, reasonCode, reason,
+        src: f.logged ? 'combatlog/encounter' : 'ForeverLink/encounter'}
+    })
+  return rows.length ? {unrecorded: rows, unrecordedNote: 'Boss fights that were seen but not measured, newest first. ' +
+    (rows.some(f => f.newerThanLastMeasured) ? 'At least one is newer than every measured fight, so the newest measured fight is not the last one played.'
+      : 'All are older than the newest measured fight.')} : {}
+}
+
+function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const spellNames = {}
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
@@ -474,9 +569,10 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
   const excluded = blockedInstance(args.instance)
   if (excluded) return {...base, ...unavailableInstance(excluded), encounters: []}
   const instance = r => args.lang === 'en' ? placeName(db, r.instance, r.instanceID, 'instances') : r.instance
-  const rows = encounters.filter(r => !blockedInstance(r.instance) &&
-    (!term || [r.instance, instance(r)].some(n => instanceKey(n).includes(term)) ||
-      (requested && instanceInfo(r.instance)?.name === requested.name)))
+  const inScope = (name, r = {instance: name}) => !term || [name, instance(r)].some(n => instanceKey(n).includes(term)) ||
+    (requested && instanceInfo(name)?.name === requested.name)
+  const available = encounters.filter(r => !blockedInstance(r.instance))
+  const rows = available.filter(r => inScope(r.instance, r))
     .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
@@ -486,8 +582,8 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
   const recentKnown = recentDamageTaken?.status === 'known'
   // The client's own death recap, so trash and open-world deaths are covered too. Newest first.
   const recap = c?.sections?.deaths
-  const recentDeaths = (recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
-    (!term || instanceKey(d.instance ?? d.zone).includes(term) || (requested && instanceInfo(d.instance)?.name === requested.name)))
+  const recentDeaths = uniqueDeaths((recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
+    (!term || instanceKey(d.instance ?? d.zone).includes(term) || (requested && instanceInfo(d.instance)?.name === requested.name))))
     .slice(0, 5).map(({at, hits, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
       secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
       ...(id ? {spellId: id} : {}), what: (id && named({id, name: spell}).name) || spell || env || 'Melee',
@@ -498,16 +594,25 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
     : addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length
+  const bossName = r => (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter
+  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName, inScope: name => inScope(name)})
+  // Stored rows carry no key. This is how the companion builds it, and what the group view returns.
+  const keyOf = r => r.key ?? `${r.id}:${r.difficulty}:${Math.round(r.start * 1000)}`
+  const fight = typeof args.encounter === 'string' && args.encounter ? available.find(r => keyOf(r) === args.encounter) : rows[0]
+  const families = new Map((snapshot?.knowledge?.spells ?? []).flatMap(row => row.ids.map(id => [id, row.ids[0]])))
+  const review = !fight ? null : reviewFight(fight, available, {named, bossName,
+    job: String(c?.sections?.player?.data?.class ?? char?.job ?? '').toUpperCase(), familyOf: a => families.get(a.id) ?? (normalized(a.name) || a.id)})
   return {...base, ...deathInfo, status: known ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? recentDeaths[0]?.diedAt ?? null,
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
     ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
     ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
       const {manaReason, raid: _raid, ...rest} = r
       const threat = r.threat ?? (r === match
         ? {maxPct: pending.maxPct, aggroCount: pending.aggroCount, samples: pending.samples} : null)
-      return {...rest, encounter: (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter,
+      return {...rest, encounter: bossName(r),
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
         abilities: r.abilities.map(named),
@@ -520,7 +625,7 @@ function combat({encounters, args, snapshot, base, db, c, now}) {
   }
 }
 
-function raidView({raid, args, snapshot, base, db}) {
+function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
   const spellNames = {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
@@ -530,15 +635,24 @@ function raidView({raid, args, snapshot, base, db}) {
   const others = rows.filter(r => r !== chosen).slice(0, 5).map(r => ({key: r.key, encounter: bossName(r), endedAt: iso(r.eventTime),
     success: r.success ?? null}))
   function bossName(r) { return (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter }
+  // Asking for one encounter by key cannot be mistaken for asking about the last one.
+  const missed = args.encounter || args.offset > 0 ? {} : unrecordedFights({c, encounters, measured: raid?.encounters ?? [],
+    latestMeasuredAt: raid?.latestCombatAt ?? 0, args, now, base, db, bossName, inScope: () => true})
+  // Older fights may have a personal record that this view did not load.
+  if (missed.unrecorded) missed.unrecorded = missed.unrecorded.filter(f => f.newerThanLastMeasured)
+  if (!missed.unrecorded?.length) { delete missed.unrecorded; delete missed.unrecordedNote }
   if (!chosen) {
-    return {...base, status: 'unknown', as_of: null, players: [], otherEncounters: others,
+    return {...base, status: 'unknown', as_of: null, players: [], ...missed, otherEncounters: others,
       reason: args.encounter ? 'No group breakdown with that encounter key in the last 14 days.'
         : 'No group breakdown yet. It needs a boss encounter in a party or raid, with combat logging on and the companion running.'}
   }
   const {raid: section, duration} = chosen
-  const recorded = Object.fromEntries((section.spells ?? []).map(([id, name]) => [id, name]))
-  const spell = id => id === null || id === undefined ? null
-    : (args.lang === 'en' ? english(spellNames[id], db?.names?.spells?.[id]) : spellNames[id]) || recorded[id] || null
+  const spellIn = row => {
+    const recorded = Object.fromEntries(row.raid.spells ?? [])
+    return id => id === null || id === undefined ? null
+      : (args.lang === 'en' ? english(spellNames[id], db?.names?.spells?.[id]) : spellNames[id]) || recorded[id] || null
+  }
+  const spell = spellIn(chosen)
   const rate = amount => Math.round((amount ?? 0) / duration * 10) / 10
   const ordered = [...section.players].sort((a, b) =>
     ((b.damage ?? 0) + (b.petDamage ?? 0)) - ((a.damage ?? 0) + (a.petDamage ?? 0)) || (b.healing ?? 0) - (a.healing ?? 0))
@@ -558,6 +672,7 @@ function raidView({raid, args, snapshot, base, db}) {
   const healing = totals.healing ?? 0, overheal = totals.overheal ?? 0
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const page = players.slice(offset, offset + RAID_PAGE)
+  const review = offset ? null : reviewGroup(chosen, rows, {spellIn, nameOf: p => players[ordered.indexOf(p)].name})
   return {...base, status: 'known', as_of: iso(chosen.eventTime), anonymous,
     encounter: {key: chosen.key, name: bossName(chosen),
       instance: args.lang === 'en' ? placeName(db, chosen.instance, chosen.instanceID, 'instances') : chosen.instance,
@@ -565,7 +680,7 @@ function raidView({raid, args, snapshot, base, db}) {
     totals: {players: players.length, damage: totals.damage ?? 0, dps: rate(totals.damage), healing, hps: rate(healing),
       overheal, overhealPct: healing + overheal ? Math.round(overheal * 1000 / (healing + overheal)) / 10 : 0,
       absorbs: totals.absorbs ?? 0, deaths: totals.deaths ?? deaths.length, unattributedPetDamage: totals.unattributedPetDamage ?? 0},
-    pace: section.pace ?? null, deaths,
+    ...missed, ...(review ? {review} : {}), pace: section.pace ?? null, deaths,
     avoidable: (section.abilities ?? []).map(([id, damage, hits, members]) => ({spellId: id, spell: spell(id), damage, hits, members})),
     fieldGuide: RAID_FIELD_GUIDE,
     players: page, playersShown: [offset, offset + page.length],

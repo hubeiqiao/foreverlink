@@ -1,4 +1,5 @@
-import {fullScan, priceBook, recipeSets} from './live-tools.mjs'
+import {callTool} from './mcp-core.mjs'
+import {flipItems, fullScan, priceBook, recipeSets} from './live-tools.mjs'
 import {factMarketLimits} from './forever-facts.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
 import {enchantPriceRequest} from './enchant-options.mjs'
@@ -7,7 +8,7 @@ import {sellQuery} from './sell-recommendations.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup, referenceScope} from './reference-prices.mjs'
 import {
   AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_CREDIT, PUBLIC_AUCTION_SOURCE,
-  auctionDemand, auctionScanSample, unpackAuctionSummary, validAuctionItem,
+  auctionDemand, auctionScanSample, matchOwnScan, unpackAuctionSummary, validAuctionItem,
 } from './public-auctions.mjs'
 import {CN_AUCTION_CREDIT, CN_AUCTION_MAX_AGE, CN_AUCTION_SOURCE, CN_AUCTION_STALE, wuxianAuctionDemand,
   wuxianAuctionSlot} from './wuxian-auctions.mjs'
@@ -177,14 +178,14 @@ async function withListedGear(query, result, input, char, live, region, faction,
   return query.render(query.rank({prices, absent, at: observedAt / 1000, complete: !cn && market.complete, stamp}))
 }
 
-export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate) {
+export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate, options) {
   const char = input.snapshot?.characters?.[0]
   const live = input.live?.characters?.[input.owner]
   const region = input.snapshot?.region || input.live?.region || armory?.link?.region
   const faction = live?.sections?.player?.data?.faction ?? char?.faction ?? armory?.result?.data?.faction
   const query = sellQuery(result)
   const research = {news: input.news, marketRegion: region?.toUpperCase(), referencePrices: input.referencePrices, inspectCandidate}
-  const reportOnly = async () => query ? query.render(await query.rank([], now, research)) : result
+  const reportOnly = async () => query ? query.render(await query.rank([], now, {...research, requested: !!load})) : result
   if (!load) return reportOnly()
   const gear = preRaidQuery(result)
   if (gear) return withListedGear(gear, result, input, char, live, region, faction, load, now)
@@ -209,16 +210,23 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   const days = name === 'price_history' ? Math.max(1, Math.min(60, Number.isFinite(args.days) ? Math.floor(args.days) : 14)) : 0
   const scans = Object.fromEntries(['faction', 'neutral'].map(house => [house, fullScan(live, input.snapshot, char, house)]))
   // Rank every eligible item before selecting the small public display block.
+  const flips = name === 'vendor_flips'
   let quotes
   try {
-    quotes = await load({keys, items: query?.ids ?? items, days, owner: input.owner, market: char?.auctionMarket,
-      ...(query ? {sell: true} : {}),
+    quotes = await load({keys, items: query?.ids ?? (flips ? flipItems(input.live, input.snapshot, {...args, id: args.id ?? input.owner}, now / 1000) : items), days, owner: input.owner, market: char?.auctionMarket,
+      ...(query || flips ? {sell: true} : {}),
       scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
   } catch (error) {
-    if (!query) throw error
-    return reportOnly()
+    if (!query && !flips) throw error
+    quotes = []
   }
-  const sell = query ? await query.rank(quotes, now, research) : null
+  quotes = quotes.map(market => matchOwnScan(market, scans[market.house]))
+  // The first answer used saved scans only. Check every candidate again against the newest view of each house.
+  if (flips) {
+    result = callTool(name, args, {...input, auctionMarkets: quotes}, now / 1000, options)
+    items = resultItems(name, args, result.structuredContent, live, char)
+  }
+  const sell = query ? await query.rank(quotes, now, {...research, requested: true}) : null
   if (sell) items = [...new Set([...sell.items.map(row => row.item), ...items])].slice(0, AUCTION_ITEM_LIMIT)
   const sources = []
   let tsmUsed = false, historyUsed = false
@@ -235,7 +243,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
     let compared = 0, agreed = 0
     for (const item of items) {
       const summary = market.current[item]
-      const history = !sell && market.history?.[item]
+      const history = days > 0 && market.history?.[item]
       if (!summary && !history) continue
       const values = summary ? unpackAuctionSummary(summary) : null
       const soldPerDay = market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null

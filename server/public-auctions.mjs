@@ -196,6 +196,25 @@ export function detectAuctionHouse(scan, candidates) {
   return best?.share >= (complete ? .60 : .75) && best.share - (next?.share ?? 0) + 1e-12 >= .15 ? best.key : null
 }
 
+// The player's own scan can also identify an assumed house later, when it is too old for the detection above: most
+// lowest prices still agree. Detection compares every candidate house, so this asks for a closer match on one.
+const MATCH_TOLERANCE = 0.05
+const MATCH_SHARE = 0.6
+export const MATCHED_SELECTION = 'matched to your scan'
+export function matchOwnScan(market, scan) {
+  if (market.selection !== 'assumed' || !scan) return market
+  let compared = 0, agreed = 0
+  const compare = (item, low) => {
+    const listed = market.current[item]?.[0]
+    if (!(low > 0 && listed > 0)) return
+    compared++
+    if (Math.abs(listed - low) <= low * MATCH_TOLERANCE) agreed++
+  }
+  for (const [item, row] of Object.entries(scan.prices ?? {})) if (row.length > 2) compare(item, row[0])
+  for (const [item, low] of scan.items ?? []) compare(item, low)
+  return compared >= minimumOverlap && agreed >= compared * MATCH_SHARE ? {...market, selection: MATCHED_SELECTION} : market
+}
+
 export function auctionTargets(rows, now) {
   return rows.filter(row => (row.demandAt > now - AUCTION_MAX_AGE ||
     (row.probeAt > now - AUCTION_STALE && !(Math.abs(row.probeAt - row.observedAt) <= AUCTION_STALE))) &&

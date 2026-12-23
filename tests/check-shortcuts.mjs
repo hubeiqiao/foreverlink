@@ -20,18 +20,22 @@ async function read(name, args, client) {
   assert.equal(error, undefined, error?.message)
   const {followUp} = result.structuredContent
   assert.ok(followUp, name + '/' + args.view)
-  assert.ok(Buffer.byteLength(JSON.stringify(followUp)) < 1024)
+  assert.ok(Buffer.byteLength(JSON.stringify(followUp)) < 1536)
   assert.deepEqual(JSON.parse(result.content[0].text).followUp, followUp)
-  const {endWith, guide} = followUp
-  assert.ok(endWith.length === 2 || endWith.length === 3)
+  const {endWith, guide, how} = followUp
+  const resolved = resolveTool(name, args)
+  // The character overview is where a new player learns what to ask, so it lists all five scenarios.
+  assert.ok(['summary', 'whoami'].includes(resolved) ? endWith.length === 5 : endWith.length === 2 || endWith.length === 3)
   assert.equal(new Set(endWith.map(label => label.slice(3))).size, endWith.length)
   endWith.forEach((label, i) => assert.ok(label.startsWith((i + 1) + '. ') && label.length > 3))
-  const entry = ['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'].includes(resolveTool(name, args)) ||
+  const entry = ['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'].includes(resolved) ||
     name === 'character_card'
-  assert.deepEqual(Object.keys(followUp).sort(), entry ? ['endWith', 'guide'] : ['endWith'], name + '/' + args.view)
+  const scenario = ['craft_plan', 'vendor_flips', 'my_combat', 'raid_combat', 'gear_upgrades'].includes(resolved)
+  assert.deepEqual(Object.keys(followUp).sort(), ['endWith', entry && 'guide', scenario && 'how'].filter(Boolean), name + '/' + args.view)
+  if (scenario) assert.ok(Buffer.byteLength(how) < 500, 'a playbook must fit in 499 UTF-8 bytes')
   if (entry) {
     assert.match(guide, /digit/i)
-    assert.ok(Buffer.byteLength(guide) < 500, 'entry guide must fit in 499 UTF-8 bytes')
+    assert.ok(Buffer.byteLength(guide) < 640, 'entry guide must fit in 639 UTF-8 bytes')
   }
   return result.structuredContent
 }
@@ -52,11 +56,14 @@ test('the four client identities get the same response guidance without advertis
 })
 
 test('whole-message shortcuts point to real views and keep market research in evidence order', async () => {
-  const {followUp: {guide}} = await read('economy', {view: 'craft'})
-  assert.match(guide, /end with 2[–-]3 numbered.*lone digit.*last menu/i)
+  const {followUp: {guide, how}} = await read('economy', {view: 'craft'})
+  assert.match(guide, /end with the endWith menu, numbered.*lone digit.*last menu/i)
   assert.match(guide, /whole message.*choice.*once/i)
   for (const [aliases, tool, view, resolved] of [
-    ['卖什么|市场|market', 'economy', 'craft', 'craft_plan'],
+    ['卖什么|市场|market|sell', 'economy', 'craft', 'craft_plan'],
+    ['倒卖|flip', 'economy', 'flips', 'vendor_flips'],
+    ['提升|improve', 'equipment', 'upgrades', 'gear_upgrades'],
+    ['灭团|wipe', 'combat', 'group', 'raid_combat'],
     ['今天做什么|today', 'journal', 'next', 'next_steps'],
     ['角色|me', 'character_card', 'overview', 'summary'],
     ['团本|raid', 'character_card', 'raid', 'raid_ready'],
@@ -64,14 +71,16 @@ test('whole-message shortcuts point to real views and keep market research in ev
     assert.ok(guide.includes(aliases + ' → ' + tool + ' ' + JSON.stringify({view})), aliases)
     assert.equal(resolveTool(tool, {view}), resolved)
   }
+  assert.ok(guide.includes('复盘|review → combat {"view":"encounters","limit":5}'))
+  assert.equal(resolveTool('combat', {view: 'encounters'}), 'my_combat')
   assert.equal(resolveTool('journal', {view: 'news'}), 'official_news')
-  assert.match(guide, /craft.*no filters.*journal \{"view":"news"\}.*Blizzard.*community web search.*if available/i)
-  assert.match(guide, /no player data/i)
-  assert.match(guide, /stable picks.*7-day.*opportunities.*risks/i)
-  assert.match(guide, /source.*as_of.*missing/i)
+  assert.match(guide, /craft.*no filters/i)
+  assert.match(how, /journal \{"view":"news"\}.*Blizzard.*community web search.*if available/i)
+  assert.match(how, /no player data/i)
+  assert.match(how, /stable picks.*7-day.*opportunities.*risks/i)
+  assert.match(how, /source.*as_of.*missing/i)
   const news = await read('journal', {view: 'news'})
   assert.equal(news.followUp.guide, guide)
-  assert.ok(news.followUp.endWith.every(label => !label.includes('Research what to sell')))
 })
 
 test('localized choices survive aliases and pagination without replacing the quest chain next field', async () => {

@@ -1,4 +1,4 @@
-local addonName = ...
+local addonName, addon = ...
 local name = "ForeverLink"
 local modern = Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory
 if not modern and not InterfaceOptions_AddCategory then return end
@@ -62,7 +62,27 @@ url:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 hint:SetPoint("LEFT", url, "RIGHT", 10, 0)
 hint:SetText(t.copy)
-label("GameFontHighlightSmall", t.feedback, url, 14)
+local feedback = label("GameFontHighlightSmall", t.feedback, url, 14)
+
+-- Each box reads its setting when the panel opens, because a chat link can change it too.
+local above = feedback
+for _, row in ipairs({
+  { "combatLogEnabled", zh = "进地下城和团本自动打开战斗记录", en = "Turn on combat logging in dungeons and raids" },
+  { "hintsEnabled", zh = "在聊天里提示可以问 AI 的问题", en = "Suggest questions for your AI in chat" },
+}) do
+  local setting = type(addon) == "table" and addon[row[1]]
+  if setting then
+    local box = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    box:SetSize(26, 26)
+    box:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, above == feedback and -16 or -4)
+    box:SetScript("OnShow", function(self) self:SetChecked(setting() and true or false) end)
+    box:SetScript("OnClick", function(self) setting(self:GetChecked() and true or false) end)
+    local text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    text:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    text:SetText(row[t.lang])
+    above = box
+  end
+end
 
 local category
 if modern then

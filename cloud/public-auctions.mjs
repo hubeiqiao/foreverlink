@@ -298,16 +298,22 @@ export class PublicAuctionMarket extends DurableObject {
     }
     if (mode) {
       // A whole recipe book would otherwise issue a SQL query per product and
-      // reagent. Read each cached shard once for the last three hourly intervals.
+      // reagent. Read each cached shard once for the last three hourly intervals
+      // and the closing snapshot of each of the previous seven days.
       const ids = new Set(wanted)
-      for (const {observed, data} of sql.exec(`SELECT observed, data FROM auction_summaries
-          WHERE observed IN (SELECT observed FROM auction_snapshots ORDER BY observed DESC LIMIT 4)
-          ORDER BY observed`)) {
+      const recent = sql.exec('SELECT observed FROM auction_snapshots ORDER BY observed DESC LIMIT 4').toArray().at(-1).observed
+      const today = Math.floor(now / AUCTION_DAY)
+      for (const {observed, daily, data} of sql.exec(`SELECT v.observed, s.daily, v.data FROM auction_summaries v
+          JOIN auction_snapshots s ON s.observed = v.observed
+          WHERE s.observed >= ? OR (s.daily = 1 AND s.observed >= ?)
+          ORDER BY v.observed`, recent, (today - 7) * AUCTION_DAY)) {
         for (const [id, summary] of JSON.parse(data)) {
           if (!ids.has(id)) continue
           if (observed === latest.observed) current[id] = summary
-          const series = history[id] ??= {hourly: []}
-          series.hourly.push([observed, ...summary])
+          const series = history[id] ??= {hourly: [], daily: []}
+          if (observed >= recent) series.hourly.push([observed, ...summary])
+          // The wide read crosses two object calls. Send only the day, p25 and units.
+          if (daily && summary[1] > 0) series.daily.push([Math.floor(observed / AUCTION_DAY), summary[1], summary[3]])
         }
       }
       return {observedAt, fetchedAt: latest.fetched, current, history, complete: true}

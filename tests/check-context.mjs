@@ -7,7 +7,7 @@ const now = 1800000000
 const asOf = new Date((now - 1) * 1000).toISOString()
 const id = 'test-owner'
 const snapshot = {
-  characters: [{id, job: 'HUNTER', level: 60, race: 'Human', faction: 'Alliance', market: 'm',
+  characters: [{id, job: 'HUNTER', level: 60, race: 'Human', faction: 'Alliance', market: 'm', postingAccount: 'posts',
     equipment: [{slot: 1, id: 10}], copper: 1000, questieCompleted: [7], context: {
       saved_at: {ledger: asOf, bindings: asOf, attune: asOf, runs: asOf},
       money: 2500,
@@ -23,6 +23,8 @@ const snapshot = {
       reputation: [{id: 529, name: 'Argent Dawn', standing: 4, min: 0, max: 3000, value: 1000}],
     }}, {id: 'test-alt', copper: 9999}],
   goals: {gold_target_copper: 10000, priorities: ['rep', 'gold', 'gear']},
+  // The client may report a stack per unit or in total. The own post settles it.
+  auctionPostings: {posts: {25: [[now-600, 80, 2]]}},
   auctionItems: {itemNames: {25: 'Cloth', 26: 'Vendor trash', 12219: 'Unadorned Seal of Ascension'},
     itemNamesZh: {25: '布'}, vendor: {26: [5]}},
   markets: {m: {25: {copper: 50, scanDay: new Date(now * 1000).toISOString().slice(0, 10)}}},

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.53"
+local VERSION = "0.4.54"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line (whisper sink uses 200)
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -1852,7 +1852,7 @@ local function emitAuctionPending(at)
   local lots = {}
   for _, row in ipairs(chardb.auctionLots or {}) do
     if items[row.item] or names[row.name] then
-      lots[#lots + 1] = {item = row.item, name = row.name, quantity = row.quantity, buyout = row.buyout,
+      lots[#lots + 1] = {item = row.item, name = row.name, quantity = row.quantity, buyout = row.total and row.buyout or nil,
         house = row.house, at = row.firstSeen or row.at, lastSeenAt = row.at}
     end
   end
@@ -1900,6 +1900,57 @@ local function modernOwned()
     and C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo
 end
 
+-- An active auction's buyoutAmount is one item's price on the current client, while a sold row carries
+-- the total. No field says which, so compare it with a price known for one item: the player's last post,
+-- then the lowest listing. Returns the total and the unit price, or the raw number and nil if it stays unclear.
+-- These live on the frame because this file is close to Lua's limit of 200 locals.
+function frame.auctionPrice(item, quantity, raw)
+  if quantity == 1 or raw == 0 then return raw, raw end
+  local posts = type(AUCTIONATOR_POSTING_HISTORY) == "table" and AUCTIONATOR_POSTING_HISTORY[tostring(item)]
+  local last = type(posts) == "table" and posts[#posts]
+  local prices = Auctionator and Auctionator.API and Auctionator.API.v1
+  for _, one in ipairs({chardb.postedPrices and chardb.postedPrices[item] or 0, type(last) == "table" and last.price or 0,
+    prices and api(prices.GetAuctionPriceByItemID, ADDON_NAME, item) or 0}) do
+    if type(one) == "number" and one > 0 then
+      local asUnit, asTotal = math.abs(math.log(raw / one)), math.abs(math.log(raw / quantity / one))
+      local near = math.min(asUnit, asTotal)
+      -- One reading must be within three times the known price and clearly closer than the other.
+      if near <= math.log(3) and near * 2 <= math.max(asUnit, asTotal) then
+        if asUnit < asTotal then return raw * quantity, raw end
+        return raw, math.floor(raw / quantity + 0.5)
+      end
+    end
+  end
+  return raw, nil
+end
+
+-- Rows saved by 0.4.53 and earlier divided every buyout by the stack size. Read them again.
+function frame.repriceAuctions()
+  for _, lot in ipairs(chardb.auctionLots or {}) do
+    if not lot.total and lot.buyout then
+      lot.buyout, lot.unitBuyout = frame.auctionPrice(lot.item, lot.quantity, lot.buyout)
+      lot.total = lot.unitBuyout ~= nil or nil
+    end
+  end
+  if chardb.auctionsRepriced then return end
+  chardb.auctionsRepriced = true
+  for _, house in pairs(chardb.auctions or {}) do
+    for _, row in ipairs(house.items or {}) do
+      if row.buyout then row.buyout, row.unitBuyout = frame.auctionPrice(row.item, row.quantity, row.buyout) end
+    end
+  end
+end
+
+function frame.watchPosts()
+  if not (hooksecurefunc and C_AuctionHouse and C_AuctionHouse.PostCommodity) then return end
+  hooksecurefunc(C_AuctionHouse, "PostCommodity", function(location, _, _, unitPrice)
+    local id = api(C_Item and C_Item.GetItemID, location)
+    if type(id) ~= "number" or type(unitPrice) ~= "number" then return end
+    chardb.postedPrices = chardb.postedPrices or {}
+    chardb.postedPrices[id] = unitPrice
+  end)
+end
+
 local function readOwned(event)
   local modern = not not modernOwned()
   if not openAuction or event ~= (modern and "OWNED_AUCTIONS_UPDATED" or "AUCTION_OWNED_LIST_UPDATE") then return end
@@ -1913,7 +1964,6 @@ local function readOwned(event)
       if not (info and info.itemKey) then return end -- incomplete cache, wait for the next update
       soldRow = info.status == (statuses and statuses.Sold or 1)
       active = info.status == (statuses and statuses.Active or 0)
-      -- buyoutAmount covers the whole auction on this client, as the legacy total does.
       id, quantity, buyout, bid, auctionID = info.itemKey.itemID, info.quantity, info.buyoutAmount, info.bidAmount, info.auctionID
       name = auctionItemName(id)
       local seconds = info.timeLeftSeconds
@@ -1930,8 +1980,9 @@ local function readOwned(event)
     if active and quantity > 0 then
       buyout = buyout or 0
       names[id] = isPlainString(name) and name or nil
-      items[#items + 1] = {item = id, quantity = quantity, buyout = buyout,
-        unitBuyout = math.floor(buyout / quantity + 0.5), timeLeft = bucket}
+      local total, unit = buyout, math.floor(buyout / quantity + 0.5)
+      if modern then total, unit = frame.auctionPrice(id, quantity, buyout) end
+      items[#items + 1] = {item = id, quantity = quantity, buyout = total, unitBuyout = unit, timeLeft = bucket}
     elseif soldRow and quantity > 0 then
       -- The winning bid takes precedence if the API also reports the original buyout.
       local gross = bid and bid > 0 and bid or (buyout and buyout > 0 and buyout or nil)
@@ -1943,13 +1994,14 @@ local function readOwned(event)
   table.sort(items, function(a, b)
     if a.item ~= b.item then return a.item < b.item end
     if a.quantity ~= b.quantity then return a.quantity < b.quantity end
-    if a.unitBuyout ~= b.unitBuyout then return a.unitBuyout < b.unitBuyout end
+    if a.buyout ~= b.buyout then return a.buyout < b.buyout end
     return (a.timeLeft or 0) < (b.timeLeft or 0)
   end)
+  frame.repriceAuctions()
   local houses = chardb.auctions or {}
   chardb.auctions = houses
   local lots, seen, previousLots = {}, {}, {}
-  local function lotKey(row, house) return table.concat({house, row.item, row.quantity, row.unitBuyout}, ":") end
+  local function lotKey(row, house) return table.concat({house, row.item, row.quantity, row.unitBuyout or "?" .. (row.buyout or 0)}, ":") end
   for _, row in ipairs(chardb.auctionLots or {}) do previousLots[lotKey(row, row.house)] = row end
   local function keep(row, house, observed)
     local key = lotKey(row, house)
@@ -1958,7 +2010,7 @@ local function readOwned(event)
     local old = previousLots[key]
     if old and old.at < at - LOT_LOOKBACK then old = nil end
     lots[#lots + 1] = {item = row.item, quantity = row.quantity, buyout = row.buyout, unitBuyout = row.unitBuyout,
-      house = house, at = observed, firstSeen = old and (old.firstSeen or old.at) or observed,
+      total = row.unitBuyout ~= nil or nil, house = house, at = observed, firstSeen = old and (old.firstSeen or old.at) or observed,
       name = row.name or names[row.item] or (old and old.name)}
   end
   for _, row in ipairs(items) do keep(row, sessionMarket, at) end
@@ -1980,8 +2032,9 @@ end
 local function resultHouse(row)
   local house, listedAt = "house-unknown", nil
   for _, lot in ipairs(chardb.auctionLots or {}) do
+    local listed = lot.buyout or lot.unitBuyout * lot.quantity
     if lot.at >= row.at - LOT_LOOKBACK and lot.item == row.item and lot.quantity == row.quantity
-      and (not row.gross or (lot.buyout or lot.unitBuyout * lot.quantity) == row.gross) then
+      and (not row.gross or listed == row.gross or (not lot.total and listed * lot.quantity == row.gross)) then
       if listedAt and house ~= lot.house then return "house-unknown" end
       house, listedAt = lot.house, math.max(listedAt or 0, lot.at)
     end
@@ -3913,17 +3966,51 @@ local function posTick()
   emit("pos", p)
 end
 
-local function setCombatLogging()
-  if not (db.combatlog and has("LoggingCombat") and has("IsInInstance")) then return end
+-- The client takes 5 LoggingCombat calls per 10 seconds, counted over every addon and /combatlog. Above that
+-- it returns nil and changes nothing. So call it only to switch, check each switch, and retry a refused one.
+local combatLog = {}
+function combatLog.read()
+  local on = api(C_ChatInfo and C_ChatInfo.IsLoggingCombat)
+  if type(on) ~= "boolean" then on = api(LoggingCombat) end
+  return on -- nil: unknown
+end
+
+function combatLog.update(recheck)
+  if not (has("LoggingCombat") and has("IsInInstance")) then return end
   local _, itype = api(IsInInstance)
   if type(itype) ~= "string" then return end
-  local want = itype == "party" or itype == "raid"
-  local ok, active = pcall(LoggingCombat)
-  if not ok then return end
-  if want and not active then
-    if pcall(LoggingCombat, true) then db.combatOwned = true end
-  elseif not want and db.combatOwned and active then
-    if pcall(LoggingCombat, false) then db.combatOwned = nil end
+  local want = db.combatlog and (itype == "party" or itype == "raid") or false
+  if (combatLog.settled == want or combatLog.retrying) and not recheck then return end
+  combatLog.settled = nil
+  if not want then combatLog.announce = nil end
+  if want or db.combatOwned then
+    local on = combatLog.read()
+    if on ~= nil and (on and true or false) ~= want then
+      on = api(LoggingCombat, want)
+      if on ~= nil and (on and true or false) == want then
+        db.combatOwned = want or nil
+        if want and combatLog.announce and type(addon) == "table" and addon.notice then addon.notice("logOn") end
+      end
+    elseif on == false then db.combatOwned = nil end
+    if on == nil then
+      if not combatLog.retrying and C_Timer and C_Timer.After then
+        combatLog.retrying = true
+        C_Timer.After(11, function() combatLog.retrying = nil; combatLog.update() end)
+      end
+      return
+    end
+    combatLog.announce = nil
+  end
+  combatLog.settled = want
+end
+
+if type(addon) == "table" then
+  function addon.combatLogEnabled(value)
+    if value ~= nil then
+      db.combatlog, combatLog.announce = value and true or false, value or nil
+      combatLog.update(true)
+    end
+    return db.combatlog
   end
 end
 
@@ -3960,7 +4047,7 @@ end
 -- Writes one marker per channel. The companion reports which log files received
 -- which marker and how late. The unpadded C_Log marker goes first; the padded one
 -- follows 10 s later, so its arrival time shows whether padding is needed.
-local function probe()
+local function probe(announce)
   local token = string.format("%s-%d", session, time())
   local function mark(name) return string.format("%s PROBE %s sink=%s t=%d", PREFIX, token, name, time()) end
   if C_Log and C_Log.LogMessage then pcall(C_Log.LogMessage, mark("clog-nopad")) end
@@ -3968,7 +4055,7 @@ local function probe()
   for _, name in ipairs({ "hiddenchat", "frame", "console" }) do writeLine(name, mark(name)) end
   if db.sinks.whisper then writeLine("whisper", mark("whisper")) end
   C_Timer.After(10, function() writeLine("clog", mark("clog-padded")) end)
-  print("|cff88ccffForeverLink|r probe sent: " .. token)
+  if announce then print("|cff88ccffForeverLink|r probe sent: " .. token) end
 end
 
 local function fullSync(skipAchievements)
@@ -3979,6 +4066,7 @@ local function fullSync(skipAchievements)
   end
   crafting.synced = true
   schedule("exploration", 2)
+  frame.repriceAuctions()
   if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
   if chardb.pendingAuctions then emitAuctionPending(time()) end
   if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
@@ -4091,6 +4179,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     db, chardb = ForeverLinkDB, ForeverLinkCharDB
     db.sinks = db.sinks or { clog = true }
     if db.combatlog == nil then db.combatlog = true end
+    pcall(frame.watchPosts)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
     local ok, registered = pcall(frame.RegisterUnitEvent, frame, "UNIT_SPELLCAST_SUCCEEDED", "player")
     if not ok or registered == false then
@@ -4117,14 +4206,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if db then hookHonorFrames() end
   elseif event == "PLAYER_ENTERING_WORLD" then
     crafting.synced = nil
-    setCombatLogging()
+    combatLog.update(true)
     hookHonorFrames()
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
     pcall(rememberCharacters)
     emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
-      chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = LoggingCombat and LoggingCombat() or nil }, true)
-    C_Timer.After(2, probe)
+      chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = combatLog.read() or nil }, true)
+    C_Timer.After(2, function() probe() end)
     local initialEntry = arg1 == true or (...) == true or lastAchievementScan == nil
     C_Timer.After(3, function() fullSync(not initialEntry) end)
     if not beating and C_Timer.NewTicker then
@@ -4222,6 +4311,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
     if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
+      -- Another addon, /combatlog or a refused call can leave the log off. A boss pull is the last chance.
+      combatLog.announce = true
+      combatLog.update(true)
       threat = type(UnitDetailedThreatSituation) == "function" and type(arg1) == "number"
         and { id = arg1, maxPct = 0, aggroCount = 0, samples = 0, tanking = false, readAt = -math.huge } or nil
       readThreat()
@@ -4282,7 +4374,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         schedule("skills")
         if crafting.window then schedule("recipes", 1) end
       end
-      if kind == "player" then setCombatLogging() end
+      if kind == "player" then combatLog.update() end
       if event == "TRAIT_CONFIG_UPDATED" then schedule("talents") end
       if event == "BANKFRAME_OPENED" then bankOpen = true end
       if kind == "bank" and not bankOpen then return end
@@ -4336,18 +4428,18 @@ SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
   local locale = GetLocale and GetLocale()
   local chinese = locale == "zhCN" or locale == "zhTW"
-  if cmd == "guide" or cmd == "copy" then
+  if cmd == "guide" or cmd == "ask" or cmd == "copy" then
     local show = ForeverLinkGuideShow
     if cmd == "copy" then show = ForeverLinkCopyShow end
     if type(show) == "function" then
-      show()
+      show(cmd == "ask" and "questions" or nil)
     else
       print(chinese and "如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。"
         or "If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).")
     end
   elseif cmd == "settings" or cmd == "options" then
     if ForeverLinkOptionsOpen then ForeverLinkOptionsOpen() end
-  elseif cmd == "probe" then probe()
+  elseif cmd == "probe" then probe(true)
   elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
   elseif cmd == "sink" and sinks[arg] then
     db.sinks[arg] = not db.sinks[arg] or nil
@@ -4358,8 +4450,8 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
-    print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(LoggingCombat and LoggingCombat()))
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | ask | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console|whisper>")
+    print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(combatLog.read()))
     print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
       or "Questions or bugs? GitHub or X @hubeiqiao")
   end

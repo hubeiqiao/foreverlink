@@ -1,0 +1,160 @@
+// Own listing prices, sale proceeds, market share and price statistics. Synthetic numbers only.
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {dayOf, expectedSales, listingUnitPrice, money, weekStats} from '../server/auction-economics.mjs'
+import {crossHouseFlips} from '../server/auction-flips.mjs'
+import {contextQuery} from '../server/context-tools.mjs'
+import {liveQuery} from '../server/live-tools.mjs'
+
+const now = Date.parse('2026-12-14T12:00:00Z') / 1000
+const id = 'fixture-owner'
+const FISH = 501, ARROW = 502, SHOT = 503, ORE = 504
+const sec = data => ({source: 'fixture', eventTime: now - 60, data})
+const lot = (item, price, units = 200) => [item, price, units, units, price, [[price, units]]]
+const listed = (item, quantity, buyout) => ({item, quantity, buyout, unitBuyout: Math.round(buyout / quantity), timeLeft: 3})
+
+function auctions(items, {scan = [], posts, pending, results = [], at = now - 60} = {}) {
+  const snapshot = {characters: [{id, postingAccount: 'a', context: {}, copper: 1000}], auctionPostings: {a: posts ?? {}}}
+  const live = {currentCharacter: id, characters: {[id]: {sections: {
+    ahScan: sec({at: now - 120, market: 'faction', items: scan}),
+    ahScanNeutral: sec({at: now - 120, market: 'neutral', items: []}),
+    auctions: sec({houses: {faction: {at, items}}}), auctionResults: sec({items: results}),
+    ...(pending ? {auctionPending: sec(pending)} : {})}}}}
+  return {snapshot, live, read: () => liveQuery(snapshot, live, 'my_auctions', {lang: 'en'}, now)}
+}
+
+test('a stack price that is already per unit is read against the house quote', () => {
+  const f = auctions([listed(FISH, 59, 446), listed(ARROW, 3600, 47)], {scan: [lot(FISH, 446), lot(ARROW, 49)]})
+  const {listings} = f.read()
+  assert.deepEqual(listings.map(r => [r.unitBuyout, r.unitBasis, r.buyoutIs, r.vsLowestCopper, r.lotBuyoutCopper]),
+    [[446, 'house_quote', 'per_unit', 0, 446 * 59], [47, 'house_quote', 'per_unit', -2, 47 * 3600]])
+  const worth = contextQuery(f.snapshot, f.live, 'net_worth', {id, lang: 'en'}, now)
+  assert.equal(worth.auctions_copper, 446 * 59 + 47 * 3600)
+})
+
+test('a stack price that covers the whole lot is still divided', () => {
+  const [row] = auctions([listed(SHOT, 1400, 75600)], {scan: [lot(SHOT, 55)]}).read().listings
+  assert.deepEqual([row.unitBuyout, row.unitBasis, row.buyoutIs, row.lotBuyoutCopper], [54, 'house_quote', 'total', 75600])
+})
+
+test('old raw, new decided and new undecided addon rows give the same unit price', () => {
+  const forms = [listed(FISH, 59, 446), {item: FISH, quantity: 59, buyout: 26314, unitBuyout: 446}, {item: FISH, quantity: 59, buyout: 446}]
+  for (const evidence of [{scan: [lot(FISH, 446)]}, {posts: {[FISH]: [[now - 600, 446, 59]]}}]) {
+    assert.deepEqual(forms.map(row => {
+      const [r] = auctions([row], evidence).read().listings
+      return [r.unitBuyout, r.buyoutIs, r.lotBuyoutCopper]
+    }), [[446, 'per_unit', 26314], [446, 'total', 26314], [446, 'per_unit', 26314]])
+  }
+  for (const row of forms) assert.equal(auctions([row]).read().listings[0].unitBasis, 'unknown')
+})
+
+test('an exact own post beats a contrary quote and attributes the post to its house', () => {
+  const f = auctions([listed(ORE, 10, 900)], {scan: [lot(ORE, 95)], posts: {[ORE]: [[now - 600, 900, 10]]}})
+  const out = f.read()
+  assert.deepEqual([out.listings[0].unitBuyout, out.listings[0].unitBasis], [900, 'own_posting'])
+  assert.equal(out.recentPostings[0].posts[0].house, 'faction')
+})
+
+test('without evidence, or with evidence that does not decide, the unit price stays unknown', () => {
+  const [row] = auctions([listed(ORE, 10, 900)]).read().listings
+  assert.deepEqual([row.unitBuyout, row.unitBasis, row.vsLowestCopper, row.lotBuyoutCopper], [null, 'unknown', null, null])
+  assert.ok(row.why)
+  // 200 each or 100 each against a quote of 141 is a coin flip.
+  assert.equal(listingUnitPrice({quantity: 2, buyout: 200}, {quote: {copper: 141, ageDays: 0}}).basis, 'unknown')
+  assert.equal(listingUnitPrice({quantity: 5, buyout: 100}, {quote: {copper: 100, ageDays: 30}}).basis, 'unknown', 'old quote')
+  assert.equal(listingUnitPrice({quantity: 1, buyout: 100}).basis, 'single_unit')
+  // An old post outside the auction's life does not identify the current listing.
+  assert.equal(listingUnitPrice({quantity: 5, buyout: 100}, {at: now, posts: [[now - 9 * 86400, 100, 5]]}).basis, 'unknown')
+})
+
+test('pending sales use the cut of the selling house, a range when it is unknown, and never count overdue mail', () => {
+  const sold = (item, house, seenAt, gross = 1000) => ({item, name: 'Item ' + item, quantity: 5, gross, ...(house ? {house} : {}), seenAt})
+  const f = auctions([], {scan: [lot(ARROW, 40)], pending: {
+    notices: [{item: ARROW, name: 'Item ' + ARROW, at: now - 300}],
+    owned: [sold(FISH, 'faction', now - 600), sold(SHOT, 'neutral', now - 700), sold(ORE, null, now - 800), sold(505, 'neutral', now - 3 * 86400, 7000)],
+    lots: [{item: ARROW, name: 'Item ' + ARROW, quantity: 100, buyout: 41, house: 'neutral', at: now - 4000}]}, 
+    posts: {[ARROW]: [[now - 4100, 41, 100]]}})
+  const p = f.read().pendingSales
+  const by = Object.fromEntries(p.items.map(r => [r.item, r]))
+  assert.deepEqual([by[FISH].saleCutPercent, by[FISH].estimatedProceedsCopper], [5, 950])
+  assert.deepEqual([by[SHOT].saleCutPercent, by[SHOT].estimatedProceedsCopper], [15, 850])
+  assert.deepEqual([by[ORE].cutBasis, by[ORE].estimatedProceedsCopper, by[ORE].highEstimateCopper], ['house_unknown', 850, 950])
+  assert.deepEqual([by[ARROW].grossCopper, by[ARROW].unitBasis, by[ARROW].estimatedProceedsCopper], [4100, 'own_posting', 3485])
+  assert.deepEqual([p.count, p.estimatedProceedsCopper], [4, 950 + 850 + 850 + 3485])
+  assert.deepEqual([p.overdue.count, p.overdue.estimatedProceedsCopper, p.overdue.items[0].item], [1, 5950, 505])
+  assert.deepEqual(contextQuery(f.snapshot, f.live, 'income', {id, lang: 'en'}, now).pendingSales, p)
+})
+
+test('a market estimate is one seller’s discounted share, and the player’s own rate wins', () => {
+  // 2567 units leaving a day is not 2567 sales for one player.
+  const cooking = expectedSales({dropsPerDay: 2567, scans: 4, units: 3000, listings: 60})
+  assert.deepEqual([cooking.salesPerDay, cooking.sharePercent, cooking.shareBasis], [21.04, 1.64, 'listings'])
+  assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0}).salesPerDay, 10, '20% of 50 sales')
+  assert.equal(expectedSales({dropsPerDay: 100, units: 500, priceLevels: 5}).salesPerDay, 3, 'nobody counted the listings')
+  assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0, scans: 1}).salesPerDay, 0)
+  assert.equal(expectedSales({dropsPerDay: 400, units: 40, listings: 0}).salesPerDay, 10, 'a quarter of the units on sale')
+  const own = expectedSales({own: {sold: 14, expired: 6, cancelled: 0, days: 7}, dropsPerDay: 100, regionPerDay: 9})
+  assert.deepEqual([own.salesPerDay, own.salesBasis, own.marketSalesPerDay], [2, 'own_sales', 50])
+  assert.deepEqual(expectedSales({regionPerDay: 900}), {salesPerDay: 3, salesBasis: 'region_reference'})
+  assert.deepEqual(expectedSales({}), {salesPerDay: null, salesBasis: 'none'})
+})
+
+test('the week shows gaps, a median from at least three days and measured volatility', () => {
+  const today = dayOf(now), week = prices => prices.map((p, i) => [today - prices.length + i, p, 100])
+  const calm = weekStats(week([100, 102, 98, 100]), {price: 110, units: 100, observedDay: today, now})
+  assert.deepEqual([calm.medianCopper, calm.changePercent, calm.price, calm.supply, calm.volatile], [100, 10, 'up', 'flat', false])
+  assert.match(calm.spark, /^··[▁-█]{5}$/)
+  assert.equal(calm.spark.at(-1), '█')
+  assert.equal(weekStats(week([100, 300, 80, 250]), {price: 90, units: 100, observedDay: today, now}).volatile, true)
+  const short = weekStats(week([100, 100]), {price: 50, units: 1, observedDay: today, now})
+  assert.deepEqual([short.medianCopper, short.changePercent, short.volatility], [null, null, null])
+  assert.deepEqual([money(0), money(5), money(10203), money(-250), money(null)], ['0c', '5c', '1g2s3c', '-2s50c', '?'])
+})
+
+// A flip that passes every check: buy at 100, sell at 200 where ~50 units a day sell and 60 are listed.
+const flat = (price, units = 60) => Array.from({length: 7}, (_, i) => [dayOf(now) - 7 + i, price, units])
+const quote = (house, copper, extra = {}) => ({house, copper, low: copper, totalUnits: 60, accessible: 15, stale: false, source: 'x', seen: new Date(now * 1000).toISOString(), ageSeconds: 0, ...extra})
+const flipsFor = ({buy = {}, sell = {}, days = flat(200), liquidity = {}, cash = 1e6, loss = 0, changed = null, region = null, consumable = () => false, items = [1], disagreement = false} = {}) =>
+  crossHouseFlips({items, now, facts: {1: {sell: 10}, 2: {sell: 10}}, cash, changedOn: () => changed, consumable, name: item => 'Item ' + item, regionPerDay: () => region,
+    quotes: (item, house) => house === 'neutral'
+      ? {quote: buy && quote('neutral', 100, buy), older: quote('neutral', 100), days: []}
+      : {quote: sell && quote('faction', 200, sell), older: quote('faction', 200), days, day: dayOf(now), disagreement},
+    assess: (item, q) => ({quote: {expectedDepositLossCopper: loss, depositCopper: 1},
+      liquidity: q.house === 'neutral' ? {salesPerDay: null, salesBasis: 'none'} : {salesPerDay: 10, salesBasis: 'public_removals', marketSalesPerDay: 50, sharePercent: 20, ...liquidity}})})
+
+test('a flip passes only with supply, demand, a safe exit and a bounded size', () => {
+  const {crossHouse: [row], board, rejected} = flipsFor()
+  assert.deepEqual([row.buyHouse, row.sellHouse, row.buyPrice, row.sellPrice, row.netProfitEach], ['neutral', 'faction', 100, 200, 90])
+  // 10% of 50 daily sales for two days.
+  assert.deepEqual([row.unitsToBuy, row.breakEvenCopper, row.stopCopper, row.daysToSell, row.recommendBuy], [10, 106, 170, 1, true])
+  assert.deepEqual(board.rows[0].slice(0, 5), [1, 'Item 1', 'neutral > faction', '2s', 0])
+  assert.deepEqual(board.rows[0].slice(6), [1.2, 10, '90c', 10, 'buy', 'passes_all_checks'])
+  assert.equal(rejected.length, 0)
+  assert.equal(flipsFor({cash: 10000}).crossHouse[0].unitsToBuy, 5, '5% of the gold on hand')
+  assert.equal(flipsFor({sell: {copper: 250}}).crossHouse[0].sellPrice, 200, 'never above the 7-day median')
+})
+
+test('each failed check rejects the gap with its own code', () => {
+  const none = {salesPerDay: null, salesBasis: 'none', marketSalesPerDay: undefined}
+  for (const [code, options] of [
+    ['no_units', {buy: null}], ['no_sell_price', {sell: null}], ['stale_price', {sell: {stale: true}}],
+    ['source_disagreement', {disagreement: true}], ['source_disagreement', {sell: {copper: 301}}],
+    ['region_rate_only', {liquidity: none, region: 40}], ['no_sales_evidence', {liquidity: none}],
+    ['slow_market', {liquidity: {marketSalesPerDay: 4}}], ['oversupplied', {sell: {totalUnits: 151}}],
+    ['falling_price_rising_supply', {days: flat(260, 40)}], ['watch_falling_price', {days: flat(260, 90)}],
+    ['thin_margin', {days: flat(118)}], ['no_safety_margin', {days: flat(122)}], ['thin_margin', {loss: 80}],
+    ['official_change', {changed: '2026-12-13'}], ['thin_buy_depth', {buy: {accessible: 2}}], ['over_budget', {cash: 1999}],
+  ]) {
+    const result = flipsFor(options)
+    assert.deepEqual([result.crossHouse, result.rejected[0].code], [[], code])
+    assert.match(result.crossHouseResult, /complete answer/)
+    assert.ok(result.rejectedCodes[code])
+    assert.equal(result.board.rows[0][9], 0)
+  }
+})
+
+test('herbs and potions share one budget', () => {
+  const {crossHouse, rejected} = flipsFor({items: [1, 2, 3, 4, 5], cash: 4000, consumable: () => true})
+  assert.deepEqual(crossHouse.map(r => r.unitsToBuy), [2, 2, 2, 2])
+  assert.deepEqual(rejected.map(r => [r.item, r.code]), [[5, 'category_budget']])
+})

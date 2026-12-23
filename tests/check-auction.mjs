@@ -61,7 +61,9 @@ const checks = {
     const flip = query('vendor_flips', {}).buyAndVendor.items.find(x => x.item === 1)
     assert.equal(flip.recommendBuy, false)
     assert.ok(flip.warnings.some(w => w.code === 'stale_price'))
-    assert.equal(query('vendor_flips', {}).crossHouse[0].recommendBuy, false)
+    const cross = query('vendor_flips', {})
+    assert.deepEqual(cross.crossHouse, [])
+    assert.ok(cross.rejected.length && cross.rejected.every(r => r.code))
   },
   myAuctions() {
     const own = structuredClone(live)
@@ -86,7 +88,8 @@ const checks = {
   pendingSales() {
     const own = structuredClone(live)
     const sections = own.characters['fixture-owner'].sections
-    const saved = {...snap, characters: [{...snap.characters[0], context: {}}]}
+    const saved = {...snap, characters: [{...snap.characters[0], context: {}, postingAccount: 'a'}],
+      auctionPostings: {a: {2: [[now - 4300, 200, 3]]}}}
     const iso = t => new Date(t * 1000).toISOString()
     const sale = now - 3700
     const seen = sale + 10
@@ -158,28 +161,29 @@ const checks = {
     const out = liveQuery(tsnap, tlive, 'craft_plan', {lang: 'en'}, now)
     assert.equal(out.rankedBy, 'turnover')
     const byItem = plans({})
-    // Own sales: 300 units over the 10 days since the first recorded outcome.
-    assert.deepEqual([byItem[21].salesPerDay, byItem[21].salesBasis, byItem[21].profitPerUnitCopper, byItem[21].profitPerDayCopper], [30, 'own_sales', 180, 5400])
+    // Own sales: 180 of the 300 units fall in the last seven UTC days, 6.04 days so far.
+    assert.deepEqual([byItem[21].salesPerDay, byItem[21].salesBasis, byItem[21].profitPerUnitCopper, byItem[21].profitPerDayCopper], [29.79, 'own_sales', 180, 5362])
     assert.equal(byItem[21].product.sellThrough.faction.sellThroughRate, 1)
-    assert.deepEqual([byItem[22].salesPerDay, byItem[22].salesBasis, byItem[22].profitPerUnitCopper, byItem[22].profitPerDayCopper], [0.1, 'own_sales', 47490, 4749])
-    // Market drops: 20 units left the listings over 4 days, an upper bound on sales.
-    assert.deepEqual([byItem[24].salesPerDay, byItem[24].salesBasis, byItem[24].profitPerDayCopper], [5, 'market_drops', 9450])
+    assert.deepEqual([byItem[22].salesPerDay, byItem[22].salesBasis, byItem[22].profitPerUnitCopper, byItem[22].profitPerDayCopper], [0.17, 'own_sales', 47490, 8073])
+    // Market drops: 5 units left a day. Half count as sales, one comparison counts a third, one seller gets 20%.
+    assert.deepEqual([byItem[24].salesPerDay, byItem[24].salesBasis, byItem[24].profitPerDayCopper], [0.17, 'market_drops', 321])
     // No evidence: unknown stays null and labelled; per-item profit is still shown.
     assert.deepEqual([byItem[23].salesPerDay, byItem[23].salesBasis, byItem[23].profitPerDayCopper, byItem[23].profitPerUnitCopper], [null, 'none', null, 94990])
     // A vendor buys the whole batch at once.
     assert.deepEqual([byItem[25].salesPerDay, byItem[25].salesBasis, byItem[25].profitPerDayCopper], [null, 'vendor_sale', 4990])
     // Turnover: the fast seller first, then evidence-backed profit per day, then the gadget with no evidence despite its margin.
-    assert.deepEqual(order({}), [21, 24, 25, 22, 23])
-    assert.deepEqual(order({sort: 'turnover'}), [21, 24, 25, 22, 23])
+    assert.deepEqual(order({}), [21, 22, 25, 24, 23])
+    assert.deepEqual(order({sort: 'turnover'}), [21, 22, 25, 24, 23])
     // The per-craft ranking still works and puts the large margins first after the recommended plan.
     assert.deepEqual(order({sort: 'profit'}), [21, 23, 22, 25, 24])
     assert.equal(liveQuery(tsnap, tlive, 'craft_plan', {sort: 'profit'}, now).rankedBy, 'profit')
     // Cross-house resale rows carry the same estimate for the selling house.
     const both = structuredClone(tlive)
     both.characters['fixture-owner'].sections.ahScanNeutral = {data: {at: now - 5, market: 'neutral', items: [[21, 100, 50, 50, 100, [[100, 50]]], [23, 20000, 5, 5, 20000, [[20000, 5]]]], ref: []}}
-    const resale = liveQuery(tsnap, both, 'vendor_flips', {}, now).crossHouse
-    assert.deepEqual(resale.map(r => [r.item, r.sell.house, r.salesBasis, r.profitPerDayCopper]), [[21, 'faction', 'own_sales', 2700], [23, 'faction', 'none', null]])
-    assert.equal(resale[1].profitEach, 75000)
+    const {crossHouse: resale, rejected} = liveQuery(tsnap, both, 'vendor_flips', {}, now)
+    assert.deepEqual(resale.map(r => [r.item, r.sell.house, r.salesBasis, r.profitPerDayCopper]), [[21, 'faction', 'own_sales', 2681]])
+    // A five times wider price at the other house is a disagreement, not a margin.
+    assert.deepEqual(rejected.map(r => [r.item, r.code, r.gapCopper]), [[23, 'source_disagreement', 75000]])
   },
   postingPrices() {
     const own = structuredClone(live)

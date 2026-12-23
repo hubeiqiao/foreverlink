@@ -38,6 +38,32 @@ local WHY = {
   en = "Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you can host everything yourself: see “Self-host” on wowforeverlink.com.",
 }
 
+-- The questions of the last page. Hints.lua offers the same wording at the moment it helps.
+local QUESTIONS = {
+  zh = {
+    sell = "看看我的专业、库存和两个拍卖行，今天卖什么、卖多少、挂多少钱？",
+    flip = "现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。",
+    fight = "复盘我上一场 BOSS 战：和我之前几次比，输出循环、键位和宠物该怎么改？",
+    fightNoPet = "复盘我上一场 BOSS 战：和我之前几次比，输出循环和键位该怎么改？",
+    improve = "我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？",
+    wipe = "我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？",
+  },
+  en = {
+    sell = "Look at my professions, my stock and both auction houses. What should I sell today, how many, and at what price?",
+    flip = "What is worth flipping now? Check the trend, supply and official changes, then tell me how many to buy and when to stop.",
+    fight = "Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation, keybinds and pet?",
+    fightNoPet = "Review my last boss fight. Compared with my earlier pulls, what should I change in my rotation and keybinds?",
+    improve = "What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.",
+    wipe = "I lead the raid. Review that wipe: how did the first player die, and which three things do we change next pull?",
+  },
+}
+do
+  local class = UnitClass and select(2, UnitClass("player")) or "HUNTER"
+  if class ~= "HUNTER" and class ~= "WARLOCK" then
+    for _, q in pairs(QUESTIONS) do q.fight = q.fightNoPet end
+  end
+end
+
 local function scenario(name, questions)
   return { name = name, body = table.concat(questions, "\n"), copy = questions[1] }
 end
@@ -48,8 +74,8 @@ local TEXT = {
     addon = "插件已装好，正在记录", helper = "ForeverLink 客户端已装好",
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
-      { id = "intro", head = "让 AI 读懂你的角色", extraBodyHeight = 30,
-        body = "游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
+      { id = "intro", head = "让 AI 读懂你的角色", extraBodyHeight = 52,
+        body = "让 AI 帮你赚金币、复盘战斗、提升角色。\n游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
       { id = "download", head = "第 1 步：下载 ForeverLink 客户端", extraBodyHeight = 44,
         body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "第 2 步：双击安装",
@@ -70,26 +96,23 @@ local TEXT = {
         body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。ChatGPT 输入 @ 选择 ForeverLink，豆包选「工作」，千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
-      { head = "试试这些问题", art = "ask", tabWidth = 125, extraBodyHeight = 36, tabs = {
-        scenario("团本与输出", {
-          "可以分析这场 BOSS 战吗？告诉我应该如何改进",
-          TALENT_QUESTION.zh,
-        }),
-        scenario("赚金币", {
-          "基于我所有学会的图纸和拍卖行行情（包括中立），我能做什么来赚钱？",
+      { id = "questions", head = "试试这些问题", art = "ask", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 36, tabs = {
+        scenario("卖东西", {
+          QUESTIONS.zh.sell,
           "我的配方里做哪些最赚钱？做出来卖商人能不能打平？",
-          "按照我现在这个速度，多久能到 900 金币？",
           "拍卖行已经卖出去、还没到邮箱的有哪些？",
         }),
-        scenario("任务", {
-          "我应该去哪里换披风？",
-          "黑龙门任务我做到哪里了，需要去哪里？",
-          "海山有没有特别需要我做的任务，为了好装备的？",
+        scenario("倒卖", {
+          QUESTIONS.zh.flip,
+          "按照我现在这个速度，多久能到 900 金币？",
         }),
-        scenario("装备", {
+        scenario("复盘自己", { QUESTIONS.zh.fight, TALENT_QUESTION.zh }),
+        scenario("提升角色", {
+          QUESTIONS.zh.improve,
           "明天开团，我靴子、披风、胸甲都还没附魔，上啥附魔最划算？材料去哪个拍卖行买最便宜？",
-          GEAR_QUESTION.zh,
+          "黑龙门任务我做到哪里了，需要去哪里？",
         }),
+        scenario("灭团复盘", { QUESTIONS.zh.wipe }),
       } },
       VOICE.zh,
       { id = "trouble", head = "卡住了？",
@@ -102,8 +125,8 @@ local TEXT = {
     addon = "Addon installed and recording", helper = "ForeverLink client installed",
     nudge = "Finish setup: install the ForeverLink client (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
-      { id = "intro", head = "Let your AI read your character", extraBodyHeight = 30,
-        body = "Install the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
+      { id = "intro", head = "Let your AI read your character", extraBodyHeight = 52,
+        body = "Make gold, review your fights and improve your character.\nInstall the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
       { id = "download", head = "Step 1: download the ForeverLink client", extraBodyHeight = 80,
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Step 2: double-click it",
@@ -128,26 +151,23 @@ local TEXT = {
         body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink. Ask “" .. GEAR_QUESTION.en .. "”" },
-      { head = "Try these questions", art = "ask", tabWidth = 125, extraBodyHeight = 80, tabs = {
-        scenario("Raids", {
-          "Can you analyse this boss fight and tell me how to improve?",
-          TALENT_QUESTION.en,
-        }),
-        scenario("Gold", {
-          "Based on every recipe I know and auction prices, neutral house included, what can I craft to make gold?",
+      { id = "questions", head = "Try these questions", art = "ask", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 104, tabs = {
+        scenario("Sell", {
+          QUESTIONS.en.sell,
           "Which of my recipes make the most money? Can I at least break even selling them to a vendor?",
-          "At my current pace, how long until I reach 900 gold?",
           "What has sold on the auction house but not reached my mailbox yet?",
         }),
-        scenario("Quests", {
-          "Where should I go to get a better cloak?",
-          "How far am I in the Onyxia attunement chain, and where do I go next?",
-          "Are there Alterac Mountains quests I should do for good gear?",
+        scenario("Flip", {
+          QUESTIONS.en.flip,
+          "At my current pace, how long until I reach 900 gold?",
         }),
-        scenario("Gear", {
+        scenario("My fight", { QUESTIONS.en.fight, TALENT_QUESTION.en }),
+        scenario("Improve", {
+          QUESTIONS.en.improve,
           "Raid opens tomorrow and my boots, cloak and chest have no enchants. Which enchants are best value, and which auction house sells the materials cheapest?",
-          GEAR_QUESTION.en,
+          "How far am I in the Onyxia attunement chain, and where do I go next?",
         }),
+        scenario("Wipe review", { QUESTIONS.en.wipe }),
       } },
       VOICE.en,
       { id = "trouble", head = "Stuck?",
@@ -209,6 +229,7 @@ function ForeverLinkGuideText()
   return {
     addon = CHECK .. t.addon, helper = helperInstalled() and (CHECK .. t.helper) or t.nudge,
     voice = VOICE[t.lang], feedback = FEEDBACK[t.lang], combat = COMBAT[t.lang], mcp = MCP, copy = t.copy, lang = t.lang,
+    questions = QUESTIONS[t.lang], installed = helperInstalled() and true or false,
   }
 end
 
@@ -324,7 +345,8 @@ local function build()
     local item = tabs and tabs[selected] or page
     local tabCount = tabs and #tabs or 0
     local tabWidth = page.tabWidth or 96
-    local tabHeight = math.max(0, math.ceil(tabCount / TABS_PER_ROW) - 1) * TAB_ROW_HEIGHT
+    local perRow = page.tabsPerRow or TABS_PER_ROW
+    local tabHeight = math.max(0, math.ceil(tabCount / perRow) - 1) * TAB_ROW_HEIGHT
     local voiceHeight = page.id == "voice" and 24 or 0 -- one more wrapped line
     self:SetHeight(H + (page.extraBodyHeight or 0) + voiceHeight + (tabHeight > 0 and tabHeight + 18 or 0))
     self.art:SetPoint("TOP", 0, -92 - tabHeight)
@@ -334,8 +356,8 @@ local function build()
       local entry = tabs and tabs[i]
       tab:SetShown(entry ~= nil)
       if entry then
-        local row = math.floor((i - 1) / TABS_PER_ROW)
-        local column = (i - 1) % TABS_PER_ROW
+        local row = math.floor((i - 1) / perRow)
+        local column = (i - 1) % perRow
         local width = entry.width or tabWidth
         if column == 0 then tabX = 24 end
         tab:SetSize(width, 22)
@@ -374,7 +396,14 @@ local function show(page)
   panel:Render()
   panel:Show()
 end
-ForeverLinkGuideShow = function() show(helperInstalled() and CONNECT or 1) end
+-- With a page id (/flk ask passes "questions") it opens that page.
+ForeverLinkGuideShow = function(id)
+  local start = helperInstalled() and CONNECT or 1
+  for i, page in ipairs(text().pages) do
+    if id and page.id == id then start = i end
+  end
+  show(start)
+end
 
 -- guideDone, not the 0.4.9 guideSeen flag: players who dismissed the old one-line panel see this guide once.
 local function done()
@@ -390,6 +419,6 @@ watcher:SetScript("OnEvent", function(_, _, isLogin)
   if done() then
     if not helperInstalled() then print("|cff88ccffForeverLink|r " .. text().nudge) end
   else
-    C_Timer.After(4, ForeverLinkGuideShow)
+    C_Timer.After(4, function() ForeverLinkGuideShow() end)
   end
 end)

@@ -14,16 +14,29 @@ import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
 const communityGuidance = "For advice, first read the player's data with ForeverLink, then use web search if available for current WoW Forever community guides and discussions (Wowhead, official forums, Reddit, NGA for Chinese players), prefer Forever over Classic-era sources, cite the sources you use, never present memory as fact, and if no source is found, say so and label the answer an unverified suggestion."
-const groundingHint = 'For advice, read ForeverLink first, then search current Forever guides if able (Wowhead, official forums, Reddit, NGA for Chinese players). Prefer Forever to Classic. Cite sources or say none found and flag advice unverified. Never present memory as fact.'
+const groundingHint = 'For advice, read ForeverLink first, then search current Forever guides if able (Wowhead, official forums, Reddit, NGA for Chinese players). Prefer Forever to Classic. Settle open questions the same way, such as whether an effect works in a raid, instead of leaving them to the player. Cite sources or say none found and flag advice unverified. Never present memory as fact.'
 
 // The host sees chat messages. The server sees only tool arguments, and initialize is frozen.
+// Players learn what to ask from the menu, so entry results list every scenario.
 const shortcutGuide = [
-  'End with 2–3 numbered steps. A lone digit picks from the last menu. Match whole messages or choices once.',
-  '卖什么|市场|market → economy {"view":"craft"} (no filters) → journal {"view":"news"} (Blizzard) → community web search if available (no player data).',
-  'Stable picks (7-day), opportunities, risks. Cite source/as_of or flag missing.',
+  'End with the endWith menu, numbered. A lone digit picks from the last menu. Match whole messages or choices once.',
+  '卖什么|市场|market|sell → economy {"view":"craft"} (no filters).',
+  '倒卖|flip → economy {"view":"flips"}.',
+  '复盘|review → combat {"view":"encounters","limit":5}.',
+  '提升|improve → equipment {"view":"upgrades"}.',
+  '灭团|wipe → combat {"view":"group"}.',
   '今天做什么|today → journal {"view":"next"}. 角色|me → character_card {"view":"overview"}. 团本|raid → character_card {"view":"raid"}.',
 ].join(' ')
 const shortcutEntries = new Set(['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'])
+
+// How to turn each scenario's data into an answer. Sent with the data because installed clients never see new skills.
+const playbooks = {
+  craft_plan: 'Next: journal {"view":"news"} (Blizzard) → community web search if available (no player data). Print board as a table, then stable picks (7-day), opportunities, risks: how many, price, house, when to stop. Cite source/as_of or flag missing. Ask for a scan only if the result says one would help.',
+  vendor_flips: 'Next: journal {"view":"news"} for changes that move demand. Print board as a table. For each flip: units, buy price, sell price, break-even, stop price, days to sell. Explain rejected gaps in a line. No good flip is a valid answer. Prices swing: call these odds, never a promise.',
+  my_combat: 'Next: readiness {"view":"loadout"} for bars, keybinds and pet → search current Forever guides and videos for the spec (in Chinese: 无限服; skip 怀旧服). Lead with review. Compare only pulls with the same build. Give the top 3 changes: number, cause, what to press or change next pull, source. If unrecorded lists a newer fight, say so first.',
+  raid_combat: 'Lead with the first death and its cause, then what repeats across attempts. At most 3 changes for the next pull, each with its number, owner and how to tell it worked. Search Forever boss tactics if able. Judge causes, not people.',
+  gear_upgrades: 'Print bis as a table, then compare each slot with a current Forever BiS guide: quests, crafting, reputation, vendors, dungeons, raids, auction house. Bank items first. Say what to do now and what to aim for. Check set bonuses, hit cap and zoneItems for the raid. Then readiness {"view":"raid"} for enchants, food, potions; price with economy {"view":"history","days":1}. One table: change, source, gain, gold, once or per raid, with totals. In Chinese search 无限服, not 怀旧服.',
+}
 
 function menu(choices) {
   return {endWith: choices.map((label, i) => (i + 1) + '. ' + label)}
@@ -32,16 +45,23 @@ function menu(choices) {
 function followUpFor(name, lang) {
   const zh = lang === 'zh'
   const today = zh ? '今天做什么' : 'Plan today'
-  const market = zh ? '卖什么' : 'Research what to sell'
+  const sell = zh ? '今天卖什么' : 'What to sell today'
+  const flip = zh ? '有什么值得倒卖' : 'What is worth flipping'
+  const fight = zh ? '复盘上一场 BOSS 战' : 'Review my last boss fight'
+  const improve = zh ? '先提升什么，要花多少金' : 'What to improve next, and the cost'
+  const wipe = zh ? '团长：复盘灭团' : 'Raid leader: review a wipe'
   const raid = zh ? '检查团本准备' : 'Check raid readiness'
-  const gear = zh ? '找装备升级' : 'Find gear upgrades'
+  if (name === 'summary' || name === 'whoami') return menu([sell, flip, fight, improve, wipe])
   if (name === 'quests') return menu([today, zh ? '查声望' : 'Check reputation'])
-  if (name === 'raid_ready') return menu([gear, zh ? '检查开门任务' : 'Check attunements', zh ? '回顾战斗' : 'Review recent fights'])
-  if (name === 'next_steps') return menu([zh ? '查看任务日志' : 'Review quests', raid, market])
-  if (name === 'craft_plan' || name === 'official_news') {
-    return menu([zh ? '查在售物品' : 'Check my auctions', zh ? '查看已学配方' : 'Review learned recipes', today])
-  }
-  return menu([today, market, raid])
+  if (name === 'raid_ready') return menu([improve, zh ? '检查开门任务' : 'Check attunements', fight])
+  if (name === 'next_steps') return menu([zh ? '查看任务日志' : 'Review quests', raid, sell])
+  if (name === 'craft_plan') return menu([flip, zh ? '查在售物品' : 'Check my auctions', today])
+  if (name === 'official_news') return menu([sell, flip, today])
+  if (name === 'vendor_flips' || name === 'my_auctions') return menu([sell, name === 'my_auctions' ? flip : zh ? '查在售物品' : 'Check my auctions', today])
+  if (name === 'my_combat') return menu([improve, wipe, raid])
+  if (name === 'raid_combat') return menu([zh ? '复盘我自己' : 'Review my own play', raid, improve])
+  if (name === 'gear_upgrades') return menu([raid, fight, sell])
+  return menu([today, sell, fight])
 }
 
 export const serverInfo = {name: 'foreverlink', title: 'ForeverLink', version: '1.0.0'}
@@ -387,6 +407,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const followUp = followUpFor(name, args.lang)
   // Only the raid card is an entry point. The plain readiness view resolves to the same tool.
   if (shortcutEntries.has(name) || (name === 'raid_ready' && renderCard)) followUp.guide = shortcutGuide
+  if (playbooks[name]) followUp.how = playbooks[name]
   const render = (data, publicMarket) => buildToolResult(data, evidence, offset, card, replacer, {
     followUp,
     craft: name === 'craft_plan' ? {referencePrices: input.referencePrices, now, publicMarket} : null,
