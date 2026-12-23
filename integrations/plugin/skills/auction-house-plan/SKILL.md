@@ -7,7 +7,7 @@ description: Plan what the player should craft, list, relist or hold on the WoW 
 
 ## Check the connection
 
-Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
+No separate status call is needed. The first result says how fresh the data is, in `feed.status` or in `notLive`. When neither is there, go by the capture times.
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then answer from what was saved, labelled as old.
@@ -23,6 +23,7 @@ Do not ask the player what they own or which professions they have. Read it:
 2. `journal` with `view: "news"` for official changes that move the demand or cost of these products.
 3. `economy` with `view: "listings"` for current listings and what sold.
 4. For each pick you want to recommend, `economy` with `view: "craft"`, `focus: "cost"` and the item ID, and `economy` with `view: "history"` and `days: 7`.
+5. When fewer than three picks survive the tests below, `economy` with `view: "craft"` and `sort: "own_mats"` for small crafts from materials the player already has. Test them the same way and call them small extras. A short list is a fine answer, so never fill it with weak picks.
 
 Ask only for what no tool returns, such as a gold budget.
 
@@ -31,7 +32,7 @@ Ask only for what no tool returns, such as a gold budget.
 - **Reagent prices.** If a reagent is priced from a vendor and marked unverified, and the auction house asks more than three times as much, work out the profit at the auction price and lead with that number. Mention the vendor price as unconfirmed. Results that already did this carry `unconfirmedVendor`.
 - **Price jumps.** `atRecentPrice` shows what is left at the recent price. When it is absent, check yesterday's price in the history yourself. If the pick loses money there, do not recommend it. Say why.
 - **Thin supply.** Fewer than about three listings means the price is one seller's wish. Plan with the recent lower price.
-- **Sales evidence.** `own_sales` is the strongest. `market_drops` counts listings that left the house, cancelled ones included. `region_reference` is a region-wide rate and weak. `vendor_sale` pays at once. With `none`, suggest a test batch of 2 to 5. When two results give different rates, use the lower one and call any daily figure an estimate.
+- **Sales evidence.** `own_sales` is the strongest. `market_drops` counts listings that left the house, cancelled ones included. `region_reference` is a region-wide rate and weak. `vendor_sale` pays at once. With `none`, suggest a test batch of 2 to 5. When two results give different rates or profits for the same item, use the lower one. Never plan more units a day than the whole region sells, and call any daily figure an estimate.
 - **Break-even.** Cost divided by 0.95 at the faction house, or by 0.85 at the neutral house, plus the deposit lost if it expires. Treat Master Chef output as an average.
 - **Freshness.** ForeverLink reads official snapshots of both houses, so ask for a scan only when `scanHelps` is true. Tell the player to check the lowest price before buying materials.
 
@@ -51,6 +52,7 @@ To search for an item, find its exact English name by item ID first. Do not tran
 
 - Only the player's own character and account. Never identify buyers, sellers or other players.
 - Never promise a sale or a profit.
+- Never cite or link a site that sells gold, boosting or accounts.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, auction scanners that post for the player, auto-trading, memory reading or third-party tools that break the game's rules. Every action is done by the player in game. Never call WoW Forever a private server.
 - Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names, item IDs, null or codes.

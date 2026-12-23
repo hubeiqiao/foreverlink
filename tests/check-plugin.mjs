@@ -122,6 +122,7 @@ for (const name of expected.filter(f => f.startsWith('skills/'))) {
   assert.match(body, /no realms or servers\. Never ask for a realm, server or PvP type/, `${name}: realms`)
   assert.match(body, /Never suggest automation, bots,[^\n]*memory reading/, `${name}: no automation`)
   assert.match(body, /Never call WoW Forever a private server/, `${name}: wording`)
+  assert.match(body, /Never cite or link a site that sells gold, boosting or accounts/, `${name}: sources`)
   assert.ok(body.includes('魔兽世界：无限'), `${name}: Chinese game name`)
   for (const [, toolName, view] of body.matchAll(/`([a-z_]+)` with `view: "([a-z]+)"`/g)) {
     assert.ok(tool.get(toolName)?.includes(view), `${name}: ${toolName} view ${view}`)

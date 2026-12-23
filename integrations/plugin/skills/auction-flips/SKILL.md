@@ -7,7 +7,7 @@ description: Find what is worth buying and reselling on the faction and neutral 
 
 ## Check the connection
 
-Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
+No separate status call is needed. The first result says how fresh the data is, in `feed.status` or in `notLive`. When neither is there, go by the capture times.
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then answer from what was saved, labelled as old.
@@ -19,7 +19,7 @@ When a result says that a value needs another addon, name that addon and say it 
 
 1. `economy` with `view: "flips"`. Read `board` and `rejected`. Buy, sell, break-even and stop prices are in `crossHouse`. For the full row, call again with `offset` set to `nextOffset`.
 2. `journal` with `view: "news"` for official changes to the item, its reagents or the recipes that use it.
-3. `economy` with `view: "history"` and `days: 7` for each candidate, at both houses.
+3. `economy` with `view: "history"` and `days: 7` for each candidate, one `house` at a time: both together can leave out the public prices.
 4. Check whether a vendor sells the item: `vendorBuy` when present, otherwise a search. When a vendor is cheaper than the auction house, plan from the vendor price and tell the player to check it first. When nothing confirms a vendor price, say so.
 
 Ask only for what no tool returns, such as how much gold the player will risk.
@@ -28,7 +28,7 @@ Ask only for what no tool returns, such as how much gold the player will risk.
 
 - Look at the trend over 7 days, then at the last 24 hours. Up on the week but falling today: a small batch only.
 - Falling price with rising quantity: sellers are running. Do not buy.
-- Falling price with falling quantity: wait and look again.
+- Falling price with falling quantity: wait and look again, unless the week is still up. Then the small batch applies.
 - One cheap listing far below the rest is bait or a mistake. It can be bought, but it is never the resale price.
 - Fewer than about three listings where you would sell means the price is one seller's wish. Work out the profit at the lowest price of the last 7 days.
 - A wide gap with no sales is not a profit. Turnover counted from listings that left the house includes cancelled ones, so real sales are slower. When it is above the region's sales, treat it as unproven.
@@ -38,6 +38,7 @@ Ask only for what no tool returns, such as how much gold the player will risk.
 ## Answer
 
 - No good flip is a valid answer. Say it plainly.
+- Name the neutral auction towns (Gadgetzan, Booty Bay, Everlook) for a cross-house flip. When a vendor price or a deposit is not confirmed, say so.
 - One table of at most three flips: where to buy, highest buy price, how many, where to sell, planned sell price, profit each after the cut, break-even price, stop price, expected days to sell.
 - Start with a batch that should sell within a day or two. Give the total gold at risk and what is lost if nothing sells.
 - Say what would prove you wrong, such as three days without a sale or a jump in supply.
@@ -48,6 +49,7 @@ Ask only for what no tool returns, such as how much gold the player will risk.
 ## Rules
 
 - These are odds, never a promise. Never identify buyers, sellers or other players.
+- Never cite or link a site that sells gold, boosting or accounts.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, auction scanners that post for the player, auto-trading, memory reading or third-party tools that break the game's rules. Every action is done by the player in game. Never call WoW Forever a private server.
 - Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names, item IDs, null or codes.

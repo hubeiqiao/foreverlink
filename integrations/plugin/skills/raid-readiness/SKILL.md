@@ -7,7 +7,7 @@ description: Check whether the player's WoW Forever character is ready for a rai
 
 ## Check the connection
 
-Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
+No separate status call is needed. The first result says how fresh the data is, in `feed.status` or in `notLive`. When neither is there, go by the capture times.
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then check what was saved, labelled as old.
@@ -33,6 +33,7 @@ For a raid readiness assessment, call `character_card` with `view: "raid"`. For 
 ## Rules
 
 - Only the player's own character.
+- Never cite or link a site that sells gold, boosting or accounts.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, memory reading or auto-trading. Never call WoW Forever a private server.
 - When a value needs another addon, name that addon. Never guess it or show an unknown as 0.

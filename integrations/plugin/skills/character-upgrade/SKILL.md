@@ -7,7 +7,7 @@ description: Plan the next upgrades for the player's WoW Forever character with 
 
 ## Check the connection
 
-Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
+No separate status call is needed. The first result says how fresh the data is, in `feed.status` or in `notLive`. When neither is there, go by the capture times.
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then answer from what was saved, labelled as old.
@@ -34,13 +34,15 @@ When a result says that a value needs another addon, name that addon and say it 
 
 - Ranks in `bis` come from an addon catalog and can lag. Compare them with a current WoW Forever BiS guide for the spec, and check its date.
 - For each slot that can improve, compare quests, crafting, reputation, vendors, dungeons, raids and the auction house. A list of raid drops alone is not an answer. For a slot you plan to change, call `equipment` with `slot` and `perSlot: 8`.
-- Item level is not a gain. Compare stats, and count what a swap breaks: a set bonus (`breaksSet`), the hit cap, and enchants already paid for.
+- Item level is not a gain. Compare stats, and count what a swap breaks: a set bonus (`breaksSet`), the hit cap, and enchants already paid for. Name every one of these losses next to the gain.
 - Do not suggest an expensive purchase for a slot that a quest or a close drop will fill.
 - Some items are stronger in certain terrain. If the answer depends on whether a bonus works in a raid, search the item together with the raid name.
 
 ## Find enchants and consumables
 
 Search current WoW Forever guides for the class and spec: enchants, food, elixirs, flasks and potions. Search one language per query: the player's language, then English. In Chinese use 无限服 and drop results about 怀旧服, 时光服 or other versions. Many recipes and effects changed, so Classic lists are not safe, and guides older than the latest hotfix may be wrong. If a page refuses to open or returns only its header, use another source. Settle what a source can settle instead of asking the player to test it. When nothing settles it, say what you searched. When guides disagree, give both.
+
+Cover every slot that can take an enchant, head and legs included, and ammo they could buy or make. `equipment` with `slot` lists more options than the overview: call it for gloves, two-handed weapons and any slot that looks empty.
 
 Take out everything the player owns, then price only the rest with `economy` with `view: "history"` and `days: 1`. Several enchants can give the same effect: use the cheapest. If the player can make the item, compare with `economy` with `view: "craft"`. Name materials that bind on pickup and cannot be bought, and where to get them.
 
@@ -58,8 +60,9 @@ Take out everything the player owns, then price only the rest with `economy` wit
 ## Rules
 
 - Never recommend something the player already owns, wears or has applied.
-- Never invent a stat value, price or drop chance. Label anything without a Forever source "unverified for Forever".
+- Never invent a stat value, price or drop chance. Label anything without a Forever source "unverified for Forever", and mark your own estimates as estimates.
 - Only the player's own character.
+- Never cite or link a site that sells gold, boosting or accounts.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, auction scanners that post for the player, auto-trading, memory reading or third-party tools that break the game's rules. Every action is done by the player in game. Never call WoW Forever a private server.
 - Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names, item IDs, null or codes.
