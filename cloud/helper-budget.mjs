@@ -20,6 +20,30 @@ export function helperKind(heartbeat, capable) {
   if (typeof heartbeat?.gameRunning === 'boolean') return capable ? 'early' : 'plain'
 }
 
+// From 0.4.36 a live_interval wait holds back only /live. Earlier helpers pause every
+// endpoint, including the save that ends a character switch, so they keep the plain 409.
+const spaced = value => {
+  const version = companionReleaseVersion(value)
+  if (!version) return false
+  const [major, minor, patch] = version.split('.').map(Number)
+  return major > 0 || minor > 4 || (minor === 4 && patch >= 36)
+}
+
+// A restarted helper owes a full capture and resends a refused one on every log line. That
+// exhausts the burst allowance, whose 429 pauses its saves too. Returns the seconds to
+// wait, or 0 for a permanent refusal. Slow down after five minutes unless the player is asking.
+export function refusalDelay(usage, heartbeat, reason, now) {
+  const prior = usage.liveRefusal
+  const repeated = prior?.reason === reason && now - prior.at < 5 * 60_000
+  const since = repeated ? prior.since : now
+  usage.liveRefusal = {reason, since, at: now}
+  // One capture that lost a race is ordinary. The next one usually succeeds.
+  const lasting = repeated || reason === 'different_character' || reason === 'identity_conflict'
+  if (!lasting || !spaced(heartbeat?.companionVersion)) return 0
+  if (now - since < 5 * 60_000) return 15
+  return now - (usage.lastQuestion ?? 0) <= 15 * 60_000 ? 30 : 60
+}
+
 export function helperDelay(usage, path, {size, kind, final}, now, connected) {
   if (kind !== 'capped' && kind !== 'early') return
   const reset = (usage.day + 1) * day

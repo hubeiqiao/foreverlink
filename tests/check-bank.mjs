@@ -231,3 +231,36 @@ test('upgrades put a usable owned bank item ahead of an item to buy and honor th
   assert.ok(result.evidence.some(e => e.src === upgrades[0].src && e.as_of === upgrades[0].as_of))
   assert.deepEqual(read('equipment', {...args, perSlot: 1}, snapshot, live, db).slots[0].upgrades.map(row => row.item), [120])
 })
+
+test('bag and bank details list each container with its free slots, or say they were not captured', () => {
+  const {snapshot, live} = fixture()
+  const {bags, bank} = live.characters[id].sections
+  const show = (section, extra) => read('character', {view: 'detail', section, ...extra}, snapshot, projectLive(structuredClone(live)))[section]
+  for (const kind of ['bags', 'bank']) {
+    const {slots} = show(kind)
+    assert.deepEqual([slots.status, slots.total, slots.free, slots.as_of], ['unknown', undefined, undefined, null])
+    assert.match(slots.why, /Update the ForeverLink addon/)
+  }
+  snapshot.auctionItems.itemNames[22251] = 'Fixture Herb Bag'
+  bags.data.slots = [[0, 16, 16, 0, 0], [1, 20, 3, 22251, 32], [2, 14, 10, 0, 0], [5, 12, 1, 184937, 0]]
+  bank.data.slots = [[6, 98, 40, 0, 0], [8, 24, 0, 14046, -1]]
+  const {slots} = show('bags')
+  assert.deepEqual([slots.total, slots.used, slots.free, slots.as_of], [62, 30, 32, at(now - 30)])
+  assert.deepEqual([slots.ordinary.total, slots.ordinary.used, slots.ordinary.free], [30, 26, 4])
+  assert.deepEqual(slots.containers.map(({slot, type, item, name, free}) => [slot, type, item, name, free]), [
+    ['backpack', 'ordinary', undefined, undefined, 0], ['bag 1', 'herb bag', 22251, 'Fixture Herb Bag', 17],
+    ['bag 2', 'ordinary', null, null, 4], ['reagent bag', 'reagent bag', 184937, null, 11]])
+  const stored = show('bank').slots
+  assert.deepEqual(stored.containers.map(row => [row.slot, row.type, row.size, row.used]),
+    [['built-in bank', 'ordinary', 98, 40], ['bank bag 2', 'unknown', 24, 0]])
+  bank.data.slots = [[-1, 24, 2, 0, 0], [5, 12, 0, 14046, 0]]
+  assert.deepEqual(show('bank').slots.containers.map(row => row.slot), ['built-in bank', 'bank bag 1'])
+  // One bad row would make every total wrong.
+  for (const bad of [[[0, 16, 17, 0, 0]], [[0, 16, 1, 0, 0], [0, 16, 1, 0, 0]], [[0, 16, null, 0, 0]], []]) {
+    bags.data.slots = bad
+    assert.equal(show('bags').slots.status, 'unknown')
+  }
+  bags.data.slots = [[0, 16, 0, 0, 0]]
+  bags.data.items = Array.from({length: 40}, (_, i) => [i + 100, 1])
+  assert.equal(show('bags', {offset: 24}).slots, undefined, 'only the first page repeats the containers')
+})

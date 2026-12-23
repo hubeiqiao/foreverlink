@@ -4,6 +4,7 @@ import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {WuxianRecipeCache, RECIPE_TTL} from '../server/wuxian-recipes.mjs'
+import {reserveWuxianRequest} from '../server/wuxian-client.mjs'
 import {WuxianAuctionCache} from '../server/wuxian-auctions.mjs'
 import {withForeverRecipe} from '../server/forever-recipe-result.mjs'
 import {withPublicMarket} from '../server/public-market-results.mjs'
@@ -166,10 +167,14 @@ test('the catalog and recipe pages coalesce, survive cache recreation and obey t
   await f.run({view: 'craft', recipe: 'Cloak - Lesser Agility'}, input(), f.make())
   assert.equal(f.calls.length, first)
   const budget = f.kv.get('budget')
-  f.kv.put('budget', {...budget, count: 287})
+  f.kv.put('budget', {...budget, count: 219})
   const auction = new WuxianAuctionCache(f.kv, async () => ({outcome: 'no_data'}), () => start)
   await auction.market('cn/pvp/alliance', [], null)
-  assert.equal(f.kv.get('budget').count, 288)
+  await auction.market('cn/pvp/horde', [], null)
+  assert.equal(f.kv.get('budget').count, 220, 'auction reads stop while recipes can still be read')
+  const permit = {remaining: 1}
+  assert.equal(reserveWuxianRequest(f.kv, start, permit), true)
+  f.kv.put('budget', {...budget, count: 288})
   const blocked = await f.run({view: 'craft', recipe: '+3 全属性 胸甲'})
   assert.equal(blocked.structuredContent.status, 'unknown')
   assert.equal(f.calls.length, first)

@@ -50,6 +50,17 @@ is at least 120 seconds. At 12 MiB both `send` and `push_combat` stop until midn
   (`live.py:1111–1112`), so refusing a routine market immediately after close could
   strand it until the next login. The close allowance handles that case.
 
+* A `/live` capture can be refused with 409 `outdated_upload`, for example until the save
+  that completes a character switch arrives. A helper restarts on a switch and owes a
+  checkpoint, so it resends on every new log line. Within a minute it exhausts the burst
+  allowance, whose 429 pauses saves, and a socket reply can then be refused as well. A market retry in between has the
+  same effect. From 0.4.36 `refusalDelay` in `cloud/helper-budget.mjs` answers these
+  refusals with `live_interval` instead: 15 seconds for five minutes, then 30 while the
+  player is asking questions and 60 otherwise. `older_capture` and similar reasons keep
+  409 for the first refusal, and a confirmed close always does. Releases through 0.4.35
+  apply every wait to all endpoints, so they keep 409. `tests/helper_refusal.py` replays
+  15 minutes of both answers in the released uploaders.
+
 The 0.4.44 HTTP pause is normally a **shared file**, with up to 60 seconds of jitter.
 Without a saved pause the helper uses `retry_at`. A market refusal can therefore also
 delay combat, fallback, close, snapshot and catalog sends. Only `live_interval` on

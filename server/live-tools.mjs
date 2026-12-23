@@ -133,6 +133,12 @@ function pickCharacter(live, args, snapshot) {
 export const observedCharacterName = (character, saved) =>
   playerName(character?.sections?.player?.data?.name) ?? playerName(saved?.name)
 
+// The newest window read of a profession, even one that listed nothing: it still dates a rank.
+const windowRead = (c, prof) => Object.entries(c?.recipes ?? {}).filter(([name, row]) => name.trim() && canonProf(name) === prof && row)
+  .map(([, row]) => row).sort((a, b) => (b.eventTime ?? 0) - (a.eventTime ?? 0))[0]
+
+// Every learned crafting profession has at least one recipe, so an empty list is a window that had
+// not loaded, or a gathering journal. It never replaces a list that was read.
 // Live ForeverLink recipes per profession, else the newer DungeonsForeverProf capture from SavedVariables.
 export function recipeSets(c, snapChar) {
   const sets = {}
@@ -140,7 +146,7 @@ export function recipeSets(c, snapChar) {
   for (const [name, row] of Object.entries(c?.recipes || {})) {
     const prof = canonProf(name)
     const current = sets[prof]
-    if (!name.trim() || (current && ((current.eventTime ?? 0) - (row.eventTime ?? 0) ||
+    if (!name.trim() || !row?.data?.recipes?.length || (current && ((current.eventTime ?? 0) - (row.eventTime ?? 0) ||
       (current.lineTime ?? 0) - (row.lineTime ?? 0)) >= 0)) continue
     const {colors, recipes} = row.data ?? {}
     const data = typeof colors === 'string' && colors.length === recipes?.length && /^[oygt?]+$/.test(colors)
@@ -148,7 +154,7 @@ export function recipeSets(c, snapChar) {
     sets[prof] = {...row, data, source: row.source || 'general.log'}
   }
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
-    if (typeof p.name !== 'string' || !p.name.trim()) continue
+    if (typeof p.name !== 'string' || !p.name.trim() || !p.recipes?.length) continue
     const prof = canonProf(p.name)
     const cur = sets[prof]
     if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
@@ -267,6 +273,7 @@ const addonUpdates = [
   ['0.4.41', 'battleground results with rank points, honor, marks and reputation per match, and rank point progress'],
   ['0.4.42', 'whether you are in a party or raid, with each member\'s class and level'],
   ['0.4.51', 'Auctionator\'s default quick scan, and the last hits before each death'],
+  ['0.4.56', 'total, used and free slots for each bag, measured honor per battleground, and recipe lists that load late'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -1259,22 +1266,38 @@ function quests(live, snapChar, args, now, questdb = null) {
 const RECIPE_PROFS = new Set(['Alchemy', 'Blacksmithing', 'Enchanting', 'Engineering', 'Leatherworking', 'Tailoring',
   'Jewelcrafting', 'Cooking', 'First Aid', 'Poisons', 'Mining'])
 const NO_RECIPE_WINDOW = new Set(['Fishing', 'Herbalism', 'Skinning', 'Lockpicking'])
-// Per skill: captured (even an empty list), never captured, or no recipe window at all.
-function recipeStatus(skills, sets, args, db) {
+// A client can name the window differently from the skill, but both carry the same skill line.
+const captureOf = (row, sets) => sets[canonProf(row.name)] ?? (canonProf(row.name) === 'Mining' ? sets.Smelting ?? sets['熔炼'] : null) ??
+  Object.values(sets).find(r => row.skillLine && r.data.skillLine === row.skillLine)
+// Per skill: captured, never captured (or read before its list loaded), or no recipe window at all.
+function recipeStatus(c, sets, args, db) {
   const out = {}
-  for (const row of skills) {
-    const prof = canonProf(row.name)
-    if (sets[prof] || !(RECIPE_PROFS.has(prof) || NO_RECIPE_WINDOW.has(prof) || row.kind === 'profession')) continue
+  for (const row of c?.sections?.skills?.data?.skills ?? []) {
+    // The skill line names the skill in any client language.
+    const prof = Object.keys(PROF_LINES).find(name => PROF_LINES[name] === row.skillLine) ?? canonProf(row.name)
+    if (captureOf(row, sets) || !(RECIPE_PROFS.has(prof) || NO_RECIPE_WINDOW.has(prof) || row.kind === 'profession')) continue
     const name = profName(row.name, args, db, row.skillLine)
     out[name] = NO_RECIPE_WINDOW.has(prof)
       ? {status: 'no_recipe_window', as_of: null, why: `${name} has no recipe window, so there are no recipes to capture.`}
-      : {status: 'not_captured', as_of: null, why: prof === 'Mining'
-        ? 'Not captured yet, not an empty list. Open Smelting in game once, then ask again.'
-        : `Not captured yet, not an empty list. Open the ${name} window in game once, then ask again.`}
+      // Results keep a reason of at most 120 characters.
+      : {status: 'not_captured', as_of: null, why: windowRead(c, prof)
+        ? `Recipes had not loaded. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, wait for the list, then ask again.`
+        : `Not captured yet, not an empty list. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, then ask again.`}
   }
   for (const [prof, r] of Object.entries(sets)) out[profName(prof, args, db, r.data.skillLine)] = {status: 'captured',
     count: r.data.count ?? r.data.recipes?.length ?? 0, as_of: iso(r.eventTime), source: r.source}
   return out
+}
+
+// One in-game step for the recipe lists still missing, limited to one profession when the question names it.
+function recipeStep(c, sets, args, db, wanted = () => true) {
+  const missing = Object.entries(recipeStatus(c, sets, args, db)).filter(([name]) => wanted(name))
+  const windows = missing.filter(([, row]) => row.status === 'not_captured')
+    .map(([name]) => canonProf(name) === 'Mining' ? 'Smelting' : `the ${name} window`)
+  if (windows.length) return `Open ${windows.join(' and ')} in game once, wait for the recipe list, then ask again.`
+  if (missing.length && !Object.keys(sets).some(prof => wanted(profName(prof, args, db)))) {
+    return `No recipe window exists for ${missing.map(([name]) => name).join(', ')}, so there is nothing to open.`
+  }
 }
 
 // The planner, vendor comparisons and profession roster price the same
@@ -1439,18 +1462,21 @@ function professions(live, snapshot, args, now, db, reference, news) {
       ...(x.color ? {color: x.color} : {}), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
       cooldown: timers.recipe(x, prof), ...recipeEffect(x, prof), ...reagentRows(x)})),
   }]))
-  const ranks = Object.entries(recipes).filter(([, row]) => row.rank != null)
+  const ranks = Object.entries({...Object.fromEntries(Object.keys(c?.recipes ?? {}).filter(name => name.trim()).map(canonProf)
+    .filter(prof => !sets[prof]).map(prof => [profName(prof, args, db, windowRead(c, prof)?.data?.skillLine), skillRank(c, prof)])), ...recipes})
+    .filter(([, row]) => row.rank != null)
     .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
   return {character: id, feed,
     skills: sec?.data?.skills?.length ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
       : ranks.length ? {status: 'known', partial: true, list: ranks}
       : sec ? {status: 'known', ...sectionMeta(sec, now), list: []}
-      : missing(c, 'skills', 'No live skill list or dated profession rank yet. Open the profession window with ForeverLink enabled.'),
+      : missing(c, 'skills', 'No live skill list or dated profession rank yet. Log in with ForeverLink enabled. Skills are read automatically.'),
     ...timers.summary,
-    ...(ranks.length || sec?.data?.skills?.length ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
-    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: 'Open each profession window once in game to capture its recipes.'},
+    ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name)) &&
+      ![182, 356, 393].includes(row.skillLine)) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? 'Open each profession window once in game to capture its recipes.'},
     ...(() => {
-      const status = recipeStatus(sec?.data?.skills ?? [], sets, args, db)
+      const status = recipeStatus(c, sets, args, db)
       return Object.keys(status).length ? {recipeStatus: status} : {}
     })(),
     ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
@@ -2057,12 +2083,14 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     const skill = skillRank(c, prof, roster)
     if (!roster && skills.some(row => row.kind === 'profession') &&
         !skills.some(row => canonProf(row.name) === prof)) skill.rank = null
-    const unlearned = roster ? null : unlearnedProfession(c, prof, recipeSets(c, snapChar)[prof], args, db)
+    const unlearned = roster ? null : unlearnedProfession(c, prof, recipeSets(c, snapChar)[prof] ?? windowRead(c, prof), args, db)
     const timers = professionCooldowns(c, now, args, db, rname, itemName)
     return {character: id, feed, ...levelingPlan({args, prof, skill, roster, timers, unlearned,
       unrecognized: !roster && skill.rank === null && !knownProf(prof, db),
       observed: roster?.source === 'savedvariables:DungeonsForeverProf' ? recipeSets(c)[prof] : null,
       lookup: context?.levelingLookup, catalog: context?.levelingRanges, professionZh: byKey(PROF_ZH, prof),
+      skillLine: NO_RECIPE_WINDOW.has(prof) ? null : byKey(PROF_LINES, prof),
+      window: prof === 'Mining' ? 'Smelting' : `the ${profName(prof, args, db)} window`,
       review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now),
       book, publicPrices: context?.planPrices, facts, makers, itemName, recipeName: rname,
       recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}), auctionCost, now})}
@@ -2322,7 +2350,9 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
       ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
     plans,
-    ...(plans.length ? {} : {status: 'unknown', reason: Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.'})}
+    ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
+      : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
+      (Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.')})}
 }
 
 export function craftPageReferences(plans, reference) {

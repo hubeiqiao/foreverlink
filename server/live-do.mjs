@@ -463,7 +463,7 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false} = {}) {
+  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false, unanswered = false} = {}) {
     const scalar = compactScalar(name, args)
     const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
@@ -576,6 +576,7 @@ export class LiveState extends DurableObject {
     if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.
     if (reconnecting && !alt && input.live) input.live.reconnecting = true
+    if (unanswered && !alt && input.live) input.live.unanswered = true
     const loadRecipe = this.env.foreverRecipe ?? (this.env.hosted ? null : request => this.#foreverRecipe(request))
     const result = await withForeverRecipe(callTool, loadRecipe, name, args, input, undefined,
       {renderCard, replacer: this.env.discardIdentifiers, loadMarketNotes})

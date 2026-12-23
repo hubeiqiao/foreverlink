@@ -32,6 +32,8 @@ Some helpers, including 0.4.38, can send the same ID for both characters. They r
 
 ## When Cloud reports HTTP 409 `outdated_upload`
 
+The helper log can show `HTTP 429 live_interval` for the same refusal. Helpers from 0.4.36 onward then wait 15 to 60 seconds before the next live capture, while saves continue.
+
 Check `feed.cloudUpload.path` and `reason` in character status. After a character switch, live data waits up to three minutes for the new character's save. If no save arrives and the previous character stopped sending, Cloud switches from the live data alone, so `different_character` clears by itself. Saved data for that character then stays at its last save until the helper sends one. For the other reasons, check automatic time sync on the computer, log in on the intended character, type `/reload`, then `/flk sync`. Recheck the upload time and heartbeat after the next save refresh. If neither advances, check `companion.log` for the rejected path and make sure only one helper is sending data for this account. A rejected snapshot may need a changed save before the helper retries it.
 
 Cloud accepts uploads from fast computers. It uses the helper's timestamps to order uploads and caps freshness at the time Cloud received them. After the computer clock is corrected, a current upload can resume syncing immediately. For older records without a Cloud receipt, a recent game observation newer than the last reliable one confirms the correction. Older captures and conflicting replays stay blocked.

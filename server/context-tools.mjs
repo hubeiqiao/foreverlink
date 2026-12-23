@@ -1,6 +1,6 @@
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, feedStatus, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -335,6 +335,46 @@ function questRewardItems(snapshot, quest, name) {
   }))
 }
 
+// Quest catalog zones that need a group or a queue, so they are not places to quest alone.
+const groupZone = /stockade|deadmines|shadowfang keep|blackfathom|gnomeregan|razorfen|scarlet monastery|uldaman|zul'farrak|maraudon|atal'hakkar|sunken temple|blackrock (?:depths|spire)|stratholme|scholomance|dire maul|ragefire|wailing caverns|alterac valley|warsong gulch|arathi basin/i
+const questLogStep = 'Log in on this character with ForeverLink enabled. The quest log is read automatically, then ask again.'
+
+// Without a quest log, the level still places the character: zones with the most quests it can take
+// now. Each attribute carries its own capture time, because they can come from different sessions.
+function levelZones({snapshot, char, c, now, args, db, zh}) {
+  const {level, level_as_of, level_source} = characterLevelObservation(char, c)
+  if (!level) return null
+  const player = c?.sections?.player
+  const savedAt = snapshot?.savedUTC?.[char?.id?.split('-')[0] + '-BagBrother'] ?? null
+  const attribute = (live, saved) => live ? {value: live, src: (player.source || 'ForeverLink') + '/player', as_of: iso(player.eventTime)}
+    : saved ? {value: saved, src: 'SavedVariables:BagBrother', as_of: savedAt} : {value: null, as_of: null, why: 'Not captured.'}
+  const race = attribute(player?.data?.race, char?.race)
+  const place = locationObservation(c, args, now, db)
+  const where = place?.location?.zone ? place.location : place?.position?.zone ? place.position : null
+  const done = Array.isArray(char?.questieCompleted) ? new Set(char.questieCompleted) : null
+  const quests = primeQuestIndex(db, false)?.quests
+  const allowed = questAllowedFor(db, char, c)
+  const zones = new Map()
+  for (const [key, q] of Object.entries(quests ?? {})) {
+    const id = Number(key)
+    if (!q.z || q.repeatable || groupZone.test(q.z) || instanceInfo(q.z) || !(q.l >= level - 3 && q.l <= level + 2) || q.rl > level || q.maxl < level ||
+        done?.has(id) || !allowed(id)) continue
+    const row = zones.get(q.z) ?? {quests: 0, levels: [q.l, q.l]}
+    zones.set(q.z, {quests: row.quests + 1, levels: [Math.min(row.levels[0], q.l), Math.max(row.levels[1], q.l)]})
+  }
+  return {basis: 'No quest log was captured, so this uses the level and the quest catalog.', level, level_as_of, level_source,
+    race, class: attribute(player?.data?.class, char?.job), faction: attribute(player?.data?.faction, char?.faction),
+    ...(where ? {lastLocation: {zone: where.zone, src: where.source, as_of: where.eventTime}} : {}),
+    ...classicOrigin,
+    zones: quests ? [...zones].sort(([, a], [, b]) => b.quests - a.quests).slice(0, 5)
+      .map(([zone, row]) => ({zone: locateZone(db, zone, zh), ...row})) : null,
+    note: 'Zones with the most quests within 3 levels below and 2 above, for this race and class. ' +
+      (done ? 'Completed quests are left out.' : 'Completed quests were not captured, so some may be done.') +
+      (race.value ? '' : ' Quests limited to a race are left out, because the race is unknown.') +
+      ' Dungeon quests are left out. Prerequisites are not checked.',
+    nextAction: questLogStep}
+}
+
 function nextSteps(view) {
   const {snapshot, ctx, char, live, c, now, args, db, gear, name, zh} = view
   const candidates = []
@@ -445,6 +485,7 @@ function nextSteps(view) {
   }
   return {as_of: latest(iso(current?.eventTime), plan.as_of, ctx.saved_at?.attune, upgrades.sources?.equipment?.at),
     priorities, count: candidates.length, groups: [...groups.values()],
+    ...(current?.data?.quests ? {} : (row => row ? {byLevel: row} : {nextAction: questLogStep})(levelZones(view))),
     ranking: 'Goal order, then ready quest turn-ins, owned requirements, and recorded value. Gear turn-ins consider unlocked upgrades. Includes the highest-ranked step of each available kind when the limit allows.'}
 }
 
@@ -466,6 +507,14 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     if (cash !== null) return {character: id, status: 'known', feed, as_of: at, cash_copper: cash,
       cash_as_of: at, cash_source: source, ...balances,
       reason: 'Inventory and auction wealth need an owner character context snapshot.'}
+  }
+  if (!char && toolName === 'next_steps') {
+    const owner = id ?? defaultCharacter(live, snapshot)
+    const current = live?.characters?.[owner]
+    const byLevel = levelZones({snapshot, char: snapshot?.characters?.find(row => row.id === owner), c: current, now, args, db, zh: args.lang !== 'en'})
+    return {character: owner ?? null, status: byLevel ? 'partial' : 'unknown', feed: feedStatus(live, current, now),
+      as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: 0, groups: [], byLevel} : {nextAction: questLogStep}),
+      reason: byLevel ? 'Ranked steps need an owner character context snapshot.' : 'No level, quest log or character context was captured.'}
   }
   if (!char) return {character: id ?? null, status: 'unknown', feed, as_of: null, ...balances, ...pending,
     reason: 'This tool needs an owner character context snapshot.'}

@@ -220,7 +220,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
     }
     // Require positive evidence for every release, even if the harness changes.
     const {basic, sales, mail, heavy} = captures
-    assert.deepEqual(captures['bank-readability'].bank, {items: [], emptySlots: 196})
+    assert.deepEqual(captures['bank-readability'].bank, {items: [], emptySlots: 196, slots: [[6, 98, 0, 0, -1], [7, 98, 0, 0, -1]]})
     assert.equal(heavy.bags.items.length, 120)
     assert.equal(heavy.bank.items.length, 882)
     assert.equal(heavy.travel.flights.nodes.length, 25)
@@ -258,10 +258,14 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
     assert.ok(captures.challenges.legacyChallenges.items.some(item => item.criteria?.length))
     assert.ok(basic.legacyChallenges.items.some(item => item.date === 20261213))
     assert.equal(captures['pvp-location'].pos.instanceID, 123)
+    assert.deepEqual(captures['bags-forever'].bags.slots, [[0, 16, 1, 0, 0], [1, 20, 0, 22251, 32], [5, 12, 1, 184937, 0]])
+    assert.deepEqual(captures['bags-forever'].bank.slots, [[6, 28, 1, 0, 0], [7, 24, 0, 14046, 0], [14, 14, 2, 0, 0]])
     assert.equal(captures['pvp-location'].pvp.rank, 7)
     const match = captures['pvp-location'].pvp.matches?.[0]
     assert.equal(match?.map, 'Warsong Gulch')
     assert.equal(match.rankPointsGained, 450)
+    const gained = captures['pvp-location'].pvp.matches[1]
+    assert.deepEqual([gained.honorGained, gained.honorChange], [400, 400])
     assert.deepEqual(match.marks, [[20558, 3]])
     assert.deepEqual(captures['pvp-location'].pvp.rankPoints, {earned: 1650, threshold: 5000, level: 7})
     assert.deepEqual(captures.party.player.group, {inGroup: true, kind: 'party', leader: true, role: 'HEALER', size: 3,
@@ -336,3 +340,18 @@ test('early helpers can send an owner threat reading after the combat log has al
   assert.deepEqual(result.encounters.map(row => row.threat), [null, {maxPct: 98, aggroCount: 1, samples: 5}, null])
   assert.doesNotMatch(JSON.stringify(live), /private/)
 })
+
+// A helper restarts on a character switch and owes Cloud a full capture, so it repeats a refused one on every
+// new log line. From 0.4.36 it applies a live_interval wait to /live alone. The Worker's waits are in check-cloud.mjs.
+for (const tag of ['v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'current']) {
+  test(tag + ' spaces refused live captures without pausing saves', () => {
+    const {before, conflict, paced, switched} = JSON.parse(
+      execFileSync('python3', ['tests/helper_refusal.py', tag], {encoding: 'utf8'}))
+    assert.ok(before.pausedSeconds > 800, 'the market retry pauses every endpoint')
+    assert.ok(conflict.puts > 500 && conflict.pausedSeconds > 500, 'permanent refusals exhaust the burst allowance')
+    assert.ok(paced.puts <= 31 && paced.afterBurst <= 10, 'at most one capture per wait')
+    assert.equal(paced.pausedSeconds, 0)
+    assert.ok(switched.accepted >= 180 && switched.accepted <= 195, 'the new character is accepted within one wait')
+    assert.equal(switched.pausedSeconds, 0)
+  })
+}

@@ -1,6 +1,6 @@
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE,
   validAuctionItem} from './public-auctions.mjs'
-import {WUXIAN_ORIGIN as origin, WUXIAN_SOURCE, readWuxianTool, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
+import {WUXIAN_ORIGIN as origin, WUXIAN_SOURCE, readWuxianTool, recipeShare, reserveWuxianRequest, wuxianDay} from './wuxian-client.mjs'
 import {REFERENCE_HISTORY_DAYS, TREND_BASIS, regionMetrics} from './reference-prices.mjs'
 
 export const CN_AUCTION_SOURCE = WUXIAN_SOURCE
@@ -153,7 +153,7 @@ export class WuxianAuctionCache {
 
   async #request(lock, permit, work) {
     const now = this.clock()
-    if ((this.#cooldown.get(lock) ?? 0) > now || !reserveWuxianRequest(this.kv, now, permit)) return false
+    if ((this.#cooldown.get(lock) ?? 0) > now || !reserveWuxianRequest(this.kv, now, permit, recipeShare)) return false
     if (this.#cooldown.size >= 512) for (const [key, expiry] of this.#cooldown) if (expiry <= now) this.#cooldown.delete(key)
     this.#cooldown.set(lock, Infinity)
     try {

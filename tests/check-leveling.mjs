@@ -465,6 +465,22 @@ test('an unlearned profession gets the real steps and a public outline without a
   assert.equal(f.calls.length, 1, 'the second answer uses the cached guide')
 })
 
+test('a skill range such as 1-300 reads its end as the target', async () => {
+  const f = unlearnedFixture({skills: [['First Aid', 129], ['Cooking', 185]]})
+  for (const recipe of ['leveling 1-300', 'Leveling 1 - 300', 'levelling 1–300', 'leveling 1 to 300', '冲级 1-300', '冲级 1到300', '冲级1-300']) {
+    const {leveling, shoppingList} = await f.run('Tailoring', {recipe})
+    assert.deepEqual([leveling?.status, leveling?.target, leveling?.notLearned], ['rank_unknown', 300, true], recipe)
+    assert.deepEqual(leveling.outline.bands.map(b => [b.from, b.to]), [[1, 45], [45, 80], [80, 300]])
+    assert.equal(shoppingList.totalCopper, null)
+  }
+  // The captured rank, not the start of the range, is where a learned profession begins.
+  const {leveling} = await f.run('Cooking', {recipe: 'leveling 1-150'})
+  assert.deepEqual([leveling.from, leveling.target], [20, 150])
+  for (const recipe of ['leveling 1-', 'leveling -300', 'leveling 1-300-400', 'leveling potion']) {
+    assert.equal((await f.run('Tailoring', {recipe})).leveling, undefined, recipe)
+  }
+})
+
 test('two learned primary professions block a third one but not a secondary skill', async () => {
   const f = unlearnedFixture({skills: [['Herbalism', 182], ['Alchemie', 171]]})
   assert.match((await f.run('Tailoring')).leveling.nextAction, /two primary professions.*Herbalism, Alchemy.*unlearn/i)
@@ -490,6 +506,26 @@ test('missing skills, unreadable skills and unrecognised names are never reporte
   assert.equal((await f.run('Tailoring')).leveling.notLearned, undefined)
 })
 
+test('a learned profession without a captured recipe list still gets the outline from its rank', async () => {
+  const f = unlearnedFixture({skills: [['Tailoring', 197], ['Mining', 186]]})
+  delete f.c.recipes
+  for (const recipes of [undefined, {Tailoring: {...capture({profession: 'Tailoring', rank: 20, max: 75, count: 0, recipes: []}), eventTime: now - 60}}]) {
+    f.c.recipes = recipes
+    const {leveling, shoppingList} = await f.run('Tailoring')
+    assert.deepEqual([leveling.status, leveling.from, leveling.notLearned], ['needs_capture', 20, undefined])
+    assert.equal(leveling.nextAction, 'Open the Tailoring window in game once, wait for the recipe list, then ask again.')
+    assert.equal(leveling.outline.status, 'known')
+    assert.deepEqual(leveling.outline.bands.map(b => [b.from, b.to]), [[1, 45], [45, 80], [80, 300]])
+    assert.match(leveling.outline.note, /until the profession window is captured/)
+    assert.doesNotMatch(JSON.stringify(leveling.outline), /987|654321|"count"|"quantity"|copper/i)
+    assert.equal(shoppingList.totalCopper, null)
+  }
+  delete f.c.recipes // The newer window read would still date rank 20.
+  f.c.sections.skills.data.skills[0].rank = 60
+  assert.deepEqual((await f.run('Tailoring')).leveling.outline.bands.map(b => b.from), [45, 80])
+  assert.match((await f.run('Mining')).leveling.nextAction, /^Open Smelting in game once/)
+})
+
 test('gathering skills have no window or crafting outline, and mining opens Smelting', async () => {
   const f = unlearnedFixture()
   for (const profession of ['Fishing', 'Herbalism', 'Skinning', '钓鱼']) {
@@ -502,6 +538,31 @@ test('gathering skills have no window or crafting outline, and mining opens Smel
   const {leveling} = await f.run('Mining')
   assert.match(leveling.nextAction, /open Smelting once/i)
   assert.equal(leveling.outline.status, 'known')
+})
+
+test('a learned gathering skill is never told to open a profession window', async () => {
+  const f = unlearnedFixture({skills: [['Fishing', 356], ['Herbalism', 182], ['Skinning', 393], ['Lockpicking', 633]]})
+  delete f.c.recipes
+  const skills = f.c.sections.skills.data.skills
+  for (const [profession, how] of [['Fishing', /fishing/i], ['钓鱼', /fishing/i], ['Herbalism', /herbs/i], ['Skinning', /skinning/i], ['Lockpicking', /locks/i]]) {
+    const {leveling, shoppingList} = await f.run(profession)
+    assert.deepEqual([leveling.status, leveling.from, leveling.max, leveling.needsFreshCapture], ['not_applicable', 20, 75, undefined], profession)
+    assert.equal(leveling.rank_as_of, new Date((now - 600) * 1000).toISOString())
+    assert.match(leveling.nextAction, how)
+    assert.doesNotMatch(JSON.stringify(leveling), /\bopen\b/i)
+    assert.equal(leveling.outline.status, 'not_applicable')
+    assert.equal(shoppingList.totalCopper, null)
+  }
+  skills[1].rank = 75
+  assert.match((await f.run('Herbalism')).leveling.nextAction, /trainer.*75/i)
+  skills[1].rank = 300
+  assert.equal((await f.run('Herbalism')).leveling.status, 'at_cap')
+  // Without any skill list the rank is unknown, but there is still no window to open.
+  delete f.c.sections.skills
+  const {leveling} = await f.run('Fishing')
+  assert.equal(leveling.status, 'rank_unknown')
+  assert.doesNotMatch(leveling.nextAction, /\bopen\b/i)
+  assert.equal(f.calls.length, 0)
 })
 
 test('an unavailable guide says whether the shared limit, the site or one request stopped it', async () => {

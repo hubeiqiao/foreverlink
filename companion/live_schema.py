@@ -116,6 +116,17 @@ def bag_item_names(value):
             and isinstance(name, str) and 0 < len(name) <= 100}
 
 
+def container_slots(value):
+    """Rows of container, size, used, bag item or 0, bag family or -1."""
+    if not isinstance(value, list) or not 0 < len(value) <= 20:
+        return DROP
+    for row in value:
+        if (not isinstance(row, list) or len(row) != 5 or any(type(n) is not int for n in row)
+                or not 0 <= row[2] <= row[1] < 1000 or row[1] < 1 or row[3] < 0 or row[4] < -1):
+            return DROP
+    return value
+
+
 def mail_row(value):
     """One inbox letter: stock only. A sender name survives only for the account's own characters."""
     row = project(value, {'kind': choice(*MAIL_KINDS), 'money': positive, 'cod': positive, 'returned': bool,
@@ -218,8 +229,8 @@ SECTIONS = {
                                               'money', 'progressbar', 'reputation'))])]),
     'skills': fields(skills=[fields(numbers='rank max bonus skillLine', strings='name kind')]),
     'bags': fields(numbers='money', items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], itemNames=bag_item_names,
-                   ammo=fields(numbers='id count', flags='usesAmmo')),
-    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive),
+                   ammo=fields(numbers='id count', flags='usesAmmo'), slots=container_slots),
+    'bank': fields(items=[PAIR], gear=[(*PAIR, ITEM_DETAIL)], emptySlots=positive, slots=container_slots),
     'guildbank': guild_bank,
     'mail': fields(shown=whole, total=whole, unresolved=whole, mails=[mail_row]),
     'lockouts': fields(lockouts=[fields(numbers='resetIn bosses killed', strings='name difficulty', flags='raid')]),
@@ -364,7 +375,7 @@ def events(rows, schemas):
     return clean_rows
 
 
-NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'guildbank', 'hello')}
+NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'guildbank', 'hello', 'bagSlots', 'bankSlots')}
 
 
 def character(value):

@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {assembleState, callTool} from '../server/mcp-core.mjs'
+import {assembleState, callTool, cleanLive} from '../server/mcp-core.mjs'
 import {normalizeUpload, dispatchMcp} from '../server/worker.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
 
@@ -162,7 +162,7 @@ test('Overview, sources and the card report experience and the live level over a
   assert.equal(read(maxed, 'character', {view: 'overview'}).characters[0].experience, undefined)
 })
 
-test('Professions say which recipe lists were never captured, apart from empty ones and skills without a recipe window', () => {
+test('Professions say which recipe lists were never captured, apart from skills without a recipe window', () => {
   const skill = (name, rank, kind = 'Secondary Skills') => ({name, rank, max: 300, bonus: 0, kind})
   const live = {currentCharacter: id, heartbeat: {at}, characters: {[id]: {
     sections: {skills: {eventTime: at - 50, source: 'general.log', data: {skills: [
@@ -180,7 +180,9 @@ test('Professions say which recipe lists were never captured, apart from empty o
     assert.deepEqual(Object.keys(recipeStatus).filter(k => !['src', 'as_of', 'why'].includes(k)).sort(), ['Alchemy', 'Cooking', 'First Aid', 'Fishing', 'Herbalism', 'Tailoring'])
     assert.deepEqual([recipeStatus.Tailoring.status, recipeStatus.Tailoring.count], ['captured', 1])
     assert.equal(recipeStatus.Tailoring.as_of, new Date((at - 40) * 1000).toISOString())
-    assert.deepEqual([recipeStatus.Alchemy.status, recipeStatus.Alchemy.count], ['captured', 0])
+    // A learned crafting profession always has a recipe. The empty list came from a window that had not loaded.
+    assert.deepEqual([recipeStatus.Alchemy.status, recipeStatus.Alchemy.as_of, recipeStatus.Alchemy.count], ['not_captured', null, undefined])
+    assert.match(recipeStatus.Alchemy.why, /Open the Alchemy window in game once, wait for the list/)
     for (const name of ['Cooking', 'First Aid']) {
       assert.equal(recipeStatus[name].status, 'not_captured')
       assert.equal(recipeStatus[name].as_of, null)
@@ -198,6 +200,47 @@ test('Professions say which recipe lists were never captured, apart from empty o
   assert.equal(zhRead.recipes.status, 'unknown')
   assert.equal(zhRead.recipeStatus['烹饪'].status, 'not_captured')
   assert.equal(zhRead.recipeStatus['钓鱼'].status, 'no_recipe_window')
+})
+
+test('An empty recipe list never replaces a good one, in the addon, storage or an answer', () => {
+  execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', 'recipes-empty'])
+  const list = (recipes, eventTime, rank = 150) => ({eventTime, source: 'general.log',
+    data: {profession: 'Alchemy', rank, max: 225, skillLine: 171, count: recipes.length, recipes}})
+  const potion = {id: 3171, name: 'Fixture Potion', item: 3827, min: 1, max: 1, mats: [[2453, 1]]}
+  const skills = (...rows) => ({eventTime: at - 50, source: 'general.log', data: {skills: rows.map(([name, skillLine]) =>
+    ({name, skillLine, rank: 150, max: 225, bonus: 0, kind: 'profession'}))}})
+  const doc = (recipes, skill = skills(['Alchemy', 171])) => ({currentCharacter: id, heartbeat: {at}, characters: {[id]: {sections: {skills: skill}, recipes}}})
+  const empty = () => ({Alchemy: list([], at - 10)}), good = () => ({Alchemy: list([potion], at - 40)})
+  assert.equal(cleanLive(doc(empty()), doc(good())).characters[id].recipes.Alchemy.eventTime, at - 40)
+  // A lower rank means the profession was dropped and learned again.
+  assert.equal(cleanLive(doc({Alchemy: list([], at - 10, 1)}), doc(good())).characters[id].recipes.Alchemy.data.count, 0)
+  const saved = structuredClone(snapshot)
+  saved.characters[0].savedRecipes = {professions: {alchemy: {name: 'Alchemy', observedAt: at - 90, recipes: [potion]}}}
+  assert.equal(read(assembleState(saved, doc(empty())), 'professions', {view: 'recipes'}).recipes.Alchemy.recipes.length, 1)
+  const out = read(assembleState(snapshot, doc(empty(), skills(['Alchemy', 171], ['Mining', 186], ['Herbalism', 182]))), 'professions', {view: 'recipes'})
+  assert.equal(out.recipes.status, 'unknown')
+  assert.equal(out.recipes.reason, 'Open the Alchemy window and Smelting in game once, wait for the recipe list, then ask again.')
+  assert.equal(out.recipeStatus.Herbalism.status, 'no_recipe_window')
+  assert.equal(out.skills.list.find(row => row.name === 'Alchemy').rank, 150)
+  // The rank survives without a skill list.
+  const bare = doc(empty())
+  delete bare.characters[id].sections.skills
+  assert.deepEqual(read(assembleState(snapshot, bare), 'professions', {view: 'recipes'}).skills.list.map(row => [row.name, row.rank]), [['Alchemy', 150]])
+  const craft = args => read(assembleState(snapshot, doc(good(), skills(['Alchemy', 171], ['Tailoring', 197], ['Herbalism', 182]))), 'economy', {view: 'craft', ...args})
+  assert.match(craft({profession: 'Tailoring'}).reason, /^Open the Tailoring window in game once/)
+  assert.match(craft({profession: '裁缝', lang: 'zh'}).reason, /^Open the 裁缝 window/)
+  assert.match(craft({profession: 'Herbalism'}).reason, /No recipe window exists for Herbalism, so there is nothing to open/)
+  // Only gathering skills: no step and no addon hint can name a window. The skill line names the skill in any language.
+  const gather = read(assembleState(snapshot, doc({Herbalism: list([], at - 10)}, skills(['Kräuterkunde', 182], ['Fishing', 356]))), 'professions', {view: 'recipes'})
+  assert.match(gather.recipes.reason, /^No recipe window exists for .*Fishing, so there is nothing to open/)
+  assert.deepEqual(Object.values(gather.recipeStatus).map(row => row.status).filter(Boolean), ['no_recipe_window', 'no_recipe_window'])
+  assert.doesNotMatch(JSON.stringify(gather), /Open (?:the|a|each|your)/)
+  assert.equal(gather.levelingGuide, undefined)
+  assert.equal(craft({recipe: 'Nothing like this'}).reason, 'No recipe matched.')
+  // The window can carry a different name from the skill.
+  const smelt = {eventTime: at - 5, source: 'general.log', data: {profession: 'Smelting', count: 1, recipes: [potion]}}
+  assert.deepEqual(Object.values(read(assembleState(snapshot, doc({Smelting: smelt}, skills(['Mining', 186]))), 'professions', {view: 'recipes'}).recipeStatus)
+    .map(row => row.status).filter(Boolean), ['captured'])
 })
 
 test('A recipe capture with an empty profession name is ignored', () => {

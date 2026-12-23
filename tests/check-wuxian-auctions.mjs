@@ -105,13 +105,13 @@ test('CN demand records at most once in five minutes, including detected-house s
   assert.equal(f.calls.length, 1)
 })
 
-test('the shared CN budget leaves 12 of 300 calls in a Beijing day for guides', async () => {
+test('the shared CN budget leaves 80 of 300 calls in a Beijing day for recipes and guides', async () => {
   const f = fixture()
   for (let i = 0; i < 40; i++) await f.cache.market(key, Array.from({length: 10}, (_, n) => 3000 + i * 10 + n))
-  assert.equal(f.calls.length, 288)
+  assert.equal(f.calls.length, 220)
   f.time(start + 4 * AUCTION_HOUR)
   await f.cache.market(key, [9876])
-  assert.equal(f.calls.length, 289)
+  assert.equal(f.calls.length, 221)
 })
 
 test('scan matching uses contemporaneous reliable CN house prices without sending own prices', async () => {

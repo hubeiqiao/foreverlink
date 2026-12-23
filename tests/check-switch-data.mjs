@@ -29,8 +29,9 @@ test('level and cash compare per-character timestamps independently, ignoring un
 })
 
 test('a newer saved roster cannot discard an observed rank or borrow one from another profession', () => {
-  const saved = snapshot({savedRecipes: {professions: {one: {name: 'Alchemy', observedAt: now, recipes: []},
-    two: {name: 'Tailoring', observedAt: now, recipes: []}}}})
+  const recipe = {name: 'Fixture', mats: [[101, 3]]}
+  const saved = snapshot({savedRecipes: {professions: {one: {name: 'Alchemy', observedAt: now, recipes: [recipe]},
+    two: {name: 'Tailoring', observedAt: now, recipes: [recipe]}}}})
   const recipes = {'炼金术': capture({profession: '炼金术', rank: 120, max: 150, recipes: []}, -60)}
   const skills = capture({skills: [{name: 'Alchemy', rank: 145, max: 150}]}, -15)
   const out = read('professions', saved, {skills}, recipes)

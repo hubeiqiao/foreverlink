@@ -645,7 +645,7 @@ await test('0.4.38 namesakes cannot overwrite the first character or return its 
       : [await put('/snapshot', snapshot), await put('/live', capture)]
     assert.deepEqual(await pair(save, live), [204, 204])
     assert.equal((await ask('overview')).identityConflict, undefined)
-    assert.deepEqual(await pair(wrongSave, wrongLive), [409, 409])
+    assert.deepEqual(await pair(wrongSave, wrongLive), liveFirst ? [429, 409] : [409, 429], 'live refusals carry a wait')
     await f.reconfigure({FIXTURE_RESTART: 'collision-' + liveFirst})
     for (const view of ['overview', 'status']) {
       const result = await ask(view)
@@ -656,7 +656,7 @@ await test('0.4.38 namesakes cannot overwrite the first character or return its 
     const first = (await stored()).characters[id].sections
     assert.deepEqual([first.player.data.level, first.equip.data.items[0][1], first.skills.data.skills[0].name],
       [30, 101, 'Alchemy'])
-    assert.equal(await put('/live', {...wrongLive, characters: {[id]: {sections: {bank: wrongLive.characters[id].sections.bank}}}}), 409)
+    assert.equal(await put('/live', {...wrongLive, characters: {[id]: {sections: {bank: wrongLive.characters[id].sections.bank}}}}), 429)
     assert.deepEqual(await pair(backSave, backLive), [204, 204])
     const returned = (await stored()).characters[id].sections
     assert.deepEqual([returned.player.data.level, returned.bank.data.items[0][0], returned.mail.data.mails[0].items[0][0]],
@@ -739,7 +739,7 @@ await test('outdated_upload recovers a future legacy capture only with newer gam
   assert.match(stale.explain, /clock.*\/reload.*\/flk sync/i)
   assert.doesNotMatch(stale.explain, /aging capture is expected/)
   assert.equal(await put(poisoned), 409)
-  assert.equal(await put(capture(old, old, 1)), 409)
+  assert.equal(await put(capture(old, old, 1)), 429)
   assert.equal((await feed()).uploadedAt, fresh.uploadedAt)
 }))
 
@@ -756,7 +756,7 @@ await test('outdated_upload recovers a character switch past a poisoned snapshot
   await f.reconfigure({FIXTURE_RESTART: 'future-save'})
   const live = {version: 1, updatedAt: now / 1000, currentCharacter: 'fixture-b',
     heartbeat: {at: now / 1000, gameRunning: true, companionVersion: '0.4.38'}, characters: {'fixture-b': {sections: {}}}}
-  assert.equal(await put('/live', live), 409)
+  assert.equal(await put('/live', live), 429)
   const mismatch = await feed()
   assert.equal(await put('/snapshot', snap(fixtures.b, now - 1, old - 1)), 409)
   assert.equal(await put('/snapshot', snap(fixtures.b, now, now - 1000)), 204)
@@ -770,7 +770,7 @@ await test('outdated_upload recovers a character switch past a poisoned snapshot
   assert.equal(await put('/snapshot', poisoned), 409)
 }))
 
-await test('a 409 during a switch leaves ordinary HTTP fallback due until the right character succeeds', () => runtime(async f => {
+await test('a refusal during a switch leaves ordinary HTTP fallback due until the right character succeeds', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
   const now = Math.floor(Date.now() / 1000) - 2, old = now - 4 * 86400
@@ -786,7 +786,7 @@ await test('a 409 during a switch leaves ordinary HTTP fallback due until the ri
   assert.equal(await put('/live', capture('fixture-a', old)), 204)
   await stub.expire('usage', {lastLive: old * 1000})
   assert.equal((await feed()).status, 'capture_stale')
-  assert.equal(await put('/live', capture('fixture-b', now)), 409)
+  assert.equal(await put('/live', capture('fixture-b', now)), 429)
   assert.equal(await put('/snapshot', {...fixtures.b, generation: now}), 204)
   const failure = (await feed()).cloudUpload
   assert.deepEqual([failure.path, failure.reason], ['/live', 'different_character'])
@@ -825,8 +825,8 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal(await put('/live', capture('fixture-b', now - 700, now - 600)), 204)
 
   // The normal save gets three minutes to arrive first.
-  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 49)), 409)
-  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 48)), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 49)), 429)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 48)), 429)
   // An auction scan of the waiting character is retried, not lost. Any other character's is refused.
   const market = id => ({version: 1, generation: (now - 49) * 1000, priceHistory: {}, scans: {[id]: {ahScan: {
     eventTime: now - 49, source: 'general.log', data: {at: now - 49, market: 'faction', items: [[2589, 100, 5]]}}}}})
@@ -837,13 +837,13 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal(await stub.ageSwitch(wait), 1)
   assert.equal(await put('/live', capture('fixture-b', now - 700, now - 47)), 204)
   assert.equal(await stub.ageSwitch(wait), 0)
-  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 46)), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 50, now - 46)), 429)
   await stub.ageSwitch(wait)
   // Not a login after the current character, and no running game.
-  assert.equal(await put('/live', capture('fixture-a', now - 800, now - 45)), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 800, now - 45)), 429)
   const closed = capture('fixture-a', now - 50, now - 45)
   closed.heartbeat.gameRunning = false
-  assert.equal(await put('/live', closed), 409)
+  assert.equal(await put('/live', closed), 429)
 
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 44)), 204)
   assert.equal(await put('/live/market', market('fixture-a')), 204)
@@ -865,7 +865,7 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal((await status()).character, 'fixture-b')
 
   // A character that never had a save works too, and keeps the others apart.
-  assert.equal(await put('/live', capture('fixture-c', now - 20, now - 19)), 409)
+  assert.equal(await put('/live', capture('fixture-c', now - 20, now - 19)), 429)
   await stub.ageSwitch(wait)
   assert.equal(await put('/live', capture('fixture-c', now - 20, now - 18)), 204)
   await restart('live-switch-new')
@@ -877,9 +877,9 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal((await status()).character, 'fixture-c')
 
   // Another class under a known ID is a different character. It never takes over.
-  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 4, {class: 'WARRIOR'})), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 4, {class: 'WARRIOR'})), 429)
   await stub.ageSwitch(wait)
-  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 3, {class: 'WARRIOR'})), 409)
+  assert.equal(await put('/live', capture('fixture-a', now - 5, now - 3, {class: 'WARRIOR'})), 429)
   assert.equal((await status()).character, 'fixture-c')
 }))
 
@@ -954,7 +954,7 @@ for (const lead of [300, 7200]) await test(`fast helper +${lead}s keeps live, sa
   assert.equal(feed.uploadedAt, new Date((base + 10) * 1000).toISOString())
   assert.deepEqual(await send(base + 11, uploads(base + lead + 5, 6)), [409, 409, 409])
   const last = uploads(base + lead + 10, 11)
-  assert.deepEqual(await send(base + 12, last), [204, 409, 204])
+  assert.deepEqual(await send(base + 12, last), [204, 429, 204])
   assert.deepEqual(await send(base + 13, {'/snapshot': uploads(base + lead + 10, 55)['/snapshot']}), [409])
   await check(base + 10, 11)
   const cached = {...last['/live/market'], generation: (base + lead + 14) * 1000}
@@ -967,7 +967,7 @@ for (const lead of [300, 7200]) await test(`fast helper +${lead}s keeps live, sa
   await f.reconfigure({FIXTURE_RESTART: 'clock-corrected'})
   stub = await f.account(account.account_id)
   assert.deepEqual(await send(base + 21, last), [409, 409, 409])
-  assert.deepEqual(await send(base + 21, uploads(base + lead + 15, 16)), [409, 409, 409])
+  assert.deepEqual(await send(base + 21, uploads(base + lead + 15, 16)), [409, 429, 409])
   await check(base + 20, 21)
 }))
 
@@ -5715,6 +5715,53 @@ async function reconnectFixture(f) {
   return {stub, capture, put, ask, connect, owner}
 }
 
+await test('refused live captures of released helpers are spaced, and the first accepted one ends the wait', () => runtime(async f => {
+  const {stub, capture, owner} = await reconnectFixture(f)
+  const now = Date.now() / 1000 - 30
+  let step = 0
+  const send = async (id, version, {at = now + ++step / 100, running = true, headers = {}} = {}) => {
+    const doc = capture(at, running)
+    if (version) doc.heartbeat.companionVersion = version
+    doc.currentCharacter = id
+    doc.characters = {[id]: {sections: {}}}
+    const response = await f.put('/live', owner.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1', ...headers})
+    const error = response.status === 204 ? undefined : (await response.json()).error
+    return [response.status, error, Number(response.headers.get('Retry-After'))]
+  }
+  const usage = async () => (await stub.inspect()).data.usage
+  const age = async ms => {
+    const {liveRefusal} = await usage()
+    await stub.expire('usage', {liveRefusal: {...liveRefusal, since: liveRefusal.since - ms}})
+  }
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  assert.equal((await send('fixture-a', '0.4.44'))[0], 204)
+  const refused = [409, 'outdated_upload', 0]
+  // Earlier helpers apply every wait to all endpoints, including the save that ends the refusal.
+  for (const version of [undefined, '0.4.31', '0.4.35']) assert.deepEqual(await send('fixture-b', version), refused)
+  for (const version of ['0.4.36', '0.4.44', helperRelease.version, '0.5.0']) {
+    assert.deepEqual(await send('fixture-b', version), [429, 'live_interval', 15])
+  }
+  assert.deepEqual([(await usage()).uploadFailure.error, (await usage()).uploadFailure.reason], ['outdated_upload', 'different_character'])
+  // A long conflict slows further, unless the player is asking questions.
+  await age(5 * 60_000)
+  assert.deepEqual(await send('fixture-b', '0.4.44'), [429, 'live_interval', 60])
+  await stub.expire('usage', {lastQuestion: Date.now()})
+  assert.deepEqual(await send('fixture-b', '0.4.44'), [429, 'live_interval', 30])
+  // A closed game keeps its one final answer.
+  assert.deepEqual(await send('fixture-b', '0.4.44', {running: false, headers: {'X-ForeverLink-Game-Closed': '1'}}), refused)
+  // The switch itself is never delayed on the server, and it ends the wait.
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.b)).status, 204)
+  assert.equal((await send('fixture-b', '0.4.44'))[0], 204)
+  assert.equal((await usage()).liveRefusal, undefined)
+  // One late capture is ordinary. Only a repeat is spaced.
+  assert.deepEqual(await send('fixture-b', '0.4.44', {at: now - 10}), refused)
+  assert.deepEqual(await send('fixture-b', '0.4.44', {at: now - 9}), [429, 'live_interval', 15])
+  // A refusal after a quiet period starts over.
+  const {liveRefusal} = await usage()
+  await stub.expire('usage', {liveRefusal: {...liveRefusal, since: liveRefusal.since - 3600_000, at: liveRefusal.at - 3600_000}})
+  assert.deepEqual(await send('fixture-b', '0.4.44', {at: now - 8}), refused)
+}))
+
 await test('upload rate guard shares one durable budget across HTTP paths and refills', () => runtime(async f => {
   const owner = await f.signUp()
   const stub = await f.account(owner.account_id)
@@ -6756,11 +6803,41 @@ await test('different questions to a silent helper wait once, and its late answe
   const totals = {}
   for (const {outcome, calls} of await pullRows(f, 4)) totals[outcome] = (totals[outcome] ?? 0) + calls
   assert.deepEqual(totals, {timeout: 1, backoff: 3})
+  for (const {text} of [answers[1], answers[2]]) {
+    const {notLive} = JSON.parse(text)
+    assert.equal(notLive.status, 'refresh_unanswered')
+    assert.equal(notLive.lastCaptureAt, new Date(at * 1000).toISOString())
+    assert.match(notLive.say, /10 minutes ago/)
+  }
+  const outcomes = (await (await f.usage()).usageRows()).daily_calls.map(row => row.outcome)
+  assert.deepEqual([...new Set(outcomes)].sort(), ['ok', 'saved'])
   // The late capture is stored, so the next stale question asks the helper again.
   socket.send(JSON.stringify({type: 'live', id: pulls[0].id, doc: doc(at + 60)}))
   await until(() => pulls.some(p => p.type === 'ack'))
   await ask('talents')
   assert.equal(pulls.filter(p => p.type === 'pull').length, 2)
+  socket.close()
+}, {}, quotaUsageBindings))
+await test('parallel questions share one pull, and all of them get the dated capture', () => runtime(async f => {
+  const {at, connect, ask} = await silentHelper(f)
+  const {socket, pulls} = await connect()
+  const answers = await Promise.all(['detail', 'talents', 'pvp', 'detail'].map(ask))
+  assert.equal(pulls.filter(p => p.type === 'pull').length, 1)
+  for (const {text} of answers) assert.equal(JSON.parse(text).notLive.lastCaptureAt, new Date(at * 1000).toISOString())
+  await pullRows(f, 4)
+  const {daily_calls: calls} = await (await f.usage()).usageRows()
+  assert.deepEqual(calls.reduce((sum, row) => ({...sum, [row.outcome]: (sum[row.outcome] ?? 0) + row.calls}), {}), {saved: 4})
+  socket.close()
+}, {}, quotaUsageBindings))
+await test('a timeout with nothing saved still counts as a timeout', () => runtime(async f => {
+  const owner = await f.signUp()
+  const {access_token} = await f.link(owner, await (await f.register(callbacks[0])).json())
+  const {webSocket: socket} = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+  socket.accept()
+  const {result} = await (await f.mcp(access_token, 'tools/call', {name: 'character', arguments: {view: 'detail'}})).json()
+  assert.equal(result.structuredContent.status, 'waiting_for_first_save')
+  await pullRows(f, 1)
+  assert.deepEqual((await (await f.usage()).usageRows()).daily_calls.map(row => row.outcome), ['timeout'])
   socket.close()
 }, {}, quotaUsageBindings))
 await test('a helper that stopped pinging is not waited for, and its reconnect refreshes at once', () => runtime(async f => {

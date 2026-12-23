@@ -7,10 +7,14 @@ const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
 const factors = {orange: 1, yellow: 1.5, green: 3}
 const freshWindow = 'Open your own profession window with ForeverLink enabled to refresh learned recipes, colors and reagent counts.'
+// These rise by use. They have no recipe window, crafting route or shopping list.
+const gathering = {Fishing: 'fishing', Herbalism: 'picking herbs', Skinning: 'skinning beasts', Lockpicking: 'picking locks'}
 const training = 'Visit the trainer, check available recipes and reopen your profession window before continuing.'
+// The last number is the target: "leveling", "leveling 300" or a range such as "leveling 1-300".
+const levelingText = /^(?:leveling|levelling|冲级)(?:\s*(?:\d{1,3}\s*(?:[-–—~～到至]|to)\s*)?(\d{1,3}))?$/i
 export const levelingRequest = (name, args) => name === 'craft_plan' && typeof args.profession === 'string' && args.profession.trim() &&
   args.item == null && typeof args.recipe === 'string' &&
-  !args.focus && /^(?:leveling|levelling|冲级)(?:\s+\d{1,3})?$/i.test(args.recipe.trim())
+  !args.focus && levelingText.test(args.recipe.trim())
 
 // Learn can be blank in the client. The captured roster already proves the spell was learned.
 function colorAt(row, rank, skillLine, professionZh, ranges) {
@@ -72,17 +76,17 @@ function unavailableGuide({reason = 'request_failed', retryAt} = {}) {
 
 // Public guide order for a profession this character has not learned. It never
 // carries a quantity, craft count or price, so it cannot be read as a cost.
-function guideOutline({skillLine}, target, catalog, itemName, recipeName) {
+function guideOutline({skillLine, from: start = 1}, target, catalog, itemName, recipeName) {
   const outline = {src: WUXIAN_SOURCE, as_of: null}
   const {guide} = catalog ?? {}
   const rows = guide?.skillLine === skillLine
-    ? guide.bands.filter(b => b.from < target).sort((a, b) => a.from - b.from || a.to - b.to) : []
+    ? guide.bands.filter(b => b.from < target && b.to > start).sort((a, b) => a.from - b.from || a.to - b.to) : []
   if (!rows.length) return {...outline, ...(catalog?.pending
     ? {status: 'pending', why: 'The public Forever profession guide is refreshing. Ask again shortly for the outline.'}
     : guide ? {status: 'unavailable', why: 'The public Forever profession guide has no steps for this range.'}
     : {status: 'unavailable', ...unavailableGuide(catalog?.guideBlock)})}
   const bands = []
-  let reached = 1, gap = false, room = 12_000
+  let reached = start, gap = false, room = 12_000
   for (const {from, to, recipeId, spell, name, product, materials} of rows) {
     const item = id => ({item: id, ...(itemName(id) ? {name: itemName(id)} : {})})
     const label = recipeName({id: spell, item: product, name}) || (product && itemName(product))
@@ -97,16 +101,17 @@ function guideOutline({skillLine}, target, catalog, itemName, recipeName) {
   const partial = gap || reached < target
   return {...outline, as_of: guide.as_of, url: guide.url, status: partial ? 'partial' : 'known',
     ...(partial ? {why: 'The outline does not cover every skill point up to the target.'} : {}),
-    note: 'Public guide order only. Material quantities and total cost are unknown until the profession is learned and its window is captured.',
+    note: 'Public guide order only. Material quantities and total cost are unknown until ' +
+      (start > 1 ? 'the profession window is captured.' : 'the profession is learned and its window is captured.'),
     bands}
 }
 
 export function levelingPlan({args, prof, skill, roster, review, timers, stock, inventory, stockIncomplete,
-  catalog, lookup, professionZh, observed,
+  catalog, lookup, professionZh, skillLine, window, observed,
   unlearned, unrecognized, book, publicPrices, facts, makers, itemName, recipeName, recipeStamp, auctionCost, now}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
-  const target = Math.min(300, Number(args.recipe.trim().split(/\s+/)[1] ?? bracket))
+  const target = Math.min(300, Number(args.recipe.trim().match(levelingText)?.[1] ?? bracket))
   const at = roster?.eventTime
   const leveling = {profession: prof, ...skill, from, to: from, target, steps: [],
     src: roster?.source ?? 'ForeverLink/recipes', as_of: at > 0 && at <= now ? new Date(at * 1000).toISOString() : null}
@@ -126,10 +131,29 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
         : `, then level it by gathering. ${label} has no recipe window to capture.`))
   }
   if (unrecognized) return stop('rank_unknown', 'This is not a recognised profession name.', 'Ask again with the profession name shown in game.')
+  const practice = Object.hasOwn(gathering, prof) ? gathering[prof] : null
+  if (practice && !from) return stop('rank_unknown', 'No current skill rank was captured.',
+    'Log in on this character with ForeverLink enabled. The rank is read automatically.')
   if (!from || from > 300) return stop('rank_unknown', 'No current profession skill was captured.')
   if (target <= from) return {leveling: {...leveling, status: from === 300 ? 'at_cap' : 'target_reached'},
     shoppingList: {items: [], totalCopper: 0}}
+  if (practice) {
+    const why = `This skill rises by ${practice}, so there is no crafting route or shopping list.`
+    return {leveling: {...leveling, src: skill.rank_source, as_of: skill.rank_as_of, status: 'not_applicable', why,
+      outline: {status: 'not_applicable', why},
+      nextAction: !max || max > from ? `Keep ${practice} to raise it from ${from}` + (max ? `. The current cap is ${max}.` : '.')
+        : prof === 'Lockpicking' ? `The rank is at its cap of ${max}. Gain a character level, then keep ${practice}.`
+          : `Visit a trainer to raise the cap of ${max}, then keep ${practice}.`}, why,
+    shoppingList: {items: [], totalCopper: null, pricedSubtotalCopper: 0}}
+  }
   if (max && max <= from) return stop('route_incomplete', 'The captured training limit has been reached.', training)
+  if (!roster && skillLine) {
+    // The rank alone still places the character in the public guide.
+    if (lookup) Object.assign(lookup, {outline: true, profession: professionZh})
+    leveling.outline = guideOutline({skillLine, from}, target, catalog, itemName, recipeName)
+    return stop('needs_capture', 'The learned recipe list has not been captured. The outline starts from the known rank.',
+      `Open ${window} in game once, wait for the recipe list, then ask again.`)
+  }
   if (!roster || !(at > 0) || at > now || now - at >= 86400) {
     return stop('needs_capture', 'The learned recipe list is missing or stale.')
   }

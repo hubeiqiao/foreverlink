@@ -6,11 +6,12 @@ import {resolveTool} from '../server/tool-query.mjs'
 const id = 'synthetic-owner'
 const now = 1796410000
 const sec = (data, t) => ({data, eventTime: t, source: 'general.log'})
-const read = (heartbeat, at, tool = 'character', view = 'detail', reconnecting = false) => {
+const read = (heartbeat, at, tool = 'character', view = 'detail', reconnecting = false, unanswered = false) => {
   const live = {currentCharacter: id, updatedAt: at, ...(heartbeat ? {heartbeat} : {}),
     characters: {[id]: {sections: {player: sec({class: 'HUNTER', level: 60}, at)}}}}
   const input = assembleState({characters: [{id, job: 'HUNTER', level: 60}]}, live)
   if (reconnecting) input.live.reconnecting = true
+  if (unanswered) input.live.unanswered = true
   const result = callTool(resolveTool(tool, {view}), {view}, input, now)
   return {data: result.structuredContent, text: result.content[0].text}
 }
@@ -85,6 +86,26 @@ test('reconnect notices date saved data and do not override a recent explicit cl
     const {data} = read({at: now - 30, gameRunning: false}, old, 'character', view, true)
     assert.equal((data.notLive ?? data.feed).status, 'game_closed')
   }
+})
+
+test('an unanswered refresh opens with the age of the saved capture', () => {
+  for (const [seconds, ago] of [[1, '1 second ago'], [100, '100 seconds ago'], [600, '10 minutes ago'], [9 * 3600, '9 hours ago'], [72 * 3600, '3 days ago']]) {
+    const at = now - seconds
+    for (const [tool, view] of [['character', 'detail'], ['economy', 'craft'], ['combat', 'encounters']]) {
+      const {data} = read({at, gameRunning: true}, at, tool, view, false, true)
+      assert.equal(Object.keys(data)[0], 'notLive')
+      assert.equal(data.notLive.status, 'refresh_unanswered')
+      assert.equal(data.notLive.lastCaptureAt, new Date(at * 1000).toISOString())
+      assert.equal(data.notLive.ageSeconds, seconds)
+      assert.ok(data.notLive.say.includes(`(${ago})`), data.notLive.say)
+      assert.match(data.notLive.say, /not live.*did not answer in time.*Open the answer with this/)
+      assert.doesNotMatch(data.notLive.say, /download|install|restart|terminal/i)
+    }
+  }
+  // Clearer states keep their own notice, and diagnostic views keep their feed.
+  assert.equal(read({at: now - 600, gameRunning: true}, now - 600, 'character', 'detail', true, true).data.notLive.status, 'reconnecting')
+  assert.equal(read({at: now - 600, gameRunning: false}, now - 600, 'character', 'detail', false, true).data.notLive.status, 'game_closed')
+  assert.equal(read({at: now - 600, gameRunning: true}, now - 600, 'character', 'status', false, true).data.notLive, undefined)
 })
 
 test('a closed game with a running helper does not blame the helper', () => {

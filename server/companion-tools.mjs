@@ -403,22 +403,27 @@ const bgMarks = {20558: 'Warsong Gulch Mark of Honor', 20559: 'Arathi Basin Mark
 const bgFactions = {889: 'Warsong Outriders', 890: 'Silverwing Sentinels', 509: 'The League of Arathor', 510: 'The Defilers',
   729: 'Frostwolf Clan', 730: 'Stormpike Guard'}
 
+// The scoreboard's Honor column can stay at 0 for a whole match. Only a measured change in the
+// character's own Honor, recorded by newer addons, can confirm a gain of 0.
+const honorGain = ({honorGained, honorChange}) => honorGained > 0 ? honorGained : honorChange >= 0 ? honorChange : null
+
 // Own battleground results: each match, then totals per map for efficiency comparisons.
 function battlegrounds(matches) {
   if (!Array.isArray(matches) || !matches.length) return {}
-  const rows = matches.map(m => ({...m, startedAt: iso(m.startedAt), endedAt: iso(m.endedAt),
+  const rows = matches.map(({honorChange, ...m}) => ({...m, honorGained: honorGain({...m, honorChange}), startedAt: iso(m.startedAt), endedAt: iso(m.endedAt),
     ...(m.marks ? {marks: m.marks.map(([item, count]) => ({item, name: bgMarks[item] ?? null, count}))} : {}),
     ...(m.reputation ? {reputation: m.reputation.map(([faction, gained]) => ({faction, name: bgFactions[faction] ?? null, gained}))} : {})}))
   const byMap = new Map()
   for (const m of matches) {
-    const t = byMap.get(m.map ?? 'unknown') ?? {map: m.map ?? null, matches: 0, wins: 0, losses: 0, seconds: 0, timed: 0, honor: 0, rankPoints: 0, queueSeconds: 0, queued: 0}
+    const t = byMap.get(m.map ?? 'unknown') ?? {map: m.map ?? null, matches: 0, wins: 0, losses: 0, seconds: 0, timed: 0, honor: 0, honorKnown: 0, rankPoints: 0, rankKnown: 0, queueSeconds: 0, queued: 0}
     t.matches++
     if (m.result === 'win') t.wins++
     if (m.result === 'loss') t.losses++
     if (Number.isFinite(m.durationSeconds)) { t.seconds += m.durationSeconds; t.timed++ }
     if (Number.isFinite(m.queueSeconds)) { t.queueSeconds += m.queueSeconds; t.queued++ }
-    t.honor += Number.isFinite(m.honorGained) ? m.honorGained : 0
-    t.rankPoints += Number.isFinite(m.rankPointsGained) ? m.rankPointsGained : 0
+    const honor = honorGain(m)
+    if (honor !== null) { t.honor += honor; t.honorKnown++ }
+    if (Number.isFinite(m.rankPointsGained)) { t.rankPoints += m.rankPointsGained; t.rankKnown++ }
     byMap.set(m.map ?? 'unknown', t)
   }
   const perMap = [...byMap.values()].map(t => {
@@ -426,12 +431,26 @@ function battlegrounds(matches) {
     return {map: t.map, matches: t.matches, wins: t.wins, losses: t.losses,
       averageMinutes: t.timed ? Math.round(t.seconds / t.timed / 6) / 10 : null,
       averageQueueMinutes: t.queued ? Math.round(t.queueSeconds / t.queued / 6) / 10 : null,
-      honorGained: t.honor, rankPointsGained: t.rankPoints,
-      honorPerHour: hours > 0 && t.timed === t.matches ? Math.round(t.honor / hours) : null,
-      rankPointsPerHour: hours > 0 && t.timed === t.matches ? Math.round(t.rankPoints / hours) : null}
+      honorGained: t.honorKnown ? t.honor : null, rankPointsGained: t.rankKnown ? t.rankPoints : null,
+      ...(t.honorKnown < t.matches ? {honorUnknownMatches: t.matches - t.honorKnown} : {}),
+      ...(t.rankKnown < t.matches ? {rankPointsUnknownMatches: t.matches - t.rankKnown} : {}),
+      honorPerHour: hours > 0 && t.timed === t.matches && t.honorKnown === t.matches ? Math.round(t.honor / hours) : null,
+      rankPointsPerHour: hours > 0 && t.timed === t.matches && t.rankKnown === t.matches ? Math.round(t.rankPoints / hours) : null}
   })
   return {battlegrounds: {matches: rows, perMap,
-    note: 'The player\'s own results from the last 20 battlegrounds this character finished with ForeverLink 0.4.41 or later. Per hour counts match time plus queue time. Reputation and marks are what the character had more of after leaving.'}}
+    note: 'The player\'s own results from the last 20 battlegrounds this character finished with ForeverLink 0.4.41 or later. Per hour counts match time plus queue time. Reputation and marks are what the character had more of after leaving.' +
+      (matches.some(m => honorGain(m) === null) ? ' A null honorGained was not measured. It is not a gain of 0.' : '')}}
+}
+
+// Spendable Honor from the newer of the PvP and currency reads.
+const HONOR_CURRENCY = 1792
+function honorPoints(c) {
+  const {pvp, meta} = c.sections
+  const listed = meta?.data?.currencies?.find(row => row.id === HONOR_CURRENCY)?.quantity
+  const [best] = [[pvp.data.honor, pvp, 'pvp'], [listed, meta, 'meta']]
+    .filter(([value]) => Number.isFinite(value)).sort((a, b) => (b[1].eventTime ?? 0) - (a[1].eventTime ?? 0))
+  if (!best) return {honor: null, honorAsOf: null, honorNote: 'Honor Points were not readable at the last capture. This is unknown, not 0. Open the PvP panel in game, then ask again.'}
+  return {honor: best[0], honorAsOf: iso(best[1].eventTime), honorSource: (best[1].source || 'ForeverLink') + '/' + best[2]}
 }
 
 function pvp({snapshot, c, base}) {
@@ -439,7 +458,7 @@ function pvp({snapshot, c, base}) {
   if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture. Open the Honor or PvP panel in game, then check again.'}
   const next = Number.isFinite(sec.data.rank) ? snapshot?.knowledge?.ranks?.[sec.data.rank + 1] : null
   const {matches, ...data} = sec.data
-  return {...base, status: 'known', as_of: iso(sec.eventTime), ...data, ...battlegrounds(matches),
+  return {...base, status: 'known', as_of: iso(sec.eventTime), ...data, ...honorPoints(c), ...battlegrounds(matches),
     ...(matches ? {} : {battlegroundsNote: 'No battleground results yet. ForeverLink 0.4.41 or later records each battleground the character finishes.'}),
     nextRank: next ? {rank: sec.data.rank + 1, rankPoints: next.points, cumulativeRankPoints: next.cumulative} : null,
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}

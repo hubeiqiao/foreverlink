@@ -40,7 +40,7 @@ export const pullAccountSql = `SELECT day, COUNT(*) AS asked, SUM(late) AS late,
 
 export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = [], pullAccounts = []) {
   const daily = new Map()
-  for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0,
+  for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0, savedAnswers: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
     toolViews: new Map(), buckets: new Map(), stats: new Map(), refreshes: new Map()})
   for (const {day, accounts: count, questionLimitedAccounts = 0} of accounts) {
@@ -57,7 +57,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     if (outcome === '503' && reason === 'global') total.global503 += calls
     if (tool === 'mcp' && (outcome === '429' || storedOutcome === '503:global')) total.sampledQuota = true
     const toolView = route(tool, view)
-    const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, invalidArguments: 0,
+    const stat = total.stats.get(toolView) ?? {toolView, calls: 0, timeouts: 0, savedAnswers: 0, invalidArguments: 0,
       pullTimeouts: 0, pullRejected: 0, pullSkipped: 0, invalidReasons: new Map(), buckets: new Map()}
     total.stats.set(toolView, stat)
     stat.calls += calls
@@ -67,7 +67,10 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     total.calls += calls
     increment(total.toolViews, toolView, calls)
     increment(total.buckets, bucket, calls)
-    if (outcome !== 'ok') {
+    if (outcome === 'saved') {
+      total.savedAnswers += calls
+      stat.savedAnswers += calls
+    } else if (outcome !== 'ok') {
       total.errors += calls
       increment(outcomes, outcome, calls)
     }
@@ -113,7 +116,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
   }
-  for (const {day, accounts, calls, errors, p50, p95, p99, toolViews, refreshes = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads, pullAccounts} of daily) {
+  for (const {day, accounts, calls, errors, savedAnswers = 0, p50, p95, p99, toolViews, refreshes = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads, pullAccounts} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     if (Object.values(quota429).some(Boolean)) {
@@ -126,6 +129,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
     }
     // fresh ≤600 ms or already current, late over 600 ms, silent and backoff answered without waiting.
     if (refreshes.length) lines.push('  Live refreshes: ' + refreshes.map(([outcome, count]) => `${outcome} ${count}`).join(', '))
+    if (savedAnswers) lines.push(`  ${savedAnswers} answered from the saved capture after the helper did not reply in time`)
     if (pullAccounts) lines.push(`  Helpers asked: ${pullAccounts.asked} accounts, ${pullAccounts.late} answered late at least once, ` +
       `${pullAccounts.timedOut} timed out at least once, ${pullAccounts.onlyTimedOut} never answered in time`)
     if (global503) lines.push(`  503: ${global503} global pool`)
@@ -134,6 +138,7 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
     for (const stat of viewStats) {
       const reasons = stat.invalidReasons.map(([key, n]) => `${plain(key)} ${n}`).join(', ')
       lines.push(`    ${plain(stat.toolView)}  ${stat.calls} calls  p95 ${duration(stat.p95)}  ${stat.timeouts} timeouts  ` +
+        `${stat.savedAnswers ? `${stat.savedAnswers} saved answers  ` : ''}` +
         `${stat.pullTimeouts} pull timeouts  ${stat.pullRejected ? `${stat.pullRejected} pull rejections  ` : ''}` +
         `${stat.pullSkipped ? `${stat.pullSkipped} unanswered helper skips  ` : ''}` +
         `${stat.invalidArguments} invalid (-32602)` + (reasons ? ` (${reasons})` : ''))

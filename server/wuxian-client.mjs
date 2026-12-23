@@ -8,6 +8,9 @@ export const wuxianDay = now => Math.floor((now + 8 * AUCTION_HOUR) / AUCTION_DA
 const dailyRequests = 300
 // Each of the 12 professions needs one guide read a day. Other lookups leave room for them.
 const guideRequests = 12
+// Auction quotes change with every snapshot and can use a whole day's budget. Recipe pages are kept
+// for 30 days, so a small share is enough to keep them answering until midnight.
+export const recipeShare = 80
 // Why the last read found nothing, with the time a new request can be made.
 export function wuxianBlock(kv, now) {
   const used = kv.get('budget'), day = wuxianDay(now), retryAt = kv.get('retryAt') ?? 0
@@ -15,11 +18,11 @@ export function wuxianBlock(kv, now) {
   return retryAt > now ? {reason: 'rate_limited', retryAt} : {reason: 'request_failed'}
 }
 
-export function reserveWuxianRequest(kv, now, permit, guide = false) {
+export function reserveWuxianRequest(kv, now, permit, keep = guideRequests) {
   const day = wuxianDay(now)
   const used = kv.get('budget')
   const count = used?.day === day ? used.count : 0
-  if (!permit.remaining || count >= dailyRequests - (guide ? 0 : guideRequests) || (kv.get('retryAt') ?? 0) > now) return false
+  if (!permit.remaining || count >= dailyRequests - keep || (kv.get('retryAt') ?? 0) > now) return false
   permit.remaining--
   kv.put('budget', {day, count: count + 1})
   return true

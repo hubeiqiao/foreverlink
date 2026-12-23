@@ -61,6 +61,11 @@ const equipment = shape({items: list(tuple(2, number, number, equipDetail))})
 const stack = tuple(2, number, number)
 const bagItemNames = dictionary(key => /^[1-9]\d{0,15}$/.test(key),
   value => text(value) && value.length <= 200 && Array.from(value).length <= 100 ? value : undefined)
+// {container, size, used, bag item or 0, bag family or -1}. One bad row makes every total wrong.
+const containerRow = row => Array.isArray(row) && row.length === 5 && row.every(Number.isSafeInteger) &&
+  row[1] > 0 && row[1] < 1000 && row[2] >= 0 && row[2] <= row[1] && row[3] >= 0 && row[4] >= -1
+const containerSlots = value => Array.isArray(value) && value.length && value.length <= 20 && value.every(containerRow) &&
+  new Set(value.map(([id]) => id)).size === value.length ? value.map(row => [...row]) : undefined
 const attackPower = shape({base: number, pos: number, neg: number})
 const spell = shape({id: number, name: text, rank: number})
 const macroSpell = shape({id: number, rank: number})
@@ -222,8 +227,8 @@ const sections = {
     complete: boolean, failed: boolean, readyForTurnIn: boolean, objectives: list(objective), objectiveSummary: text}))}),
   skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
   bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
-    ammo: shape({id: number, count: number, usesAmmo: boolean})}),
-  bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive}),
+    ammo: shape({id: number, count: number, usesAmmo: boolean}), slots: containerSlots}),
+  bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive, slots: containerSlots}),
   guildbank: guildBankData,
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
@@ -268,7 +273,7 @@ const sections = {
     rankPoints: shape({earned: number, threshold: number, level: number}),
     matches: value => Array.isArray(value) ? list(shape({map: text, startedAt: number, endedAt: number, queueSeconds: number,
       durationSeconds: number, result: oneOf('win', 'loss', 'unknown'), killingBlows: number, honorableKills: number, deaths: number,
-      honorGained: number, rankPointsGained: number, marks: list(tuple(2, number, number)), reputation: list(tuple(2, number, number))}))(value.slice(-20)) : undefined}),
+      honorGained: number, honorChange: number, rankPointsGained: number, marks: list(tuple(2, number, number)), reputation: list(tuple(2, number, number))}))(value.slice(-20)) : undefined}),
   achievements,
   collections: shape({mounts: number, companionPets: number, battlePets: number, toys: number}),
   played: shape({totalSeconds: number, levelSeconds: number}),
@@ -465,7 +470,7 @@ const liveDocument = shape({
 // Pre-0.4.10 uploaders send arbitrary section names. Later releases project a fixed list,
 // but all preserve recipes by profession. Consume reserved records only here, before storage.
 const supplements = {
-  bank: ['emptySlots'],
+  bank: ['emptySlots'], bagSlots: ['slots'], bankSlots: ['slots'],
   guildbank: ['guild', 'viewableTabs', 'tabs'],
   encounterEnd: ['id'], deaths: ['list'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
   travel: ['flights', 'options'], player: ['name'], group: ['group'], hello: ['caps'],
@@ -476,9 +481,10 @@ const supplements = {
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
-const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths'])
+const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
+  'bagSlots', 'bankSlots'])
 // A carrier that extends another kind's native record.
-const carrierSection = {group: 'player'}
+const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank'}
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {

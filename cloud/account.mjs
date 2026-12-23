@@ -8,7 +8,7 @@ import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '.
 import {reserveFeedback} from '../server/usage-store.mjs'
 import {earlierHelperBytes, recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
-import {helperDelay, helperKind, recordHelperUpload} from './helper-budget.mjs'
+import {helperDelay, helperKind, recordHelperUpload, refusalDelay} from './helper-budget.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
@@ -863,6 +863,7 @@ export class CloudAccount extends DurableObject {
     // cannot establish that the game is closed now, even if the handshake already succeeded.
     const syncing = status === 'timeout' && (interrupted || this.#live().get(false)?.heartbeat?.gameRunning === false)
     return {outcome, waitMs, timedOut: status === 'timeout',
+      saved: Boolean(this.#account()?.saved || this.#live().get(false)),
       reconnecting: (status === 'no_socket' || syncing) && this.#recentContact()}
   }
 
@@ -1052,10 +1053,10 @@ export class CloudAccount extends DurableObject {
   #adapter(beforeTool, companionAccount) {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
-        const reconnecting = await beforeTool(name)
+        const {reconnecting, unanswered} = await beforeTool(name) ?? {}
         const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
         return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
-          renderCard, cloudUpload, reconnecting})
+          renderCard, cloudUpload, reconnecting, unanswered})
       },
     })}}
   }
@@ -1083,11 +1084,23 @@ export class CloudAccount extends DurableObject {
       // Released helpers recognize this code and retain their pending history.
       const reason = saved?.rejected ?? 'conflicting_generation'
       this.#noteUploadFailure(409, 'outdated_upload', undefined, path, reason)
+      // A socket reply answers one question and a final capture is sent once. Only polling repeats.
+      if (path === '/live' && !pull && !final) {
+        const usage = this.#usage()
+        const wait = refusalDelay(usage, doc.heartbeat, reason, Date.now())
+        this.#kv.put('usage', usage)
+        if (wait) {
+          return rateLimited('live_interval', 'Cloud kept the existing record (' + reason + '). Retry after the indicated delay.',
+            wait, {'X-Cloud-Quota-Lane': 'upload'})
+        }
+      }
       return fail(409, 'outdated_upload', 'Cloud kept the existing record (' + reason + '). Check character status.')
     }
     const usage = this.#usage()
     const recovered = usage.uploadFailure?.path === path
     if (recovered) delete usage.uploadFailure
+    const resumed = path === '/live' && usage.liveRefusal
+    if (resumed) delete usage.liveRefusal
     this.#recentReads = new Map()
     if (kind === 'snapshot' || path === '/live') this.#pullBackoff = undefined
     const label = kind === 'snapshot' ? characterLabel(doc) : undefined
@@ -1119,7 +1132,7 @@ export class CloudAccount extends DurableObject {
     if (settled) usage.reconnectPending = false
     const advance = path === '/live' && !pull && !final
     if (advance) usage.lastLive = Date.now()
-    if (changed || counted || settled || recovered || advance) this.#kv.put('usage', usage)
+    if (changed || counted || settled || recovered || resumed || advance) this.#kv.put('usage', usage)
     if (path !== '/live') return empty(204, {...acceptGzip, ...headers})
     if (this.#reconnect && !pull && state.captureAge() <= liveFresh) this.#reconnect.finish()
     if (doc.heartbeat?.gameRunning === false) this.#forgetContact()
@@ -1217,7 +1230,7 @@ export class CloudAccount extends DurableObject {
         metric?.finish('503')
         return fail(503, 'temporarily_unavailable', 'ForeverLink Cloud could not complete the request. Try again later.')
       }
-      if (admission.hit.timedOut) metric?.timedOut()
+      if (admission.hit.timedOut) metric?.timedOut(admission.hit.saved)
       return mcpResponse({...reply, id}, url.origin, false, undefined, metric)
     }
     if (message?.method === 'initialize') {
@@ -1239,8 +1252,8 @@ export class CloudAccount extends DurableObject {
         }
         metric?.pull(pull)
         if (pull.timedOut) {
-          metric?.timedOut()
-          if (entry) entry.timedOut = true
+          metric?.timedOut(pull.saved)
+          if (entry) Object.assign(entry, {timedOut: true, saved: pull.saved})
         }
       }
       if (!this.#mcpAccount(req, url)) throw Error('Connection ended')
@@ -1249,7 +1262,7 @@ export class CloudAccount extends DurableObject {
         cache = this.#recentReads
         cache.set(key, entry)
       }
-      return pull?.reconnecting
+      return pull && {reconnecting: pull.reconnecting, unanswered: pull.timedOut || pull.unanswered}
     }, !account.armory)
     try {
       const response = await dispatchMcp(message, url.origin, adapter, undefined, (result, observer) => {

@@ -31,7 +31,7 @@ Everything is about your own character. Records update when the game reports a c
 | Level, XP, zone and position | You level, change zone, or move a noticeable distance (checked every 10 seconds) |
 | Equipped gear, enchants and durability | You change gear or durability changes |
 | Stats, resistances and buffs | Gear or buffs change, and again when combat ends |
-| Bags and gold | Your bags or money change |
+| Bags, free slots and gold | Your bags or money change |
 | Bank | You open the bank |
 | Mailbox items, money and COD | You open the mailbox |
 | Quests | Your quest log changes; NPC dialogs also record which quests an NPC offers |

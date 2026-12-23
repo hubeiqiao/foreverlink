@@ -375,6 +375,27 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     ...(news ? {recent_changes: news.changes} : {})}
 }
 
+// The game's bag family bits. A special bag's free slots take only its own kind of item.
+const BAG_FAMILIES = {1: 'quiver', 2: 'ammo pouch', 4: 'soul bag', 8: 'leatherworking bag', 16: 'inscription bag', 32: 'herb bag',
+  64: 'enchanting bag', 128: 'engineering bag', 512: 'gem bag', 1024: 'mining bag'}
+function containerUse(kind, section, names) {
+  const rows = section?.data?.slots
+  if (!rows) return {status: 'unknown', as_of: null, why: 'Slot counts were not captured. ' + (kind === 'bank'
+    ? 'Update the ForeverLink addon, then open the bank once.' : 'Update the ForeverLink addon, then log in.')}
+  const total = list => {
+    const size = list.reduce((n, row) => n + row.size, 0), used = list.reduce((n, row) => n + row.used, 0)
+    return {total: size, used, free: size - used}
+  }
+  const containers = rows.map(([id, size, used, item, family], i) => ({
+    slot: i === 0 ? kind === 'bank' ? 'built-in bank' : 'backpack' : kind === 'bank' ? `bank bag ${rows[0][0] < 0 ? id - 4 : id - rows[0][0]}`
+      : id === 5 ? 'reagent bag' : `bag ${id}`,
+    type: kind === 'bags' && id === 5 ? 'reagent bag' : family === 0 ? 'ordinary' : family < 0 ? 'unknown' : BAG_FAMILIES[family] ?? 'special bag',
+    ...(i === 0 ? {} : {item: item || null, name: item ? names.name(item)?.slice(0, 60) ?? null : null}), size, used, free: size - used}))
+  const special = containers.filter(row => row.type !== 'ordinary')
+  return {...total(containers), ...(special.length ? {ordinary: total(containers.filter(row => row.type === 'ordinary'))} : {}),
+    containers, as_of: iso(section.eventTime)}
+}
+
 function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   capture = kind === 'mail' ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)) {
   const mail = kind === 'mail'
@@ -397,7 +418,8 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
     ...(mail && capture.money ? {money: capture.money} : {}),
     ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
     ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
-    ...inventoryStamp(capture)}
+    ...inventoryStamp(capture),
+    ...(!mail && !offset ? {slots: containerUse(kind, liveChar?.sections?.[kind], names)} : {})}
 }
 
 // One mailbox item: soonest daysLeft, letter kind (a list when several kinds hold it), COD units awaiting payment.

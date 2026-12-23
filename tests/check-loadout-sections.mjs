@@ -142,6 +142,36 @@ test('PvP shows rank points and each battleground with per-map totals', () => {
   assert.match(none.battlegroundsNote, /0\.4\.41/)
 })
 
+test('PvP never reports unknown Honor as zero and dates Honor Points', () => {
+  const live = {...liveFor('HUNTER')}
+  const match = extra => ({map: 'Warsong Gulch', startedAt: now - 7200, endedAt: now - 6000, durationSeconds: 1200, queueSeconds: 0,
+    result: 'win', honorableKills: 20, ...extra})
+  const {sections} = live.characters[id]
+  const read = (data, meta) => {
+    sections.pvp = sec(data)
+    if (meta) sections.meta = {...sec({currencies: [{id: 1792, name: 'Honor', quantity: meta.honor}]}), eventTime: meta.at}
+    else delete sections.meta
+    return callTool(resolveTool('character', {view: 'pvp'}), {view: 'pvp'},
+      assembleState(snapshot('HUNTER'), projectLive(live)), now).structuredContent
+  }
+  // Addons up to 0.4.54 saved the scoreboard's 0 as the result.
+  const old = read({rank: 6, honor: 900, matches: [match({honorGained: 0, rankPointsGained: 100}), match({honorGained: 0})]})
+  assert.deepEqual(old.battlegrounds.matches.map(m => m.honorGained), [null, null])
+  const [total] = old.battlegrounds.perMap
+  assert.deepEqual([total.honorGained, total.honorPerHour, total.honorUnknownMatches], [null, null, 2])
+  assert.deepEqual([total.rankPointsGained, total.rankPointsPerHour, total.rankPointsUnknownMatches], [100, null, 1])
+  assert.match(old.battlegrounds.note, /not a gain of 0/)
+  assert.deepEqual([old.honor, old.honorAsOf], [900, new Date((now - 10) * 1000).toISOString()])
+  const measured = read({matches: [match({honorGained: 0, honorChange: 0}), match({honorGained: 400, honorChange: 400})]})
+  assert.deepEqual(measured.battlegrounds.matches.map(m => m.honorGained), [0, 400])
+  assert.deepEqual([measured.battlegrounds.perMap[0].honorGained, measured.battlegrounds.perMap[0].honorPerHour], [400, 600])
+  assert.doesNotMatch(measured.battlegrounds.note, /not a gain of 0/)
+  assert.deepEqual([measured.honor, measured.honorAsOf], [null, null])
+  assert.match(measured.honorNote, /unknown, not 0/)
+  // The newer capture wins in either direction.
+  assert.deepEqual([read({honor: 0}, {honor: 250, at: now - 5}).honor, read({honor: 300}, {honor: 250, at: now - 500}).honor], [250, 300])
+})
+
 test('status and overview say whether the player is grouped, with member classes and levels but never names', () => {
   const live = {...liveFor('PRIEST')}
   const c = live.characters[id]

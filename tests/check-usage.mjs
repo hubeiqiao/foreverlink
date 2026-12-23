@@ -90,24 +90,26 @@ test('call metrics resolve routes and omit arguments and results, while a failed
   const message = request('character', {view: 'detail', item: 'synthetic input'})
   const dispatch = (rpc, callTool, pullExpired = false) => {
     const metric = startMetric(rpc.params.name, rpc.params.arguments, 'claude', write, pending => tasks.push(pending))
-    if (pullExpired) metric.timedOut()
+    if (pullExpired) metric.timedOut(pullExpired === 'saved')
     return dispatchMcp(rpc, 'https://fixture.example', live(callTool), undefined, undefined, {metric})
   }
   assert.deepEqual((await (await dispatch(message, () => result)).json()).result, result)
   assert.deepEqual((await (await dispatch(message, () => result, true)).json()).result, result)
+  assert.deepEqual((await (await dispatch(message, () => result, 'saved')).json()).result, result)
   assert.equal((await (await dispatch(message, () => { throw new DOMException('fixture', 'TimeoutError') })).json()).error.code, -32602)
   assert.equal((await (await dispatch(request('synthetic name', {view: 'synthetic view'}), () => result)).json()).error.code, -32602)
   await Promise.all(tasks)
   assert.deepEqual(rows.map(({outcome, tool, view, resultBytes}) => [outcome, tool, view, resultBytes]), [
     ['ok', 'character', 'detail', Buffer.byteLength(JSON.stringify(result))],
     ['timeout', 'character', 'detail', Buffer.byteLength(JSON.stringify(result))],
+    ['saved', 'character', 'detail', Buffer.byteLength(JSON.stringify(result))],
     ['timeout', 'character', 'detail', 0], ['-32602', 'unknown', '-', 0],
   ])
-  assert.equal(rows[3].invalidReason, 'tool_or_view')
+  assert.equal(rows[4].invalidReason, 'tool_or_view')
   await dispatch(request('economy', {view: 'inventory', item: '', id: 'synthetic-id'}), () => result)
   await dispatch(request('character', {view: 'detail', id: 'synthetic-id'}), () => { throw Error('Unknown character id "synthetic-id"') })
   await Promise.all(tasks)
-  assert.deepEqual(rows.slice(4).map(row => row.invalidReason), ['item', 'character_id'])
+  assert.deepEqual(rows.slice(5).map(row => row.invalidReason), ['item', 'character_id'])
   assert.doesNotMatch(JSON.stringify(rows), /synthetic/)
 })
 
@@ -259,6 +261,20 @@ test('upload buckets count distinct accounts, ignore other traffic and expire wi
     const report = aggregateReport([], [], [], day, day, [], [], [], [row])
     assert.match(formatReport(report), /<6 MiB 1.*6–12 MiB 1.*≥12 MiB 1.*quota hits 1/)
   } finally { db.close() }
+})
+
+test('an answer from the saved capture is reported apart from failures', () => {
+  const row = (outcome, calls) => ({day, tool: 'economy', view: 'craft', outcome, bucket: 5000, calls})
+  const report = aggregateReport([row('ok', 6), row('saved', 3), row('timeout', 1)], [], [], day, day, [],
+    [{day, tool: 'economy', view: 'craft', outcome: 'timeout', calls: 4}])
+  const [total] = report.daily
+  assert.deepEqual([total.calls, total.errors, total.savedAnswers], [10, 1, 3])
+  assert.deepEqual([total.viewStats[0].timeouts, total.viewStats[0].savedAnswers, total.viewStats[0].pullTimeouts], [1, 3, 4])
+  assert.deepEqual(report.outcomes, [['timeout', 1]])
+  const text = formatReport(report)
+  assert.match(text, /10\.0% errors/)
+  assert.match(text, /3 answered from the saved capture after the helper did not reply in time/)
+  assert.match(text, /1 timeouts  3 saved answers  4 pull timeouts/)
 })
 
 test('live refresh timeouts are counted per account without naming one', () => {

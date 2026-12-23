@@ -464,7 +464,8 @@ local function render(data, lang)
   local any = false
   for _, profession in ipairs(data.recipes or {}) do
     local line, name = number(profession.skillLine), plain(profession.name)
-    if name and not (line and next(current) and not current[line]) then
+    -- Addons up to 0.4.55 could save an empty list while the window was still loading.
+    if name and #(profession.recipes or {}) > 0 and not (line and next(current) and not current[line]) then
       local rows = {}
       for _, recipe in ipairs(profession.recipes or {}) do rows[#rows + 1] = plain(recipe.name) end
       list(L.recipes .. " " .. name .. " (" .. stamp(profession.at) .. ")", rows, 1)

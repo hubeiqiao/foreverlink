@@ -172,16 +172,17 @@ assert.equal(bound.product.bindOnPickup, true)
 assert.equal(bound.copper.sellProductsNet, null)
 assert.deepEqual(bound.reagents[0].unitCost, {copper: 4, source: 'vendor'})
 assert.equal(liveQuery(saved, closed, 'craft_plan', {sort: 'vendor'}, 1796450005).rankedBy, 'vendor')
+const newer = {id: 1, name: 'Fixture Wrap', mats: [[2589, 1]]}
 // A newer live capture of the same profession wins over the saved one.
 const withLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'First Aid': {eventTime: 1796449999, source: 'general.log',
-  data: {count: 0, recipes: []}}}}}}
-assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['急救'].count, 0)
+  data: {count: 1, recipes: [newer]}}}}}}
+assert.equal(liveQuery(saved, withLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes['急救'].recipes[0].recipeId, 1)
 // A Chinese client reports '急救'; it must replace the saved 'First Aid' capture, not sit next to it.
 const zhLive = {...live, characters: {...live.characters, 'aaaa1111-bbbb2222': {recipes: {'急救': {eventTime: 1796449999, source: 'general.log',
-  data: {count: 0, recipes: []}}}}}}
+  data: {count: 1, recipes: [newer]}}}}}}
 const zr = liveQuery(saved, zhLive, 'professions', {id: 'aaaa1111-bbbb2222'}, 1796450005).recipes
 assert.deepEqual(Object.keys(zr), ['急救'])
-assert.equal(zr['急救'].count, 0)
+assert.equal(zr['急救'].recipes[0].recipeId, 1)
 console.log('saved fallback ok');
 {
   const rl = {currentCharacter: 'r1', heartbeat: {at: 100}, characters: {r1: {sections: {rep: {eventTime: 90, source: 'general.log', data: {

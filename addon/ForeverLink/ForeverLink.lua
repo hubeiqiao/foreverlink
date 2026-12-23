@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.55"
+local VERSION = "0.4.56"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -212,7 +212,7 @@ end
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
   guildbank = {"guild", "viewableTabs", "tabs"},
-  bank = {"emptySlots"}, recipeColors = {"rank", "check", "colors"},
+  bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group"}, hello = {"caps"},
@@ -287,8 +287,10 @@ local function supplement(kind, payload, now, targets)
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
   -- Helpers 0.4.35+ strip !FLK1:. Keep fields they still drop (including verified empty
   -- bank slots and crafting cooldowns) under !FLK2:. Group has its own key beside the player name.
+  -- Later helpers also drop !FLK2:bank, so container sizes have keys of their own.
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
+    or key == "bagSlots" or key == "bankSlots"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -342,6 +344,8 @@ local function emit(kind, payload, force)
   publish(kind, body, now, targets)
   supplement(kind, payload, now, targets)
   if kind == "player" then supplement("group", payload, now, targets) end
+  if kind == "bags" then supplement("bagSlots", payload, now, targets) end
+  if kind == "bank" then supplement("bankSlots", payload, now, targets) end
   if kind == "achievements" then db.last[kind].supplemented = true end
   return now
 end
@@ -758,6 +762,8 @@ local function collectRecipes()
   local data = { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
   -- Legacy APIs expose visible rows only. They never establish cooldown ownership.
   if skillLine then crafting.roster(data, listed, readable) end
+  -- A window can open before its list loads, and a gathering journal has no recipes. Neither is a recipe list.
+  if #recipes == 0 then return nil, "no learned recipes" end
   return data, table.concat(colors)
 end
 
@@ -867,7 +873,7 @@ local function containerItem(bag, slot, strict)
   return id or itemIDFromLink(link), count, link
 end
 
-local bagNames = {}
+local containerUse = {names = {}} -- names: bag item names read so far
 
 local function countBags(list, includeGear, previousNames, bankSizes)
   local counts, links, names = {}, {}, {}
@@ -945,6 +951,35 @@ local function containerLists()
   return bags, bank, tabbed
 end
 
+-- Size and use of each open container: {container, size, used, bag item, bag family}. Bag item 0 and
+-- family -1 mean unknown. Any unreadable container leaves out the whole list, never a partial total.
+function containerUse.item(slot)
+  local id = slot and itemNumber((api(GetInventoryItemID, "player", slot)), 0, 2147483648)
+  if not id then return 0 end
+  local class = select(6, api(C_Item and C_Item.GetItemInfoInstant, id))
+  return (class == nil or class == 1 or class == 11) and id or 0 -- Container or Quiver
+end
+function containerUse.worn(bag)
+  return containerUse.item(api(C_Container and C_Container.ContainerIDToInventoryID or ContainerIDToInventoryID, bag))
+end
+function containerUse.rows(list, itemOf)
+  local free = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
+  if not free then return nil end
+  local rows = {}
+  for i, bag in ipairs(list) do
+    local size = itemNumber((api(containerSlots, bag)), -1, 1000)
+    local item = i > 1 and itemOf(bag) or 0 -- the first container is built in
+    if not size or size == 0 and item > 0 then return nil end
+    if size > 0 then
+      local open, family = api(free, bag)
+      open = itemNumber(open, -1, size + 1)
+      if not open then return nil end
+      rows[#rows + 1] = { bag, size, size - open, item, itemNumber(family, -1, 2147483648) or -1 }
+    end
+  end
+  return rows[1] and rows or nil
+end
+
 local function collectBags()
   if not ((C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots)
     or not ((C_Container and C_Container.GetContainerItemInfo) or GetContainerItemInfo) then
@@ -952,8 +987,14 @@ local function collectBags()
   end
   -- An initialized backpack has slots even when every slot is empty.
   if (containerSlots(0) or 0) <= 0 then return nil, "backpack not initialized" end
-  local items, gear, names = countBags((containerLists()), true, bagNames)
-  bagNames = names
+  local list = containerLists()
+  local items, gear, names = countBags(list, true, containerUse.names)
+  local slots = containerUse.rows(list, containerUse.worn)
+  for _, row in ipairs(slots or {}) do
+    local id = row[4]
+    if id > 0 and not names[id] then names[id] = containerUse.names[id] or boundedText((api(ItemInfo, id)), 100) or false end
+  end
+  containerUse.names = names
   local itemNames = {}
   -- One name per distinct item ID; leave the compact ID/count pairs unchanged.
   for id, name in pairs(names) do if name then itemNames[tostring(id)] = name end end
@@ -968,7 +1009,7 @@ local function collectBags()
   elseif uses ~= nil then
     ammo = { usesAmmo = uses }
   end
-  return { money = GetMoney(), items = items, ammo = ammo, gear = gear, itemNames = next(itemNames) and itemNames or nil }
+  return { money = GetMoney(), items = items, ammo = ammo, gear = gear, slots = slots, itemNames = next(itemNames) and itemNames or nil }
 end
 
 local bankOpen, bankRetries = false, 0
@@ -1027,7 +1068,13 @@ local function collectBank()
   -- Nil item info alone cannot distinguish a free slot from an item that hasn't loaded.
   if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
   if tabbed then chardb.bankTabCount = loaded end
-  return { items = items, gear = gear, emptySlots = #items == 0 and total or nil }
+  local slots = containerUse.rows(list, function(bag)
+    if not tabbed then return containerUse.worn(bag) end
+    -- Same one-based conversion as vacantBankBag.
+    local slot = kind and itemNumber((api(C_Bank and C_Bank.BankBagTypeAndIDToInvSlot, kind, bag - base + 1)), 0, 1000)
+    return containerUse.item(slot and slot + 1)
+  end)
+  return { items = items, gear = gear, slots = slots, emptySlots = #items == 0 and total or nil }
 end
 
 -- The client loads the selected tab. Never select or query a tab ourselves.
@@ -3463,6 +3510,16 @@ function pvpLog.rankPoints()
   if not earned then return nil end
   return { earned = earned, threshold = threshold, level = itemNumber(d.renownLevel, -1, 1000) }
 end
+-- Spendable Honor. UnitHonor is progress to the next honor level, a different number.
+function pvpLog.honor()
+  local currency = api(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, HONOR_CURRENCY)
+  local honor, honorMax
+  if type(currency) == "table" then
+    honor = itemNumber(currency.quantity, -1, math.huge)
+    honorMax = honor and itemNumber(currency.maxQuantity, 0, math.huge)
+  end
+  return honor or itemNumber((api(GetHonorCurrency)), -1, math.huge), honorMax
+end
 local function bgBaseline()
   local marks, rep = {}, {}
   for _, id in ipairs(BG_MARKS) do marks[id] = itemNumber((api(GetItemCount, id, true)), -1, 100000) or 0 end
@@ -3471,7 +3528,8 @@ local function bgBaseline()
     if type(value) == "number" then rep[id] = value end
   end
   local points = pvpLog.rankPoints()
-  return { marks = marks, rep = rep, points = points and points.earned, renown = points and points.level }
+  local honor, honorMax = pvpLog.honor()
+  return { marks = marks, rep = rep, honor = honor, honorCapped = honor and honorMax and honor >= honorMax or nil, points = points and points.earned, renown = points and points.level }
 end
 local function ownScore()
   local me = api(UnitName, "player")
@@ -3488,6 +3546,12 @@ local function finishMatch(match)
   local row = { map = match.map, startedAt = match.startedAt, endedAt = match.endedAt or now, queueSeconds = match.queueSeconds,
     durationSeconds = match.durationSeconds or ((match.endedAt or now) - match.startedAt), result = match.result }
   for k, v in pairs(match.score or {}) do row[k] = v end
+  -- The scoreboard's Honor column can stay at 0 for a whole match, so 0 there proves nothing.
+  -- Spending, the Honor cap or an unreadable currency leave the gain unknown.
+  if base.honor and after.honor and after.honor >= base.honor and not after.honorCapped then
+    row.honorChange = after.honor - base.honor
+  end
+  if not (itemNumber(row.honorGained, 0, math.huge)) then row.honorGained = row.honorChange end
   if base.points and after.points then
     -- A rank-up resets the bar: count the threshold crossed rather than a negative delta.
     row.rankPointsGained = after.renown == base.renown and after.points - base.points or nil
@@ -3568,16 +3632,7 @@ local function collectPvp()
       rank = itemNumber(number, -5, 15) or (rankID >= 5 and rankID - 4 or rankID == 0 and 0 or nil)
     end
   end
-  local currency = api(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, HONOR_CURRENCY)
-  local honor, honorMax
-  if type(currency) == "table" then
-    honor = itemNumber(currency.quantity, -1, math.huge)
-    honorMax = itemNumber(currency.maxQuantity, 0, math.huge)
-  end
-  if not honor then
-    honor = itemNumber((api(GetHonorCurrency)), -1, math.huge) or itemNumber((api(UnitHonor, "player")), -1, math.huge)
-    honorMax = itemNumber((api(UnitHonorMax, "player")), -1, math.huge)
-  end
+  local honor, honorMax = pvpLog.honor()
   local kills = { lifetime = lifetime, session = today, yesterday = yesterday, week = week }
   local data = {
     honorableKills = next(kills) and kills or nil, rank = rank, rankName = isPlainString(rankName) and rankName or nil,
@@ -3846,7 +3901,7 @@ local function run(kind)
     if crafting.skills(data) then schedule("craftCooldowns", 1) end
     -- A partial startup roster would also look like removal to the server.
     if not crafting.ready and GetProfessions and GetProfessionInfo and next(chardb.craftPublished or {}) then return end
-  elseif kind == "recipes" and data then schedule("craftCooldowns", 1)
+  elseif kind == "recipes" and (data or reason == "no learned recipes") then schedule("craftCooldowns", 1)
   elseif kind == "bags" then
     crafting.dirtyBags = nil
     schedule("craftCooldowns", 1)
@@ -3854,6 +3909,11 @@ local function run(kind)
   if travelInputs[kind] ~= nil then
     travelInputs[kind] = data or false
     schedule("travel")
+  end
+  if kind == "recipes" then
+    -- The list can load after the window opens without another event.
+    crafting.emptyReads = data == nil and reason == "no learned recipes" and (crafting.emptyReads or 0) + 1 or nil
+    if crafting.emptyReads and crafting.emptyReads <= 3 then schedule("recipes", 2); return end
   end
   if data == nil then
     emit(kind .. ".unavailable", { reason = reason })
@@ -4243,6 +4303,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     crafting.craftOpen = nil
   elseif event == "TRADE_SKILL_CLOSE" then
     crafting.opening, crafting.window = nil, nil
+    if crafting.emptyReads then crafting.emptyReads, scheduled.recipes = nil, nil end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 == "player" then
     local _, id = ...
     if not api(issecretvalue, id) and api(crafting.used, id) then schedule("craftCooldowns", 1) end
@@ -4251,7 +4312,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("stats", 1)
     schedule("bags", 1)
   elseif event == "GET_ITEM_INFO_RECEIVED" then
-    if bagNames[arg1] == false and ... == true then schedule("bags") end
+    if containerUse.names[arg1] == false and ... == true then schedule("bags") end
   elseif event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
     if arg1 == PVP_RANK_FACTION then schedule("pvp") end
   elseif event == "UNIT_AURA" and arg1 == "player" then
@@ -4367,7 +4428,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     local kind = events[event]
     if kind then
       if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
-      if event == "TRADE_SKILL_SHOW" then crafting.opening, crafting.craftOpen = true, nil end
+      if event == "TRADE_SKILL_SHOW" then crafting.opening, crafting.craftOpen, crafting.emptyReads = true, nil, nil end
       if event == "CRAFT_SHOW" then crafting.craftOpen = true end
       if event == "CRAFT_UPDATE" and not crafting.craftOpen then return end
       if kind == "skills" or event == "SPELLS_CHANGED" then crafting.ready = false end
@@ -4407,7 +4468,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if event == "CURRENCY_DISPLAY_UPDATE" then
         schedule("legacy")
-        if arg1 == HONOR_CURRENCY then schedule("pvp") end
+        -- Bulk updates name no currency.
+        if arg1 == HONOR_CURRENCY or arg1 == nil then schedule("pvp") end
       end
       if kind == "skills" then schedule("meta", 1) end
       if event == "BAG_UPDATE_COOLDOWN" or event == "HEARTHSTONE_BOUND" then schedule("travel") end

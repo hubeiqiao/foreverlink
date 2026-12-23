@@ -125,8 +125,9 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
       capture('QuestieDB', 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.')
     else need(missing)
   }
-  function recipes() {
-    capture('ForeverLink', 'Open the profession window on this character to capture learned recipes.', 'Learned recipes')
+  function recipes(reason) {
+    if (/nothing to open/.test(reason)) return
+    capture('ForeverLink', 'Open the crafting profession window on this character to capture learned recipes.', 'Learned recipes')
   }
 
   const context = char.context
@@ -185,13 +186,13 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
       if (!hints.length && out.listings?.length && !out.recentPostings?.length) need('Auctionator')
       break
     case 'professions':
-      if (out.recipes?.status === 'unknown') recipes()
+      if (out.recipes?.status === 'unknown') recipes(out.recipes.reason)
       else if (Object.values(out.recipes ?? {}).some(p => p.recipes?.some(r =>
         r.reagents.some(m => m.quantity != null && m.unitCopper == null)))) prices()
       break
     case 'craft_plan': {
       const plans = out.plans ?? (out.product ? [out] : [])
-      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char.savedRecipes?.professions)) recipes()
+      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char.savedRecipes?.professions)) recipes(out.reason)
       if (plans.some(p => (p.reagentsComplete && p.reagentCostCopper == null) ||
           p.product.item && p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) prices()
       if (!hints.length && plans.some(p => p.missingDepth || p.warnings.some(w => w.code === 'unknown_depth'))) depth()
@@ -206,7 +207,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
     case 'character':
       if ((!args.section || args.section === 'questieCompleted') && !hasHistory) need('Questie', questStep)
       if (args.section === 'savedRecipes' && !char.savedRecipes)
-        need('DungeonsForeverProf', 'Open a profession window and /reload to save recipes.')
+        need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.')
       if ((!args.section || args.section === 'bags') && !Array.isArray(sections?.bags?.data?.items) && !populated(char.bags))
         need('BagBrother', altStep)
       if (args.section === 'bank' && out.bank?.status === 'unknown')
@@ -229,7 +230,8 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
         if (!populated(snapshot.quest_rewards)) need('DungeonsForeverQuest')
         if (!populated(db?.quests)) needQuestDatabase()
       }
-      if (!out.count && !context?.attune) need('Attune', attuneStep)
+      if (out.byLevel && !out.byLevel.zones && !hints.length) needQuestDatabase()
+      if (!out.count && !context?.attune && !out.byLevel) need('Attune', attuneStep)
       break
     case 'income':
       if (out.status === 'unknown') ledger()

@@ -38,7 +38,7 @@ test('self-host snapshot pages resume at the requested recipe and cross professi
     assert.ok(rows.length)
     assert.equal(data.page.offset, seen.length)
     assert.equal(data.recipes.Alchemy.count, 73)
-    assert.deepEqual(data.recipes.Fishing.recipes, [])
+    assert.equal(data.recipes.Fishing, undefined) // An empty list is not a captured one.
     assert.equal(data.recipes['First Aid'].startOffset, 73)
     for (const row of rows) {
       assert.deepEqual(row.makes, [1, 2])

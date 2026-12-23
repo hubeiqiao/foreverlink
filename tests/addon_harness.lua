@@ -653,15 +653,29 @@ elseif scenario == "bags-era" then
     [10] = { { itemID = 13463, stackCount = 3 } }, [11] = { { itemID = 9999, stackCount = 1 } } }
 end
 local bankOpen = false
+-- Family bits: 32 is a herb bag. Bag 2 is unequipped.
+local bagSizes = scenario == "bags-forever" and {[0] = 16, [1] = 20, [5] = 12, [6] = 28, [7] = 24, [14] = 14} or {}
+local bagFamilies, bagInventory = {[1] = 32}, {[20] = 22251, [24] = 184937, [51] = 14046, [58] = 4500}
 if containers then
   C_Container = {
     GetContainerNumSlots = function(bag)
       local firstBankBag = scenario == "bags-era" and 5 or 6
       if (bag == -1 or bag >= firstBankBag) and not bankOpen then return 0 end -- the bank reads only while open
-      return containers[bag] and #containers[bag] or 0
+      return bagSizes[bag] or containers[bag] and #containers[bag] or 0
     end,
     GetContainerItemInfo = function(bag, slot) return containers[bag] and containers[bag][slot] end,
   }
+  if scenario == "bags-forever" then
+    function C_Container.GetContainerNumFreeSlots(bag)
+      return C_Container.GetContainerNumSlots(bag) - (containers[bag] and #containers[bag] or 0), bagFamilies[bag] or 0
+    end
+    function C_Container.ContainerIDToInventoryID(bag) assert(bag >= 1 and bag <= 5, "bank tab read as a worn bag"); return 19 + bag end
+    C_Bank = {BankBagTypeAndIDToInvSlot = function(kind, index) assert(kind == 0); return 48 + index end}
+    Enum.BankType = {Character = 0}
+    local worn = GetInventoryItemID
+    function GetInventoryItemID(unit, slot) if slot >= 20 then return bagInventory[slot] end return worn(unit, slot) end
+    C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, id == 4500 and 7 or 1, 0 end
+  end
 end
 function GetNumSavedInstances() return 0 end
 local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
@@ -850,7 +864,8 @@ if scenario == "pvp-location" then
   honor, pvpRank = 0, 6
   function UnitPVPRank() return 0 end
   GetPVPRankInfo = nil
-  function UnitHonor() return 0 end
+  function UnitHonor() return 0 end -- honor level progress, never spendable Honor
+  function UnitHonorMax() return 8000 end
   C_MajorFactions = {GetCurrentRenownLevel = function(id) assert(id == 2800); return pvpRank end,
     GetMajorFactionData = function(id) assert(id == 2800)
       return {renownLevel = pvpRank, renownReputationEarned = bg.points, renownLevelThreshold = 5000} end}
@@ -862,12 +877,12 @@ if scenario == "pvp-location" then
   function GetNumBattlefieldScores() return 2 end
   function GetBattlefieldScore(i)
     if i == 1 then return "PvpOtherguy", 9, 30, 1, 400 end
-    return "Hunterx", 4, 22, 2, 310
+    return "Hunterx", 4, 22, 2, bg.scoreHonor or 310
   end
   function UnitFactionGroup() return "Alliance" end
   function GetItemCount(id) return id == 20558 and bg.marks or 0 end
   function GetFactionInfoByID(id) if id == 890 then return "Silverwing Sentinels", "", 5, 0, 21000, bg.rep end end
-  C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 1792 then return {quantity = honor, maxQuantity = 75000} end end
+  C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 1792 and honor then return {quantity = honor, maxQuantity = 75000} end end
   function GetInstanceInfo() return "Fixture Depths", "party", 1, "Normal", 5, 0, false, 123 end
   C_Map.GetBestMapForUnit = function() return nil end
 end
@@ -1557,7 +1572,7 @@ if scenario == "bank-readability" then
   Enum.BagIndex = nil -- Forever interface fallback must still exclude reagent container 5
   fire("BAG_UPDATE_DELAYED"); drain()
   local empty = ForeverLinkDB.last.bank
-  assert(empty.t == now and empty.body == '{"emptySlots":196,"items":[]}', "missing verified empty bank")
+  assert(empty.t == now and empty.body == '{"emptySlots":196,"items":[],"slots":[[6,98,0,0,-1],[7,98,0,0,-1]]}', "missing verified empty bank")
   assert(table.concat(lines, "\n"):find(" bank 1/1 " .. now .. " " .. empty.body, 1, true), "log and save disagree")
   occupied, loaded = true, false
   fire("PLAYERBANKSLOTS_CHANGED"); fire("PLAYER_LOGOUT"); loaded = true; drain()
@@ -2632,6 +2647,42 @@ if scenario == "achievement-events" then
   assert(not table.concat(lines, "\n"):find(" error 1/", 1, true))
   return
 end
+if scenario == "recipes-empty" then
+  local ids, info = C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo
+  local function count(text) return select(2, table.concat(lines, "\n"):gsub(text, "")) end
+  fire("TRADE_SKILL_SHOW"); drain()
+  local good, saved = ForeverLinkDB.last.recipes, ForeverLinkCharDB.recipes.Alchemy
+  assert(good and #saved.recipes == 1, "learned recipe missing")
+  -- The window can open before its list loads, hold only unlearned recipes, or never answer.
+  local reads = 0
+  for _, broken in ipairs({
+    function() C_TradeSkillUI.GetAllRecipeIDs = function() reads = reads + 1; return {} end end,
+    function() C_TradeSkillUI.GetAllRecipeIDs = function() reads = reads + 1; return ids() end
+      C_TradeSkillUI.GetRecipeInfo = function(id) return {name = "Unknown " .. id, learned = false} end end,
+    function() C_TradeSkillUI.GetRecipeInfo = function() end end,
+  }) do
+    broken()
+    now, reads = now + 60, 0
+    fire("TRADE_SKILL_SHOW"); drain()
+    assert(ForeverLinkDB.last.recipes == good and ForeverLinkCharDB.recipes.Alchemy == saved, "empty read replaced the last good recipes")
+    assert(count(' recipes 1/1 %d+ {"count":0') == 0, "empty recipe list published")
+    assert(reads == 4, "empty list needs a few bounded retries, got " .. reads)
+  end
+  -- A list that loads late is picked up without reopening the window.
+  local late = 0
+  C_TradeSkillUI.GetRecipeInfo = info
+  C_TradeSkillUI.GetAllRecipeIDs = function() late = late + 1; return late > 2 and ids() or {} end
+  now = now + 3600
+  fire("TRADE_SKILL_SHOW"); drain()
+  assert(ForeverLinkDB.last.recipes.t == now and #ForeverLinkCharDB.recipes.Alchemy.recipes == 1, "late recipe list missed")
+  -- Closing the window ends the retries.
+  C_TradeSkillUI.GetAllRecipeIDs = function() reads = reads + 1; return {} end
+  fire("TRADE_SKILL_SHOW"); table.remove(timers)()
+  reads = 0
+  fire("TRADE_SKILL_CLOSE"); drain()
+  assert(reads == 0, "read a closed profession window")
+  return
+end
 if scenario == "pvp-location" then
   assert(ForeverLinkDB.last.pos.body:find('"instance":"Fixture Depths"', 1, true), "instance lost without a map")
   assert(not ForeverLinkDB.last.pos.body:find('"x":', 1, true), "instance coordinates were guessed")
@@ -2667,6 +2718,37 @@ if scenario == "pvp-location" then
     "battleground timing or result wrong")
   assert(match.honorGained == 310 and match.killingBlows == 4 and match.rankPointsGained == 450, "own score or rank points wrong")
   assert(match.marks[1][1] == 20558 and match.marks[1][2] == 3 and match.reputation[1][2] == 400, "marks or reputation wrong")
+  -- The scoreboard can stay at 0. The change in the player's own Honor is the measured gain.
+  local function play(finalHonor)
+    bg.status = "active"; fire("UPDATE_BATTLEFIELD_STATUS")
+    now = now + 600; bg.winner = 1; fire("UPDATE_BATTLEFIELD_SCORE")
+    honor = finalHonor; bg.status, bg.winner = "none", nil
+    fire("UPDATE_BATTLEFIELD_STATUS"); drain()
+    return ForeverLinkCharDB.pvpMatches[#ForeverLinkCharDB.pvpMatches]
+  end
+  bg.scoreHonor = 0
+  match = play(474)
+  assert(match.honorGained == 400 and match.honorChange == 400, "scoreboard zero hid the Honor gained")
+  match = play(474)
+  assert(match.honorGained == 0 and match.honorChange == 0, "measured zero lost")
+  match = play(74)
+  assert(match.honorGained == nil and match.honorChange == nil, "a drop in Honor is not a gain of zero")
+  honor = 74900
+  match = play(75000)
+  assert(match.honorGained == nil and match.honorChange == nil, "the Honor cap hides the real gain")
+  -- A bulk currency update names no currency.
+  honor = 74
+  now = now + 1
+  fire("CURRENCY_DISPLAY_UPDATE"); drain()
+  assert(ForeverLinkDB.last.pvp.body:find('"honor":74,', 1, true), "bulk currency update did not refresh Honor")
+  local readable = honor
+  honor = nil
+  fire("CURRENCY_DISPLAY_UPDATE", 1792); drain()
+  assert(not ForeverLinkDB.last.pvp.body:find('"honor":', 1, true) and not ForeverLinkDB.last.pvp.body:find('"honorMax":', 1, true),
+    "honor level progress reported as spendable Honor")
+  assert(play(nil).honorGained == nil, "unreadable Honor recorded as zero")
+  honor = readable
+  fire("CURRENCY_DISPLAY_UPDATE", 1792); drain()
 end
 if scenario == "party" then
   local function groupCarrier()
@@ -3237,6 +3319,10 @@ if containers then
     assert(bank:find("[4306,20]", 1, true) and bank:find("[13463,3]", 1, true), "bank tab items missing")
     assert(not bank:find("9999", 1, true) and not bags:find("9999", 1, true), "legacy bank container scanned")
     assert(not bags:find("9998", 1, true), "keyring scanned")
+    -- Container, size, used, bag item, family.
+    assert(bags:find('"slots":[[0,16,1,0,0],[1,20,0,22251,32],[5,12,1,184937,0]]', 1, true), "bag slots: " .. bags)
+    -- A tab holding something that is not a bag leaves the bag unknown.
+    assert(bank:find('"slots":[[6,28,1,0,0],[7,24,0,14046,0],[14,14,2,0,0]]', 1, true), "bank slots: " .. bank)
   else
     assert(bags:find("[3030,70]", 1, true) and not bags:find("8831", 1, true), "Era bags are 0..4")
     assert(bank:find("[4306,20]", 1, true) and bank:find("[8831,12]", 1, true) and bank:find("[13463,3]", 1, true),

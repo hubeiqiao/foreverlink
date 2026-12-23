@@ -94,7 +94,7 @@ const advisoryResults = new Map([
   ['raid_ready', data => data.resistance_plan || data.checklist?.some(check => !['unknown', 'not_applicable'].includes(check.status))],
   ['loadout_audit', data => data.missing?.length || data.unlearned?.length || data.lowerRank?.length],
   ['quest_chain', data => data.next?.length],
-  ['next_steps', data => data.groups?.some(group => group.steps?.length)],
+  ['next_steps', data => data.groups?.some(group => group.steps?.length) || data.byLevel?.zones?.length],
   ['reputation_plan', data => data.factions?.some(faction => faction.quests?.length)],
   ['craft_plan', data => data.plans?.length || data.sellRecommendations?.items?.length],
   ['vendor_flips', data => data.buyAndVendor?.items?.length || data.buyAtNeutralAndVendor?.items?.length ||
@@ -128,6 +128,11 @@ export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previo
     const sections = c?.sections || {}
     mergeBank(sections, previous?.characters?.[id]?.sections?.bank)
     mergeGuildBank(sections, previous?.characters?.[id]?.sections?.guildbank)
+    // Addons up to 0.4.55 could send an empty list from a window that had not loaded. Keep the last good one.
+    for (const [name, row] of Object.entries(c?.recipes ?? {})) {
+      const prior = previous?.characters?.[id]?.recipes?.[name]
+      if (prior?.data?.recipes?.length && row?.data && !row.data.recipes?.length && !(row.data.rank < prior.data.rank)) c.recipes[name] = prior
+    }
     const player = sections.player?.data
     if (player) {
       delete player.realm
@@ -335,11 +340,28 @@ const playerStateTools = new Set(['summary', 'character', 'talents', 'pvp_status
 const helperReporting = (live, now) => Number.isFinite(live?.heartbeat?.at) && live.heartbeat.at <= now && now - live.heartbeat.at <= 150
 const isoTime = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
 
+function agoText(seconds) {
+  const [n, unit] = seconds < 120 ? [Math.floor(seconds), 'second'] : seconds < 7200 ? [Math.round(seconds / 60), 'minute']
+    : seconds < 172800 ? [Math.round(seconds / 3600), 'hour'] : [Math.round(seconds / 86400), 'day']
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+}
+
 export function notLiveNotice(name, out, input, now) {
-  if (!playerStateTools.has(name) || input.demo || !input.live || out?.status === 'unknown') return null
+  // Only a question that asked for a live refresh carries this, so it also covers combat reads.
+  const unanswered = input.live?.unanswered && !['whoami', 'live_status'].includes(name)
+  if (!(unanswered || playerStateTools.has(name)) || input.demo || !input.live ||
+    (out?.status === 'unknown' && !unanswered)) return null
   const feed = out.feed ?? out.live?.feed ?? feedStatus(input.live, input.live.characters?.[input.owner], now)
-  if (!['companion_offline', 'game_closed', 'reconnecting'].includes(feed?.status)) return null
   const at = input.live.updatedAt
+  if (!['companion_offline', 'game_closed', 'reconnecting'].includes(feed?.status)) {
+    if (!unanswered) return null
+    const seconds = isoTime(at) && at <= now ? Math.floor(now - at) : null
+    return {live: false, status: 'refresh_unanswered', lastCaptureAt: isoTime(at),
+      ...(seconds === null ? {} : {ageSeconds: seconds}),
+      say: `Saved data from the last capture at ${isoTime(at) ?? 'an unknown time'}${seconds === null ? '' : ` (${agoText(seconds)})`}, not live. ` +
+        'The ForeverLink helper did not answer in time, so newer changes in game may be missing. ' +
+        'Open the answer with this, then give the values with their time. A later question can bring newer data.'}
+  }
   const hours = Number.isFinite(at) && at > 0 && at <= now ? Math.round((now - at) / 360) / 10 : null
   const when = isoTime(at) ? `${isoTime(at)}${hours === null ? '' : ` (${hours} hours ago)`}` : 'an unknown time'
   if (feed.status === 'reconnecting') return {live: false, status: feed.status, lastCaptureAt: isoTime(at),

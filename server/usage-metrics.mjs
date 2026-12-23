@@ -62,15 +62,16 @@ export function startMetric(name, args, client, write, waitUntil) {
   if (!write) return undefined
   const start = performance.now()
   const day = utcDay()
-  let timeout = false
+  let timeout
   let pull
   return {
-    timedOut() { timeout = true },
+    // The helper missed the deadline. With a saved capture the player still got a dated answer.
+    timedOut(saved = false) { timeout = saved ? 'saved' : 'timeout' },
     pull({outcome, waitMs}) {
       pull = {outcome, waited: waitMs !== undefined, bucket: waitMs === undefined ? 0 : latencyBucket(waitMs)}
     },
     finish(outcome, resultBytes = 0, message) {
-      const row = {day, ...metricRoute(name, args), outcome: timeout && outcome === 'ok' ? 'timeout' : outcome,
+      const row = {day, ...metricRoute(name, args), outcome: timeout && outcome === 'ok' ? timeout : outcome,
         ...(outcome === '-32602' ? {invalidReason: invalidReason(message)} : {}),
         durationMs: Math.max(0, Math.round(performance.now() - start)), resultBytes, client, ...(pull ? {pull} : {})}
       background(waitUntil, () => write(row))

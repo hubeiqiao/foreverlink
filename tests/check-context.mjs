@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contextQuery, contextToolNames } from '../server/context-tools.mjs'
 import { handleMcp } from '../server/worker.mjs'
+import { assembleState, callTool } from '../server/mcp-core.mjs'
+import { expanded } from './provenance.mjs'
 
 const now = 1800000000
 const asOf = new Date((now - 1) * 1000).toISOString()
@@ -230,3 +232,51 @@ assert.ok([...contextToolNames].every(name => !listed.result.tools.some(t => t.n
 const called = await rpc('tools/call', {name: 'attunements'})
 assert.equal(called.result.structuredContent.character, id)
 console.log('context tools passed')
+
+test('next steps without a quest log still give dated, level-based zones', () => {
+  const quest = (l, z, extra = {}) => ({n: `Quest ${l} ${z}`, l, rl: l - 3, z, ...extra})
+  const quests = {101: quest(24, 'Duskwood'), 102: quest(25, 'Duskwood'), 103: quest(26, 'Wetlands'), 104: quest(24, 'Duskwood'),
+    105: quest(40, 'Duskwood'), 106: quest(25, 'Horde Land', {r: 2}), 107: quest(25, 'Mage Tower', {c: 128}),
+    108: quest(25, 'Wetlands', {repeatable: true}), 109: quest(25, 'The Stockade'), 110: quest(26, 'Wetlands', {rl: 30}), 111: {n: 'No zone', l: 25, rl: 20}}
+  const catalog = {...db, quests, zonesZh: {Duskwood: '暮色森林', Wetlands: '湿地'}}
+  const saved = {id, job: 'HUNTER', level: 25, levelAt: asOf, race: 'Human', faction: 'Alliance', questieCompleted: [104], equipment: []}
+  const savedUTC = {'test-BagBrother': new Date((now - 500) * 1000).toISOString()}
+  const zones = r => r.byLevel.zones.map(z => [z.zone, z.quests, z.levels])
+  const at = t => new Date(t * 1000).toISOString()
+  for (const context of [undefined, {saved_at: {}}]) {
+    const char = {...saved, ...(context ? {context} : {})}
+    const r = contextQuery({characters: [char], savedUTC}, {characters: {}}, 'next_steps', {id, lang: 'en'}, now, catalog)
+    assert.notEqual(r.status, 'unknown')
+    assert.equal(r.character, id)
+    assert.deepEqual([r.byLevel.level, r.byLevel.level_as_of], [25, asOf])
+    assert.deepEqual(zones(r), [['Duskwood', 2, [24, 25]], ['Wetlands', 1, [26, 26]]])
+    assert.deepEqual([r.byLevel.race.value, r.byLevel.class.value, r.byLevel.faction.value], ['Human', 'HUNTER', 'Alliance'])
+    assert.equal(r.byLevel.race.as_of, at(now - 500))
+    assert.equal(r.byLevel.forever_verified, false)
+    assert.match(r.byLevel.basis, /quest log/)
+    assert.match(r.byLevel.nextAction, /Log in on this character/)
+  }
+  // Each attribute keeps its own capture time. A newer live level wins, and the last location is dated.
+  const live = {currentCharacter: id, characters: {[id]: {sections: {
+    player: {eventTime: now - 90, source: 'general.log', data: {level: 26, class: 'HUNTER', zone: 'Duskwood'}}}}}}
+  const r = contextQuery({characters: [{...saved, levelAt: at(now - 900)}], savedUTC}, live, 'next_steps', {lang: 'zh'}, now, catalog)
+  assert.deepEqual([r.byLevel.level, r.byLevel.level_as_of], [26, at(now - 90)])
+  assert.deepEqual([r.byLevel.class.as_of, r.byLevel.race.as_of], [at(now - 90), at(now - 500)])
+  assert.deepEqual([r.byLevel.lastLocation.zone, r.byLevel.lastLocation.as_of], ['Duskwood', at(now - 90)])
+  assert.equal(r.byLevel.zones[0].zone, '暮色森林')
+  // A missing level is unknown, never guessed, and a missing quest catalog names no zone.
+  const none = contextQuery({characters: [{...saved, level: undefined}]}, {characters: {}}, 'next_steps', {id}, now, catalog)
+  assert.equal(none.status, 'unknown')
+  assert.equal(none.byLevel, undefined)
+  assert.match(none.nextAction, /Log in on this character/)
+  const bare = contextQuery({characters: [saved], savedUTC}, {characters: {}}, 'next_steps', {id}, now, null)
+  assert.deepEqual([bare.byLevel.level, bare.byLevel.zones], [25, null])
+  // The final result keeps every date and stays small.
+  const out = expanded(callTool)('next_steps', {lang: 'en'}, {...assembleState({characters: [{...saved, levelAt: at(now - 900)}], savedUTC}, live), db: catalog}, now, {}).structuredContent
+  assert.deepEqual([out.byLevel.level_as_of, out.byLevel.race.as_of, out.byLevel.class.as_of], [at(now - 90), at(now - 500), at(now - 90)])
+  assert.match(out.byLevel.basis, /No quest log was captured/)
+  assert.match(out.grounding, /Forever/)
+  assert.ok(JSON.stringify(out).length < 6000, String(JSON.stringify(out).length))
+  // A captured quest log needs no fallback.
+  assert.equal(call('next_steps').byLevel, undefined)
+})
