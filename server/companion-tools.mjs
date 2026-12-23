@@ -6,7 +6,7 @@ import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
 import {ownCounts} from './context-tools.mjs'
-import {reviewFight, reviewGroup} from './combat-review.mjs'
+import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-review.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -27,7 +27,7 @@ export const companionTools = [
       anonymous: {type: 'boolean', description: 'Replace member names with Player 1..N by damage, for screenshots and sharing.'}}),
   tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
 ]
-const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. casts: total and perMinute count the player’s successful casts; ' +
+const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps is the player alone, petDps the pet and totalDps both; dps in review is both. casts: total and perMinute count the player’s successful casts; ' +
   'activePct is the share of the fight not idle, where idle is any gap beyond 2.5 s between the player’s casts, cast starts, swings ' +
   'or shots (a cast start to its own cast success counts as active; channels and movement can read as idle). ' +
   'mana.pct is mana percent at the end of each bucketSeconds window (null where no sample), below10At is when mana first fell under 10%, ' +
@@ -42,8 +42,8 @@ const MANA_NOTES = {
   no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
 }
 const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon 0.4.10 or newer and a game client with UnitDetailedThreatSituation.'
-const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or raid only (from the combat log’s group flags); ' +
-  'players outside the group are never recorded. Times are seconds from the pull. damage excludes overkill; petDamage is the ' +
+const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or raid only (from the combat log’s group flags). ' +
+  'Times are seconds from the pull. damage excludes overkill; petDamage is the ' +
   'member’s pets, guardians and totems. healing is effective healing (amount minus overheal); absorbs are shield absorbs credited ' +
   'to the caster. takenBy rows are [spellId, name, damage, hits] (spellId 0 Melee, -1 environment); deaths rows are ' +
   '[spellId, name, at] for the last hit before each death (null when unknown); interrupted rows are [spellId, name, count] ' +
@@ -191,6 +191,11 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
     }
   }
   const boundMacros = new Set(bars.filter(row => row.type === 'macro').map(row => row.id))
+  // The client can give the spell a macro shows as the slot's ID instead of the macro index.
+  const indexes = new Set((macros || []).map(macro => macro.id))
+  const shown = new Set([...boundMacros].filter(id => !indexes.has(id)).map(key).filter(family => known.has(family)))
+  for (const family of shown) using.add(family)
+  for (const macro of macros || []) if (macro.spells?.some(spell => shown.has(key(spell.id)))) boundMacros.add(macro.id)
   for (const macro of macros || []) for (const reference of new Set(macroReferences(macro.body))) {
     const [, spell, rank] = reference.match(/^(.*?)\s*\(\s*(?:rank|等级|等級)\s*(\d+)\s*\)$/i) || [null, reference, null]
     const family = labels.get(normalized(spell))
@@ -637,6 +642,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
         ? {maxPct: pending.maxPct, aggroCount: pending.aggroCount, samples: pending.samples} : null)
       return {...rest, encounter: bossName(r),
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
+        totalDps: dps(r.damage + (r.petDamage ?? 0), r.duration), ...(uncountedPetDeath(r) ? {petDeathsNote: uncountedPetDeath(r)} : {}),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
         abilities: r.abilities.map(named),
         ...(r.casts ? {casts: {...r.casts, abilities: (r.casts.abilities ?? []).map(named)},
@@ -656,7 +662,7 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
     .sort((a, b) => b.eventTime - a.eventTime)
   const chosen = typeof args.encounter === 'string' && args.encounter ? rows.find(r => r.key === args.encounter) : rows[0]
   const others = rows.filter(r => r !== chosen).slice(0, 5).map(r => ({key: r.key, encounter: bossName(r), endedAt: iso(r.eventTime),
-    success: r.success ?? null}))
+    success: r.success ?? null, ...(falseStart(r) ? {falseStart: true} : {})}))
   function bossName(r) { return (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter }
   // Asking for one encounter by key cannot be mistaken for asking about the last one.
   const missed = args.encounter || args.offset > 0 ? {} : unrecordedFights({c, encounters, measured: raid?.encounters ?? [],
@@ -670,6 +676,8 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
         : 'No group breakdown yet. It needs a boss encounter in a party or raid, with combat logging on and the companion running.'}
   }
   const {raid: section, duration} = chosen
+  const isWipe = r => r.success === false && !falseStart(r)
+  const wipe = rows.find(isWipe)
   const spellIn = row => {
     const recorded = Object.fromEntries(row.raid.spells ?? [])
     return id => id === null || id === undefined ? null
@@ -699,7 +707,10 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
   return {...base, status: 'known', as_of: iso(chosen.eventTime), anonymous,
     encounter: {key: chosen.key, name: bossName(chosen),
       instance: args.lang === 'en' ? placeName(db, chosen.instance, chosen.instanceID, 'instances') : chosen.instance,
-      difficulty: chosen.difficulty, success: chosen.success ?? null, endedAt: iso(chosen.eventTime), duration},
+      difficulty: chosen.difficulty, success: chosen.success ?? null,
+      ...(falseStart(chosen) ? {falseStart: true} : {}), endedAt: iso(chosen.eventTime), duration},
+    ...(isWipe(chosen) ? {} : {lastWipe: wipe ? {key: wipe.key, name: bossName(wipe), endedAt: iso(wipe.eventTime)}
+      : {status: 'none', note: 'No boss wipe is in the kept fights. Trash wipes are not recorded.'}}),
     totals: {players: players.length, damage: totals.damage ?? 0, dps: rate(totals.damage), healing, hps: rate(healing),
       overheal, overhealPct: healing + overheal ? Math.round(overheal * 1000 / (healing + overheal)) / 10 : 0,
       absorbs: totals.absorbs ?? 0, deaths: totals.deaths ?? deaths.length, unattributedPetDamage: totals.unattributedPetDamage ?? 0},

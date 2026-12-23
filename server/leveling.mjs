@@ -215,7 +215,7 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   const prices = planBook(book, publicPrices)
   const basket = r => craftShopping({mats: r.mats, quantity: crafts, basketOnly: true,
     stockIncomplete, makers, stock, itemName, recipeName, recipeStamp, book: prices, auctionCost,
-    vendorPrice: item => facts[item]?.buy, vendorStamp: {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
+    vendorPrice: item => facts[item]?.buy, vendorStamp: item => facts[item].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
   // Compare complete baskets at the best current color, including owned
   // intermediates and actual depth. An unpriced basket never costs zero.
   let best, chosen

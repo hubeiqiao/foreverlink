@@ -5,6 +5,7 @@ const FINDINGS = 5
 const SHORT_PULL = 30     // seconds; shorter pulls say little about a build or a cast rate
 const CAST_ROWS = 12      // combat_history.py keeps this many abilities by cast count
 const IDLE_GAP = 2.5
+const FALSE_START = 10    // seconds; not even one mana window or cooldown cycle, and a real wipe this short has deaths
 const ATTEMPTS = 10
 const REVIVE_PET = 982
 
@@ -14,6 +15,9 @@ const label = s => String(s ?? '').normalize('NFKC').trim().toLowerCase()
 const percent = (part, whole) => whole > 0 ? round(part * 100 / whole) : 0
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 const present = value => Object.fromEntries(Object.entries(value).filter(([, x]) => x !== undefined && x !== null))
+const FALSE_START_NOTE = `The pull failed within ${FALSE_START} s and no death was recorded: likely a reset or false start, not a wipe. Draw no advice from it.`
+export const falseStart = row => row.success === false && row.duration < FALSE_START &&
+  !(row.deaths || row.raid?.totals?.deaths || row.raid?.players?.some(p => p.deaths?.length))
 export const samePull = (a, b) => a.id === b.id && (a.difficulty ?? null) === (b.difficulty ?? null)
 
 const REVIEW_GUIDE = 'Computed from the recorded fight, largest first. Seconds count from the pull. secondsAffected is measured time in a state, ' +
@@ -90,7 +94,7 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
   if (pull.petDeaths > 0 || own.get('revive')?.casts) {
     const revive = own.get('revive')
     const lost = best && best.petDamage > 0 ? (best.petDamage / best.pull.duration - now.petDamage / duration) * duration : 0
-    add('pet_died', lost > 0 ? byDamage(lost) : null, {petDeaths: pull.petDeaths ?? 0, revives: revive?.casts,
+    add('pet_died', lost > 0 ? byDamage(lost) : null, {petDeaths: pull.petDeaths ?? 0, note: uncountedPetDeath(pull), revives: revive?.casts,
       firstReviveAtSeconds: revive?.firstAt, petDamageSharePct: percent(now.petDamage, now.damage + now.petDamage),
       ...(lost > 0 ? {...lostDamage(lost), estimate: 'pet damage per second below your best similar pull x duration'} : {})}, true)
   } else if (best && best.petDamage > 0 && now.petDamage / duration < best.petDamage / best.pull.duration * 0.85) {
@@ -102,8 +106,10 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
   }
 
   if (mana?.pct?.length) {
-    const under = limit => Math.min(duration, mana.pct.filter(v => v !== null && v < limit).length * mana.bucketSeconds)
-    const under10 = under(10), under20 = under(20)
+    // Windows count only inside the fight, and from the moment mana first fell under 10%.
+    const under = (limit, since = 0) => round(mana.pct.reduce((sum, v, i) => sum + (v === null || v >= limit ? 0
+      : Math.max(0, Math.min(duration, (i + 1) * mana.bucketSeconds) - Math.max(since, i * mana.bucketSeconds))), 0))
+    const under10 = under(10, mana.below10At ?? 0), under20 = under(20)
     if (Number.isFinite(mana.below10At) || under20 >= 30) {
       add('low_mana', under10 || under20, {firstUnder10AtSeconds: mana.below10At, secondsUnder10: under10, secondsUnder20: under20,
         secondsAffected: under10 || under20, minPct: mana.minPct, manaGains: mana.gains && {count: mana.gains.count, total: mana.gains.total},
@@ -111,6 +117,7 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
     }
   }
 
+  const outOfMana = Number.isFinite(mana?.below10At) ? {note: 'Mana fell under 10% in this fight, so there may have been no mana for more casts.'} : null
   const idle = (casts?.idleSeconds ?? 0) - (dead?.idle ?? 0)
   if (idle >= 5) {
     add('idle_time', idle, {idleSeconds: round(idle), activePct: casts.activePct, secondsAffected: round(idle),
@@ -140,7 +147,7 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
     }
     for (const [damage, data] of fewer.sort((a, b) => b[0] - a[0]).slice(0, 2)) {
       add('fewer_casts', byDamage(damage), {...data, ...lostDamage(damage),
-        estimate: 'missing casts against your best similar pull x damage per cast in this fight. Extra casts of other abilities are not subtracted'})
+        estimate: 'missing casts against your best similar pull x damage per cast in this fight. Extra casts of other abilities are not subtracted', ...outOfMana})
     }
     for (const [damage, delay, data] of late.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 1)) {
       add('late_first_use', damage ? byDamage(damage) : null, {...data, delaySeconds: round(delay),
@@ -158,11 +165,12 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
     const rows = [...unused.values()].map(u => ({...u, expected: u.casts / u.seconds * duration}))
       .filter(u => u.pulls * 2 >= similar.length && u.expected >= 1 && u.expected > now.unlisted * 2)
       .map(u => ({...u, lost: u.expected * u.damage / u.casts})).sort((a, b) => b.lost - a.lost || b.expected - a.expected)
-    const damage = rows.slice(0, 3).reduce((sum, u) => sum + u.lost, 0)
+    // Without mana, an unused ability is not a loss.
+    const damage = outOfMana ? 0 : rows.slice(0, 3).reduce((sum, u) => sum + u.lost, 0)
     if (rows.length) add('ability_not_used', damage ? byDamage(damage) : null, {
       abilities: rows.slice(0, 3).map(u => ({id: u.id, ability: u.ability, usedInPulls: u.pulls, estimatedCasts: round(u.expected)})),
       ...(now.unlisted ? {castsAtMost: now.unlisted} : {}),
-      ...(damage ? {...lostDamage(damage), estimate: 'earlier cast rate x duration x earlier damage per cast. Whatever was cast instead is not subtracted'} : {})})
+      ...(damage ? {...lostDamage(damage), estimate: 'earlier cast rate x duration x earlier damage per cast. Whatever was cast instead is not subtracted'} : {}), ...outOfMana})
   }
 
   if (threat?.aggroCount > 0) {
@@ -184,9 +192,16 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
   return {rows: findings.filter(f => kept.includes(f)).sort(bySize).map(f => f.row), more: findings.length - kept.length}
 }
 
+// dps in a review is both together. The parts show which of them changed.
+const parts = p => ({ownDps: round(p.damage / p.pull.duration), petDps: round(p.petDamage / p.pull.duration)})
+const isRevive = a => a.id === REVIVE_PET || /^(revive pet|复活宠物)$/i.test(label(a.name))
+/** A pet death the log did not count, shown by the revive. */
+export const uncountedPetDeath = pull => !pull.petDeaths && pull.casts?.abilities?.some(a => a.casts && isRevive(a))
+  ? 'Revive Pet was cast, so the pet had died. The log did not count the death, so its time is unknown.' : undefined
+
 /** pulls: every recorded encounter of this character. named localizes an {id, name} row. */
 export function reviewFight(fight, pulls, {job, familyOf, named, bossName}) {
-  const family = a => a.id === REVIVE_PET || /^(revive pet|复活宠物)$/i.test(label(a.name)) ? 'revive' : familyOf(a)
+  const family = a => isRevive(a) ? 'revive' : familyOf(a)
   const now = profile(fight, family)
   const earlier = pulls.filter(p => p !== fight && samePull(p, fight) && p.eventTime < fight.eventTime && p.duration > 0)
     .sort((a, b) => b.eventTime - a.eventTime)
@@ -198,7 +213,7 @@ export function reviewFight(fight, pulls, {job, familyOf, named, bossName}) {
   })
   const similar = compared.filter(p => p.build === 'similar')
   const best = [...similar].sort((a, b) => b.dps - a.dps)[0]
-  const {rows, more} = personalFindings(now, compared, similar, best, {job, named})
+  const {rows, more} = falseStart(fight) ? {rows: []} : personalFindings(now, compared, similar, best, {job, named})
   const why = !compared.length ? 'No earlier pull of this boss at this difficulty is recorded in the last 14 days. Findings use this fight only.'
     : similar.length ? `Comparisons use ${count(similar.length, 'earlier pull')} with a similar recorded build.`
       : 'No earlier pull had a similar recorded build, so findings use this fight only. Comparing totals across these pulls would mislead.'
@@ -209,23 +224,23 @@ export function reviewFight(fight, pulls, {job, familyOf, named, bossName}) {
   }
   return {
     fight: present({encounter: bossName(fight), endedAt: iso(fight.eventTime), durationSeconds: fight.duration, success: fight.success,
-      dps: round(now.dps), petDamageSharePct: percent(now.petDamage, now.damage + now.petDamage)}),
+      dps: round(now.dps), ...parts(now), petDamageSharePct: percent(now.petDamage, now.damage + now.petDamage)}),
     findings: rows, ...(more ? {smallerFindingsOmitted: more} : {}),
-    ...(rows.length ? {} : {noFindings: 'Nothing recorded in this fight crossed a reporting threshold.'}),
+    ...(rows.length ? {} : {noFindings: falseStart(fight) ? FALSE_START_NOTE : 'Nothing recorded in this fight crossed a reporting threshold.'}),
     ...(fight.casts ? {} : {limited: 'An older companion recorded this fight without casts, mana or damage taken.'}),
     compared: {basis: why, ...(best ? {bestPullEndedAt: iso(best.pull.eventTime)} : {}),
       ...(earlier.length > COMPARED ? {olderPullsNotCompared: earlier.length - COMPARED} : {}),
       pulls: compared.map(p => present({endedAt: iso(p.pull.eventTime), durationSeconds: p.pull.duration, success: p.pull.success,
-        dps: round(p.dps), petDps: round(p.petDamage / p.pull.duration), build: p.build,
+        dps: round(p.dps), ...parts(p), build: p.build,
         ...only(p.differences, 'reviewed', 'onlyInReviewed'), ...only(p.differences, 'earlier', 'onlyInThisPull')}))},
     guide: REVIEW_GUIDE,
   }
 }
 
-const GROUP_GUIDE = 'Computed from the group’s combat log. Seconds count from the pull. damageSources lists creature abilities that hit at least two ' +
+const GROUP_GUIDE = 'Computed from the group’s combat log. damageSources lists creature abilities that hit at least two ' +
   'members, melee excluded: spread is raid_wide when at least 80% of members were hit and nobody took over twice the median, uneven when fewer ' +
-  'than half were hit or one member took at least three times the median, otherwise mixed. Spread is not proof that a hit was avoidable. ' +
-  'attempts are pulls of this boss at this difficulty, oldest first, among the most recent group records.'
+  'than half were hit or one member took at least three times the median, otherwise mixed. ' +
+  'attempts are recent pulls of this boss at this difficulty, oldest first. falseStart: likely a reset, not a wipe.'
 
 const deathsOf = row => (row.raid.players ?? []).flatMap(player => (player.deaths ?? []).map(([id, at]) => ({id, at, player})))
   .filter(d => Number.isFinite(d.at)).sort((a, b) => a.at - b.at)
@@ -273,12 +288,13 @@ export function reviewGroup(row, rows, {spellIn, nameOf}) {
   if (!attempts.includes(row)) attempts[attempts.length - 1] = row
   const pulls = attempts.sort((a, b) => a.eventTime - b.eventTime).map(r => {
     const all = deathsOf(r)
-    return present({endedAt: iso(r.eventTime), durationSeconds: r.duration, success: r.success, deaths: all.length,
+    return present({endedAt: iso(r.eventTime), durationSeconds: r.duration, success: r.success, ...(falseStart(r) ? {falseStart: true} : {}), deaths: all.length,
       ...(all.length ? {firstDeathAtSeconds: all[0].at, firstDeathCause: cause(all[0].id, spellIn(r))} : {}), ...(r === row ? {reviewed: true} : {})})
   })
   const fatal = pulls.filter(p => p.firstDeathCause && p.firstDeathCause !== 'not recorded')
   const [[common, times] = []] = tally(fatal.map(p => [p.firstDeathCause, 1]))
   return {
+    ...(falseStart(row) ? {falseStartNote: FALSE_START_NOTE} : {}),
     ...(first ? {firstDeath: {atSeconds: first.at, member: nameOf(first.player), cause: cause(first.id, spell),
       secondsToEnd: round(Math.max(0, duration - first.at)), deathsAfter: deaths.length - 1,
       deathsAfterSharePct: percent(deaths.length - 1, deaths.length),
@@ -286,7 +302,7 @@ export function reviewGroup(row, rows, {spellIn, nameOf}) {
     aroundFirstDeath: paceAround(raid.pace, first.at, duration),
     deathCauses: tally(deaths.map(d => [cause(d.id, spell), 1])).slice(0, 5).map(([what, n]) => ({cause: what, deaths: n}))}
       : {noDeaths: 'No member death was recorded in this pull.'}),
-    damageSources: (raid.abilities ?? []).filter(([, , hits]) => hits >= 3).map(([id, damage, hits]) =>
+    damageSources: falseStart(row) ? [] : (raid.abilities ?? []).filter(([, , hits]) => hits >= 3).map(([id, damage, hits]) =>
       ({spellId: id, spell: cause(id, spell), damage, hits, ...spreadOf(id, raid.players)})),
     interrupts: {total: interrupts, bySpell: tally(raid.players.flatMap(p => p.interrupted ?? [])).slice(0, 5)
       .map(([id, n]) => ({spellId: id, spell: cause(id, spell), interrupts: n})), note: 'Casts that nobody interrupted are not recorded.'},

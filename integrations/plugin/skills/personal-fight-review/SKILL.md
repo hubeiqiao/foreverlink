@@ -1,49 +1,64 @@
 ---
 name: personal-fight-review
-description: Review the player's own performance in a completed WoW Forever boss fight with ForeverLink data and compare it with sourced best practice for their class and spec. Use when the player asks how their fight, pull, kill or wipe went, why their DPS was low, why they died, whether they ran out of mana or pulled aggro, how their pet did, or how to play their class and spec better in a fight.
+description: Review the player's own performance in a completed WoW Forever boss fight with ForeverLink data and compare it with sourced best practice for their class and spec, down to opener, rotation, keys, macros and pet. Use when the player asks how their fight or pull went, why their DPS was low, why they died, whether they ran out of mana, how their pet did, or how to play their class better, for example 复盘我自己, 我输出怎么样, 怎么提升手法. Also the default when 复盘 does not say whose. For why the group wiped, use team-review. Not for writing a macro unrelated to the player's own fight.
 ---
 
 # Personal fight review
 
-## Check the connection first
+## Check the connection
 
-Call `character` with `view: "status"`. Read `feed.status`:
+Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
-- `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then review what was saved, labelled as old.
+- `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then answer from what was saved, labelled as old.
 - `no_live_data`: combat data needs the ForeverLink addon and helper. Say so and stop.
+
+When a result says that a value needs another addon, name that addon and say it must be installed. Never guess the value and never show an unknown as 0.
 
 ## Read the fight
 
-Call `combat` with `view: "encounters"`. Start from `review`: it compares this fight with the player's earlier pulls of the same boss. Never compare pulls played with a different build. If `unrecorded` lists a newer fight, say that it was not recorded and why, before reviewing an older one. Pass `instance` when the player names a raid or dungeon; `limit` 1 for "my last fight", up to 5 to compare pulls. Follow the returned `fieldGuide`. Use only fields that are present; when a value is null or a note explains it, say what is missing and why. Never invent a number.
+Call `combat` with `view: "encounters"` and `limit: 5`. Pass `instance` when the player names a raid or dungeon. If `unrecorded` lists a newer fight, say first that it was not recorded and why. Follow `fieldGuide`, and use only fields that are present.
 
-1. **Uptime.** `casts.activePct`, `casts.perMinute`, `casts.idleSeconds`, and the longest idle gap `casts.longestGapSeconds` at `casts.longestGapAt`. Name the gap and when it happened. Channels and movement can read as idle.
-2. **Damage.** `dps` is pull to kill without overkill; `abilities` and `casts.abilities` show where it came from and when each ability was first used.
-3. **Boss versus adds.** `split`: the share of the player's and pet's damage on the boss and on adds.
-4. **Mana.** `mana.pct` by `bucketSeconds`, `mana.below10At` and `mana.gains`. A `manaNote` means Advanced Combat Logging was off: tell them to turn it on in System > Network.
-5. **Damage taken and deaths.** `taken.abilities` and `taken.killedBy`, with times.
-6. **Own rank.** `rank` and `sharePct`: the player's anonymous place and share among the players in the log. Context only.
-7. **Threat.** `threat.maxPct` (100 means they pulled aggro) and `threat.aggroCount`. A `threatNote` means it was not reported.
-8. **Pet.** `petDps` and pet abilities, or `petDamageNote` when no pet damage was recorded.
+1. **Own damage and pet damage apart.** In `review`, `dps` is player plus pet, `ownDps` the player and `petDps` the pet. In `encounters`, `dps` is the player alone. Compare both parts with each earlier pull marked similar, and say which one changed.
+2. **Findings.** Read `review.findings`, then check each one against the fight before repeating it. An unused ability is not a mistake when the player had no mana for it. A `note` on a finding limits what it proves.
+3. **Casts.** `casts.activePct`, `casts.longestGapSeconds` and `casts.longestGapAt`. Channels and movement can read as idle, and kiting is not idling.
+4. **Burst.** From `casts.abilities`, list when each major cooldown was first used and what it was stacked with. Compare it with a sourced opener and with the player's other bosses that day.
+5. **Mana.** `mana.pct`, `mana.below10At` and `mana.gains`. Look for the one expensive cast just before a drop.
+6. **Damage taken and deaths.** `taken.abilities` and `taken.killedBy`.
+7. **Boss and adds.** `split`. **Threat.** `threat.maxPct`, where 100 means they pulled aggro.
+8. **Pet.** A Revive Pet cast means the pet died, even when the recorded count is 0. The time of death is then unknown. List which pet abilities did damage, and which expected one is missing.
 
-If `metricsNote` says an older companion recorded the fight, say that casts, mana, damage taken, split and rank are missing and the next fight will have them.
+Never compare pulls played with a different build. `rank` is context only. A `manaNote`, `threatNote`, `petDamageNote` or `metricsNote` says why something is missing: pass that on.
 
-## Compare with best practice for the class and spec
+## Read how they play
 
-Find the class from `character` with `view: "overview"` and the spec from `character` with `view: "talents"` (points per tree). For Hunters, `readiness` with `view: "loadout"` also audits abilities, ranks, bars, macros and ammo.
+- `character` with `view: "talents"` for the spec.
+- `character` with `view: "detail"` and `section: "actionbars"` for keys, and `section: "macros"` for macros. Name important abilities that have no key.
+- For Hunters, `readiness` with `view: "loadout"` for abilities, ranks and ammo.
 
-WoW Forever is not Classic Era. Its classes, talents, legacy tree, raids and tuning differ. Use sources about WoW Forever: ForeverLink's own tool output, `journal` with `view: "news"` for official posts and hotfixes, then current guides, forums, log statistics and videos for the class and spec. Search in the player's language and in English; in Chinese use 无限服 and drop results about 怀旧服, 时光服 or other versions. Cite each source with its date, because class and boss changes make older numbers misleading. When guides disagree, say so and suggest what to test. You cannot see other players' logs here, so for a same-class comparison link the public statistics you found and name the metric, such as median or top 100. When advice relies on Classic Era or other-version guidance, such as a rotation, priority or cast-time rule, label it "unverified for Forever" and say which source it came from. Never invent target numbers such as an expected DPS, uptime or cast count; compare against the player's own earlier pulls instead when they exist.
+## Find best practice for the class and spec
+
+This compares the player with the best way to play the spec, not with their raid mates. WoW Forever is not Classic Era: its classes, talents and tuning differ.
+
+- Use `journal` with `view: "news"` for class hotfixes, then current Forever guides, spell pages for cost and cooldown, log statistics and videos.
+- Search one language per query: the player's language, then English, then one or two more. In Chinese use 无限服 and drop results about 怀旧服, 时光服 or other versions. Check each date, because hotfixes change prices, recipes and abilities. If a page refuses to open, use another source, and say when a claim rests on a search summary only. Settle what a source can settle instead of asking the player to test it.
+- When guides disagree, give both and say which one most sources support.
+- For log statistics, name the metric, such as the median of the top 100, and the content it covers. Never compare a raid figure with a dungeon fight.
+- Label advice that rests on Classic Era or another version "unverified for Forever". Never invent a target DPS, uptime or cast count.
 
 ## Answer
 
-- Lead with the fight, the result, the time it ended and DPS.
-- Give two to four improvements, most impact first. Tie each to a number from the data, the best-practice point it follows with its source or the "unverified for Forever" label, and one thing to do next pull: the ability, the key it is on when `loadout` shows it, or the macro to fix.
-- For pet classes, cover the pet: uptime, deaths, damage share, and which pet abilities should cast on their own in a raid.
-- End with one or two sources worth watching or reading.
+- First line: the fight, the result, its length, when it ended, total DPS, and the split between player and pet.
+- Then one sentence with the verdict: where the gap is, and where it is not. Say what is already right.
+- At most three changes, most impact first. For each: the number from their data, the best practice with its source, and what to do next pull with the actual key. If a macro helps, write it out in full and ask them to test it on a target dummy first.
+- For pet classes, a short pet part: abilities, autocast, survival. When autocast was not captured, say what to check on the pet bar.
+- How the class does elsewhere, if a source has it, with its limits.
+- One or two sources worth reading or watching. Say so when no Forever video was found.
 
 ## Rules
 
-- Review only the player's own character. This review never identifies other players; never guess who they are. For the whole party or raid, use the team-review skill.
+- Review only the player's own character. Never identify other players. For the whole group, use the team-review skill.
+- Never invent a number.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
-- Never suggest automation, bots, macros that play for the player, memory reading or third-party tools that break the game's rules. Never call WoW Forever a private server.
-- In Chinese, the game is 魔兽世界：无限.
+- Never suggest automation, bots, macros that play for the player, memory reading or third-party tools that break the game's rules. Every action is done by the player in game. Never call WoW Forever a private server.
+- Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names, item IDs, null or codes.

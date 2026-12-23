@@ -95,9 +95,18 @@ test('a market estimate is one seller’s discounted share, and the player’s o
   assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0, scans: 1}).salesPerDay, 0)
   assert.equal(expectedSales({dropsPerDay: 400, units: 40, listings: 0}).salesPerDay, 10, 'a quarter of the units on sale')
   const own = expectedSales({own: {sold: 14, expired: 6, cancelled: 0, days: 7}, dropsPerDay: 100, regionPerDay: 9})
-  assert.deepEqual([own.salesPerDay, own.salesBasis, own.marketSalesPerDay], [2, 'own_sales', 50])
+  assert.deepEqual([own.salesPerDay, own.salesBasis, own.marketSalesPerDay], [2, 'own_sales', 9])
   assert.deepEqual(expectedSales({regionPerDay: 900}), {salesPerDay: 3, salesBasis: 'region_reference'})
   assert.deepEqual(expectedSales({}), {salesPerDay: null, salesBasis: 'none'})
+})
+
+test('one house never sells more than the whole region, and the cap is named', () => {
+  const {marketSalesPerDay, salesPerDay, marketSalesCap} = expectedSales({dropsPerDay: 900, units: 400, listings: 1, regionPerDay: 60})
+  assert.deepEqual([marketSalesPerDay, salesPerDay, marketSalesCap], [60, 12, 'region_reference'])
+  assert.equal(expectedSales({dropsPerDay: 900, units: 400, listings: 9, regionPerDay: 5}).salesPerDay, 3, 'the region rate alone would give 3')
+  const free = expectedSales({dropsPerDay: 100, units: 400, listings: 1, regionPerDay: 60})
+  assert.deepEqual([free.marketSalesPerDay, free.marketSalesCap], [50, undefined])
+  assert.equal(expectedSales({dropsPerDay: 100, units: 400, listings: 1, regionPerDay: 0}).marketSalesPerDay, 50, 'a region rate of zero is a gap')
 })
 
 test('the week shows gaps, a median from at least three days and measured volatility', () => {
@@ -115,8 +124,8 @@ test('the week shows gaps, a median from at least three days and measured volati
 // A flip that passes every check: buy at 100, sell at 200 where ~50 units a day sell and 60 are listed.
 const flat = (price, units = 60) => Array.from({length: 7}, (_, i) => [dayOf(now) - 7 + i, price, units])
 const quote = (house, copper, extra = {}) => ({house, copper, low: copper, totalUnits: 60, accessible: 15, stale: false, source: 'x', seen: new Date(now * 1000).toISOString(), ageSeconds: 0, ...extra})
-const flipsFor = ({buy = {}, sell = {}, days = flat(200), liquidity = {}, cash = 1e6, loss = 0, changed = null, region = null, consumable = () => false, items = [1], disagreement = false} = {}) =>
-  crossHouseFlips({items, now, facts: {1: {sell: 10}, 2: {sell: 10}}, cash, changedOn: () => changed, consumable, name: item => 'Item ' + item, regionPerDay: () => region,
+const flipsFor = ({buy = {}, sell = {}, days = flat(200), liquidity = {}, cash = 1e6, loss = 0, changed = null, region = null, consumable = () => false, items = [1], disagreement = false, facts = {1: {sell: 10}, 2: {sell: 10}}} = {}) =>
+  crossHouseFlips({items, now, facts, cash, changedOn: () => changed, consumable, name: item => 'Item ' + item, regionPerDay: () => region,
     quotes: (item, house) => house === 'neutral'
       ? {quote: buy && quote('neutral', 100, buy), older: quote('neutral', 100), days: []}
       : {quote: sell && quote('faction', 200, sell), older: quote('faction', 200), days, day: dayOf(now), disagreement},
@@ -154,6 +163,29 @@ test('each failed check rejects the gap with its own code', () => {
   }
 })
 
+test('a selling house with under three listings is judged at its last earlier price, or only as worth a check', () => {
+  // Today's two listings ask 200. The week's median is 200 too, but yesterday closed at 112.
+  const days = [...flat(200).slice(0, -1), [dayOf(now) - 1, 112, 60]]
+  assert.equal(flipsFor({days, sell: {listings: 9}}).crossHouse[0].sellPrice, 200)
+  assert.equal(flipsFor({days, sell: {listings: 2}}).rejected[0].code, 'thin_margin')
+  const fair = flipsFor({days: [...flat(200).slice(0, -1), [dayOf(now) - 1, 160, 60]], sell: {listings: 2}})
+  assert.deepEqual([fair.crossHouse[0].sellPrice, fair.board.rows[0][10]], [160, 'buy'])
+  const unseen = flipsFor({days: [], sell: {listings: 2}})
+  assert.deepEqual([unseen.board.rows[0][10], unseen.crossHouse[0].recommendBuy], ['check_first', false])
+  assert.match(unseen.board.rows[0][11], /thin_selling_house/)
+})
+
+test('a vendor the catalog knows is compared, unconfirmed, and an unknown one gets a single hint', () => {
+  const known = flipsFor({facts: {1: {sell: 10, buy: 60}}})
+  assert.deepEqual(known.crossHouse[0].vendorBuy, {copper: 60, status: 'unconfirmed'})
+  assert.deepEqual([known.board.rows[0][10], known.board.rows[0][11], known.vendorCheck], ['check_first', 'vendor_may_be_cheaper', undefined])
+  assert.equal(flipsFor({facts: {1: {sell: 10, buy: 60, buyStamp: {}}}}).crossHouse[0].vendorBuy.status, 'player_paid')
+  const dearer = flipsFor({facts: {1: {sell: 10, buy: 400}}})
+  assert.deepEqual([dearer.board.rows[0][10], dearer.crossHouse[0].vendorBuy], ['buy', undefined])
+  assert.match(flipsFor().vendorCheck, /vendor/)
+  assert.equal(flipsFor({buy: null}).vendorCheck, undefined)
+})
+
 test('herbs and potions share one budget', () => {
   const {crossHouse, rejected} = flipsFor({items: [1, 2, 3, 4, 5], cash: 4000, consumable: () => true})
   assert.deepEqual(crossHouse.map(r => r.unitsToBuy), [2, 2, 2, 2])
@@ -174,4 +206,57 @@ test('the flips view says when official changes were not read, and only then', (
   assert.equal(flips({checkedAt: now * 1000}), undefined)
   assert.match(flips(null), /did not run/)
   assert.match(flips({marketCheckedAt: {fixture: now * 1000}, marketUnavailable: true}), /did not run/)
+})
+
+test('a crowded first page still prices every flip the board recommends', async () => {
+  const {buildToolResult} = await import('../server/evidence.mjs')
+  const ids = Array.from({length: 12}, (_, i) => i + 1), pad = '草药'.repeat(300)
+  const flips = flipsFor({items: ids, consumable: () => false, facts: Object.fromEntries(ids.map(i => [i, {sell: 10, buy: 90}]))})
+  assert.equal(flips.crossHouse.length, 12)
+  for (const row of flips.crossHouse) row.buy.source = pad
+  const evidence = {src: 'fixture', as_of: null, observations: []}
+  const page = offset => buildToolResult({...flips, filler: Array.from({length: 40}, () => pad)}, evidence, offset).structuredContent
+  const first = page(0)
+  assert.ok(first.page.nextOffset < 8)
+  assert.deepEqual(first.crossHouse.map(r => r.item), first.board.rows.map(r => r[0]))
+  for (const row of first.crossHouse) {
+    for (const key of ['buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy']) assert.ok(row[key] > 0, key)
+    assert.equal(typeof row.recommendBuy, 'boolean')
+    assert.equal(row.vendorBuy.copper, 90)
+  }
+  const second = page(first.page.nextOffset)
+  assert.equal(second.crossHouse[0].item, first.crossHouse[first.page.nextOffset].item, 'the next page has the full rows')
+  assert.ok(second.crossHouse[0].buy)
+})
+
+test('flip rows use every name source in the asked language', () => {
+  const f = auctions([], {scan: [lot(FISH, 100)]})
+  f.snapshot.auctionItems = {vendor: {[FISH]: [500, null, 0]}, itemNames: {[FISH]: 'Fixture Fish'}}
+  const db = {foreverItems: {}, items: {[FISH]: {n: 'Fixture Fish', zn: '样例鱼'}}}
+  const name = lang => liveQuery(f.snapshot, f.live, 'vendor_flips', {lang}, now, db).buyAndVendor.items[0].name
+  assert.deepEqual([name('zh'), name('en')], ['样例鱼', 'Fixture Fish'])
+})
+
+test('listings filters by item, by ID or by name, and says when nothing matches', () => {
+  const f = auctions([listed(FISH, 5, 500), listed(ARROW, 5, 500)], {posts: {[FISH]: [[now - 500, 100, 5]], [ARROW]: [[now - 500, 100, 5]]},
+    pending: {notices: [], owned: [], lots: []},
+    results: [FISH, ARROW].map(item => ({item, status: 'sold', quantity: 1, gross: 100, at: now - 600, house: 'faction'}))})
+  f.snapshot.auctionItems = {itemNames: {[FISH]: 'Fixture Fish: Large', [ARROW]: 'Fixture Arrow'}, itemNamesZh: {[FISH]: '样例：大鱼'}}
+  const read = item => liveQuery(f.snapshot, f.live, 'my_auctions', {lang: 'en', item}, now)
+  for (const item of [FISH, String(FISH), 'fixture fish: large', '样例:大鱼']) {
+    const out = read(item)
+    assert.deepEqual([out.listings, out.recentResults, out.sellThrough, out.recentPostings].map(rows => rows.map(r => r.item)), [[FISH], [FISH], [FISH], [FISH]], String(item))
+    assert.deepEqual(Object.keys(out.accountPostingUnits), [String(FISH)])
+    assert.deepEqual(out.itemFilter, {items: [FISH]})
+  }
+  assert.deepEqual([read('no such item').listings, read('no such item').itemFilter.items], [[], []])
+  assert.match(read('no such item').itemFilter.why, /No item/)
+  const {auctionPending, ...others} = f.live.characters[id].sections
+  f.live.characters[id].sections = others
+  assert.deepEqual(read(FISH).listings.map(r => r.item), [FISH], 'a section that was never read stays absent')
+  f.live.characters[id].sections = {...others, auctionPending}
+  // The mail notice of a sale carries a name only.
+  f.live.characters[id].sections.auctionPending.data.notices.push({name: 'Fixture Fish: Large', at: now - 300}, {name: 'Fixture Arrow', at: now - 300})
+  assert.deepEqual(read(FISH).pendingSales.items.map(r => r.name), ['Fixture Fish: Large'])
+  for (const item of [undefined, '', '0', 0]) assert.deepEqual([read(item).listings.length, read(item).itemFilter], [2, undefined])
 })

@@ -2,6 +2,7 @@
 // frontmatter and the tools they name, the absence of secrets, and a reproducible ZIP.
 // Usage: node tests/check-plugin.mjs [path/to/ForeverLink-plugin.zip]  (the optional ZIP must match a fresh build)
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, readdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
@@ -47,9 +48,9 @@ function unzip(buffer) {
 }
 
 // Package layout. Both products accept the manifest at the archive root.
-// More skills can be dropped into integrations/plugin/skills/<name>/SKILL.md; these three must stay.
+// More skills can be dropped into integrations/plugin/skills/<name>/SKILL.md; these must stay.
 const skills = [...files.keys()].filter(f => f.startsWith('skills/'))
-for (const skill of ['auction-house-plan', 'personal-fight-review', 'raid-readiness']) assert.ok(skills.includes(`skills/${skill}/SKILL.md`), skill)
+for (const skill of ['auction-flips', 'auction-house-plan', 'character-upgrade', 'getting-started', 'personal-fight-review', 'raid-readiness', 'team-review']) assert.ok(skills.includes(`skills/${skill}/SKILL.md`), skill)
 assert.ok(skills.every(f => /^skills\/[a-z0-9-]+\/SKILL\.md$/.test(f)), 'one SKILL.md per skill folder')
 const expected = ['.claude-plugin/plugin.json', '.mcp.json', 'LICENSE', 'README.md', 'assets/foreverlink-icon.png',
   'assets/foreverlink-logo.png', 'mcp.json', 'plugin.json', ...skills]
@@ -115,8 +116,8 @@ for (const name of expected.filter(f => f.startsWith('skills/'))) {
   assert.match(meta.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   assert.ok(meta.description.length <= 1024 && /\. Use when /.test(meta.description), `${name}: trigger description`)
   assert.ok(!/claude|chatgpt/i.test(text), `${name}: provider-neutral`)
-  assert.match(body, /`character` with `view: "status"`/, `${name}: status check first`)
-  assert.ok(body.indexOf('view: "status"') < body.indexOf('##', body.indexOf('## Check') + 2), `${name}: status before anything else`)
+  // Every result carries feed.status, so a separate status call only costs time.
+  assert.match(body, /^\s*# [^\n]+\n[^#]*## Check the connection\n[^#]*`feed\.status`/, `${name}: connection check first`)
   assert.match(body, /`companion_offline`[^\n]*ForeverLink helper[^\n]*reconnect ForeverLink/, `${name}: offline guidance`)
   assert.match(body, /no realms or servers\. Never ask for a realm, server or PvP type/, `${name}: realms`)
   assert.match(body, /Never suggest automation, bots,[^\n]*memory reading/, `${name}: no automation`)
@@ -139,6 +140,15 @@ assert.match(fightSkill, /`character` with `view: "talents"`/, 'spec comes from 
 assert.match(fightSkill, /WoW Forever is not Classic Era/)
 assert.match(fightSkill, /"unverified for Forever"/)
 assert.match(fightSkill, /Never invent/)
+// The directory package carries the same skills and starts new players with getting-started.
+const listing = JSON.parse(read('plugins/foreverlink/plugin.json'))
+assert.equal(listing.extensions['com.openai'].onboardingSkill, './skills/getting-started/SKILL.md')
+for (const name of skills) assert.ok(`${listing.name}:${name.split('/')[1]}`.length <= 64, `${name}: skill identity`)
+const listingZip = join(mkdtempSync(join(tmpdir(), 'flk-listing-')), 'listing.zip')
+const built = spawnSync(process.execPath, ['scripts/build-plugin.mjs', listingZip], {cwd: project, encoding: 'utf8'})
+assert.equal(built.status, 0, built.stderr)
+const listed = spawnSync('unzip', ['-Z1', listingZip], {encoding: 'utf8'}).stdout.split('\n').filter(name => name.startsWith('skills/') && !name.endsWith('/'))
+assert.deepEqual(listed.sort(), skills, 'directory package has every skill')
 const raidSkill = files.get('skills/raid-readiness/SKILL.md').toString('utf8')
 assert.match(raidSkill, /`character_card` with `view: "raid"`/)
 assert.match(raidSkill, /`readiness` with `view: "raid"`/)

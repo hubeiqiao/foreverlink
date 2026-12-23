@@ -32,6 +32,8 @@ const best = (ranks, specs) => {
   return rows.length ? rows.reduce((a, b) => b[1] < a[1] ? b : a) : null
 }
 
+export const statsText = stats => stats ? Object.entries(stats).map(([stat, value]) => stat + ' ' + value).join(', ') : null
+
 const encoder = new TextEncoder()
 const bytes = value => encoder.encode(JSON.stringify(value)).byteLength
 
@@ -50,19 +52,23 @@ function selectRows(rows, capacity, specs, limit) {
   const picks = new Set()
   const add = row => row && picks.size < Math.max(2, limit - have.length) && picks.add(row)
   add(open[0])
-  add(open.find(row => DIRECT.has(row.kind)))
+  // A quest already in the log is the nearest upgrade, whatever else ranks above it.
+  add(open.find(row => row.fromQuest) ?? open.find(row => DIRECT.has(row.kind)))
   for (const row of open) if (![...picks].some(pick => pick.kind === row.kind)) add(row)
   // A single-slot question has room for more than one option per route.
   if (limit > 3) for (const row of open) add(row)
   return {have, open: [...picks]}
 }
 
+const questNote = ({state, missing}) => state === 'ready_to_turn_in' ? 'quest ready to turn in'
+  : 'quest in log' + (missing ? ', missing ' + clip(missing.join('; '), 80) : '')
+
 const HINT = 'Print as a table. Advise from all routes: quest, crafted, vendor, reputation, dungeon, market, pvp, not only raid. ' +
   'have: equipped, bags, bank or null (not owned). A slot without an equipped row wears an unranked item. ' +
   'ilvlDiff: against the weakest worn item. quest: chain steps done. For more rows pass slot.'
 const NOTE = 'Ranks come from the DungeonsForeverGear addon, are not verified for Forever and can lag behind current guides. Cross-check with a current Forever guide.'
 
-// candidates: {group, slot, item, name, ranks, kind, source, have, diff, quest, needsLevel, unconfirmed, bonus}. slots: [{group, slot, capacity, ranked}].
+// candidates: {group, slot, item, name, ranks, kind, source, have, diff, quest, needsLevel, unconfirmed, bonus, fromQuest, breaksSet}. slots: [{group, slot, capacity, ranked}].
 export function bisTable({candidates, slots, specs, limit = 3, version, src, as_of, zoneItems = [], progress}) {
   const known = specs?.length === 1 ? specs[0] : null
   const chosen = slots.map(({group, capacity}) => {
@@ -77,7 +83,7 @@ export function bisTable({candidates, slots, specs, limit = 3, version, src, as_
   const chains = progress(shown().filter(row => !row.have && row.quest).map(row => row.quest))
   const build = truncated => {
     const rows = shown().map(row => [row, [row.bonus ? zoneLabel(row.bonus) : null, row.needsLevel ? 'needs level ' + row.needsLevel : null,
-      row.unconfirmed ? 'raid not confirmed on Forever' : null].filter(Boolean).join(', ') || null])
+      row.unconfirmed ? 'raid not confirmed on Forever' : null, row.fromQuest ? questNote(row.fromQuest) : null, row.breaksSet ? 'breaks ' + row.breaksSet : null].filter(Boolean).join(', ') || null])
     const notes = rows.some(([, note]) => note)
     const noRank = slots.filter(row => !row.ranked).map(row => row.slot)
     return {spec: known, ...(known ? {} : {specNote: 'Active spec unknown. rank is the best one of this class; spec names whose rank it is.'}),
@@ -85,9 +91,9 @@ export function bisTable({candidates, slots, specs, limit = 3, version, src, as_
       rows: rows.map(([row, note]) => [row.slot, row.item, row.name ? clip(row.name, 40) : null, row.rank, ...(known ? [] : [row.spec]), row.kind, place(row.source),
         row.have, row.have === 'equipped' ? null : row.diff, chains[row.quest] && !row.have ? `${chains[row.quest].done}/${chains[row.quest].steps}` : null, ...(notes ? [note] : [])]),
       ...(noRank.length ? {noRank} : {}), ...(truncated ? {truncated} : {}),
-      ...(zoneItems.length ? {zoneItems: {columns: ['item', 'name', 'have', 'bonus', 'raids'],
-        rows: zoneItems.slice(0, MAX_ZONE_ITEMS).map(({item, name, have, bonus}) => [item, name ? clip(name, 40) : null, have,
-          zoneLabel(bonus) + (bonus.inBiome ? `: ${bonus.base} to ${bonus.inBiome}` : ''), Object.entries(bonus.raids).map(([raid, value]) => `${raid}: ${value}`).join('; ')]),
+      ...(zoneItems.length ? {zoneItems: {columns: ['item', 'name', 'have', 'bonus', 'raids', 'stats'],
+        rows: zoneItems.slice(0, MAX_ZONE_ITEMS).map(({item, name, have, bonus, stats}) => [item, name ? clip(name, 40) : null, have,
+          zoneLabel(bonus) + (bonus.inBiome ? `: ${bonus.base} to ${bonus.inBiome}` : ''), Object.entries(bonus.raids).map(([raid, value]) => `${raid}: ${value}`).join('; '), statsText(stats)]),
         source: [zoneItems[0].bonus.url, zoneItems[0].bonus.raidSource], src: zoneItems[0].bonus.src, as_of: zoneItems[0].bonus.as_of}} : {}),
       ...(version != null ? {addonVersion: version} : {}), forever_verified: false, note: NOTE, hint: HINT, src, as_of,
       why: 'An empty cell means not owned, not measured or not known.' + (as_of ? '' : ' No recorded source timestamp.')}

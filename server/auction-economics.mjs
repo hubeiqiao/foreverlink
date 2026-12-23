@@ -43,24 +43,32 @@ export const THIN_UNITS = 5
 export const FLOODED_DAYS = 14
 const FULL_SCANS = 4 // comparisons between scans count fully from this many scans
 
+// Units a day that left the house and count as sold, before any region cap. Few scans count for less.
+export const removalSales = (dropsPerDay, scans = FULL_SCANS) =>
+  dropsPerDay == null ? null : dropsPerDay * (1 - CANCELLED_SHARE) * Math.min(1, Math.max(0, scans - 1) / (FULL_SCANS - 1))
+
 // own is {sold, expired, cancelled, days}. listings is a counted number of listings; priceLevels stands in for it when a
 // scan has no count, and then the estimate also has an absolute cap. The one estimate behind craft plans, flips and sell recommendations.
 export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'market_drops', scans = FULL_SCANS,
-  units = null, listings = null, priceLevels = null, regionPerDay = null}) {
+  units = null, listings = null, priceLevels = null, regionPerDay = null, regionCap = regionPerDay}) {
   const resolved = own ? own.sold + own.expired + own.cancelled : 0
-  const confidence = Math.min(1, Math.max(0, scans - 1) / (FULL_SCANS - 1))
-  const marketSalesPerDay = dropsPerDay == null ? null : dropsPerDay * (1 - CANCELLED_SHARE) * confidence
-  const market = marketSalesPerDay == null ? {} : {marketSalesPerDay: round2(marketSalesPerDay)}
+  const removed = removalSales(dropsPerDay, scans)
+  // Cancelled listings leave too, so the guess above can exceed the sales of the whole region. One house cannot. A region rate of zero is a gap.
+  const capped = regionCap > 0 && removed > regionCap
+  const marketSalesPerDay = capped ? regionCap : removed
+  const market = marketSalesPerDay == null ? {} : {marketSalesPerDay: round2(marketSalesPerDay), ...(capped ? {marketSalesCap: 'region_reference'} : {})}
   if (resolved && own.days > 0) return {salesPerDay: round2(own.sold / own.days), salesBasis: 'own_sales', ...market}
   if (marketSalesPerDay != null) {
     const competitors = listings ?? priceLevels ?? 0
     const share = Math.min(MAX_SHARE, 1 / (competitors + 1))
-    let rate = marketSalesPerDay * share
+    let rate = removed * share
     if (units != null) {
       rate = Math.min(rate, Math.max(1, units * DEPTH_SHARE))
       if (units < THIN_UNITS) rate *= 0.1
       if (units > FLOODED_DAYS * dropsPerDay) rate *= FLOODED_DAYS * dropsPerDay / units
     }
+    // Local removals never leave less than the region rate alone would have given.
+    if (capped) rate = Math.min(rate, Math.max(regionCap * share, Math.min(UNCOUNTED_DAILY_CAP, regionCap)))
     if (listings == null) rate = Math.min(UNCOUNTED_DAILY_CAP, rate)
     return {salesPerDay: round2(rate), salesBasis: dropsBasis, ...market, sharePercent: round2(share * 100),
       shareBasis: share === MAX_SHARE ? 'share_cap' : listings == null ? 'price_levels' : 'listings'}
@@ -115,8 +123,17 @@ export function weekStats(days, {price = null, units = null, observedDay, now}) 
     ? round2(Math.sqrt(seen.reduce((sum, p) => sum + (p - mean) ** 2, 0) / seen.length) / mean) : null
   const move = (current, base) => !(base > 0) || !Number.isFinite(current) ? null
     : current < base * (1 - TREND_MOVE) ? 'down' : current > base * (1 + TREND_MOVE) ? 'up' : 'flat'
-  return {medianCopper, changePercent: medianCopper && positive(price) ? Math.round((price / medianCopper - 1) * 100) : null, spark,
+  return {medianCopper, previousCopper: earlier.at(-1)?.[1] ?? null, changePercent: medianCopper && positive(price) ? Math.round((price / medianCopper - 1) * 100) : null, spark,
     volatility, volatile: volatility !== null && volatility >= VOLATILE_AT, price: move(price, medianCopper), supply: move(units, medianUnits)}
+}
+
+// What a unit earns at the recent typical price: the 7-day median, or the last earlier day when there is no median.
+// Null unless that leaves under half of the profit at today's price.
+export function atRecentPrice({medianCopper, previousCopper}, copper, profitCopper, cutPercent) {
+  const recent = medianCopper ?? previousCopper
+  if (!(profitCopper > 0 && recent > 0 && recent < copper)) return null
+  const left = round2(profitCopper - (copper - recent) * (1 - cutPercent / 100))
+  return left < profitCopper / 2 ? {priceCopper: recent, profitPerUnitCopper: left, basis: medianCopper ? 'median_7d' : 'last_day'} : null
 }
 
 // The same weekday was at least 10% above (or below) the days around it in each of the last three weeks or more.

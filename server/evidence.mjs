@@ -4,7 +4,7 @@ import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
-import {SHORT_HINT} from './auction-economics.mjs'
+import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
 import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
@@ -178,7 +178,7 @@ const MAX_RESPONSE = 48 * 1024
 const GEAR_CONTINUATION_BASE = 1_000_000
 const gearCandidateFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned', 'location', 'source', 'sourceKind',
   'clientSource', 'current_unknown', 'needsLevel', 'quest', 'questState', 'origin', 'forever_verified',
-  'stats', 'suffixID', 'suffixName', 'setID', 'setName', 'zoneBonus'])
+  'stats', 'suffixID', 'suffixName', 'setID', 'setName', 'zoneBonus', 'fromQuest', 'breaksSet'])
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
 
 // Compact projections already stamp their fact groups. Keep both MCP representations.
@@ -190,6 +190,9 @@ export function buildCompactResult(out, replacer) {
     why: 'Use the full view with pagination or specify an exact item ID.',
     ...(out.demo ? {demo: true, demo_note: out.demo_note} : {})})
 }
+
+const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
+  'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
 export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp} = {}) {
   let truncated = false
@@ -241,7 +244,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
     // The BiS table is a small printable table that bounds itself. Never cut it.
-    if (v === out.bis) return v
+    if (v === out.bis || v === out.activeSets || v === out.ownedFixes) return v
     if (depth > 16) { truncated = true; return null }
     if (v === challenges) {
       // All challenge rows and counts describe the same addon capture. Stamp the group once.
@@ -282,6 +285,14 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         return v.slice(-cap).map(x => visit(x, inherited, cap, depth + 1))
       }
       if (inventory.has(v) || v === out.additionalAddonHints) return v.map(x => visit(x, inherited, cap, depth + 1))
+      // The board prints before the rows, so a crowded first page keeps the deciding prices of every flip on it.
+      if (v === out.crossHouse && !offset && v.length > cap) {
+        truncated = true
+        hasMore = offset !== null
+        const brief = v.slice(cap, BOARD_ROWS).map(row => Object.fromEntries(flipFields.filter(key => row[key] !== undefined).map(key => [key, row[key]])))
+        for (const row of brief) completeRows.add(row)
+        return [...v.slice(0, cap), ...brief].map(x => visit(x, inherited, cap, depth + 1))
+      }
       const pageable = !craft && offset !== null && !gearLists.length && depth === 1
       const start = pageable ? offset : 0
       if (start || v.length - start > cap) truncated = true
@@ -322,7 +333,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (completeRows.has(v) && Array.isArray(v[k]) &&
           ['hours', 'estimatedCopper', 'worstCaseIfExpiresCopper'].includes(k)) return [k, v[k]]
       // A zone bonus is one cited fact, and a stat without its amount says nothing. Keep both whole.
-      if (k === 'zoneBonus' || (k === 'effect' && v[k]?.amount > 0)) return [k, v[k]]
+      if (k === 'zoneBonus' || k === 'fromQuest' || (k === 'effect' && v[k]?.amount > 0)) return [k, v[k]]
       if ((['stats', 'weapon'].includes(k) && (v.item != null || v.id != null && v.slot != null) && object(v[k])) ||
           (k === 'args' && v === out.history)) return [k, v[k]]
       const localTime = iso(v[k.replace(/_copper$/, '') + '_as_of'])
@@ -620,7 +631,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         ...(end < rows.length ? {nextOffset: GEAR_CONTINUATION_BASE + end} : {}),
         why: end < rows.length ? 'Response capped by size. An empty list here can have rows on another page. Pass nextOffset as offset for more records.' : 'Final page of gear records. An empty list here can have rows on an earlier page.'}
       const result = finish(data)
-      if (compact) keepOptions(result, optionLists.map(list => gearPage.get(list)))
+      keepOptions(result, optionLists.map(list => gearPage.get(list)))
       return result
     }
     let best
@@ -657,7 +668,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (fits(result)) return result
     }
   }
-  for (const cap of achievementList ? [128, 64, 24, 8, 2] : [64, 24, 8, 2]) {
+  for (const cap of achievementList ? [128, 64, 24, 8, 2] : [64, 24, 8, 2, ...(out.crossHouse?.length ? [1] : [])]) {
     if (gearLists.length) break
     truncated = false
     hasMore = false

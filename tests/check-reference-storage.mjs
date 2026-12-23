@@ -209,7 +209,7 @@ export class Probe extends DurableObject {
     const reset = () => cost = {reads:0,writes:0,statements:0,transactions:0}
     const totals = []
     const player = new LiveState(this.ctx, {hosted:true})
-    const ids = await this.craft(player)
+    const ids = (await this.craft(player)).filter(id => id <= 50) // the archive fixture holds the products only
     const start = sql.databaseSize
     for (const region of ['US','EU']) {
       const n = region === 'US' ? size : size - 2
@@ -302,7 +302,7 @@ try {
     const response = await mf.dispatchFetch('https://fixture.invalid/' + kind)
     const result = await response.json()
     assert.equal(result.comparison, 20)
-    assert.equal(result.candidates, 50)
+    assert.equal(result.candidates, 51, 'fifty items and the vendor reagent, whose catalog price is checked against the auction house')
     assert.equal(result.craftCalls.length, 1, kind + ' loads one indexed batch')
     assert.ok(result.craftCalls[0].length <= 65)
     assert.deepEqual(result.filtered.cost, ['partial',null,true],kind+' B2 exact costs use the cached hotfix')

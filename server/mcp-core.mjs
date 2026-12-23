@@ -8,7 +8,7 @@ import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {mergeGuildBank} from './guild-bank.mjs'
 import {guardForever} from './forever-content.mjs'
-import {bindEnchantPrices, enchantBudget} from './enchant-options.mjs'
+import {bindEnchantPrices, cheapestPerEffect, enchantBudget} from './enchant-options.mjs'
 import {bindPreRaid} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
@@ -438,6 +438,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
     craft: name === 'craft_plan' ? {referencePrices: input.referencePrices, now, publicMarket} : null,
     grounding: isAdvisory && (data => isAdvisory(data) ? groundingHint : null),
   })
+  if (name === 'gear_upgrades') cheapestPerEffect(out.enchants)
   const result = render(out)
   if (name === 'gear_upgrades' && result.structuredContent.enchants && !input.enchantMarket) {
     return bindEnchantPrices(result, input.enchantCatalog?.requestLimit ?? 3,

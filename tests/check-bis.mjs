@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
+import {gearUpgrades} from '../server/gear-tools.mjs'
 import {RAID_BIOMES, zoneBonus} from '../server/biomes.mjs'
 import {withPublicMarket} from '../server/public-market-results.mjs'
-import {assertTraceable, expandResult} from './provenance.mjs'
+import {assertTraceable, bare, expandResult} from './provenance.mjs'
 
 const now = Date.parse('2026-12-21T12:00:00Z') / 1000
 const owner = 'fixture-hero'
@@ -245,4 +246,140 @@ test('the in-game shortlist fills the table when no catalog is installed', () =>
   const {data} = read(state)
   assert.deepEqual(table(data.bis).map(row => [row.item, row.rank, row.kind]), [[81001, 1, 'raid'], [81002, 2, 'quest'], [81003, 1, 'crafted']])
   assert.equal(data.bis.spec, 'bm')
+})
+
+const sectionsOf = state => state.live.characters[owner].sections
+const swap = (state, slot, row) => { const {items} = sectionsOf(state).equip.data; items[items.findIndex(item => item[0] === slot)] = [slot, ...row] }
+const devilsaur = state => {
+  swap(state, 7, [15062, {name: '魔暴龙皮护腿', itemLevel: 60, setID: 143}])
+  swap(state, 10, [15063, {name: '魔暴龙皮手套', itemLevel: 60, setID: 143}])
+  return state
+}
+
+test('the first page names the active set bonuses and marks each swap that would end one', () => {
+  const {result, data} = read(devilsaur(hunter()))
+  assert.deepEqual(bare(data.activeSets.find(row => row.setID === 143)), {setID: 143, name: '魔暴龙护甲', equipped: 2, bonuses: ['2: +2% chance to hit']})
+  // The eight fixture pieces have no known bonuses, so the count is given and nothing is claimed.
+  assert.deepEqual(data.activeSets.find(row => row.setID === 9001).bonuses, null)
+  const upgrades = name => data.slots.find(row => row.slot === name).upgrades
+  for (const name of ['腿部', '手']) assert.ok(upgrades(name).length && upgrades(name).every(row => row.breaksSet === '魔暴龙护甲 (2)'), name)
+  assert.ok(upgrades('手腕').every(row => row.breaksSet === undefined))
+  const rows = table(data.bis)
+  assert.ok(rows.filter(row => row.slot === '腿部').every(row => /breaks 魔暴龙护甲 \(2\)/.test(row.note)))
+  assert.ok(!rows.some(row => row.slot === '手腕' && /breaks/.test(row.note)))
+  assert.ok(Buffer.byteLength(JSON.stringify(result.structuredContent.activeSets)) < 400)
+})
+
+test('a swap within the set, a spare ring position and a pre-raid piece are judged by the pieces left', () => {
+  const state = devilsaur(hunter())
+  state.db.itemSets = {9002: {name: 'Fixture Rings', items: [70010, idOf(10, 0)], verified: false, bonuses: [[2, 'unread']]}}
+  // One ring of two belongs to the set, so the other position can take the new ring.
+  swap(state, 12, [70099, {name: '无名指环', itemLevel: 58}])
+  assert.ok(read(state, {slot: 'finger'}).data.slots[0].upgrades.every(row => row.breaksSet === undefined))
+  swap(state, 11, [70010, {name: '甲', itemLevel: 58}])
+  swap(state, 12, [idOf(10, 0), {name: '乙', itemLevel: 58}])
+  const rings = read(state, {slot: 'finger'}).data
+  assert.deepEqual(rings.activeSets.find(row => row.setID === 9002).bonuses, ['2: not verified for Forever'])
+  assert.ok(rings.slots[0].upgrades.length && rings.slots[0].upgrades.every(row => row.breaksSet === 'Fixture Rings (2, unverified)'))
+  const {data} = read(state, {where: 'pre-raid'})
+  const legs = [...data.preRaid.pieces, ...data.preRaid.farmInstead].filter(row => row.slot === '腿部')
+  assert.ok(legs.length && legs.every(row => row.breaksSet === '魔暴龙护甲 (2)'))
+  assert.ok(data.activeSets.some(row => row.setID === 143))
+})
+
+test('a quest in the log is shown as the source of its ranked reward with what is still missing', () => {
+  const item = idOf(5, 5) // 手腕, a vendor item in the catalog
+  const log = (extra, id = 5001) => ({eventTime: at, data: {quests: [{id, title: '最后的样例', level: 60, zone: '铁炉堡', objectives: [
+    {objectiveText: '1/1 样例之帽', done: true, have: 1, need: 1}, {objectiveText: '0/1 样例外套', done: false, have: 0, need: 1}], ...extra}]}})
+  const ask = (quests, rewards = {5001: {choice_count: 0, items: [item]}}) => {
+    const state = hunter()
+    if (quests) sectionsOf(state).quests = quests
+    state.snapshot.quest_rewards = rewards
+    const {data} = read(state, {slot: 'wrist', perSlot: 8})
+    return {row: table(data.bis).find(row => row.item === item), upgrade: data.slots[0].upgrades.find(row => row.item === item)}
+  }
+  const {row, upgrade} = ask(log())
+  assert.deepEqual([row.kind, row.source], ['quest', '最后的样例'])
+  assert.match(row.note, /quest in log, missing 0\/1 样例外套/)
+  assert.deepEqual(upgrade.fromQuest, {quest: 5001, name: '最后的样例', state: 'in_log', missing: ['0/1 样例外套'],
+    src: 'ForeverLink/quests', as_of: new Date(at * 1000).toISOString()})
+  assert.equal(upgrade.questState, 'in_log')
+  assert.match(ask(log({complete: true, objectives: []})).row.note, /quest ready to turn in/)
+  // Progress that was not captured is not reported as nothing missing.
+  const unread = ask(log({objectives: []}))
+  assert.equal(unread.upgrade.fromQuest.missing, undefined)
+  assert.match(unread.row.note, /quest in log(?:$|, (?!missing))/)
+  for (const quests of [null, log({failed: true}), log({}, 5002)]) {
+    const {row, upgrade} = ask(quests)
+    assert.equal(row.kind, 'vendor')
+    assert.equal(upgrade.fromQuest, undefined)
+  }
+  // The shipped rewards fill in when the reward addon has no row for the quest.
+  const state = hunter()
+  state.gear.items[226886] = ['兽王外套', 4, 71, 60, 4, 3, 'Chest', '商人|铁炉堡/奥格瑞玛', 0, 4]
+  state.gear.rank.hunter.bm.chest.splice(1, 0, [226886, 2])
+  sectionsOf(state).quests = log({}, 84196)
+  const chest = table(read(state).data.bis).find(row => row.item === 226886)
+  assert.equal(chest.kind, 'quest')
+  assert.match(chest.note, /missing 0\/1 样例外套/)
+})
+
+test('better owned ammo and worn utility items are listed, and unknown ammo is skipped', () => {
+  const state = hunter()
+  const {bags, bank} = sectionsOf(state)
+  bags.data.items.push([70098, 1])
+  bags.data.gear.push([70098, 1, {name: '抗性护符', itemLevel: 60, stats: {fire_resistance: 9}, equipLoc: 'INVTYPE_TRINKET'}])
+  bags.data.ammo = {id: 11285, count: 400, usesAmmo: true}
+  bags.data.items.push([11285, 400], [15997, 200])
+  bank.data.items.push([18042, 600], [999999, 200])
+  sectionsOf(state).mail = {eventTime: at, data: {shown: 1, total: 1, mails: [{kind: 'auction_expired', items: [[18042, 200]], days: 20}]}}
+  swap(state, 13, [11122, {name: '棍子上的胡萝卜', itemLevel: 50}])
+  const {result, data} = read(state)
+  const [ammo, carrot] = data.ownedFixes.rows
+  assert.deepEqual([ammo.issue, ammo.equipped.item, ammo.equipped.dps, ammo.better.item, ammo.better.dps, bare(ammo.better.have)],
+    ['weaker ammo equipped', 11285, 13, 18042, 17.5, {bank: 600, mail: 200}])
+  assert.deepEqual([carrot.slot, carrot.item, carrot.issue], [13, 11122, 'no combat use: mount speed +3%'])
+  assert.deepEqual(carrot.owned, ['队长符文 (bags): attack_power 14'])
+  assert.deepEqual(read(state, {slot: 'head'}).data.ownedFixes, undefined)
+  assert.deepEqual(read(state, {slot: 'trinket'}).data.ownedFixes.rows.map(row => row.slot), [13])
+  assert.ok(Buffer.byteLength(JSON.stringify(result.structuredContent.ownedFixes)) < 700)
+  // Too high a level, an unlisted arrow or the best ammo already in use: nothing to say.
+  swap(state, 13, [70011, {name: '破旧的徽章', itemLevel: 58}])
+  for (const id of [999999, 18042, 274387]) {
+    bags.data.ammo = {id, count: 400, usesAmmo: true}
+    assert.equal(read(state).data.ownedFixes, undefined)
+  }
+  bags.data.ammo = {id: 11285, count: 400, usesAmmo: true}
+  state.snapshot.characters[0].level = 45
+  sectionsOf(state).player.data.level = 45
+  assert.equal(read(state).data.ownedFixes, undefined)
+})
+
+test('biome items list all their captured stats', () => {
+  const state = hunter()
+  swap(state, 14, [270275, {name: '林地徽章', itemLevel: 51, stats: {attack_power: 14, hit_rating: 7}}])
+  const {columns, rows} = read(state).data.bis.zoneItems
+  assert.equal(rows[0][columns.indexOf('stats')], 'attack_power 14, hit_rating 7')
+})
+
+test('the in-game shortlist, an Armory profile and auction upgrades carry the same marks', () => {
+  const state = devilsaur(hunter({own: false}))
+  sectionsOf(state).quests = {eventTime: at, data: {quests: [{id: 5001, title: '最后的样例', objectives: []}]}}
+  state.snapshot.quest_rewards = {5001: {choice_count: 2, items: [81001, 81002]}}
+  sectionsOf(state).gearAdvice = {eventTime: at, source: 'ForeverLink', data: {class: 'HUNTER', spec: 'bm',
+    slots: {legs: [[81001, 1, '商人出售|测试商店']]}}}
+  const {gear} = state
+  delete state.gear
+  const [upgrade] = read(state, {slot: 'legs', source: 'quest'}).data.slots[0].upgrades
+  assert.deepEqual([upgrade.breaksSet, upgrade.fromQuest.quest, upgrade.fromQuest.choice], ['魔暴龙护甲 (2)', 5001, true])
+  // Without an addon there is no quest log and no bag, only the worn pieces.
+  const armory = {status: 'known', as_of: '2026-12-21T11:00:00Z', data: {class: 'Mage', race: 'Human', faction: 'Alliance', level: 60,
+    gear: [{slot: 'legs', id: 15062, name: 'A', itemLevel: 60}, {slot: 'hands', id: 15063, name: 'B', itemLevel: 60}, {slot: 'trinket1', id: 11122, name: 'C', itemLevel: 50}]}}
+  const items = Object.fromEntries(Object.entries(gear.items).map(([id, row]) => [id, row[4] === 4 && row[5] === 3 ? row.with(5, 1) : row]))
+  const out = gearUpgrades({...gear, items}, {}, null, null, {lang: 'en'}, now, owner, null, null, armory)
+  assert.deepEqual([out.activeSets[0].name, out.ownedFixes.rows[0].item, out.ownedFixes.rows[0].owned], ['Devilsaur Armor', 11122, undefined])
+  assert.ok(out.slots.find(row => row.slot === 'legs').upgrades.every(row => row.breaksSet === 'Devilsaur Armor (2)' && !row.fromQuest))
+  const legs = idOf(8, 0)
+  const value = gearUpgrades({...gear, items}, {}, null, null, {lang: 'en'}, now, owner, null, {[legs]: {copper: 100, source: 'fixture'}}, armory)
+  assert.deepEqual(value.upgrades.map(row => [row.item, row.breaksSet]), [[legs, 'Devilsaur Armor (2)']])
 })

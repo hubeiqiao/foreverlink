@@ -48,9 +48,10 @@ function selectUpgrades(slots, gear, bindings, facts, listings, ranked, level, n
   const pieces = [], farmInstead = [], requiresPvpRank = []
   let twoHand = false
   for (const {group, slot, current, upgrades} of slots) {
-    const detail = ({item, name, gain, armor, armorFallback, preferredArmor, sourceKind, source, quest, clientSource, lootSource}) => ({
+    const detail = ({item, name, gain, armor, armorFallback, preferredArmor, sourceKind, source, quest, clientSource, lootSource, fromQuest, breaksSet}) => ({
       slot, item, name, gain, ...classicOrigin, ...(lootSource ? {lootSource} : {}), ...(clientSource ? {clientSource} : {}), ...(armor ? {armor} : {}), ...(armorFallback ? {armorFallback, preferredArmor} : {}),
-      sourceKind, ...(source ? {source} : {}), ...(quest ? {quest} : {}), ...bindings.get(item)})
+      sourceKind, ...(source ? {source} : {}), ...(quest ? {quest} : {}),
+      ...(fromQuest ? {fromQuest} : {}), ...(breaksSet ? {breaksSet} : {}), ...bindings.get(item)})
     if (!ranked && !(twoHand && group === 'off')) {
       // gearUpgrades measures rings and trinkets against the weaker position.
       // Keep one purchase for the named slot, even if both positions are weak.
@@ -93,7 +94,7 @@ export function preRaidEstimate(out, input, now) {
   if (out.status === 'unknown' || out.upgradeStatus === 'unknown' || !out.slots) return out
   const {snapshot, live, owner, gear} = input
   const c = live?.characters?.[owner], saved = snapshot?.characters?.find(row => row.id === owner)
-  const {character, level, sources, slots} = out
+  const {character, level, sources, slots, activeSets} = out
   const ranked = !!sources.items.spec
   const facts = vendorFacts(c, saved, snapshot)
   const items = new Set(slots.flatMap(s => s.upgrades.map(r => r.item)))
@@ -132,5 +133,5 @@ export function preRaidEstimate(out, input, now) {
   }
   const preRaid = rank()
   if (ids.length) queries.set(preRaid, {ids, rank})
-  return {character, level, sources, preRaid}
+  return {character, level, sources, ...(activeSets ? {activeSets} : {}), preRaid}
 }

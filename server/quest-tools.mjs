@@ -153,7 +153,7 @@ function place(db, ref, L) {
   return out.slice(0, 4)
 }
 
-const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
+export const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
 const logProgress = q => ({...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}),
   progress: (q.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))})
 

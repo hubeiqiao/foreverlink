@@ -42,7 +42,7 @@ function fixture() {
 test('a one-unit bait price changes neither the target price nor the ingredient cost', () => {
   const f = fixture()
   f.recipes[0].mats = [[202, 2], [201, 1]]
-  f.faction.splice(0, 1, bait(101, 600), bait(202, 100), lot(201, 500))
+  f.faction.splice(0, 1, bait(101, 600), bait(202, 100), lot(201, 250))
   const [row] = f.ranked()
   assert.equal(row.houses.faction.unitPriceCopper, 600)
   assert.equal(row.unitCostCopper, 295)
@@ -620,4 +620,112 @@ test('flips are checked again with the public snapshots of both houses', async (
   assert.ok(!out.publicMarket.houses.some(h => h.items.some(r => r.history)))
   assert.deepEqual(JSON.parse(result.content[0].text), out)
   if (process.argv.includes('--example')) console.log(JSON.stringify(out.board), JSON.stringify(out.crossHouse[0]))
+})
+
+// A catalog says a vendor sells 201 for 135c. The auction house asks 1704c, so the profit must not rest on the vendor.
+function doubtfulVendor() {
+  const f = fixture()
+  f.vendor[201][1] = 135
+  f.recipes[0].mats = [[201, 8]]
+  f.faction.splice(0, 1, lot(101, 30000), lot(201, 1704, 5))
+  f.series.faction[101] = history(30000, [80, 70, 60, 50, 40, 30, 20])
+  f.sales.push(outcome(101, 'sold', 7))
+  return f
+}
+
+test('an unverified vendor price far under the auction price is only an upside, never the cost', () => {
+  const f = doubtfulVendor()
+  const [row] = f.ranked()
+  assert.equal(row.unitCostCopper, 8 * 1704)
+  assert.equal(row.reagents[0].source, 'auction')
+  assert.deepEqual([row.unconfirmedVendor.items, row.unconfirmedVendor.costCopper], [[{item: 201, vendorCopper: 135}], 8 * 135])
+  const [pick] = f.read().sellRecommendations.stable
+  assert.deepEqual([pick.cost.unitCostCopper, pick.cost.unconfirmedVendor.netMarginCopper - pick.current.netMarginCopper], [8 * 1704, 8 * (1704 - 135)])
+  const [plan] = f.read({item: 101}).plans
+  assert.equal(plan.reagentCostCopper, 8 * 1704, 'units past the observed depth cost the dearest observed price')
+  assert.equal(plan.profitPerUnitCopper, 28500 - 8 * 1704)
+  assert.deepEqual([plan.unconfirmedVendor.costCopper, plan.unconfirmedVendor.profitPerUnitCopper], [8 * 135, 28500 - 8 * 135])
+  const cost = f.read({item: 101, focus: 'cost'})
+  assert.deepEqual([cost.reagentCostCopper, cost.unconfirmedVendor.costCopper], [8 * 1704, 8 * 135])
+  assert.doesNotMatch(JSON.stringify(plan), /Infinity|\[1704,null\]/)
+})
+
+test('a vendor price within three times, or one the player paid, still sets the cost', () => {
+  const near = doubtfulVendor()
+  near.faction[1] = lot(201, 405, 5)
+  assert.equal(near.ranked()[0].unitCostCopper, 8 * 135)
+  const paid = doubtfulVendor()
+  paid.char.context = {ledger: {entries: [
+    {kind: 'Vendoring', source: 'purchase', item: 201, qty: 5, gold_copper: -700, t: now - 3600},
+    {kind: 'Vendoring', source: 'sell', item: 201, qty: 5, gold_copper: 50, t: now - 60}]}}
+  const [row] = paid.ranked()
+  assert.equal(row.unitCostCopper, 8 * 140)
+  assert.equal(row.unconfirmedVendor, undefined)
+  assert.deepEqual([row.reagents[0].source, row.reagents[0].src, row.reagents[0].as_of], ['vendor', 'Journalator vendor purchase', stamp(now - 3600)])
+  assert.equal(paid.read({item: 101}).plans[0].reagentCostCopper, 8 * 140)
+})
+
+// 101 costs 95c. Its week of lows sits at `usual` and today's listing asks 30000c.
+function spiked(usual) {
+  const f = fixture()
+  f.vendor[201][1] = 9500
+  f.faction[0] = lot(101, 30000)
+  f.series.faction[101] = [...history(usual, [80, 70, 60, 50, 40, 30]).map(([d, ...row]) => [d - 1, ...row]), [day, 30000, 30000, 20]]
+  f.sales.push(outcome(101, 'sold', 7))
+  // The region's week would call it stable, so only this house's own prices can stop it.
+  return f
+}
+const picks = ({stable, opportunities}) => [...stable, ...opportunities]
+
+test('a craft that only pays at a price spike is a risk, not a pick', () => {
+  const f = spiked(9000)
+  const report = f.read().sellRecommendations
+  assert.deepEqual(picks(report).map(r => r.item), [])
+  const risk = report.risks.find(r => r.item === 101)
+  assert.equal(risk.reason, 'loses_at_recent_price')
+  assert.deepEqual([risk.signals[0].priceCopper, risk.signals[0].profitPerUnitCopper], [9000, 28500 - 9500 - 21000 * 0.95])
+  const [row] = report.items
+  assert.deepEqual([row.action, row.atRecentPrice.basis], ['avoid', 'median_7d'])
+  assert.deepEqual(report.board.rows.find(r => r[0] === 101).slice(9, 12), [0, 'avoid', 'loses_at_recent_price, volatile, daily_lows'])
+  assert.equal(f.read({item: 101}).plans[0].atRecentPrice.profitPerUnitCopper, 28500 - 9500 - 21000 * 0.95)
+})
+
+test('a craft that still pays at the recent price says how much is left, and a steady one says nothing', () => {
+  const [pick] = picks(spiked(15000).read().sellRecommendations)
+  assert.deepEqual([pick.item, pick.atRecentPrice.priceCopper, pick.atRecentPrice.profitPerUnitCopper], [101, 15000, 4750])
+  assert.match(pick.verdict, /recent price/)
+  const [steady] = picks(spiked(29000).read().sellRecommendations)
+  assert.deepEqual([steady.item, steady.atRecentPrice], [101, undefined])
+  assert.doesNotMatch(steady.verdict, /recent price/)
+})
+
+test('one earlier day stands in for a missing week, and own stock may be sold into a spike', () => {
+  const f = spiked(9000)
+  f.series.faction[101] = f.series.faction[101].slice(-2)
+  const [row] = f.ranked()
+  assert.deepEqual([row.action, row.atRecentPrice.basis], ['avoid', 'last_day'])
+  f.sections.bags = capture({items: [[101, 5]]})
+  assert.equal(f.ranked()[0].source, 'own_stock')
+  assert.equal(f.ranked()[0].atRecentPrice, undefined)
+})
+
+test('a filtered plan says why its rate is lower than the report’s', () => {
+  const f = fixture()
+  f.series.faction[101] = history(200, [8000, 6000, 4000, 2000])
+  f.faction[0] = lot(101, 200, 2000)
+  const filtered = f.read({recipe: 'Recipe 101'})
+  assert.equal(filtered.plans[0].salesPerDay, 3)
+  assert.match(filtered.salesPerDayNote, /no count of competing listings.*unfiltered craft report/)
+  assert.equal(f.read().salesPerDayNote, undefined)
+  f.sales.push(outcome(101, 'sold', 21))
+  assert.equal(f.read({recipe: 'Recipe 101'}).salesPerDayNote, undefined, 'own sales need no cap')
+})
+
+test('a recipe filter also matches the product name, Chinese and full-width colon included', () => {
+  const f = fixture()
+  f.snapshot.auctionItems.itemNames[101] = 'Smoked Fixture'
+  f.snapshot.auctionItems.itemNamesZh = {101: '配方产物：熏样例'}
+  for (const recipe of ['Smoked Fixture', '配方产物：熏样例', '配方产物:熏样例', 'recipe 101', 'Recipe 101']) {
+    assert.deepEqual(f.read({recipe}).plans.map(p => p.product.item), [101], recipe)
+  }
 })

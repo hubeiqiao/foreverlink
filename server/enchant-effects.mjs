@@ -79,7 +79,7 @@ export function primaryStat(job, talents) {
 
 const finite = value => value > 0 ? value : Infinity
 // The finished scroll or scope and its reagents are two ways to pay for one effect.
-const optionCost = option => Math.min(finite(option.productPrice?.copper), finite(option.reagentCost?.copper))
+export const optionCost = option => Math.min(finite(option.productPrice?.copper), finite(option.reagentCost?.copper))
 
 // Options above budget.limit follow the ones that fit, cheapest first. An unknown cost sits between the two.
 // Without a budget, or when a level 60 character can pay for everything priced, only the effect decides.

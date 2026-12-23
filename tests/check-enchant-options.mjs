@@ -311,3 +311,18 @@ test('a slot-limited recipe lookup includes an easy option for a small budget', 
   assert.ok(!rich.calls.includes('/recipe/803.md'))
   assert.ok(poor.calls.length <= 10 && rich.calls.length <= 10)
 })
+
+test('enchants with the same effect on one slot show only the cheapest, a known price first', async () => {
+  const rows = [
+    [701, 70001, '附魔护腕 - 极效敏捷', '敏捷+9', 300, [[1001, 1]], 2001, 3001],
+    [702, 70002, '附魔护腕 - 卓越敏捷', '使敏捷提高9点。', 290, [[1002, 1]], 2002, 3002],
+    [703, 70003, '附魔护腕 - 强效敏捷', '敏捷+7', 270, [[1003, 1]], 2003, 3003],
+  ]
+  const quote = median => ({median, quantity: 50, observedAt: Date.parse(seen)})
+  const f = fixture({items: [[9, 730, {name: 'Fixture Bracers'}]], rows})
+  const spells = async current => (await f.run({market: {current}})).enchants.unenchanted[0].options.map(row => row.spell)
+  assert.deepEqual(await spells({1001: quote(850000), 1002: quote(120000), 1003: quote(100)}), [70002, 70003])
+  assert.deepEqual(await spells({1001: quote(120000), 1002: quote(850000)}), [70001, 70003])
+  assert.deepEqual(await spells({1002: quote(850000)}), [70002, 70003], 'an unknown price is not cheaper')
+  for (const {items} of f.markets) assert.ok([1001, 1002].every(id => items.includes(id)), 'every version is priced before one is chosen')
+})

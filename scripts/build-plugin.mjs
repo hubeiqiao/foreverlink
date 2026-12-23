@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Builds the OpenAI plugin ZIP at dist/foreverlink-plugin-<version>.zip from plugins/foreverlink and the public icons.
+// Builds the OpenAI plugin ZIP at dist/foreverlink-plugin-<version>.zip from plugins/foreverlink, the shared skills
+// in integrations/plugin/skills and the public icons.
 import {spawnSync} from 'node:child_process'
-import {copyFile, mkdir, mkdtemp, readFile, rm} from 'node:fs/promises'
+import {copyFile, cp, mkdir, mkdtemp, readFile, rm} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -22,9 +23,10 @@ try {
     if (!/^\.\/assets\/[\w.-]+\.png$/.test(target)) throw new Error('Icons must live in ./assets/: ' + target)
     await copyFile(resolve(project, from), join(stage, target))
   }
-  const zip = join(dist, `foreverlink-plugin-${manifest.version}.zip`)
+  await cp(resolve(project, 'integrations/plugin/skills'), join(stage, 'skills'), {recursive: true, filter: path => !path.endsWith('.DS_Store')})
+  const zip = resolve(process.argv[2] ?? join(dist, `foreverlink-plugin-${manifest.version}.zip`))
   await rm(zip, {force: true})
-  const result = spawnSync('zip', ['-X', '-q', '-r', zip, 'plugin.json', 'mcp.json', 'assets'], {cwd: stage, stdio: 'inherit'})
+  const result = spawnSync('zip', ['-X', '-q', '-r', zip, 'plugin.json', 'mcp.json', 'assets', 'skills'], {cwd: stage, stdio: 'inherit'})
   if (result.status !== 0) throw new Error('zip failed. Install the zip command and retry.')
   console.log(zip)
 } finally {

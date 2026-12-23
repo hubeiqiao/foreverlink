@@ -48,7 +48,7 @@ test('a kill after pulls with another build is reviewed on its own numbers', () 
   assert.deepEqual(review.compared.pulls[0].onlyInThisPull, ['Aimed Shot'])
   assert.match(review.compared.basis, /would mislead/)
   const mana = finding(out, 'low_mana')
-  assert.deepEqual([mana.firstUnder10AtSeconds, mana.secondsUnder10, mana.secondsUnder20, mana.manaGains.count], [192, 200, 410, 3])
+  assert.deepEqual([mana.firstUnder10AtSeconds, mana.secondsUnder10, mana.secondsUnder20, mana.manaGains.count], [192, 198, 406, 3])
   const idle = finding(out, 'idle_time')
   // 103480 damage in 596 - 78.6 = 517.4 active seconds is 200 a second.
   assert.deepEqual([idle.idleSeconds, idle.ownDamagePerActiveSecond, idle.estimatedDamage, idle.longestGapAtSeconds], [78.6, 200, 15720, 300])
@@ -230,6 +230,91 @@ test('an ability cast in recent fights is not reported as missing from the bars'
   assert.deepEqual(audit.castRecentlyButNotSeenOnBars.map(s => [s.name, s.lastCastAt]),
     [['Arcane Shot', stamp(now - 100)], ['Serpent Sting', stamp(now - 100)], ['Multi-Shot', stamp(now - 100)]])
   assert.equal(companionQuery(snapshot, live, 'loadout_audit', {lang: 'en'}, now).castRecentlyButNotSeenOnBars, undefined)
+})
+
+// The client reports the spell a macro shows as the slot's ID, not the macro index.
+test('a macro slot that carries a spell ID puts that spell on the bars', () => {
+  const book = [[14281, 'Arcane Shot'], [13549, 'Serpent Sting'], [14288, 'Multi-Shot'], [19434, 'Aimed Shot'], [136, 'Mend Pet']]
+  const live = liveWith({spellbook: sec({tabs: [{name: 'All', spells: book.map(([spell, name]) => ({id: spell, name, rank: 2}))}]}),
+    actionbars: sec({slots: [{slot: 2, type: 'macro', id: 19434}, {slot: 61, type: 'macro', id: 3044}, {slot: 3, type: 'macro', id: 136}, {slot: 4, type: 'macro', id: 99999}]}),
+    macros: sec({items: [{id: 121, spells: [{id: 19434}, {id: 13549}], unresolved: 0}, {id: 122, spells: [{id: 14281, rank: 1}], unresolved: 0},
+      {id: 136, spells: [], unresolved: 0}, {id: 137, spells: [{id: 14288}], unresolved: 0}]}),
+    talents: sec({active: 1, groups: [{group: 1, trees: [{points: 31}, {points: 10}, {points: 0}]}]})})
+  const audit = companionQuery(snapshot, live, 'loadout_audit', {lang: 'en'}, now, {encounters: [kill]})
+  // Slot 3 is the macro with index 136, so Mend Pet, spell 136, is still missing.
+  assert.deepEqual(audit.missing.map(s => s.name), ['Mend Pet', 'Multi-Shot'])
+  assert.equal(audit.castRecentlyButNotSeenOnBars, undefined)
+  assert.deepEqual(audit.lowerRank, [{macro: 122, usedRank: 1, highest: 14281, name: 'Arcane Shot'}])
+})
+
+test('a failed pull of seconds without a death is a false start, not a wipe', () => {
+  const calm = [member('Anna', {avoidable: [[9001, 3]]}), member('Bela', {avoidable: [[9001, 3]]})]
+  const none = {totals: {damage: 5000, deaths: 0}}
+  const start = group(300, 1.2, calm, {raid: {...group(1, 1, calm).raid, ...none}})
+  const killed = group(100, 170, calm, {success: true, raid: {...group(1, 1, calm).raid, ...none}})
+  const view = (encounters, args = {}) => companionQuery(snapshot, liveWith(), 'raid_combat', args, now, {raid: {id, encounters}})
+  const kept = view([killed, start])
+  assert.deepEqual(kept.review.attempts.map(a => a.falseStart), [true, undefined])
+  assert.deepEqual(kept.otherEncounters.map(r => [r.success, r.falseStart]), [[false, true]])
+  assert.equal(kept.lastWipe.status, 'none')
+  assert.match(kept.lastWipe.note, /Trash wipes are not recorded/)
+  assert.ok(kept.review.damageSources.length)
+  const shown = view([killed, start], {encounter: 'k300'})
+  assert.equal(shown.encounter.falseStart, true)
+  assert.match(shown.review.falseStartNote, /not a wipe/)
+  assert.deepEqual(shown.review.damageSources, [])
+  // People die in a real wipe, however short. A longer failure has something to review.
+  const short = group(500, 6, [member('Anna', {deaths: [[9002, 3]]}), member('Bela')])
+  const long = group(700, 10, calm, {raid: {...group(1, 1, calm).raid, ...none}})
+  const counted = group(900, 6, calm)
+  const out = view([killed, start, short, long, counted])
+  assert.deepEqual(out.otherEncounters.map(r => r.falseStart), [true, undefined, undefined, undefined])
+  assert.deepEqual(out.lastWipe, {key: 'k500', name: 'Fixture Boss', endedAt: stamp(now - 500)})
+  assert.equal(view([short, killed]).lastWipe.key, 'k500')
+  assert.equal(view([short, killed], {encounter: 'k500'}).lastWipe, undefined, 'the wipe itself is shown')
+  assert.ok(!/Anna|Bela/.test(JSON.stringify([out.lastWipe, out.otherEncounters])))
+  const own = read([pull(100, 1.2, {mana: {...kill.mana, below10At: 0.5}})])
+  assert.deepEqual(own.review.findings, [])
+  assert.match(own.review.noFindings, /false start/)
+})
+
+test('time under 10% mana never exceeds the fight left after it began', () => {
+  const pct = [...Array(8).fill(50), 4, 5, 6, 9, 4, 5]
+  const mana = finding(read([pull(100, 136.4, {mana: {bucketSeconds: 10, pct, minPct: 2, below10At: 87.1, gains: {count: 0, total: 0}}})]), 'low_mana')
+  assert.deepEqual([mana.secondsUnder10, mana.secondsUnder20, mana.secondsAffected], [49.3, 56.4, 49.3])
+})
+
+test('casts missed without mana are not counted as a loss', () => {
+  const best = pull(2000, 600, {casts: {...pull(1, 600).casts, abilities: shots(80, 30, [{id: 2643, name: 'Multi-Shot', casts: 20, firstAt: 8}])},
+    abilities: [...damage(50000, 25000, 15000, 60000), {id: 2643, name: 'Multi-Shot', pet: false, damage: 8000}]})
+  const rich = read([pull(100, 600), best])
+  const poor = read([pull(100, 600, {mana: {...kill.mana, below10At: 192}}), best])
+  assert.ok(finding(rich, 'ability_not_used').estimatedDamage > 0)
+  assert.equal(finding(rich, 'ability_not_used').note, undefined)
+  const unused = finding(poor, 'ability_not_used')
+  assert.deepEqual([unused.estimatedDamage, unused.estimatedSeconds, unused.estimate], [undefined, undefined, undefined])
+  assert.match(unused.note, /mana/)
+  assert.match(finding(poor, 'fewer_casts').note, /mana/)
+})
+
+test('a revive explains a pet death the log did not count', () => {
+  const casts = {...kill.casts, abilities: shots(40, 30, [{id: 982, name: 'Revive Pet', casts: 1, firstAt: 84}])}
+  const missed = read([pull(100, 300, {casts})])
+  assert.equal(missed.encounters[0].petDeaths, 0)
+  assert.match(missed.encounters[0].petDeathsNote, /time .*unknown/)
+  assert.equal(finding(missed, 'pet_died').note, missed.encounters[0].petDeathsNote)
+  assert.equal(read([kill]).encounters[0].petDeathsNote, undefined)
+  assert.equal(read([pull(100, 300)]).encounters[0].petDeathsNote, undefined)
+})
+
+test('own, pet and total damage per second are told apart', () => {
+  const {encounters: [row], fieldGuide, review} = read([pull(100, 300), pull(900, 200)])
+  assert.deepEqual([row.dps, row.petDps, row.totalDps], [300, 200, 500])
+  assert.match(fieldGuide, /totalDps/)
+  assert.deepEqual([review.fight.dps, review.fight.ownDps, review.fight.petDps], [500, 300, 200])
+  assert.deepEqual(review.compared.pulls.map(p => [p.dps, p.ownDps, p.petDps]), [[750, 450, 300]])
+  const {petDamage, ...old} = pull(100, 300)
+  assert.equal(read([old]).encounters[0].totalDps, 300)
 })
 
 test('the review reaches the answer whole, inside the response budget', () => {

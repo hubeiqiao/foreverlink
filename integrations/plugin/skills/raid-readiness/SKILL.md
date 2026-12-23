@@ -1,13 +1,13 @@
 ---
 name: raid-readiness
-description: Check whether the player's WoW Forever character is ready for a raid with ForeverLink data and list what to fix before raid night. Use when the player asks if they are ready for a raid such as Onyxia's Lair, Barrow Deeps, Hyjal Summit or another Forever raid, about attunement, resistances, repairs, ammo, pet happiness or what to prepare.
+description: Check whether the player's WoW Forever character is ready for a raid with ForeverLink data and list what to fix before raid night. Use when the player asks if they are ready for a raid such as Onyxia's Lair, Barrow Deeps, Hyjal Summit or another Forever raid, about attunement, resistances, repairs, ammo, pet happiness or what to prepare, for example 团本准备好了吗, 开门任务, 缺什么. Includes what to bring tonight, 今晚打团带什么. For consumable cost or general upgrades, use character-upgrade. For a pet dying in a fight, use personal-fight-review.
 ---
 
 # Raid readiness
 
-## Check the connection first
+## Check the connection
 
-Call `character` with `view: "status"`. Read `feed.status`:
+Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
 - `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then check what was saved, labelled as old.
@@ -35,4 +35,5 @@ For a raid readiness assessment, call `character_card` with `view: "raid"`. For 
 - Only the player's own character.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
 - Never suggest automation, bots, memory reading or auto-trading. Never call WoW Forever a private server.
-- In Chinese, the game is 魔兽世界：无限.
+- When a value needs another addon, name that addon. Never guess it or show an unknown as 0.
+- Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names or codes.

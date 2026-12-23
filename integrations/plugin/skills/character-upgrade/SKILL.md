@@ -1,51 +1,65 @@
 ---
 name: character-upgrade
-description: Plan the next upgrades for the player's WoW Forever character with ForeverLink data, counting gear, enchants, food, potions and elixirs together with the gold cost of each. Use when the player asks what to improve next, which enchants or consumables to get, what a raid night costs, or how to spend their gold.
+description: Plan the next upgrades for the player's WoW Forever character with ForeverLink data, starting from what they already own, then gear from every source, enchants, food, potions and elixirs, with the gold cost of each. Use when the player asks what to improve next, whether their gear is BiS, which enchants or consumables to get, what a raid night costs, or how to spend their gold, for example 先提升什么, 配装, 毕业装, 附魔合剂要花多少金. Includes whether to craft or buy consumables for own use. For what to bring or fix before a specific raid, use raid-readiness. Not for a single item lookup such as where it drops.
 ---
 
 # Character upgrade
 
-## Check the connection first
+## Check the connection
 
-Call `character` with `view: "status"`. Read `feed.status`:
+Every ForeverLink result carries `feed.status`, so no separate status call is needed. Read it in the first result:
 
 - `live`, `game_closed`, `addon_silent` or `capture_stale`: continue, and say how old the data is.
-- `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then plan from what was saved, labelled as old.
-- `no_live_data`: this needs the ForeverLink addon and helper. Say so and stop.
+- `companion_offline`: the data is from the last upload. Tell the player to start the ForeverLink helper on the computer where they play. If they reinstalled ForeverLink or moved to another computer, tell them to reconnect ForeverLink in this AI app. Then answer from what was saved, labelled as old.
+- `no_live_data`: a character linked from the official Armory still has gear, talents and stats, so compare those with a guide. Bags, bank, gold and prices need the ForeverLink addon and helper. Say so.
 
-## Read the character
+When a result says that a value needs another addon, name that addon and say it must be installed. Never guess the value and never show an unknown as 0.
 
-- `equipment` with `view: "upgrades"`: gear, enchants and missing slots, with reagent costs where known.
-- `readiness` with `view: "raid"`: hit, resistances, durability and ammo.
-- `character` with `view: "talents"`: the spec, which decides the stats that matter.
-- `economy` with `view: "wealth"`: gold on hand.
+## Read what the player has
+
+1. `equipment` with `view: "upgrades"`: equipped gear, enchants, `activeSets`, `ownedFixes` and the `bis` table.
+2. `character` with `view: "talents"`: the spec, which decides the stats that matter.
+3. `character` with `view: "detail"` and `section` `bags`, `bank` and `mail`. Follow `nextOffset` to the last page. List the gear, trinkets, ammo, food, elixirs and potions they own.
+4. `journal` with `view: "quests"`: quests close to done that reward gear.
+5. `readiness` with `view: "raid"`: hit, resistances and durability.
+6. `economy` with `view: "wealth"` and `focus: "cash"`: gold on hand.
+
+## Look for free upgrades first
+
+- `ownedFixes`: better ammo they already own, and worn items with no combat use. A riding item may have been put on for travel, so say "for fights, swap it".
+- Anything else in bags, bank or mail that beats what is worn. The list above does not cover everything.
+- Upgrades with `fromQuest`: a quest in the log that rewards gear. Say what is missing and where it comes from.
 
 ## Compare gear with BiS from every source
 
-- Start from the `bis` table in `equipment`: ranked items per slot, what is equipped, and what already sits in bags or bank. Its ranks come from an addon catalog and can lag, so compare them with a current WoW Forever BiS guide for the spec and check its date.
-- For each slot that can improve, compare quests, crafting, reputation, vendors, dungeons, raids and the auction house. A list of raid drops alone is not an answer. For one slot in full, call `equipment` with `slot` and `perSlot: 8`.
-- Give two lists: what to get now without a raid, and what to aim for in raids. Name the source, and the quest-chain progress when known.
-- Before suggesting a swap, count what it breaks: set bonuses, the hit cap, and enchants already paid for.
-- Some items are stronger in certain terrain. If the answer depends on whether a bonus works in a raid, search the item together with the raid name and answer it. Do not send the player to find out what a source can settle. If nothing settles it, say what you searched.
+- Ranks in `bis` come from an addon catalog and can lag. Compare them with a current WoW Forever BiS guide for the spec, and check its date.
+- For each slot that can improve, compare quests, crafting, reputation, vendors, dungeons, raids and the auction house. A list of raid drops alone is not an answer. For a slot you plan to change, call `equipment` with `slot` and `perSlot: 8`.
+- Item level is not a gain. Compare stats, and count what a swap breaks: a set bonus (`breaksSet`), the hit cap, and enchants already paid for.
+- Do not suggest an expensive purchase for a slot that a quest or a close drop will fill.
+- Some items are stronger in certain terrain. If the answer depends on whether a bonus works in a raid, search the item together with the raid name.
 
-## Find what the spec uses
+## Find enchants and consumables
 
-Search current WoW Forever guides for the class and spec: enchants, food, elixirs, flasks and potions. Many recipes and effects changed, so Classic lists are not safe. In Chinese, search 无限服 with the class name and drop results about 怀旧服, 时光服 or other versions. Check the date: the hotfixes of 11 and 17 December 2026 changed many recipes and herb prices. When guides disagree, give both and a cheap way to test in game.
+Search current WoW Forever guides for the class and spec: enchants, food, elixirs, flasks and potions. Search one language per query: the player's language, then English. In Chinese use 无限服 and drop results about 怀旧服, 时光服 or other versions. Many recipes and effects changed, so Classic lists are not safe, and guides older than the latest hotfix may be wrong. If a page refuses to open or returns only its header, use another source. Settle what a source can settle instead of asking the player to test it. When nothing settles it, say what you searched. When guides disagree, give both.
 
-Price each item with `economy` with `view: "history"` and `days: 1`. If the player can make it, compare with `economy` with `view: "craft"`.
+Take out everything the player owns, then price only the rest with `economy` with `view: "history"` and `days: 1`. Several enchants can give the same effect: use the cheapest. If the player can make the item, compare with `economy` with `view: "craft"`. Name materials that bind on pickup and cannot be bought, and where to get them.
 
 ## Answer
 
-- One table: what, gain, gold, permanent or per raid night. Cheapest useful gain first.
-- Two totals: permanent upgrades, and one raid night.
-- Mark what is already owned or already enchanted, and never recommend it again.
-- Enchant an item late if it will be replaced soon. Say so.
-- Keep a reserve for repairs and ammo. Say what to skip when gold is short.
+- First, two sentences: what to do now, what it costs, and how much gold is left.
+- **Free now**: swaps from bags and bank, and the quest that is almost done.
+- **Worth buying**: one table with what, gain over what they have now, gold, and permanent or per raid night. Best gain for the gold first.
+- Two totals: permanent, and one raid night. State what a raid night assumes, 3 hours unless the player says otherwise. Count only what they must buy, then add the cost once their stock runs out.
+- The plan must fit the gold on hand, with a reserve for repairs and ammo. Say what to skip first when gold is short.
+- **Next gear**: what to get without a raid, then what to aim for in raids, with the source of each.
+- Warn about swaps that look better but are not. Say when an enchant should wait because the item will be replaced soon.
+- End with the sources and their dates.
 
 ## Rules
 
+- Never recommend something the player already owns, wears or has applied.
 - Never invent a stat value, price or drop chance. Label anything without a Forever source "unverified for Forever".
 - Only the player's own character.
 - WoW Forever has no realms or servers. Never ask for a realm, server or PvP type.
-- Never suggest automation, bots, auction scanners that post for the player, auto-trading or memory reading. Every action is done by the player in game. Never call WoW Forever a private server.
-- In Chinese, the game is 魔兽世界：无限.
+- Never suggest automation, bots, auction scanners that post for the player, auto-trading, memory reading or third-party tools that break the game's rules. Every action is done by the player in game. Never call WoW Forever a private server.
+- Answer in the player's language. In Chinese, the game is 魔兽世界：无限. Never show raw field names, item IDs, null or codes.

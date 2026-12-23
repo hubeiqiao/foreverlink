@@ -33,7 +33,7 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
     const reserved = auctions.get(item) ?? 0
     const combined = auctionCost(price, reserved + need)
     const options = []
-    if (vendor > 0) options.push({source: 'vendor', total: vendor * need, stamp: vendorStamp})
+    if (vendor > 0) options.push({source: 'vendor', total: vendor * need, stamp: vendorStamp(item)})
     if (combined !== null) options.push({source: 'auction', total: combined - auctionCost(price, reserved),
       stamp: {src: price.source, house: price.house, as_of: price.seen ?? price.day ?? null,
         ...(price.stale ? {stale: true} : {})}})

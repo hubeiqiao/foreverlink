@@ -1,4 +1,4 @@
-import {appliedSpell, enchantSlot, orderEnchantOptions, primaryStat, singleStat, supportedEnchantSlot, thriftyOrder, UNKNOWN_EFFECT} from './enchant-effects.mjs'
+import {appliedSpell, enchantSlot, optionCost, orderEnchantOptions, primaryStat, singleStat, supportedEnchantSlot, thriftyOrder, UNKNOWN_EFFECT} from './enchant-effects.mjs'
 import {auctionCost, characterCashObservation, characterLevelObservation, priceBook, reagentQuantity, recipeReview, recipeSets, skillRank} from './live-tools.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {AUCTION_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
@@ -56,7 +56,8 @@ export const keepOptions = (result, lists) => fullOptions.set(result, lists)
 const queries = new WeakMap()
 export const enchantPriceRequest = result => queries.get(result)
 export function bindEnchantPrices(result, requestLimit, render, thrifty = false) {
-  const shown = fullOptions.get(result) ?? enchantGroups(result.structuredContent.enchants).map(row => row.options ?? [])
+  const shown = (fullOptions.get(result) ?? enchantGroups(result.structuredContent.enchants).map(row => row.options ?? []))
+    .map(options => options.flatMap(option => versions.get(option) ?? [option]))
   const groups = shown.map(options => thrifty ? thriftyOrder(options) : options)
   const items = []
   for (let rank = 0; rank < Math.max(0, ...groups.map(group => group.length)); rank++) {
@@ -157,6 +158,20 @@ function recipesFor(input, player, char) {
     return {...recipe, prof, canCraft, recipeKnown, rank, skillAt, learnedAt, effectText: effectText || UNKNOWN_EFFECT, effect: singleStat(effectText),
       raw: {spell, item: product?.item, name: recipe.nameEn ?? recipe.name, mats}}
   })
+}
+
+// Several recipes can give one effect on one slot. Show the cheapest, and price every version before choosing.
+const versions = new WeakMap()
+export function cheapestPerEffect(summary) {
+  for (const group of enchantGroups(summary)) {
+    const effects = Map.groupBy(group.options ?? [], option => option.effect ? JSON.stringify(option.effect)
+      : option.effectText === UNKNOWN_EFFECT ? option : option.effectText)
+    if (group.options) group.options = [...effects.values()].map(rows => {
+      const best = rows.reduce((a, b) => optionCost(b) < optionCost(a) ? b : a)
+      versions.set(best, rows)
+      return best
+    })
+  }
 }
 
 function comparison(current, next) {

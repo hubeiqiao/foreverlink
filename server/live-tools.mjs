@@ -17,7 +17,7 @@ import {companionReleaseVersion, playerName} from './live-schema.mjs'
 import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2} from './auction-economics.mjs'
+import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
@@ -852,7 +852,7 @@ export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quot
   const region = Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
   const estimate = expectedSales({own: outcomes, dropsPerDay: drops?.dropsPerDay, scans: drops?.scans, regionPerDay: region,
     units: quote?.totalUnits ?? null, priceLevels: quote?.depth?.length || null})
-  const {marketSalesPerDay, ...shown} = estimate
+  const {marketSalesPerDay, marketSalesCap, ...shown} = estimate
   const {salesPerDay, salesBasis} = estimate
   const ownSoldPerDay = salesBasis === 'own_sales' ? salesPerDay : null
   // Flat fields, spread into each plan or row. salesPerDay is the rate named by salesBasis; the other known rates sit
@@ -860,7 +860,7 @@ export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quot
   const others = {ownSoldPerDay, ownSellThrough: m?.sellThroughRate ?? null, medianTimeToSellSeconds: m?.medianTimeToSellSeconds ?? null,
     marketUnitsDroppedPerDay, regionSoldPerDay: region}
   // The raw market and region rates stay visible: salesPerDay is only this player's expected part of them.
-  const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : region === salesPerDay ? 'regionSoldPerDay' : null
+  const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : salesBasis === 'region_reference' && region === salesPerDay ? 'regionSoldPerDay' : null
   return {...shown, ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
 }
 // Profit per day from a unit profit and a turnover estimate; null when either is unknown.
@@ -965,10 +965,31 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
     notes: 'Estimates use the sale cut of the selling house (faction 5%, neutral 15%). When the house is unknown, estimatedProceedsCopper uses 15% as the low estimate and highEstimateCopper uses 5%. They add the returned deposit when the pending invoice shows it. Totals cover priced rows only. When sale time is unknown, expect mail within about an hour of seenAt. After the estimate passes, delivery still needs an inbox observation.'}
 }
 
+function auctionItemFilter(term, catalog) {
+  const ids = /^\d+$/.test(term) ? new Set([Number(term)]) : catalog.matches(term)
+  // Some mail and sale notices carry only a name.
+  const keep = r => r.item != null ? ids.has(r.item) : [...catalog.matches(r.name ?? '')].some(item => ids.has(item))
+  const rows = list => list?.filter(keep)
+  const section = (c, key, pick) => {
+    const s = c?.sections?.[key]
+    return s?.data ? {[key]: {...s, data: {...s.data, ...pick(s.data)}}} : {}
+  }
+  return {ids, keep, suggestions: () => catalog.suggestions(term), apply: c => ({...c, sections: {...c?.sections,
+    ...section(c, 'auctions', d => ({houses: Object.fromEntries(Object.entries(d.houses ?? {})
+      .map(([house, h]) => [house, {...h, items: h.items.filter(keep)}]))})),
+    ...section(c, 'auctionResults', d => ({items: rows(d.items), pendingDeposits: rows(d.pendingDeposits)})),
+    ...section(c, 'auctionPending', d => ({notices: rows(d.notices), owned: rows(d.owned), lots: rows(d.lots)}))}})}
+}
+
 function myAuctions(live, snapshot, args, now, db) {
-  const [id, c] = pickCharacter(live, args, snapshot)
+  const [id, owner] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
-  const {houses, results, byHouse, postings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  // Keep only the rows of the requested item. Clients send '' or 0 when they mean no item.
+  const term = String(args.item ?? '').trim()
+  const filter = term && term !== '0' ? auctionItemFilter(term, inventoryNames(snapshot, snapChar, owner, db, zh(args) ? 'zh' : 'en')) : null
+  const c = filter ? filter.apply(owner) : owner
+  const {houses, results, byHouse, postings: allPostings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const postings = filter ? Object.fromEntries(Object.entries(allPostings).filter(([item]) => filter.ids.has(Number(item)))) : allPostings
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const name = (item, fallback) => zh(args) ? names[item] || fallback : englishItem(db, item, names[item], fallback, snapshot?.auctionItems?.itemNamesZh?.[item])
   const facts = vendorFacts(c, snapChar, snapshot)
@@ -991,12 +1012,13 @@ function myAuctions(live, snapshot, args, now, db) {
     })
   })
   return {character: id, feed: feedStatus(live, c, now),
+    ...(filter ? {itemFilter: {items: [...filter.ids], ...(filter.ids.size ? {} : {why: nameSuggestionWhy(filter.suggestions())})}} : {}),
     ...(Object.keys(houses).length ? {listings} : {status: 'unknown', listings: null,
       why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.'}),
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
     pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
-    recentResults: results.concat(auctionPurchases(c, snapChar, now))
+    recentResults: results.concat(auctionPurchases(c, snapChar, now).filter(r => !filter || filter.keep(r)))
       .reverse().sort((a, b) => b.at - a.at)
       .slice(0, 50).map(r => ({...r, name: name(r.item, r.name)})),
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
@@ -1246,7 +1268,37 @@ export function vendorFacts(c, snapChar, snapshot) {
     if (Number.isInteger(p.bind) && p.bind >= 0) Object.assign(fact, {bind:p.bind, bop:p.bind === 1, bindSource:src})
     if (Number.isSafeInteger(p.vendor) && p.vendor >= 0) Object.assign(fact, {sell:p.vendor, sellStamp:{src, as_of:iso(at)}})
   }
+  // What the player last paid a vendor, any discount included.
+  for (const e of snapChar?.context?.ledger?.entries ?? []) {
+    if (e.kind !== 'Vendoring' || e.source !== 'purchase' || !(e.item > 0 && e.qty > 0 && e.gold_copper < 0)) continue
+    const fact = facts[e.item] ??= {}, as_of = iso(e.t)
+    if (!(fact.buyStamp?.as_of > as_of)) Object.assign(fact, {buy: Math.ceil(-e.gold_copper / e.qty), buyStamp: {src: 'Journalator vendor purchase', as_of}})
+  }
   return facts
+}
+
+// A catalog vendor price has no date. When the auction house asks over three times as much, the ratio at which two
+// prices for one item already count as a disagreement, buyers are not finding that vendor. Then cost the item at auction.
+export const vendorDoubtful = (fact, price) => fact?.buy > 0 && !fact.buyStamp && price?.kind === 'lowest' &&
+  price.current !== false && price.copper > 3 * fact.buy
+
+// The price book for costs. Such an item may still be sold without limit, so units past the observed depth cost the dearest observed price.
+export function costBook(book, facts) {
+  const costs = {...book}
+  for (const [item, price] of Object.entries(book)) if (vendorDoubtful(facts[item], price)) {
+    const levels = priceLevels(price)
+    costs[item] = {...price, depth: [...levels, [levels.at(-1)?.[0] ?? price.copper, Infinity]]}
+  }
+  return costs
+}
+
+// The same cost if the catalog vendor prices held. lines are [item, units, copper paid at auction].
+export function unconfirmedVendor(lines, totalCopper, facts, book) {
+  const rows = lines.filter(([item]) => vendorDoubtful(facts[item], book[item]))
+  if (totalCopper == null || !rows.length) return null
+  return {items: rows.map(([item]) => ({item, vendorCopper: facts[item].buy})),
+    costCopper: rows.reduce((sum, [item, units, paid]) => sum - paid + units * facts[item].buy, totalCopper),
+    src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, why: 'Unconfirmed. Check the vendor in game.'}
 }
 
 function quests(live, snapChar, args, now, questdb = null) {
@@ -1575,7 +1627,8 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const own = weeklyOutcomes(ownAuctionData(live, id, c, snapshot, snapChar, now), now)
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const englishName = item => englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
-  const itemName = item => zh(args) ? names[item] : englishName(item)
+  const catalog = inventoryNames(snapshot, snapChar, c, db, zh(args) ? 'zh' : 'en')
+  const itemName = item => zh(args) ? catalog.name(item) : englishName(item)
   const wanted = [...Object.keys(facts), ...['prices', 'pricesNeutral'].flatMap(k =>
     (c?.sections?.[k]?.data?.prices || []).map(p => p.id)), ...['faction', 'neutral'].flatMap(house => {
     const scan = fullScan(c, snapshot, snapChar, house)
@@ -1633,7 +1686,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const assessed = new Map()
   const assess = (item, quote) => {
     const key = quote.house + item
-    if (!assessed.has(key)) assessed.set(key, houseMarket(item, quote, own, facts[item]?.sell, c?.sections?.auctionResults))
+    if (!assessed.has(key)) assessed.set(key, houseMarket(item, quote, own, facts[item]?.sell, c?.sections?.auctionResults, reference?.soldPerDay(item, true)))
     return assessed.get(key)
   }
   const items = [...new Set([...Object.keys(scans.books.faction), ...Object.keys(scans.books.neutral), ...markets.flatMap(m => Object.keys(m.current))].map(Number))]
@@ -1651,6 +1704,8 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   const flips = crossHouseFlips({items, quotes, assess, facts, cash: characterCash(snapshot, snapChar, c)[0], changedOn, consumable, name: itemName, now,
     regionPerDay: item => reference?.soldPerDay(item, true)})
+  // A capped rate is the region's own number, so count it as shown and cite it.
+  for (const row of flips.crossHouse) if (row.marketSalesCap && reference.soldPerDay(row.item) != null) row.regionSales = reference.stamp(row.item)
   // An empty result is an answer only when both houses had prices to compare.
   const unpriced = ['faction', 'neutral'].filter(house => !Object.keys(scans.books[house]).length && !byHouse.has(house))
   if (unpriced.length) Object.assign(flips, {crossHouse: null,
@@ -1889,7 +1944,7 @@ const RANKS = {
 function rankPlans(plans, rank) {
   const score = p => RANKS[rank](p) ?? -Infinity
   const recommends = p => !p.warnings.length && score(p) > 0
-  const tier = p => rank !== 'turnover' || !p.copper ? 0 : p.profitPerDayCopper > 0 ? 2
+  const tier = p => rank !== 'turnover' || !p.copper || p.atRecentPrice?.profitPerUnitCopper <= 0 ? 0 : p.profitPerDayCopper > 0 ? 2
     : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
   const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
   return plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
@@ -1913,10 +1968,15 @@ export const rankPlanPage = plans => rankPlans([...plans], 'turnover')
 const exactName = (term, ...names) => names.some(name => typeof name === 'string' && name.trim().toLowerCase() === term)
 
 function compactCraftCost({x, r, recipe, qty, makes, onlyAt, mats, incomplete, bags, bank, mail, all, missing, excludedRecipes,
-  orders, stock, discount, shopping, book}) {
+  orders, stock, discount, shopping, book, facts}) {
   const capacity = count => incomplete ? null : Math.min(...mats.map(([id, n]) => Math.floor(count(id) / n)))
   const priceSources = new Map()
   const observe = (src, as_of) => priceSources.set(src + ':' + as_of, {src, as_of})
+  const observeVendor = item => {
+    const paid = facts[item].buyStamp
+    observe(paid?.src ?? 'DungeonsForeverProf vendor catalog (unverified for Forever)', paid?.as_of ?? null)
+    if (discount && !paid) observe(discount.src, discount.as_of)
+  }
   const flags = new Set()
   for (const row of [...all.raw, ...missing.raw]) {
     const price = row.auction
@@ -1924,15 +1984,11 @@ function compactCraftCost({x, r, recipe, qty, makes, onlyAt, mats, incomplete, b
       observe(price.source, price.seen ?? price.day ?? null)
       for (const {code} of warnings(row.item, price, row.need, false)) flags.add(code)
       if (price.stale) flags.add('stale_price')
-    } else if (row.unitCost.source === 'vendor') {
-      observe('DungeonsForeverProf vendor catalog (unverified for Forever)', null)
-      if (discount) observe(discount.src, discount.as_of)
-    }
+    } else if (row.unitCost.source === 'vendor') observeVendor(row.item)
   }
   for (const row of shopping.shoppingList.items) {
     if (row.source === 'vendor') {
-      observe('DungeonsForeverProf vendor catalog (unverified for Forever)', null)
-      if (discount) observe(discount.src, discount.as_of)
+      observeVendor(row.item)
       continue
     }
     const price = book[row.item]
@@ -2067,7 +2123,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     ? learnedCraftSets(c, snapChar) : recipeSets(c, snapChar)
   const captured = Object.values(sets).flatMap(p => p.data.recipes || [])
   const wanted = captured.flatMap(r => [r.item, ...(r.mats || []).map(m => m[0])])
-  const filter = (args.recipe || '').toLowerCase()
+  const filter = (args.recipe || '').toLowerCase(), filterKey = itemNameKey(filter)
   const term = compact ? String(args.item).trim().toLowerCase() : args.item
   const itemFilter = typeof term === 'string' && /^\d+$/.test(term) ? Number(term) : term
   const rank = RANKS[args.sort] ? args.sort : 'turnover'
@@ -2077,6 +2133,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted, scans)
   const nbook = compact || leveling ? null : priceBook(c, snapshot, snapChar, now, 'neutral', wanted, scans)
   const facts = vendorFacts(c, snapChar, snapshot)
+  const costs = costBook(book, facts)
+  const vendorBuy = item => vendorDoubtful(facts[item], book[item]) ? null : facts[item]?.buy
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
   const rname = recipeNamer(snapChar, args, db)
@@ -2132,7 +2190,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   // Cost a requested quantity at each step, including whole intermediate crafts.
   const purchase = (item, need, depth = 0, path = new Set()) => {
     if (!need) return {total: 0}
-    const ah = book[item], vbuy = facts[item]?.buy
+    const ah = costs[item], vbuy = vendorBuy(item)
     const total = auctionCost(ah, need)
     let best = total === null ? null : {item, need, total, source: 'auction'}
     if (vbuy && (!best || vbuy * need <= best.total)) best = {item, need, total: vbuy * need, source: 'vendor'}
@@ -2162,15 +2220,17 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     }
     orders.forEach(add)
     const raw = Object.values(acc).map(p => {
-      const ah = p.source === 'auction' ? book[p.item] : null
+      const ah = p.source === 'auction' ? costs[p.item] : null
       const cost = ah ? auctionCost(ah, p.need) : facts[p.item].buy * p.need
       return {item: p.item, name: itemName(p.item), need: p.need, costForNeed: cost,
         unitCost: {source: p.source, copper: cost === null ? null : cost / p.need},
-        ...(ah ? {auction: priceOf(ah)} : {})}
+        ...(ah ? {auction: priceOf(book[p.item])} : {})}
     })
     return {raw, total: orders.some(p => !p) || raw.some(p => p.costForNeed === null)
       ? null : raw.reduce((sum, p) => sum + p.costForNeed, 0)}
   }
+  const vendorUpside = ({raw, total}) => unconfirmedVendor(raw.filter(row => row.unitCost.source === 'auction')
+    .map(row => [row.item, row.need, row.costForNeed]), total, facts, book)
   const plans = [], matches = [], historical = new Map()
   const chef = masterChef(c?.sections?.legacy)
   const discount = vendorDiscount(c) ? {src: (c.sections.legacy.source || 'ForeverLink') + '/legacy',
@@ -2182,7 +2242,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       if (compact ? !exactProduct(x) : itemFilter != null && x.item !== itemFilter) continue
       const aliases = [x.name, chineseRecipe(x), englishRecipe(x), String(x.id ?? x.spell ?? '')]
       if (filter && !(compact || /^\d+$/.test(filter.trim()) ? exactName(filter.trim(), ...aliases)
-        : aliases.some(n => String(n ?? '').toLowerCase().includes(filter)))) continue
+        : [...aliases, itemName(x.item), names[x.item], snapshot?.auctionItems?.itemNames?.[x.item], snapshot?.auctionItems?.itemNamesZh?.[x.item],
+          db?.items?.[x.item]?.n, db?.items?.[x.item]?.zn].some(n => itemNameKey(String(n ?? '')).includes(filterKey)))) continue
       const bound = boundPlace(x, chineseRecipe, englishRecipe)
       const onlyAt = bound?.[zh(args) ? 'zh' : 'en']
       if (compact) matches.push({item: x.item, recipe: rname(x), recipeId: x.id ?? x.spell ?? null, src: r.source,
@@ -2227,16 +2288,20 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         onlyAt, incomplete,
         stockIncomplete: !bags || !bank || !mail || mail.uncertain, makers, stock, itemName, recipeName: rname,
         recipeStamp: maker => ({src: maker.source, as_of: iso(maker.eventTime)}),
-        book, vendorPrice: item => facts[item]?.buy,
-        vendorStamp: {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
+        book: costs, vendorPrice: vendorBuy,
+        vendorStamp: item => facts[item].buyStamp ??
+          {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
       if (compact) {
         const full = mats.map(([mid, n]) => purchase(mid, n * qty))
         const rest = mats.map(([mid, n]) => {
           const available = stock(mid).total
           return available === null ? null : purchase(mid, Math.max(0, n * qty - available))
         })
+        const all = basket(full)
         const cost = compactCraftCost({x, r, recipe: rname(x), qty, makes, onlyAt, mats, incomplete, bags, bank, mail, excludedRecipes,
-          all: basket(full), missing: basket(rest), orders: [...full, ...rest], stock, discount, shopping, book})
+          all, missing: basket(rest), orders: [...full, ...rest], stock, discount, shopping, book, facts})
+        const upside = !incomplete && vendorUpside(all)
+        if (upside) cost.unconfirmedVendor = upside
         if (news?.marketUnavailable) {
           cost.status = 'partial'
           cost.warnings.push('recipe_unverified')
@@ -2328,6 +2393,18 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         const profit = neutralSale ? plan.copper.neutralProfitBuyingAll ?? null
           : plan.copper.bestOutlet === 'auction' ? plan.copper.bestProfitBuyingAll : null
         plan.profitPerUnitCopper = profit === null ? null : Math.round(profit / (expected * qty))
+        const upside = vendorUpside(all)
+        if (upside) plan.unconfirmedVendor = {...upside,
+          profitPerUnitCopper: profit === null ? null : Math.round((profit + all.total - upside.costCopper) / (expected * qty))}
+        const sale = neutralSale ? nout : out, house = neutralSale ? 'neutral' : 'faction'
+        const {days} = dailySeries(own, null, x.item, house, sale)
+        const recent = atRecentPrice(weekStats(days, {observedDay: dayOf(Date.parse(sale?.seen) / 1000), now}), sale?.copper,
+          plan.profitPerUnitCopper, saleCutPercent[house])
+        if (recent) plan.atRecentPrice = recent
+        if (recent?.profitPerUnitCopper <= 0) {
+          plan.warnings.push({code: 'loses_at_recent_price', item: x.item, house})
+          Object.assign(plan, {confidence: 'low', verdict: 'verify_prices'})
+        }
         // A vendor buys any amount at once, so the planned batch is realised the same day.
         plan.profitPerDayCopper = vendorSale ? plan.copper.bestProfitBuyingAll : perDay(plan.profitPerUnitCopper, turnover)
         if (vendorSale) {
@@ -2383,6 +2460,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
       ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
     plans,
+    ...(!recommend && plans.some(p => p.salesPerDay === UNCOUNTED_DAILY_CAP && p.salesBasis !== 'own_sales') ? {salesPerDayNote:
+      `Capped at ${UNCOUNTED_DAILY_CAP} a day: this view has no count of competing listings. The unfiltered craft report counts them, so prefer its rate.`} : {}),
     ...recipeGaps(c, sets, args, db),
     ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
       : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
