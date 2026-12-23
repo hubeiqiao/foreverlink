@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {handle} from '../site/router.mjs'
 import {MCP_URL} from '../site/pages.mjs'
-import {CHATGPT_LISTING, pictureSrc} from '../site/guide.mjs'
+import {CHATGPT_LISTING, pictureSrc, uses} from '../site/guide.mjs'
 import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
@@ -197,8 +197,8 @@ for (const [prefix, lang, win, mac, copy] of [
 const reads = tools.filter(tool => tool.annotations.readOnlyHint).length
 assert.equal(reads, 9)
 for (const [home, guidePath, count, headings] of [
-  [en, '/guide', 'nine read-only tools and one feedback tool', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear']],
-  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, ['ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备']],
+  [en, '/guide', 'nine read-only tools and one feedback tool', ['ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your character']],
+  [zh, '/zh/guide', `${reads} 个只读工具和 1 个反馈工具`, ['ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的角色']],
 ]) {
   const hero = home.split('<section class="hero">')[1].split('</section>')[0]
   const prefix = home === en ? '' : '/zh'
@@ -279,18 +279,14 @@ for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   assert.ok(lastStep.includes(`<p class="note">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
 }
 
-for (const {lang, home, guide, homePath, first, craft, armory, features, restart} of [
+for (const {lang, home, guide, homePath, armory, features, restart} of [
   {
     lang: 'en', home: en, guide: guideEn, homePath: '/',
-    first: 'Which character can you see, when was it last updated, and which of my gear has no enchant?',
-    craft: 'Using my known recipes and materials, what should I craft and how many should I post based on today’s prices and recent sales?',
     armory: 'Which of my gear has no enchant?', features: 'gear, talents, stats and professions',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
   },
   {
     lang: 'zh', home: zh, guide: guideZh, homePath: '/zh',
-    first: '你能看到我的哪个角色？什么时候更新的？哪几件装备没附魔？',
-    craft: '结合我会的配方、手头的材料和拍卖行的价格与销量，今天该做什么、挂多少？',
     armory: '我哪几件装备没附魔？', features: '装备、天赋、属性和专业技能',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
   },
@@ -311,7 +307,17 @@ for (const {lang, home, guide, homePath, first, craft, armory, features, restart
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
   assert.ok(connect.indexOf('id="start"') > connect.indexOf('class="block approval"'), 'the Armory comes after the main flow')
   const ask = guide.match(/<section class="guide-step" id="guide-ask">([\s\S]*?)<\/section>/)[1]
-  assert.ok(ask.indexOf(`<li>${first}</li>`) >= 0 && ask.indexOf(first) < ask.indexOf(`<li>${craft}</li>`), lang)
+  // The five main uses: near the top of the home page, and the first thing to try after connecting in the guide.
+  const five = uses[lang]
+  assert.equal(five.length, 5)
+  const usesHome = home.match(/<section id="uses">([\s\S]*?)<\/section>/)[1]
+  assert.ok(home.indexOf(usesHome) < home.indexOf('id="voice"'), lang)
+  for (const html of [usesHome, ask]) {
+    assert.deepEqual([...html.matchAll(/<h3>(.*?)<\/h3>/g)].map(match => match[1]), five.map(([, name]) => name), lang)
+    assert.doesNotMatch(html, /\/guide\/ask-/, 'no sample answer')
+  }
+  assert.ok(ask.indexOf('class="uses"') < ask.indexOf('id="shortcuts"'), lang)
+  assert.ok(connect.includes('href="#uses"') && !connect.includes('class="uses"'), 'the list appears once on the home page')
   for (const pic of ['install', 'mac1']) {
     const illustration = guide.match(new RegExp(`<img src="/guide/${pic}-${lang}\\.webp(?:\\?v=\\d+)?"[^>]*>`))[0]
     const copy = guide.split(illustration)[0].split('<div class="block-text">').at(-1)
@@ -348,22 +354,26 @@ for (const [lang, html] of [['en', guideEn], ['zh', guideZh]]) {
   assert.match(ask, lang === 'en' ? /ChatGPT Custom Instructions.*Claude Project instructions.*a Doubao agent/ :
     /ChatGPT 自定义指令.*Claude 项目指令.*豆包智能体/)
   assert.match(text, /ForeverLink/)
-  for (const [words, tool, view] of [
-    ['卖什么 / 市场 / market', 'economy', 'craft'], ['今天做什么 / today', 'journal', 'next'],
+  for (const [words, tool, view, more] of [
+    ['卖什么 / sell', 'economy', 'craft'], ['倒卖 / flip', 'economy', 'flips'],
+    ['复盘 / review', 'combat', 'encounters', {limit: 5}], ['灭团 / wipe', 'combat', 'group'], ['提升 / improve', 'equipment', 'upgrades'], ['今天做什么 / today', 'journal', 'next'],
     ['角色 / me', 'character_card', 'overview'], ['团本 / raid', 'character_card', 'raid'],
-  ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view})), words)
+  ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view, ...more})), words)
+  assert.match(text, /upgrades"\} → readiness \{"view":"raid"\} → economy \{"view":"history"\}/, 'improve also prices enchants and consumables')
+  assert.ok(text.length < 1500, 'fits ChatGPT custom instructions')
   assert.match(text, lang === 'en'
     ? /craft.*no filters.*journal \{"view":"news"\}.*Blizzard.*community.*2–3 numbered.*digit.*last/s
     : /craft.*不加筛选.*journal \{"view":"news"\}.*暴雪.*社区.*2–3.*编号.*数字.*上次/s)
   shortcutPrompts[lang] = text
 }
 const zhSetupCopies = [['url', MCP_URL], ['name', 'ForeverLink'], ['url', MCP_URL], ['name', 'foreverlink'], ['kimi', null], ...remoteUrls, ['json', config]]
+const useCopies = lang => uses[lang].map(([, , question]) => ['use', question])
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', [...remoteUrls, ...hostingSnippets]],
-  ['/zh', zh, 'zh', [...zhSetupCopies, ...hostingSnippets]],
-  ['/guide', guideEn, 'en', [['mac', mac], ...remoteUrls, ['shortcuts', shortcutPrompts.en]]],
-  ['/zh/guide', guideZh, 'zh', [['mac', mac], ...zhSetupCopies, ['shortcuts', shortcutPrompts.zh]]],
+  ['/', en, 'en', [...useCopies('en'), ...remoteUrls, ...hostingSnippets]],
+  ['/zh', zh, 'zh', [...useCopies('zh'), ...zhSetupCopies, ...hostingSnippets]],
+  ['/guide', guideEn, 'en', [['mac', mac], ...remoteUrls, ...useCopies('en'), ['shortcuts', shortcutPrompts.en]]],
+  ['/zh/guide', guideZh, 'zh', [['mac', mac], ...zhSetupCopies, ...useCopies('zh'), ['shortcuts', shortcutPrompts.zh]]],
   [macStart, downloadMacEn, 'en', [['mac', mac]]],
   ['/zh' + macStart, downloadMacZh, 'zh', [['mac', mac]]],
 ]) {
@@ -791,6 +801,11 @@ async function checkSetupInChrome() {
         })
         assert.deepEqual(brokenHeadings, [], `${path} at ${viewportWidth}px: heading phrases stay on one line and fit`)
         assert.equal(await rendered.locator('.copy-button[hidden]').count(), 0, path)
+        // Tapping anywhere on a use card copies its question.
+        const card = rendered.locator('.use').last()
+        await card.locator('p').click({force: true})
+        await card.locator('.copy-button', {hasText: /Copied|已复制/}).waitFor()
+        assert.equal(await rendered.evaluate(() => window.copyValue), uses[path.startsWith('/zh') ? 'zh' : 'en'][4][2], path)
         await rendered.locator('label[for="app-gemini"]').click()
         const button = rendered.locator('.p-gemini .url .copy-button')
         assert.ok(await button.isVisible(), path)
@@ -833,6 +848,12 @@ async function checkSetupInChrome() {
           assert.ok(Math.abs(video.width * 4 / 3 - video.height) < 1, path)
           await rendered.locator('#voice a').click()
           assert.ok(await rendered.locator('#app-chatgpt').isChecked(), path)
+          // Let the smooth scroll finish, so the next click lands on its label.
+          await rendered.evaluate(() => new Promise(resolve => {
+            let last
+            const check = () => { if (scrollY === last) return resolve(); last = scrollY; setTimeout(check, 150) }
+            check()
+          }))
         } else {
           await rendered.locator('label[for="app-chatgpt"]').click()
           await rendered.locator('.p-chatgpt summary').click()
@@ -933,13 +954,13 @@ const pictureGuides = [
   {
     html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
     apps: ['chatgpt'],
-    headings: ['Install ForeverLink', 'ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your gear'],
+    headings: ['Install ForeverLink', 'ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your character'],
     disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   },
   {
     html: guideZh, lang: 'zh', tag: 'zh-CN', home: '/zh', path: '/zh/guide', other: '/guide',
     apps: ['chatgpt', 'doubao', 'kimi'],
-    headings: ['安装 ForeverLink 客户端', 'ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的装备'],
+    headings: ['安装 ForeverLink 客户端', 'ChatGPT：添加 ForeverLink', '允许读取角色数据', '试着问问你的角色'],
     disclaimer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。',
   },
 ]
@@ -967,7 +988,7 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   assert.ok(homeHtml.includes(`<a class="nav-guide" href="${path}"`), 'home desktop nav links to the picture guide')
   const images = html.match(/<img src="\/guide\/[^>]*>/g) ?? []
   // The addon flow reuses the client download and ChatGPT pictures, plus one logo per addon site.
-  const imageIds = ['install', 'mac1', ...apps, 'ask', 'consent', 'download', 'chatgpt']
+  const imageIds = ['install', 'mac1', ...apps, 'consent', 'download', 'chatgpt']
   const addonLogos = ['curseforge', 'wago', 'wowinterface']
   assert.equal(images.length, imageIds.length + addonLogos.length, path)
   for (const id of addonLogos) {
