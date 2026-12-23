@@ -20,6 +20,14 @@ Call `character` with `view: "status"`. Read `feed.status`:
 - `character` with `view: "talents"`: the spec, which decides the stats that matter.
 - `economy` with `view: "wealth"`: gold on hand.
 
+## Compare gear with BiS from every source
+
+- Start from the `bis` table in `equipment`: ranked items per slot, what is equipped, and what already sits in bags or bank. Its ranks come from an addon catalog and can lag, so compare them with a current WoW Forever BiS guide for the spec and check its date.
+- For each slot that can improve, compare quests, crafting, reputation, vendors, dungeons, raids and the auction house. A list of raid drops alone is not an answer. For one slot in full, call `equipment` with `slot` and `perSlot: 8`.
+- Give two lists: what to get now without a raid, and what to aim for in raids. Name the source, and the quest-chain progress when known.
+- Before suggesting a swap, count what it breaks: set bonuses, the hit cap, and enchants already paid for.
+- Some items are stronger in certain terrain. If the answer depends on whether a bonus works in a raid, search the item together with the raid name and answer it. Do not send the player to find out what a source can settle. If nothing settles it, say what you searched.
+
 ## Find what the spec uses
 
 Search current WoW Forever guides for the class and spec: enchants, food, elixirs, flasks and potions. Many recipes and effects changed, so Classic lists are not safe. In Chinese, search 无限服 with the class name and drop results about 怀旧服, 时光服 or other versions. Check the date: the hotfixes of 11 and 17 December 2026 changed many recipes and herb prices. When guides disagree, give both and a cheap way to test in game.

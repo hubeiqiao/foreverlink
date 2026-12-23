@@ -4,7 +4,8 @@ import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
 import {enchantGroups} from './enchant-options.mjs'
-import {compactSell, LEAN_BOARD_ROWS} from './sell-recommendations.mjs'
+import {SHORT_HINT} from './auction-economics.mjs'
+import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
@@ -485,7 +486,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     }
     const trimSell = () => {
       // The tail of the board repeats items below it. Shorten that before losing a compared item.
-      if (sell.board?.rows.length > LEAN_BOARD_ROWS) return void sell.board.rows.pop()
+      if (sell.board && sell.board.hint !== SHORT_HINT) return void (sell.board.hint = SHORT_HINT)
+      if (sell.board?.rows.length > MIN_BOARD_ROWS) return void sell.board.rows.pop()
       sell.items.pop()
       sell.truncated = true
     }

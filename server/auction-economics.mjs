@@ -150,6 +150,8 @@ export function boardRow({item, name, house, copper, stats, unitsOnSale, marketS
     marketSalesPerDay > 0 ? Math.round(unitsOnSale / marketSalesPerDay * 10) / 10 : null, salesPerDay ?? null, money(netCopper), units ?? null,
     action, [...new Set(reasons.filter(Boolean))].join(', ')]
 }
+// Crowded reports keep the one part of the hint that a table cannot show by itself.
+export const SHORT_HINT = 'Print as a table. last7days: oldest to today, · = no data.'
 export const board = rows => ({columns, rows: rows.slice(0, BOARD_ROWS), hint})
 
 // An official change this recent can still be moving the price.

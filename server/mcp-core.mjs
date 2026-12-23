@@ -14,7 +14,7 @@ import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 
 const communityGuidance = "For advice, first read the player's data with ForeverLink, then use web search if available for current WoW Forever community guides and discussions (Wowhead, official forums, Reddit, NGA for Chinese players), prefer Forever over Classic-era sources, cite the sources you use, never present memory as fact, and if no source is found, say so and label the answer an unverified suggestion."
-const groundingHint = 'For advice, read ForeverLink first, then search current Forever guides if able (Wowhead, official forums, Reddit, NGA for Chinese players). Prefer Forever to Classic. Cite sources or say none found and flag advice unverified. Never present memory as fact.'
+const groundingHint = 'For advice, read ForeverLink first, then search current Forever guides if able (Wowhead, official forums, Reddit, NGA for Chinese players). Prefer Forever to Classic. Settle open questions the same way, such as whether an effect works in a raid, instead of leaving them to the player. Cite sources or say none found and flag advice unverified. Never present memory as fact.'
 
 // The host sees chat messages. The server sees only tool arguments, and initialize is frozen.
 // Players learn what to ask from the menu, so entry results list every scenario.
@@ -31,11 +31,11 @@ const shortcutEntries = new Set(['summary', 'whoami', 'craft_plan', 'next_steps'
 
 // How to turn each scenario's data into an answer. Sent with the data because installed clients never see new skills.
 const playbooks = {
-  craft_plan: 'Next: journal {"view":"news"} (Blizzard) → community web search if available (no player data). Print board as a table. Then stable picks (7-day), opportunities, risks. For each: how many, price, house, when to stop. Cite source/as_of or flag missing. Ask for a scan only when the result says one would help.',
+  craft_plan: 'Next: journal {"view":"news"} → community web search if available (no player data). Print board as a table, then stable picks (7-day), opportunities, risks: how many, price, house, when to stop. Cite source/as_of or flag missing. Ask for a scan only if the result says one would help.',
   vendor_flips: 'Next: journal {"view":"news"} for changes that move demand. Print board as a table. For each flip: units, buy price, sell price, break-even, stop price, days to sell. Explain rejected gaps in a line. No good flip is a valid answer. Prices swing: call these odds, never a promise.',
   my_combat: 'Next: readiness {"view":"loadout"} for bars, keybinds and pet → search current Forever guides and videos for the spec (in Chinese: 无限服; skip 怀旧服). Lead with review. Compare only pulls with the same build. Give the top 3 changes: number, cause, what to press or change next pull, source. If unrecorded lists a newer fight, say so first.',
   raid_combat: 'Lead with the first death and its cause, then what repeats across attempts. Give the raid leader at most 3 changes for the next pull, each with its number, owner (tank, healers, everyone) and how to tell it worked. Search Forever boss tactics if able. Be constructive: judge causes, not people.',
-  gear_upgrades: 'Next: readiness {"view":"raid"} → search Forever enchants, food and potions for the spec (in Chinese: 无限服; skip 怀旧服) → price each with economy {"view":"history","days":1} → economy {"view":"wealth","focus":"cash"}. Answer as one table: change, gain, gold, once or per raid. Cheapest useful gain first, with a total for one raid night and for permanent upgrades. Never spend the last gold.',
+  gear_upgrades: 'Gear: per slot, compare bis with a current Forever BiS guide. Cover quests, crafting, reputation, vendors, dungeons, raids and the auction house, bank items first. Say what to do now and what to aim for. Check set bonuses, hit cap and zoneBonus. Then readiness {"view":"raid"} for enchants, food and potions, priced with economy {"view":"history","days":1}. One table: change, source, gain, gold, once or per raid. Total both. Keep a gold reserve. In Chinese search 无限服, not 怀旧服.',
 }
 
 function menu(choices) {

@@ -2,7 +2,7 @@
 // price books intact for the craft plan, shopping list and exact-price reads.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
-import {BOARD_ROWS, board, boardRow, dailyDrops, recentChange, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
+import {SHORT_HINT, BOARD_ROWS, board, boardRow, dailyDrops, recentChange, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
 import {priceLevels} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
@@ -313,7 +313,8 @@ function inherit(value, parent = {}) {
 
 // The shortlist is already stamped. Keep the source on every quote but avoid
 // the generic evidence walker adding copies to containers, nulls and warnings.
-export const LEAN_BOARD_ROWS = 5
+export const LEAN_BOARD_ROWS = 4
+export const MIN_BOARD_ROWS = 3
 export function compactSell(block, limit = 19_900, lean = false) {
   // The ranked sections have already selected their top five. Reserve room
   // for them first and spend only the remainder on legacy comparisons.
@@ -333,7 +334,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
   let remaining = limit - size(compact) - 32
   // The printable board is the short answer to the whole report. Crowded reports keep its first rows.
   if (table) {
-    compact.board = {...table, rows: table.rows.slice(0, lean ? LEAN_BOARD_ROWS : BOARD_ROWS)}
+    compact.board = {...table, rows: table.rows.slice(0, lean ? LEAN_BOARD_ROWS : BOARD_ROWS), ...(lean ? {hint: SHORT_HINT} : {})}
     remaining -= size(compact.board) + 9
   }
   for (let i = 0; i < 5; i++) for (const key of sections) {
