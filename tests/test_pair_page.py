@@ -39,6 +39,7 @@ class FakeConnectCloud:
     def __init__(self):
         self.calls = []
         self.expired = False
+        self.clock_offset = timedelta()
         self.upload_status = 204
         self.upload_ready = threading.Event()
         self.upload_release = threading.Event()
@@ -75,7 +76,7 @@ class FakeConnectCloud:
                 raise AssertionError('Missing handoff in metadata POST')
             if self.expired:
                 raise HTTPError(request.full_url, 404, 'fixture expired', {}, None)
-            now = datetime.now(timezone.utc)
+            now = datetime.now(timezone.utc) + self.clock_offset
             status, result = 200, {'provider_name': self.provider,
                                   'created_at': now.isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                                   'expires_at': (now + timedelta(minutes=10)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
@@ -449,6 +450,21 @@ class PairingPageTests(Settings):
             self.assertNotRegex(page, r'<(?:a|button)\b')
         self.assertEqual(cloud.enrollments, 1)
         self.assertFalse(any(method == 'PUT' for method, *_ in cloud.calls))
+
+    def test_connect_works_when_this_computer_clock_is_wrong(self):
+        game = self.prepare_approval(shortcut=False)
+        cloud = self.connect_fixture()
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        # A PC three hours fast sees Cloud three hours behind, and the other way round.
+        for hours, request in ((-3, 'c' * 22), (3, 'd' * 22)):
+            with self.subTest(hours=hours):
+                cloud.clock_offset = timedelta(hours=hours)
+                self.connect_path = self.start_connect(request)
+                response, page = self.call('GET', self.connect_path)
+                self.assertEqual(response.status, 200)
+                self.assertIn('Allow and connect', page)
+                self.assertEqual(self.connect_post(self.connect_body(page))[0].status, 200)
+                self.assertLessEqual(self.server.connected[request], time.time() + 600)
 
     def test_expired_connect_cookie_cannot_start_review_or_approve(self):
         game = self.prepare_approval(shortcut=False)

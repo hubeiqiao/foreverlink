@@ -230,6 +230,26 @@ class GuideTest(unittest.TestCase):
         self.assertIn('shown=1', out)
         self.assertIn('page=4', out)
 
+    def test_first_page_saves_the_character_or_leads_to_the_download(self):
+        for locale, state, client, following in (
+            ('zhCN', 'unsaved', '客户端已装好，保存角色', '还没装客户端'),
+            ('enUS', 'unsaved', 'Client installed: save character', 'Not installed'),
+            ('zhCN', 'new', '客户端已装好', '还没装客户端'),
+            ('zhCN', 'unsavedhelper', '客户端已装好，保存角色', '下一步'),
+        ):
+            with self.subTest(locale=locale, state=state):
+                out = run(locale, state)
+                self.assertIn('page=1\n', out)
+                self.assertIn(f'client={client} next={following}\n', out)
+                note = '保存时会重新载入界面' if locale == 'zhCN' else 'Saving reloads the interface.'
+                self.assertEqual(note in out, state != 'new')
+                self.assertLessEqual(sum(0.55 if ' ' <= c <= '~' else 1 for c in client) * 12, 230 - 12)
+
+    def test_the_addon_knows_whether_the_game_saved_before(self):
+        source = (ADDON / 'ForeverLink.lua').read_text(encoding='utf-8')
+        self.assertLess(source.index('ForeverLinkUnsaved = ForeverLinkDB == nil'),
+                        source.index('ForeverLinkDB = ForeverLinkDB or {}'))
+
     def test_nothing_once_helper_installed_and_guide_finished(self):
         self.assertIn('shown=0 printed=0', run('enUS', 'helperdone'))
 
@@ -252,7 +272,8 @@ class GuideTest(unittest.TestCase):
             ('zhCN', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
             ('zhTW', 'zh', {'doubao', 'qwen', 'kimi', 'chatgpt'}),
         ):
-            for state, install_pages in (('new', {'download', 'install'}), ('mac', {'mac1', 'mac2'})):
+            for state, install_pages in (('new', {'download', 'install'}), ('unsaved', {'download', 'install'}),
+                                         ('mac', {'mac1', 'mac2'})):
                 with self.subTest(locale=locale, state=state):
                     output = run(locale, state)
                     generic = 'Other assistants with remote MCP and OAuth: add the server URL and connect.'
@@ -289,7 +310,7 @@ class GuideTest(unittest.TestCase):
                     self.assertIn('ForeverLink Pairing', bodies[f'approve-{lang}'])
                     intro = bodies[f'intro-{lang}']
                     ask = bodies[f'ask-{lang}']
-                    why = bodies[f"{'download' if state == 'new' else 'mac1'}-{lang}"].split('\n')[0]
+                    why = bodies[f"{'mac1' if state == 'mac' else 'download'}-{lang}"].split('\n')[0]
                     self.assertEqual(why, WHY[lang])
                     self.assertEqual(ask, ASK_BODY[lang])
                     self.assertNotRegex(intro + ask, r'craft for gold|做什么最赚金币')
@@ -338,7 +359,7 @@ class GuideTest(unittest.TestCase):
                     self.assertEqual(pages[-1][1], ISSUES)
                     self.assertIn('/flk guide', pages[-1][2])
                     self.assertEqual(pages[-1][2].splitlines()[-1], FEEDBACK[locale])
-                    install = 'install' if state == 'new' else 'mac2'
+                    install = 'mac2' if state == 'mac' else 'install'
                     body = bodies[f'{install}-{lang}']
                     self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
                     self.assertNotIn('/reload', body)

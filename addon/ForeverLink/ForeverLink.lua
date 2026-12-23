@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.61"
+local VERSION = "0.4.62"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -4552,6 +4552,8 @@ end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+    -- No file on disk yet: the client has nothing to match this character with until the game saves.
+    ForeverLinkUnsaved = ForeverLinkDB == nil
     ForeverLinkDB = ForeverLinkDB or {}
     ForeverLinkCharDB = ForeverLinkCharDB or {}
     db, chardb = ForeverLinkDB, ForeverLinkCharDB

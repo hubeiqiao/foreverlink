@@ -549,9 +549,8 @@ def connect_summary(config, token, request):
     provider = summary['provider_name']
     if not isinstance(provider, str) or not 0 < len(provider) <= 100 or created >= expires:
         raise ValueError('Invalid connection summary.')
-    if expires <= time.time():
-        raise ConnectExpired
-    return provider, expires
+    # This computer's clock can be hours off. Cloud answers 404 once a request expires, so keep only the length here.
+    return provider, time.time() + min(expires - created, SESSION_TTL)
 
 
 def active_credentials(data, config):
@@ -1051,7 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
                 config = load_config(self.server.config)
                 candidates = list(approval_candidates(config, all_accounts=True))
                 token = connect_preview_token(self.server.config, data, config, candidates)
-                provider, request.expires = connect_summary(config, token, request)
+                provider, expires = connect_summary(config, token, request)
+                request.expires = min(request.expires, expires)
                 tickets = {account: secrets.token_urlsafe(24) for account, player in candidates if player}
                 request.preview = (len(candidates), {
                     tickets[account]: (account, player.id, account_scope(data, config.game, account))

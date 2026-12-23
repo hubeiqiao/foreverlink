@@ -1,6 +1,6 @@
 -- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
 -- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state>
--- State: new | seen | oldseen | mac | helper | helperdone | reload | helperreload
+-- State: new | seen | oldseen | mac | helper | helperdone | reload | helperreload | unsaved | unsavedhelper
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
@@ -42,8 +42,9 @@ function print(s) printed[#printed + 1] = s end
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 if state == "seen" or state == "helperdone" then ForeverLinkDB = { guideDone = true } end
 if state == "oldseen" then ForeverLinkDB = { guideSeen = true } end
+if state == "unsaved" or state == "unsavedhelper" then ForeverLinkUnsaved = true end
 if state == "mac" then function IsMacClient() return true end end
-if state == "helper" or state == "helperdone" or state == "helperreload" then ForeverLinkHelper = { installed = true } end
+if state == "helper" or state == "helperdone" or state == "helperreload" or state == "unsavedhelper" then ForeverLinkHelper = { installed = true } end
 local watcher
 local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
@@ -157,6 +158,38 @@ if guide then
     io.write("head=", guide.head.text, "\n")
     io.write("layout\t", guide.height, "\t", guide.art.height - guide.art.y - guide.body.y,
       "\t", guide.box.y + guide.box.height, "\n")
+  end
+  if guide.page == 1 then
+    local combat, reloads = true, 0
+    function InCombatLockdown() return combat end
+    function ReloadUI() reloads = reloads + 1 end
+    io.write("client=", guide.client.visible and guide.client.text or "", " next=", guide.next.text, "\n")
+    if ForeverLinkUnsaved then
+      local before = #printed
+      guide.client.scripts.OnClick()
+      assert(reloads == 0 and #printed == before + 1, "saving waits until combat ends and says so")
+      combat = false
+      guide.client.scripts.OnClick()
+      assert(reloads == 1 and ForeverLinkDB.guideClient == "resume")
+      -- The game now has a file. The same guide continues at "add it in your AI", once.
+      ForeverLinkUnsaved = false
+      guide.page = nil
+      timers = {}
+      watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", false)
+      for _, fn in ipairs(timers) do fn() end
+      assert(guide.page == 4 and ForeverLinkDB.guideClient == true)
+      timers = {}
+      watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", false)
+      assert(#timers == (ForeverLinkHelper and 1 or 0), "later reloads stay quiet")
+      ForeverLinkUnsaved, ForeverLinkDB.guideClient = true, nil
+    else
+      guide.client.scripts.OnClick()
+      assert(reloads == 0 and guide.page == 4 and ForeverLinkDB.guideClient == true, "an earlier save needs no reload")
+      ForeverLinkDB.guideClient = nil
+    end
+    InCombatLockdown = nil
+    guide.page = 1
+    guide:Render()
   end
   local first, last = guide.page, #guide.dots
   local selections = {}

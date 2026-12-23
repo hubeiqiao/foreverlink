@@ -3540,10 +3540,15 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           const destination = await consentHeading().locator('.heading-phrase').last().textContent()
           assert.equal(destination, zh ? '连接到 ChatGPT' : 'to ChatGPT', scope)
           if (width === 375) {
-            const pairBox = await page.getByRole('textbox', {name: pairingLabel}).boundingBox()
-            const continueBox = await page.locator('form.decide').filter({has: page.locator('#pair')})
-              .getByRole('button', {name: continueLabel, exact: true}).boundingBox()
-            assert.ok(pairBox.y >= 0 && continueBox.y + continueBox.height <= 667, scope)
+            assert.equal(await page.locator('#pair').isVisible(), false, 'the code stays folded on a computer')
+            const fold = page.locator('details.other summary')
+            const foldBox = await fold.boundingBox()
+            assert.ok(foldBox.y + foldBox.height <= 667, scope)
+            await fold.click()
+            assert.equal(await page.getByRole('textbox', {name: pairingLabel}).isVisible(), true, scope)
+            assert.equal(await page.locator('form.decide').filter({has: page.locator('#pair')})
+              .getByRole('button', {name: continueLabel, exact: true}).isVisible(), true, scope)
+            await fold.click()
           }
           const uploadStart = uploads.length
           const postStart = cloudPosts.length
@@ -3699,12 +3704,14 @@ await test('verified companion handoff previews without a snapshot and connects 
   const request = await startConnect(f, f.flow(client))
   const zh = await startConnect(f, f.flow(client), {...request.headers, 'Accept-Language': 'zh-CN'})
   for (const [html, approve, hint, next, armory] of [
-    [request.html, 'Approve on this computer', 'Approval didn’t work.*ForeverLink Pairing.*click Get pairing code', 'Continue', 'No addon\\? Use your Armory character'],
-    [zh.html, '在这台电脑上批准', '批准没成功.*ForeverLink Pairing.*获取配对码', '继续', '没装插件？使用英雄榜角色'],
+    [request.html, 'Approve on this computer', 'Approval didn’t work[^]*ForeverLink Pairing.*click Get pairing code', 'Continue', 'No addon\\? Use your Armory character'],
+    [zh.html, '在这台电脑上批准', '批准没成功[^]*ForeverLink Pairing.*获取配对码', '继续', '没装插件？使用英雄榜角色'],
   ]) {
-    assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<p class="hint approve-hint">[^]*?</p>\\s*<form[^>]*>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
-    assert.doesNotMatch(html, /<details\b|<label for="pair"/)
+    assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<p class="hint approve-hint">[^]*?</p>\\s*<div class="actions"><button class="quiet" form="cancel"[^>]*>[^<]+</button></div>\\s*<details class="other">\\s*<summary>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
+    assert.doesNotMatch(html, /<label for="pair"|autofocus/)
   }
+  const phone = await startConnect(f, f.flow(client), {...request.headers, 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148'})
+  assert.match(phone.html, /<details class="other" open>/, 'a phone sees the code field at once')
   const owner = await f.signUp()
   assert.equal((await connectSummary(f, request, null)).status, 401)
   assert.equal((await connectSummary(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)

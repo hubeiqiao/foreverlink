@@ -284,7 +284,8 @@ const strings = {
     code: 'Pairing code',
     approveHere: 'Approve on this computer',
     approveHint: 'Opens ForeverLink on this computer. Install it first from <a href="https://wowforeverlink.com">wowforeverlink.com</a>.',
-    pairFallback: 'Approval didn’t work, or your AI is on another device? On your WoW computer, open <strong>ForeverLink Pairing</strong>, click Get pairing code and paste it here.',
+    pairOther: 'Approval didn’t work, or your AI is on another device?',
+    pairFallback: 'On your WoW computer, open <strong>ForeverLink Pairing</strong>, click Get pairing code and paste it here.',
     hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
@@ -317,7 +318,8 @@ const strings = {
     code: '配对码',
     approveHere: '在这台电脑上批准',
     approveHint: '会打开这台电脑上的 ForeverLink 客户端，需要先从 <a href="https://wowforeverlink.com/zh">wowforeverlink.com</a> 安装。',
-    pairFallback: '批准没成功，或 AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，点「获取配对码」，粘贴到这里。',
+    pairOther: '批准没成功，或 AI 在另一台设备上？',
+    pairFallback: '在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，点「获取配对码」，粘贴到这里。',
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
@@ -427,13 +429,14 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
       rel="noreferrer" href="${pairPage}?connect#request=${local.id}&amp;handoff=${local.handoff}">${t.approveHere}</a>
   </div>
   <p class="hint approve-hint">${t.approveHint}</p>
-  <form class="decide" method="post">
-    ${codeFields(t, entry, false, true)}
-    <div class="actions">
-      <button class="quiet" type="submit">${t.next}</button>
-      <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
-    </div>
-  </form>` : `<form class="decide" method="post">
+  <div class="actions"><button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button></div>
+  <details class="other"${local.phone ? ' open' : ''}>
+    <summary>${t.pairOther}</summary>
+    <form class="decide" method="post">
+      ${codeFields(t, entry, false, true)}
+      <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
+    </form>
+  </details>` : `<form class="decide" method="post">
     ${confirmation ? (confirmation.ticket === null ? '<input type="hidden" name="link" value="1">'
       : `<input type="hidden" name="confirmation" value="${confirmation.ticket}">`) : codeFields(t, entry, true)}
     <div class="actions">
@@ -667,7 +670,9 @@ async function authorize(req, env, url) {
     const request = linked ? undefined : await control.createConnect(await transactionId(browser), tuple,
       provider, browser, await digest(landing), await rateKey(req, env))
     const response = renderConsent('', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
-      undefined, undefined, linked, challengeKey(env), request)
+      undefined, undefined, linked, challengeKey(env),
+      // A phone can’t approve “on this computer”, so it sees the code field at once.
+      request && {...request, phone: /Android|iPhone|iPad|Mobile/.test(req.headers.get('User-Agent') ?? '')})
     if (request) response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
     return response
   }

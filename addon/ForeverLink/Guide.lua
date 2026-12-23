@@ -1,7 +1,8 @@
 -- In-game setup guide: one page per step, each with a picture, so a player who
 -- has never used an AI assistant can follow it. Shown at login until finished.
 -- Helper.lua is rewritten by the ForeverLink helper; the copy shipped here leaves
--- it unset. With the helper installed, the guide starts at "connect your AI".
+-- it unset until the first upload. Before that only the player knows whether the client is
+-- installed, so the first page asks. With it installed, the guide starts at "connect your AI".
 
 local SITE = "wowforeverlink.com/go"
 local MCP = "https://mcp.wowforeverlink.com/mcp"
@@ -62,6 +63,9 @@ end
 local TEXT = {
   zh = {
     lang = "zh", copyForAI = "复制给 AI", title = "ForeverLink 新手教程", prev = "上一步", next = "下一步", finish = "完成", copy = "Ctrl+C 复制",
+    hasClient = "客户端已装好", save = "客户端已装好，保存角色", notYet = "还没装客户端",
+    saveNote = "保存时会重新载入界面，几秒就好。",
+    saveCombat = "ForeverLink：战斗中不能保存，脱战后再点。",
     addon = "插件已装好，正在记录", helper = "ForeverLink 客户端已装好",
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
@@ -113,6 +117,9 @@ local TEXT = {
   en = {
     lang = "en", copyForAI = "Copy for AI", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
     otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
+    hasClient = "Client installed", save = "Client installed: save character", notYet = "Not installed",
+    saveNote = "Saving reloads the interface. It takes a few seconds.",
+    saveCombat = "ForeverLink: can't save in combat. Try again after combat.",
     addon = "Addon installed and recording", helper = "ForeverLink client installed",
     nudge = "Finish setup: install the ForeverLink client (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
@@ -215,6 +222,11 @@ local function helperInstalled()
   return ForeverLinkHelper and ForeverLinkHelper.installed
 end
 
+-- The player said the client is installed ("resume" until the guide reopens after the save).
+local function hasClient()
+  return helperInstalled() or (ForeverLinkDB and ForeverLinkDB.guideClient)
+end
+
 function ForeverLinkGuideText()
   local t = text()
   return {
@@ -301,6 +313,25 @@ local function build()
   f.copyForAI:SetText(t.copyForAI)
   f.copyForAI:SetScript("OnClick", function() ForeverLinkCopyShow() end)
 
+  -- Page 1 only. The first save needs a reload, which the game allows only on a click.
+  f.client = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.client:SetSize(230, 24)
+  f.client:SetPoint("BOTTOMRIGHT", -24, 52)
+  f.client:SetScript("OnClick", function()
+    if ForeverLinkUnsaved and InCombatLockdown and InCombatLockdown() then
+      print(t.saveCombat)
+      return
+    end
+    ForeverLinkDB = ForeverLinkDB or {}
+    ForeverLinkDB.guideClient = ForeverLinkUnsaved and "resume" or true
+    if ForeverLinkUnsaved then
+      ReloadUI()
+    else
+      f.page = CONNECT
+      f:Render()
+    end
+  end)
+
   f.prev = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.prev:SetSize(100, 24)
   f.prev:SetPoint("BOTTOMLEFT", 24, 16)
@@ -338,8 +369,9 @@ local function build()
     local tabWidth = page.tabWidth or 96
     local perRow = page.tabsPerRow or TABS_PER_ROW
     local tabHeight = math.max(0, math.ceil(tabCount / perRow) - 1) * TAB_ROW_HEIGHT
-    local voiceHeight = page.id == "voice" and 24 or 0 -- one more wrapped line
-    self:SetHeight(H + (page.extraBodyHeight or 0) + voiceHeight + (tabHeight > 0 and tabHeight + 18 or 0))
+    local unsaved = self.page == 1 and ForeverLinkUnsaved
+    local lineHeight = (unsaved or page.id == "voice") and 24 or 0 -- one more wrapped line
+    self:SetHeight(H + (page.extraBodyHeight or 0) + lineHeight + (tabHeight > 0 and tabHeight + 18 or 0))
     self.art:SetPoint("TOP", 0, -92 - tabHeight)
     if t.otherAssistant then self.otherAssistant:SetShown(self.page == CONNECT) end
     local tabX = 24
@@ -363,14 +395,16 @@ local function build()
     local art = item.art or page.art or item.id
     self.art:SetTexture(MEDIA .. art .. "-" .. t.lang)
     self.art:SetTexCoord(0, 1, 0, 1)
-    self.body:SetText(item.body)
+    self.body:SetText(unsaved and item.body .. "\n" .. t.saveNote or item.body)
     self.box.value = item.copy
     self.box:SetShown(item.copy ~= nil)
     self.hint:SetShown(item.copy ~= nil)
     if item.copy then self.box:SetText(item.copy); self.box:SetCursorPosition(0) end
     self.copyForAI:SetShown(self.page == 1 and ForeverLinkCopyShow ~= nil)
+    self.client:SetShown(self.page == 1 and (ForeverLinkUnsaved or not helperInstalled()) and true or false)
+    self.client:SetText(ForeverLinkUnsaved and t.save or t.hasClient)
     self.prev:SetShown(self.page > 1)
-    self.next:SetText(self.page < #t.pages and t.next or t.finish)
+    self.next:SetText(self.page == #t.pages and t.finish or (self.page == 1 and not hasClient() and t.notYet) or t.next)
     for i, dot in ipairs(self.dots) do
       dot:SetTexture(i == self.page and "Interface\\COMMON\\Indicator-Yellow" or "Interface\\COMMON\\Indicator-Gray")
     end
@@ -389,7 +423,7 @@ local function show(page)
 end
 -- With a page id (/flk ask passes "questions") it opens that page.
 ForeverLinkGuideShow = function(id)
-  local start = helperInstalled() and CONNECT or 1
+  local start = hasClient() and not ForeverLinkUnsaved and CONNECT or 1
   for i, page in ipairs(text().pages) do
     if id and page.id == id then start = i end
   end
@@ -404,8 +438,11 @@ end
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:SetScript("OnEvent", function(_, _, isLogin)
-  -- A /reload stays quiet, except right after the helper was installed: then the guide continues at step 3.
-  if isLogin == false and (done() or not helperInstalled()) then return end
+  -- A /reload stays quiet, except after the first save or right after the helper was installed: then the
+  -- guide continues at step 3.
+  local resume = ForeverLinkDB and ForeverLinkDB.guideClient == "resume"
+  if resume then ForeverLinkDB.guideClient = true end
+  if isLogin == false and (done() or not (resume or helperInstalled())) then return end
   watcher:UnregisterEvent("PLAYER_ENTERING_WORLD")
   if done() then
     if not helperInstalled() and not ForeverLinkDB.nudged then
