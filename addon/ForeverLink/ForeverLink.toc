@@ -16,4 +16,5 @@ LegacyChallengeData.lua
 ForeverLink.lua
 Copy.lua
 Guide.lua
+Hints.lua
 Options.lua

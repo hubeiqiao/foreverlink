@@ -1,0 +1,333 @@
+-- Loads every file of the .toc in order against stubbed WoW APIs and plays the moments that show a hint.
+-- Usage: luajit tests/hints_harness.lua <addon folder> <locale> <scenario>
+-- Prints every chat line and every question the box shows. All data is synthetic.
+local dir, locale, scenario = arg[1], arg[2] or "enUS", arg[3]
+local printed, timers, frames = {}, {}, {}
+local clock, now, day = 1000, 1796400000, 1
+local combat, place, inRaid, leader, assistant = false, "none", true, false, false
+local logging, refused, switches = false, false, {}
+local class = "HUNTER"
+local worn, buffs = {}, {}
+
+local function frame(kind, name)
+  local f = { kind = kind, name = name, scripts = {}, events = {}, text = "", children = {}, shown = true }
+  setmetatable(f, { __index = function(_, k) if k:match("^[A-Z]") then return function() end end end })
+  function f:RegisterEvent(e) self.events[e] = true end
+  function f:UnregisterEvent(e) self.events[e] = nil end
+  function f:SetScript(k, fn) self.scripts[k] = fn end
+  function f:HookScript(k, fn)
+    local before = self.scripts[k]
+    self.scripts[k] = function(...) if before then before(...) end; fn(...) end
+  end
+  function f:SetText(t) self.text = t end
+  function f:GetText() return self.text end
+  function f:SetSize(w, h) self.width, self.height = w, h end
+  function f:SetWidth(w) self.width = w end
+  function f:SetFocus() self.focused = true end
+  function f:HighlightText() self.selected = self.text end
+  function f:SetChecked(v) self.checked = v end
+  function f:GetChecked() return self.checked end
+  function f:Show() self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
+  function f:Hide() self.shown = false end
+  function f:IsShown() return self.shown end
+  function f:CreateFontString() local s = frame("FontString"); self.children[#self.children + 1] = s; return s end
+  function f:CreateTexture() return frame("Texture") end
+  if name then _G[name] = f end
+  frames[#frames + 1] = f
+  return f
+end
+function CreateFrame(kind, name, parent)
+  if kind == "GameTooltip" then error("no tooltip") end
+  local f = frame(kind, name)
+  if parent and parent.children then parent.children[#parent.children + 1] = f end
+  return f
+end
+UIParent, UISpecialFrames, SlashCmdList, ChatFontNormal = {}, {}, {}, {}
+function print(s) printed[#printed + 1] = s; io.write("chat\t", s, "\n") end
+function time() return now end
+function GetTime() return clock end
+date = function() return "day " .. day end
+C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end, NewTicker = function() end }
+C_Log = { LogMessage = function() end }
+function GetLocale() return locale end
+function IsMacClient() return scenario == "mac" end
+function GetBuildInfo() return "1.60.1", "1", "Dec 1 2026", 16001 end
+function GetRealmName() return "Fixturerealm" end
+function UnitFullName() return "Testhero", "Fixturerealm" end
+function UnitName() return "Testhero" end
+function UnitClass() return class, class end
+function UnitGUID() return "Player-1-0000FEED" end
+function InCombatLockdown() return combat end
+function GetInstanceInfo() return "Fixture", place, 0, "", 40, 0, false, 249 end
+function IsInInstance() return place ~= "none", place end
+function IsInRaid() return inRaid end
+function UnitIsGroupLeader() return leader end
+function UnitIsGroupAssistant() return assistant end
+function GetInventoryItemLink(_, slot) return worn[slot] and "|Hitem:100:" .. worn[slot] .. ":::|h[Item]|h" end
+C_UnitAuras = { GetAuraDataByIndex = function(_, i) return buffs[i] and { name = buffs[i] } end }
+C_ChatInfo = { IsLoggingCombat = function() return logging, false end }
+function LoggingCombat(v)
+  if refused then return nil end
+  if v ~= nil then logging = v; switches[#switches + 1] = v end
+  return logging
+end
+
+-- Blizzard's own link code must stay as it is: replacing or hooking it can spread taint.
+local callbacks = {}
+EventRegistry = { RegisterCallback = function(_, event, fn, owner) callbacks[#callbacks + 1] = { event, fn, owner } end }
+if scenario == "no-registry" then EventRegistry = nil end
+function SetItemRef() error("addon code must not call SetItemRef") end
+local original = SetItemRef
+local hooked = {}
+function hooksecurefunc(target, name) hooked[#hooked + 1] = type(target) == "string" and target or name end
+C_AuctionHouse = { PostCommodity = function() end, QueryOwnedAuctions = function() end }
+
+local optionsPanel
+Settings = { RegisterCanvasLayoutCategory = function(f) optionsPanel = f; return {} end, RegisterAddOnCategory = function() end }
+
+if scenario ~= "no-client" then ForeverLinkHelper = { installed = true } end
+ForeverLinkDB = { guideDone = true }
+if scenario == "log-off" then ForeverLinkDB.combatlog = false end
+if scenario == "priest" then class = "PRIEST" end
+
+local shared = {}
+for line in io.lines(dir .. "/ForeverLink.toc") do
+  local file = line:match("^(%w+%.lua)%s*$")
+  if file and file ~= "Helper.lua" then assert(loadfile(dir .. "/" .. file))("ForeverLink", shared) end
+end
+
+local function drain()
+  local list = timers
+  timers = {}
+  for _, fn in ipairs(list) do fn() end
+end
+local function fire(event, ...)
+  for i = 1, #frames do
+    local f = frames[i]
+    if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+  end
+end
+local function hints()
+  local out = {}
+  for _, line in ipairs(printed) do
+    local kind = line:match("|Haddon:ForeverLink:(%a+)|h")
+    if kind then out[#out + 1] = kind end
+  end
+  return table.concat(out, " ")
+end
+local function click(link)
+  for _, c in ipairs(callbacks) do if c[1] == "SetItemRef" then c[2](c[3], link, "", "LeftButton") end end
+  local box = ForeverLinkQuestion and ForeverLinkQuestion.box
+  return box
+end
+local function enter(to, login, reload) place = to; fire("PLAYER_ENTERING_WORLD", login or false, reload or false); drain(); drain() end
+local function boss(success, seconds, dead)
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
+  combat = true
+  clock = clock + (seconds or 60)
+  if dead then fire("PLAYER_DEAD") end
+  fire("ENCOUNTER_END", 1084, "Fixture", 9, 40, success)
+end
+local function peace() combat = false; fire("PLAYER_REGEN_ENABLED"); drain() end
+local function expect(want, why) assert(hints() == want, (why or "hints") .. ": wanted '" .. want .. "', got '" .. hints() .. "'") end
+
+fire("ADDON_LOADED", "ForeverLink")
+for _, slot in ipairs({ 5, 8, 9, 10, 15, 16 }) do worn[slot] = "1503" end
+buffs = { "Fixture Buff", locale == "enUS" and "Well Fed" or "进食充分" }
+enter("none", true)
+if scenario ~= "log-off" then enter("raid") else logging = false end
+
+local S = {}
+function S.combat()
+  boss(0, 60, true); drain()
+  expect("", "never in combat")
+  peace()
+  expect("fight", "a member reviews their own fight after combat")
+end
+function S.leader()
+  leader = true
+  boss(0); peace()
+  expect("wipe")
+end
+function S.assistant()
+  assistant = true
+  boss(0); peace()
+  expect("wipe")
+end
+function S.party()
+  leader, inRaid = true, false
+  enter("party")
+  boss(1); peace()
+  expect("", "a dungeon kill is nothing to stop for")
+  boss(0); peace()
+  expect("fight", "a five-player group has no raid leader")
+end
+function S.kill()
+  leader = true
+  boss(1); peace()
+  expect("fight", "a kill is personal, also for the leader")
+end
+function S.reset()
+  boss(0, 2); peace()
+  expect("", "a boss that resets at once is not a wipe")
+  boss(0, 2, true); peace()
+  expect("fight", "a quick death is")
+end
+function S.release()
+  leader = true
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
+  fire("PLAYER_DEAD")
+  enter("none")
+  expect("wipe", "released before the client reported the end of the fight")
+  enter("raid")
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
+  day, clock = 2, clock + 60
+  enter("none")
+  expect("wipe", "leaving alive is not a wipe")
+end
+function S.limits()
+  -- One line per kind and two in total a day.
+  boss(0); peace(); boss(0); peace()
+  expect("fight")
+  leader = true
+  boss(0); peace()
+  expect("fight wipe")
+  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("fight wipe", "two a day in total")
+  day = 2
+  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("fight wipe sell", "a new day")
+end
+function S.ignored()
+  for i = 1, 8 do day = i; boss(0); peace() end
+  expect("fight fight fight fight fight", "stops after five without a click")
+end
+function S.clicked()
+  boss(0); peace()
+  click("addon:ForeverLink:fight")
+  for i = 2, 6 do day = i; boss(0); peace() end
+  expect("fight fight fight fight fight fight", "one click starts the five again")
+  click("addon:ForeverLink:fight")
+  day = 9; boss(0); peace()
+  expect("fight fight fight fight fight fight", "stops for good after two clicks")
+  leader = true; boss(0); peace()
+  expect("fight fight fight fight fight fight wipe", "another kind goes on")
+end
+function S.box()
+  for _, kind in ipairs({ "wipe", "fight", "sell", "improve" }) do
+    local box = assert(click("addon:ForeverLink:" .. kind), "no box")
+    assert(box.focused and box.selected == box.text and box.text ~= "", "question not selected")
+    assert(ForeverLinkQuestion.shown)
+    io.write("box\t", kind, "\t", box.width, "\t", ForeverLinkQuestion.height, "\t", ForeverLinkQuestion.hint.text, "\t", box.text, "\n")
+    box:SetText("typed over"); box.scripts.OnTextChanged(box, true)
+    assert(box.text == box.value, "the question can be overwritten")
+  end
+end
+S.mac, S.priest = S.box, S.box
+function S.links()
+  assert(SetItemRef == original, "SetItemRef replaced")
+  for _, name in ipairs(hooked) do assert(name == "PostCommodity", "unexpected secure hook: " .. tostring(name)) end
+  assert(#callbacks == 1 and callbacks[1][3], "one owned callback")
+  for _, link in ipairs({ "addon:DBM:cancel:wipe", "addon:ForeverLinkOther:wipe", "addon:ForeverLink:unknown", "addon:ForeverLink:title",
+    "item:19019", "player:Someone", "garrmission:ForeverLink:wipe" }) do click(link) end
+  assert(not ForeverLinkQuestion, "another addon's link opened the box")
+  assert(not ForeverLinkDB.hints, "another addon's link was counted")
+end
+S["no-client"] = function()
+  boss(0); peace()
+  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  worn[5] = ""; enter("none"); enter("raid")
+  logging = false; fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
+  assert(logging, "logging still has to come on")
+  expect("")
+  for _, line in ipairs(printed) do assert(line:find("wowforeverlink.com/go", 1, true), "said before the client: " .. line) end
+end
+S["no-registry"] = function() boss(0); peace(); expect("", "a link nobody can click") end
+function S.off()
+  local boxes = {}
+  for _, child in ipairs(optionsPanel.children) do if child.kind == "CheckButton" then boxes[#boxes + 1] = child end end
+  assert(#boxes == 2, "two settings")
+  for _, box in ipairs(boxes) do box.scripts.OnShow(box); assert(box.checked, "both start on") end
+  boxes[2].checked = false; boxes[2].scripts.OnClick(boxes[2])
+  boss(0); peace()
+  expect("", "switched off")
+  boxes[2].checked = true; boxes[2].scripts.OnClick(boxes[2])
+  boss(0); peace()
+  expect("fight", "switched on again")
+  assert(logging)
+  boxes[1].checked = false; boxes[1].scripts.OnClick(boxes[1])
+  assert(ForeverLinkDB.combatlog == false and not logging, "the combat log box did not switch it off")
+end
+function S.auction()
+  local function visit(use) fire("AUCTION_HOUSE_SHOW"); drain(); if use then use() end; fire("AUCTION_HOUSE_CLOSED") end
+  visit()
+  expect("", "only looking around")
+  AuctionHouseFrame = { AuctionsFrame = frame("Frame") }
+  visit(); visit()
+  expect("", "a window that never opened")
+  visit(function() AuctionHouseFrame.AuctionsFrame:Show() end)
+  expect("sell", "looked at own auctions")
+  assert(next(AuctionHouseFrame.AuctionsFrame.scripts) == "OnShow")
+end
+function S.improve()
+  enter("none"); enter("raid")
+  expect("", "enchanted and fed")
+  worn[5] = ""; enter("none"); enter("raid", false, true)
+  expect("", "a reload is not an arrival")
+  enter("none"); enter("raid")
+  expect("improve", "no enchant on the chest")
+  worn[5], day = "1503", 2
+  buffs = { "Fixture Buff" }; enter("none"); enter("raid")
+  expect("improve improve", "no food")
+  day = 3
+  issecretvalue = function(v) return v == "Fixture Buff" end
+  enter("none"); enter("raid")
+  expect("improve improve", "hidden buffs are unknown, not missing")
+  worn = {}; buffs = { "Well Fed" }
+  enter("none"); enter("raid")
+  expect("improve improve", "an empty slot has nothing to enchant")
+end
+S["log-off"] = function()
+  enter("raid")
+  expect("log")
+  assert(not logging, "the option is off")
+  for i = 2, 4 do day = i; enter("none"); enter("raid") end
+  expect("log", "said a single time")
+  click("addon:ForeverLink:log")
+  assert(ForeverLinkDB.combatlog == true and logging, "the link did not turn it on")
+  drain()
+  assert(#printed == 2, "one confirmation")
+end
+function S.relog()
+  -- Switched off behind our back, for example by another addon.
+  logging = false
+  local before = #printed
+  fire("ENCOUNTER_START", 1, "Fixture", 9, 40); combat = true; drain()
+  assert(logging, "a boss pull must switch logging on")
+  assert(#printed == before, "nothing is said in combat")
+  peace()
+  assert(#printed == before + 1, "said once")
+  logging = false
+  fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
+  assert(logging and #printed == before + 1, "not said again")
+end
+function S.ask()
+  SlashCmdList.FOREVERLINK("ask")
+  local guide = ForeverLinkGuide
+  assert(guide.shown and guide.tabs[5].visible ~= false)
+  io.write("head\t", guide.head.text, "\n")
+  assert(guide.box.text == ForeverLinkGuideText().questions.sell, "opens on the first question")
+  for i, kind in ipairs({ "sell", "flip", "fight", "improve", "wipe" }) do
+    guide.tabs[i].scripts.OnClick()
+    assert(guide.box.text == ForeverLinkGuideText().questions[kind], "the page and the hint differ: " .. kind)
+  end
+  local before = #printed
+  SlashCmdList.FOREVERLINK("")
+  assert(table.concat(printed, "\n", before + 1):find("| ask |", 1, true), "/flk ask is not in the help")
+end
+function S.options()
+  for i, child in ipairs(optionsPanel.children) do
+    if child.kind == "CheckButton" then io.write("option\t", optionsPanel.children[i + 1].text, "\n") end
+  end
+end
+assert(S[scenario], "unknown scenario")()
