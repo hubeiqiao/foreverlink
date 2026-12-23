@@ -5,12 +5,13 @@ import {test} from 'node:test'
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {liveQuery} from '../server/live-tools.mjs'
+import {contextQuery} from '../server/context-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -42,7 +43,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 16)
+assert.equal(Object.keys(heavyRecipes).length, 17)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -170,6 +171,32 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       if (scenario === 'heavy' || scenario === 'gear-advice') {
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
         assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
+      }
+      if (scenario === 'journalator' || scenario === 'heavy') {
+        // Every released helper drops Journalator's own rows on Forever. The addon's daily totals must arrive whole.
+        const key = '!FLK2:ledgerDays'.padEnd(121, '_')
+        const {data: sent, eventTime} = requests['/live'].characters.fixture.recipes[key]
+        assert.ok(Buffer.byteLength(JSON.stringify(sent)) < 4096)
+        const totals = character.sections.ledgerDays
+        expected.ledgerDays = totals.data
+        assert.equal(totals.eventTime, eventTime)
+        const {first, from} = advice(sent)
+        assert.deepEqual([totals.data.from, totals.data.recorded], [from, true])
+        if (scenario === 'heavy') assert.deepEqual([totals.data.days.length, Object.keys(totals.data.days[0].kinds).length], [30, 12])
+        else {
+          assert.deepEqual(totals.data.days.map(row => [row.day - first, row.kinds]), [
+            [0, {Invoices: 1010, Questing: 1500}], [7, {Taxis: -30, VendorRepairs: -40}],
+            [11, {BasicMailReceived: -300, BasicMailSent: -230, Failures: 0, Posting: -10, Trades: 65}],
+            [12, {LootContainers: 15, TrainingCosts: -5, Vendoring: 80}]])
+          const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+          assert.deepEqual(local.sections.ledgerDays.data, totals.data)
+          assert.equal(local.recipes[key], undefined)
+          const saved = {characters: [{id: 'fixture', context: {saved_at: {ledger: new Date(eventTime * 1000).toISOString()},
+            ledger: {entries: [], daily: {}, observed_from: from, unreadable_archives: 0}}}]}
+          const income = contextQuery(saved, live, 'income', {lang: 'en'}, eventTime + 60)
+          assert.deepEqual([income.status, income.net_copper, income.repair_cost_copper, income.taxi_cost_copper, income.sessions],
+            ['known', 2055, 40, 30, null])
+        }
       }
       if (scenario === 'deaths') {
         const carrier = requests['/live'].characters.fixture.recipes['!FLK2:deaths'.padEnd(121, '_')]

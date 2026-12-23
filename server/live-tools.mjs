@@ -283,6 +283,7 @@ const addonUpdates = [
   ['0.4.58', 'a separate record for each character that shares a first name'],
   ['0.4.59', 'saved data for characters that share a first name'],
   ['0.4.60', 'recipe lists sent again at login, bank item names, item quality, unspent talents and rested XP'],
+  ['0.4.61', 'daily gold totals from Journalator'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -989,7 +990,9 @@ function myAuctions(live, snapshot, args, now, db) {
         warnings: warnings(r.item, quote)}
     })
   })
-  return {character: id, feed: feedStatus(live, c, now), listings,
+  return {character: id, feed: feedStatus(live, c, now),
+    ...(Object.keys(houses).length ? {listings} : {status: 'unknown', listings: null,
+      why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.'}),
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
     pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
@@ -999,7 +1002,7 @@ function myAuctions(live, snapshot, args, now, db) {
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
     accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
       [item, rows.filter(([at]) => at >= since && at <= now).reduce((sum, row) => sum + row[2], 0)]).filter(([, units]) => units)),
-    recentPostings: recentPostings(postings, pricedHouses, results, since, now, name),
+    recentPostings: !snapshot?.auctionPostings?.[snapChar?.postingAccount] ? null : recentPostings(postings, pricedHouses, results, since, now, name),
     ...(listings.length ? {depositNote: depositNote + ' Estimates use the lot size. Remaining time does not identify the original posting duration.'} : {}),
     sellGuidance,
     notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the number the addon stored and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through uses resolved units. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
@@ -1595,7 +1598,8 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const list = (book, house) => {
     const market = byHouse.get(house)
     const keys = new Set([...Object.keys(book), ...(market && market.selection !== 'assumed' ? Object.keys(market.current) : [])])
-    if (!keys.size) return {status: 'unknown', items: []}
+    // Without one vendor price for a listed item, nothing was compared, so 0 found would be a guess.
+    if (![...keys].some(key => facts[key]?.sell != null)) return {status: 'unknown', items: []}
     const items = []
     let gone = 0
     for (const key of keys) {
@@ -1647,14 +1651,20 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   const flips = crossHouseFlips({items, quotes, assess, facts, cash: characterCash(snapshot, snapChar, c)[0], changedOn, consumable, name: itemName, now,
     regionPerDay: item => reference?.soldPerDay(item, true)})
+  // An empty result is an answer only when both houses had prices to compare.
+  const unpriced = ['faction', 'neutral'].filter(house => !Object.keys(scans.books[house]).length && !byHouse.has(house))
+  if (unpriced.length) Object.assign(flips, {crossHouse: null,
+    crossHouseResult: `Unknown. A cross-house flip needs prices from both houses. No prices for: ${unpriced.join(', ')}.`})
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db, null, news)
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents, warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
+  // A recipe held back for a changed ingredient was checked. One without a single cost was not.
+  const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
   return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
     sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
-    ...flips, craftAndVendor: crafts,
+    ...flips, craftAndVendor: uncosted ? null : crafts,
     ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
     directionNote: 'Use buyHouse and sellHouse as shown. Ask which direction only if the player did not specify it. Never swap the houses.',

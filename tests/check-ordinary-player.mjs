@@ -130,7 +130,9 @@ function sequence(seed) {
   return ops
 }
 
-const clean = value => JSON.parse(JSON.stringify(value, (key, entry) => key.startsWith('!FLK2:owner') ? undefined : entry))
+const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
+  // Setup advice may be reworded between releases. The observations may not change.
+  key.startsWith('!FLK2:owner') || ['why', 'addonHint'].includes(key) ? undefined : entry))
 test('random play of one character is stored, answered and accepted exactly as in the last release', async () => {
   let accepted = 0, rejected = 0, conflicts = 0
   const seeds = Number(process.env.ORDINARY_SEEDS ?? 100), first = Number(process.env.ORDINARY_FIRST ?? 1)

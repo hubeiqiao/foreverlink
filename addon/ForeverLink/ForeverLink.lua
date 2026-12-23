@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.60"
+local VERSION = "0.4.61"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -219,7 +219,7 @@ local supplementFields = {
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
-  owner = {"token", "since", "siblings", "open"},
+  owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
 }
 local packSupplement
 do
@@ -294,7 +294,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -306,7 +306,8 @@ local function supplement(kind, payload, now, targets)
     if not next(extra) then return end
     packSupplement(key, extra)
     if not next(extra) then return end
-  elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice" then
+  elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice"
+    and key ~= "ledgerDays" then
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
@@ -316,7 +317,7 @@ local function supplement(kind, payload, now, targets)
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
-    or key == "bankNames" or key == "equipQuality"
+    or key == "bankNames" or key == "equipQuality" or key == "ledgerDays"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -4283,6 +4284,172 @@ local function fullSync(skipAchievements)
   if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
 end
 
+-- Daily gold totals from Journalator, for helpers that cannot match its rows to a character. Its newest store is an
+-- open table. Older stores are compressed: each one inside the window is unpacked once, seconds apart and never in
+-- combat, and only its daily sums are kept. A single row, item or name is never sent.
+-- Do not hook Journalator.AddToLogs. Auctionator's event bus knows it as a sender and rejects a wrapped function.
+-- A function, not a block: the file is at Lua's limit of 200 locals.
+frame.readJournalator = (function()
+  local DAY, WINDOW, MAX_STORE = 86400, 30, 400000
+  local RULESETS = { pvp = true, pve = true, rp = true, rppvp = true, hc = true }
+  local reading, failed = false, {}
+  local function number(v)
+    if type(v) ~= "number" or (issecretvalue and issecretvalue(v)) or v ~= v or v == math.huge or v == -math.huge then return 0 end
+    return v
+  end
+  local function plain(v) return (v:gsub("[%s'%-]", "")):lower() end
+  local function paid(row) return -number(row.money) end
+  local function looted(row) return type(row.money) == "number" and number(row.money) or nil end
+  -- The kinds and signs of ledger_entry in companion/character_context.py.
+  local cash = {
+    Questing = function(row) return number(row.rewardMoney) - number(row.requiredMoney) end,
+    Looting = looted, LootContainers = looted,
+    Vendoring = function(row)
+      local count = number(row.count) ~= 0 and number(row.count) or number(row.quantity)
+      return number(row.unitPrice) * count * (row.vendorType == "sell" and 1 or -1)
+    end,
+    Invoices = function(row)
+      if type(row.value) ~= "number" then return end
+      if row.invoiceType == "seller" then return number(row.value) + number(row.deposit) - number(row.consignment) end
+      if row.invoiceType == "buyer" then return -number(row.value) end
+    end,
+    Posting = function(row) return -number(row.deposit) end,
+    Failures = function() return 0 end, -- the deposit was already paid when posted
+    Repairing = paid, VendorRepairs = paid, Taxis = paid, Training = paid, TrainingCosts = paid,
+    Trades = function(row) return number(row.moneyIn) - number(row.moneyOut) end,
+    BasicMailSent = function(row) return -number(row.money) - number(row.sendCost) end,
+    BasicMailReceived = function(row) return number(row.money) - number(row.cod) end,
+  }
+
+  -- Journalator writes the full name, and the ruleset or the realm group as the realm.
+  local function isMine(source, name, surname, group)
+    if type(source) ~= "table" or not isPlainString(source.character) or not isPlainString(source.realm) then return false end
+    local first, rest = source.character:match("^([^%s%-]+)[%s%-]+(.+)$")
+    local realm = plain(source.realm)
+    if first then return first == name and plain(rest) == surname and (RULESETS[realm] or realm == group or realm == surname) or false end
+    return source.character == name and realm == surname
+  end
+
+  local function count(store, first, now, name, surname, group)
+    local out, known = { days = {} }, {}
+    for kind, rows in pairs(store) do
+      local value = cash[kind]
+      for _, row in ipairs(value and type(rows) == "table" and rows or {}) do
+        local source = row.source
+        if source ~= nil and known[source] == nil then known[source] = isMine(source, name, surname, group) end
+        local at = number(row.time)
+        local copper = source ~= nil and known[source] and at > 0 and at <= now and value(row)
+        if copper then
+          out.seen = true
+          local day = math.floor(at / DAY) -- UTC, like the helper and the server
+          if day >= first then
+            local sums = out.days[day] or {}
+            out.days[day] = sums
+            sums[kind] = (sums[kind] or 0) + math.floor(copper + 0.5)
+          end
+        end
+      end
+    end
+    return out
+  end
+
+  -- Totals are kept per store and replaced as a whole, so no row can count twice.
+  local function scan(now, unpackOne)
+    local journal, times = rawget(_G, "Journalator"), {}
+    local logs, archive = journal.State.Logs, journal.State.Archive
+    for i, at in ipairs(JOURNALATOR_ARCHIVE_TIMES) do times[i] = at end
+    assert(type(logs) == "table" and #times > 0)
+    table.sort(times)
+    local name, surname = UnitFullName("player")
+    if not isPlainString(name) or not isPlainString(surname) or surname == "" then return nil, true end
+    surname = plain(surname)
+    local group, first = plain(GetRealmName() or ""), math.floor(now / DAY) - WINDOW + 1
+    local saved, who = chardb.journalator, characterKey()
+    -- A copied character folder brings another character's totals along.
+    if type(saved) ~= "table" or saved.owner ~= who or type(saved.stores) ~= "table" then saved = { owner = who, stores = {} } end
+    chardb.journalator = saved
+    local kept, from, more = {}, nil, false
+    for i = #times, 1, -1 do
+      local start = times[i]
+      local row = saved.stores[start]
+      if i == #times then row = count(logs, first, now, name, surname, group)
+      elseif not (row and row.done) then
+        row = nil
+        if not unpackOne then more = unpackOne == nil break end
+        if failed[start] then break end
+        unpackOne = nil
+        local ok, image = pcall(function()
+          local data = JOURNALATOR_ARCHIVE.stores.SometimesLocked[journal.Constants.STORE_PREFIX .. start].data
+          assert(type(data) == "table" or #data <= MAX_STORE)
+          return type(data) == "table" and data or archive:DeArchive(data)
+        end)
+        if ok then ok, row = pcall(count, image, first, now, name, surname, group) end
+        if not ok then failed[start] = true break end
+        row.done = true
+      end
+      kept[start], from = row, start
+      if start <= first * DAY then break end
+    end
+    -- Stores inside the window that this pass did not reach keep what an earlier session read.
+    for start, row in pairs(saved.stores) do
+      if row.done and start < from and from > first * DAY then kept[start] = row end
+    end
+    saved.stores = kept
+
+    local days, names, last = {}, {}, first - 1
+    for start, row in pairs(kept) do
+      if row.seen then saved.seen = true end
+      for day, sums in pairs(start >= from and row.days or {}) do
+        if day >= first then
+          last = math.max(last, day)
+          days[day] = days[day] or {}
+          for kind, copper in pairs(sums) do
+            days[day][kind], names[kind] = (days[day][kind] or 0) + copper, true
+          end
+        end
+      end
+    end
+    local payload = { from = math.max(from, first * DAY), recorded = saved.seen or false }
+    if last < first then return payload, more end
+    local kinds = {}
+    for kind in pairs(names) do kinds[#kinds + 1] = kind end
+    table.sort(kinds)
+    while not days[first] do first = first + 1 end
+    -- One text for all days: ";" starts the next day and "," the next kind. Empty means that nothing was recorded.
+    local rows = {}
+    for day = first, last do
+      local cells = {}
+      for i, kind in ipairs(kinds) do cells[i] = days[day] and days[day][kind] and string.format("%.0f", days[day][kind]) or "" end
+      rows[#rows + 1] = table.concat(cells, ","):gsub(",+$", "")
+    end
+    local text = table.concat(rows, ";")
+    while #text > 3300 do
+      first = first + 1
+      text, payload.from = text:match("^[^;]*;(.*)$"), first * DAY
+    end
+    payload.kinds, payload.first, payload.days = table.concat(kinds, ","), first, text
+    return payload, more
+  end
+
+  return function(leaving)
+    if type(rawget(_G, "Journalator")) ~= "table" or (reading and not leaving) then return end
+    reading = true
+    local tries = 0
+    local function step()
+      tries = tries + 1
+      local ok, payload, more = pcall(scan, time(), not leaving and not api(InCombatLockdown))
+      if ok and more and not leaving and tries < 60 then C_Timer.After(5, step) return end
+      reading = false
+      if ok and not payload then return end
+      local body = ok and json(payload) or "unavailable"
+      if lastHash.ledgerDays == body then return end
+      lastHash.ledgerDays = body
+      supplement(ok and "ledgerDays" or "ledgerDays.unavailable", ok and payload or {}, time(), activeSinks())
+    end
+    step()
+  end
+end)()
+
 -- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
 local function lootPattern(template, token, capture)
   if type(template) ~= "string" then return end
@@ -4439,6 +4606,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       beating = true
       C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
       C_Timer.NewTicker(10, posTick)
+      C_Timer.After(8, function() frame.readJournalator() end)
+      C_Timer.NewTicker(300, function() frame.readJournalator() end)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
     achievementCombat = true
@@ -4581,6 +4750,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         pcall(crafting.collect, true)
       end
       pcall(auctionScan.logout)
+      pcall(frame.readJournalator, true)
     end
   else
     local kind = events[event]

@@ -131,7 +131,7 @@ test('missing key ownership in a raid comparison and saved but empty sources giv
   installStep(raid.addonHint, 'Syndicator')
   char.context.saved_at = {bindings: at, attune: at, ledger: at, nit: at}
   for (const [view, action] of [['raid_ready', /bank and mailbox/], ['attunements', /Open Attune/],
-    ['income', /transaction/], ['net_worth', /bank and mailbox/]]) {
+    ['income', /vendor/], ['net_worth', /bank and mailbox/]]) {
     const result = read(view)
     assert.match(result.addonHint.step, action)
     for (const hint of [result.addonHint, ...(result.additionalAddonHints ?? [])]) {
@@ -191,7 +191,7 @@ test('sources and status group every supported reader by evidence, including hos
   assert.ok(summary.detected.DungeonsForeverPvP)
   assert.ok(summary.detected.AtlasLootClassic_DungeonsAndRaids)
 })
-test('no install on observed prices, an unlisted item, ambiguous input, or an absent companion snapshot', () => {
+test('no install on observed prices, an unlisted item, ambiguous input, and only a check without a companion snapshot', () => {
   const {read, input, scan, seen} = sample()
   seen('Auctionator')
   seen('Questie')
@@ -202,7 +202,8 @@ test('no install on observed prices, an unlisted item, ambiguous input, or an ab
     assert.equal(read(name, args).addonHint, undefined, name)
   }
   input.snapshot = null
-  assert.equal(read('quests').addonHint, undefined)
+  // Without a save, whether Questie is installed is unknown, so the hint must not claim it is missing.
+  assert.equal(read('quests').addonHint.action, 'check')
   assert.equal(read('whoami').sources.optionalAddons.missing, undefined)
 })
 

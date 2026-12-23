@@ -220,7 +220,8 @@ function addObservationTimes(out, input, owner, now, name, args) {
 export function reportSaveWait(feed, armoryOnly) {
   if (feed?.status !== 'no_live_data') return
   if (armoryOnly) feed.connectionMode = 'armory_only'
-  const mode = armoryOnly ? 'This Armory-only connection cannot receive uploads. Reconnect through companion approval to sync your game. ' : ''
+  const mode = armoryOnly ? 'This Armory-only connection cannot receive uploads. To sync your game, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. ' +
+    'Then reconnect through companion approval: click Connect in your AI app and choose Approve on this computer. Log in and type /reload. If that is done and data is still missing: ' : ''
   feed.explain = mode + 'If companion.log repeats NoCharacterSave, check account approval and the save location. ' +
     'Log in with ForeverLink enabled and type /reload. On Windows or macOS, check which account folder just updated ' +
     '_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua. ' +

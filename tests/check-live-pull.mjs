@@ -7,7 +7,7 @@ test('advertised views, defaults and cached aliases use the resolved live pull p
   const resolve = (name, args = {}) => needsLivePull(resolveTool(name, args), args)
   const immediate = {
     character: ['armory'], journal: ['attunements', 'news'],
-    economy: ['income', 'price', 'history', 'listings', 'flips'],
+    economy: ['price', 'history', 'listings', 'flips'],
     activity: ['farm', 'dungeon'],
   }
   for (const {name, inputSchema} of tools) {

@@ -5,6 +5,7 @@ import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
+import {ownCounts} from './context-tools.mjs'
 import {reviewFight, reviewGroup} from './combat-review.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
@@ -154,6 +155,7 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
   const hunter = typeof job === 'string' && job.toUpperCase() === 'HUNTER'
   const catalog = hunter ? snapshot?.knowledge?.spells || [] : []
   const rotations = snapshot?.knowledge?.rotations || {}
+  const unchecked = hunter && !Object.keys(rotations).length
   const families = new Map(), labels = new Map()
   for (const family of catalog) {
     for (const id of family.ids) families.set(id, family)
@@ -231,11 +233,11 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
     learned: known.size, occupiedSlots: bars.length, macroCount: macros?.length ?? null,
     ...(hunter && known.has(75) ? {autoShot: {bound: using.has(75), triggeredByBoundShot}} : {}),
     ...(hunter ? {} : {classNote: 'Missing and unlearned ability checks cover Hunters only. Action bars, macros and ranks are audited for every class.'}),
-    missing: offBars.filter(id => !casts.has(id)).map(spellRow).slice(0, 20),
+    missing: unchecked && !offBars.length ? null : offBars.filter(id => !casts.has(id)).map(spellRow).slice(0, 20),
     ...(castAnyway.length ? {castRecentlyButNotSeenOnBars: castAnyway,
       castRecentlyNote: 'The player cast these in recorded fights, so they are bound somewhere this capture cannot see, such as an unresolved macro. ' +
         'They are not missing. lastCastAt is the end of the newest fight that used the spell.'} : {}),
-    unlearned: [...recommended].filter(id => families.has(id) && !known.has(id) && !casts.has(id))
+    unlearned: hunter && !catalog.length ? null : [...recommended].filter(id => families.has(id) && !known.has(id) && !casts.has(id))
       .map(id => ({id, ...classicOrigin, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
     lowerRank: lowerRank.slice(0, 20), unknownMacroSpells: unknownMacroSpells.slice(0, 20),
   }
@@ -331,9 +333,9 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
   const lockouts = c?.sections?.lockouts
-  const bindings = char?.context?.bindings
+  const bindings = char?.context?.bindings, own = ownCounts(snapshot, char, c, now)
   const owned = item => bindings?.[item] ? Object.values(bindings[item])
-    .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : null
+    .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : own(item)
   const level = c?.sections?.player?.data?.level ?? char?.level ?? null
   const raids = foreverRaids.map(raid => ({
     ...raidSummary(raid, now, owned), meets_level: level == null || raid.level == null ? null : level >= raid.level,

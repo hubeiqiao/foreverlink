@@ -153,7 +153,6 @@ function place(db, ref, L) {
   return out.slice(0, 4)
 }
 
-const questDbHelp = 'Check that Questie for Forever is installed and enabled. Run /reload in game, then check character sources for QuestieDB after the next sync.'
 const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
 const logProgress = q => ({...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}),
   progress: (q.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))})
@@ -184,10 +183,10 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const partial = !hasQuestDb && !numeric && term && !exact ? active.filter(q => q.title?.toLowerCase().includes(term)) : []
   const logged = exact ?? (partial.length === 1 ? partial[0] : null)
   if (!logged && !hasQuestDb) {
-    const reason = 'QuestieDB chain data is unavailable. ' + (partial.length > 1
-      ? 'Several quests in the live log match. Pick an exact title or quest ID. '
-      : 'Use an exact title or quest ID from the live log. For the full log, call journal with view quests. ')
-    return {character: id, status: 'unknown', reason: reason + questDbHelp,
+    const reason = (partial.length > 1
+      ? 'Several quests in the live log match. Pick an exact title or quest ID.'
+      : 'Use an exact title or quest ID from the live log. For the full log, call journal with view quests.')
+    return {character: id, status: 'unknown', reason,
       ...(logSec ? {sources: {questLog: {from: 'ForeverLink live quest log', eventTime: logSec.eventTime
         ? new Date(logSec.eventTime * 1000).toISOString() : null}}, activeQuests: (partial.length ? partial : active).slice(0, 5)
         .map(q => ({quest: q.id, name: q.title, state: logState(q), ...logProgress(q)}))} : {})}
@@ -370,16 +369,20 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   return {
     character: id, level: me.level, target: {quest: target, name: steps.find(s => s.quest === target)?.name ?? L.name(Q[target])},
     ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: L.name(Q[q]), level: Q[q].l}))} : {}),
-    doneCount: steps.filter(s => s.state === 'done').length, stepCount: steps.length,
+    // A step nobody observed is not an unfinished step, and one logged quest is not the length of its chain.
+    doneCount: (logOnly && !hasQuestDb) || (!completionObserved && steps.some(s => ['unknown', 'offer_unknown'].includes(s.state))) ? null
+      : steps.filter(s => s.state === 'done').length,
+    stepCount: logOnly && !hasQuestDb ? null : steps.length,
     ...(weeklyRotation ? {weeklyRotation} : {}),
     next: focus, steps,
     sources: {
-      completed: {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
+      completed: !completionObserved ? {status: 'unknown', from: 'Questie completed-quest history', savedAt: null}
+        : {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', note: 'No live quest log yet, so in-log quests show as available or locked.'},
       chain: logOnly ? {from: 'ForeverLink live quest log', note: hasQuestDb
         ? 'QuestieDB has no entry for this quest. Prerequisites, follow-ups and coordinates are unavailable.'
-        : 'QuestieDB chain data is unavailable. This is progress for the active quest. ' + questDbHelp}
+        : 'QuestieDB chain data is unavailable. This is progress for the active quest.'}
         : {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
       offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
         note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite. For rotating weeklies, not_offered_this_week and offer_unknown mean the quest cannot be suggested this week.'}

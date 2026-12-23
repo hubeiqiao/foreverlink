@@ -633,8 +633,9 @@ export function priceSources(snapshots, scanAt, now, {requested = false, late = 
     const why = snapshot?.selection === 'assumed' ? 'One full scan identifies your house. Hourly snapshots then replace scans.'
       : fresh ? null
       : late && !snapshot ? 'The hourly snapshot did not arrive in time. Ask again in a minute before scanning.'
-      : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. A full scan gives prices sooner.'
-      : 'Nothing under 3 hours old. A full scan would refresh it.'
+      : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. An Auctionator full scan gives prices sooner.'
+      : !at ? 'No full scan of this house has arrived. Scan with Auctionator, then close the window.'
+      : 'Nothing under 3 hours old. An Auctionator full scan would refresh it.'
     return {house, used, as_of: at ? new Date(at).toISOString() : null, ageHours: at ? round((now - at) / AUCTION_HOUR) : null,
       ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !(late && !snapshot)), ...(why ? {why} : {})}
   })

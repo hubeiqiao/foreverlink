@@ -138,7 +138,8 @@ function standaloneQuestThroughJournal() {
     assert.equal(uncatalogued.steps[0].state, 'ready_to_turn_in')
     assert.deepEqual(uncatalogued.next[0].progress, [{text: 'Report collected', done: true, have: 1, need: 1}])
     assert.doesNotMatch(uncatalogued.sources.chain.note, /update|download|upgrade/i)
-    assert.match(uncatalogued.sources.chain.note, /Questie.*sync/i)
+    assert.match(uncatalogued.reason, /Questie is installed.*Enable QuestieDB/)
+    assert.equal(uncatalogued.stepCount, null)
   }
   const partial = {view: 'chain', quest: 'dispatch'}
   const withoutDb = args => executeTool(resolveTool('journal', args), args, {owner, snapshot, live: journal, db: null})

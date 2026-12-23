@@ -237,7 +237,7 @@ const sections = {
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
-  equip: equipment, repair, gearAdvice,
+  equip: equipment, repair, gearAdvice, ledgerDays,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
       overkill: number, hp: number}))}))}),
@@ -439,6 +439,22 @@ export const raidRecord = e => {
     },
   }
 }
+// Income and costs by UTC day and Journalator kind, summed by the addon for this character only. One bad value makes
+// every total wrong, so nothing is kept in part. The kinds are those of ledger_entry in companion/character_context.py.
+const ledgerKinds = new Set(['Questing', 'Looting', 'LootContainers', 'Vendoring', 'Invoices', 'Posting', 'Failures', 'Repairing',
+  'VendorRepairs', 'Taxis', 'Training', 'TrainingCosts', 'Trades', 'BasicMailSent', 'BasicMailReceived'])
+function ledgerDays(value) {
+  const {from, recorded, days} = value ?? {}
+  if (!positive(from) || typeof recorded !== 'boolean' || !Array.isArray(days) || days.length > 31 || (days.length && !recorded)) return
+  const clean = []
+  for (const row of days) {
+    const kinds = Object.entries(record(row?.kinds) ? row.kinds : {})
+    if (!positive(row?.day) || row.day <= (clean.at(-1)?.day ?? 0) || row.day > (clean[0]?.day ?? row.day) + 30 || !kinds.length ||
+      !kinds.every(([kind, copper]) => ledgerKinds.has(kind) && Number.isSafeInteger(copper))) return
+    clean.push({day: row.day, kinds: Object.fromEntries(kinds)})
+  }
+  return {from, recorded, days: clean}
+}
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const supplementPrefix = '!FLK1:'
@@ -481,12 +497,13 @@ const supplements = {
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
+  ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
-  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality'])
+  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip'}
 // Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).
@@ -526,6 +543,14 @@ function unpackSupplement(kind, data) {
   } else if (kind === 'bankNames') {
     const names = typeof data.itemNames === 'string' ? data.itemNames.split('|') : []
     data.itemNames = Object.fromEntries(names.map(entry => /^(\d+) (.+)$/s.exec(entry)?.slice(1)).filter(Boolean))
+  } else if (kind === 'ledgerDays') {
+    // ";" starts the next day and "," the next kind. An empty cell has no entry.
+    const kinds = typeof data.kinds === 'string' ? data.kinds.split(',') : []
+    const rows = typeof data.days === 'string' ? data.days.split(';').map(row => row.split(',')) : data.days === undefined ? [] : null
+    const valid = rows?.every(row => row.length <= kinds.length && row.every(cell => /^(?:-?\d{1,15})?$/.test(cell))) &&
+      new Set(kinds).size === kinds.length
+    data.days = valid ? rows.map((row, i) => ({day: data.first + i,
+      kinds: Object.fromEntries(row.flatMap((cell, k) => cell ? [[kinds[k], Number(cell)]] : []))})).filter(row => Object.keys(row.kinds).length) : null
   } else if (kind === 'hello') {
     const bits = data.caps
     const keys = bits?.length === legacyCapKeys.length ? legacyCapKeys : capKeys

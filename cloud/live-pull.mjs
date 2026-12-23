@@ -21,7 +21,8 @@ const livePull = new Map(Object.entries({
   gear_upgrades: true,
   upgrade_per_gold: true,
   net_worth: true,
-  income: false,
+  // The addon sends its daily totals from Journalator with the live capture.
+  income: true,
   price: false,
   price_history: false,
   my_auctions: false,

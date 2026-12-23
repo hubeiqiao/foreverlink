@@ -452,11 +452,8 @@ test('Without a gear catalog, recorded equipment is known and the upgrade gap is
   assert.equal(out.status, 'known')
   assert.equal(out.reason, undefined)
   assert.equal(out.upgradeStatus, 'unknown')
-  assert.match(out.upgradeReason, /gear catalog/i)
-  assert.match(out.upgradeReason, /DungeonsForeverGear/)
+  assert.match(out.upgradeReason, /need the DungeonsForever \(DungeonsForeverGear\) addon, installed and enabled/)
   assert.doesNotMatch(out.upgradeReason, /does not load/)
-  assert.match(out.upgradeReason, /by design/)
-  assert.match(out.upgradeReason, /not a setup or sync problem/)
   assert.deepEqual(out.slots.map(s => s.slot), ['neck', 'wrist', 'finger'])
   assert.equal(out.slots.find(s => s.slot === 'finger').current.length, 2)
   // Neither equipment nor a catalog: still unknown.

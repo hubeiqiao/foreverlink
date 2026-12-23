@@ -6,10 +6,10 @@ import {byteLimit, uploadLimit, socketLiveLimit} from '../cloud/protocol.mjs'
 const capture = (mode, scenario = 'heavy') => execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario, mode],
   {encoding: 'utf8'})
 const log = capture('normal')
-const full = log.trimEnd().split('\nBATCH\n').map(block => block.split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line)))
-assert.equal(full.length, 13)
+const captured = log.trimEnd().split('\nBATCH\n').map(block => block.split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line)))
+assert.equal(captured.length, 13)
 const sizes = {}, expected = {}, native = [], carrier = new Map()
-for (const batch of full) {
+for (const batch of captured) {
   const lines = []
   native.push(lines)
   for (const line of batch) {
@@ -50,6 +50,10 @@ console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
 // Keep the existing 11-key socket budget independently enforced. Each pull repeats the
 // whole recipes dictionary, even when the addon only emitted gear advice once. Bank names and equipped
 // item quality add at most 3 KiB to each full snapshot of this worst case.
+// The daily totals from Journalator have a budget of their own, so the older limits below keep their meaning.
+const journalator = captured
+const full = journalator.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:ledgerDays')))
+assert.ok(sizes.ledgerDays.bytes < 3 * 1024, 'thirty full days with twelve kinds each')
 const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
 // Add only the last complete addon carrier to the heavy login. A single log
 // write is repeated in all thirteen full snapshots by the released uploaders.
@@ -70,7 +74,7 @@ function withTimers(mode, scenario, minBytes) {
 const ordinary = withTimers('capture', 'craft-cooldowns', 780)
 const near = withTimers('near', 'craft-scale', 16000)
 for (const tag of ['v0.4.25', 'v0.4.31']) {
-  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, ordinary, near}))
+  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, journalator, ordinary, near}))
   console.log(tag, JSON.stringify(cost))
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
@@ -79,6 +83,11 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
     assert.ok(cost.withoutGear[i].socket - cost.native[i].socket < 384 * 1024, '13 pulls without gear')
     assert.ok(row.socket - cost.withoutGear[i].socket < 56 * 1024, 'gear overhead across 13 pulls')
     assert.ok(row.maxSocket < socketLiveLimit)
+    const ledger = cost.journalator[i]
+    assert.equal(ledger.requests, row.requests)
+    assert.ok(ledger.maxSocket < socketLiveLimit)
+    assert.ok(ledger.socket - row.socket < 48 * 1024, 'daily totals across 13 pulls')
+    assert.ok(ledger.bytes - row.bytes < 24 * 1024, 'daily totals over HTTP')
     for (const [name, socketKiB, warmKiB, coldKiB] of [['ordinary', 18, 5, 7], ['near', 220, 24, 44]]) {
       const withTimers = cost[name][i]
       const delta = withTimers.socket - row.socket
@@ -89,7 +98,7 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
     }
   }
 }
-assert.ok(bytes < 32 * 1024, 'avoid repeating large compatibility copies')
+assert.ok(bytes - sizes.ledgerDays.bytes < 32 * 1024, 'avoid repeating large compatibility copies')
 // Eight criteria per challenge exceed the 16 KiB allowance. The native list stays intact.
 const overflow = capture('overflow').split('\n')
 const chunks = overflow.filter(line => line.includes(' legacyChallenges '))

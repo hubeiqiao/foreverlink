@@ -4702,7 +4702,7 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   const sources = (await call('character', {view: 'sources'})).structuredContent
   assert.equal(sources.sources.armory.status, 'known')
   assert.equal(sources.sources.addon.status, 'not_connected')
-  assert.match(sources.sources.addon.reason, /run setup with ForeverLink Cloud/)
+  assert.match(sources.sources.addon.reason, /Mac or Windows.*wowforeverlink\.com.*Approve on this computer.*\/reload/)
   const status = (await call('character', {view: 'status'})).structuredContent
   for (const {feed} of [status, sources]) {
     assert.equal(feed.status, 'no_live_data')

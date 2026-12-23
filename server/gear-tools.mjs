@@ -342,8 +342,8 @@ function enchantSummary(items, db, gear, lang, itemName, job, input, now) {
 const UNKNOWN_NOTE = 'Check unknown effects and reagents in game. Unknown prices and missing options are not zero. ' +
   'Options are enchants or scopes for target gear. Costs use copper per craft. A different stat does not prove higher DPS.'
 
-const NO_CATALOG = 'Acquisition suggestions and BiS ranks need a compatible DungeonsForeverGear catalog. ' +
-  'The catalog is optional by design. Its absence alone is not a setup or sync problem. Equipped and owned gear use recorded captures.'
+const NO_CATALOG = 'Upgrade suggestions and BiS ranks need the DungeonsForever (DungeonsForeverGear) addon, installed and enabled. ' +
+  'Equipped and owned gear use recorded captures.'
 
 export const IN_GAME_GEAR = 'DungeonsForeverGear (in game)'
 

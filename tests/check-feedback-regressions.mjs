@@ -317,14 +317,14 @@ test('Income separates a ledger that is missing, empty, another character’s, o
   // Released helpers drop the rows of current Journalator versions. That is an unknown total, never zero.
   const unmatched = income(empty)
   assert.deepEqual([unmatched.status, unmatched.net_copper, unmatched.repair_cost_copper, unmatched.ledger.status], ['unknown', null, null, 'unmatched'])
-  assert.match(unmatched.ledger.detail, /found and read, but no entry was matched.*Journalator’s own window/)
+  assert.match(unmatched.ledger.detail, /found and read.*Journalator’s own window/)
   assert.equal(unmatched.why, 'No Journalator entry was matched to this character. Income is unknown, not zero.')
   assert.doesNotMatch(JSON.stringify(unmatched), /download|update the helper|terminal/i)
   const others = income({...empty, other_entries: 12})
   assert.deepEqual([others.status, others.net_copper, others.ledger.status, others.ledger.otherEntries], ['unknown', null, 'no_entries_for_character', 12])
   const none = income({...empty, other_entries: 0})
   assert.deepEqual([none.status, none.net_copper, none.ledger.status], ['known', 0, 'empty'])
-  assert.equal(income(null, {}).ledger.status, 'not_found')
+  assert.equal(income(null, {}).ledger.status, 'not_installed')
   assert.equal(income({...empty, unreadable_archives: 1}).ledger.status, 'unreadable')
   const row = {t: at - 60, kind: 'Vendoring', gold_copper: 25}
   const known = income({...empty, entries: [row]})

@@ -15,6 +15,7 @@ const iso = value => {
 }
 const chronology = a => a.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))
 const object = v => v && typeof v === 'object' && !Array.isArray(v)
+const reasonText = v => typeof v === 'string' && v.length <= 512 ? v : null
 const token = v => typeof v === 'string' && v.length <= 120 ? v : null
 const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
   (typeof o.from === 'string' && /^(ForeverLink|BagBrother|Questie|DungeonsForever|Journalator)/.test(o.from) ? token(o.from) : null)
@@ -24,10 +25,10 @@ const liveReads = {
   quests: ['quests'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
   craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
-  my_auctions: ['auctions', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults'],
+  my_auctions: ['auctions', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
   loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
-  reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta'],
+  reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta', 'ledgerDays'],
   summary: ['meta'],
   next_steps: ['quests', 'equip', 'rep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
   quest_chain: ['quests', 'pos', 'offers'], dungeon_log: ['player', 'lockouts'],
@@ -333,8 +334,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
     if ((v.why && out.leveling) || !at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
-      stamp.why = token(v.why) || token(v.reason) || (!at ? 'No recorded source timestamp' : NULL_REASON)
-    }
+      // A reason too long to repeat still beats the generic sentence, which would contradict it.
+      stamp.why = reasonText(v.why) || token(v.reason) || (typeof v.reason === 'string' ? 'See reason.' : !at ? 'No recorded source timestamp' : NULL_REASON)
+    } else if (reasonText(v.why)) stamp.why = v.why
     return Object.fromEntries([...entries, ...Object.entries(stamp)])
   }
   const withEvidence = (normalized, rows = evidence.observations) => ({...normalized,

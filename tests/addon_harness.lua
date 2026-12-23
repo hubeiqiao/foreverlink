@@ -993,6 +993,18 @@ local function syntheticGear()
 end
 local bagChanges = 0
 if scenario == "heavy" then
+  -- Thirty busy days of Journalator rows, twelve kinds a day.
+  local logs = {}
+  for i, kind in ipairs({ "BasicMailReceived", "BasicMailSent", "Failures", "Invoices", "LootContainers", "Posting", "Questing", "Taxis",
+    "Trades", "TrainingCosts", "VendorRepairs", "Vendoring" }) do
+    logs[kind] = {}
+    for day = 0, 29 do
+      local copper = 1000 + (day * 7919 + i * 104729) % 200000
+      logs[kind][day + 1] = { time = now - day * 86400, source = { character = "Hunterx Dawnbringer", realm = "PvE" }, money = copper, deposit = copper,
+        rewardMoney = copper, moneyIn = copper, moneyOut = 0, invoiceType = "seller", value = copper, vendorType = "sell", unitPrice = copper, count = 1 }
+    end
+  end
+  Journalator, JOURNALATOR_ARCHIVE_TIMES = { State = { Logs = logs } }, { now - 40 * 86400 }
   DF_NS = syntheticGear()
   -- Six full 20-slot bags, nine 98-slot bank tabs. 19 worn, 11 carried and 30 stored gear items.
   Enum = {BagIndex = {ReagentBag = 5}}
@@ -2236,6 +2248,123 @@ if scenario == "heavy" then
     drain()
   end
   io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "journalator" then
+  -- Synthetic Journalator 173: the newest store is an open table, older ones are text that only DeArchive can read.
+  local DAY, secret = 86400, {}
+  local me, unpacked = { character = "Hunterx Dawnbringer", realm = "PvP" }, {}
+  local function own(day, row) row.source, row.time = row.source or me, now - day * DAY; return row end
+  function InCombatLockdown() return combat end
+  local images = {
+    oldest = { Version = 15, Questing = { own(60, { rewardMoney = 7777 }) } },
+    old = { Version = 15, Questing = { own(12, { rewardMoney = 1500 }), own(40, { rewardMoney = 99999 }) },
+      Invoices = { own(12, { invoiceType = "seller", value = 1000, deposit = 60, consignment = 50, playerName = "PrivateBuyer", itemName = "PrivateItem" }) } },
+    recent = { Version = 15, VendorRepairs = { own(5, { money = 40 }) }, Taxis = { own(5, { money = 30 }) } },
+  }
+  JOURNALATOR_ARCHIVE = { stores = { SometimesLocked = {} } }
+  JOURNALATOR_ARCHIVE_TIMES = { now - 70 * DAY, now - 45 * DAY, now - 8 * DAY, now - 2 * DAY }
+  for i, name in ipairs({ "oldest", "old", "recent", "open" }) do
+    JOURNALATOR_ARCHIVE.stores.SometimesLocked["Logs-" .. JOURNALATOR_ARCHIVE_TIMES[i]] = { data = name }
+  end
+  local logs = { Version = 15, Trades = { own(1, { moneyIn = 80, moneyOut = 15, player = "PrivatePlayer" }) },
+    Posting = { own(1, { deposit = 10 }) }, Failures = { own(1, {}) },
+    BasicMailSent = { own(1, { money = 200, sendCost = 30 }) }, BasicMailReceived = { own(1, { money = 0, cod = 300, sender = "PrivateSender" }) },
+    TrainingCosts = { own(0, { money = 5 }) }, WoWTokens = { own(0, { value = 5 }) },
+    Vendoring = { own(0, { vendorType = "sell", unitPrice = 25, count = 4 }), own(0, { vendorType = "purchase", unitPrice = 10, count = 2 }) },
+    LootContainers = { own(0, { money = 12, items = {} }), own(0, { items = {} }),
+      -- A namesake, the first name alone, another character, an unknown realm and a future row.
+      own(0, { money = 1000000, source = { character = "Hunterx Otherrealm", realm = "PvP" } }),
+      own(0, { money = 1000000, source = { character = "Hunterx", realm = "PvP" } }),
+      own(0, { money = 1000000, source = { character = "Elm Dawnbringer", realm = "PvP" } }),
+      own(0, { money = 1000000, source = { character = "Hunterx Dawnbringer", realm = "Elsewhere" } }),
+      own(-1, { money = 1000000 }),
+      own(0, { money = 3, source = { character = "Hunterx", realm = "Dawnbringer" } }) } }
+  Journalator = { State = { Logs = logs, Archive = { DeArchive = function(_, text)
+    assert(not combat, "unpacked a store in combat")
+    unpacked[#unpacked + 1] = text
+    return assert(images[text])
+  end } }, Constants = { STORE_PREFIX = "Logs-" } }
+  local addToLogs = function() end
+  Journalator.AddToLogs = addToLogs
+  local ticks = {}
+  C_Timer.NewTicker = function(delay, fn) if delay == 300 then ticks[#ticks + 1] = fn end end
+  local function sent()
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:ledgerDays_", 1, true) then records[#records + 1] = parts[seq]:gsub('\\"', '"') end
+      end
+    end
+    return records
+  end
+  local function login()
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, lines, unpacked, ticks = {}, {}, {}, {}
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  end
+  local function tick() lines = {}; for _, fn in ipairs(ticks) do fn() end; drain() end
+  local today = math.floor(now / DAY)
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  login()
+  local records = sent()
+  assert(#records == 1 and #ticks == 1, "one record at login, then a timer")
+  local body = records[1]
+  -- Kinds in order: Failures, Invoices, LootContainers, Posting, Questing, Taxis, Trades, TrainingCosts, VendorRepairs, Vendoring and mail.
+  assert(body:find('"kinds":"BasicMailReceived,BasicMailSent,Failures,Invoices,LootContainers,Posting,Questing,Taxis,Trades,TrainingCosts,VendorRepairs,Vendoring"', 1, true), body)
+  assert(body:find('"first":' .. (today - 12), 1, true) and body:find('"from":' .. (today - 29) * DAY, 1, true) and body:find('"recorded":true', 1, true), body)
+  assert(body:find('"days":",,,1010,,,1500;;;;;;;,,,,,,,-30,,,-40;;;;-300,-230,0,,,-10,,,65;,,,,15,,,,,-5,,80"', 1, true), body)
+  assert(not body:find("Private", 1, true) and #body < 800)
+  -- The store that ended before the window is never opened, and the client's own table was not touched.
+  assert(table.concat(unpacked, ",") == "recent,old" and Journalator.AddToLogs == addToLogs)
+  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
+  tick(); assert(#sent() == 0, "sent unchanged totals again")
+  logs.Vendoring[#logs.Vendoring + 1] = own(0, { vendorType = "sell", unitPrice = 1, count = 7 })
+  tick(); assert(#sent() == 1 and sent()[1]:find(',87"', 1, true))
+  -- A new login unpacks nothing twice and gives the same totals.
+  login(); assert(#unpacked == 0 and #sent() == 1 and sent()[1]:find(',87"', 1, true))
+  -- Journalator starts a new store after 1,500 rows. The closed one is read once more, whole, and replaces its own totals.
+  images.open = { Vendoring = logs.Vendoring, LootContainers = logs.LootContainers, Trades = logs.Trades }
+  JOURNALATOR_ARCHIVE_TIMES[5] = now
+  Journalator.State.Logs = { Taxis = { own(0, { money = 9 }) } }
+  combat = true
+  tick(); assert(#unpacked == 0 and sent()[1]:find('"from":' .. now, 1, true) and sent()[1]:find('"days":"-9"', 1, true))
+  combat = false
+  tick(); assert(table.concat(unpacked, ",") == "open")
+  assert(sent()[1]:find(";,15,,-9,,,87\"", 1, true) and sent()[1]:find('"from":' .. (today - 29) * DAY, 1, true), sent()[1])
+  -- Rows logged in the last minutes leave at logout.
+  Journalator.State.Logs.Taxis[2] = own(0, { money = 1 })
+  lines = {}; fire("PLAYER_LOGOUT"); assert(#sent() == 1 and sent()[1]:find(",-10,", 1, true))
+  -- A folder copied from another character starts over.
+  ForeverLinkCharDB.journalator.owner = "Elm-Dawnbringer"
+  login(); assert(#unpacked == 3)
+  -- A store that cannot be unpacked ends the covered time there. It is not zero.
+  ForeverLinkCharDB, images.recent = {}, nil
+  login(); assert(sent()[1]:find('"from":' .. JOURNALATOR_ARCHIVE_TIMES[4], 1, true), sent()[1])
+  -- Loaded with nothing for this character, then with only rows that are older than the window.
+  ForeverLinkCharDB, JOURNALATOR_ARCHIVE_TIMES = {}, { now - 3 * DAY }
+  Journalator.State.Logs = { Taxis = { own(0, { money = 9, source = { character = "Elm Dawnbringer", realm = "PvP" } }) } }
+  login(); assert(#sent() == 1 and sent()[1]:find('{"from":' .. (now - 3 * DAY) .. ',"recorded":false}', 1, true), sent()[1])
+  Journalator.State.Logs = { Taxis = { own(31, { money = 9 }) } }
+  tick(); assert(sent()[1]:find('"recorded":true}', 1, true), sent()[1])
+  -- A year of long numbers stays under the limit by dropping the oldest days.
+  local full = {}
+  for _, kind in ipairs({ "Questing", "Taxis", "Training", "TrainingCosts", "Repairing", "VendorRepairs", "Trades", "BasicMailSent", "BasicMailReceived", "Posting", "Looting", "LootContainers" }) do
+    full[kind] = {}
+    for day = 0, 60 do full[kind][day + 1] = own(day, { money = 123456789012, moneyIn = 123456789012, rewardMoney = 123456789012, deposit = 123456789012 }) end
+  end
+  Journalator.State.Logs, JOURNALATOR_ARCHIVE_TIMES = full, { now - 60 * DAY }
+  tick(); assert(#sent()[1] < 4096 and sent()[1]:find('"from":', 1, true) and not sent()[1]:find('"name":"false"', 1, true), #sent()[1])
+  -- Unreadable is its own state.
+  Journalator.State.Logs = nil
+  tick(); assert(#sent() == 1 and sent()[1]:find('"name":"false"', 1, true))
+  tick(); assert(#sent() == 0)
+  -- Without Journalator nothing is sent.
+  Journalator = nil
+  login(); assert(#sent() == 0)
   return
 end
 if scenario == "deaths" then

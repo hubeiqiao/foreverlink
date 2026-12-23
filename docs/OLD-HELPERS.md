@@ -278,6 +278,22 @@ fresh `player` record before each `hello`, because Cloud ignores a token older t
 current code, and requires equal answers, storage and refusals. `tests/check-namesake-rollout.mjs` covers the new addon on
 that release and a rollback after two characters were separated.
 
+## Daily gold totals from Journalator
+
+Current Journalator versions save the ruleset (PvP, PvE) as the realm. Released helpers without a Bagnon save drop those
+rows, so the addon counts them itself. The standalone `!FLK2:ledgerDays` record holds `from` (start of the covered time),
+`recorded` (whether any entry of this character was ever read), `kinds` (names separated by commas), `first` (UTC day number)
+and `days`. In `days`, `;` starts the next day and `,` the next kind, and an empty cell has no entry. Kinds and signs are
+those of `ledger_entry` in `companion/character_context.py`. `false` means that Journalator is loaded but unreadable.
+Without Journalator the addon sends nothing.
+
+Journalator keeps its newest store open as a plain table and compresses older ones, at about 1,500 rows each. The addon
+unpacks each older store inside the 30-day window once, five seconds apart and never in combat, and keeps only its daily
+sums in the character's SavedVariables. Totals are replaced per store, so a row cannot count twice. A store that cannot be
+unpacked ends the covered time there. The record is checked at login, every five minutes and at logout, and is sent only
+when it changed. Thirty full days with twelve kinds take less than 3 KiB. The limit is 4 KiB, and the oldest days go first.
+`tests/check-old-helpers.mjs` replays the record through every pinned helper.
+
 ## Profession cooldowns
 
 The addon sends owner observations through the existing General.log `recipes` stream.

@@ -1,6 +1,6 @@
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -46,8 +46,20 @@ export const contextTools = [
 ]
 export const contextToolNames = new Set(contextTools.map(t => t.name))
 
-function countOwned(ctx, id, state) {
-  if (!ctx.bindings || id == null) return null
+// Without Syndicator, count from the bags and bank the ForeverLink addon read. Those captures leave out the
+// key ring, so a key they do not show is unknown, not missing.
+export function ownCounts(snapshot, char, c, now) {
+  const [bags, bank] = ['bags', 'bank'].map(kind => inventoryCapture(snapshot, char, c, kind, now))
+  return (item, key = true) => {
+    const total = (bags?.counts.get(item) ?? 0) + (bank?.counts.get(item) ?? 0)
+    if (key) return total || null
+    return bags && bank && !bank.partial ? total : null
+  }
+}
+
+function countOwned(ctx, id, state, key = true) {
+  if (id == null) return null
+  if (!ctx.bindings) return state ? null : ctx.own?.(id, key) ?? null
   return sum(Object.values(ctx.bindings[id] || {}), counts => state ? counts[state] : sum(Object.values(counts), n => n))
 }
 
@@ -94,22 +106,25 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   const goal = snapshot.goals || {}
   const target = goal.gold_target_copper > 0 ? goal.gold_target_copper : null
   const remaining = target != null && total != null ? Math.max(0, target - total) : null
-  const week = (ctx.ledger?.entries || []).filter(e => e.t > now - 7 * DAY && e.t <= now)
+  const {source, entries, days, daily} = ledgerView({ctx, c, now})
+  const today = Math.floor(now / DAY)
+  const week = days ? days.filter(d => d.day > today - 7).map(d => ({day: d.day, gold_copper: sum(Object.values(d.kinds), n => n)}))
+    : entries.filter(e => e.t > now - 7 * DAY).map(e => ({...e, day: Math.floor(e.t / DAY)}))
   const average = week.length ? sum(week, e => e.gold_copper) / 7 : null
   return {
-    as_of: latest(cashAt, ctx.saved_at?.bindings, ctx.saved_at?.ledger,
+    as_of: latest(cashAt, ctx.saved_at?.bindings, days ? iso(daily.at) : ctx.saved_at?.ledger,
       ...Object.values(active).map(h => iso(h.at))),
     cash_copper: copper(cash), cash_as_of: cashAt, cash_source: cashSource,
     auctions_copper: copper(auctions), ...(unknownLots ? {auctions_unknown_lots: unknownLots,
       auctions_why: 'The stack price of these listings could be per unit or in total, and nothing dated settles it.'} : {}), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
     inventory_copper: inventory, inventory_as_of: ctx.saved_at?.bindings ?? null,
-    inventory: limit(items.sort((a, b) => b.value_copper - a.value_copper), args),
-    unpriced_item_types: unpriced, total_copper: total,
+    inventory: ctx.bindings ? limit(items.sort((a, b) => b.value_copper - a.value_copper), args) : null,
+    unpriced_item_types: ctx.bindings ? unpriced : null, total_copper: total,
     goal: target == null ? null : {target_copper: target, remaining_copper: remaining,
       percent: total == null ? null : Math.round(1000 * total / target) / 10, deadline: goal.deadline ?? null,
       avg_daily_net_copper: copper(average), eta_days: remaining === 0 ? 0
-        : remaining != null && average > 0 && !ctx.ledger.unreadable_archives ? Math.round(remaining / average * 100) / 100 : null,
-      ledger_days_with_events: new Set(week.map(e => Math.floor(e.t / DAY))).size},
+        : remaining != null && average > 0 && (days || !ctx.ledger.unreadable_archives) ? Math.round(remaining / average * 100) / 100 : null,
+      ledger_days_with_events: source || week.length ? new Set(week.map(e => e.day)).size : null},
     notes: 'Estimated subtotal uses known components. Auction values are gross asking prices. Inventory includes only explicitly unbound stacks with a price. ETA divides observed seven-day net by seven.',
   }
 }
@@ -123,28 +138,76 @@ function runWindow(runs, now) {
     : times.length < WINDOW_LIMIT ? 0 : Math.ceil((times.at(-WINDOW_LIMIT) + HOUR - now) / 60)}
 }
 
-const ledgerReason = {unreadable: 'Part of the Journalator archive could not be read.', not_found: 'No Journalator save was found.',
-  no_entries_for_character: 'Journalator has no recent entries for this character.', empty: 'Journalator has no entries from the last 30 days.',
+// First addon release that sends its own daily totals from Journalator.
+const DAILY_TOTALS_ADDON = '0.4.61'
+const LEDGER_SOURCE = {helper: 'Journalator entries read by the ForeverLink helper', addon: 'Journalator daily totals from the ForeverLink addon'}
+const ledgerReason = {unreadable: 'Journalator’s records could not be read.', not_installed: 'Income history needs the Journalator addon.',
+  not_saved: 'No saved game data has reached ForeverLink yet.',
+  nothing_recorded: 'Journalator is installed, but it has recorded nothing on this character yet.', no_entries_for_character: 'Journalator has no recent entries for this character.',
+  empty: 'Journalator has no entries from the last 30 days.',
   unmatched: 'No Journalator entry was matched to this character. Income is unknown, not zero.'}
-// Why the ledger gives no total. Current Journalator versions save the ruleset (PvP, PvE) in place of the realm.
-// Helpers without other_entries only know that name from a Bagnon save, so their empty ledger proves nothing.
-function ledgerGap({ledger, saved_at}) {
-  if (ledger?.unreadable_archives) return {status: 'unreadable', detail: 'Part of the saved Journalator archive could not be read, so totals are incomplete.'}
-  if (ledger?.entries?.length) return
-  if (!ledger && !saved_at?.ledger) return {status: 'not_found', detail: 'No Journalator save was found for this WoW account.'}
-  if (ledger?.other_entries > 0) return {status: 'no_entries_for_character', otherEntries: ledger.other_entries,
-    detail: 'Journalator has entries from the last 30 days, but none carry this character’s name.'}
-  if (ledger?.other_entries === 0 || !ledger?.observed_from) return {status: 'empty', detail: 'The Journalator save was read. It has no entries from the last 30 days.'}
-  return {status: 'unmatched', detail: 'The Journalator save was found and read, but no entry was matched to this character, so income is unknown, not zero. ' +
-    'Current Journalator versions label entries with the ruleset (PvP, PvE) instead of the realm, which this capture can miss. ' +
-    'Journalator’s own window has the totals. Activity view farm shows the loot and coin ForeverLink saw itself.'}
+
+// The totals that the addon counted itself. Released helpers cannot match the rows of current Journalator versions.
+function addonLedger(c, now) {
+  const row = c?.sections?.ledgerDays
+  if (!row || !(row.eventTime > now - 30 * DAY) || c.unavailable?.ledgerDays?.eventTime >= row.eventTime) return null
+  const {from, recorded, days} = row.data
+  const first = Math.floor(now / DAY) - 29
+  return {at: row.eventTime, from: Math.max(from, first * DAY), recorded, whole: from <= first * DAY,
+    days: days.filter(d => d.day >= first && d.day * DAY <= now)}
 }
 
-function income({ctx, now, args, db, zh}) {
-  const entries = (ctx.ledger?.entries || []).filter(e => e.t >= now - 30 * DAY && e.t <= now).sort((a, b) => a.t - b.t)
-  const ledgerKnown = !!ctx.ledger && (entries.length > 0 || !!ctx.ledger.observed_from && ctx.ledger.other_entries === 0) &&
-    !ctx.ledger.unreadable_archives
-  const gap = ledgerGap(ctx)
+// One source per answer, never the sum of both. The helper's entries carry more detail, so they win when they are complete.
+export function ledgerView({ctx, c, now}) {
+  const {ledger, saved_at} = ctx
+  const entries = (ledger?.entries || []).filter(e => e.t >= now - 30 * DAY && e.t <= now).sort((a, b) => a.t - b.t)
+  const helper = !!ledger && !ledger.unreadable_archives && (entries.length > 0 || !!ledger.observed_from && ledger.other_entries === 0)
+  const daily = addonLedger(c, now)
+  // A helper can match old rows and drop every newer one. Then the addon has a day that the save should also have.
+  const last = Math.floor((entries.at(-1)?.t ?? 0) / DAY)
+  const saved = Date.parse(saved_at?.ledger) / 1000
+  const missed = daily?.days.some(d => d.day > last && (!entries.length || (d.day + 1) * DAY <= saved))
+  if (helper && !missed) return {source: 'helper', entries, days: null, daily}
+  if (daily && (daily.days.length || daily.recorded || daily.whole)) return {source: 'addon', entries: [], days: daily.days, daily}
+  return {source: null, entries, days: null, daily}
+}
+
+// Why there is no total, or what a total cannot show. The detail adds to ledgerReason and never repeats it.
+// addAddonHints names the addon and carries the in-game step.
+function ledgerNote({ctx, c}, {source, daily}) {
+  const {ledger, saved_at} = ctx
+  const covers = daily && {covers_from: iso(daily.from), covers_until: iso(daily.at)}
+  if (source === 'addon') return {status: daily.days.length ? 'daily_totals' : 'empty', ...covers,
+    detail: (daily.days.length ? '' : 'Journalator was read in the game. That is a measured zero. ') +
+      'The ForeverLink addon added up Journalator’s entries by UTC day and type. Daily totals cannot show play sessions, items, single transactions or income per dungeon run.' +
+      (daily.whole ? '' : ' Days before covers_from are not included.')}
+  if (source === 'helper') return ledger.entries?.length ? undefined
+    : {status: 'empty', detail: 'The Journalator save was read. That is a measured zero.'}
+  if (daily) return {status: 'nothing_recorded', ...covers,
+    detail: 'It counts from the first sale, loot or cost.'}
+  if (c?.unavailable?.ledgerDays) return {status: 'unreadable', detail: 'Journalator is running. Income is unknown, not zero. Journalator’s own window has the totals.'}
+  if (ledger?.unreadable_archives) return {status: 'unreadable', detail: 'Part of the saved Journalator archive could not be read, so totals are incomplete.'}
+  if (!saved_at) return {status: 'not_saved', detail: 'Type /reload in game, then ask again.'}
+  if (!ledger && !saved_at.ledger) return {status: 'not_installed', detail: 'Journalator records only while it is enabled, so earlier income cannot be recovered.'}
+  if (ledger?.other_entries > 0) return {status: 'no_entries_for_character', otherEntries: ledger.other_entries,
+    detail: 'The entries from the last 30 days carry other character names.'}
+  if (!ledger?.observed_from) return {status: 'nothing_recorded', detail: 'It counts from the first sale, loot or cost.'}
+  const version = loadedAddonVersion(c)
+  const current = version && version.localeCompare(DAILY_TOTALS_ADDON, 'en', {numeric: true}) >= 0
+  return {status: 'unmatched', detail: 'The Journalator save was found and read. ' +
+    (current ? 'Log in on this character with Journalator enabled, wait a minute and ask again.'
+      : `Update the ForeverLink addon to ${DAILY_TOTALS_ADDON} or later and log in on this character. It then reads Journalator’s totals in the game, including days already recorded.`) +
+    ' Journalator’s own window also has the totals.'}
+}
+
+function income({ctx, c, now, args, db, zh}) {
+  const view = ledgerView({ctx, c, now})
+  const {entries, days} = view
+  const ledgerKnown = view.source !== null
+  const note = ledgerNote({ctx, c}, view)
+  const ledgerAt = days ? iso(view.daily.at) : ctx.saved_at?.ledger ?? (!ledgerKnown && view.daily ? iso(view.daily.at) : null)
+  // An unreadable archive can still leave some entries.
+  const seen = ledgerKnown || entries.length > 0
   const byKind = {}
   const byDay = new Map()
   const sessions = []
@@ -161,6 +224,10 @@ function income({ctx, now, args, db, zh}) {
     session.net_copper += e.gold_copper
     session.entries++
   }
+  for (const {day, kinds} of days ?? []) {
+    byDay.set(day, {day: iso(day * DAY).slice(0, 10), net_copper: sum(Object.values(kinds), n => n), by_kind: kinds})
+    for (const [kind, copper] of Object.entries(kinds)) byKind[kind] = (byKind[kind] ?? 0) + copper
+  }
 
   const runs = (ctx.runs?.entries || []).filter(r => r.enter >= now - 30 * DAY && r.enter <= now)
     .sort((a, b) => b.enter - a.enter)
@@ -171,16 +238,19 @@ function income({ctx, now, args, db, zh}) {
     if (r) runTotals.set(r, (runTotals.get(r) ?? 0) + e.gold_copper)
   }
   return {
-    as_of: latest(ctx.saved_at?.ledger, ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
-    ledger_as_of: ctx.saved_at?.ledger ?? null, runs_as_of: latest(ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
-    status: ledgerKnown ? 'known' : 'unknown', ...(gap ? {ledger: gap, reason: ledgerReason[gap.status]} : {}), net_copper: ledgerKnown ? sum(entries, e => e.gold_copper) : null,
-    by_kind: byKind, by_day: limit([...byDay.values()].reverse(), args),
-    repair_cost_copper: ledgerKnown ? -(byKind.Repairing ?? 0) - (byKind.VendorRepairs ?? 0) : null,
-    taxi_cost_copper: ledgerKnown ? -(byKind.Taxis ?? 0) : null,
-    sessions: limit(sessions.reverse(), args).map(s => ({...s, start: iso(s.start), end: iso(s.end)})),
-    runs: limit(runs, args).map(r => {
+    as_of: latest(ledgerAt, ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
+    ledger_as_of: ledgerAt, runs_as_of: latest(ctx.saved_at?.runs, ctx.saved_at?.nit, iso(ctx.runs?.owner_observation_at)),
+    status: ledgerKnown ? 'known' : 'unknown', ...(ledgerKnown ? {ledger_source: LEDGER_SOURCE[view.source]} : {}),
+    ...(note ? {ledger: note, ...(ledgerReason[note.status] ? {reason: ledgerReason[note.status]} : {})} : {}),
+    net_copper: ledgerKnown ? sum(Object.values(byKind), n => n) : null,
+    by_kind: seen ? byKind : null, by_day: seen ? limit([...byDay.values()].reverse(), args) : null,
+    repair_cost_copper: ledgerKnown ? 0 - (byKind.Repairing ?? 0) - (byKind.VendorRepairs ?? 0) : null,
+    taxi_cost_copper: ledgerKnown ? 0 - (byKind.Taxis ?? 0) : null,
+    sessions: days || !seen ? null : limit(sessions.reverse(), args).map(s => ({...s, start: iso(s.start), end: iso(s.end)})),
+    // Without a run tracker, visits are unknown. A tracker with no visits is a measured empty list.
+    runs: !ctx.runs ? null : limit(runs, args).map(r => {
       const duration = r.leave <= now && r.leave > r.enter ? r.leave - r.enter : null
-      const covered = ledgerKnown && Number.isFinite(ctx.ledger.observed_from) && ctx.ledger.observed_from <= r.enter
+      const covered = view.source === 'helper' && Number.isFinite(ctx.ledger.observed_from) && ctx.ledger.observed_from <= r.enter
       const net = covered && duration ? (runTotals.get(r) ?? 0) : null
       return {instance: zh ? r.instance : placeName(db, r.instance, r.instanceID, 'instances'), enter: iso(r.enter), leave: iso(r.leave), net_copper: net,
         copper_per_hour: net != null ? copper(net * HOUR / duration) : null}
@@ -229,8 +299,10 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
     .map(r => raidSummary(r, now, item => countOwned(ctx, item)))
   return {as_of: latest(ctx.saved_at?.attune, ctx.saved_at?.bindings),
     attune_as_of: ctx.saved_at?.attune ?? null, inventory_as_of: ctx.saved_at?.bindings ?? null,
-    status: raidAccess.length || list.length ? 'known' : 'unknown', count: list.length, raid_access: raidAccess,
-    attunements: limit(list, args).map(a => {
+    // Raid access is published. Only Attune's save says what this character finished.
+    status: !ctx.attune ? raidAccess.length ? 'partial' : 'unknown' : raidAccess.length || list.length ? 'known' : 'unknown',
+    count: ctx.attune ? list.length : null, raid_access: raidAccess,
+    attunements: !ctx.attune ? null : limit(list, args).map(a => {
       const evidence = attunementEvidence
       return {id: a.id, name: (zh && a.nameZh) || a.name, group: a.group, ...evidence,
         ...(a.group === 'RAIDS' && !evidence.forever_verified ? {addon_percent: a.percent} : {percent: a.percent}),
@@ -321,7 +393,7 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
       const client = db?.foreverQuests?.[quest]
       const requirements = (client?.requirements ?? hint?.requirements ?? []).map(r => ({
         item: r.item, ...(client?.requirements ? {source: client.source, forever_verified:true} : classicOrigin),
-        name: (zh && client?.requirements && r.nameZh) || name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item),
+        name: (zh && client?.requirements && r.nameZh) || name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item, undefined, false),
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
       const ready = requirements.length > 0 && requirements.every(r => r.owned != null && r.owned >= r.qty)
@@ -335,7 +407,9 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
     const standing = (zh ? STANDINGS_ZH[f.standing - 1] : englishStanding(f.standing)) ?? f.label ?? f.standing
     rows.push({id: f.id, faction: displayFaction, standing, to_next: toNext, as_of: at ?? null, quests})
   }
-  rows.sort((a, b) => b.quests.length - a.quests.length || a.faction.localeCompare(b.faction))
+  // With no quest catalog at all, an empty list would claim that no quest gives this reputation.
+  if (!snapshot.rep_quests?.length && !Object.keys(db?.quests ?? {}).length && !eligible.size) for (const row of rows) row.quests = null
+  rows.sort((a, b) => (b.quests?.length ?? 0) - (a.quests?.length ?? 0) || a.faction.localeCompare(b.faction))
   const gate = !rows.length && args.faction && raidGateFor(args.faction)
   const pending = gate && gateBeforeOpen(gate.raid, gate.gate, view.now)
   if (pending) return {as_of: latest(savedAt, liveAt, ctx.saved_at?.bindings), status: 'not_yet_available',
@@ -401,7 +475,7 @@ function nextSteps(view) {
   const done = new Set(char.questieCompleted || [])
   const eligible = eligibleReputationQuests(view)
   const plan = reputationPlan({...view, args: {lang: args.lang, limit: 25}}, eligible)
-  const repByQuest = new Map(plan.factions.flatMap(f => f.quests.map(q => [q.quest, q])))
+  const repByQuest = new Map(plan.factions.flatMap(f => (f.quests ?? []).map(q => [q.quest, q])))
   const readyQuests = (current?.data?.quests || []).filter(q => {
     const id = q.id ?? q.questID
     return !blockedQuest(id, q.title) && !blockedInstance(q.zone) &&
@@ -518,14 +592,14 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     char ?? snapshot?.characters?.find(saved => saved.id === id), args, now, db, live, id)} : {}
   const feed = feedStatus(live, c, now)
   if (!char && toolName === 'attunements') {
-    return {character: args.id ?? null, feed, ...attunements({ctx: {}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
+    return {character: args.id ?? null, feed, ...attunements({ctx: {own: ownCounts(snapshot, null, live?.characters?.[args.id], now)}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
   }
   if (!char && toolName === 'net_worth' && id === (snapshot?.characters?.[0]?.id ?? live?.currentCharacter)) {
     const saved = snapshot?.characters?.find(row => row.id === id)
     const [cash, at, source] = characterCashObservation(snapshot, saved, c)
     if (cash !== null) return {character: id, status: 'known', feed, as_of: at, cash_copper: cash,
       cash_as_of: at, cash_source: source, ...balances,
-      reason: 'Inventory and auction wealth need an owner character context snapshot.'}
+      reason: 'Cash only. No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.'}
   }
   if (!char && toolName === 'next_steps') {
     const owner = id ?? defaultCharacter(live, snapshot)
@@ -533,11 +607,14 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     const byLevel = levelZones({snapshot, char: snapshot?.characters?.find(row => row.id === owner), c: current, now, args, db, zh: args.lang !== 'en'})
     return {character: owner ?? null, status: byLevel ? 'partial' : 'unknown', feed: feedStatus(live, current, now),
       as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: 0, groups: [], byLevel} : {nextAction: questLogStep}),
-      reason: byLevel ? 'Ranked steps need an owner character context snapshot.' : 'No level, quest log or character context was captured.'}
+      reason: byLevel ? 'Ranked steps need your saved game data. Type /reload in game, then ask again.' : 'No level or quest log was captured.'}
+  }
+  if (!char && toolName === 'income') {
+    return {character: id ?? null, feed, ...income({ctx: {}, c, now, args, db, zh: args.lang !== 'en'}), ...pending}
   }
   if (!char) return {character: id ?? null, status: 'unknown', feed, as_of: null, ...balances, ...pending,
-    reason: 'This tool needs an owner character context snapshot.'}
-  const view = {snapshot, ctx: char.context, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
+    reason: 'No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.'}
+  const view = {snapshot, ctx: {...char.context, own: ownCounts(snapshot, char, c, now)}, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {
     const wanted = toolName === 'net_worth' ? Object.keys(char.context.bindings || {})

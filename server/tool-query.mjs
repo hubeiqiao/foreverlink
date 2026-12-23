@@ -608,7 +608,8 @@ function priceNow(d, live, args, now, db, reference) {
     deposits: deposits(h.item), depositNote,
     ...priceHistoryPointer(live, d, args, h.item, now),
     ...(h.regionReference ? {regionReference: h.regionReference} : {}),
-    ...(known ? {} : {value: null, why: 'No auction observation for this item in either house.'})}
+    ...(known ? {} : {value: null, why: Object.values(h.series ?? {}).some(row => row?.newestScan)
+      ? 'Your newest full scan has no row for this item.' : 'No auction observation for this item in either house.'})}
 }
 
 export const needsCatalog = name => ['farm_report', 'whoami', 'raid_ready', 'attunements', 'quests', 'quest_chain',

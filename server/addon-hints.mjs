@@ -1,4 +1,4 @@
-import {fullScan, loadedAddonVersion, summaryScan} from './live-tools.mjs'
+import {fullScan, loadedAddonVersion, summaryScan, vendorFacts} from './live-tools.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
@@ -34,6 +34,9 @@ function populated(rows) {
   return false
 }
 
+// The addon reports at login whether Auctionator's price API is loaded. No other addon has a live report.
+const auctionatorLoaded = current => current?.client?.data?.caps?.['Auctionator.API.v1.GetAuctionPriceByItemID']
+
 const priceSections = ['prices', 'pricesSaved', 'pricesNeutral']
 function detectedAddons(snapshot, char, current, db) {
   const context = char?.context
@@ -51,7 +54,7 @@ function detectedAddons(snapshot, char, current, db) {
   }
   if (sections?.gearAdvice?.data?.slots) seen.add('DungeonsForeverGear')
   if (context?.bindings) seen.add('Syndicator')
-  if (context?.ledger) seen.add('Journalator')
+  if (context?.ledger || sections?.ledgerDays || current?.unavailable?.ledgerDays) seen.add('Journalator')
   if (context?.attune) seen.add('Attune')
   if (populated(char?.bags) || populated(char?.bank) || char?.equipment?.length ||
       char?.cashSource === 'SavedVariables:BagBrother') seen.add('BagBrother')
@@ -65,6 +68,9 @@ function detectedAddons(snapshot, char, current, db) {
   if (populated(snapshot?.talentTrees) || populated(snapshot?.knowledge?.rotations)) seen.add('DungeonsForeverClass')
   if (populated(snapshot?.knowledge?.ranks)) seen.add('DungeonsForeverPvP')
   if (populated(snapshot?.knowledge?.petAbilities)) seen.add('Tamed')
+  const loaded = auctionatorLoaded(current)
+  if (loaded) seen.add('Auctionator')
+  else if (loaded === false) seen.delete('Auctionator')
   if (populated(snapshot?.knowledge?.raids) || populated(snapshot?.knowledge?.encountersZh)) seen.add('AtlasLootClassic_DungeonsAndRaids')
   return seen
 }
@@ -87,193 +93,289 @@ export const scanStepFor = version => version && version.localeCompare('0.4.51',
 const questStep = 'Log in on this character with Questie enabled and /reload.'
 const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
 const attuneStep = 'Open Attune on this character and /reload.'
+const ledgerStep = 'Sell an item to a vendor or loot some coin on this character, then /reload.'
 const visitBank = 'Open the bank on this character.'
 
-// Decorate the shared query result before MCP pagination. Never attach one hint per item.
-export function addAddonHints(out, name, args, {snapshot, live, db, gear}, id) {
+const helperSetup = 'On the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. ' +
+  'Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.'
+const needsHelper = 'Needs the ForeverLink addon and desktop helper'
+const armoryData = 'This connection has only public Armory data.'
+// Reads the public Armory answers in full, or that have nothing to do with the player's own game data.
+const armoryAnswers = new Set(['armory', 'official_news'])
+// Income states with no total, where the player can do something about Journalator.
+const ledgerSteps = new Set(['not_installed', 'not_saved', 'nothing_recorded', 'no_entries_for_character'])
+
+// Name the missing source in the result's main reason, then decorate it before MCP pagination.
+// Never attach one hint per item.
+export function addAddonHints(out, name, args, {snapshot, live, db, gear, armoryOnly}, id) {
   const char = snapshot?.characters?.find(row => row.id === id)
   const current = live?.characters?.[id]
   const sections = current?.sections
-  if (name === 'whoami' || name === 'live_status') {
-    const target = name === 'whoami' ? out.sources : out
-    target.optionalAddons = summary(detectedAddons(snapshot, char, current, db), !!char)
-    return
-  }
-  if (!char || ['ambiguous', 'not_found', 'not_in_forever', 'not_yet_available', 'unverified_for_forever'].includes(out.status)) return
-
+  const armory = armoryOnly && !char && !current
   // Most successful reads need no addon checks, especially compact single-fact queries.
   let seen
   const detected = key => (seen ??= detectedAddons(snapshot, char, current, db)).has(key)
   const hints = []
+  if (name === 'whoami' || name === 'live_status') {
+    const target = name === 'whoami' ? out.sources : out
+    target.optionalAddons = summary(detectedAddons(snapshot, char, current, db), !!char)
+    if (name === 'whoami' && id && !populated(target.auctionFullScans))
+      target.auctionScansReason = 'No full auction scan has reached ForeverLink. ' + need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    return
+  }
+  if (['ambiguous', 'not_found', 'not_in_forever', 'not_yet_available', 'unverified_for_forever'].includes(out.status)) return
+
   function capture(addon, step, unlocks = addons[addon].unlocks) {
+    if (armory) return needHelper()
     hints.push({addon, action: 'capture', step, unlocks})
   }
-  function need(addon, step) {
+  // Queue the setup hint and return the sentence for the result's main reason. A save shows that an addon
+  // is installed. Without one, never guess: a disabled addon and an absent one look the same.
+  // gap replaces the step in the sentence, when the hint alone should carry the step.
+  function need(addon, step, gap) {
+    const info = addons[addon]
+    const label = info.package && info.package !== addon && addon !== 'QuestieDB' ? `${info.package} (${addon})` : info.package ?? addon
+    if (armory) {
+      needHelper()
+      return `${needsHelper}, then the ${label} addon. ${armoryData}`
+    }
     if (detected(addon)) {
       if (step) capture(addon, step)
-      return
+      return `${label} is installed` + (gap ? `, but ${gap}` : step ? '. ' + step : ', but it supplied no data for this.')
     }
-    const info = addons[addon]
-    const label = info.package && info.package !== addon ? `${info.package} (${addon})`
-      : addon === 'Questie' && name === 'quest_chain' ? 'Questie (includes QuestieDB)' : addon
-    hints.push({addon, action: 'install', ...info,
-      step: `Install ${label}. ForeverLink reads it automatically after your next /reload.`})
+    const install = addon === 'Questie' && name === 'quest_chain' ? 'Questie (includes QuestieDB)' : addon === 'QuestieDB' ? 'Questie (QuestieDB)' : label
+    hints.push({addon, action: char ? 'install' : 'check', ...info, step: char
+      ? `Install ${install} and enable it. ForeverLink reads it automatically after your next /reload.`
+      : `If ${install} is not installed, install it. Enable it, then /reload.`})
+    const evidence = addon === 'Auctionator' && auctionatorLoaded(current) === false ? 'It was not loaded at the last login.'
+      : char ? 'No data from it was found.' : 'It is not known whether you have it.'
+    return `Needs the ${label} addon, installed and enabled. ${evidence}`
+  }
+  function needHelper() {
+    if (!hints.length) hints.push({addon: 'ForeverLink', action: 'install', url: 'https://wowforeverlink.com', step: helperSetup,
+      unlocks: 'Your own bags, bank, gold, quests, professions, auctions and combat'})
   }
   function needQuestDatabase(missing = 'QuestieDB') {
-    if (detected('Questie') || detected('QuestieDB'))
-      capture('QuestieDB', 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.')
-    else need(missing)
+    if (!detected('Questie') && !detected('QuestieDB')) return need(missing)
+    const step = 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.'
+    capture('QuestieDB', step)
+    return 'Questie is installed. ' + step
   }
   function recipes(reason) {
     if (/nothing to open/.test(reason)) return
     capture('ForeverLink', 'Open the crafting profession window on this character to capture learned recipes.', 'Learned recipes')
   }
 
-  const context = char.context
-  const hasHistory = Array.isArray(char.questieCompleted)
+  const context = char?.context
+  const hasHistory = Array.isArray(char?.questieCompleted)
   const scan = house => fullScan(current, snapshot, char, house)?.at > 0
+  const say = (key, ...parts) => {
+    const text = parts.filter(Boolean).join(' ')
+    if (text) out[key] = text
+  }
   const prices = (house = 'faction') => {
     // A scan without a listing isn't evidence of a missing addon.
-    if (scan(house) || populated(snapshot.markets?.[char.market]) ||
+    if (scan(house) || populated(snapshot?.markets?.[char?.market]) ||
         priceSections.some(key => sections?.[key]?.data?.prices?.some(p => p.min > 0))) return
-    need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    return need('Auctionator', scanStepFor(loadedAddonVersion(current)))
   }
   // ForeverLink 0.4.32 records an Auctionator full scan directly; DungeonsForeverProf is only an alternative.
   const depth = () => {
-    if (!scan('faction')) need('Auctionator', scanStepFor(loadedAddonVersion(current)))
-    else if (summaryScan(fullScan(current, snapshot, char, 'faction'))) capture('Auctionator', depthStep)
+    if (!scan('faction')) return need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    if (summaryScan(fullScan(current, snapshot, char, 'faction'))) capture('Auctionator', depthStep)
   }
   const ledger = () => {
     const data = context?.ledger
-    if (!data?.entries?.length && (!data?.observed_from || data.other_entries > 0) && !data?.unreadable_archives)
-      need('Journalator', 'Record a transaction on this character and /reload.')
+    // The addon's own totals already answer, or say that Journalator could not be read in the game.
+    if (sections?.ledgerDays?.data.days.length || current?.unavailable?.ledgerDays) return
+    if (char && !data?.entries?.length && (!data?.observed_from || data.other_entries > 0) && !data?.unreadable_archives)
+      need('Journalator', ledgerStep)
   }
-  const bindings = () => { if (!context?.bindings) need('Syndicator', 'Log in, open the bank and mailbox, then /reload.') }
+  const bindings = () => context?.bindings ? undefined : need('Syndicator', 'Log in, open the bank and mailbox, then /reload.')
+  const history = () => need('Questie', questStep)
+  const lead = (text, addon) => addon && text + ' ' + addon
 
   switch (name) {
     case 'price':
-      if (out.status === 'unknown' && out.item && !scan('neutral')) prices()
+      if (out.status === 'unknown' && out.item) say('why', out.why, scan('neutral') ? '' : prices())
       break
     case 'price_history':
       if (out.series && !Object.values(out.series).some(row => row.latest || row.quote || row.days.length || row.newestScan))
-        prices(args.house === 'neutral' ? 'neutral' : 'faction')
+        say('why', prices(args.house === 'neutral' ? 'neutral' : 'faction'))
       break
     case 'inventory_lookup':
-      if (out.item && out.quote?.copper == null && !scan('neutral')) prices()
+      if (out.item && out.quote?.copper == null && !scan('neutral')) say('why', lead('No price.', prices()))
       break
-    case 'vendor_flips':
-      if (out.buyAndVendor?.status === 'unknown') prices()
-      if (!populated(snapshot.auctionItems?.vendor)) need('DungeonsForeverProf')
+    case 'vendor_flips': {
+      const unscanned = out.buyAndVendor?.status === 'unknown' && prices()
+      // The addon and the client records also supply vendor prices, so one of those is enough.
+      const vendor = !armory && out.buyAndVendor?.status === 'unknown' &&
+        !(unscanned && Object.values(vendorFacts(current, char, snapshot)).some(fact => fact.sell > 0)) && need('DungeonsForeverProf')
+      say('why', unscanned || lead('Vendor prices are unknown.', vendor))
       break
+    }
     case 'gear_upgrades':
-      if (out.upgradeStatus === 'unknown') need('DungeonsForeverGear', gearStep)
+      if (out.upgradeStatus === 'unknown') out.upgradeReason = need('DungeonsForeverGear', gearStep) +
+        (armory ? '' : ' Equipped and owned gear use recorded captures.')
       if (out.slots?.some(slot => slot.upgrades?.some(row => row.quest))) {
-        if (!hasHistory) need('Questie', questStep)
+        if (!hasHistory) say('why', lead('Completed quests are unknown.', history()))
         else if (!populated(db?.quests)) needQuestDatabase()
       }
       break
     case 'upgrade_per_gold':
       if (out.status === 'unknown') {
-        // A current scan cannot match any listing without the gear catalog.
-        if (out.factionFullScan && !out.step && out.equipment?.length && !gear?.items) need('DungeonsForeverGear', gearStep)
-        else depth()
+        const catalog = !gear?.items && !out.upgrades && need('DungeonsForeverGear', gearStep)
+        // The scan step has its own field once Auctionator is there to follow it.
+        const listed = out.factionFullScan && !out.step ? '' : depth()
+        const ready = detected('Auctionator') || !listed
+        if (!ready) delete out.step
+        say('reason', catalog || (ready && out.reason), !ready && !(armory && catalog) && listed)
       }
       break
-    case 'my_auctions':
-      if (out.listings?.some(row => !row.lowest)) prices()
+    case 'my_auctions': {
+      const unpriced = out.listings?.some(row => !row.lowest) && prices()
       if (out.recentResults?.some(row => row.status === 'bought' && row.pricePaid == null)) ledger()
-      if (!hints.length && out.listings?.length && !out.recentPostings?.length) need('Auctionator')
+      say('why', lead('Current lowest prices are unknown.', unpriced) ||
+        (!hints.length && out.listings?.length && !out.recentPostings?.length && !detected('Auctionator') &&
+          lead('Past postings are unknown.', need('Auctionator'))) || out.why)
       break
+    }
     case 'professions':
       if (out.recipes?.status === 'unknown') recipes(out.recipes.reason)
       else if (Object.values(out.recipes ?? {}).some(p => p.recipes?.some(r =>
-        r.reagents.some(m => m.quantity != null && m.unitCopper == null)))) prices()
+        r.reagents.some(m => m.quantity != null && m.unitCopper == null)))) say('why', lead('Reagent prices are unknown.', prices()))
       break
     case 'craft_plan': {
       const plans = out.plans ?? (out.product ? [out] : [])
-      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char.savedRecipes?.professions)) {
+      if (out.status === 'unknown' && !populated(current?.recipes) && !populated(char?.savedRecipes?.professions)) {
         recipes(out.reason)
         if (hints.length) depth()
       }
       if (plans.some(p => (p.reagentsComplete && p.reagentCostCopper == null) ||
-          p.product.item && p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) prices()
+          p.product.item && p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) {
+        const unscanned = lead('Auction prices are unknown.', prices())
+        say('why', unscanned || out.why)
+        if (unscanned && out.counts?.priced === 0) Object.assign(out.counts, {profitableBuyingAll: null, vendorFlips: null})
+      }
       if (!hints.length && plans.some(p => p.missingDepth || p.warnings.some(w => w.code === 'unknown_depth'))) depth()
       break
     }
     case 'quests':
-    case 'summary':
+      if (!hasHistory && !armory) say('why', lead('Completed quests are unknown.', history()))
+      break
+    case 'summary': {
+      const [row] = out.characters ?? []
+      if (row && Object.hasOwn(row, 'questCount') && !hasHistory) Object.assign(row, {why: lead('Completed quests are unknown.', history())})
+      break
+    }
     case 'quest_chain':
-      if (name === 'quest_chain' && !populated(db?.quests)) needQuestDatabase('Questie')
-      else if (!hasHistory) need('Questie', questStep)
+      if (!populated(db?.quests)) say('reason', lead('The quest chain is unknown.', needQuestDatabase('Questie')), armory ? '' : out.reason)
+      else if (!hasHistory) say('reason', lead('Completed steps are unknown.', history()), out.reason)
       break
     case 'character':
-      if ((!args.section || args.section === 'questieCompleted') && !hasHistory) need('Questie', questStep)
-      if (args.section === 'savedRecipes' && !char.savedRecipes)
-        need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.')
-      if ((!args.section || args.section === 'bags') && !Array.isArray(sections?.bags?.data?.items) && !populated(char.bags))
+      if ((!args.section || args.section === 'questieCompleted') && !hasHistory && !armory) {
+        out.questieCompleted = null
+        say('why', lead('Completed quests are unknown.', history()))
+      }
+      if (args.section === 'questieCompleted' && armory) say('why', history())
+      if (args.section === 'savedRecipes' && !char?.savedRecipes) {
+        if (populated(current?.recipes)) say('why', 'ForeverLink already read your learned recipes. Use professions with view recipes.')
+        else say('why', need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.'))
+      }
+      if (armory) break
+      if ((!args.section || args.section === 'bags') && !Array.isArray(sections?.bags?.data?.items) && !populated(char?.bags))
         capture('ForeverLink', 'Log in to this character with ForeverLink enabled.', 'Bags')
       if (args.section === 'bank' && out.bank?.status === 'unknown')
         capture('ForeverLink', visitBank, 'Personal bank')
       break
     case 'attunements':
-      if (!context?.attune) need('Attune', attuneStep)
-      if (out.key_items?.some(row => row.owned == null)) bindings()
+      if (!context?.attune) say('reason', lead('Attunement progress is unknown.', need('Attune', attuneStep)))
+      if (out.key_items?.some(row => row.owned == null)) say('key_items_why', armory ? '' : bindings())
       break
     case 'reputation_plan':
-      if (out.factions?.length && !snapshot.rep_quests?.length && out.factions.some(row => !row.quests.length))
-        need('DungeonsForeverFaction')
-      if (out.factions?.some(row => row.quests.length)) {
-        if (!hasHistory) need('Questie', questStep)
-        if (out.factions.some(row => row.quests.some(q => q.requirements.some(r => r.owned == null)))) bindings()
+      if (out.status === 'unknown' && !out.factions) say('reason', need('DungeonsForeverFaction'), !armory && 'For standing, use journal with view standing.')
+      else if (out.factions?.length && !snapshot?.rep_quests?.length && out.factions.some(row => !row.quests?.length)) {
+        const text = need('DungeonsForeverFaction')
+        if (out.factions.some(row => !row.quests)) say('reason', lead('Reputation quests are unknown.', text))
+      }
+      if (out.factions?.some(row => row.quests?.length)) {
+        if (!hasHistory) say('why', lead('Completed quests are unknown.', history()))
+        // The addon's own bag and bank captures count materials, so another addon is not needed.
+        if (out.factions.some(row => row.quests?.some(q => q.requirements.some(r => r.owned == null))))
+          capture('ForeverLink', visitBank, 'Owned materials')
       }
       break
     case 'next_steps':
       if (out.groups?.some(group => group.steps.some(step => step.kind === 'turn_in'))) {
-        if (!populated(snapshot.quest_rewards)) need('DungeonsForeverQuest')
+        if (!populated(snapshot?.quest_rewards)) say('why', lead('Item and reputation rewards are unknown.', need('DungeonsForeverQuest')))
         if (!populated(db?.quests)) needQuestDatabase()
       }
-      if (out.byLevel && !out.byLevel.zones && !hints.length) needQuestDatabase()
-      if (!out.count && !context?.attune && !out.byLevel) need('Attune', attuneStep)
+      if (out.byLevel && !out.byLevel.zones && !hints.length) say('why', lead('Quest zones are unknown.', needQuestDatabase()))
+      if (char && !out.count && !context?.attune && !out.byLevel) need('Attune', attuneStep)
       break
     case 'income':
-      if (out.status === 'unknown') ledger()
-      if (context && !context.runs) {
-        const tracker = detected('DungeonsForever') ? 'DungeonsForever' : 'NovaInstanceTracker'
-        need(tracker, 'Enter and leave a dungeon on this character, then /reload.')
+      if (armory) {
+        delete out.ledger
+        say('reason', need('Journalator'))
+        break
       }
+      if (out.status === 'unknown' && ledgerSteps.has(out.ledger?.status)) {
+        const text = need('Journalator', ledgerStep, 'it has recorded nothing on this character yet.')
+        if (['not_installed', 'not_saved'].includes(out.ledger.status)) say('reason', text)
+        // Another trace of the addon outranks the missing save.
+        if (out.ledger.status === 'not_installed' && detected('Journalator')) out.ledger.status = 'nothing_recorded'
+      }
+      if (!out.runs) say('runs_why', need(detected('DungeonsForever') ? 'DungeonsForever' : 'NovaInstanceTracker',
+        'Enter and leave a dungeon on this character, then /reload.', 'no dungeon visit is saved for this character.'))
       break
     case 'net_worth':
       if (args.focus !== 'cash') {
-        if (out.inventory_copper == null) bindings()
+        if (!char) say('reason', out.cash_copper != null && 'Cash only. Inventory value is unknown.', bindings())
+        else if (out.inventory_copper == null) say('inventory_why', bindings())
         if (out.unpriced_item_types) prices()
         if (out.goal && out.goal.avg_daily_net_copper == null) ledger()
       }
       break
     case 'farm_report':
-      if (out.sample?.sessions) ledger()
+      if (out.totals.missing && !out.why.includes('Journalator')) say('why', out.why, need('Journalator', ledgerStep, 'it has no entries for this character.'))
       if ([...out.sessions, ...out.shortSessions].some(s => s.unpricedItemTypes)) prices()
       break
     case 'raid_ready': {
-      if (out.pet?.family && !out.pet.possibleAbilities) need('Tamed')
+      if (out.pet?.family && !out.pet.possibleAbilities) Object.assign(out.pet, {possibleAbilities: null, why: lead('Family abilities are unknown.', need('Tamed'))})
       const missingKey = a => a?.item && a.owned == null
-      if (missingKey(out.attunement) || (!out.raid && out.raids?.some(r => missingKey(r.attunement)))) bindings()
+      if (missingKey(out.attunement) || (!out.raid && out.raids?.some(r => missingKey(r.attunement)))) say('why', lead('Key ownership is unknown.', bindings()))
       break
     }
     case 'loadout_audit':
-      if (out.status === 'known' && (sections?.player?.data?.class ?? char.job) === 'HUNTER') {
-        if (!populated(snapshot.knowledge?.rotations)) need('DungeonsForeverClass')
-        if (!snapshot.knowledge?.spells?.length) need('DungeonsForeverSpell')
+      if (out.status === 'known' && (sections?.player?.data?.class ?? char?.job) === 'HUNTER') {
+        if (!populated(snapshot?.knowledge?.rotations)) say('why', lead('Missing and unlearned abilities were not fully checked.', need('DungeonsForeverClass')))
+        if (!snapshot?.knowledge?.spells?.length) {
+          const text = lead('Unlearned abilities were not checked.', need('DungeonsForeverSpell'))
+          if (!out.why) say('why', text)
+        }
       }
       break
     case 'talents':
-      if (out.groups?.some(g => g.trees.length === 1 && g.trees[0].talents.length)) need('DungeonsForeverClass')
+      if (out.groups?.some(g => g.trees.length === 1 && g.trees[0].talents.length)) say('why', lead('Talents are not split into trees.', need('DungeonsForeverClass')))
       break
     case 'pvp_status':
-      if (Number.isFinite(out.rank) && !out.nextRank) need('DungeonsForeverPvP')
+      if (Number.isFinite(out.rank) && !out.nextRank && !populated(snapshot?.knowledge?.ranks))
+        say('why', lead('Points for the next rank are unknown.', need('DungeonsForeverPvP')))
       break
   }
+  // Without an addon connection, every other gap has the same single cause.
+  if (armory && !armoryAnswers.has(name) && (out.status !== 'known' || (name === 'character' && !args.section) || name === 'raid_ready')) {
+    needHelper()
+    const text = `${needsHelper}. ${armoryData}`
+    for (const section of ['bags', 'bank', 'mail']) if (out[section]?.status === 'unknown' && args.section === section) out[section].why = text
+    if (out.recipes?.status === 'unknown') out.recipes.reason = text
+    if (out.status === 'unknown' && ![out.reason, out.why].some(value => value?.startsWith(needsHelper) || value?.includes(armoryData))) {
+      out.reason = text
+      delete out.why
+    }
+  }
   // A missing name index only affects an English read if a client label survived untranslated.
-  if (args.lang !== 'zh' && !hints.length) {
+  if (args.lang !== 'zh' && char && !hints.length) {
     const untranslated = label => /[\u3400-\u9fff]/.test(label)
     if (name === 'character') {
       if (untranslated(out.location?.location?.zone)) need('Leatrix_Maps')

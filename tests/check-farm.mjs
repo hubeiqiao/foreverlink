@@ -98,7 +98,11 @@ const noLedger = {characters: [{...char, context: {}}]}
 const small = farmReport(noLedger, live, events.slice(0, 4), {}, now)
 assert.equal(small.sample.lowConfidence, true)
 assert.equal(small.sessions[0].copper.rawLoot, 10000)
-assert.equal(small.sessions[0].copper.quest, 0)
+assert.deepEqual(small.sessions[0].copper, {rawLoot: 10000, quest: null, repairs: null, consumables: null, vendor: 14000, ah: 21500})
+assert.deepEqual(small.sessions[0].missing, ['quest', 'repairs', 'consumables'])
+// Gear wear and a repair quote give a repair cost without a ledger.
+const worn = farmReport(noLedger, live, events, {}, now).sessions.find(s => s.instance === 'Cavern')
+assert.deepEqual([worn.copper.repairs, worn.repairSource, worn.missing], [1000, 'durability_estimate', ['quest', 'consumables']])
 assert.equal(farmReport(noLedger, live, [], {}, now).status, 'unknown')
 
 // A zone excursion breaks a visit even when the next activity is back in the same field.

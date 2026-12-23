@@ -1,4 +1,5 @@
 import {locationNames} from './name-catalog.mjs'
+import { ledgerView } from './context-tools.mjs'
 import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
 
 export const FARM_DAYS = 14
@@ -17,6 +18,12 @@ const TRADEABLE = new Set([0, 2, 3])
 const iso = t => new Date(t * 1000).toISOString()
 const round = n => Math.round(n * 100) / 100
 const sum = (rows, get) => rows.reduce((n, row) => n + get(row), 0)
+const parts = {quest: 'quest gold', repairs: 'repair costs', consumables: 'vendor supply costs'}
+// The parts that no source measured for a whole session. Net values leave them out.
+const missingParts = rows => {
+  const missing = Object.keys(parts).filter(k => rows.some(r => r.missing.includes(k)))
+  return missing.length ? {missing} : {}
+}
 
 export const farmTool = {
   name: 'farm_report', title: 'Measured farm sessions',
@@ -64,7 +71,7 @@ function groupSessions(history, ctx, cutoff, now) {
   const runs = windows(ctx, cutoff, now)
   const visits = new Map()
   const deltas = [], quotes = [], costs = []
-  let previousGear = new Map()
+  let previousGear = new Map(), gearSince = Infinity
   let location, visit = 0, runIndex = 0
   for (const {eventTime: at, kind, data = {}} of timeline) {
     while (runs[runIndex]?.leave <= at) runIndex++
@@ -81,6 +88,7 @@ function groupSessions(history, ctx, cutoff, now) {
         const old = previousGear.get(slot)
         if (old?.id === id && old.enchant === enchant && old.max === max) lost += Math.max(0, old.cur - cur)
         next.set(slot, {id, enchant, cur, max})
+        if (Number.isFinite(cur)) gearSince = Math.min(gearSince, at)
       }
       previousGear = next
       if (lost > 0 && at >= cutoff) deltas.push({at, lost})
@@ -137,6 +145,8 @@ function groupSessions(history, ctx, cutoff, now) {
       const delta = deltas[deltaIndex++]
       if (delta.at >= s.start) s.durabilityLost += delta.lost
     }
+    // Wear is known only from a gear sample taken before the session.
+    if (!s.durabilityLost && gearSince > s.start) s.durabilityLost = null
     const distance = q => Math.abs((q?.at ?? Infinity) - s.end)
     while (quotes[quoteIndex + 1] && distance(quotes[quoteIndex + 1]) <= distance(quotes[quoteIndex])) quoteIndex++
     s.repairRate = distance(quotes[quoteIndex]) <= DAY ? quotes[quoteIndex].perPoint : null
@@ -197,23 +207,29 @@ function totals(rows, rateEligible = true) {
       ah: rateEligible && seconds ? round(ah * HOUR / seconds / 10000) : null,
     },
     deaths: sum(rows, r => r.deaths),
+    ...missingParts(rows),
     unpricedItemTypes: sorted.filter(i => i.vendorCopper == null && i.ahCopper == null).length,
     topItems: sorted.filter(i => i.vendorCopper > 0 || i.ahCopper > 0).slice(0, 5),
   }
 }
 
-function valueSession(s, prices) {
+function valueSession(s, prices, covers) {
   const items = s.events.filter(e => e.kind === 'loot').map(e => valueLoot(e.data, prices)).filter(Boolean)
   const rawLoot = rawCopper(s.events)
-  const quest = sum(s.events.filter(e => e.kind === 'quest'), e => e.data.copper)
+  const covered = covers(s)
+  // Entries that were found count, but only full coverage makes their absence a zero.
+  const recorded = copper => copper || (covered ? 0 : null)
+  const quest = recorded(sum(s.events.filter(e => e.kind === 'quest'), e => e.data.copper))
   const actual = sum(s.costs.filter(e => e.kind === 'paidRepair'), e => e.copper)
-  const estimated = s.repairRate == null ? 0 : Math.round(s.repairRate * s.durabilityLost)
-  const repairs = actual || estimated
-  const consumables = sum(s.costs.filter(e => e.kind === 'supplies'), e => e.copper)
+  const estimated = s.durabilityLost === 0 ? 0 : s.durabilityLost == null || s.repairRate == null ? null
+    : Math.round(s.repairRate * s.durabilityLost)
+  const repairs = actual || (estimated ?? recorded(0))
+  const consumables = recorded(sum(s.costs.filter(e => e.kind === 'supplies'), e => e.copper))
   const cash = rawLoot + quest - repairs - consumables
   return {
     ...s, items, seconds: s.end - s.start, deaths: s.events.filter(e => e.kind === 'death').length,
-    repairSource: actual ? 'ledger' : estimated ? 'durability_estimate' : null,
+    repairSource: actual ? 'ledger' : estimated != null ? 'durability_estimate' : covered ? 'ledger' : null,
+    missing: covered ? [] : Object.keys(parts).filter(k => k !== 'repairs' || estimated == null),
     copper: {rawLoot, quest, repairs, consumables,
       vendor: cash + sum(items, i => i.vendorCopper ?? 0), ah: cash + sum(items, i => i.ahCopper ?? 0)},
   }
@@ -230,7 +246,17 @@ function goal(snapshot, c, char, zones, week) {
   return {target_copper: target, cash_copper: cash, remaining_copper: remaining,
     hours_at_best_rate: outlets(k => Math.max(...[...zones.values()].map(rows => rate(rows, k)))),
     hours_at_7_day_average: outlets(k => rate(week, k)),
+    ...missingParts([...zones.values()].flat()),
   }
+}
+
+// Why Journalator, once it recorded something, still leaves sessions without a ledger. addAddonHints covers the rest.
+function ledgerGap(view, ledger, c, older) {
+  if (view.source === 'addon') return 'Journalator’s daily totals cannot be split into farm sessions.'
+  if (c?.unavailable?.ledgerDays || ledger?.unreadable_archives) return 'Journalator’s records could not be read.'
+  if (view.source === 'helper') return older ? 'The saved Journalator entries are older than some sessions. Type /reload to save the newer ones.'
+    : 'Journalator’s entries start after some sessions began.'
+  return ledger?.observed_from && !(ledger.other_entries > 0) ? 'No Journalator entry was matched to this character.' : null
 }
 
 export function farmReport(snapshot, live, history, args = {}, now = Date.now() / 1000, id = null, db = null) {
@@ -245,7 +271,10 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
     names: itemNames(c, char, args, null, args.lang === 'en' ? snapshot?.auctionItems?.itemNames : {}), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
     sales: ownAuctionData(live, id, c, snapshot, char, now).byHouse.faction, now}
-  const sessions = groupSessions(history, ctx, cutoff, now).map(s => valueSession(s, prices))
+  const view = ledgerView({ctx, c, now})
+  const savedAt = Date.parse(ctx.saved_at?.ledger) / 1000
+  const covers = s => view.source === 'helper' && !(ctx.ledger.observed_from > s.start) && !(savedAt < s.end)
+  const sessions = groupSessions(history, ctx, cutoff, now).map(s => valueSession(s, prices, covers))
   const measured = sessions.filter(s => s.seconds >= MIN_SESSION_SECONDS)
   const seconds = sum(measured, s => s.seconds)
   const zones = new Map()
@@ -261,20 +290,23 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
     ...totals([s], rated), copper: s.copper, repairSource: s.repairSource, durabilityLost: s.durabilityLost,
     ...(!rated ? {tooShort: true} : {})})
   const copper = Object.fromEntries(['rawLoot', 'quest', 'repairs', 'consumables', 'vendor', 'ah']
-    .map(k => [k, sum(sessions, s => s.copper[k])]))
+    .map(k => [k, sessions.some(s => s.copper[k] != null) ? sum(sessions, s => s.copper[k]) : null]))
+  const {missing} = missingParts(sessions)
   return {
     character: id, status: sessions.length ? 'known' : 'unknown', feed,
     ...(sessions.length ? {} : {reason: 'No recent owner farming activity with a known zone or instance.'}),
     as_of: sessions.length ? iso(Math.max(...sessions.map(s => s.end))) : null,
     sample: {days, sessions: sessions.length, measuredSessions: measured.length, minutes: round(seconds / 60),
       lowConfidence: seconds < MIN_SAMPLE, ...(seconds < MIN_SAMPLE ? {warning: 'Under 30 minutes of measured farming.'} : {})},
-    totals: {copper},
+    ...(missing ? {why: ['Net values leave out what was not measured: ' + missing.map(k => parts[k]).join(', ') + '.',
+      ledgerGap(view, ctx.ledger, c, sessions.some(s => savedAt < s.end))].filter(Boolean).join(' ')} : {}),
+    totals: {copper, ...(missing ? {missing} : {})},
     sessions: measured.map(s => session(s, true)).sort(bestFirst).slice(0, limit),
     shortSessions: sessions.filter(s => s.seconds < MIN_SESSION_SECONDS).sort((a, b) => b.end - a.end)
       .slice(0, limit).map(s => session(s, false)),
     zones: [...zones.values()].map(rows => ({...(prices.zh ? rows[0].place : locationNames(db, rows[0].place)), sessions: rows.length, ...totals(rows)})).sort(bestFirst).slice(0, limit),
     vs_goal: goal(snapshot, c, char, zones, days >= 7 ? measured.filter(s => s.start >= now - 7 * DAY) : []),
     ledger_as_of: ctx.saved_at?.ledger ?? null,
-    notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear. Sessions under 10 minutes count toward totals only.',
+    notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear. Sessions under 10 minutes count toward totals only. Net values and hourly rates leave out each part listed in missing.',
   }
 }

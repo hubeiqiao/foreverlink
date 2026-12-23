@@ -307,7 +307,9 @@ try {
   assert.ok(Buffer.byteLength(oversizedId) < 240)
   assert.equal(JSON.parse(oversizedId).error.code, -32600)
   const auctions = await (await post('/mcp', {jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'my_auctions'}}, authHeaders)).json()
-  assert.deepEqual(auctions.result.structuredContent.listings, [])
+  // The auctions tab was never opened, so an empty list would claim that there are no listings.
+  assert.equal(auctions.result.structuredContent.listings, null)
+  assert.match(auctions.result.structuredContent.why, /not been read yet/)
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
   assert.equal(quests.result.structuredContent.count, 0)
   assert.equal(quests.result.structuredContent.status, 'known')

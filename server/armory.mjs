@@ -434,7 +434,7 @@ export const notLinked = {status: 'not_linked',
   reason: 'No Armory character is linked to this account. Ask for the character name and surname, then call character with view armory and armory "name-surname" (region us or eu) to read the public profile for this call. ForeverLink saves only a rate-limit timestamp for that lookup. ' + ARMORY_LIMITS}
 
 export const addonMissing = {status: 'not_connected',
-  reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them later, install the addon and companion (https://github.com/hubeiqiao/foreverlink#quick-start). On ForeverLink Cloud, run setup with ForeverLink Cloud and connect again; the companion uses its own account.'}
+  reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.'}
 
 export function armorySummary(armory) {
   if (!armory) return {...notLinked}

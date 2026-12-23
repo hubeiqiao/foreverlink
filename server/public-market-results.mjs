@@ -50,6 +50,16 @@ function resultItems(name, args, out, live, char) {
   return [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
 }
 
+function withoutScanHint(out) {
+  const {addonHint, additionalAddonHints = [], ...rest} = out
+  const hints = [addonHint, ...additionalAddonHints].filter(Boolean)
+  // For an Armory-only account they answer a price question, but not one about its own stock or recipes.
+  const answered = hint => hint.addon === 'Auctionator' || (hint.action === 'install' && hint.addon === 'ForeverLink' && (out.houses || out.series))
+  if (!hints.some(answered) || out.buyAndVendor) return out
+  const [first, ...more] = hints.filter(hint => !answered(hint))
+  return {...rest, why: 'Your own scans have no price here. Use publicMarket.', ...(first ? {addonHint: first} : {}), ...(more.length ? {additionalAddonHints: more} : {})}
+}
+
 function addBlock(result, block) {
   const [content] = result.content
   const data = JSON.parse(content.text)
@@ -62,8 +72,10 @@ function addBlock(result, block) {
     data.sourceTable = {...data.sourceTable, [key]: 'ForeverLink/public market'}
     block = {src: key, ...block}
   }
-  const next = {...result, structuredContent: {...result.structuredContent, ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block},
-    content: [{...content, text: JSON.stringify({...data, publicMarket: block})}]}
+  // The public market now answers what Auctionator would have, so nothing else is needed.
+  const answered = [data, result.structuredContent].map(out => block.houses.some(house => house.items?.length) ? withoutScanHint(out) : out)
+  const next = {...result, structuredContent: {...answered[1], ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block},
+    content: [{...content, text: JSON.stringify({...answered[0], publicMarket: block})}]}
   return encoder.encode(JSON.stringify(next)).byteLength + 1024 <= 48 * 1024 ? next : null
 }
 
