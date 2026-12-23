@@ -1,6 +1,6 @@
 ---
 name: auction-house-plan
-description: Plan what the player should craft, buy, list or relist on the WoW Forever auction house with ForeverLink data, ranked by how fast it sells. Use when the player asks how to make gold, what to craft or sell, which flips are worth it, how their auctions are doing, or what price to post at.
+description: Plan what the player should craft, buy, list or relist on the WoW Forever auction house with ForeverLink data, from their own professions and stock, ranked by how fast it sells. Use when the player asks how to make gold, what to craft or sell, how many, how their auctions are doing, or what price to post at. For buying and reselling, use auction-flips.
 ---
 
 # Auction house plan
@@ -18,7 +18,7 @@ Call `character` with `view: "status"`. Read `feed.status`:
 Do not ask the player what they own. Read it:
 
 - Call `economy` with `view: "craft"` without filters first. For what to sell, prefer `sellRecommendations.items`. Compare promising new products with previous sales. The regular plans include stock in bags, bank and mail.
-- `economy` with `view: "flips"` for buy-and-vendor and cross-house trades. Respect `warnings` and `recommendBuy`.
+- `journal` with `view: "news"` for official changes that move the demand or cost of these products.
 - `economy` with `view: "listings"` for the player's own listings, sell-through and `recentPostings` (their own recent posts with unit prices in copper).
 - `character` with `view: "detail"` and `section` `bags`, `bank` or `mail` only when you need a specific item count. Mail items with `expiresSoon` should be collected first.
 
@@ -36,10 +36,11 @@ For regular plans and flips, rank by `profitPerDayCopper` first, then unit profi
 - `vendor_sale`: a vendor buys at once; profit is realised the same day.
 - `none`: no sales evidence. Do not promise a sale. Suggest a small test batch, for example 2 to 5, and checking `listings` after the auction ends before scaling up.
 
-Plans with `verdict` `verify_prices`, or any `warnings`, need a fresh auction house scan before buying. A quote with `current: false` or `kind: "last_seen"` is stale.
+Plans with `verdict` `verify_prices`, or any `warnings`, need fresh prices before buying. ForeverLink reads official hourly snapshots of both houses, so ask for a scan only when the result says one would help. A quote with `current: false` or `kind: "last_seen"` is stale.
 
 ## Answer
 
+- Print `board` as a table. When this app can draw charts, also chart the daily price of the top item.
 - Give a short list: what to do, how many, expected profit per day and per unit in gold, and the evidence (`salesBasis`, sales per day).
 - For listings, compare `recentPostings` and `vsLowestCopper` with the lowest observed price and say whether to hold, relist or stop posting.
 - Convert copper to gold, silver and copper. Say when each price was observed.

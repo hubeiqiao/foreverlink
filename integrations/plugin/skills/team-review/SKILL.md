@@ -25,6 +25,8 @@ Call `combat` with `view: "group"`. It returns the latest encounter. For another
 
 ## What to cover, in order
 
+Start from `review` and `attempts`: the first death and its cause, and whether the same cause ends each attempt.
+
 1. **Pace.** `encounter.success`, `encounter.duration`, `totals.dps`, `totals.hps`. Read `pace.dps` per `bucketSeconds` window: a slow opening, a dip after the first deaths, a burn at the end. Quote windows, not invented phase names.
 2. **Deaths and causes.** `deaths` rows are time, member, spell ID and spell name, first ten in order. Separate the first one or two deaths, usually the real cause of a wipe, from the deaths that followed. A null spell means the killing hit was not in the log.
 3. **Avoidable damage.** `avoidable` lists creature abilities that hit at least two members, with damage, hits and how many `members` were hit; each member's `avoidable` rows are spell ID and hits. ForeverLink does not know which abilities can be avoided: judge each one and say how sure you are. Raid-wide damage hits everyone about once; an ability that one or two members take far more often points to positioning. Name them per ability.
@@ -34,6 +36,7 @@ Call `combat` with `view: "group"`. It returns the latest encounter. For another
 
 ## Answer
 
+- For a raid leader after a wipe, give at most three changes for the next pull before anything else: the cause, who acts (tank, healers, everyone) and how to tell it worked.
 - Lead with the boss, the result, the duration and the group DPS.
 - End with a prioritised list: one line per member who has something to work on, most impact first (a death that caused the wipe, repeated avoidable hits, long idle stretches, missed interrupts). One or two concrete, kind actions each, plus what went well. Skip members with nothing useful to say.
 

@@ -15,7 +15,7 @@ Call `character` with `view: "status"`. Read `feed.status`:
 
 ## Read the fight
 
-Call `combat` with `view: "encounters"`. Pass `instance` when the player names a raid or dungeon; `limit` 1 for "my last fight", up to 5 to compare pulls. Follow the returned `fieldGuide`. Use only fields that are present; when a value is null or a note explains it, say what is missing and why. Never invent a number.
+Call `combat` with `view: "encounters"`. Start from `review`: it compares this fight with the player's earlier pulls of the same boss. Never compare pulls played with a different build. If `unrecorded` lists a newer fight, say that it was not recorded and why, before reviewing an older one. Pass `instance` when the player names a raid or dungeon; `limit` 1 for "my last fight", up to 5 to compare pulls. Follow the returned `fieldGuide`. Use only fields that are present; when a value is null or a note explains it, say what is missing and why. Never invent a number.
 
 1. **Uptime.** `casts.activePct`, `casts.perMinute`, `casts.idleSeconds`, and the longest idle gap `casts.longestGapSeconds` at `casts.longestGapAt`. Name the gap and when it happened. Channels and movement can read as idle.
 2. **Damage.** `dps` is pull to kill without overkill; `abilities` and `casts.abilities` show where it came from and when each ability was first used.
@@ -32,12 +32,14 @@ If `metricsNote` says an older companion recorded the fight, say that casts, man
 
 Find the class from `character` with `view: "overview"` and the spec from `character` with `view: "talents"` (points per tree). For Hunters, `readiness` with `view: "loadout"` also audits abilities, ranks, bars, macros and ammo.
 
-WoW Forever is not Classic Era. Its classes, talents, legacy tree, raids and tuning differ. Use only sources that apply to WoW Forever: ForeverLink's own tool output (such as `readiness`, `journal` with `view: "news"` for official Blizzard WoW Forever posts and hotfixes) and official Blizzard WoW Forever pages. When advice relies on Classic Era or other-version guidance, such as a rotation, priority or cast-time rule, label it "unverified for Forever" and say which source it came from. Never invent target numbers such as an expected DPS, uptime or cast count; compare against the player's own earlier pulls instead when they exist.
+WoW Forever is not Classic Era. Its classes, talents, legacy tree, raids and tuning differ. Use sources about WoW Forever: ForeverLink's own tool output, `journal` with `view: "news"` for official posts and hotfixes, then current guides, forums, log statistics and videos for the class and spec. Search in the player's language and in English; in Chinese use 无限服 and drop results about 怀旧服, 时光服 or other versions. Cite each source with its date, because class and boss changes make older numbers misleading. When guides disagree, say so and suggest what to test. You cannot see other players' logs here, so for a same-class comparison link the public statistics you found and name the metric, such as median or top 100. When advice relies on Classic Era or other-version guidance, such as a rotation, priority or cast-time rule, label it "unverified for Forever" and say which source it came from. Never invent target numbers such as an expected DPS, uptime or cast count; compare against the player's own earlier pulls instead when they exist.
 
 ## Answer
 
 - Lead with the fight, the result, the time it ended and DPS.
-- Give two to four improvements, most impact first. Tie each to a number from the data, the best-practice point it follows with its source or the "unverified for Forever" label, and one thing to do next pull.
+- Give two to four improvements, most impact first. Tie each to a number from the data, the best-practice point it follows with its source or the "unverified for Forever" label, and one thing to do next pull: the ability, the key it is on when `loadout` shows it, or the macro to fix.
+- For pet classes, cover the pet: uptime, deaths, damage share, and which pet abilities should cast on their own in a raid.
+- End with one or two sources worth watching or reading.
 
 ## Rules
 

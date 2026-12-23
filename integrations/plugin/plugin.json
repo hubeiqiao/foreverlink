@@ -22,9 +22,9 @@
         "logo": "./assets/foreverlink-logo.png",
         "composerIcon": "./assets/foreverlink-icon.png",
         "defaultPrompt": [
+          "What should I craft or sell today?",
           "Review my last boss fight.",
-          "How did my raid do on the last boss?",
-          "Am I ready for Onyxia's Lair?"
+          "What should I improve next, and what will it cost?"
         ],
         "websiteURL": "https://wowforeverlink.com",
         "supportURL": "https://mcp.wowforeverlink.com/support",
