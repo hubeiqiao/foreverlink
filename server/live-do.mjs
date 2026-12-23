@@ -16,8 +16,10 @@ import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
-import {capturedIdentity, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
+import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
+import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteUnproven, ownerAt, proven,
+  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
@@ -261,6 +263,8 @@ export class LiveState extends DurableObject {
     } else if (current && version < prior) return false
     let previous
     if (kind === 'snapshot') {
+      const refused = this.env.hosted && this.#routeSave(doc, current)
+      if (refused) return refused
       const next = doc.characters[0]
       const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
       previous = returning ? JSON.parse(this.read('z' + next.id + ':p*')) : current
@@ -272,7 +276,7 @@ export class LiveState extends DurableObject {
       if (this.env.hosted && !replay) {
         const saved = previous?.characters?.[0]
         const live = returning ? JSON.parse(this.read('z' + next.id + ':s*')) : this.get(false)
-        const guard = this.#guard(next.id, saved?.id === next.id ? saved : null,
+        const guard = !this.#separated(next.id) && this.#guard(next.id, saved?.id === next.id ? saved : null,
           live?.characters?.[next.id]?.sections?.player, next)
         if (guard?.blocked) return {rejected: 'identity_conflict'}
         // BagBrother's file timestamp cannot establish who opened the bank.
@@ -311,15 +315,211 @@ export class LiveState extends DurableObject {
     const identity = this.#identity(id) ?? capturedIdentity(saved && {characters: [saved]}, player)
     const guard = collisionGuard(identity, saved, player, next, live)
     if (guard && !identity?.collision) {
-      const guarded = {...identity, collision: guard.collision}
-      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'identity:' + id, JSON.stringify(guarded))
-      // A refused return to an archived character leaves its index in place.
-      const key = 'alt:' + id
-      const archived = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', key).toArray()[0]
-      if (archived) this.ctx.storage.sql.exec('UPDATE live_meta SET v = ? WHERE k = ?',
-        JSON.stringify({...JSON.parse(archived.v), identity: guarded}), key)
+      this.#saveIdentity(id, {...identity, collision: guard.collision})
     }
     return guard
+  }
+
+  // Characters that share a helper ID (server/namesakes.mjs). Keyed by that ID, in the same per-account storage.
+  #family(id) {
+    const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'names:' + baseId(id)).toArray()[0]
+    return row ? JSON.parse(row.v) : undefined
+  }
+
+  #separated(id) { return typeof id === 'string' && separated(this.#family(id)) }
+
+  #saveFamily(base, family) {
+    this.ctx.storage.sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'names:' + base, JSON.stringify(family))
+  }
+
+  #saveIdentity(id, identity) {
+    const {sql} = this.ctx.storage
+    sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'identity:' + id, JSON.stringify(identity))
+    // A refused return to an archived character leaves its index in place.
+    const archived = sql.exec('SELECT v FROM live_meta WHERE k = ?', 'alt:' + id).toArray()[0]
+    if (archived) sql.exec('UPDATE live_meta SET v = ? WHERE k = ?', JSON.stringify({...JSON.parse(archived.v), identity}), 'alt:' + id)
+  }
+
+  #noteUnproven(base, family, at, stored) {
+    const before = JSON.stringify(family)
+    noteUnproven(family.records[0], at, base, stored)
+    if (JSON.stringify(family) !== before) this.#saveFamily(base, family)
+  }
+
+  // The record a shared helper ID means right now, for checks that run before an upload is filed.
+  activeRecord(id) {
+    const owner = this.documents.get('snapshot')?.characters?.[0]?.id ?? this.get(false)?.currentCharacter
+    return owner && baseId(owner) === id && this.#separated(id) ? owner : id
+  }
+
+  #evidence(id, snapshot, live, owner) {
+    const identity = this.#identity(id)
+    if (id === owner) return {identity, snapshot, saved: snapshot?.characters?.[0], live: live?.characters?.[id],
+      lastLineAt: live?.currentCharacter === id ? live.sources?.['general.log']?.lastLineAt : undefined}
+    if (!this.hasAlt(id)) return {identity}
+    const saved = JSON.parse(this.read('z' + id + ':p*'))
+    return {identity, snapshot: saved, saved: saved?.characters?.[0], live: JSON.parse(this.read('z' + id + ':s*'))?.characters?.[id]}
+  }
+
+  // Once every login is told apart, the old warning is answered. What was stored before that stays, with a date.
+  #settle(family) {
+    for (const {id, tokens, unverifiedUntil} of family.records) {
+      const identity = this.#identity(id)
+      if (!tokens.length || (identity?.settled && (identity.mixedUntil ?? 0) === (unverifiedUntil ?? 0))) continue
+      const {jobUntil, raceUntil, ...rest} = identity ?? {}
+      const through = identity?.collision?.unverifiedThrough ?? (classConflict(identity) && !identity.collision ? unverifiedUntil : undefined)
+      this.#saveIdentity(id, {...rest, settled: true, ...(unverifiedUntil ? {mixedUntil: unverifiedUntil} : {}),
+        ...(identity?.collision || through ? {collision: {minLevel: 0, ...identity?.collision, ...(through ? {unverifiedThrough: through} : {})}} : {})})
+    }
+  }
+
+  // Files one /live, market or combat upload. Returns {rejected}, or the proven record and what belongs elsewhere.
+  #route(doc, snapshot, live, owner, {market, combatOnly}) {
+    const ids = market ? [...new Set([...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)])] : Object.keys(doc.characters)
+    const claim = ids.length === 1 ? doc.characters?.[ids[0]]?.claim : undefined
+    for (const character of Object.values(doc.characters ?? {})) delete character.claim
+    const unproven = {rejected: 'identity_conflict'}
+    if ([...ids, doc.currentCharacter].some(id => typeof id === 'string' && derivedId(id))) return unproven
+    const id = ids[0] ?? doc.currentCharacter ?? (owner && baseId(owner))
+    if (ids.length > 1 || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return
+    let family = this.#family(id)
+    const current = () => owner && baseId(owner) === id && family.records.find(record => record.id === owner)
+    if (market || combatOnly) {
+      if (!family?.strict) return
+      const active = current()
+      if (!active) return {rejected: 'different_character'}
+      if (market) return isolateMarket(doc, id, active, family, this.market()?.value, Date.now() / 1000) ?? {record: active}
+      const {elsewhere, excluded} = splitHistory(doc, at => ownerAt(family, at) === active, active, family)
+      if (excluded) return {rejected: 'different_character'}
+      renameLive(doc, id, owner)
+      return {record: active, elsewhere}
+    }
+    const row = doc.characters[id]
+    const evidence = key => this.#evidence(key, snapshot, live, owner)
+    if (!claim) {
+      if (separated(family)) return row || doc.heartbeat?.gameRunning !== false ? unproven : undefined
+      const [record] = family?.records ?? []
+      if (!record?.tokens.length || !row) return
+      const prior = evidence(id)
+      if (sameGear(prior.live?.sections?.equip ?? prior.saved?.readiness?.equip, row.sections?.equip)) return
+      if (family.strict) return unproven
+      // One character as far as anyone knows. A missing token or new gear is no reason to refuse it.
+      this.#noteUnproven(id, family, row.sections?.player?.eventTime ?? latestAt(doc), prior)
+      return
+    }
+    family ??= newFamily(id)
+    const before = JSON.stringify(family)
+    const {record, ends} = claimRecord(family, claim, doc, id, evidence)
+    if (JSON.stringify(family) !== before) this.#saveFamily(id, family)
+    const active = current(), split = separated(family)
+    for (const other of family.records) {
+      const archived = other.id !== owner
+      // Until now this ID was one character. Anything after its last proven moment may be from an unseen login of the other.
+      if (ends[other.id]) this.#withdraw(other, archived, ends[other.id])
+      // Never for a late or replayed upload of a login that ended before the other one began.
+      if (record && other !== record && lastLogin(record)[0] === claim.since && !(lastLogin(other)?.[0] >= claim.since)) {
+        this.#withdraw(other, archived, claim.since - 0.001)
+      }
+    }
+    if (!record) return unproven
+    if (split) {
+      // This version stores nothing unproven once an ID is split. A rolled back one did, under the shared ID.
+      for (const other of family.records) {
+        const at = evidence(other.id).live?.sections?.player?.eventTime, end = lastLogin(other)?.[1]
+        if (at > end && !proven(other, at)) this.#withdraw(other, other.id !== owner, end)
+      }
+      this.#settle(family)
+    }
+    let filed = {elsewhere: [], excluded: 0}
+    if (family.strict) filed = isolateLogin(doc, id, claim, record, family,
+      this.#evidence(record.id, this.documents.get('snapshot'), this.get(false), owner).live)
+    renameLive(doc, id, record.id)
+    return {record, ...filed, claim, active}
+  }
+
+  // A scan, fight or save can arrive before the first /live of the character it belongs to, while the ID still looks
+  // like one character. Once a login shows that it was not certain, remove it. Losing it is better than showing it there.
+  #withdraw(record, archived, after) {
+    const {id} = record, uncertain = uncertainAfter(record, after), from = Math.min(after, ...record.unproven ?? [])
+    this.ctx.storage.transactionSync(() => {
+      const {sql} = this.ctx.storage
+      for (const {table} of histories) {
+        for (const {key, at} of sql.exec(`SELECT key, at FROM ${table} WHERE owner = ? AND at >= ?`, id, from).toArray()) {
+          if (uncertain(at)) sql.exec(`DELETE FROM ${table} WHERE owner = ? AND key = ?`, id, key)
+        }
+      }
+      const prefix = archived ? 'z' + id + ':' : ''
+      const market = archived ? this.#altMarket(id) : this.market()?.value
+      if (market) {
+        const scans = Object.fromEntries(Object.entries(market.scans?.[id] ?? {}).filter(([, scan]) => !uncertain(scan?.data?.at)))
+        const next = {...market, scans: {...market.scans, [id]: scans}}
+        // Price history has a day and no visitor.
+        const today = Math.floor(from / secondsPerDay)
+        if (market.priceHistory?.[id] && !(generation(market) <= from * 1000)) next.priceHistory = {...market.priceHistory,
+          [id]: Object.fromEntries(Object.entries(market.priceHistory[id]).map(([house, items]) => [house,
+            Object.fromEntries(Object.entries(items).map(([item, rows]) => [item, rows.filter(row => row[0] < today)]).filter(([, rows]) => rows.length))]))}
+        if (JSON.stringify(next) !== JSON.stringify(market)) {
+          this.replace(prefix + 'm', JSON.stringify(next))
+          if (!archived) {
+            this.marketDocument = undefined
+            this.liveCache.delete(true)
+          }
+        }
+      }
+      const live = archived ? JSON.parse(this.read(prefix + 's*')) : this.get(false)
+      if (live?.characters?.[id]) {
+        const row = withoutUncertain(live.characters[id], uncertain)
+        if (JSON.stringify(row) !== JSON.stringify(live.characters[id])) {
+          const next = {...live, characters: {...live.characters, [id]: row}}
+          if (archived) this.replace(prefix + 's', JSON.stringify(next))
+          else {
+            const {heartbeat, updatedAt, uploadClock, generation, ...content} = next
+            this.saveCapture(content, {heartbeat, updatedAt, uploadClock, generation}, true)
+            this.liveCache.clear()
+          }
+        }
+      }
+      const saved = archived ? JSON.parse(this.read(prefix + 'p*')) : this.documents.get('snapshot')
+      if (saved?.characters?.[0]?.id === id && uncertain(Date.parse(saved.characters[0].levelAt) / 1000)) {
+        this.replace(prefix + 'p', '')
+        if (!archived) this.documents.set('snapshot', null)
+      }
+    })
+  }
+
+  // Between two characters of one family the token settles who is playing. Only a login that started after
+  // everything known about the current character can replace it, so a late or replayed upload cannot.
+  #claimSwitch(doc, snapshot, live, {record, claim, active}) {
+    const known = lastLogin(active)?.[0] ?? Math.max(live?.characters?.[active.id]?.sections?.player?.eventTime ?? 0,
+      Date.parse(snapshot?.characters?.[0]?.levelAt) / 1000 || 0)
+    if (!(claim.since > known) || lastLogin(record)?.[0] !== claim.since || latestAt(doc) <= latestAt(live)) return false
+    return this.#activate(snapshot, record.id, active.id)
+  }
+
+  #routeSave(doc, snapshot) {
+    const id = doc.characters[0].id
+    if (derivedId(id)) return {rejected: 'identity_conflict'}
+    const family = this.#family(id)
+    if (!family) return
+    const live = this.get(false), owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
+    const at = Date.parse(doc.characters[0].levelAt) / 1000
+    if (!separated(family)) {
+      const [record] = family.records
+      if ((!record.tokens.length && !family.strict) || proven(record, at)) return
+      const prior = this.#evidence(id, snapshot, live, owner)
+      const gear = [prior.live?.sections?.equip, prior.saved?.readiness?.equip].filter(Boolean).sort((a, b) => b.eventTime - a.eventTime)[0]
+      const same = sameGear(gear, doc.characters[0].readiness?.equip)
+      if (same) return
+      if (family.strict) return {rejected: 'identity_conflict'}
+      this.#noteUnproven(id, family, at, prior)
+      return
+    }
+    const record = saveOwner(family, doc)
+    if (!record) return {rejected: 'identity_conflict'}
+    // Live data already decides which of the two is playing.
+    if (record.id !== owner && ((owner && baseId(owner) === id) || at < lastLogin(record)[0])) return {rejected: 'different_character'}
+    const prior = this.#evidence(record.id, snapshot, live, owner)
+    isolateSave(doc, record, prior.snapshot, prior.live?.sections?.player?.data)
   }
 
   #observe(id, snapshot, player, nextSaved, nextPlayer) {
@@ -380,7 +580,7 @@ export class LiveState extends DurableObject {
   // A character's save normally starts the switch. A released helper can lose the ability to send saves while its live
   // feed keeps working, and then the new character would never get in. Switch without the save once the new character
   // has waited out the normal save delay, logged in after everything known about the old one, and the old one sent nothing.
-  #liveSwitch(doc, snapshot, previous, owner) {
+  #liveSwitch(doc, snapshot, previous, owner, claimed) {
     const [id, ...others] = Object.keys(doc.characters)
     const player = doc.characters[id]?.sections?.player
     if (others.length || doc.currentCharacter !== id || doc.heartbeat?.gameRunning !== true ||
@@ -396,8 +596,16 @@ export class LiveState extends DurableObject {
     const returning = this.hasAlt(id)
     const restored = returning ? JSON.parse(this.read('z' + id + ':p*')) : null
     const live = returning ? JSON.parse(this.read('z' + id + ':s*')) : null
-    if (latestAt(doc) <= latestAt(live) || this.#guard(id, restored?.characters?.[0],
-      live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) return false
+    if (latestAt(doc) <= latestAt(live)) return false
+    // Waiting longer cannot help, so do not report a switch that is still under way.
+    if (!claimed && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
+      return {rejected: 'identity_conflict'}
+    }
+    return this.#activate(snapshot, id, owner)
+  }
+
+  #activate(snapshot, id, owner) {
+    const restored = this.hasAlt(id) ? JSON.parse(this.read('z' + id + ':p*')) : null
     return this.ctx.storage.transactionSync(() => {
       this.#switchCharacter(snapshot, id)
       if (!this.hasAlt(owner)) return false
@@ -477,7 +685,8 @@ export class LiveState extends DurableObject {
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
     const scanTimes = name === 'whoami' && owner
       ? marketScanTimes(alt ? this.#altMarket(args.id) : this.market()?.value, owner) : undefined
-    const identity = owner && this.#identity(owner)
+    const known = identity => this.env.hosted && identity ? {...identity, cloud: true} : identity
+    const identity = owner && known(this.#identity(owner))
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
       reportSaveWait(feed)
@@ -515,7 +724,13 @@ export class LiveState extends DurableObject {
     const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
     const list = name === 'summary' || name === 'live_status'
     const knownCharacters = list
-      ? [describeCharacter(activeSnapshot, activeLive, alt ? this.#identity(current) : identity)].filter(Boolean) : undefined
+      ? [describeCharacter(activeSnapshot, activeLive, alt ? known(this.#identity(current)) : identity)].filter(Boolean) : undefined
+    // Same-name records differ by class and level. Other accounts keep the shorter rows.
+    const withLevel = (record, snapshot, live) => {
+      const level = live?.characters?.[record.id]?.sections?.player?.data?.level ?? snapshot?.characters?.[0]?.level
+      return level > 0 ? {...record, level} : record
+    }
+    if (knownCharacters?.[0] && this.#separated(knownCharacters[0].id)) knownCharacters[0] = withLevel(knownCharacters[0], activeSnapshot, activeLive)
     const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
     const altStock = levelingRequest(name, args) ? [] : null
     if (altStock && alt) altStock.push(archiveStock(current, activeSnapshot, activeLive, this.#identity(current)))
@@ -527,8 +742,10 @@ export class LiveState extends DurableObject {
           altStock.push(archiveStock(record.id, old.snapshot, old.state, prior))
         }
         if (list) {
-          const warning = identityWarning(prior)
-          knownCharacters.push(warning ? {identityConflict: warning, ...record} : record)
+          const warning = identityWarning(known(prior))
+          const old = this.#separated(record.id) && this.#alt(record.id, false)
+          const row = old ? withLevel(record, old.snapshot, old.state) : record
+          knownCharacters.push(warning ? {identityConflict: warning, ...row} : row)
         }
         if (otherNames && observedName === undefined) {
           // Only older archive indexes need a document read to check for namesakes.
@@ -615,7 +832,7 @@ export class LiveState extends DurableObject {
     }
   }
 
-  async put(doc, market = false, {checkpoint = false, combatOnly = false, receivedAt} = {}) {
+  async put(doc, market = false, {checkpoint = false, combatOnly = false, receivedAt, routed} = {}) {
     const snapshot = await this.document('snapshot')
     const previous = (market || combatOnly) && snapshot?.characters?.[0] ? null : this.get(false)
     // A released helper can clear currentCharacter during a handoff. The
@@ -624,10 +841,18 @@ export class LiveState extends DurableObject {
     const owner = snapshot?.characters?.[0]?.id ?? previous?.currentCharacter ??
       (this.env.hosted && existing.length === 1 ? existing[0] : undefined)
     const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
+    if (this.env.hosted && !routed) {
+      routed = this.#route(doc, snapshot, previous ?? this.get(false), owner, {market, combatOnly})
+      if (routed?.rejected) return routed
+      if (routed?.record) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed})
+    }
     if ((owner && ids.some(id => id !== owner)) || (combatOnly && (!owner || doc.combat?.id !== owner))) {
       if (!this.env.hosted) return false
-      if (!market && !combatOnly && this.#liveSwitch(doc, snapshot, previous, owner)) {
-        return this.put(doc, market, {checkpoint, combatOnly, receivedAt})
+      if (!market && !combatOnly) {
+        const switched = routed?.active ? this.#claimSwitch(doc, this.documents.get('snapshot'), this.get(false), routed)
+          : this.#liveSwitch(doc, snapshot, previous, owner, !!routed?.claim)
+        if (switched?.rejected) return switched
+        if (switched) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed: {...routed, switched: true}})
       }
       // Released helpers never resend an auction scan after a permanent refusal. Ask for a retry while its character waits.
       const waiting = market && this.#getSwitch('waiting')
@@ -639,7 +864,7 @@ export class LiveState extends DurableObject {
     const { sql } = this.ctx.storage
     const hasGroups = doc.combat?.encounters?.some(row => row?.raid)
     const saved = this.ctx.storage.transactionSync(() => {
-      if (this.env.hosted && owner && (market || combatOnly) && this.#identity(owner)?.collision) {
+      if (this.env.hosted && owner && (market || combatOnly) && !routed?.record && this.#identity(owner)?.collision) {
         return {rejected: 'identity_conflict'}
       }
       if (market) {
@@ -648,6 +873,7 @@ export class LiveState extends DurableObject {
       if (combatOnly) {
         // A history delta has no character sections or heartbeat. Never replace the live capture
         // or advance its freshness just because a fight arrived.
+        for (const other of routed?.elsewhere ?? []) this.#storeHistory(other)
         return {history: this.#storeHistory({characters: doc.characters, combat: doc.combat})}
       }
       const rejected = this.env.hosted ? liveOrder(doc, previous, owner, receivedAt)
@@ -661,7 +887,7 @@ export class LiveState extends DurableObject {
         if (rejected !== 'older_capture' || !row || !newerCraftSequence(timer, row.sections?.craftCooldowns)) {
           return this.env.hosted ? {rejected} : false
         }
-        if (this.env.hosted && collisionGuard(this.#identity(owner), snapshot?.characters?.[0], row.sections?.player,
+        if (this.env.hosted && !routed?.claim && collisionGuard(this.#identity(owner), snapshot?.characters?.[0], row.sections?.player,
             sections.player?.data, sections.player)) return {rejected}
         doc = {...previous, characters: {[owner]: {...row, sections: {...row.sections, craftCooldowns: timer}}}}
       }
@@ -669,8 +895,8 @@ export class LiveState extends DurableObject {
         const received = Date.now() / 1000
         if (latestAt(doc) > received) doc.updatedAt = received
       }
-      let excluded = 0
-      if (this.env.hosted && owner) {
+      let excluded = routed?.excluded ?? 0
+      if (this.env.hosted && owner && !routed?.claim) {
         const row = doc.characters[owner]
         const player = row?.sections?.player
         const guard = this.#guard(owner, snapshot?.characters?.[0], previous?.characters?.[owner]?.sections?.player,
@@ -703,6 +929,7 @@ export class LiveState extends DurableObject {
         const events = new Map([...known, ...deltas].map(event => [event.key, event]))
         character.events = [...events.values()].slice(-300)
       }
+      for (const other of routed?.elsewhere ?? []) this.#storeHistory(other)
       const history = this.#storeHistory(doc, excluded)
       if (sql.exec("SELECT 1 FROM live WHERE k = '000000'").toArray().length) {
         // Move pre-split rows before the first small state replaces them.

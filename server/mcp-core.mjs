@@ -1,6 +1,6 @@
 import {buildCompactResult, buildToolResult, evidenceFor, liveSectionsFor} from './evidence.mjs'
 import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError} from './tool-query.mjs'
-import {canonicalClass, capturedIdentity, classConflict, normalizedLabel, reconcileRace} from './character-records.mjs'
+import {canonicalClass, capturedIdentity, classConflict, normalizedLabel, reconcileRace, separateSteps} from './character-records.mjs'
 import {linkedLookup, parseArmoryName} from './armory.mjs'
 import {characterCard} from './character-card.mjs'
 import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, sectionFreshness} from './live-tools.mjs'
@@ -262,7 +262,7 @@ export function reportUploadFailure(feed, cloudUpload) {
     const failure = `Cloud upload failed (${status ? 'HTTP ' + status + ' ' : ''}${error}). `
     if (error === 'outdated_upload') {
       const why = reason === 'different_character' ? 'This upload belongs to a different character than the last save.'
-        : reason === 'identity_conflict' ? 'Two characters may share this ID. Use only the original character with ForeverLink enabled.'
+        : reason === 'identity_conflict' ? 'Two characters with the same first name share this ID, and this upload does not prove which one it belongs to. ' + separateSteps
         : reason === 'future_record' ? 'The stored timestamp is ahead of the Cloud clock. A newer game observation is needed.'
         : 'The upload is older than the stored data or conflicts with the same generation.'
       feed.explain = failure + why + ' Cloud kept the previous ' + (path ?? 'game') + ' data. ' +
@@ -270,6 +270,7 @@ export function reportUploadFailure(feed, cloudUpload) {
         (reason === 'different_character' ? 'This is normal right after a character switch and clears by itself within a few minutes. ' +
           'Keep playing on the intended character, then ask again. No command is needed. ' +
           'If it stays for more than 10 minutes, type /reload in game, and check that only one computer is running the game.'
+        : reason === 'identity_conflict' ? 'Nothing else is needed.'
         : 'Check the computer clock and automatic time sync. Log in on the intended character, type /reload, then /flk sync. ' +
           'Recheck the upload time and heartbeat in character status. If they do not advance, restart the computer where you play and check that only one computer is running the game.')
     } else feed.explain = failure + (feed.status === 'live' ? 'A recent capture is available, but Cloud may be behind.' : feed.explain)

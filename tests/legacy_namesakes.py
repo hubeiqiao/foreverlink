@@ -1,12 +1,57 @@
-"""Exercise the frozen helper's discovery, saved snapshot and live projection on two logins."""
+"""Exercise the frozen helper's discovery, saved snapshot and live projection on two logins.
+
+With a tag and a start time it replays the current addon's own log instead."""
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
 
 from legacy_addon import extract
+
+
+def addon_captures(root, start):
+    """The current addon's log for three logins of one class, through the frozen helper."""
+    from forever_config import Config, discover
+    import live
+    from snapshot import snapshot
+
+    log = subprocess.check_output(['luajit', 'tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua',
+                                   'namesake', 'capture', str(start)], text=True)
+    game = root / '_forever_'
+    account = game / 'WTF/Account/Fixture'
+    saved = account / 'SavedVariables/ForeverLink.lua'
+    saved.parent.mkdir(parents=True)
+    config = Config(game, root / 'state', account='Fixture', region='US')
+    previous = None
+    for step, login in enumerate(log.split('LOGIN ')[1:], 1):
+        header, *lines = login.splitlines()
+        surname, level, at = header.split()
+        at = int(at)
+        folder = account / '91' / ('Oak-' + surname) / 'SavedVariables'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'ForeverLink.lua').write_text('ForeverLinkCharDB = {}')
+        body = json.dumps(json.dumps({'name': 'Oak', 'realm': surname, 'level': int(level), 'class': 'MAGE', 'money': step}))
+        saved.write_text(f'ForeverLinkDB = {{ last = {{ player = {{t={at}, owner="Oak-{surname}", body={body}}} }} }}')
+        for file in (saved, folder / 'ForeverLink.lua'):
+            os.utime(file, (at, at))
+        player = discover(config)
+        state = live.State(live.make_alias(game, player)[0], now=lambda: at + 5, farm_owner=player.id, saved_state=previous)
+        records = [line for line in lines if line.startswith('FLK1 ')]
+        session = records[0].split()[1]
+        extra = [('equip', {'items': [[slot, step % 2 * 1000 + slot] for slot in range(1, 9)]}), ('death', {'at': at})]
+        if step < 3:
+            extra += [('bank', {'items': [[200 + step, 1]]}),
+                      ('mail', {'mails': [{'kind': 'player', 'items': [[300 + step, 2]], 'days': 20}]})]
+        records += [f'FLK1 {session} {9000 + i} {kind} 1/1 {at + 1} ' + json.dumps(row) for i, (kind, row) in enumerate(extra)]
+        for line in records:
+            state.feed_general(line)
+        previous = state.snapshot(include_market=False)
+        previous['updatedAt'] = at + 5
+        previous['heartbeat'] = dict(at=at + 5, gameRunning=True, companionVersion=live.COMPANION_VERSION)
+        yield dict(snapshot(config, player), generation=at * 1000), live.project_upload(previous)
 
 
 def captures(root):
@@ -51,6 +96,10 @@ def captures(root):
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
-    extract('v0.4.38', root)
-    sys.path.insert(0, str(root / 'companion'))
-    print(json.dumps(list(captures(root))))
+    tag, start = sys.argv[1:] or ('v0.4.38', None)
+    if tag == 'current':
+        sys.path.insert(0, 'companion')
+    else:
+        extract(tag, root)
+        sys.path.insert(0, str(root / 'companion'))
+    print(json.dumps(list(addon_captures(root, start) if start else captures(root))))

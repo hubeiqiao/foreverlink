@@ -99,7 +99,7 @@ function combatGap(doc, combatRead, state) {
   if (!at || at > now + 2 || at < now - 45 * 60) return false
   if (doc.combat?.encounters?.some(row => row.eventTime >= at - 2)) return false
   if (!marker && doc.farm.events.some(row => row.eventTime >= at - 2)) return false
-  return state.latestCombatAt(owner) < at - 2 ? `${owner}:${at}` : null
+  return state.latestCombatAt(state.activeRecord(owner)) < at - 2 ? `${owner}:${at}` : null
 }
 
 function characterLabel(doc) {

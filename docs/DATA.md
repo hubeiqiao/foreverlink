@@ -28,7 +28,21 @@ Cloud and self-hosted Workers retain the previous record when a new character sn
 
 ### Two characters with the same first name
 
-Some helpers, including 0.4.38, can send the same ID for both characters. They remove the player GUID before upload. Cloud keeps the earlier record and refuses a conflicting class or a level drop confirmed by a newer observation from the same source. A race change alone produces a warning. Check `identityConflict` in character overview or status. When the warning names a shared ID, enable ForeverLink on only the original character and reopen its bank, mailbox and profession windows. Old mixed records cannot be reliably separated from these uploads.
+Released helpers can send one ID for two characters whose names differ only by surname. They remove the player GUID and the surname before upload. The addon tells the characters apart with a random token per character, sent in a reserved `!FLK2:owner` record beside each `player` record. Cloud keeps the first record and its history under the helper's ID and gives the other character its own ID, which ends in `-n2`. No helper update is needed. Self-hosted Workers and the local MCP still keep one record.
+
+To separate two characters, update the ForeverLink addon and log in once on each. `knownCharacters` then lists both, with `level` beside `job` to tell them apart. If the original record received uploads before its owner was known, its `identityConflict` gives the date before which it may contain both characters. That older data stays where it is.
+
+While Cloud knows only one character under an ID, it accepts every upload as it did before tokens existed. A missing token, new gear or an old name on record is not proof of a second character. Proof is a token of another known character, a second token that contradicts the record (class, race, level or experience), or the class and level check below. When a second character is proven, Cloud withdraws what it had accepted in the first record without proof of its owner.
+
+How Cloud files an upload after the split:
+
+- **Live data** needs a token whose player record is at least as new as the last login line. Without one it is refused with `identity_conflict`. Data observed before that login is kept only if it falls inside an earlier login of the same character.
+- **Fights, activity and auction scans** are filed by their own time, inside a login that a token proved. The house price history does not say who visited, so new history is not added.
+- **Saves** are filed by the time of ForeverLink's own player record. Fields without a reliable owner, such as completed quests and saved bags, stay at the last save from before the split.
+
+Without the updated addon, Cloud keeps the earlier record and refuses a different class or a level drop. A second character of the same class at an equal or higher level looks like progress and cannot be detected. A race change alone produces a warning.
+
+The token lives in the account's `ForeverLink.lua`, next to the GUID it belongs to. The GUID is never sent. A rename, a new surname or a copied `WTF` folder keeps the right token. After a reinstall Cloud recognizes the character by its equipment, or continues the record when no other character is known. A same-class character first seen by a fresh installation, with no contradiction, is treated as that reinstall. If one installation later sees both, Cloud separates them from then on and labels the shared record.
 
 ## When Cloud reports HTTP 409 `outdated_upload`
 
@@ -129,10 +143,10 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 ## What is never collected or uploaded
 
 - **Game memory, code injection, input.** The companion reads only files the game writes. It never sends keystrokes, moves your character, trades or posts auctions.
-- **Chat text.** The chat log is checked only for ForeverLink's own probe markers. For auction sales the addon matches only the game's localized own-sale system notice and keeps the extracted item name, any unambiguous item ID and the time. It discards the original system message and ignores player chat channels. The addon's `whisper` sink, which would send server traffic, is off unless you enable it.
+- **Chat text.** The chat log is checked only for ForeverLink's own probe markers. For auction sales the addon matches only the game's localized own-sale system notice and keeps the extracted item name, any unambiguous item ID and the time. It discards the original system message and ignores player chat channels. The addon never sends its records as chat or whispers.
 - **Other players' names.** Loot is matched only against your own-loot templates. Uploads strip player identity fields, objective text that names other players, auction buyers and sellers, mail senders and trade partners. The one exception is your own group in boss encounters: ForeverLink keeps the names and combat numbers of members of your own party or raid for boss encounters, in your account only, for 14 days. They are never public and never include players outside your group. Membership comes from the combat log's party and raid flags, the realm suffix is removed, and the tools never combine one person's numbers across encounters.
 - **Mail text.** Letter bodies are never read. Subjects are used only to recognise auction mail and are not stored. A letter from another player keeps only its items, money, COD, days left and kind, never the sender's name.
-- **GUIDs.** The companion can save your player and pet GUIDs locally in `live-state.json.checkpoint.gz` to match delayed combat log lines after a restart. Uploads carry encounter summaries without GUIDs or target names. Rank and share are computed from all players in memory. No outsider's name, GUID or numbers leave the machine. Group members are tracked under per-encounter salted hashes.
+- **GUIDs.** The addon keeps your characters' GUIDs in its SavedVariables to find each one's random token again. The companion can save your player and pet GUIDs locally in `live-state.json.checkpoint.gz` to match delayed combat log lines after a restart. Uploads carry encounter summaries without GUIDs or target names. Rank and share are computed from all players in memory. No outsider's name, GUID or numbers leave the machine. Group members are tracked under per-encounter salted hashes.
 - **Raw files and macro text.** Raw logs, raw SavedVariables and macro bodies stay on your PC. Macros upload only slot, icon and resolved spell IDs.
 - **Coordinates in history.** Farm history records zones, not positions.
 

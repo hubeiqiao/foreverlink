@@ -249,6 +249,18 @@ The native recipe rows already carry learned spells, products, yields and reagen
 
 The Worker and local reader require the same profession, timestamp, rank and ordered recipe identities. They discard malformed or unmatched supplements. No prices, player names or additional reagent lists travel in the vector. Legacy Craft rows without a profession difficulty, including pet-training availability, provide no skill-up estimate. The synthetic replay in `tests/check-old-helpers.mjs` covers modern and legacy trade windows, Craft, a linked window exclusion and the released helper upload path including v0.4.36 and v0.4.44.
 
+## Characters that share an ID
+
+A reserved `!FLK2:owner` record follows every `player` record with the same time. It carries a random `token` for the
+character, `since` (when this login loaded the addon), `siblings` (tokens of other known characters with the same first
+name in the same realm group) and `open` (an older addon recorded another such name). `open` alone never creates a second
+record, because it can be this character before a rename. The record never contains a GUID, name or realm. The addon sends a
+fresh `player` record before each `hello`, because Cloud ignores a token older than the last login line.
+`server/namesakes.mjs` reads it, and `tests/check-namesakes.mjs` replays it through 0.4.38, 0.4.44 and the current helper.
+`tests/check-ordinary-player.mjs` sends random play of one character to the release before this record existed and to the
+current code, and requires equal answers, storage and refusals. `tests/check-namesake-rollout.mjs` covers the new addon on
+that release and a rollback after two characters were separated.
+
 ## Profession cooldowns
 
 The addon sends owner observations through the existing General.log `recipes` stream.

@@ -70,7 +70,7 @@ test('localized class names resolve to file tokens across client locales', () =>
       assert.equal(identityWarning(observeIdentity(identity, {class: tokens[i]})), undefined, job)
     }
   }
-  assert.match(identityWarning(observeIdentity(null, {job: 'Jäger'}, {class: 'Guerrier'})), /only one/)
+  assert.match(identityWarning(observeIdentity(null, {job: 'Jäger'}, {class: 'Guerrier'})), /Verify bank/)
   for (const [token, names] of [
     ['hunter', ['Ja\u0308gerin', 'Chasseuse', 'Chasseresse', 'Охотница', 'Caçadora']],
     ['deathknight', ['Death Knight', '死亡骑士', 'Рыцарь смерти', 'Chevalier de la mort']],
@@ -151,10 +151,10 @@ test('matching current save and player clear only the race warning in either cap
       const out = read(state(dwarf, {race: '矮人'}, {identity: changed}), name)
       assert.equal(out.identityConflict, undefined)
       assert.equal(out.knownCharacters[0].identityConflict, undefined)
-      assert.doesNotMatch(out.knownCharactersNote, /may combine/)
+      assert.doesNotMatch(out.knownCharactersNote, /keeps one record/)
     }
     const both = observeIdentity(changed, {job: 'MAGE'}, {class: 'HUNTER'})
-    assert.match(read(state(dwarf, dwarf, {identity: both}), 'summary').identityConflict, /only one/)
+    assert.match(read(state(dwarf, dwarf, {identity: both}), 'summary').identityConflict, /Verify bank/)
   }
 })
 
@@ -167,13 +167,13 @@ test('conflicts add only a warning to overview and status, without changing feed
       const result = callTool(name, {}, input, now)
       const out = result.structuredContent
       assert.match(out.identityConflict, /same first name/i)
-      if (player.class) assert.match(out.identityConflict, /only one/)
+      if (player.class) assert.match(out.identityConflict, /Verify bank/)
       else {
         assert.match(out.identityConflict, /race/i)
         assert.doesNotMatch(out.identityConflict, /only one|disable/i)
       }
       assert.equal(JSON.parse(result.content[0].text).identityConflict, out.identityConflict)
-      assert.match(out.knownCharactersNote, /The current helper may combine characters/)
+      assert.match(out.knownCharactersNote, /keeps one record for characters that share a first name/)
       assert.deepEqual(out.knownCharacters.map(row => row.id), [id])
       assert.equal(out.knownCharacters[0].identityConflict, out.identityConflict)
       if (name === 'live_status') assert.equal(out.feed.status, 'live')
@@ -202,7 +202,7 @@ test('a settled race change expires before a class disagreement and reads do not
   assert.match(identityWarning(race), /race change/)
   t.mock.timers.tick(86400_000)
   assert.equal(identityWarning(observeIdentity(race, {race: '矮人'})), undefined)
-  assert.match(identityWarning(both), /only one/)
+  assert.match(identityWarning(both), /Verify bank/)
   t.mock.timers.tick(6 * 86400_000)
   assert.equal(identityWarning(observeIdentity(both, {job: '战士'})), undefined)
 })

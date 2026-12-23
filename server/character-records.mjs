@@ -178,7 +178,7 @@ export function isolateReturn(doc, row) {
 }
 
 export function classConflict(identity) {
-  return !!identity?.collision || (identity?.jobUntil > Date.now() && !!canonicalClass(identity.job))
+  return !identity?.settled && (!!identity?.collision || (identity?.jobUntil > Date.now() && !!canonicalClass(identity.job)))
 }
 
 // Before Cloud refused collisions, a class warning could coexist with the
@@ -186,8 +186,8 @@ export function classConflict(identity) {
 // document. Once locked, freshly opened log windows become usable again.
 export function hideMixedStorage(input) {
   const {identity, owner, snapshot, live} = input
-  if (!classConflict(identity)) return
-  const through = identity.collision ? identity.collision.unverifiedThrough : Infinity
+  if (!identity?.settled && !classConflict(identity)) return
+  const through = identity.settled || identity.collision ? identity.collision?.unverifiedThrough : Infinity
   if (!through) return
   const saved = snapshot?.characters?.[0]
   if (saved?.bank) input.snapshot = {...snapshot, characters: [{...saved, bank: undefined}]}
@@ -201,9 +201,14 @@ export function hideMixedStorage(input) {
   input.live = {...live, characters: {[owner]: {...row, sections}}}
 }
 
+// Only Cloud separates records, so only Cloud may promise it.
+export const separateSteps = 'Update the ForeverLink addon, then log in once on each character. Each one then gets its own record.'
 export function identityWarning(identity) {
-  if (identity?.collision) return 'Two characters with the same first name appear to share this ID. Cloud refused the conflicting upload and kept the earlier record. Do not attribute it to the other character. Enable ForeverLink for only one of them and reopen the bank and mailbox on the original character.'
-  if (classConflict(identity)) return 'Two characters with the same first name may be merged in this record. Enable ForeverLink for only one of them and verify bank, professions and equipment in game.'
+  if (identity?.settled) return identity.mixedUntil ? 'Data from before ' + new Date(identity.mixedUntil * 1000).toISOString() +
+    ' may include another character with the same first name. Each now has its own record.' : undefined
+  if (identity?.collision) return 'Two characters with the same first name appear to share this ID. Cloud refused the conflicting upload and kept the earlier record. Do not attribute it to the other character. ' + separateSteps
+  if (classConflict(identity)) return 'Two characters with the same first name may be merged in this record. ' +
+    (identity.cloud ? separateSteps : 'Verify bank, professions and equipment in game.')
   if (identity?.raceUntil > Date.now() && identityLabel(identity.race)) return 'The recorded race changed. This can happen after a race change or when two characters share the same first name. Check the character in game.'
 }
 

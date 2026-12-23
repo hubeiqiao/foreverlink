@@ -3528,6 +3528,174 @@ if scenario == "warlock-pet" then
   assert(kept, "a dismissed demon keeps its spells")
   assert(carrier)
 end
+if scenario == "namesake" then
+  -- Real logins with their SavedVariables. Oak-Willow and Oak-Birch share a first name and a helper ID.
+  local who
+  function UnitFullName() return who.name, who.surname end
+  function UnitName(unit) return unit == "pet" and "Testcat" or who.name end
+  function GetRealmName() return who.group or "Old Grove" end
+  function UnitClass() return "Mage", "MAGE" end
+  function UnitLevel() return who.level end
+  function UnitGUID(unit) if unit == "player" then return who.guid end end
+  local folders = {}
+  local function login(character)
+    who = character
+    now = now + 60
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, lines = {}, {}
+    DEFAULT_CHAT_FRAME.AddMessage = function() end
+    ForeverLinkCharDB = folders[character]
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink")
+    fire("PLAYER_ENTERING_WORLD", true, false)
+    folders[character] = ForeverLinkCharDB
+  end
+  -- Every record in order, joined from its parts: {kind, time, body}.
+  local function sent()
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, kind, part, total, t, chunk = line:match("^FLK1 %S+ (%d+) (%S+) (%d+)/(%d+) (%d+) (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total then
+          records[#records + 1] = { kind = parts[seq]:find("!FLK2:owner_", 1, true) and "owner" or kind, t = tonumber(t), body = parts[seq]:gsub('\\"', '"') }
+        end
+      end
+    end
+    return records
+  end
+  local function owner(optional)
+    local found, player
+    for _, record in ipairs(sent()) do
+      if record.kind == "player" then player = record end
+      if record.kind == "owner" then
+        assert(player and player.t == record.t, "the token must carry its player record's time")
+        found = record
+      elseif record.kind == "hello" and not optional then
+        assert(found and found.t == record.t, "a login line without a fresh token")
+      end
+    end
+    if not found then return end
+    assert(not found.body:find("Willow", 1, true) and not found.body:find("Birch", 1, true) and not found.body:find("Oak", 1, true)
+      and not found.body:find("Player-", 1, true), "the token record names the character")
+    return { token = found.body:match('"token":"(%x+)"'), since = tonumber(found.body:match('"since":(%d+)')),
+      siblings = found.body:match('"siblings":%[(.-)%]') or "", open = found.body:find('"open":true', 1, true) ~= nil }
+  end
+  local willow = { name = "Oak", surname = "Willow", guid = "Player-91-000000AB", level = 30 }
+  local birch = { name = "Oak", surname = "Birch", guid = "Player-91-000000CD", level = 30 }
+  local other = { name = "Elm", surname = "Willow", guid = "Player-91-000000EF", level = 30 }
+  if arg[3] == "capture" then
+    -- One log per login, for the frozen helpers: willow, birch, willow, with a zone change in the second.
+    now, ForeverLinkDB = tonumber(arg[4]) or now, {}
+    for i, character in ipairs({ willow, birch, willow }) do
+      if i == 3 then willow.level = 31 end
+      login(character); drain()
+      if i == 2 then now = now + 20; fire("PLAYER_ENTERING_WORLD", false, false); drain() end
+      io.write("LOGIN ", character.surname, " ", character.level, " ", now, "\n", table.concat(lines, "\n"), "\n")
+    end
+    return
+  end
+  ForeverLinkDB = {}
+  login(willow); drain()
+  local a = assert(owner(), "no token")
+  assert(#a.token == 24 and a.since == now and a.siblings == "" and not a.open)
+  now, lines = now + 30, {}
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  local zone = assert(owner(), "a zone change must repeat the token")
+  assert(zone.token == a.token and zone.since == a.since, "a zone change is the same login")
+  login(birch); drain()
+  local b = owner()
+  assert(b.token ~= a.token and b.siblings == '"' .. a.token .. '"' and not b.open and b.since > a.since)
+  login(willow); drain()
+  local back = owner()
+  assert(back.token == a.token and back.siblings == '"' .. b.token .. '"', "a token must survive the other login")
+  assert(ForeverLinkDB.last.player.body and not ForeverLinkDB.last.player.body:find(a.token, 1, true))
+  login(other); drain()
+  assert(owner().siblings == "" and not owner().open, "another first name is not a namesake")
+  -- A new surname keeps the token. The old name is nobody's now, and the token is already known.
+  willow.surname = "Alder"
+  login(willow); drain()
+  assert(owner().token == a.token, "a rename changed the token")
+  willow.surname = "Willow"
+  -- A character folder copied to a new character brings the counter along, never the token.
+  folders[willow] = { installationId = a.token, craftSequence = 5 }
+  ForeverLinkDB = {}
+  login(willow); drain()
+  assert(owner().token == a.token, "the character's own counter restores a lost account file")
+  local copy = { name = "Oak", surname = "Rowan", guid = "Player-91-00000F0F", level = 30 }
+  folders[copy] = { installationId = a.token, craftSequence = 5 }
+  login(copy); drain()
+  assert(owner().token ~= a.token and folders[copy].installationId ~= a.token, "two characters share a token")
+  -- A full reinstall starts over and claims nothing about other characters.
+  ForeverLinkDB, folders[willow] = {}, nil
+  login(willow); drain()
+  assert(owner().token ~= a.token and owner().siblings == "" and not owner().open)
+  -- An older addon already recorded the other name.
+  ForeverLinkDB, folders[willow] = { characters = { ["Oak-Birch"] = true, ["Oakley-Birch"] = true } }, nil
+  login(willow); drain()
+  assert(owner().open, "a namesake seen before the update is unknown")
+  login(birch); drain()
+  assert(not owner().open and owner().siblings ~= "", "both have logged in")
+  -- An unreadable GUID sends no token. The next read sends it, although the player record is unchanged.
+  local hidden = birch.guid
+  birch.guid = nil
+  login(birch)
+  assert(not owner(true), "a token without an identity")
+  birch.guid = hidden
+  drain()
+  assert(owner(true), "the token was not retried")
+  -- The realm group stands in for a surname that is not readable yet. That is one character, not two.
+  willow.surname = nil
+  ForeverLinkDB, folders[willow] = { characters = { ["Oak-OldGrove"] = true }, last = { bags = { owner = "Oak-Old Grove", body = "{}", t = 1 } },
+    auctionResults = { { owner = "Oak-Old Grove" } } }, nil
+  login(willow); drain()
+  local early = owner()
+  assert(early.siblings == "" and not early.open, "the fallback name was counted as a namesake")
+  willow.surname = "Willow"
+  now, lines = now + 30, {}
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(owner().token == early.token and owner().siblings == "" and not owner().open, "one character became its own namesake")
+  assert(ForeverLinkDB.owners[willow.guid].name == "Oak-Willow", "the fallback name was kept")
+  -- A surname that goes missing for a moment does not replace the known one.
+  willow.surname = nil
+  now, lines = now + 30, {}
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(ForeverLinkDB.owners[willow.guid].name == "Oak-Willow" and owner().siblings == "" and not owner().open)
+  willow.surname = "Willow"
+  -- The same full name under a new GUID is the same character after a transfer.
+  willow.guid = "Player-92-000000AB"
+  login(willow); drain()
+  assert(owner().token == early.token and owner().siblings == "", "a transfer changed the token")
+  -- The same first name in another realm group has its own helper ID, so it is no namesake.
+  birch.group = "Far Shore"
+  login(birch); drain()
+  assert(owner().siblings == "" and owner().token ~= early.token, "a character of another realm group was counted")
+  birch.group = nil
+  login(birch); drain()
+  assert(owner().siblings ~= "", "two characters of one realm group are namesakes")
+  -- Every way to send a login line: login, /reload and loading screens. owner() checks the pair before each.
+  -- /flk sync and /flk probe send none, so the pair from the last one stays valid.
+  local function count(kind)
+    local n = 0
+    for _, record in ipairs(sent()) do if record.kind == kind then n = n + 1 end end
+    return n
+  end
+  for _, args in ipairs({ { true, false }, { false, true }, { false, false } }) do
+    now, lines = now + 45, {}
+    fire("PLAYER_ENTERING_WORLD", args[1], args[2]); drain()
+    assert(count("hello") == 1 and owner().token)
+  end
+  for _, command in ipairs({ "sync", "probe" }) do
+    now, lines = now + 45, {}
+    SlashCmdList.FOREVERLINK(command); drain()
+    assert(count("hello") == 0, "/flk " .. command .. " sends a login line without a token")
+  end
+  -- Any new sender of a login line must be added above.
+  local source, senders = assert(io.open(path)):read("*a"), 0
+  for _ in source:gmatch('emit%("hello"') do senders = senders + 1 end
+  assert(senders == 1, "a login line is sent from an untested place")
+  return
+end
 assert(not output:find(" error 1/", 1, true), "unexpected collector error")
 assert(not output:find("Otherguy", 1, true), "another character leaked")
 assert(not output:find("PrivateOther", 1, true), "named macro target leaked")

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.57"
+local VERSION = "0.4.58"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -219,6 +219,7 @@ local supplementFields = {
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
+  owner = {"token", "since", "siblings", "open"},
 }
 local packSupplement
 do
@@ -290,7 +291,7 @@ local function supplement(kind, payload, now, targets)
   -- Later helpers also drop !FLK2:bank, so container sizes have keys of their own.
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
-    or key == "bagSlots" or key == "bankSlots"
+    or key == "bagSlots" or key == "bankSlots" or key == "owner"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -343,7 +344,11 @@ local function emit(kind, payload, force)
   local targets = kind == "combatIdentity" and {"clog"} or activeSinks()
   publish(kind, body, now, targets)
   supplement(kind, payload, now, targets)
-  if kind == "player" then supplement("group", payload, now, targets) end
+  if kind == "player" then
+    supplement("group", payload, now, targets)
+    local read, who = pcall(frame.ownerRecord)
+    frame.ownerSent = read and who and supplement("owner", who, now, targets) or nil
+  end
   if kind == "bags" then supplement("bagSlots", payload, now, targets) end
   if kind == "bank" then supplement("bankSlots", payload, now, targets) end
   if kind == "achievements" then db.last[kind].supplemented = true end
@@ -2212,6 +2217,64 @@ local function rememberCharacters()
   for _, entry in pairs(db.last or {}) do
     if type(entry) == "table" and type(entry.owner) == "string" then db.characters[entry.owner] = true end
   end
+end
+
+-- Helpers file two characters with one first name under the same ID. A random token tells them apart. The GUID that
+-- finds it again after a rename or a copied folder stays in this file, like the names. Neither is ever sent.
+function frame.ownerRecord()
+  local guid = api(UnitGUID, "player")
+  if not isPlainString(guid) or guid == "" then return end
+  local function valid(token) return type(token) == "string" and #token == 24 and token:match("^[0-9a-f]+$") end
+  db.owners = type(db.owners) == "table" and db.owners or {}
+  local mine = db.owners[guid]
+  local function taken(token)
+    for id, row in pairs(db.owners) do if id ~= guid and type(row) == "table" and row.token == token then return true end end
+  end
+  -- A copied character folder brings another character's counter with it. Start a new one.
+  if chardb.installationId and taken(chardb.installationId) then chardb.installationId = nil end
+  if type(mine) ~= "table" or not valid(mine.token) then
+    local token = chardb.installationId
+    if not valid(token) then
+      local parts = {}
+      for i = 1, 6 do parts[i] = string.format("%04x", math.random(0, 65535)) end
+      token = table.concat(parts)
+    end
+    mine = { token = token }
+    db.owners[guid] = mine
+  end
+  -- The surname can be missing for a moment. characterKey then uses the realm group, which names nobody.
+  local first, surname = UnitFullName("player")
+  local group = GetRealmName() or ""
+  local readable = isPlainString(surname) and surname ~= ""
+  if readable then
+    local key = characterKey()
+    for id, row in pairs(db.owners) do
+      -- The same full name under another GUID is this character after a transfer.
+      if id ~= guid and type(row) == "table" and row.name == key and valid(row.token) then
+        mine.token = row.token
+        db.owners[id] = nil
+      end
+    end
+    mine.name = key
+  elseif not mine.name then mine.name = characterKey() end
+  if group ~= "" then mine.group = group end
+  local named, siblings, open = {}, {}, nil
+  for id, row in pairs(db.owners) do
+    if type(row) == "table" and type(row.name) == "string" then
+      named[row.name] = true
+      -- Helpers give each realm group its own ID, so the same name in another group is no namesake.
+      if id ~= guid and valid(row.token) and row.name:match("^([^%-]+)") == first
+        and not (row.group and mine.group and row.group ~= mine.group) then siblings[#siblings + 1] = row.token end
+    end
+  end
+  -- Seen by an older addon, and not logged in since.
+  for key in pairs(db.characters or {}) do
+    local name, realm = tostring(key):match("^([^%-]+)%-(.*)$")
+    if readable and name == first and not named[key] and realm ~= group and realm ~= group:gsub("[%s%-]", "") then open = true end
+  end
+  table.sort(siblings)
+  while #siblings > 8 do table.remove(siblings) end
+  return { token = mine.token, since = frame.since, siblings = siblings[1] and siblings or nil, open = open }
 end
 
 local function ownCharacter(sender)
@@ -4120,6 +4183,7 @@ local function probe(announce)
 end
 
 local function fullSync(skipAchievements)
+  if not frame.ownerSent and isPlainString(api(UnitGUID, "player")) then lastHash.player = nil end
   if not skipAchievements then scheduled.achievements = nil end
   for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
     "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections" }) do
@@ -4238,6 +4302,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     ForeverLinkDB = ForeverLinkDB or {}
     ForeverLinkCharDB = ForeverLinkCharDB or {}
     db, chardb = ForeverLinkDB, ForeverLinkCharDB
+    frame.since = time()
     db.sinks = db.sinks or { clog = true }
     -- Removed in 0.4.55: records were never meant to travel as chat.
     db.sinks.whisper = nil
@@ -4275,6 +4340,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
     pcall(rememberCharacters)
+    -- The owner record is only valid beside a player record at least as new as the last hello.
+    lastHash.player, frame.ownerSent = nil, nil
+    run("player")
     emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
       chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = combatLog.read() or nil }, true)
     C_Timer.After(2, function() probe() end)

@@ -1,4 +1,4 @@
-import {describeCharacter, characterObservation, identityWarning} from './character-records.mjs'
+import {describeCharacter, characterObservation, identityWarning, separateSteps} from './character-records.mjs'
 import {addAddonHints} from './addon-hints.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
 import {guardForever} from './forever-content.mjs'
@@ -360,8 +360,10 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
       result.knownCharacters = records.map(row => characterObservation(row.id === input.owner && warning
         ? {identityConflict: warning, ...row} : row, current, now))
       result.knownCharactersNote = warning
-        ? 'Characters appear after this account uploads them. Pass a listed ID to read that record. The job field shows the latest captured class. The current helper may combine characters that share a first name.'
-        : 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.'
+        ? 'Characters appear after this account uploads them. Pass a listed ID to read that record. The job field shows the latest captured class. ' + (input.identity?.settled ? 'Characters that share a first name have separate records.'
+          : input.identity?.collision || input.identity?.cloud ? separateSteps : 'This server keeps one record for characters that share a first name.')
+        : 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.' +
+          (records.some(row => row.level) ? ' Characters with the same first name have separate ids. Tell them apart by job and level.' : '')
     }
   }
   if (observation) result.characterObservation = observation

@@ -111,7 +111,10 @@ export function normalizeUpload(path, doc, {hosted = false} = {}) {
   if (path === '/questdb') return validCatalog(doc) ? {kind: 'catalog', doc: hosted ? projectCatalog(doc) : doc} : null
   const market = path === '/live/market'
   if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
-  return {doc: market ? projectMarket(doc) : projectLive(doc), market}
+  const projected = market ? projectMarket(doc) : projectLive(doc)
+  // Only Cloud separates characters that share a helper ID. A self-hosted Worker never stores the token.
+  if (!hosted) for (const row of Object.values(projected.characters ?? {})) delete row.claim
+  return {doc: projected, market}
 }
 
 async function readBoundedJson(req, limit) {

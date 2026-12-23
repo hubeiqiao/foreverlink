@@ -3,6 +3,7 @@
 import {restoreRecipeColors} from './recipe-colors.mjs'
 import {mergeBank} from './bank.mjs'
 import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
+import {readClaim} from './namesakes.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const number = value => Number.isFinite(value) ? value : undefined
@@ -485,6 +486,8 @@ const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group'
   'bagSlots', 'bankSlots'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank'}
+// Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).
+const ownerKey = '!FLK2:owner'.padEnd(121, '_')
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
 const capKeys = [...capabilities].sort()
 function unpackRows(rows, columns, criteria) {
@@ -745,6 +748,7 @@ export function restoreCraftCooldowns(character, previous, raw, local = false) {
 export function restoreLocalGearAdvice(character) {
   restoreRecipeColors(character)
   restoreCraftCooldowns(character)
+  if (character?.recipes) delete character.recipes[ownerKey]
   for (const kind of secondCarrier) {
     const key = supplementName(kind)
     const row = character?.recipes?.[key]
@@ -774,6 +778,8 @@ export function projectLive(value) {
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
     }
+    const claim = readClaim(raw.recipes?.[ownerKey], c)
+    if (claim) c.claim = claim
     if (c.sections?.guildbank) mergeGuildBank(c.sections)
     if (c.sections?.bank) {
       // Filtering malformed pairs must never manufacture a verified empty bank.

@@ -10,7 +10,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -122,6 +122,15 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         const local = assembleState(null, structuredClone(requests.local ?? requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.guildbank.data, expected.guildbank)
         assert.equal(local.recipes[key], undefined)
+      }
+      if (scenario === 'namesake') {
+        const owner = requests['/live'].characters.fixture.recipes['!FLK2:owner'.padEnd(121, '_')]
+        assert.equal(owner.eventTime, character.sections.player.eventTime, 'the token must arrive with its player record')
+        const claim = advice(owner.data)
+        assert.match(claim.token, /^[0-9a-f]{24}$/)
+        assert.deepEqual(Object.keys(claim).sort(), ['siblings', 'since', 'token'])
+        assert.doesNotMatch(JSON.stringify(requests), /Willow|Birch|Player-91-/)
+        assert.doesNotMatch(JSON.stringify(live), new RegExp(claim.token), 'a self-hosted Worker does not store it')
       }
       const key = '!FLK2:craftCooldowns'.padEnd(121, '_')
       if (scenario === 'travel-mage') assert.equal(raw.recipes?.[key], undefined, 'no owner discovery')
