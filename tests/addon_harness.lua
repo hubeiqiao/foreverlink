@@ -666,6 +666,7 @@ end
 function GetNumSavedInstances() return 0 end
 local ahPrices = { [2453] = 120, [2452] = 85, [3827] = 900 }
 local owned, queries = true, 0
+local ownedRows
 local legacy = scenario == "sales-legacy"
 local soldRows = scenario == "sales" or legacy
 if soldRows then
@@ -682,6 +683,25 @@ if legacy then
     return "Potion", nil, 2, nil, nil, nil, nil, nil, nil, 1000, nil, "PrivateBidder", nil, nil, nil, 0, 3827
   end
   function GetAuctionItemTimeLeft() return 3 end
+elseif scenario == "owned-prices" then
+  Enum = {AuctionStatus = {Active = 0, Sold = 1}}
+  ownedRows = {}
+  C_Item = C_Item or {}
+  C_Item.GetItemID = function(location) return location.id end
+  C_AuctionHouse = {PostCommodity = function() return false end, QueryOwnedAuctions = function() end,
+    GetNumOwnedAuctions = function() return #ownedRows end,
+    GetOwnedAuctionInfo = function(i)
+      local id, quantity, buyout, sold = unpack(ownedRows[i])
+      return {auctionID = 100 + i, itemKey = {itemID = id}, quantity = quantity, buyoutAmount = buyout,
+        status = sold and 1 or 0, timeLeftSeconds = 18000}
+    end}
+  function hooksecurefunc(target, name, after)
+    local before = target[name]
+    target[name] = function(...) local result = before(...); after(...); return result end
+  end
+  -- Saved by 0.4.53: the per-item price divided by the stack once more.
+  ForeverLinkCharDB = {auctions = {faction = {at = now - 60, items = {{item = 11285, quantity = 1600, buyout = 49, unitBuyout = 0}}}},
+    auctionLots = {{item = 11285, quantity = 1600, buyout = 49, unitBuyout = 0, house = "faction", at = now - 60, firstSeen = now - 900}}}
 elseif scenario == "sales" or scenario == "sales-query" then
   Enum = {AuctionStatus = {Active = 0, Sold = 1}}
   C_AuctionHouse = {
@@ -692,8 +712,9 @@ elseif scenario == "sales" or scenario == "sales-query" then
         return {auctionID = 12, itemKey = {itemID = 2453}, quantity = 3, buyoutAmount = 900, bidAmount = 700,
           status = Enum.AuctionStatus.Sold, bidder = "PrivateBidder"}
       end
-      -- This client reports the whole auction's buyout, not a unit price (arrows: 1400 for 75600 copper).
-      return {auctionID = 11, itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 1000, status = Enum.AuctionStatus.Active,
+      -- An active row carries one item's price, a sold row the total. The 1400 arrows for 75600 copper
+      -- that once suggested a total here were a sold row.
+      return {auctionID = 11, itemKey = {itemID = 3827}, quantity = 2, buyoutAmount = 500, status = Enum.AuctionStatus.Active,
         timeLeftSeconds = 18000, bidder = "PrivateBidder"}
     end,
   }
@@ -2983,6 +3004,125 @@ if scenario == "ah" then
   zone, map = "Elwynn Forest", 1429
   ahPrices[2452] = 80 -- rescanned at the faction house; 2453 still holds the neutral value
   visit(8670)
+end
+if scenario == "owned-prices" then
+  local function row(item)
+    for _, r in ipairs(ForeverLinkCharDB.auctions[ForeverLinkDB.ahVisits[1].market].items) do if r.item == item then return r end end
+  end
+  local function expect(item, buyout, unit, why)
+    local r = assert(row(item), "row missing: " .. why)
+    assert(r.buyout == buyout and r.unitBuyout == unit,
+      why .. ": got " .. tostring(r.buyout) .. " / " .. tostring(r.unitBuyout))
+  end
+  local old = ForeverLinkCharDB.auctions.faction.items[1]
+  assert(old.buyout == 49 and old.unitBuyout == nil, "the wrong unit price saved by 0.4.53 must go")
+  AUCTIONATOR_POSTING_HISTORY = {["11285"] = {{price = 60, quantity = 5}, {price = 49, quantity = 1600}}, ["777"] = {{price = 250, quantity = 4}}}
+  ahPrices[2512], ahPrices[888], ahPrices[999] = 49, 5000, 100
+  fire("AUCTION_HOUSE_SHOW")
+  C_AuctionHouse.PostCommodity({id = 555}, 2, 20, 1200)
+  ownedRows = {
+    {2512, 3600, 47},      -- per item: lowest listing 49
+    {888, 10, 45000},      -- total: 4500 each beside a lowest listing of 5000
+    {555, 20, 1200},       -- per item: posted by the player a moment ago
+    {777, 4, 1000},        -- total: Auctionator remembers 250 each
+    {11285, 1600, 49},     -- per item: Auctionator's newest post
+    {999, 2, 141},         -- as far from one reading as from the other
+    {444, 30, 90},         -- no price known at all
+    {333, 1, 70}, {222, 5, 0},
+  }
+  fire("OWNED_AUCTIONS_UPDATED"); drain()
+  expect(2512, 169200, 47, "arrows")
+  expect(888, 45000, 4500, "total beside the lowest listing")
+  expect(555, 24000, 1200, "own post")
+  expect(777, 1000, 250, "total beside Auctionator's post")
+  expect(11285, 78400, 49, "Auctionator's newest post")
+  expect(999, 141, nil, "ambiguous")
+  expect(444, 90, nil, "unknown")
+  expect(333, 70, 70, "single item")
+  expect(222, 0, 0, "bid only")
+  for _, r in ipairs(ForeverLinkCharDB.auctions[ForeverLinkDB.ahVisits[1].market].items) do
+    for key in pairs(r) do assert(({item = 1, quantity = 1, buyout = 1, unitBuyout = 1, timeLeft = 1})[key], "old helpers drop " .. key) end
+  end
+  local lots = 0
+  for _, lot in ipairs(ForeverLinkCharDB.auctionLots) do
+    if lot.item == 11285 and lot.house == "faction" then
+      lots = lots + 1
+      assert(lot.unitBuyout == 49 and lot.buyout == 78400, "the lot saved by 0.4.53 was not corrected")
+      assert(lot.firstSeen == now - 900 or lot.firstSeen < now, "first sighting lost")
+    end
+  end
+  assert(lots == 1, "one lot, not an old and a new reading")
+  -- Sale letters carry totals. Each must find its listing, whichever way the listing was read.
+  AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  local letters = {{"Arrow", 2512, 3600, 169200}, {"Whole", 888, 10, 45000}, {"Unclear unit", 444, 30, 2700}, {"Unclear total", 999, 2, 141},
+    {"Wrong amount", 777, 4, 4000}}
+  function GetInboxNumItems() return #letters end
+  function GetInboxHeaderInfo() return nil, nil, "Auction House", "x", 100, 0, 29, nil, false, false, false, false end
+  function GetInboxInvoiceInfo(i) local l = letters[i]; return "seller", l[1], "B", l[4], l[4], 0, 0, nil, nil, nil, l[3] end
+  C_Item.GetItemInfoInstant = function(name) for _, l in ipairs(letters) do if l[1] == name then return l[2] end end end
+  fire("AUCTION_HOUSE_CLOSED"); now = now + 60
+  fire("MAIL_SHOW"); fire("MAIL_INBOX_UPDATE"); drain()
+  local market, found = ForeverLinkDB.ahVisits[1].market, 0
+  for _, entry in ipairs(ForeverLinkDB.auctionResults) do
+    found = found + 1
+    local r = entry.result
+    assert(r.house == (r.name == "Wrong amount" and "house-unknown" or market), r.name .. " matched " .. r.house)
+  end
+  assert(found == #letters)
+end
+if scenario == "combat-log" then
+  -- The client allows five calls in ten seconds, over every addon, and answers nil above that.
+  local place, budget, on, calls, clock = "none", 5, false, 0, {}
+  IsInInstance = function() return place ~= "none", place end
+  C_ChatInfo = arg[3] == "query" and {IsLoggingCombat = function() return on, false end} or nil
+  LoggingCombat = function(v)
+    calls = calls + 1
+    if budget < 1 then return nil end
+    budget = budget - 1
+    if v ~= nil then on = v end
+    return on
+  end
+  local db = ForeverLinkDB
+  drain()
+  -- A raid invite just before the portal: roster events must not use up the calls.
+  calls = 0
+  for _ = 1, 40 do fire("GROUP_ROSTER_UPDATE") end
+  assert(calls == 0, "roster events outside an instance asked the client " .. calls .. " times")
+  -- Zoning in while the calls are used up, by whichever addon.
+  budget, place = 0, "raid"
+  fire("PLAYER_ENTERING_WORLD", false, false)
+  assert(not on and not db.combatOwned, "a refused call must not count as switched on")
+  calls = 0
+  for _ = 1, 40 do fire("GROUP_ROSTER_UPDATE") end
+  assert(calls == 0, "waiting for the retry used up " .. calls .. " more calls")
+  budget = 5
+  drain()
+  assert(on and db.combatOwned, "the refused switch was not tried again")
+  calls = 0
+  for _ = 1, 40 do fire("GROUP_ROSTER_UPDATE") end
+  assert(calls == 0, "roster events in the raid asked the client " .. calls .. " times")
+  -- Another addon switches it off after a kill. The next pull switches it on again.
+  on, budget = false, 5
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40); drain()
+  assert(on, "logging stayed off for a boss pull")
+  -- Refused on the way out: still switched off later, because the addon switched it on.
+  place, budget = "none", 0
+  fire("PLAYER_ENTERING_WORLD", false, false)
+  budget = 5; drain()
+  assert(not on and not db.combatOwned, "logging stayed on outside")
+  -- Logging the player started by hand is left alone.
+  on, place = true, "raid"
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  budget, place = 5, "none"
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(on, "switched off the player's own log")
+  -- A relog inside the instance starts with logging off.
+  on, place, budget, db.combatOwned = false, "raid", 5, true
+  fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  assert(on, "relog inside the raid")
+  db.combatlog, on, budget = false, false, 5
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40); drain()
+  assert(not on, "the option is off")
 end
 if soldRows then
   local event = legacy and "AUCTION_OWNED_LIST_UPDATE" or "OWNED_AUCTIONS_UPDATED"
