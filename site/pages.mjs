@@ -424,6 +424,9 @@ const answerLd = (t, path) => JSON.stringify({'@context': 'https://schema.org', 
       operatingSystem: 'Windows, macOS', offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'}, sameAs: SAME_AS}},
 ]}).replaceAll('<', '\\u003c')
 
+// Proves to Baidu Search Resource Platform that we own the site. Public by design. Removing it ends the verification.
+const BAIDU_VERIFICATION = '<meta name="baidu-site-verification" content="codeva-9qrXBg25jE" />'
+
 export function page(t, body, {path, alternates = true, refreshDownload = false, noindex = false, preloadImage} = {}) {
   const enPath = t.lang === 'en' ? path : t.other.path
   const zhPath = t.lang === 'en' ? t.other.path : path
@@ -436,7 +439,7 @@ export function page(t, body, {path, alternates = true, refreshDownload = false,
 ${refreshDownload ? '<meta http-equiv="refresh" content="1; url=/download/windows">\n' : ''}<title>${t.title}</title>
 <meta name="description" content="${t.description}">
 <meta name="theme-color" content="#0c0a08">
-<link rel="canonical" href="${SITE}${path}">
+${path === '/' ? BAIDU_VERIFICATION + '\n' : ''}<link rel="canonical" href="${SITE}${path}">
 ${alternates ? `<link rel="alternate" hreflang="en" href="${SITE}${enPath}">
 <link rel="alternate" hreflang="zh-CN" href="${SITE}${zhPath}">
 <link rel="alternate" hreflang="x-default" href="${SITE}${enPath}">
