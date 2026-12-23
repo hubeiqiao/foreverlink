@@ -24,6 +24,14 @@ const unknownDrop = /^(?:(?:boss\s*)?(?:drop|loot)|(?:首[领領]|物品)?掉落
 const pattern = /^(?:pattern|plans|schematic|design|recipe|formula|图样|设计图|结构图|配方|公式)\s*[:：]\s*(.+)$/i
 const normalized = value => value.trim().toLowerCase()
 
+// The side whose PvP rank an item needs. Both flags are false when only the rank is named.
+export function rankReward(item, text) {
+  const alliance = allianceRewards.has(item) || text.some(s => allianceRank.test(s))
+  const horde = text.some(s => hordeRank.test(s))
+  if (!alliance && !horde && !text.some(s => rankLabel.test(s))) return null
+  return {alliance: alliance || text.some(s => /\balliance\b|[联聯]盟/i.test(s)), horde: horde || text.some(s => /\bhorde\b|部落/i.test(s))}
+}
+
 // A created item or a quest reward pushed into bags is not a drop.
 export function observedDrops(character) {
   const rows = new Map()
@@ -146,13 +154,11 @@ export function preRaidSources(db, gear, snapshot, character, saved, armoryFacti
     const ids = rewards.get(item)
     if (quest ? raidQuest(quest) : ids?.length && ids.every(id => raidQuest(id))) return null
     const text = [...labels, ...names(item)]
-    const alliance = allianceRewards.has(item) || text.some(s => allianceRank.test(s))
-    const horde = text.some(s => hordeRank.test(s))
-    if (alliance || horde || text.some(s => rankLabel.test(s))) {
+    const reward = rankReward(item, text)
+    if (reward) {
       // Unresolved or contradictory rank labels must not fall through to a
       // gold vendor, an auction listing or the opposite faction's shortlist.
-      const a = alliance || text.some(s => /\balliance\b|[联聯]盟/i.test(s))
-      const h = horde || text.some(s => /\bhorde\b|部落/i.test(s))
+      const {alliance: a, horde: h} = reward
       return a !== h && (a ? 'alliance' : 'horde') === faction ? 'pvp' : null
     }
     if (quest || labels.some(s => /任务奖励|任務獎勵|\bquest\b/i.test(s))) return 'quest'

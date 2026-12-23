@@ -23,8 +23,8 @@ export function blockedInstance(value) {
 }
 // Gear labels mix instance names, zones, bosses and difficulty. Match
 // abbreviations as tokens so that e.g. "MC" cannot match inside another name.
-function sourceMatcher(kind, extra) {
-  const names = entries.filter(row => row.kind === kind).flatMap(row => [row.name, ...row.aliases])
+function sourceMatcher(rows, extra) {
+  const names = rows.flatMap(row => [row.name, ...row.aliases])
     .concat(extra).map(key)
   return value => {
     if (typeof value !== 'string' || !value) return false
@@ -33,14 +33,17 @@ function sourceMatcher(kind, extra) {
     return names.some(alias => /^[a-z]{2,3}$/.test(alias) ? tokens.includes(alias) : normalized.includes(alias))
   }
 }
-const raidLabel = sourceMatcher('raid', ["Ahn'Qiraj", '安其拉', '海加尔峰', '海加尔山之巅', '深穴', '奥妮克希亚',
+const ofKind = kind => entries.filter(row => row.kind === kind)
+const raidLabel = sourceMatcher(ofKind('raid'), ["Ahn'Qiraj", '安其拉', '海加尔峰', '海加尔山之巅', '深穴', '奥妮克希亚',
   '团队副本', '团本', '世界首领', '世界BOSS', '世界领袖', 'world boss'])
 export function raidSource(value) {
   return typeof value === 'string' && (raidLabel(value) || /\braid\b|\bouro\b|(?:^|[|·\s])奥罗(?:$|[|·\s])|\b(?:azuregos|lord kazzak|emeriss|lethon|taerar|ysondre)\b|艾索雷葛斯|卡扎克|艾莫莉丝|莱索恩|泰拉尔|伊森德雷/i.test(value))
 }
 // Older dungeon names and client translations absent from the release registry.
-export const dungeonSource = sourceMatcher('dungeon', ['Scholomance', 'Dire Maul', '通灵学院', '厄运之槌', '斯坦索姆',
+export const dungeonSource = sourceMatcher(ofKind('dungeon'), ['Scholomance', 'Dire Maul', '通灵学院', '厄运之槌', '斯坦索姆',
   '沉没的神庙', 'Sunken Temple', 'Zul\'Farrak', '祖尔法拉克', 'Maraudon', '玛拉顿'])
+// Classic raids that no Forever announcement confirms yet.
+export const unconfirmedRaid = sourceMatcher(entries.filter(row => row.status === 'unconfirmed'), ["Ahn'Qiraj", '安其拉'])
 export const blockedQuest = (value, name) => removedQuest.get(String(value)) ?? blockedInstance(name)
 
 export function unavailableInstance(row) {
