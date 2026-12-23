@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {companionQuery} from '../server/companion-tools.mjs'
+import {callTool} from '../server/mcp-core.mjs'
+import {assertTraceable} from './provenance.mjs'
+
+// Invented fights: the numbers have the shape of a real case, never its values.
+const id = 'synthetic-owner'
+const now = 1796410000
+const stamp = t => new Date(t * 1000).toISOString()
+const sec = data => ({data, eventTime: now - 10, source: 'general.log'})
+const knowledge = {spells: [
+  {ids: [75], name: 'Auto Shot'}, {ids: [3044, 14281], name: 'Arcane Shot', nameZh: '奥术射击'},
+  {ids: [1978, 13549], name: 'Serpent Sting'}, {ids: [2643, 14288], name: 'Multi-Shot'}, {ids: [19434], name: 'Aimed Shot'},
+  {ids: [136], name: 'Mend Pet'},
+], rotations: {bm: [3044, 1978, 2643, 19434]}, sources: {}}
+const snapshot = {characters: [{id, job: 'HUNTER', level: 60}], knowledge}
+const liveWith = (sections = {}, extra = {}) => ({currentCharacter: id, updatedAt: now, heartbeat: {at: now, gameRunning: true},
+  characters: {[id]: {sections: {player: sec({class: 'HUNTER', level: 60}), ...sections}, ...extra}}})
+const read = (encounters, args = {}, live = liveWith()) => companionQuery(snapshot, live, 'my_combat', {lang: 'en', ...args}, now, {encounters})
+const finding = (out, code) => out.review.findings.find(f => f.code === code)
+
+const shots = (arcane, sting, extra = []) => [{id: 75, name: 'Auto Shot', casts: 180, firstAt: 1}, {id: 14281, name: 'Arcane Shot', casts: arcane, firstAt: 3},
+  {id: 13549, name: 'Serpent Sting', casts: sting, firstAt: 5}, ...extra]
+const damage = (auto, arcane, sting, pet) => [{id: 75, name: 'Auto Shot', pet: false, damage: auto}, {id: 14281, name: 'Arcane Shot', pet: false, damage: arcane},
+  {id: 13549, name: 'Serpent Sting', pet: false, damage: sting}, ...(pet ? [{id: 0, name: 'Melee', pet: true, damage: pet}] : [])]
+const pull = (ago, duration, over = {}) => ({id: 700, encounter: 'Fixture Boss', difficulty: 9, instance: 'Fixture Raid', start: now - ago - duration,
+  eventTime: now - ago, duration, success: false, damage: 90000, petDamage: 60000, petDamageObserved: true, deaths: 0, petDeaths: 0, ownerEvents: 400,
+  abilities: damage(50000, 25000, 15000, 60000),
+  casts: {total: 260, perMinute: 26, petTotal: 90, activePct: 95, idleSeconds: 15, longestGapSeconds: 5, longestGapAt: 40, abilities: shots(50, 30)},
+  mana: {bucketSeconds: 10, pct: Array(60).fill(60), minPct: 55, below10At: null, gains: {count: 0, total: 0}},
+  taken: {total: 4000, abilities: [{id: 0, name: 'Melee', damage: 1000, hits: 2}, {id: 9001, name: 'Fixture Wave', damage: 3000, hits: 6}], killedBy: []},
+  split: {owner: {boss: 90000, adds: 0}, pet: {boss: 60000, adds: 0}}, rank: {rank: 5, players: 20, sharePct: 5}, threat: null, ...over})
+const kill = pull(100, 596, {success: true, petDeaths: 2, damage: 103480,
+  casts: {total: 250, perMinute: 25.2, petTotal: 80, activePct: 86.8, idleSeconds: 78.6, longestGapSeconds: 14, longestGapAt: 300,
+    abilities: shots(40, 30, [{id: 982, name: 'Revive Pet', casts: 2, firstAt: 210}])},
+  mana: {bucketSeconds: 10, pct: [...Array(19).fill(50), ...Array(20).fill(6), ...Array(21).fill(15)], minPct: 2, below10At: 192, gains: {count: 3, total: 5400}}})
+const otherBuild = ago => pull(ago, 300, {petDamage: 0, petDamageObserved: false, abilities: [{id: 19434, name: 'Aimed Shot', pet: false, damage: 60000},
+  {id: 75, name: 'Auto Shot', pet: false, damage: 30000}], casts: {...pull(1, 300).casts, petTotal: 0, abilities: [{id: 19434, name: 'Aimed Shot', casts: 40, firstAt: 2},
+  {id: 75, name: 'Auto Shot', casts: 90, firstAt: 1}]}})
+
+test('a kill after pulls with another build is reviewed on its own numbers', () => {
+  const out = read([kill, otherBuild(2000), otherBuild(3000)])
+  const {review} = out
+  assert.deepEqual(review.findings.map(f => f.code), ['low_mana', 'idle_time', 'pet_died', 'repeated_hits'])
+  assert.deepEqual(review.compared.pulls.map(p => p.build), ['different', 'different'])
+  assert.deepEqual(review.compared.pulls[0].onlyInReviewed, ['pet damage', 'Arcane Shot', 'Serpent Sting'])
+  assert.deepEqual(review.compared.pulls[0].onlyInThisPull, ['Aimed Shot'])
+  assert.match(review.compared.basis, /would mislead/)
+  const mana = finding(out, 'low_mana')
+  assert.deepEqual([mana.firstUnder10AtSeconds, mana.secondsUnder10, mana.secondsUnder20, mana.manaGains.count], [192, 200, 410, 3])
+  const idle = finding(out, 'idle_time')
+  // 103480 damage in 596 - 78.6 = 517.4 active seconds is 200 a second.
+  assert.deepEqual([idle.idleSeconds, idle.ownDamagePerActiveSecond, idle.estimatedDamage, idle.longestGapAtSeconds], [78.6, 200, 15720, 300])
+  const pet = finding(out, 'pet_died')
+  assert.deepEqual([pet.petDeaths, pet.revives, pet.firstReviveAtSeconds, pet.petDamageSharePct, pet.estimatedDamage], [2, 2, 210, 36.7, undefined])
+})
+
+test('casts are compared with the best earlier pull of a similar build, across ranks', () => {
+  const best = pull(2000, 600, {damage: 120000, petDamage: 90000, casts: {...pull(1, 600).casts,
+    abilities: [...shots(80, 30).map(a => a.id === 14281 ? {...a, id: 3044} : a), {id: 2643, name: 'Multi-Shot', casts: 20, firstAt: 8}]}})
+  const today = pull(100, 600, {casts: {...pull(1, 600).casts, abilities: [{id: 75, name: 'Auto Shot', casts: 180, firstAt: 1},
+    {id: 14281, name: 'Arcane Shot', casts: 50, firstAt: 63}, {id: 13549, name: 'Serpent Sting', casts: 30, firstAt: 5}]}})
+  const out = read([today, best, pull(4000, 600), pull(5000, 20)])
+  assert.equal(out.review.compared.bestPullEndedAt, stamp(now - 2000))
+  assert.deepEqual(out.review.compared.pulls.map(p => p.build), ['similar', 'similar', 'not_comparable'])
+  const fewer = finding(out, 'fewer_casts')
+  // Eight a minute became five: 30 casts at 500 damage each.
+  assert.deepEqual([fewer.ability, fewer.castsPerMinute, fewer.bestPullCastsPerMinute, fewer.estimatedMissingCasts, fewer.estimatedDamage],
+    ['Arcane Shot', 5, 8, 30, 15000])
+  assert.equal(finding(out, 'late_first_use').delaySeconds, 60)
+  assert.deepEqual(finding(out, 'ability_not_used').abilities.map(a => [a.ability, a.usedInPulls]), [['Multi-Shot', 1]])
+  assert.equal(finding(out, 'lower_pet_damage').estimatedDamage, 30000)
+  assert.equal(out.review.findings.length, 5)
+  const sizes = out.review.findings.map(f => f.estimatedSeconds ?? f.secondsAffected ?? 0)
+  assert.deepEqual(sizes, [...sizes].sort((a, b) => b - a), 'largest first')
+})
+
+test('an ability outside a full cast list is not called unused', () => {
+  const filler = Array.from({length: 11}, (_, i) => ({id: 5000 + i, name: 'Filler ' + i, casts: 9, firstAt: 9}))
+  const casts = extra => ({...pull(1, 600).casts, abilities: [{id: 75, name: 'Auto Shot', casts: 180, firstAt: 1}, ...filler, ...extra]})
+  const out = read([pull(100, 600, {casts: casts([])}), pull(900, 600, {casts: casts([{id: 2643, name: 'Multi-Shot', casts: 10, firstAt: 8}])})])
+  assert.equal(finding(out, 'ability_not_used'), undefined)
+})
+
+test('time dead is measured only when a gap follows the death', () => {
+  const died = {deaths: 1, taken: {total: 4000, abilities: [], killedBy: [{id: 9002, name: 'Fixture Slam', at: 400}]}}
+  const known = read([pull(100, 500, {...died, casts: {...kill.casts, idleSeconds: 107.5, longestGapSeconds: 100, longestGapAt: 400}})])
+  assert.deepEqual([finding(known, 'died').secondsAffected, finding(known, 'died').untilEnd, finding(known, 'died').killedBy], [100, true, ['Fixture Slam']])
+  assert.equal(finding(known, 'idle_time').idleSeconds, 10, 'time dead is not counted again as idle')
+  const unknown = read([pull(100, 500, {...died, casts: {...kill.casts, longestGapAt: 100}})])
+  assert.match(finding(unknown, 'died').timeDead, /not measurable/)
+  assert.equal(finding(unknown, 'died').estimatedDamage, undefined)
+  assert.equal(finding(unknown, 'idle_time').timeDeadIncluded, true)
+})
+
+test('a review works for a healer, for an old record and for a fight asked for by key', () => {
+  const healer = pull(100, 300, {damage: 0, petDamage: 0, abilities: [], threat: {maxPct: 100, aggroCount: 2, samples: 90},
+    casts: {...kill.casts, abilities: [{id: 8000, name: 'Fixture Heal', casts: 90, firstAt: 2}]}})
+  const priest = {...liveWith({player: sec({class: 'PRIEST', level: 60})})}
+  const out = read([healer], {}, priest)
+  assert.equal(finding(out, 'idle_time').estimatedDamage, undefined)
+  assert.equal(finding(out, 'aggro_gained').times, 2)
+  assert.equal(finding(out, 'no_pet_damage'), undefined)
+  const {casts, mana, taken, ...old} = pull(100, 300)
+  assert.match(read([old]).review.limited, /older companion/)
+  const target = pull(5000, 300)
+  assert.equal(read([kill, target], {encounter: `700:9:${Math.round(target.start * 1000)}`}).review.fight.endedAt, stamp(now - 5000))
+  assert.equal(read([kill], {encounter: 'nope'}).review.status, 'unknown')
+  assert.equal(read([]).review, undefined)
+  // Another difficulty or boss is never a comparison.
+  assert.deepEqual(read([kill, pull(900, 300, {difficulty: 3}), pull(950, 300, {id: 701})]).review.compared.pulls, [])
+})
+
+test('one death read twice is shown once and a second death survives', () => {
+  const hits = [{before: 0, id: 9002, spell: 'Fixture Slam', by: 'Fixture Boss', amount: 900, overkill: 120, hp: 780},
+    {before: 2.5, spell: 'Melee', by: 'Fixture Boss', amount: 300, hp: 1080}]
+  const deaths = list => read([], {}, liveWith({deaths: sec({list})})).recentDeaths.map(d => [d.diedAt, d.hits.length])
+  assert.deepEqual(deaths([{at: now - 99, hits}, {at: now - 100, hits}]), [[stamp(now - 100), 2]])
+  assert.deepEqual(deaths([{at: now - 86, hits: hits.slice(0, 1)}, {at: now - 100, hits}]), [[stamp(now - 100), 2]])
+  const other = [{...hits[0], amount: 950, hp: 830}, hits[1]]
+  assert.deepEqual(deaths([{at: now - 86, hits: other}, {at: now - 100, hits}]), [[stamp(now - 86), 2], [stamp(now - 100), 2]])
+  assert.equal(deaths([{at: now - 50, hits}, {at: now - 400, hits}]).length, 2, 'the same hits minutes apart are two deaths')
+})
+
+test('boss fights without combat log data are listed', () => {
+  const event = (kind, ago, data, extra = {}) => ({key: kind + ago, kind, eventTime: now - ago, source: 'general.log', data, ...extra})
+  const boss = {id: 710, name: 'Fixture Lord', instance: 'Fixture Raid'}
+  const live = extra => liveWith({}, {events: [event('encounter', 600, {...boss, phase: 'end', success: true}), event('bosskill', 599, boss),
+    event('encounter', 900, {...boss, phase: 'start'}), event('encounter', 5000, {id: 700, name: 'Fixture Boss', phase: 'end', instance: 'Fixture Raid'})], ...extra})
+  const measured = pull(5001, 300)
+  const out = read([measured], {}, live())
+  assert.equal(out.unrecorded.length, 1)
+  const [row] = out.unrecorded
+  assert.deepEqual([row.boss, row.instance, row.endedAt, row.success, row.newerThanLastMeasured, row.reasonCode],
+    ['Fixture Lord', 'Fixture Raid', stamp(now - 600), true, true, 'combat_logging_off'])
+  assert.match(out.unrecordedNote, /not the last one played/)
+  assert.equal(read([measured], {instance: 'Elsewhere'}, live()).unrecorded, undefined)
+  assert.equal(read([measured], {}, live({client: {eventTime: now - 4000, data: {combatLogging: true}}})).unrecorded[0].reasonCode, 'log_incomplete')
+  assert.equal(read([measured, pull(601, 200, {id: 710})], {}, live()).unrecorded, undefined)
+  // A bare end marker from an older helper still counts.
+  assert.equal(read([measured], {}, liveWith({}, {encounterEnd: {id: 712, at: now - 300}})).unrecorded[0].endedAt, stamp(now - 300))
+  // A fight that ended seconds ago is still syncing, which the sync notice says.
+  const fresh = read([measured], {}, liveWith({}, {events: [event('encounter', 20, {...boss, phase: 'end'})]}))
+  assert.equal(fresh.encounterSync.status, 'syncing')
+  assert.equal(fresh.unrecorded, undefined)
+  const group = companionQuery(snapshot, live(), 'raid_combat', {}, now, {raid: {id, latestCombatAt: now - 5001, encounters: []}})
+  assert.equal(group.unrecorded[0].boss, 'Fixture Lord')
+  assert.equal(companionQuery(snapshot, live(), 'raid_combat', {}, now, {raid: {id, latestCombatAt: now - 100, encounters: []}}).unrecorded, undefined)
+})
+
+const member = (name, over = {}) => ({name, damage: 1000, ...over})
+const group = (ago, duration, players, over = {}) => ({key: 'k' + ago, id: 700, encounter: 'Fixture Boss', difficulty: 9, instance: 'Fixture Raid',
+  start: now - ago - duration, eventTime: now - ago, duration, success: false, raid: {players, spells: [[9001, 'Fixture Wave'], [9002, 'Fixture Slam'], [9003, 'Fixture Bolt']],
+    totals: {damage: 5000, healing: 3000, overheal: 1000, absorbs: 200, deaths: 3, unattributedPetDamage: 0},
+    abilities: [[9001, 5000, 10, 5], [9002, 4000, 7, 2]], pace: {bucketSeconds: 30, dps: [100, 100, 80, 40, 20]}}, ...over})
+
+test('a wipe is summarized from its first death, and attempts name nobody', () => {
+  const wave = [9001, 2]
+  const wipe = group(100, 150, [member('Anna', {deaths: [[9002, 70]], avoidable: [wave, [9002, 6]], interrupts: 2, interrupted: [[9003, 2]]}),
+    member('Bela', {deaths: [[9001, 95]], avoidable: [wave, [9002, 1]], interrupts: 1, interrupted: [[9003, 1]]}),
+    member('Cira', {deaths: [[null, 140]], avoidable: [wave]}), member('Dora', {avoidable: [wave]}), member('Enid', {avoidable: [wave]})])
+  const rows = [wipe, group(1000, 90, [member('Anna'), member('Bela', {deaths: [[9002, 40]]})]), group(2000, 200, [member('Anna'), member('Bela')], {success: true}),
+    group(3000, 60, [member('Zed')], {id: 701})]
+  const view = args => companionQuery(snapshot, liveWith(), 'raid_combat', args, now, {raid: {id, encounters: rows}})
+  const {review} = view({})
+  assert.deepEqual(review.firstDeath, {atSeconds: 70, member: 'Anna', cause: 'Fixture Slam', secondsToEnd: 80, deathsAfter: 2, deathsAfterSharePct: 66.7, deathsInNext30Seconds: 1})
+  // The 60 to 90 s window holds the death and belongs to neither side.
+  assert.deepEqual(review.aroundFirstDeath, {before: {groupDps: 100, seconds: 60}, after: {groupDps: 30, seconds: 60}})
+  assert.deepEqual(review.damageSources.map(s => [s.spell, s.spread, s.membersHit, s.hitsPerMember.max]), [['Fixture Wave', 'raid_wide', 5, 2], ['Fixture Slam', 'uneven', 2, 6]])
+  assert.deepEqual(review.interrupts.bySpell, [{spellId: 9003, spell: 'Fixture Bolt', interrupts: 3}])
+  assert.equal(review.interrupts.total, 3)
+  assert.deepEqual([review.healing.effective, review.healing.overhealPct], [3000, 25])
+  assert.deepEqual(review.attempts.map(a => [a.endedAt, a.success, a.firstDeathAtSeconds, a.firstDeathCause]), [[stamp(now - 2000), true, undefined, undefined],
+    [stamp(now - 1000), false, 40, 'Fixture Slam'], [stamp(now - 100), false, 70, 'Fixture Slam']])
+  assert.deepEqual(review.commonFirstDeathCause, {cause: 'Fixture Slam', attempts: 2, ofAttemptsWithKnownCause: 2})
+  assert.ok(!/Anna|Bela|Cira/.test(JSON.stringify(review.attempts)))
+  assert.match(review.notRecorded, /Boss health/)
+  assert.match(view({anonymous: true}).review.firstDeath.member, /^Player \d$/)
+  assert.match(view({encounter: 'k2000'}).review.noDeaths, /No member death/)
+})
+
+test('an ability cast in recent fights is not reported as missing from the bars', () => {
+  const book = [[14281, 'Arcane Shot'], [13549, 'Serpent Sting'], [14288, 'Multi-Shot'], [19434, 'Aimed Shot'], [136, 'Mend Pet']]
+  const live = liveWith({spellbook: sec({tabs: [{name: 'All', spells: book.map(([spell, name]) => ({id: spell, name, rank: 2}))}]}),
+    actionbars: sec({slots: [{slot: 1, type: 'macro', id: 1}, {slot: 2, type: 'macro', id: 2}]}), macros: sec({items: [{id: 1, unresolved: 1}, {id: 2, unresolved: 1}]}),
+    talents: sec({active: 1, groups: [{group: 1, trees: [{points: 31}, {points: 10}, {points: 0}]}]})})
+  const encounters = [pull(100, 300, {casts: {...kill.casts, abilities: [{id: 3044, name: 'Arcane Shot', casts: 5, firstAt: 1}, {id: 77777, name: 'Serpent Sting', casts: 5, firstAt: 1}]},
+    abilities: [{id: 14288, name: 'Multi-Shot', pet: false, damage: 10}, {id: 19434, name: 'Aimed Shot', pet: true, damage: 10}]}), pull(9000, 300)]
+  const audit = companionQuery(snapshot, live, 'loadout_audit', {lang: 'en'}, now, {encounters})
+  assert.deepEqual(audit.missing.map(s => s.name), ['Mend Pet', 'Aimed Shot'])
+  assert.deepEqual(audit.castRecentlyButNotSeenOnBars.map(s => [s.name, s.lastCastAt]),
+    [['Arcane Shot', stamp(now - 100)], ['Serpent Sting', stamp(now - 100)], ['Multi-Shot', stamp(now - 100)]])
+  assert.equal(companionQuery(snapshot, live, 'loadout_audit', {lang: 'en'}, now).castRecentlyButNotSeenOnBars, undefined)
+})
+
+test('the review reaches the answer whole, inside the response budget', () => {
+  const long = i => '霜'.repeat(19) + i
+  const full = i => pull(100 + i * 900, 590 + i, {encounter: '雪'.repeat(20), petDeaths: 1, deaths: 3, damage: 123456789, petDamage: 98765432,
+    abilities: Array.from({length: 8}, (_, j) => ({id: 1000000 + j, name: long(j), pet: j > 5, damage: 12345678})),
+    casts: {...kill.casts, abilities: Array.from({length: 12}, (_, j) => ({id: 1000000 + j, name: long(j), casts: 100 - i, firstAt: i ? 1 : 100.5}))},
+    mana: {...kill.mana, pct: Array(60).fill(8)}, threat: {maxPct: 100, aggroCount: 3, samples: 900},
+    taken: {total: 99999, abilities: Array.from({length: 8}, (_, j) => ({id: 2000000 + j, name: long(j), damage: 50000, hits: 99})),
+      killedBy: [1, 2, 3].map(j => ({id: 2000000 + j, name: long(j), at: 100.1 * j}))}})
+  const encounters = Array.from({length: 12}, (_, i) => full(i))
+  const input = {snapshot, live: liveWith(), owner: id, combat: {id, encounters}}
+  const result = callTool('my_combat', {lang: 'zh'}, input, now)
+  const bytes = new TextEncoder().encode(JSON.stringify(result)).length
+  assert.ok(bytes <= 48 * 1024, bytes)
+  const {review, encounters: shown} = result.structuredContent
+  assert.equal(review.findings.length, 5)
+  assert.equal(review.compared.pulls.length, 8)
+  assert.ok(review.compared.pulls.every(p => p.build && p.dps))
+  assert.ok(shown.every(e => e.damage && e.dps && e.casts && e.taken), 'every fight shown keeps its measurements')
+  const {nextOffset} = result.structuredContent.page
+  assert.equal(nextOffset, shown.length)
+  const older = callTool('my_combat', {lang: 'zh', offset: nextOffset}, input, now).structuredContent
+  assert.ok(older.encounters[0].endedAt < shown.at(-1).endedAt, 'the next page continues with older fights')
+  assertTraceable(result.structuredContent, 'my_combat')
+  console.log(`my_combat worst case: ${bytes} bytes, ${shown.length} fights, review ${JSON.stringify(review).length} chars`)
+  const typicalResult = callTool('my_combat', {}, {...input, combat: {id, encounters: [kill, ...Array.from({length: 9}, (_, i) => otherBuild(1000 + i * 700))]}}, now)
+  console.log(`my_combat typical: ${new TextEncoder().encode(JSON.stringify(typicalResult)).length} bytes, page ${JSON.stringify(typicalResult.structuredContent.page)}`)
+})

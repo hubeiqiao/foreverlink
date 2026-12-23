@@ -279,7 +279,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (pageable && v.length > start + cap) hasMore = true
       return v.slice(start, start + cap).map(x => visit(x, inherited, cap, depth + 1))
     }
-    if (options.has(v)) cap = Infinity
+    // The fight review is bounded where it is computed. Cutting its rows would change its meaning.
+    if (options.has(v) || v === out.review) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
@@ -603,6 +604,18 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (best && best.count >= target) break
     }
     if (best) return best.result
+  }
+  if (out.review && Array.isArray(out.encounters)) {
+    // Leave out whole older fights before the caps below cut fields such as damage from every fight.
+    const total = out.encounters.length, start = offset ?? 0
+    for (let end = total; end > start; end--) {
+      truncated = hasMore = false
+      const data = withEvidence(visit({...out, encounters: out.encounters.slice(0, end)}, evidence, 64))
+      if (end < total || truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
+        ...(end < total ? {nextOffset: end} : {}), why: 'Response capped by size. Pass nextOffset as offset for older fights.'}
+      const result = finish(data)
+      if (fits(result)) return result
+    }
   }
   for (const cap of achievementList ? [128, 64, 24, 8, 2] : [64, 24, 8, 2]) {
     if (gearLists.length) break

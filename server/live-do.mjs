@@ -568,7 +568,7 @@ export class LiveState extends DurableObject {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
       farm: name === 'farm_report' ? this.getFarm(owner) : null,
-      combat: name === 'my_combat' ? this.getCombat(owner) : null,
+      combat: ['my_combat', 'loadout_audit'].includes(name) ? this.getCombat(owner) : null,
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
       scanTimes,

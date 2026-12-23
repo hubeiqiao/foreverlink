@@ -336,7 +336,7 @@ try {
   ]}
   const encounter = {key: '1:9:123', id: 1, instance: 'Test Dungeon', encounter: 'Test Boss',
     eventTime: at, start: at - 20, duration: 20, damage: 1100, petDamage: 400, petDamageObserved: true,
-    deaths: 1, abilities: [], sourceGUID: 'Private-GUID',
+    deaths: 1, abilities: [], casts: {total: 1, abilities: [{id: 5384, name: 'Feign Death', casts: 1, firstAt: 2}]}, sourceGUID: 'Private-GUID',
     raid: {players: [
       {name: 'Groupmate', damage: 3000, healing: 0, deaths: [[15847, 12.5]], takenBy: [[15847, 900, 1]], avoidable: [[18435, 2]],
         guid: 'Player-1-0000ABCD'},
@@ -348,6 +348,8 @@ try {
   const combat = {id: 'test', encounters: [encounter, {...encounter, key: 'old', eventTime: at - 15 * 86400}]}
   liveState.characters.test.sections.stats = {eventTime: at, data: {rangedCrit: 25}}
   liveState.characters.test.sections.pvp = {eventTime: at, data: {rank: 3}}
+  liveState.characters.test.sections.spellbook = {eventTime: at, data: {tabs: [{name: 'All', spells: [{id: 5384, name: 'Feign Death'}, {id: 136, name: 'Mend Pet'}]}]}}
+  liveState.characters.test.sections.actionbars = {eventTime: at, data: {slots: [{slot: 1, type: 'item', id: 1}]}}
   liveState.characters.test.sections.macros = {eventTime: at, data: {items: [{id: 1, name: 'Test', body: '/cast Test'}]}}
   for (const doc of [{...liveState, farm, combat}, {...liveState, farm, combat}, liveState]) {
     assert.equal((await post('/live', doc, headers, 'PUT')).status, 204)
@@ -378,6 +380,9 @@ try {
   const fights = (await call('my_combat')).structuredContent.encounters
   assert.deepEqual(fights.map(r => [r.dps, r.petDps]), [[55, 20]])
   assert.ok(!JSON.stringify(fights).includes('Private-GUID'))
+  // The loadout audit reads the stored fights too.
+  const audit = (await call('loadout_audit')).structuredContent
+  assert.deepEqual([audit.missing.map(s => s.id), audit.castRecentlyButNotSeenOnBars.map(s => s.id)], [[136], [5384]])
   assert.ok(!/Groupmate|Fixtureowner|"raid"/.test(JSON.stringify(fights)), 'owner summaries never carry the group section')
   const group = (await call('combat', {view: 'group'})).structuredContent
   assert.deepEqual(group.players.map(p => [p.name, p.dps, p.self ?? false]), [['Groupmate', 150, false], ['Fixtureowner', 75, true]])
