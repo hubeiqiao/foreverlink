@@ -1,8 +1,8 @@
 # Code signing policy
 
-ForeverLink is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). Current Windows releases are not signed yet. Until they are, check a download with the [checksum and build attestation](WINDOWS.md).
+Windows releases are not digitally signed. Check a download with the [checksum and build attestation](WINDOWS.md). The rules below apply once releases can be signed.
 
-## What is signed
+## What will be signed
 
 Only `ForeverLinkSetup.exe`, built by [GitHub Actions](../.github/workflows/helper.yml) from a version tag in this repository. Builds made on a personal computer are never signed or published. The product name is always `ForeverLink`, and the file and product versions match the release tag.
 
@@ -11,7 +11,7 @@ Only `ForeverLinkSetup.exe`, built by [GitHub Actions](../.github/workflows/help
 - Committers and reviewers: [Joe Hu](https://github.com/hubeiqiao)
 - Approvers: [Joe Hu](https://github.com/hubeiqiao)
 
-Changes from anyone else are reviewed in a pull request before they are merged. Every signing request is approved by hand.
+Changes from anyone else are reviewed in a pull request before they are merged. Every signing request will be approved by hand.
 
 ## Privacy
 
@@ -23,4 +23,4 @@ See [Uninstall](WINDOWS.md#uninstall).
 
 ## Report a problem
 
-If a signed file looks wrong, follow the [security policy](../SECURITY.md) or write to support@wowforeverlink.com. You can also report it to support@signpath.io.
+If a downloaded file looks wrong, follow the [security policy](../SECURITY.md) or write to support@wowforeverlink.com.
