@@ -48,7 +48,7 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 1. 打开 ChatGPT 插件目录里的 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。
 2. 确认授权页面的域名是 `mcp.wowforeverlink.com`，按[托管版授权步骤](#foreverlink-cloud最简单)完成连接。
 
-之前自己添加过自定义服务器，或上传过 ZIP？都可以继续用，不用改。ZIP 里还带有插件页版本没有的技能（skills）。
+之前自己添加过自定义服务器，或上传过 ZIP？都可以继续用，不用改。插件页版本还自带卖货、配装、战斗复盘和团本准备等技能（skills），自定义服务器没有这些。
 
 想从自定义服务器换过来，请先在插件页连接，确认能正常回答，再删掉旧的，避免 ChatGPT 里出现两个 ForeverLink。
 

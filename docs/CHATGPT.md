@@ -48,7 +48,7 @@ If ChatGPT reports a callback URL other than `https://chatgpt.com/connector_plat
 1. Open [ForeverLink in the ChatGPT plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**.
 2. Confirm the consent page is on `mcp.wowforeverlink.com` and follow the [ForeverLink Cloud approval steps](#foreverlink-cloud-easiest).
 
-Already added ForeverLink yourself, as a custom server or by uploading the ZIP? It keeps working, and you don’t need to change anything. The ZIP also includes skills that the listing doesn’t have.
+Already added ForeverLink yourself, as a custom server or by uploading the ZIP? It keeps working, and you don’t need to change anything. The listing also comes with skills for selling, upgrades, fight reviews and raid preparation, which a custom server doesn’t have.
 
 To switch from a custom server, connect the listing first and check that it answers. Then delete the old one, so ChatGPT doesn’t show two ForeverLinks.
 
