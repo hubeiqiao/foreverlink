@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foreverlink",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Ask ChatGPT about your own World of Warcraft Forever character. Answers use your actual gear, bags, bank, gold, quests, talents, recipes, auction prices and finished boss fights.\n\nFind gear upgrades from quests, crafting, vendors, dungeons, raids and the auction house. See which of your recipes are worth crafting and selling. Get raid ready, finish attunements, and review your own play or a group wipe.\n\nThe ForeverLink addon and client from wowforeverlink.com give full coverage on Windows and Mac. Without them, connect your official WoW Forever Armory character for gear, talents, stats and professions. Read-only: ForeverLink cannot play the game or change your character.\n\n支持《魔兽世界：无限》，可以直接用中文提问：配装提升、专业制造、拍卖行价格、任务、团本准备和灭团复盘。\n\nUnofficial fan project, not affiliated with or endorsed by Blizzard Entertainment.",
   "author": {
     "name": "Just Joe Technologies Inc.",
@@ -122,7 +122,7 @@
         }
       },
       "publication": {
-        "release_notes": "Adds skills for the main uses: what to craft and sell, what to buy and resell, a review of your own boss fight, what to upgrade and what it costs, a wipe review for raid leaders and a raid readiness check. A short getting-started skill shows new players what they can ask. No tool changes."
+        "release_notes": "Updates two skills. Personal fight review now also covers fights recorded by the game's own damage meter, and explains what those numbers include. Team review lists members by name instead of by performance, and on China realms reviews only the player's own play. No tool changes."
       }
     }
   }
