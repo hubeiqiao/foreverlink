@@ -11,7 +11,7 @@ const key = '!FLK2:guideStep'.padEnd(121, '_')
 const active = {state: 'active', guide: '11-13 Oak Valley', group: 'Fixture Guides', step: 12, total: 40,
   steps: [{index: 12, lines: [{text: 'Talk to Fixture Keeper', done: true}, {text: 'Bring Oak Bracers'}]}]}
 
-function live(body, {version = '0.4.63', at = now - 60} = {}) {
+function live(body, {version = '0.4.64', at = now - 60} = {}) {
   const parts = body === undefined ? [] : JSON.stringify(body).match(/.{1,500}/gs)
   const meta = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}
   return {version: 1, generation: 1, currentCharacter: id, updatedAt: now - 30, heartbeat: {at: now - 10, gameRunning: true}, characters: {[id]: {
@@ -28,6 +28,14 @@ test('the addon reads, trims and stops the guide step', () => {
 test('the quest answer carries the step on screen', () => {
   assert.deepEqual(guide(active), {status: 'known', guide: active.guide, group: active.group, step: 12, totalSteps: 40, active: active.steps,
     changedAt: new Date((now - 60) * 1000).toISOString(), ageSeconds: 60})
+})
+
+test('0.4.63 marked every plain line as done, so only a counted objective keeps it', () => {
+  const lines = [{text: 'Talk to Fixture Keeper', done: true}, {text: 'Oak Bracers: 1/1', done: true}, {text: 'Oak Coat: 0/1'}]
+  const shown = version => guide({...active, steps: [{index: 12, lines}]}, {version}).active[0].lines
+  assert.deepEqual(shown('0.4.63'), [{text: 'Talk to Fixture Keeper'}, lines[1], lines[2]])
+  assert.deepEqual(shown(null), shown('0.4.63'))
+  assert.deepEqual(shown('0.4.64'), lines)
 })
 
 test('next steps mention a guide only when one is followed', () => {

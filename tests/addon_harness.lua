@@ -2395,7 +2395,7 @@ if scenario == "guide-step" then
   -- Without RestedXP nothing is sent.
   login(); assert(#sent() == 0 and #ticks == 1)
   local talk = { index = 12, elements = {
-    { text = "|Tinterface/worldmap/chatbubble_64grey.blp:20|tTalk to |cRXP_FRIENDLY_Fixture Keeper::4242|r", completed = true },
+    { text = "|Tinterface/worldmap/chatbubble_64grey.blp:20|tTalk to |cRXP_FRIENDLY_Fixture Keeper::4242|r", textOnly = true, completed = true, skip = true },
     { text = "Bring |T132608:0|t[|cRXP_LOOT_Oak Bracers|r] to npc:Fixture Smith:77\\nin |cFFfa9602Oak Town|r" }, { text = " " }, { tag = "goto", x = 1, y = 2 } } }
   local sticky = { index = 7, sticky = true, elements = { { text = "收集 |cRXP_LOOT_橡木|r: 3/10" } } }
   RXPGuides = {}
@@ -2413,13 +2413,14 @@ if scenario == "guide-step" then
   assert(#sent() == 1)
   has(body, '"state":"active"'); has(body, '"guide":"11-13 Oak Valley"'); has(body, '"group":"Fixture Guides"')
   has(body, '"step":12'); has(body, '"total":40')
+  assert(not body:find('"done"', 1, true), "a line without a checkbox is not a finished objective")
   has(body, "Talk to Fixture Keeper"); has(body, "Bring [Oak Bracers] to Fixture Smith in Oak Town"); has(body, "收集 橡木: 3/10")
   for _, private in ipairs({ "HiddenStep", "LaterStep", "|", "RXP_", "4242", "132608" }) do assert(not body:find(private, 1, true), private) end
   if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
   assert(#tick() == 0, "sent an unchanged step again")
   talk.elements[2].completed = true
   combat = true; assert(#tick() == 0); combat = false
-  assert(#tick() == 1)
+  body = tick(); assert(#body == 1); has(body[1], '"done":true'); assert(select(2, body[1]:gsub('"done"', "")) == 1)
   -- A very long step stays inside the limit and keeps valid text.
   for i = 1, 40 do talk.elements[i] = { text = string.rep("橡", 400) } end
   body = tick()[1]; assert(#body < 4096 and not body:find('"name":"false"', 1, true), #body)

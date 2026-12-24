@@ -178,7 +178,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.guideStep = data
         assert.deepEqual(data, {state: 'active', guide: '11-13 Oak Valley', group: 'Fixture Guides', step: 12, total: 40, steps: [
           {index: 7, sticky: true, lines: [{text: '收集 橡木: 3/10'}]},
-          {index: 12, lines: [{text: 'Talk to Fixture Keeper', done: true}, {text: 'Bring [Oak Bracers] to Fixture Smith in Oak Town'}]}]})
+          {index: 12, lines: [{text: 'Talk to Fixture Keeper'}, {text: 'Bring [Oak Bracers] to Fixture Smith in Oak Town'}]}]})
         const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.guideStep.data, data)
         assert.equal(local.recipes[key], undefined)

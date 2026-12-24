@@ -1309,10 +1309,13 @@ export function restedXpGuide(c, now) {
   const sec = c?.sections?.guideStep, lost = c?.unavailable?.guideStep
   if (lost && !(sec?.eventTime > lost.eventTime)) return {status: 'unreadable'}
   const {state, guide, group, step, total, steps} = sec?.data ?? {}
-  if (state === 'active') return {status: 'known', guide, ...(group ? {group} : {}), step: step ?? null, totalSteps: total ?? null,
-    active: steps, changedAt: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
-  if (state === 'none') return {needs: 'a guide picked in RestedXP'}
   const version = loadedAddonVersion(c)
+  // Addon 0.4.63 marked every line without a checkbox as done. From it, trust only a counted objective.
+  const exact = version && versionOrder(version, '0.4.64') >= 0
+  const active = exact ? steps : steps?.map(s => ({...s, lines: s.lines.map(l => l.done && !/\d\/\d/.test(l.text) ? {text: l.text} : l)}))
+  if (state === 'active') return {status: 'known', guide, ...(group ? {group} : {}), step: step ?? null, totalSteps: total ?? null,
+    active, changedAt: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
+  if (state === 'none') return {needs: 'a guide picked in RestedXP'}
   const old = state !== 'absent' && version && versionOrder(version, '0.4.63') < 0
   return {needs: old ? 'RestedXP Guides and ForeverLink addon 0.4.63+' : 'RestedXP Guides addon'}
 }

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.63"
+local VERSION = "0.4.64"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -4480,7 +4480,9 @@ frame.readGuideStep = (function()
           local text = type(element) == "table" and clean(element.text)
           if text and #row.lines < 12 and size + #text <= LIMIT then
             size = size + #text
-            row.lines[#row.lines + 1] = { text = text, done = (element.completed or element.skip) and true or nil }
+            -- RestedXP also marks lines without a checkbox as completed. Those are notes, not finished objectives.
+            local done = not element.textOnly and (element.completed or element.skip)
+            row.lines[#row.lines + 1] = { text = text, done = done and true or nil }
           end
         end
         if row.lines[1] then steps[#steps + 1] = row end
