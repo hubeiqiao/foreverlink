@@ -28,6 +28,8 @@ Call `combat` with `view: "encounters"` and `limit: 5`. Pass `instance` when the
 7. **Boss and adds.** `split`. **Threat.** `threat.maxPct`, where 100 means they pulled aggro.
 8. **Pet.** A Revive Pet cast means the pet died, even when the recorded count is 0. The time of death is then unknown. List which pet abilities did damage, and which expected one is missing.
 
+A fight with `source: "damageMeter"` comes from the game's damage meter, own character only: review its damage, healing, damage taken, casts and deaths, and say that idle time, mana and buffs are not recorded there.
+
 Never compare pulls played with a different build. `rank` is context only. A `manaNote`, `threatNote`, `petDamageNote` or `metricsNote` says why something is missing: pass that on.
 
 ## Read how they play

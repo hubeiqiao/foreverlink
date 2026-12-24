@@ -93,6 +93,7 @@ def raid_rows():
 
 def history():
     combat = CombatHistory()
+    combat.group = True
     combat.mark(START - 5, OWNER, PET, 'Onyxia’s Lair')
     return combat
 
@@ -150,6 +151,7 @@ class RaidSectionTest(unittest.TestCase):
         for secret in ('Stranger', 'Elsewhere', HEALER, TANK, LOCK, FELHUNTER, STRANGER, STRANGER_PET, '7777', '4444'):
             self.assertNotIn(secret, saved)
         resumed = CombatHistory()
+        resumed.group = True
         resumed.restore(json.loads(saved), {Stream.name: Stream})
         feed(resumed, rows[cut:])
         record, = resumed.pending.values()
@@ -216,9 +218,20 @@ class RaidSectionTest(unittest.TestCase):
         self.assertEqual(clean['raid'], record['raid'])
 
     def test_companion_uploads_the_group_section(self):
+        self.assertNotIn('raid', self.uploaded('')[0])  # an unknown region may be China
+        self.assertNotIn('raid', self.uploaded(',"region":5')[0])
+        record, upload = self.uploaded(',"region":1')
+        players = by_name(record['raid'])
+        self.assertEqual(sorted(players), ['Healer', 'Lock', 'Own', 'Tank'])
+        self.assertEqual((players['Healer']['healing'], players['Tank']['interrupts']), (1200, 2))
+        text = json.dumps(upload, ensure_ascii=False)
+        for secret in ('Stranger', 'Elsewhere', HEALER, TANK, LOCK, FELHUNTER, 'Fixturerealm'):
+            self.assertNotIn(secret, text)
+
+    def uploaded(self, region):
         at = 1796400000
         st = live.State(lambda name, realm: 'id-' + name, now=lambda: at + 120, farm_owner='id-Fixture')
-        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R"%s}' % (at, region))
         st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"%s","pet":"%s","instance":"Lair"}' % (at, OWNER, PET))
         for offset, row in raid_rows():
             stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + 1 + int(offset)))
@@ -227,12 +240,8 @@ class RaidSectionTest(unittest.TestCase):
             st.feed_combat(f'{stamp}  {text}')
         upload = live_schema.project_upload(st.snapshot(include_market=False))
         record, = upload['combat']['encounters']
-        players = by_name(record['raid'])
-        self.assertEqual(sorted(players), ['Healer', 'Lock', 'Own', 'Tank'])
-        self.assertEqual((players['Healer']['healing'], players['Tank']['interrupts']), (1200, 2))
-        text = json.dumps(upload, ensure_ascii=False)
-        for secret in ('Stranger', 'Elsewhere', HEALER, TANK, LOCK, FELHUNTER, 'Fixturerealm'):
-            self.assertNotIn(secret, text)
+        self.assertEqual(record['damage'], 2500)
+        return record, upload
 
     def test_worst_case_size(self):
         """40 members with 12-character 3-byte names, every list full: the packed raid section stays under its cap."""

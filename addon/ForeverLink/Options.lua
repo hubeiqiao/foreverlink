@@ -67,7 +67,8 @@ local feedback = label("GameFontHighlightSmall", t.feedback, url, 14)
 -- Each box reads its setting when the panel opens, because a chat link can change it too.
 local above = feedback
 for _, row in ipairs({
-  { "combatLogEnabled", zh = "进地下城和团本自动打开战斗记录", en = "Turn on combat logging in dungeons and raids" },
+  { "combatLogEnabled", zh = "进地下城和团本自动打开战斗记录，BOSS 战会包含队友的名字和战斗数据",
+    en = "Turn on combat logging in dungeons and raids. Boss fights include your group's names and combat numbers" },
   { "hintsEnabled", zh = "在聊天里提示可以问 AI 的问题", en = "Suggest questions for your AI in chat" },
 }) do
   local setting = type(addon) == "table" and addon[row[1]]
@@ -79,6 +80,8 @@ for _, row in ipairs({
     box:SetScript("OnClick", function(self) setting(self:GetChecked() and true or false) end)
     local text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     text:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    text:SetWidth(480)
+    text:SetJustifyH("LEFT")
     text:SetText(row[t.lang])
     above = box
   end

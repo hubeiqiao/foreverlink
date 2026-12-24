@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
-import {assembleState, callTool, cleanLive, keepRecipes, mergeMarket, needsMarket, reportSaveWait, reportUploadFailure} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, cnSyncPaused, keepRecipes, mergeMarket, needsMarket, reportSaveWait, reportUploadFailure} from './mcp-core.mjs'
 import {characterCard} from './character-card.mjs'
 import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
 import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
@@ -26,6 +26,7 @@ import {archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryN
 import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
+import {PURGE_CN_GROUP_ROWS, dropGroupData, dropGroupMembers, groupDataBlock, knownRegion, ownEncounter, regionsIn} from './group-data.mjs'
 
 const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
@@ -281,6 +282,7 @@ export class LiveState extends DurableObject {
       if (refused?.archive) return this.#archiveSave(doc, refused)
       if (refused) return refused
       const next = doc.characters[0]
+      if (groupDataBlock(this.characterRegion(next.id, doc))) dropGroupData(doc)
       const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
       previous = returning ? JSON.parse(this.read('z' + next.id + ':p*')) : current
       // After a switch without a save, the active save can be older than an archived one or missing. A delayed
@@ -319,6 +321,41 @@ export class LiveState extends DurableObject {
     })
     this.documents.set(kind, doc)
     return true
+  }
+
+  // Where a character plays. /live/combat carries no region, so the last known one is kept for each character.
+  characterRegion(id, upload) {
+    if (typeof id !== 'string') return null
+    const {sql} = this.ctx.storage, key = 'region:' + id
+    const row = sql.exec('SELECT v FROM live_meta WHERE k = ?', key).toArray()[0], saved = row && JSON.parse(row.v)
+    const old = !this.hasAlt(id) ? {snapshot: this.documents.get('snapshot'), state: this.get(false)} : saved ? {} : this.#alt(id, false)
+    // A character never changes region, so CN stays CN even while its save is not loaded.
+    const region = knownRegion(saved, ...regionsIn(upload, id), ...regionsIn(old.snapshot, id), ...regionsIn(old.state, id))
+    if (region && region !== saved) sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', key, JSON.stringify(region))
+    return region
+  }
+
+  async activeRegion() {
+    const snapshot = await this.document('snapshot')
+    return this.characterRegion(snapshot?.characters?.[0]?.id ?? this.get(false)?.currentCharacter)
+  }
+
+  // Deletes other players' rows stored for CN characters before the server refused them.
+  purgeCnGroupRows(enabled = PURGE_CN_GROUP_ROWS) {
+    const purged = {groups: 0, ranks: 0}
+    if (!enabled) return purged
+    const {sql} = this.ctx.storage
+    this.ctx.storage.transactionSync(() => {
+      for (const {owner} of sql.exec('SELECT owner FROM raid_event UNION SELECT owner FROM combat_event').toArray()) {
+        if (this.characterRegion(owner) !== 'CN') continue
+        purged.groups += sql.exec('SELECT count(*) AS n FROM raid_event WHERE owner = ?', owner).one().n
+        sql.exec('DELETE FROM raid_event WHERE owner = ?', owner)
+        const ranked = "owner = ? AND json_type(json, '$.rank') IS NOT NULL"
+        purged.ranks += sql.exec(`SELECT count(*) AS n FROM combat_event WHERE ${ranked}`, owner).one().n
+        sql.exec(`UPDATE combat_event SET json = json_remove(json, '$.rank') WHERE ${ranked}`, owner)
+      }
+    })
+    return purged
   }
 
   #identity(id) {
@@ -711,7 +748,7 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false, unanswered = false} = {}) {
+  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false, unanswered = false, syncPaused = false} = {}) {
     const scalar = compactScalar(name, args)
     const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
@@ -725,15 +762,18 @@ export class LiveState extends DurableObject {
     const owner = snapshot?.characters?.[0]?.id ?? state?.currentCharacter
     const scanTimes = name === 'whoami' && owner
       ? marketScanTimes(alt ? this.#altMarket(args.id) : this.market()?.value, owner) : undefined
+    // Another character of this account can play in a region that still syncs.
+    const paused = syncPaused && (!owner || this.characterRegion(owner) === 'CN')
     const known = identity => this.env.hosted && identity ? {...identity, cloud: true} : identity
     const identity = owner && known(this.#identity(owner))
     if (waitForFirstSave && !owner && name !== 'armory' && name !== 'official_news') {
       const feed = name === 'whoami' || name === 'live_status' ? feedStatus(null, null, Date.now() / 1000) : null
       reportSaveWait(feed)
       reportUploadFailure(feed, cloudUpload)
-      const message = 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
-        '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed ? '\n' + feed.explain : '')
-      const structuredContent = {status: 'waiting_for_first_save', message, ...(feed ? {feed} : {})}
+      if (paused && feed) feed.explain = cnSyncPaused
+      const message = paused ? cnSyncPaused : 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
+        '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed && !paused ? '\n' + feed.explain : '')
+      const structuredContent = {status: paused ? 'cn_sync_paused' : 'waiting_for_first_save', message, ...(feed ? {feed} : {})}
       if (renderCard) structuredContent.card = characterCard('summary', {}, {}, args.lang ?? 'en')
       return {content: [{type: 'text', text: message}], structuredContent}
     }
@@ -831,7 +871,7 @@ export class LiveState extends DurableObject {
       combat: ['my_combat', 'loadout_audit'].includes(name) ? this.getCombat(owner) : null,
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
-      scanTimes,
+      scanTimes, region: this.characterRegion(owner), syncPaused: paused,
     })
     if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.
@@ -955,6 +995,9 @@ export class LiveState extends DurableObject {
         doc.characters[owner] = previous.characters[owner]
       }
       cleanLive(doc, previous, owner)
+      for (const [id, row] of Object.entries(doc.characters)) {
+        if (groupDataBlock(this.characterRegion(id, doc))) dropGroupMembers(row)
+      }
       // Two characters may share this record. Lists from before this login could be the other one's.
       if (!mixed) keepRecipes(doc, previous)
       if (embedded) this.putMarket(embedded)
@@ -1017,10 +1060,12 @@ export class LiveState extends DurableObject {
       const history = received[spec.source ?? spec.field]
       const rows = history?.[spec.rows]
       const owned = typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
+      const withheld = owned && spec.field !== 'farm' && groupDataBlock(this.characterRegion(history.id, doc))
       if (spec.source) {
         // A derived table (the group breakdown inside each combat encounter). Rows its source already excluded
         // were counted there; a derived row rejected on its own is counted here, so nothing is dropped silently.
-        if (Array.isArray(rows) && owned) {
+        // Not counted as excluded: the helper has nothing to resend or report.
+        if (Array.isArray(rows) && owned && !withheld) {
           excluded += this.#appendHistory(spec, history.id, rows.filter(e => accepted[spec.source]?.has(e?.key))).excluded
         }
         continue
@@ -1028,7 +1073,7 @@ export class LiveState extends DurableObject {
       if (Array.isArray(rows) && rows.length) {
         historyReceived = true
         if (owned) {
-          const result = this.#appendHistory(spec, history.id, rows)
+          const result = this.#appendHistory(spec, history.id, withheld ? rows.map(row => row && ownEncounter(row)) : rows)
           excluded += result.excluded
           accepted[spec.field] = result.accepted
         } else excluded += rows.length
@@ -1078,7 +1123,10 @@ export class LiveState extends DurableObject {
 
   getFarm(id = null) { return this.#getHistory(histories[0], id) }
 
-  getCombat(id = null) { return this.#getHistory(histories[1], id) }
+  getCombat(id = null) {
+    const history = this.#getHistory(histories[1], id)
+    return groupDataBlock(this.characterRegion(history.id)) ? {...history, encounters: history.encounters.map(ownEncounter)} : history
+  }
 
   latestCombatAt(id) {
     const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
@@ -1091,6 +1139,8 @@ export class LiveState extends DurableObject {
     const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
     id ??= sql.exec('SELECT owner FROM raid_event WHERE at >= ? ORDER BY at DESC LIMIT 1', cutoff).toArray()[0]?.owner ?? null
     if (!id) return {id: null, encounters: []}
+    // Rows stored before the region was known stay hidden.
+    if (groupDataBlock(this.characterRegion(id))) return {id, latestCombatAt: this.latestCombatAt(id), encounters: []}
     const rows = sql.exec('SELECT key, json FROM raid_event WHERE at >= ? AND owner = ? ORDER BY at DESC, rowid DESC LIMIT 10',
       cutoff, id).toArray()
     if (typeof key === 'string' && !rows.some(row => row.key === key)) {

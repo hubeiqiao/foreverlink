@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
-**会被封号吗？** 它的工作方式和战斗记录上传工具一样。插件只用正常的插件 API，ForeverLink 客户端读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 标记，让插件识别已安装的ForeverLink 客户端。它从不读取内存、注入代码、发送按键，也不会替你玩。暴雪既没有批准也没有禁止这类工具，安装前请先读[暴雪政策](#暴雪政策)。
+**会被封号吗？** 插件只用正常的插件 API。ForeverLink 客户端读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 标记，让插件识别已安装的 ForeverLink 客户端。它从不读取内存、注入代码、发送按键，也不会替你玩。客户端由你自己安装，每个 AI 都要你批准才能连接。在国服只保留你自己角色的数据，不保留队友的。全部代码以 MIT 许可证[在 GitHub 公开](https://github.com/hubeiqiao/foreverlink)，谁都可以查看它读什么、发什么，也可以自己部署。暴雪没有批准 ForeverLink，规则怎么适用由暴雪决定。国服运营方会处罚使用某些第三方数据 App 的账号，ForeverLink 也会发送游戏数据。详见[暴雪政策](#暴雪政策)。
 
 ## 可以问什么
 
@@ -121,6 +121,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 从插件 0.4.67 起，角色的其他面板也能读：完整的角色属性、增益效果、两套天赋、法术书、动作条、声望、货币和上限、传承奖励、头衔、保存的装备方案、兽栏宠物、坐骑、小伙伴、玩具、外观数量、已完成的任务和任务奖励、飞行点，以及副本锁定里每个首领的击杀情况。
 
 它还会记录你的游玩过程，可以直接问：每小时能拿多少经验、到下一级还要多久，金币来自哪些地点和来源，某种怪物给你掉过什么，以及灭团时离击杀首领还差多少。
+
+从插件 0.4.68 起，它还能从游戏自带的伤害统计里读你自己的首领战：伤害、治疗、承受伤害、施法次数和死亡，不需要战斗日志。前提是游戏提供这项统计。
 
 ### 插件
 
@@ -291,7 +293,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 ## 隐私与限制
 
-- ForeverLink 客户端在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。读取邮箱时从不保存信件正文、标题或其他玩家的名字。在小队或团队的首领战中，ForeverLink 会保存你自己队伍成员的名字和战斗数据，只存在你的账号里，保留 14 天，从不公开，也从不包含你队伍以外的玩家。
+- ForeverLink 客户端在本地只挑出一个角色的记录。其他角色的个人采集和无关的战斗事件都会被过滤。原始游戏日志、原始 SavedVariables、玩家 GUID 和宏内容都留在电脑上。公开的拍卖行观测和去除身份信息的 Auctionator 上架汇总可能是账号级别的。导出的账本不包含交易对象和邮件发件人。读取邮箱时从不保存信件正文、标题或其他玩家的名字。在国服以外的小队或团队首领战中，ForeverLink 会保存你自己队伍成员的名字和战斗数据，只存在你的账号里，保留 14 天，从不公开，也从不包含你队伍以外的玩家。
 - 本地模式下，游戏文件和采集数据都留在你的电脑上。可选的新闻请求访问暴雪论坛的公开地址，不发送任何玩家数据。stdio 客户端会收到工具结果，并可能把结果发给你配置的模型服务商。
 - ForeverLink Cloud 模式下，托管数据存储在 Cloudflare 上的 ForeverLink Cloud。已完成首次上传和授权的ForeverLink 客户端账号在连续 90 天未上传后会被删除。仅使用英雄榜的账号在首次授权后，每次成功调用工具都会延长 90 天保留期。可按[支持页面](https://mcp.wowforeverlink.com/zh/support)删除账号及托管数据。[隐私政策](https://wowforeverlink.com/zh/privacy) · [服务条款](https://mcp.wowforeverlink.com/zh/terms)
 - Cloudflare 模式下，ForeverLink 客户端会把整理过的快照、实时观测、有限的历史记录和解析后的插件查询数据上传到你的 Worker。它的 OAuth 端点是公开的，角色工具需要经过认证的读取权限。要断开连接，在 ChatGPT 里移除连接并停止ForeverLink 客户端。想清除远端数据，删除 Worker 的存储和 OAuth KV。
@@ -305,12 +307,14 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 魔兽世界是暴雪娱乐公司的商标。
 
 - ForeverLink 插件使用游戏的插件 API。它免费、源码可读，没有广告也不求捐赠，符合[界面插件开发政策](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534)的要求。它用 `C_Log` 把记录写进客户端的本地日志。会把聊天流量发到服务器的 `whisper` 输出默认关闭，除非你手动开启。
-- ForeverLink 客户端不读取游戏内存、不注入代码，也不发送按键。它从不移动你的角色、不交易、不上架拍卖。它读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 安装标记。战斗记录上传工具和拍卖行桌面程序也是这样工作的。
+- ForeverLink 客户端不读取游戏内存、不注入代码，也不发送按键。它从不移动你的角色、不交易、不上架拍卖。它读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 安装标记。
 - 你自己的市场价格来自你在游戏里做的扫描。支持的查询也可能显示 TradeSkillMaster 的区域参考价。打开拍卖行时，ForeverLink 插件会查询一次你自己的上架物品，从不搜索市场。
 
 暴雪的[最终用户许可协议](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement)限制读取或收集平台数据的未授权软件。使用 ForeverLink 前，请先了解你所玩服务的规则。暴雪可能修改或移除本项目依赖的插件 API。
 
-暴雪没有明确批准读取游戏文件的ForeverLink 客户端。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。这一条针对的是读取内存或网络流量的工具，没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
+暴雪没有明确批准读取游戏文件的ForeverLink 客户端。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。我们的理解是，这一条针对的是读取内存或网络流量的工具，ForeverLink 两样都不读。它没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
+
+国服运营方在 [2026 年 12 月 23 日的公告](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/)中说明，有账号因游戏时运行第三方传输、储存数据的 App，或上传含其他玩家数据的日志而被封停。公告没有点名任何 App。ForeverLink 会传输游戏数据，没有获得运营方授权。对国服角色，它不保存其他玩家的战斗数据。
 
 ## 常见问题
 
@@ -344,6 +348,10 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 ## 价格数据
 
 价格来自你自己的拍卖行扫描和 Auctionator 数据。使用 Worker 或 ForeverLink Cloud 时，物品价格、价格历史、专业和制作的回答还可能附带来自 [TradeSkillMaster](https://tradeskillmaster.com) 公开数据的区域参考价，放在你自己的价格旁边，绝不替代它。Pricing data from TradeSkillMaster（价格数据来自 TradeSkillMaster）。ForeverLink 与 TradeSkillMaster 无关，也未获其认可。
+
+## 支持项目
+
+ForeverLink 免费、开源，ForeverLink Cloud 的基础运行费用由我们承担。你可以[捐赠](https://wowforeverlink.com/zh/donate)分担一些，也可以[自己部署](#开发者与自托管)在 Cloudflare 上。捐赠不会解锁任何功能，所有功能对所有人免费。
 
 ## 致谢
 

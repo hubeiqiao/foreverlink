@@ -50,7 +50,6 @@ MAIN_QUESTIONS = {
         'flip': '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。',
         'fight': '复盘我上一场 BOSS 战：和我之前几次、和本职业的最佳打法比，手法和键位该怎么改？',
         'improve': '我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？',
-        'wipe': '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？',
     },
 }
 QUESTION_ALLOWLIST = {
@@ -83,10 +82,9 @@ QUESTION_ALLOWLIST = {
             '开团前看看我哪几件还没附魔，上什么最划算？材料去哪个拍卖行买最便宜？',
             '我手上的任务做到哪里了，下一步去哪里？',
         ),
-        '灭团复盘': (MAIN_QUESTIONS['zh']['wipe'],),
     },
 }
-USES = ('sell', 'flip', 'fight', 'improve', 'wipe')
+USES = {'en': ('sell', 'flip', 'fight', 'improve', 'wipe'), 'zh': ('sell', 'flip', 'fight', 'improve')}
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
 WHY = {
     'en': 'Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you '
@@ -283,11 +281,13 @@ class GuideTest(unittest.TestCase):
                     pages = list(rendered_bodies(output))
                     headings = [line.removeprefix('head=') for line in output.splitlines() if line.startswith('head=')]
                     scenarios = [i for i, head in enumerate(headings) if head == SCENARIO_HEADING[lang]]
-                    self.assertEqual(scenarios, list(range(len(pages) - 7, len(pages) - 2)))
+                    uses = USES[lang]
+                    first = len(pages) - 2 - len(uses)
+                    self.assertEqual(scenarios, list(range(first, len(pages) - 2)))
                     expected = {'intro', 'approve', 'consent', 'ask', 'trouble'} | apps | install_pages
                     self.assertCountEqual([page for page, _, _ in pages],
-                                          [f'{id}-{lang}' for id in expected | {'voice'}] + [f'ask-{use}-{lang}' for use in USES])
-                    for i, use, (name, questions) in zip(scenarios, USES, QUESTION_ALLOWLIST[lang].items()):
+                                          [f'{id}-{lang}' for id in expected | {'voice'}] + [f'ask-{use}-{lang}' for use in uses])
+                    for i, use, (name, questions) in zip(scenarios, uses, QUESTION_ALLOWLIST[lang].items()):
                         self.assertEqual(pages[i], (f'ask-{use}-{lang}', questions[0], '\n'.join(questions)))
                         self.assertIn(f'tab\t{SCENARIO_HEADING[lang]}\t{name}\t', output)
                     _, heading, voice = VOICE[lang]
@@ -296,9 +296,9 @@ class GuideTest(unittest.TestCase):
                     layout = [tuple(map(int, line.split('\t')[1:])) for line in output.splitlines()
                               if line.startswith('layout\t')]
                     self.assertEqual(len(layout), len(pages))
-                    self.assertGreaterEqual(layout[-2][0] - layout[-8][0], LINE_HEIGHT)
-                    self.assertEqual(layout[-1][0], layout[-8][0])
-                    bodies = {page: body for page, _, body in pages[:-7] + pages[-1:]}
+                    self.assertGreaterEqual(layout[-2][0] - layout[-1][0], LINE_HEIGHT)
+                    self.assertEqual(layout[-1][0], layout[first - 1][0])
+                    bodies = {page: body for page, _, body in pages[:first] + pages[-1:]}
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
                     consent = bodies[f'consent-{lang}']
@@ -363,6 +363,18 @@ class GuideTest(unittest.TestCase):
                     body = bodies[f'{install}-{lang}']
                     self.assertIn('完全退出并重开' if lang == 'zh' else 'fully quit and reopen WoW', body)
                     self.assertNotIn('/reload', body)
+
+    def test_china_guide_differs_only_in_the_raid_leader_question(self):
+        for locale, lang in (('enUS', 'en'), ('zhCN', 'zh')):
+            for elsewhere, china in (('new', 'cn'), ('helper', 'cnhelper')):
+                with self.subTest(locale=locale, state=china):
+                    out = run(locale, china)
+                    self.assertNotRegex(out, 'I lead the raid|团长|灭团')
+                    pages = {page: (copy, body) for page, copy, body in rendered_bodies(out)}
+                    wanted = {page: (copy, body) for page, copy, body in rendered_bodies(run(locale, elsewhere))}
+                    wanted.pop('ask-wipe-en', None)
+                    self.assertEqual(list(pages), list(wanted))
+                    self.assertEqual(pages, wanted)
 
     def test_connection_tab_layout_is_preserved_and_scenarios_have_one_row(self):
         for locale, lang, apps in (
@@ -480,7 +492,7 @@ class HintTest(unittest.TestCase):
     def test_moments_limits_and_links(self):
         for scenario in ('combat', 'leader', 'assistant', 'party', 'kill', 'reset', 'release', 'limits', 'ignored',
                          'clicked', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
-                         'relog', 'ask'):
+                         'china', 'relog', 'ask'):
             for locale in ('enUS', 'zhCN'):
                 with self.subTest(scenario=scenario, locale=locale):
                     play(locale, scenario)
@@ -490,7 +502,7 @@ class HintTest(unittest.TestCase):
             for scenario, key in (('box', 'Ctrl+C'), ('mac', 'Command+C'), ('priest', 'Ctrl+C')):
                 with self.subTest(locale=locale, scenario=scenario):
                     boxes = [row[1:] for row in play(locale, scenario) if row[0] == 'box']
-                    self.assertEqual([row[0] for row in boxes], ['wipe', 'fight', 'sell', 'improve'])
+                    self.assertEqual([row[0] for row in boxes], ['wipe'] * (lang == 'en') + ['fight', 'sell', 'improve'])
                     for kind, width, height, hint, question in boxes:
                         wanted = MAIN_QUESTIONS[lang][kind]
                         self.assertEqual(question, wanted)
@@ -510,14 +522,16 @@ class HintTest(unittest.TestCase):
                         plain = re.sub(r'\|H.*?\|h|\|h|\|c\w{8}|\|r', '', row[1])
                         self.assertNotIn('|', plain)
                         self.assertLessEqual(len(plain), limit, plain)
-            self.assertEqual(seen, {'wipe', 'fight', 'sell', 'improve', 'log'})
+            self.assertEqual(seen, {'fight', 'sell', 'improve', 'log'} | ({'wipe'} if locale == 'enUS' else set()))
 
     def test_settings_name_both_switches_and_fit(self):
         for locale in ('enUS', 'zhCN'):
             options = [row[1] for row in play(locale, 'options') if row[0] == 'option']
             self.assertEqual(len(options), 2)
-            for text in options:
-                self.assertEqual(body_lines(text, 480), 1, text)
+            self.assertLessEqual(body_lines(options[0], 480), 2)
+            self.assertRegex(options[0], 'names and combat numbers|队友的名字和战斗数据')
+            self.assertEqual(body_lines(options[1], 480), 1)
+            self.assertEqual([row[1] for row in play(locale, 'china-options') if row[0] == 'option'], options[1:])
 
     def test_hints_load_after_the_box_and_the_questions(self):
         toc = (ADDON / 'ForeverLink.toc').read_text().split()
@@ -532,6 +546,15 @@ class AddonStateTest(unittest.TestCase):
         for args in (['combat-log'], ['combat-log', 'query']):
             with self.subTest(args=args):
                 lua(*args)
+
+    def test_china_realms_never_log_combat_or_name_the_group(self):
+        for client in ('us', 'us-zh', 'unread-en', 'cn', 'cn-region', 'cn-portal', 'cn-locale'):
+            for saved in ('fresh', 'old', 'owned'):
+                with self.subTest(client=client, saved=saved):
+                    lua('fights', client, saved)
+
+    def test_a_namesakes_battleground_score_is_never_the_players(self):
+        lua('pvp-location')
 
     def test_owned_auction_prices_are_read_per_row(self):
         lua('owned-prices')

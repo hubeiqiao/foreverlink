@@ -278,6 +278,7 @@ const strings = {
     title: provider => ['Connect ForeverLink', `to ${provider}`],
     dest: host => `After you allow access, you’ll return to <strong class="pill">${host}</strong>`,
     scope: provider => `Allow ${provider} to read your WoW Forever character’s gear, bags, quests, professions, auctions and game activity.`,
+    group: 'Boss fights also include your group’s names and combat numbers, except in China. They are kept for 14 days, and only your account and the AI you connect can see them.',
     safe: 'It can’t change your character or play the game.',
     character: label => `Character: <strong>${label}</strong>`,
     expires: minutes => `Code works for ${minutes} more minute${minutes === 1 ? '' : 's'}.`,
@@ -313,6 +314,7 @@ const strings = {
     title: provider => ['将 ForeverLink', `连接到 ${provider}`],
     dest: host => `允许后会返回 <strong class="pill">${host}</strong>`,
     scope: provider => `允许 ${provider} 读取你的《魔兽世界：无限》角色的装备、背包、任务、专业、拍卖和游戏动态。`,
+    group: '首领战也包含队友的名字和战斗数据（中国大陆除外），保留 14 天，只有你的账号和你连接的 AI 能看到。',
     safe: '它不能修改你的角色，也不能代你玩游戏。',
     character: label => `角色：<strong>${label}</strong>`, expires: minutes => `配对码还能用 ${minutes} 分钟。`,
     code: '配对码',
@@ -410,6 +412,8 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
     : confirmation.saved ? t.saveReceived : t.waitingForSave + (confirmation.expires
       ? ' ' + t.expires(Math.max(0, Math.ceil((confirmation.expires - Date.now()) / 60_000))) : ''))
   const callback = new URL(redirect)
+  // On the computer's own page it follows the buttons, so both ways to connect stay on a phone's first screen.
+  const notice = `<p class="hint">${t.group}</p>`
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -421,6 +425,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
   <p class="dest">${t.dest(escapeHtml(callback.host))}</p>
   <p class="scope">${t.scope(provider)}</p>
   <p class="safe"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 2.6 3.3v4.1c0 3.3 2.3 6.1 5.4 7.4 3.1-1.3 5.4-4.1 5.4-7.4V3.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.4 8 1.8 1.8 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${t.safe}</span></p>
+  ${local ? '' : notice}
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
@@ -453,6 +458,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
     ${armoryForm(t, undefined, '')}
     <form class="unlink" method="post"><button class="quiet" name="unlink" value="1">${t.unlink}</button></form>
   </details>` : confirmation || reviewerOnly ? '' : armoryForm(t, entry, message, challenge)}
+  ${local ? notice : ''}
 </main>${challenge && !confirmation ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}</html>`,
   callback, status, {...headers, 'Referrer-Policy': 'same-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'}, Boolean(challenge))
 }
@@ -1048,7 +1054,7 @@ const metricRoutes = new Set(['/healthz', '/readyz', '/mcp', '/v1/accounts', '/r
 const connectRoutes = new Set(['/connect/finish', '/v1/connect/request', '/v1/connect/approve'])
 for (const route of connectRoutes) metricRoutes.add(route)
 const quotaReasons = new Set(['daily_request_quota', 'daily_upload_bytes', 'global_daily_requests', 'global_daily_bytes',
-  'live_interval', 'helper_interval', 'upload_rate', 'signup_limit', 'registration_limit', 'uploads_paused', 'cloud_paused', 'edge_rate_limit'])
+  'live_interval', 'helper_interval', 'upload_rate', 'signup_limit', 'registration_limit', 'uploads_paused', 'cn_sync_paused', 'cloud_paused', 'edge_rate_limit'])
 const quotaLanes = new Set(['read', 'protocol', 'upload', 'status'])
 const version = env => /^[\w.-]{1,64}$/.test(env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION ?? '')
   ? env.DEPLOYMENT_VERSION?.id ?? env.CLOUD_DEPLOYMENT_VERSION : 'local'

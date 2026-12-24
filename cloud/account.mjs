@@ -1,6 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
 import {recentGameClose} from '../server/live-tools.mjs'
+import {knownRegion, regionsIn} from '../server/group-data.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
@@ -19,6 +20,9 @@ import {accessLifetime, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
 const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
 export const uploadPaused = () => fail(503, 'uploads_paused', 'ForeverLink Cloud uploads are paused.', {'Retry-After': '300'})
+// Released helpers wait as long as Retry-After says (at most 7 days). A day keeps retries rare, and syncing returns within a
+// day once the switch is off.
+const cnSyncPaused = () => fail(503, 'cn_sync_paused', 'ForeverLink has paused syncing for China realms.', {'Retry-After': '86400'})
 const uploadDenied = () => fail(401, 'invalid_upload_token', 'A valid companion upload token is required.')
 // Companion accounts need an upload and a pairing. Armory-only accounts are established by their first token
 // exchange, then stay while uploads or successful tool calls continue.
@@ -741,6 +745,19 @@ export class CloudAccount extends DurableObject {
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'Session ended')
   }
 
+  // Emergency switch, off by default. A document that names its region decides, otherwise the stored character does.
+  // An unknown region is never paused.
+  async #cnPaused(doc) {
+    if (this.env.CN_SYNC_PAUSED !== '1') return false
+    return (knownRegion(...regionsIn(doc)) ?? await this.#live().activeRegion()) === 'CN'
+  }
+
+  // A new account whose first upload was refused has no stored region to tell its questions why nothing arrives.
+  #refuseCn() {
+    if (!this.#kv.get('cn-refused')) this.#kv.put('cn-refused', true)
+    return cnSyncPaused()
+  }
+
   #connect(req, hash) {
     const account = this.#account()
     if (!this.#owns(account, hash) || account.armory) return uploadDenied()
@@ -827,7 +844,7 @@ export class CloudAccount extends DurableObject {
   }
 
   async #freshLive(name) {
-    if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling') return {outcome: 'no_socket'}
+    if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling' || await this.#cnPaused()) return {outcome: 'no_socket'}
     let socket = this.#openSocket()
     const age = this.#live().captureAge()
     if (!socket && !this.#recentContact()) return {outcome: 'no_socket'}
@@ -922,6 +939,7 @@ export class CloudAccount extends DurableObject {
       // Like HTTP uploads, accept the credential this socket opened with after another request renewed it.
       if (!this.#owns(account, hash) || socket.readyState !== WebSocket.OPEN) return uploadDenied()
       if (this.env.CLOUD_ENABLED !== '1' || this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+      if (await this.#cnPaused(data.doc)) return this.#refuseCn()
       // This authenticated response proves contact even if the capture is stale.
       // Record it with the upload charge instead of writing another row per pull.
       const limited = await this.#admit('upload', size, {...this.#usage(), lastSocketAt: Date.now()})
@@ -1056,9 +1074,11 @@ export class CloudAccount extends DurableObject {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
         const {reconnecting, unanswered} = await beforeTool(name) ?? {}
+        const syncPaused = this.env.CN_SYNC_PAUSED === '1' &&
+          (await this.#live().activeRegion() ?? (this.#kv.get('cn-refused') ? 'CN' : null)) === 'CN'
         const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
         return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
-          renderCard, cloudUpload, reconnecting, unanswered})
+          renderCard, cloudUpload, reconnecting, unanswered, syncPaused})
       },
     })}}
   }
@@ -1296,6 +1316,7 @@ export class CloudAccount extends DurableObject {
     const hash = req.headers.get('X-Cloud-Hash')
     if (url.pathname === '/live/socket') {
       if (this.env.CLOUD_LIVE_MODE === 'polling') return empty(426)
+      if (this.#owns(this.#account(), hash) && await this.#cnPaused()) return cnSyncPaused()
       return this.#connect(req, hash)
     }
     if (url.pathname === '/live/status') {
@@ -1333,6 +1354,7 @@ export class CloudAccount extends DurableObject {
         const account = this.#account()
         if (!this.#owns(account, hash)) return uploadDenied()
         if (this.env.CLOUD_UPLOADS_PAUSED === '1') return uploadPaused()
+        if (await this.#cnPaused(input)) return this.#refuseCn()
         const usage = this.#usage()
         const live = url.pathname === '/live'
         // 0.4.25 also flags unknown process state as closed and retries a 409 indefinitely.

@@ -12,7 +12,7 @@ LOCALES = ('enUS', 'zhCN', 'zhTW')
 SCENARIOS = ('full', 'fresh', 'missing', 'restricted', 'secret', 'large', 'mac')
 # Everything the fixtures plant that must never be shown.
 PRIVATE = ('Testhero', 'Fixturerealm', 'Fixture Guild', 'Partymate', 'Linkedplayer', 'Unlistedplayer',
-           'Mailfriend', 'Private subject', 'Crafterfriend', 'Player-1-0000FEED', 'HIDDENTEXT', '987654')
+           'Lastmate', 'Raidmate', 'Farsurname', 'Mailfriend', 'Private subject', 'Crafterfriend', 'Player-1-0000FEED', 'HIDDENTEXT', '987654')
 
 
 def lua(*args):
@@ -57,7 +57,8 @@ class CopyTest(unittest.TestCase):
         self.assertEqual(section(text, 'Active quests').splitlines(), [
             '- [57] The Yeti Threat: Ice Yeti slain: 3/10',
             '- [58] Escort: 0/1; 1/1 (done); 0/1',
-            '- [58] Quest 3: ready to turn in'])
+            '- [58] Quest 3: ready to turn in',
+            '- [58] Quest 4: 0/2; 1/1 (done)'])
         self.assertEqual(section(text, 'Reputation'), 'Stormwind Honored 6000/12000, Argent Dawn Neutral 1200/3000')
         self.assertIn('## Known recipes Alchemy (captured 2026-12-04 16:00)\nRecipe 11, Recipe 12\n', text)
         self.assertIn('not captured for Enchanting. Open that profession window once.', text)

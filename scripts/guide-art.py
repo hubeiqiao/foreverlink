@@ -34,8 +34,7 @@ CHATS = {
                            '1. Boots enchant  2. Dungeon ring  3. Food<br>Each one comes with its cost in gold.'),
                     'zh': ('我先补什么，要花多少金？', '1. 靴子附魔　2. 副本戒指　3. 食物<br>每一项都算好要花多少金。')},
     'ask-wipe': {'en': ('Review that wipe. What do we change next pull?',
-                        'The off-tank died first, with no healing for 5 seconds.<br>Fix: healer assignments, cooldown order, positions.'),
-                 'zh': ('复盘刚才的灭团，下一把先改什么？', '副坦最先倒下，之前 5 秒没有治疗。<br>先改：治疗分工、减伤顺序、站位。')},
+                        'The off-tank died first, with no healing for 5 seconds.<br>Fix: healer assignments, cooldown order, positions.')},
     'voice': {'en': ('Is my talent build OK?', 'Yes, it fits what you play.<br>Two points could move.'),
               'zh': ('我这个天赋可以的吧？', '可以，适合你现在打的内容。<br>有 2 点可以挪一下。')},
 }
@@ -96,7 +95,7 @@ def main():
         browser = p.chromium.launch(channel='chrome')
         page = browser.new_page(viewport={'width': 1024, 'height': 512})
         for name in ('intro', *CHATS):
-            for lang in WORDS:
+            for lang in WORDS if name == 'intro' else CHATS[name]:
                 page.set_content(page_html(name, lang))
                 if page.evaluate("[...document.querySelectorAll('.chat, .card')].some(b => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth)"):
                     raise ValueError(f'{name}-{lang}: text does not fit')

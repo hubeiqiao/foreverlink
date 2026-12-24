@@ -225,6 +225,7 @@ class CombatHistory:
         self.boss_streams = {}
         self.recent_hits = {}
         self.pending = {}
+        self.group = False  # keep rows for the other group members; live.py sets it from the region
         self.threat = []  # addon threat summaries waiting for their combat-log encounter
 
     def checkpoint(self):
@@ -374,7 +375,7 @@ class CombatHistory:
                                  'duration': duration, 'success': row[5] == '1', 'abilities': abilities,
                                  **summarize(encounter, at, duration),
                                  'threat': self.take_threat(encounter['id'], at)}
-            raid = raid_history.summarize(encounter['raid'], at, duration)
+            raid = self.group and raid_history.summarize(encounter['raid'], at, duration)
             if raid:
                 self.pending[key]['raid'] = raid
             if not self.reliable and len(self.pending) > MAX_PENDING:
@@ -384,7 +385,8 @@ class CombatHistory:
         if len(row) < 9 or at < encounter['start']:
             return False
         amount = damage_amount(row) if kind in DAMAGE else None
-        raid_history.RaidHistory(encounter['raid'], player, pet).consume(row, kind, at, amount)
+        if self.group:
+            raid_history.RaidHistory(encounter['raid'], player, pet).consume(row, kind, at, amount)
         if kind == 'UNIT_DIED':
             if row[5] == player:
                 encounter['deaths'] += 1

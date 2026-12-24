@@ -180,6 +180,7 @@ class InstallerTest(unittest.TestCase):
         for lang, policy in (('en', 'https://mcp.wowforeverlink.com/privacy'), ('zh-CN', 'https://wowforeverlink.com/zh/privacy')):
             self.assertIn(policy, setup.TEXT[lang]['privacy'])
             self.assertIn('--addon-only', setup.TEXT[lang]['privacy'])
+            self.assertRegex(setup.TEXT[lang]['privacy'], 'names and combat numbers of your group|BOSS 战也包含队友的名字')
 
     def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
         game = self.make_game(self.root / 'World of Warcraft')

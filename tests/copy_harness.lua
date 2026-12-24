@@ -58,7 +58,10 @@ function IsMacClient() return scenario == "mac" end
 function GetBuildInfo() return "1.60.1", "1", "Dec 1 2026", 16001 end
 function GetRealmName() return "Fixturerealm" end
 function UnitFullName() return "Testhero", "Fixturerealm" end
-function UnitName(unit) return ({ player = "Testhero", party1 = "Partymate", pet = "Fixturepet" })[unit] end
+function UnitName(unit)
+  local first = ({ player = "Testhero", party1 = "Partymate", party4 = "Lastmate", raid40 = "Raidmate", pet = "Fixturepet" })[unit]
+  return first, unit == "raid40" and "Farsurname" or nil
+end
 function GetGuildInfo() return "Fixture Guild" end
 function GetInstanceInfo() return "Fixture", "none", 0, "", 5, 0, false, 0 end
 function UnitGUID() return "Player-1-0000FEED" end
@@ -131,6 +134,9 @@ local function live()
       { text = "Speak to |Hplayer:Linkedplayer|h[Linkedplayer]|h", type = "event", numFulfilled = 1, numRequired = 1, finished = true },
       { text = "Unlistedplayer slain: 0/1", type = "player", numFulfilled = 0, numRequired = 1, finished = false } } },
     { title = "A letter for Testhero", questID = 3, level = 58, ready = true, objectives = {} },
+    { title = "Farsurname needs help", questID = 4, level = 58, objectives = {
+      { text = "Raidmate healed: 0/2", type = "event", numFulfilled = 0, numRequired = 2, finished = false },
+      { text = "Lastmate met: 1/1", type = "event", numFulfilled = 1, numRequired = 1, finished = true } } },
   }
   C_QuestLog = { GetNumQuestLogEntries = function() return #quests end, GetInfo = function(i) return quests[i] end,
     GetQuestObjectives = function(id) return quests[id + 1].objectives end, ReadyForTurnIn = function(id) return quests[id + 1].ready end }

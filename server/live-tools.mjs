@@ -302,6 +302,7 @@ const addonUpdates = [
     'stabled pets, pet XP and diet, saved gear sets, titles, Legacy rewards, poisons or oils on your weapons, ' +
     'completed quests, quest rewards, mount, pet and toy lists, undiscovered flight points, bosses left in a lockout and auction bids'],
   ['0.4.67', 'time played, experience and gold by hour and place, what each creature dropped for you, and the health a boss had left at a wipe'],
+  ['0.4.68', 'your own boss fights from the game\'s damage meter, and recipe lists opened during combat'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -310,7 +311,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   stable: '0.4.66', gearSets: '0.4.66', titles: '0.4.66', legacyTrack: '0.4.66', weaponEnchants: '0.4.66', petCare: '0.4.66',
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
-  bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67'}
+  bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],
@@ -362,8 +363,8 @@ export function groupObservation(c, now = Date.now() / 1000) {
   const g = sec?.data?.group
   if (typeof g?.inGroup !== 'boolean') return {status: 'unknown', value: null,
     why: sec ? 'The latest player record has no group status. ForeverLink addon versions after 0.4.41 record it.' : 'No player record yet.'}
-  const {inGroup, kind = null, size = null, leader = null, role = null, members = []} = g
-  return {status: 'known', inGroup, ...(inGroup ? {kind, size, leader, role, members, note: GROUP_NOTE} : {}),
+  const {inGroup, kind = null, size = null, leader = null, role = null, members} = g
+  return {status: 'known', inGroup, ...(inGroup ? {kind, size, leader, role, ...(members ? {members, note: GROUP_NOTE} : {})} : {}),
     src: (sec.source || 'ForeverLink') + '/player/group', as_of: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
 }
 

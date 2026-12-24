@@ -536,8 +536,25 @@ function statistics(value) {
 const plainName = value => typeof value === 'string' && value.trim() && value.length <= 200 && !/[\x00-\x1f\x7f|]/.test(value) ? text(value) : undefined
 const bit = oneOf(0, 1)
 const rowList = (limit, ...columns) => value => Array.isArray(value) ? list(tuple(...columns))(value.slice(0, limit)) : undefined
+// The player's own boss fights from the game's damage meter. The only names are the boss and, under damage taken, the creature.
+const amount = value => Number.isFinite(value) && value >= 0 ? value : undefined
+const creature = value => plainName(value) && value.length <= 96 ? value : null
+const meterRows = (...columns) => value => rowList(60, 2, ...columns)(value) ?? []
+const meterTotal = (...columns) => strict({total: amount, spells: meterRows(whole, amount, ...columns)})
+const fightSeconds = value => value > 0 && value <= 7200 ? number(value) : undefined
+// A field the meter did not give stays out: unknown, never zero.
+const ownFight = strict({id: positive, start: positive, secs: fightSeconds},
+  {name: value => creature(value) ?? undefined, diff: whole, ok: boolean, meterSecs: fightSeconds, done: meterTotal(amount), heal: meterTotal(),
+    taken: meterTotal(bit, creature), interrupts: whole, dispels: whole, casts: meterRows(positive, positive), deaths: whole,
+    status: oneOf('unavailable'), reason: value => creature(value) ?? undefined})
+function ownfights(value) {
+  if (value?.v !== 1) return
+  if (value.status === 'unavailable') return {v: 1, status: value.status, ...(creature(value.reason) ? {reason: value.reason} : {})}
+  return Array.isArray(value.fights) ? {v: 1, fights: list(ownFight)(value.fights.slice(0, 10))} : undefined
+}
 const rewardItems = rowList(12, 1, positive, positive, plainName)
 const journals = {
+  ownfights,
   // One unreadable ID makes every later one wrong, so the list is kept whole or not at all.
   completedQuests: value => positive(value?.base) && Array.isArray(value.ids) && value.ids.length ? {base: value.base, ids: value.ids.slice(0, 20000).filter(positive)} : undefined,
   completedQuestsNew: value => positive(value?.base) && Array.isArray(value.ids) ? {base: value.base, ids: value.ids.slice(0, 500).filter(positive)} : undefined,
@@ -608,6 +625,7 @@ const supplements = {
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
   mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
+  ownfights: ['v', 'fights', 'status', 'reason'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',

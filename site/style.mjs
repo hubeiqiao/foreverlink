@@ -395,6 +395,8 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .answer strong { white-space: nowrap; }
 .answer-lead { margin: 20px 0 24px; font-size: 1.125rem; line-height: 1.7; color: var(--ink); text-wrap: pretty; }
 .answer section { padding: 0; margin-top: 40px; }
+.donate { padding-bottom: 72px; }
+.donate > p:not(.answer-lead) { margin-top: 20px; line-height: 1.7; }
 .answer h2 { margin-bottom: 12px; font: 700 1.375rem/1.3 var(--display); color: #fbf6ec; }
 .answer section > p, .answer li { line-height: 1.7; }
 .answer ol { display: grid; gap: 10px; padding-left: 1.4em; color: var(--soft); list-style: decimal; }

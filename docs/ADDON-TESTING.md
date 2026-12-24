@@ -22,5 +22,5 @@ Exercise every new field in the Lua harness and run `node tests/check-old-helper
 - Test a fresh `WTF` with a new test player and no SavedVariables. Also install over an older addon with WoW open, quit and reopen the game, then check that the guide loads and existing settings are available.
 - Run both scenarios in `zhCN` and `enUS` on Mac and Windows. Enable Lua errors with `/console scriptErrors 1` or use BugSack.
 - With the client installed, wipe on a boss, kill a raid boss, and close the auction house after posting. Each shows at most one chat line, after combat. Click its link, copy the question and paste it outside the game. Then click an item link and another addon's link to check they still work.
-- Zone into a raid with a full group and run `/flk`: it must say `combat log: true`.
+- Outside China, zone into a raid with a full group and run `/flk`: it must say `combat log: true`. On a China realm it must stay `false`.
 - Before release, screenshot every guide page and tab in game. Check the text and glyphs, spacing above the copy box, and the displayed keyboard shortcuts.

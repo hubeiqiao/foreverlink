@@ -64,7 +64,7 @@ test('whole-message shortcuts point to real views and keep market research in ev
     ['卖什么|市场|market|sell', 'economy', 'craft', 'craft_plan'],
     ['倒卖|flip', 'economy', 'flips', 'vendor_flips'],
     ['提升|improve', 'equipment', 'upgrades', 'gear_upgrades'],
-    ['灭团|wipe', 'combat', 'group', 'raid_combat'],
+    ['wipe', 'combat', 'group', 'raid_combat'],
     ['今天做什么|today', 'journal', 'next', 'next_steps'],
     ['角色|me', 'character_card', 'overview', 'summary'],
     ['团本|raid', 'character_card', 'raid', 'raid_ready'],
@@ -72,7 +72,7 @@ test('whole-message shortcuts point to real views and keep market research in ev
     assert.ok(guide.includes(aliases + ' → ' + tool + ' ' + JSON.stringify({view})), aliases)
     assert.equal(resolveTool(tool, {view}), resolved)
   }
-  assert.ok(guide.includes('复盘|review → combat {"view":"encounters","limit":5}'))
+  assert.ok(guide.includes('复盘|灭团|review → combat {"view":"encounters","limit":5}'))
   assert.equal(resolveTool('combat', {view: 'encounters'}), 'my_combat')
   assert.equal(resolveTool('journal', {view: 'news'}), 'official_news')
   assert.match(guide, /craft.*no filters/i)

@@ -530,11 +530,13 @@ local function otherNames()
       out[#out + 1] = value
     end
   end
-  keep((call(UnitName, "player")))
-  keep((call(UnitFullName, "player")))
+  -- The second result is a surname or a realm. Either one names a person too.
+  local function both(first, second) keep(first); keep(second) end
+  both(call(UnitName, "player"))
+  both(call(UnitFullName, "player"))
   keep((call(GetGuildInfo, "player")))
-  for i = 1, 4 do keep((call(UnitName, "party" .. i))) end
-  for i = 1, 40 do keep((call(UnitName, "raid" .. i))) end
+  for i = 1, 4 do both(call(UnitName, "party" .. i)) end
+  for i = 1, 40 do both(call(UnitName, "raid" .. i)) end
   return out
 end
 

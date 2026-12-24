@@ -845,8 +845,9 @@ if scenario == "pvp-location" then
   function GetBattlefieldTimeWaited() return 95000 end
   function GetBattlefieldWinner() return bg.winner end
   function GetBattlefieldInstanceRunTime() return 1260000 end
-  function GetNumBattlefieldScores() return 2 end
+  function GetNumBattlefieldScores() return bg.rows and #bg.rows or 2 end
   function GetBattlefieldScore(i)
+    if bg.rows then return unpack(bg.rows[i]) end
     if i == 1 then return "PvpOtherguy", 9, 30, 1, 400 end
     return "Hunterx", 4, 22, 2, bg.scoreHonor or 310
   end
@@ -891,6 +892,30 @@ if scenario == "threat" then
     if row == "secret" then error("attempt to compare a secret value") end
     if row then return row[1], row[2], row[3], row[3], 1000 end
   end
+end
+-- Boss fights: arg[3] is the client, arg[4] the saved settings.
+local fights = scenario == "fights" and { place = "none", on = false, switches = {} }
+if fights then
+  local region, portal, locale = unpack(({ us = { 1, "US", "enUS" }, ["us-zh"] = { 1, "US", "zhCN" }, cn = { 5, "CN", "zhCN" },
+    ["cn-region"] = { 5, nil, "enUS" }, ["cn-portal"] = { nil, "cn", "enUS" }, ["cn-locale"] = { nil, nil, "zhCN" },
+    ["unread-en"] = { nil, nil, "enUS" } })[arg[3]], 1, 3)
+  function GetCurrentRegion() return region or error("unreadable") end
+  function GetCVar(name) assert(name == "portal"); return portal end
+  function GetLocale() return locale end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or nil end
+  function GetInstanceInfo() return "Fixture Keep", fights.place, 9, "", 40, 0, false, 249 end
+  function IsInInstance() return fights.place ~= "none", fights.place end
+  function GetNumGroupMembers() return 3 end
+  function IsInRaid() return true end
+  function UnitIsUnit(a, b) return a == "raid1" and b == "player" end
+  C_ChatInfo = { IsLoggingCombat = function() return fights.on, false end }
+  function LoggingCombat(v)
+    if v ~= nil then fights.on = v; fights.switches[#fights.switches + 1] = v end
+    return fights.on
+  end
+  ForeverLinkDB = ({ fresh = {}, old = { combatlog = true },
+    owned = { combatlog = true, combatOwned = true } })[arg[4]]
+  if arg[4] == "owned" then fights.place, fights.on = "raid", true end
 end
 local chunk = assert(loadfile(path))
 local secretText, chatWrites, chatSweeps, secretChecks
@@ -1969,7 +1994,7 @@ if scenario == "craft-sequence" then
       assert(writes() == written, "unverified or interrupted read published")
     end
   end
-  assert(not table.concat(lines, "\n"):find(" error 1/", 1, true), "collector failed")
+  assert(not table.concat(lines, "\n"):find("collector_failed", 1, true), "collector failed")
   io.write(table.concat(lines, "\n"), "\n")
   return
 end
@@ -2465,6 +2490,124 @@ if scenario == "boss-health" then
   local again = now
   s.login(); assert(#s.sent() == 0)
   body = pull(now + 5, 0, { boss(7) }); assert(body[1]:find('"since":' .. again, 1, true), body[1])
+  return
+end
+if scenario == "own-fights" then
+  -- arg[4] is the region. The meter must never be asked for anyone else.
+  function GetCurrentRegion() return arg[4] == "cn" and 5 or 1 end
+  local secret, combat, hidden, available, reads, casts = {}, false, 0, true, 0, { 133, 133, 116 }
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or unit ~= "pet" and "Player-1-PrivatePlayer" or nil end
+  function SetCVar() error("the addon changed a setting") end
+  function IsInInstance() return true, "raid" end
+  function GetInstanceInfo() return "Fixture Raid", "raid", 9, "40", 40, 0, false, 409 end
+  Enum = Enum or {}
+  Enum.DamageMeterSessionType = { Overall = 0, Current = 1, Expired = 2 }
+  Enum.DamageMeterType = { DamageDone = 0, HealingDone = 2, Interrupts = 5, Dispels = 6, DamageTaken = 7 }
+  local function spell(id, total, more)
+    local out = { spellID = id, totalAmount = total, overkillAmount = 0, isAvoidable = false, creatureName = "PrivatePet",
+      combatSpellDetails = { unitName = "PrivatePlayer", isMob = false, isPet = false } }
+    for key, value in pairs(more or {}) do out[key] = value end
+    return out
+  end
+  local meter
+  local function everyone() error("this call lists every player") end
+  C_DamageMeter = { GetCombatSessionFromType = everyone, GetCombatSessionFromID = everyone, ResetAllCombatSessions = everyone,
+    IsDamageMeterAvailable = function() return available, available and "" or "Fixture reason" end,
+    GetSessionDurationSeconds = function() return meter.secs end,
+    GetCombatSessionSourceFromType = function(session, kind, guid)
+      assert(session == 1 and guid == "Player-1-00000001", "asked for someone else")
+      reads = reads + 1
+      if combat or hidden > 0 then hidden = hidden - 1; return { totalAmount = secret, combatSpells = secret } end
+      return meter[kind] or { totalAmount = 0, combatSpells = {} }
+    end }
+  local function full()
+    local many = {}
+    for i = 1, 15 do many[i] = spell(100 + i, i * 10.4, { overkillAmount = i }) end
+    return { secs = 61.2, [0] = { totalAmount = 1248, combatSpells = many }, [5] = { totalAmount = 2 },
+      [7] = { totalAmount = 900, combatSpells = { spell(9, 100), spell(8, 800, { isAvoidable = true,
+        combatSpellDetails = { unitName = "Fixture Lord", isMob = true } }) } } }
+  end
+  meter = full()
+  local s = ledgerSession("ownfights")
+  -- Combat ends after the boss, unless the player died before it.
+  local function pull(id, success, during)
+    s.clear()
+    combat = true; fire("PLAYER_REGEN_DISABLED"); fire("ENCOUNTER_START", id, "Fixture Boss", 9, 40)
+    for _, cast in ipairs(casts) do fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", cast) end
+    now = now + 60
+    if during then during() end
+    fire("ENCOUNTER_END", id, "Fixture Boss", 9, 40, success); drain()
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 999)
+    if combat then
+      assert(#s.sent() == 0, "read in combat")
+      combat = false; fire("PLAYER_REGEN_ENABLED")
+    end
+    drain()
+    return s.sent()
+  end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); assert(#s.sent() == 0)
+  local start = now
+  local body = pull(700, 1)
+  assert(#body == 1, #body)
+  local function has(text) assert(body[#body]:find(text, 1, true), text .. " missing in " .. body[#body]) end
+  has('"v":1'); has('"id":700'); has('"name":"Fixture Boss"'); has('"diff":9'); has('"ok":true')
+  has('"start":' .. start); has('"secs":60'); has('"meterSecs":61'); has('"casts":[[133,2],[116,1]]'); has('"deaths":0')
+  has('"spells":[[115,156,15],[114,146,14],'); has('[104,42,4]],"total":1248'); has('"heal":{"spells":[],"total":0}')
+  has('"taken":{"spells":[[8,800,1,"Fixture Lord"],[9,100,0]],"total":900}'); has('"interrupts":2'); has('"dispels":0')
+  assert(not body[1]:find("[103,", 1, true), "more than twelve spells")
+  -- Hidden for a while, then readable. The newest fight comes first.
+  hidden = 3
+  body = pull(701, 0); assert(#body == 1)
+  assert(body[1]:find('"id":701', 1, true) < body[1]:find('"id":700', 1, true) and not body[1]:find("unavailable", 1, true))
+  if arg[3] == "capture" then s.capture(); return end
+  -- The player died, so combat had ended before the boss did.
+  local function last() return ForeverLinkCharDB.ownfights.rows[#ForeverLinkCharDB.ownfights.rows] end
+  pull(702, 0, function() fire("PLAYER_DEAD"); combat = false; fire("PLAYER_REGEN_ENABLED") end)
+  assert(last().deaths == 1 and last().done.total == 1248 and last().ok == false)
+  casts[4] = secret; pull(702, 0); casts[4] = nil
+  assert(last().casts == nil and last().done, "a hidden cast leaves the counts unknown")
+  local function lost(reason)
+    local row = last()
+    assert(row.status == "unavailable" and row.reason == reason and not row.done and not row.heal and not row.taken
+      and not row.interrupts and row.casts[1][2] == 2, tostring(row.reason) .. " instead of " .. reason)
+  end
+  hidden, reads = math.huge, 0
+  pull(703, 1); lost("hidden"); assert(reads == 6, "tried " .. reads .. " times")
+  hidden = 0
+  available = false; pull(704, 1); lost("Fixture reason"); available = true
+  -- A meter that measured nothing answers 0 for everything. A measured fight without damage is a real zero.
+  meter = {}; pull(706, 1); lost("no data")
+  meter = { secs = 60 }; pull(707, 1); assert(last().done.total == 0 and not last().status)
+  -- Someone else's row is dropped, whatever it says.
+  meter = full(); meter[0].sourceGUID = "Player-1-PrivatePlayer"; meter[7].isLocalPlayer = false
+  pull(708, 1); assert(not last().done and not last().taken and last().interrupts == 2)
+  -- The next combat replaces the numbers before they could be read.
+  meter = full()
+  combat = true; fire("ENCOUNTER_START", 709, "Fixture Boss", 9, 40)
+  for _ = 1, 2 do fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 133) end
+  fire("ENCOUNTER_END", 709, "Fixture Boss", 9, 40, 1); combat = false; fire("PLAYER_REGEN_ENABLED")
+  combat = true; fire("PLAYER_REGEN_DISABLED"); drain(); lost("next combat")
+  combat = false
+  local meters = C_DamageMeter
+  C_DamageMeter = nil; pull(710, 1); lost("no damage meter"); C_DamageMeter = meters
+  for id = 711, 725 do body = pull(id, 1) end
+  local _, count = body[1]:gsub('"start":', "")
+  assert(#ForeverLinkCharDB.ownfights.rows == 10 and count == 10, count)
+  -- The largest fights still fit the carrier. The oldest go first.
+  for i = 1, 15 do
+    meter[7].combatSpells[i] = spell(1e6 + i, 1e9, { isAvoidable = true, combatSpellDetails = { unitName = string.rep("雪", 40), isMob = true } })
+  end
+  for id = 726, 740 do body = pull(id, 1) end
+  _, count = body[1]:gsub('"start":', "")
+  assert(count > 3 and body[1]:find('"id":740', 1, true) and #body[1] < 16 * 1024, count)
+  s.login(); assert(#s.sent() == 1, "a helper that starts later gets the list at login")
+  -- Outside a dungeon or raid nothing is recorded.
+  GetInstanceInfo = function() return "Fixture Vale", "none", 0, "", 5, 0, false, 0 end
+  assert(#pull(741, 1) == 0)
+  s.capture()
   return
 end
 if scenario == "time-ledger" then
@@ -3973,7 +4116,7 @@ if scenario == "recipes-empty" then
     fire("TRADE_SKILL_SHOW"); drain()
     assert(ForeverLinkDB.last.recipes == good and ForeverLinkCharDB.recipes.Alchemy == saved, "empty read replaced the last good recipes")
     assert(count(' recipes 1/1 %d+ {"count":0') == 0, "empty recipe list published")
-    assert(reads == 4, "empty list needs a few bounded retries, got " .. reads)
+    assert(reads > 4 and reads <= 24, "empty list needs bounded retries, got " .. reads)
   end
   -- A list that loads late is picked up without reopening the window.
   local late = 0
@@ -3984,7 +4127,7 @@ if scenario == "recipes-empty" then
   assert(ForeverLinkDB.last.recipes.t == now and #ForeverLinkCharDB.recipes.Alchemy.recipes == 1, "late recipe list missed")
   -- Closing the window ends the retries.
   C_TradeSkillUI.GetAllRecipeIDs = function() reads = reads + 1; return {} end
-  fire("TRADE_SKILL_SHOW"); table.remove(timers)()
+  fire("TRADE_SKILL_SHOW"); table.remove(timers, 1)()
   reads = 0
   fire("TRADE_SKILL_CLOSE"); drain()
   assert(reads == 0, "read a closed profession window")
@@ -4070,6 +4213,77 @@ if scenario == "recipes-tabs" then
   book.recipes, unloaded[3276] = {}, true
   show(129); advance(10)
   assert(#book.recipes["First Aid"].recipes == 1, "one unreadable recipe hid the list")
+  close(); advance(30)
+  -- One record per profession and session says why a list is missing. It never replaces a list.
+  local function missed()
+    local out = {}
+    for _, line in ipairs(lines) do
+      local body = line:match("^FLK1 %S+ %d+ error 1/1 %d+ (.*)$")
+      if body and body:find('"err":"no_list"', 1, true) then out[#out + 1] = body end
+      assert(not line:find(" recipes.unavailable ", 1, true), line)
+    end
+    return out
+  end
+  assert(#missed() == 0, missed()[1])
+  unloaded = {}
+  books[202], books[186], books[182] = {"Engineering", 3918}, {"Smelting", 2657}, {"Herbalism", 0}
+  -- The old window's close can arrive after the new one opened, and its list can come late.
+  local late = {}
+  local listed = C_TradeSkillUI.GetAllRecipeIDs
+  C_TradeSkillUI.GetAllRecipeIDs = function() return open and now < (late[open] or 0) and {} or listed() end
+  book.recipes = {}
+  for _, line in ipairs({202, 186, 129, 185}) do
+    open = line; late[line] = line == 185 and now + 9 or 0
+    fire("TRADE_SKILL_SHOW"); advance(0.1); fire("TRADE_SKILL_CLOSE"); fire("TRADE_SKILL_DATA_SOURCE_CHANGED"); advance(1.4)
+  end
+  assert(book.recipes.Engineering and book.recipes.Smelting and book.recipes["First Aid"] and not book.recipes.Cooking)
+  advance(12)
+  assert(book.recipes.Cooking.recipes[1].id == 2538, "a list that came nine seconds late was missed")
+  close(); advance(30)
+  -- The client can still name the old profession when the new window opens.
+  book.recipes = {}
+  show(202); advance(3); fire("TRADE_SKILL_SHOW"); advance(0.5); open = 185; advance(3)
+  assert(book.recipes.Cooking, "a read of the previous profession ended the attempt")
+  close(); advance(30)
+  assert(#missed() == 0, missed()[1])
+  -- In combat the open window is read at once. The scans that follow a read wait.
+  local combat, secret = true, {}
+  InCombatLockdown = function() return combat end
+  issecretvalue = function(value) return value == secret end
+  book.recipes = {}
+  fire("PLAYER_REGEN_DISABLED")
+  for _, line in ipairs({129, 185, 186}) do show(line); advance(0.5) end
+  assert(book.recipes["First Aid"] and book.recipes.Cooking and book.recipes.Smelting, "opened in combat and lost")
+  close(); combat = false; fire("PLAYER_REGEN_ENABLED"); advance(30)
+  assert(#missed() == 0, missed()[1])
+  -- Hidden values are never saved. A window still open after combat is read then. One that was left is reported once.
+  local info = C_TradeSkillUI.GetRecipeInfo
+  C_TradeSkillUI.GetRecipeInfo = function(id) return combat and {name = secret, learned = secret} or info(id) end
+  books[171], books[333], books[197] = nil, {"Enchanting", 7418}, {"Tailoring", 2385}
+  book.recipes, combat = {}, true
+  fire("PLAYER_REGEN_DISABLED")
+  for _ = 1, 2 do for _, line in ipairs({333, 197, 186}) do show(line); advance(0.5) end end
+  assert(not next(book.recipes), "hidden values were saved")
+  advance(60); combat = false; fire("PLAYER_REGEN_ENABLED"); advance(3)
+  assert(book.recipes.Smelting and not book.recipes.Enchanting and not book.recipes.Tailoring)
+  close(); advance(30)
+  local found = missed()
+  assert(#found == 2 and found[1]:find('"professionID":333', 1, true) and found[2]:find('"professionID":197', 1, true), #found)
+  for _, body in ipairs(found) do assert(body:find('"reason":"combat"', 1, true) and body:find('"events":"SHOW', 1, true), body) end
+  -- `learned` missing: nothing is claimed as known. A gathering journal has no recipes. A window closed before its list loads.
+  C_TradeSkillUI.GetRecipeInfo = function(id) return {name = "Fixture " .. id} end
+  books[164] = {"Blacksmithing", 2660}
+  show(164); advance(30); close()
+  C_TradeSkillUI.GetRecipeInfo, C_TradeSkillUI.GetAllRecipeIDs = info, function() return {} end
+  show(182); advance(30); close(); advance(1); show(182); advance(30); close()
+  books[165] = {"Leatherworking", 2149}
+  show(165); advance(0.5); close(); advance(30)
+  found = missed()
+  assert(#found == 5, #found)
+  assert(found[3]:find('"professionID":164', 1, true) and found[3]:find('"ids":2', 1, true) and found[3]:find('"learned":0', 1, true), found[3])
+  assert(found[4]:find('"professionID":182', 1, true) and found[4]:find('"ids":0', 1, true), found[4])
+  assert(found[5]:find('"professionID":165', 1, true) and found[5]:find('"reason":"closed"', 1, true), found[5])
+  assert(not book.recipes.Blacksmithing and not book.recipes.Herbalism and not book.recipes.Leatherworking)
   return
 end
 if scenario == "pvp-location" then
@@ -4107,6 +4321,21 @@ if scenario == "pvp-location" then
     "battleground timing or result wrong")
   assert(match.honorGained == 310 and match.killingBlows == 4 and match.rankPointsGained == 450, "own score or rank points wrong")
   assert(match.marks[1][1] == 20558 and match.marks[1][2] == 3 and match.reputation[1][2] == 400, "marks or reputation wrong")
+  -- A namesake's row is never the player's: another surname, or two rows nothing can tell apart.
+  local function kills(rows)
+    bg.rows, bg.status = rows, "active"; fire("UPDATE_BATTLEFIELD_STATUS")
+    now = now + 600; bg.winner = 1; fire("UPDATE_BATTLEFIELD_SCORE")
+    bg.status, bg.winner = "none", nil; fire("UPDATE_BATTLEFIELD_STATUS"); drain()
+    bg.rows = nil
+    return ForeverLinkCharDB.pvpMatches[#ForeverLinkCharDB.pvpMatches].killingBlows
+  end
+  local other, mine = { "Hunterx-Otherwood", 9, 30, 1, 400 }, { "Hunterx-Dawnbringer", 4, 22, 2, 310 }
+  if arg[3] ~= "capture" then
+  assert(kills({ other, mine }) == 4 and kills({ mine, other }) == 4, "a namesake's score was saved")
+  assert(kills({ other, { "Hunterx", 4, 22, 2, 310 } }) == 4, "the bare name is the player")
+  assert(kills({ other }) == nil, "only a namesake is on the board")
+  assert(kills({ { "Hunterx", 9, 30, 1, 400 }, { "Hunterx", 4, 22, 2, 310 } }) == nil, "two equal names are unknown")
+  end
   -- The scoreboard can stay at 0. The change in the player's own Honor is the measured gain.
   local function play(finalHonor)
     bg.status = "active"; fire("UPDATE_BATTLEFIELD_STATUS")
@@ -4539,6 +4768,35 @@ if scenario == "owned-prices" then
     assert(r.house == (r.name == "Wrong amount" and "house-unknown" or market), r.name .. " matched " .. r.house)
   end
   assert(found == #letters)
+end
+if fights then
+  local china = arg[3]:sub(1, 2) == "cn"
+  assert((addon.china and true or false) == china, "wrong China test for " .. arg[3])
+  assert((addon.combatLogEnabled ~= nil) == not china, "the switch must exist exactly where it may be used")
+  local function identity()
+    local last
+    for _, line in ipairs(lines) do last = line:match("^FLK1 %S+ %d+ combatIdentity 1/1 %d+ (.*)$") or last end
+    return last
+  end
+  drain()
+  if arg[4] == "owned" and china then
+    assert(not fights.on and not ForeverLinkDB.combatOwned, "a log the old version started was left on")
+    fights.on = true -- /combatlog
+    fire("ENCOUNTER_START", 1084, "Fixture", 9, 40); drain()
+    fights.place = "none"; fire("PLAYER_ENTERING_WORLD", false, false); drain()
+    assert(fights.on, "stopped the player's own log")
+    return
+  end
+  assert(identity(), "login must send an identity")
+  now, fights.place = now + 60, "raid"
+  fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert((identity():find('"instance":"Fixture Keep"', 1, true) ~= nil) == not china, identity())
+  now = now + 10
+  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40); drain()
+  assert(fights.on == not china, "wrong combat log state at the pull")
+  for _, value in ipairs(fights.switches) do assert(not (value and china), "LoggingCombat(true) in China") end
+  assert((ForeverLinkDB.last.player.body:find('"members"', 1, true) == nil) == china, "group members")
+  assert(ForeverLinkDB.last.player.body:find('"size":3', 1, true), "group size")
 end
 if scenario == "combat-log" then
   -- The client allows five calls in ten seconds, over every addon, and answers nil above that.
