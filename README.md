@@ -118,6 +118,8 @@ English is the default for localized lookup names. Where a view supports it, pas
 
 The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. Compatible versions of DungeonsForeverGear supply item levels, acquisition sources and BiS ranks. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
+It also reads everything in the game's own Statistics tab, over your character's whole life: boss kills, deaths, gold earned, quests, professions and PvP. Ask "How many times have I killed General Drakkisath?"
+
 ### Addons
 
 | Addon | | Unlocks |

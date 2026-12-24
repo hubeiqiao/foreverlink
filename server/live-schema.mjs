@@ -237,7 +237,7 @@ const sections = {
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
-  equip: equipment, repair, gearAdvice, ledgerDays, guideStep,
+  equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
       overkill: number, hp: number}))}))}),
@@ -469,6 +469,12 @@ function guideStep(value) {
   if (!guide || !steps.length) return
   return {state, guide, ...(group ? {group} : {}), ...(step ? {step} : {}), ...(step && total >= step ? {total} : {}), steps}
 }
+// Everything the game's own Statistics tab lists: [statistic ID, number or the game's text].
+function statistics(value) {
+  const plain = v => typeof v === 'number' ? Number.isFinite(v) && Math.abs(v) < 2 ** 53 : typeof v === 'string' && v.trim() && v.length <= 96 && !/[\x00-\x1f\x7f|]/.test(v)
+  const rows = (Array.isArray(value?.rows) ? value.rows : []).slice(0, 512).filter(r => Array.isArray(r) && positive(r[0]) && plain(r[1])).map(r => [r[0], r[1]])
+  return rows.length ? {rows} : undefined
+}
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const supplementPrefix = '!FLK1:'
@@ -512,13 +518,13 @@ const supplements = {
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
   ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
-  guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'],
+  guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'], statistics: ['rows'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
-  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep'])
+  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip'}
 // Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).

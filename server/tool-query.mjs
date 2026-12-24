@@ -23,6 +23,7 @@ import {feedbackName, feedbackTool} from './feedback.mjs'
 import {explorationDetail, isExplorationSection} from './exploration.mjs'
 import {auctionDeposit, depositNote} from './auction-deposits.mjs'
 import {achievementDetail, isAchievementSection} from './achievements.mjs'
+import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -477,6 +478,7 @@ function queryTool(name, args, input, now, reference = null) {
     const liveChar = live?.characters?.[id]
     const field = args.section
     if (isExplorationSection(field)) return {id, exploration: explorationDetail(liveChar, field, args.lang)}
+    if (isStatisticsSection(field)) return {id, statistics: statisticsDetail(liveChar, field, args.lang)}
     if (isAchievementSection(field)) return {id, achievements: achievementDetail(liveChar, field)}
     if (['location', 'pos', 'position', 'where'].includes(field)) {
       const where = locationObservation(liveChar, args, now, db)

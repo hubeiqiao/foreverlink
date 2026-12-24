@@ -3,6 +3,7 @@ import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-pri
 import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
+import {isStatisticsSection} from './statistics.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
 import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
 import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
@@ -52,10 +53,13 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   const freshness = kind => sectionFreshness(c, kind, feed.confirmedAt)
   const exploration = name === 'character' && isExplorationSection(args?.section)
   const achievements = name === 'character' && isAchievementSection(args?.section)
-  const sectionOnly = name === 'character' && (exploration || achievements || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
+  const statistics = name === 'character' && isStatisticsSection(args?.section)
+  const sectionOnly = name === 'character' && (exploration || achievements || statistics || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
   if (exploration && out.exploration?.as_of) put(out.exploration.src, out.exploration.as_of)
   const achievementCapture = achievements ? out.achievements : out.exploration?.achievement
   if (achievementCapture?.as_of) put(achievementCapture.src, achievementCapture.as_of, freshness('achievements'))
+  const totals = statistics ? out.statistics : out.lifetimeBossKills
+  if (totals?.as_of) put(totals.src, totals.as_of, freshness('statistics'))
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
   for (const kind of ['bank', 'bags', 'mail', 'guildbank']) {
     const capture = inventory?.[kind]
@@ -664,6 +668,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const data = withEvidence(visit({...out, encounters: out.encounters.slice(0, end)}, evidence, 64))
       if (end < total || truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
         ...(end < total ? {nextOffset: end} : {}), why: 'Response capped by size. Pass nextOffset as offset for older fights.'}
+      // One place to continue from: the first fight this page left out.
+      if (end < total && data.olderFights) data.olderFights = {...data.olderFights, count: data.olderFights.count + total - end, nextOffset: end}
       const result = finish(data)
       if (fits(result)) return result
     }

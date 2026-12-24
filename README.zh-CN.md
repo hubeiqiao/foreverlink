@@ -116,6 +116,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 只装 ForeverLink 插件，就能覆盖“Live”“Panel open”和“Boss pull”三列的全部内容。其他插件补充历史记录、数据目录和账本。兼容的 DungeonsForeverGear 版本可提供物品等级、装备获取途径和 BiS 排名。[数据如何同步](docs/DATA.md)从头到尾追踪了六个例子，[支持的插件](docs/ADDONS.md)列出每个插件能解锁什么，[能力参考](docs/CAPABILITIES.md)给出每个字段的来源、延迟和缺口。
 
+它还会读取游戏自带统计面板里的全部内容，都是角色从创建起的累计数字：首领击杀、死亡、获得的金币、任务、专业和 PvP。可以直接问：“我一共打过几次达基萨斯将军？”
+
 ### 插件
 
 | 插件 | | 解锁 |

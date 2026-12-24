@@ -2434,6 +2434,65 @@ if scenario == "guide-step" then
   login(); assert(#sent() == 0, "repeated that RestedXP is off")
   return
 end
+if scenario == "statistics" then
+  local combat, ticks, secret = false, {}, "77"
+  function InCombatLockdown() return combat end
+  function issecretvalue(v) return v == secret end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local function sent()
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:statistics_", 1, true) then records[#records + 1] = parts[seq]:gsub('\\"', '"') end
+      end
+    end
+    return records
+  end
+  local function tick() lines = {}; for _, fn in ipairs(ticks) do fn() end; drain(); return sent() end
+  local stats = { [14821] = { { "12", false, 1096 }, { "--", false, 1095 }, { secret, false, 6145 } },
+    [140] = { { "1,234|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 5|TInterface\\MoneyFrame\\UI-SilverIcon:0|t", false, 328 },
+      { "4,300,000,000", false, 60 }, { "5", true, 98 }, { "|cffffffffHumanoid|r (45)", false, 1336 }, { "12.5", false, 95 }, { 7, false, 94 },
+      { "7|A:coin-gold:0:0|a 8|A:coin-copper:0:0|a", false, 334 } } }
+  local reads = 0
+  GetStatisticsCategoryList = function() return { 14821, 140 } end
+  GetCategoryNumAchievements = function(id) return stats[id] and #stats[id] or 0 end
+  GetStatistic = function(id, i) reads = reads + 1; return unpack(stats[id][i]) end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  for i = #handlers, 1, -1 do handlers[i] = nil end
+  timers, lines = {}, {}
+  assert(loadfile(path))("ForeverLink", {})
+  fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  if arg[3] == "capture" then
+    for _, fn in ipairs(ticks) do fn() end
+    drain(); io.write(table.concat(lines, "\n"), "\n")
+    return
+  end
+  combat = true; assert(#tick() == 0 and reads == 0, "read during combat"); combat = false
+  local body = tick()
+  assert(#body == 1)
+  assert(body[1]:find('{"rows":[[1096,12],[1095,0],[328,"1,234g 5s"],[60,4300000000],[1336,"Humanoid (45)"],[95,12.5000],[94,7],[334,"7g 8c"]]}', 1, true), body[1])
+  -- Damage totals pass 2^31.
+  assert(body[1]:find('[1096,12]', 1, true))
+  -- Read again only when due, after a boss, and send only a change.
+  local before = reads
+  assert(#tick() == 0 and reads == before)
+  local clock = time
+  time = function() return clock() + 10 end
+  fire("ENCOUNTER_END", 3069, "Fixture Boss", 1, 5, 1); lines = {}
+  time = function() return clock() + 20 end
+  assert(#tick() == 0 and reads > before, "a boss did not trigger a read")
+  stats[14821][1][1] = "13"
+  fire("BOSS_KILL", 3069, "Fixture Boss")
+  time = function() return clock() + 40 end
+  body = tick(); assert(#body == 1 and body[1]:find("[1096,13]", 1, true))
+  -- A client without the tab sends nothing.
+  GetStatistic = nil
+  time = function() return clock() + 4000 end
+  assert(#tick() == 0)
+  return
+end
 if scenario == "deaths" then
   -- The client's death recap is restricted until combat ends. Creature names stay; other players' never leave.
   local restricted, combat, secret = true, true, {}

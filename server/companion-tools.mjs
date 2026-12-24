@@ -7,6 +7,8 @@ import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
 import {ownCounts} from './context-tools.mjs'
 import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-review.mjs'
+import {lifetimeBossKills} from './statistics.mjs'
+import {placeMatches, textMatches} from './instance-names.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -500,9 +502,7 @@ function encounterSync({c, encounters, raid, args, now, db, base}) {
     row.eventTime > end.at + 2 || (row.id === end.id && Math.abs(row.eventTime - end.at) <= 2))) return
   const instance = end.instance ?? c?.sections?.player?.data?.instance?.name
   if (blockedInstance(instance)) return
-  if (args.instance && ![instance, placeName(db, instance, undefined, 'instances')].some(name =>
-    instanceKey(name).includes(instanceKey(args.instance))) &&
-    !(instanceInfo(instance) && instanceInfo(instance)?.name === instanceInfo(args.instance)?.name)) return
+  if (args.instance && !placeMatches(args.instance, [instance, placeName(db, instance, undefined, 'instances')])) return
   const endedAt = iso(end.at)
   const ageSeconds = Math.max(0, Math.round(now - end.at))
   const delayed = ageSeconds > 120 || base.feed.status === 'capture_stale'
@@ -567,7 +567,7 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
   }
   const newest = Math.max(latestMeasuredAt, ...measured.map(e => e.eventTime))
   const client = c?.client
-  const rows = seen.filter(f => f.at > now - HISTORY_SECONDS && f.at <= now + 2 && !blockedInstance(f.instance) && inScope(f.instance) &&
+  const rows = seen.filter(f => f.at > now - HISTORY_SECONDS && f.at <= now + 2 && !blockedInstance(f.instance) && inScope(f.instance, f.name) &&
     // The sync notice already covers a fight that ended moments ago.
     !(base.encounterSync?.status === 'syncing' && Math.abs(Date.parse(base.encounterSync.endedAt) / 1000 - f.at) <= 2) &&
     ![...encounters, ...measured].some(e => same({id: e.id, name: e.encounter, at: f.cut ? e.start : e.eventTime}, f)))
@@ -588,20 +588,36 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
       : 'All are older than the newest measured fight.')} : {}
 }
 
+// Kills and wipes per boss in the kept history, so nobody has to page through fights to count them.
+function fightTally(rows, bossName) {
+  const bosses = new Map()
+  for (const r of rows) {
+    const row = bosses.get(r.id) ?? bosses.set(r.id, {boss: bossName(r), kills: 0, wipes: 0, lastAt: iso(r.eventTime)}).get(r.id)
+    if (r.success === true) row.kills++
+    else if (r.success === false) row.wipes++
+  }
+  return {src: 'Combat log/encounters', as_of: iso(rows[0].eventTime), from: iso(rows.at(-1).eventTime),
+    note: 'Only fights this connection measured in the last 14 days, not a lifetime count. Use lifetimeBossKills for that.',
+    bosses: [...bosses.values()]}
+}
 function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const spellNames = {}
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
   const term = instanceKey(args.instance)
-  const requested = instanceInfo(args.instance)
   const excluded = blockedInstance(args.instance)
   if (excluded) return {...base, ...unavailableInstance(excluded), encounters: []}
   const instance = r => args.lang === 'en' ? placeName(db, r.instance, r.instanceID, 'instances') : r.instance
-  const inScope = (name, r = {instance: name}) => !term || [name, instance(r)].some(n => instanceKey(n).includes(term)) ||
-    (requested && instanceInfo(name)?.name === requested.name)
+  const bossName = r => (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter
+  // The filter may be in the other language, name one wing, or name the boss.
+  const scope = (name, r = {instance: name}) => !term || placeMatches(args.instance, [name, instance(r), placeName(db, name, r.instanceID, 'instances')]) ||
+    [r.encounter, bossName(r), byKey(db?.names?.bosses, r.encounter), snapshot?.knowledge?.encountersZh?.[r.encounter]].some(n => textMatches(args.instance, n))
+  const inScope = (name, r) => Boolean(scope(name, r))
   const available = encounters.filter(r => !blockedInstance(r.instance))
-  const rows = available.filter(r => inScope(r.instance, r))
-    .sort((a, b) => b.eventTime - a.eventTime).slice(0, Math.max(1, Math.min(args.limit || 8, 20)))
+  const matching = available.filter(r => inScope(r.instance, r)).sort((a, b) => b.eventTime - a.eventTime)
+  // The response cuts the rows before the offset (server/evidence.mjs), so keep them here.
+  const shown = (args.offset > 0 ? args.offset : 0) + Math.max(1, Math.min(args.limit || 8, 20))
+  const rows = matching.slice(0, shown)
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
   const pending = c?.pendingThreat
@@ -611,7 +627,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
   // The client's own death recap, so trash and open-world deaths are covered too. Newest first.
   const recap = c?.sections?.deaths
   const recentDeaths = uniqueDeaths((recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
-    (!term || instanceKey(d.instance ?? d.zone).includes(term) || (requested && instanceInfo(d.instance)?.name === requested.name))))
+    (!term || placeMatches(args.instance, [d.instance ?? d.zone, placeName(db, d.instance ?? d.zone, d.instanceID, 'instances')]))))
     .slice(0, 5).map(({at, hits, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
       secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
       ...(id ? {spellId: id} : {}), what: (id && named({id, name: spell}).name) || spell || env || 'Melee',
@@ -622,8 +638,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
     : addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length
-  const bossName = r => (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter
-  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName, inScope: name => inScope(name)})
+  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName,
+    inScope: (name, encounter) => inScope(name, {instance: name, encounter})})
   // Stored rows carry no key. This is how the companion builds it, and what the group view returns.
   const keyOf = r => r.key ?? `${r.id}:${r.difficulty}:${Math.round(r.start * 1000)}`
   const fight = typeof args.encounter === 'string' && args.encounter ? available.find(r => keyOf(r) === args.encounter) : rows[0]
@@ -634,6 +650,11 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
     ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
     ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
+    // Totals do not change from page to page.
+    ...(args.offset > 0 ? {} : {lifetimeBossKills: lifetimeBossKills(c, args.lang, args.instance),
+      ...(matching.length ? {measuredFights: fightTally(matching, bossName)} : {})}),
+    ...(term && matching.some(r => scope(r.instance, r) === 'wing') ? {wingNote: 'The game logs both wings of Blackrock Spire under one name, so these fights can be from either wing.'} : {}),
+    ...(matching.length > shown ? {olderFights: {count: matching.length - shown, nextOffset: shown}} : {}),
     ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))

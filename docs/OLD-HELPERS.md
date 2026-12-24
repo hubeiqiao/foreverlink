@@ -294,6 +294,13 @@ unpacked ends the covered time there. The record is checked at login, every five
 when it changed. Thirty full days with twelve kinds take less than 3 KiB. The limit is 4 KiB, and the oldest days go first.
 `tests/check-old-helpers.mjs` replays the record through every pinned helper.
 
+## The game's Statistics tab
+
+No released helper has a field for it, so the standalone `!FLK2:statistics` record carries it in every version. `rows` holds
+`[statisticID, value]` for everything the tab lists: a number (0 when the game shows `--`) or the game's own text, such as
+gold. A statistic the tab hides or the addon cannot read is left out, never sent as zero. The cloud adds the names from
+`data/achievement-titles.json`.
+
 ## Current step in RestedXP Guides
 
 No released helper has a field for the guide step, so the standalone `!FLK2:guideStep` record carries it in every version.
