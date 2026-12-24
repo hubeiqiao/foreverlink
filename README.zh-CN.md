@@ -351,4 +351,4 @@ ForeverLink 读取的数据来自各自作者维护的插件，包括 Questie �
 
 魔兽世界图标 © 暴雪娱乐，来自 Wowhead。品牌图标来自 Simple Icons，商标归各自所有者所有。
 
-[MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)
+[MIT 许可证](LICENSE) · [代码签名政策（Code signing policy）](docs/CODE-SIGNING.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)

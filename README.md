@@ -337,4 +337,4 @@ ForeverLink reads data from addons maintained by their own authors, including Qu
 
 WoW icons © Blizzard Entertainment, via Wowhead. Brand marks via Simple Icons; trademarks belong to their owners.
 
-[MIT license](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[MIT license](LICENSE) · [Code signing policy](docs/CODE-SIGNING.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

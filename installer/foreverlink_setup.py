@@ -67,6 +67,8 @@ TEXT = {
         'home': r'Prepare %LOCALAPPDATA%\ForeverLink.',
         'game': 'Find World of Warcraft: Forever.',
         'addon': 'Install or update the ForeverLink addon.',
+        'privacy': 'ForeverLink sends your character data to ForeverLink Cloud so your AI app can read it. Privacy policy: https://mcp.wowforeverlink.com/privacy\nTo install only the addon and send nothing, close this window and run setup with --addon-only.',
+        'done_addon': 'Addon ready. No helper was installed and nothing is sent. {restart}',
         'config': 'Prepare ForeverLink Pairing.',
         'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
         'task': 'Schedule the helper to start at sign-in.',
@@ -94,6 +96,8 @@ TEXT = {
         'home': r'准备 %LOCALAPPDATA%\ForeverLink 安装目录。',
         'game': '查找《魔兽世界：无限》。',
         'addon': '安装或更新 ForeverLink 插件。',
+        'privacy': 'ForeverLink 会把你的角色数据发送到 ForeverLink Cloud，供你的 AI 应用读取。隐私政策：https://wowforeverlink.com/zh/privacy\n如果只想装插件、不发送任何数据，请关闭此窗口，再用 --addon-only 运行安装程序。',
+        'done_addon': '插件已就绪。没有安装客户端，也不会发送任何数据。{restart}',
         'config': '准备 ForeverLink 配对页（桌面快捷方式名为 ForeverLink Pairing）。',
         'shortcut': '创建桌面快捷方式。',
         'task': '设置 ForeverLink 客户端在登录 Windows 时启动。',
@@ -669,7 +673,7 @@ def report_error(t, message, *, dialog=True):
     return 1
 
 
-def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
+def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=False):
     step = 'game'
 
     def show(key):
@@ -702,13 +706,27 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False):
             if not game:
                 return report_error(t, t['game_error'], dialog=False)
             check_game_folders(game)
-            for key in STEPS:
+            for key in ('game', 'addon') if addon_only else STEPS:
                 show(key)
             return 0
         if not FROZEN or sys.platform not in ('win32', 'darwin'):
             return report_error(t, t['unsupported'])
 
+        if addon_only and not uninstall:
+            # No program copy, settings, sign-in task or network: the addon's own files only.
+            show('game')
+            game = select_game()
+            if not game:
+                return report_error(t, t['game_error'])
+            show('addon')
+            restart = t['restart_wow'] if wow_running() else ''
+            install_addon(PAYLOAD / 'addon' / ADDON, game)
+            print(t['done_addon'].format(restart=restart).strip(), flush=True)
+            return 0
+
         home = permanent_home()
+        if not uninstall:
+            print(t['privacy'], flush=True)
         show('uninstall' if uninstall else 'home')
         with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as recovery:
             if not acquired:
@@ -775,6 +793,7 @@ def main(argv=None):
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--game')
     parser.add_argument('--uninstall', action='store_true')
+    parser.add_argument('--addon-only', action='store_true', help='Install the addon without the helper; nothing is uploaded')
     parser.add_argument('--prepare-cloud-config', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--choose-account', action='store_true', help='Explicitly select a different WoW account')
     if not FROZEN:
@@ -813,7 +832,8 @@ def main(argv=None):
             return report_error(t, str(error), dialog=False)
         return 0
     try:
-        return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account)
+        return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account,
+                         addon_only=options.addon_only)
     finally:
         if FROZEN and sys.platform == 'win32' and not options.dry_run and sys.stdin and sys.stdin.isatty():
             with suppress(EOFError, KeyboardInterrupt):

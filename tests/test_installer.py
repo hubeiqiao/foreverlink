@@ -160,6 +160,27 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(home.exists())
         self.assertEqual(list((game / 'Interface/AddOns').iterdir()), [])
 
+    def test_addon_only_installs_the_addon_and_nothing_that_can_upload(self):
+        game = self.make_game(self.root / 'World of Warcraft')
+        home = self.root / 'Local App Data'
+        output = StringIO()
+        with patch.dict(setup.os.environ, {'LOCALAPPDATA': str(home)}), \
+                patch.object(setup, 'FROZEN', True), patch.object(setup.sys, 'platform', 'win32'), \
+                patch.object(setup, 'wow_running', return_value=False), \
+                patch.object(setup, 'install_task') as task, patch.object(setup, 'open_guide') as guide, \
+                patch.object(setup, 'copy_program') as program, redirect_stdout(output):
+            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en'], addon_only=True), 0)
+        self.assertTrue((game / 'Interface/AddOns/ForeverLink/ForeverLink.toc').is_file())
+        for call in (task, guide, program):
+            call.assert_not_called()
+        self.assertFalse(home.exists())
+        self.assertIn('nothing is sent', output.getvalue())
+
+    def test_setup_names_the_privacy_policy_and_the_way_to_send_nothing(self):
+        for lang, policy in (('en', 'https://mcp.wowforeverlink.com/privacy'), ('zh-CN', 'https://wowforeverlink.com/zh/privacy')):
+            self.assertIn(policy, setup.TEXT[lang]['privacy'])
+            self.assertIn('--addon-only', setup.TEXT[lang]['privacy'])
+
     def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
         game = self.make_game(self.root / 'World of Warcraft')
         self.make_addon(game / 'Interface/AddOns/ForeverLink', '0.0.1', 'old addon')
@@ -195,6 +216,7 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(setup.run_setup(None, True, False, t), 0)
             self.assertFalse(directory.exists())
             self.assertEqual(setup.run_setup(None, False, False, t), 0)
+            self.assertIn(t['privacy'], output.getvalue())
             self.assertEqual(program.read_bytes(), downloads.read_bytes())
             if os.name != 'nt':  # Windows reports no POSIX execute bit
                 self.assertTrue(program.stat().st_mode & stat.S_IXUSR)

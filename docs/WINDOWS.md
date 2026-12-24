@@ -61,7 +61,7 @@ After both checks pass, double-click the verified release copy of **ForeverLinkS
 
 GitHub Actions builds the Windows release bootloader with MSVC from the hash-pinned PyInstaller 6.17.0 source distribution. The build uses the release console bootloader without compiler debug symbols or UPX compression. It embeds the ForeverLink icon and version metadata from `data/helper-release.json` and uses PyInstaller's `asInvoker` manifest to run with your current permissions.
 
-The installer stays a single executable because setup copies that same file to your local ForeverLink folder to run as the helper. Setup installs its bundled files without downloading executables. The build is unsigned, so Defender detections or SmartScreen warnings can still occur.
+The installer stays a single executable because setup copies that same file to your local ForeverLink folder to run as the helper. Setup installs its bundled files without downloading executables. The build is unsigned, so Defender detections or SmartScreen warnings can still occur. We are applying for free code signing; see the [code signing policy](CODE-SIGNING.md).
 
 If Microsoft flags a verified release, open [Microsoft's file submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission) and choose **Home customer**. Select the product that flagged the file, such as Microsoft Defender Antivirus or Microsoft Defender SmartScreen, then upload the affected `ForeverLinkSetup.exe` as an incorrect detection. Include the release version, SHA-256, and detection name or warning. The portal's submission history shows the review result.
 

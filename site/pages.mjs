@@ -174,6 +174,7 @@ const en = {
     why: hosting => `Addons can’t go online, so this client passes your character data to your AI. It is open source, and you can <a href="${hosting}">host it yourself</a>.`,
     open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
+    signing: `Windows builds are not signed yet. We are applying for free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a>. <a href="${REPO}/blob/main/docs/CODE-SIGNING.md">Code signing policy</a>`,
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
     paste: 'Open Terminal: press <strong>Command+Space</strong>, type <strong>Terminal</strong>, press <strong>Return</strong>. Paste this command and press Return.',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
@@ -246,7 +247,7 @@ const en = {
     self: 'Your own Cloudflare', selfLine: 'Workers Free works.', selfAction: 'Self-hosting in the README',
     local: 'Local only', localLine: 'For Claude Desktop, Claude Code, Codex or Cursor.', localAction: 'Local setup in the README',
   },
-  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [REPO, 'GitHub']],
+  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, 'Code signing policy'], [REPO, 'GitHub']],
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft names, icons and images belong to Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
@@ -287,6 +288,7 @@ const zh = {
     why: hosting => `插件不能联网，要靠这个客户端把角色数据交给 AI。代码开源，也可以<a href="${hosting}">自己部署</a>。`,
     open: '在下载文件夹中打开 <strong>ForeverLinkSetup.exe</strong>。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
+    signing: `Windows 安装程序目前还没有数字签名。我们正在申请由 <a href="https://signpath.io">SignPath.io</a> 提供的免费代码签名，证书来自 <a href="https://signpath.org">SignPath 基金会</a>。<a href="${REPO}/blob/main/docs/CODE-SIGNING.md">代码签名政策</a>`,
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
     paste: '打开「终端」：按 <strong>Command+空格</strong>，输入「终端」并回车。粘贴这行命令，再按回车。',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
@@ -378,7 +380,7 @@ const zh = {
     self: '你自己的 Cloudflare', selfLine: 'Workers 免费版即可。', selfAction: '查看 README 自部署步骤',
     local: '纯本地', localLine: '适合 Claude Desktop、Claude Code、Codex 或 Cursor。', localAction: '查看本地配置和命令',
   },
-  footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [REPO, 'GitHub']],
+  footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, '代码签名政策'], [REPO, 'GitHub']],
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。魔兽世界的名称、图标和画面归暴雪娱乐所有。',
   faqTitle: '常见问题',
   faq: [
@@ -557,6 +559,7 @@ function downloadPage(t, os) {
     ${windows ? `<div class="download-warning">
       <p>${download.smartScreen}</p>
       <div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${download.smartScreenAlt}"></div>
+      <p>${download.signing}</p>
     </div>` : copyValue(lang, 'mac', macCommand, 'scroll-pre')}
     <p>${download.restart}</p>
     <div class="download-finish">
