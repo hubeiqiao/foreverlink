@@ -138,7 +138,6 @@ export const answerPages = [
           'Damage taken, healing and overhealing for each group member',
           'Interrupts and dispels',
           'Boss abilities that hit several people',
-          'How much health the boss had left on each wipe',
         ]],
         ['For your own play', [
           'Damage per second, casts and idle time',
