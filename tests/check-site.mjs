@@ -67,7 +67,7 @@ for (const html of [en, zh, guideEn, guideZh]) {
 for (const [home, own] of [[en, 'With ForeverLink alone'], [zh, '只装 ForeverLink']]) {
   const data = home.match(/<section id="data">([\s\S]*?)<\/section>/)?.[1]
   assert.ok(data?.includes(own) && !/\balts?\b|小号/i.test(data.replace(/<[^>]*>/g, ' ')), own)
-  assert.equal((data.match(/https:\/\/www\.curseforge\.com\/wow\/addons\//g) ?? []).length, 6, own)
+  assert.equal((data.match(/https:\/\/www\.curseforge\.com\/wow\/addons\//g) ?? []).length, 7, own)
 }
 // Two columns at 320 px would cut words such as "durability" in half.
 assert.match(en, /@media \(max-width: 359px\) \{[^@]*\.data-kinds \{ grid-template-columns: minmax\(0, 1fr\); \}/)
@@ -1073,7 +1073,12 @@ for (const html of [en, zh]) {
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
   const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
   assert.equal(faq.length, (html.match(/<details><summary>/g) || []).length)
-  assert.equal(faq.length, 9)
+  assert.equal(faq.length, 10)
+  // The Statistics tab counts one or two bosses per dungeon, so the page never promises every boss.
+  const totals = faq.find(item => /Statistics tab|统计面板/.test(item.acceptedAnswer.text)).acceptedAnswer.text
+  assert.match(totals, /one or two bosses per dungeon|每个副本一般只统计一两个首领/)
+  assert.match(totals, /0\.4\.65/)
+  assert.ok(html.includes('https://www.curseforge.com/wow/addons/restedxp-guide'))
   assert.match(html, /<meta name="twitter:title"/)
 }
 assert.match(en, /Unofficial fan project by Just Joe Technologies Inc\., not affiliated with or endorsed by Blizzard Entertainment\./)
