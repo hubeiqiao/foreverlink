@@ -393,6 +393,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .answer { max-width: 46rem; margin: 0 auto; padding: clamp(40px, 6vw, 72px) 28px 0; }
 .answer h1 { display: block; font: 700 clamp(1.75rem, 4.4vw, 2.75rem)/1.2 var(--display); letter-spacing: -.02em; color: #fbf6ec; text-wrap: balance; text-spacing-trim: trim-start; }
 .answer strong { white-space: nowrap; }
+.answer code { white-space: nowrap; }
 .answer-lead { margin: 20px 0 24px; font-size: 1.125rem; line-height: 1.7; color: var(--ink); text-wrap: pretty; }
 .answer section { padding: 0; margin-top: 40px; }
 .donate { padding-bottom: 72px; }
