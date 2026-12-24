@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {ArmoryCache, fetchArmory, loadArmory} from '../server/armory.mjs'
+import {ArmoryCache, expireArmory, fetchArmory, loadArmory} from '../server/armory.mjs'
 import worker from '../server/worker.mjs'
 import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {expandResult} from './provenance.mjs'
@@ -212,14 +212,30 @@ test('persists one link and throttles per account across replacement, failures a
   assert.equal(requests, 3)
 
   // A page read more than 30 days ago is dropped, and the link still works.
-  now = Date.parse(asOf) + 30 * 86400_000 + 1
-  assert.equal((await cache().peek()).status, 'unavailable')
+  now = record.readAt + 30 * 86400_000 + 1
+  const dropped = await cache().peek()
+  assert.equal(dropped.status, 'unavailable')
+  assert.equal(dropped.retry_after, undefined, 'no retry time in the past')
+  assert.match(dropped.reason, /view armory to read it now/)
   assert.equal(record.result, null)
   assert.deepEqual(record.link, next)
 
   const other = new ArmoryCache({read: () => null, write: () => {}}, {fetchImpl, now: () => now})
   assert.equal(await other.get(), null)
   assert.equal(await other.peek(), null)
+})
+
+test('a character Blizzard last updated months ago keeps its fresh page', async () => {
+  let record, requests = 0
+  let now = Date.parse(asOf) + 60 * 86400_000
+  const cache = new ArmoryCache({read: () => record, write: value => { record = value }},
+    {fetchImpl: async () => { requests++; return good() }, now: () => now})
+  assert.equal((await cache.get(link)).status, 'known')
+  now += 60_000
+  assert.equal((await cache.get()).as_of, asOf, 'read a minute ago, so nothing to delete')
+  assert.equal(requests, 1)
+  assert.equal(expireArmory(record, record.readAt + 30 * 86400_000).value.result.status, 'known')
+  assert.equal(expireArmory(record, record.readAt + 30 * 86400_000 + 1).value.result, null)
 })
 
 test('caches a missing character for the throttle window', async () => {

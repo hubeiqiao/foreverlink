@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {
+  AUCTION_ROW_LIMIT, readAuctionListings,
   AUCTION_RETRY, auctionFailure, AUCTION_HOUR, AUCTION_ROW_BYTES, auctionClient, auctionDemand, auctionSlot, auctionTargets, detectAuctionHouse, packAuctionRows,
   parseAuctionIndex, parseAuctionListings, summarizeAuctions, unpackAuctionSummary,
 } from '../server/public-auctions.mjs'
@@ -119,11 +120,46 @@ test('quantiles use units, bid-only rows count as supply, and removals exclude p
   assert.throws(() => parseAuctionListings({id: 112, auctions: []}, 111))
 })
 
+test('a feed is read as it arrives, whatever its size and wherever the network splits it', async () => {
+  const bytes = new TextEncoder()
+  const respond = (text, size) => {
+    const data = bytes.encode(text)
+    let at = 0
+    return new Response(new ReadableStream({pull(stream) {
+      if (at >= data.length) return stream.close()
+      stream.enqueue(data.slice(at, at += size))
+    }}))
+  }
+  const rows = [listing(1, 42, 2, {buyout: 100, note: '}],"auctions":[ \\"é亚\\\\'}), listing(2, 43, 1, {bid: 5}), listing(3, 42, 6, {unit_price: 10})]
+  const doc = {_links: {self: {href: 'https://fixture.invalid/auctions/111'}}, id: 111, auctions: rows}
+  for (const value of [doc, {auctions: rows, id: 111}, {id: 111, auctions: []}]) {
+    for (const text of [JSON.stringify(value), JSON.stringify(value, null, 2)]) for (const size of [1, 7, 64, 1 << 16]) {
+      assert.deepEqual(await readAuctionListings(respond(text, size), 111), parseAuctionListings(value, 111))
+    }
+  }
+  const text = JSON.stringify(doc)
+  const invalid = [/snapshot/, /snapshot/, /row/, /response/, /response/, /response/, /row/]
+  for (const [i, bad] of [JSON.stringify({...doc, id: 112}), '{"id":111}', JSON.stringify({id: 111, auctions: [{quantity: 5}]}),
+    text.slice(0, -2), text.slice(0, -40), '{"id":111,"auctions":[1,2]}', JSON.stringify({id: 111, auctions: [rows[0], rows[0]]})].entries()) {
+    await assert.rejects(readAuctionListings(respond(bad, 32), 111), invalid[i], bad)
+  }
+  // The Normal houses of a busy region hold more than the 160,000 listings that were once the limit.
+  const large = count => new Response(new ReadableStream({start(stream) {
+    stream.enqueue(bytes.encode('{"id":111,"auctions":['))
+    for (let i = 0; i < count; i += 1000) stream.enqueue(bytes.encode((i ? ',' : '') +
+      Array.from({length: 1000}, (_, j) => JSON.stringify(listing(i + j + 1, 1 + j, 1, {buyout: 7}))).join(',')))
+    stream.enqueue(bytes.encode(']}'))
+    stream.close()
+  }}))
+  assert.equal((await readAuctionListings(large(200_000), 111)).length, 200_000 * 5)
+  await assert.rejects(readAuctionListings(large(AUCTION_ROW_LIMIT + 1000), 111), error => auctionFailure(error) === 'too_many_rows')
+})
+
 test('cron prioritizes oldest attempts, caps house attempts and excludes elapsed demand or backoff', () => {
-  const eligible = Array.from({length: 10}, (_, i) => ({key: String(i), demandAt: now - i, triedAt: now - (i + 1) * AUCTION_HOUR}))
+  const eligible = Array.from({length: 18}, (_, i) => ({key: String(i).padStart(2, '0'), demandAt: now - i, triedAt: now - (i + 1) * AUCTION_HOUR}))
   const entries = [...eligible, {key: 'old', demandAt: now - 49 * AUCTION_HOUR},
     {key: 'retry', demandAt: now, retryAt: now + 1}, {key: 'same-hour', demandAt: now, triedAt: now - 1}]
-  assert.deepEqual(auctionTargets(entries, now).map(row => row.key), ['9', '8', '7', '6', '5', '4', '3', '2'])
+  assert.deepEqual(auctionTargets(entries, now).map(row => row.key), Array.from({length: 16}, (_, i) => String(17 - i).padStart(2, '0')))
   // A failure stored with the earlier 12-hour wait is due again after two hours.
   const failed = {key: 'failed', demandAt: now, failures: 4, triedAt: now - 2 * AUCTION_HOUR, retryAt: now + 10 * AUCTION_HOUR}
   assert.deepEqual(auctionTargets([failed, {...failed, key: 'waiting', triedAt: now - AUCTION_HOUR},

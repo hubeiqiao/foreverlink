@@ -134,6 +134,11 @@ test('sources explain empty scan lists and the Armory-only connection path', () 
   assert.match(sources('missing').auctionScansReason, /Needs the Auctionator addon, installed and enabled/)
   assert.match(sources('installed').auctionScansReason, scan)
   assert.match(sources('unknown').auctionScansReason, /not known whether you have it/)
+  // A player who scans with another addon learns which scans arrive, instead of only being told to install Auctionator.
+  const other = /Another auction addon also works if it uses the game's full scan.*If its scans do not arrive, scan with Auctionator/
+  assert.match(sources('missing').auctionScansReason, other)
+  assert.match(read('economy', {view: 'history', item: '2453'}, 'missing').why, other)
+  assert.doesNotMatch(sources('installed').auctionScansReason, other)
   assert.ok(sources('missing').optionalAddons.missing.Auctionator)
   assert.ok(sources('installed').optionalAddons.detected.Auctionator)
   const armory = read('character', {view: 'sources'}, 'armory')

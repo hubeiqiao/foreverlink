@@ -6,7 +6,7 @@ import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
 import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
 import {primeQuestIndex} from './quest-tools.mjs'
 import {primeGearIndex} from './gear-tools.mjs'
-import {ArmoryCache, loadArmory, migrateArmoryRecord} from './armory.mjs'
+import {ArmoryCache, expireArmory, loadArmory, migrateArmoryRecord} from './armory.mjs'
 import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, newerCraftSequence, projectMarket, raidRecord, restoreCraftCooldowns} from './live-schema.mjs'
 import {REFERENCE_OBJECT, cachedReference, needsReference, readReferenceHistory, referenceRegion, refreshReferencePrices,
   saveReferenceDay, withReferenceHistory} from './reference-prices.mjs'
@@ -173,8 +173,8 @@ export class LiveState extends DurableObject {
     }
     this.#migrateHistory()
     // Older objects may already have group rows but no expiry alarm.
-    const next = this.pruneRaids()
-    if (Number.isFinite(next)) ctx.blockConcurrencyWhile(() => this.#scheduleRaids(next))
+    const next = this.pruneExpired()
+    if (Number.isFinite(next)) ctx.blockConcurrencyWhile(() => this.#wakeAt(next))
   }
 
   pruneRaids() {
@@ -186,7 +186,17 @@ export class LiveState extends DurableObject {
     return first == null ? Infinity : Math.floor((first + window) * 1000) + 1
   }
 
-  async #scheduleRaids(next) {
+  // Removes a stored Armory page after 30 days even if the player never asks again.
+  pruneArmory() {
+    const saved = JSON.parse(this.read('a*') ?? 'null')
+    const {value, expires} = expireArmory(saved, Date.now())
+    if (value !== saved) this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value)))
+    return expires
+  }
+
+  pruneExpired() { return Math.min(this.pruneRaids(), this.pruneArmory()) }
+
+  async #wakeAt(next) {
     if (!Number.isFinite(next)) return
     // Hosted objects share this alarm with account expiry and pending approvals.
     const current = await this.ctx.storage.getAlarm()
@@ -195,7 +205,7 @@ export class LiveState extends DurableObject {
 
   async alarm() {
     // Self-hosted LiveState owns its alarm. CloudAccount combines all its deadlines.
-    await this.#scheduleRaids(this.pruneRaids())
+    await this.#wakeAt(this.pruneExpired())
   }
   #migrateHistory() {
     const {sql} = this.ctx.storage
@@ -749,7 +759,10 @@ export class LiveState extends DurableObject {
     // The linked Armory character and its last result live in this object's storage, one per owner or Cloud account.
     this.armory ??= new ArmoryCache({
       read: () => JSON.parse(this.read('a*') ?? 'null'),
-      write: value => this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value))),
+      write: value => {
+        this.ctx.storage.transactionSync(() => this.replace('a', JSON.stringify(value)))
+        return this.#wakeAt(expireArmory(value, Date.now()).expires)
+      },
     }, {waitUntil: pending => this.ctx.waitUntil(pending)})
     const armory = alt ? undefined : await loadArmory(name, args, this.armory, {hasAddon: Boolean(owner), renderCard})
     const list = name === 'summary' || name === 'live_status'
@@ -990,7 +1003,7 @@ export class LiveState extends DurableObject {
       return result
     })
     if (hasGroups && saved !== false && !saved?.rejected) {
-      await this.ctx.blockConcurrencyWhile(() => this.#scheduleRaids(this.pruneRaids()))
+      await this.ctx.blockConcurrencyWhile(() => this.#wakeAt(this.pruneRaids()))
     }
     return saved
   }

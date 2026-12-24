@@ -14,7 +14,7 @@ export const referenceUrl = region => `https://public-data.tradeskillmaster.com/
 const HOUR = 3600_000
 const DAY = 24 * HOUR
 const REFRESH_AFTER = 20 * HOUR // the files change once a day
-const RETRY_AFTER = 3 * HOUR // after a failed download
+const RETRY_AFTER = 3 * HOUR // after a failed download, or when the day's file was not out yet
 const STALE_AFTER_HOURS = 48
 const DROP_AFTER_HOURS = 14 * 24 // a file this old means the source stopped; show nothing
 const MAX_CSV_BYTES = 8 << 20
@@ -258,7 +258,10 @@ export async function withReferenceHistory(source, items) {
   }
 }
 
-// Downloads each region file at most once per daily update. store: {meta(region), save(region, doc, meta, daily), mark(region, meta)}.
+// Downloads each region file once per daily update. A check that comes before the day's file is repeated after three
+// hours with If-Modified-Since, so a file published just after a check is not missed for most of a day. Without a
+// Last-Modified date every check is a full download, so it waits the full time.
+// store: {meta(region), save(region, doc, meta, daily), mark(region, meta)}.
 // Failures are logged and ignored; the previous copy stays in use.
 export async function refreshReferencePrices({store, fetchImpl = (...args) => fetch(...args), now = Date.now(),
   regions = REFERENCE_REGIONS, log = (...args) => console.warn(...args)}) {
@@ -266,14 +269,22 @@ export async function refreshReferencePrices({store, fetchImpl = (...args) => fe
   for (const region of regions) {
     try {
       const meta = await store.meta(region) ?? {}
-      const wait = meta.ok === false ? RETRY_AFTER : REFRESH_AFTER
+      const wait = meta.ok === false || (meta.unchanged && meta.modified) ? RETRY_AFTER : REFRESH_AFTER
       if (Number.isFinite(meta.checkedAt) && now - meta.checkedAt < wait) { outcome[region] = 'fresh'; continue }
-      let doc = null
+      const {unchanged: _, ...known} = meta
+      const unchanged = async extra => {
+        await store.mark(region, {...known, ...extra, checkedAt: now, ok: true, unchanged: true})
+        outcome[region] = 'unchanged'
+      }
+      let doc = null, modified
       try {
         const response = await fetchImpl(referenceUrl(region), {signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-          headers: {'User-Agent': USER_AGENT, Accept: 'text/csv'}})
+          headers: {'User-Agent': USER_AGENT, Accept: 'text/csv',
+            ...(meta.updatedAt && meta.modified ? {'If-Modified-Since': meta.modified} : {})}})
+        if (response.status === 304 && meta.modified) { await unchanged(); continue }
         if (!response.ok) throw Error('HTTP ' + response.status)
         if (Number(response.headers.get('Content-Length')) > MAX_CSV_BYTES) throw Error('file too large')
+        modified = response.headers.get('Last-Modified') ?? undefined
         const text = await response.text()
         if (text.length > MAX_CSV_BYTES) throw Error('file too large')
         doc = parseReferenceCsv(text)
@@ -284,12 +295,8 @@ export async function refreshReferencePrices({store, fetchImpl = (...args) => fe
         outcome[region] = 'failed'
         continue
       }
-      const next = {checkedAt: now, ok: true, updatedAt: doc.updatedAt}
-      if (meta.updatedAt && doc.updatedAt <= meta.updatedAt) {
-        await store.mark(region, {...next, updatedAt: meta.updatedAt})
-        outcome[region] = 'unchanged'
-        continue
-      }
+      if (meta.updatedAt && doc.updatedAt <= meta.updatedAt) { await unchanged({modified}); continue }
+      const next = {checkedAt: now, ok: true, updatedAt: doc.updatedAt, ...(modified ? {modified} : {})}
       const json = JSON.stringify({...doc, region, fetchedAt: new Date(now).toISOString()})
       if (json.length > MAX_STORED_CHARS) {
         log(`Reference prices ${region}: file too large to store`)

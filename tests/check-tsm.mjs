@@ -101,6 +101,26 @@ assert.equal(calls.length, 2, 'at most one download per region per day')
 // After a day the file is checked again; the same upstream scan is not stored again.
 assert.deepEqual(await refreshReferencePrices({store, fetchImpl, now: t0 + 21 * HOUR, log}), {US: 'unchanged', EU: 'unchanged'})
 assert.deepEqual([calls.length, store.saves], [4, 2])
+// The check came before the day's file. It is repeated after three hours, not after another 20.
+await refreshReferencePrices({store, fetchImpl, now: t0 + 23 * HOUR, log})
+assert.equal(calls.length, 4)
+{
+  const early = memoryStore(), sent = []
+  let body = sample, modified = 'Wed, 09 Dec 2026 08:54:00 GMT'
+  const dated = async (url, init) => {
+    sent.push(init.headers['If-Modified-Since'] ?? null)
+    return init.headers['If-Modified-Since'] === modified ? new Response(null, {status: 304})
+      : new Response(body, {headers: {'Last-Modified': modified}})
+  }
+  const run = hours => refreshReferencePrices({store: early, fetchImpl: dated, now: t0 + hours * HOUR, regions: ['US'], log})
+  assert.deepEqual(await run(0), {US: 'stored'})
+  assert.deepEqual(await run(20), {US: 'unchanged'})
+  assert.deepEqual(await run(22), {US: 'fresh'})
+  body = csv(day2, [[ORE, 'Fixture Ore', 130, 115, 105, 0.5, 41]]); modified = 'Thu, 10 Dec 2026 08:54:00 GMT'
+  assert.deepEqual(await run(23), {US: 'stored'}, 'a file published after the first check is read three hours later')
+  assert.deepEqual(sent, [null, 'Wed, 09 Dec 2026 08:54:00 GMT', 'Wed, 09 Dec 2026 08:54:00 GMT'])
+  assert.deepEqual(await run(42), {US: 'fresh'}, 'a new file starts the daily wait again')
+}
 // A new upstream scan the next day replaces the copy.
 upstream = {US: csv(day2, [[ORE, 'Fixture Ore', 130, 115, 105, 0.5, 41]]), EU: sample}
 assert.deepEqual(await refreshReferencePrices({store, fetchImpl, now: t0 + 42 * HOUR, log}), {US: 'stored', EU: 'unchanged'})

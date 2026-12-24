@@ -35,7 +35,12 @@ const validId = n => Number.isSafeInteger(n) && n > 0
 export const validAuctionItem = n => validId(n) && n < 1e9
 export const hasAuctionCredentials = env => Boolean(env.BLIZZARD_CLIENT_ID && env.BLIZZARD_CLIENT_SECRET)
 
-export async function readAuctionText(response, maxBytes) {
+// The largest houses pass 160,000 listings. Rows are packed while the text arrives, so the size of the
+// JSON does not decide whether a house fits in memory.
+export const AUCTION_ROW_LIMIT = 300_000
+const AUCTION_FEED_BYTES = 64 << 20
+
+async function readAuctionChunks(response, maxBytes, onText) {
   if (Number(response.headers.get('Content-Length')) > maxBytes) {
     await response.body?.cancel()
     throw Error('Blizzard response too large')
@@ -43,7 +48,6 @@ export async function readAuctionText(response, maxBytes) {
   const reader = response.body?.getReader()
   if (!reader) throw Error('Missing Blizzard response')
   const decoder = new TextDecoder('utf-8', {fatal: true})
-  const parts = []
   let size = 0
   try {
     for (;;) {
@@ -51,16 +55,84 @@ export async function readAuctionText(response, maxBytes) {
       if (done) break
       size += value.byteLength
       if (size > maxBytes) throw Error('Blizzard response too large')
-      parts.push(decoder.decode(value, {stream: true}))
+      onText(decoder.decode(value, {stream: true}))
     }
-    parts.push(decoder.decode())
-    return parts.join('')
-  } catch {
+    onText(decoder.decode())
+  } catch (error) {
     await reader.cancel().catch(() => {})
-    throw Error('Invalid Blizzard response')
+    throw refreshErrors.has(error?.message) ? error : Error('Invalid Blizzard response')
   } finally {
     reader.releaseLock()
   }
+}
+
+export async function readAuctionText(response, maxBytes) {
+  const parts = []
+  await readAuctionChunks(response, maxBytes, text => parts.push(text))
+  return parts.join('')
+}
+
+// Reads one feed listing by listing. The document around the array is checked like a small one.
+export async function readAuctionListings(response, houseId, commodity = false) {
+  const invalid = () => Error('Invalid Blizzard response')
+  const rows = auctionRows(commodity)
+  let buffer = '', envelope = null, tail = null, first = true
+  let at = 0, end = 0, depth = 0, quoted = false, escaped = false
+  const flush = () => {
+    if (!end) return
+    let text = buffer.slice(0, end)
+    if (!first) {
+      const comma = /^\s*,/.exec(text)
+      if (!comma) throw invalid()
+      text = text.slice(comma[0].length)
+    }
+    for (const row of JSON.parse('[' + text + ']')) rows.add(row)
+    first = false
+    buffer = buffer.slice(end)
+    at -= end
+    end = 0
+  }
+  await readAuctionChunks(response, AUCTION_FEED_BYTES, text => {
+    if (tail !== null) {
+      tail += text
+      if (tail.length > 64 << 10) throw invalid()
+      return
+    }
+    buffer += text
+    if (envelope === null) {
+      const open = /"auctions"\s*:\s*\[/.exec(buffer)
+      if (!open) {
+        if (buffer.length > 64 << 10) throw invalid()
+        return
+      }
+      const start = open.index + open[0].length
+      envelope = buffer.slice(0, start)
+      buffer = buffer.slice(start)
+    }
+    for (; at < buffer.length; at++) {
+      const c = buffer.charCodeAt(at)
+      if (quoted) {
+        if (escaped) escaped = false
+        else if (c === 92) escaped = true
+        else if (c === 34) quoted = false
+      } else if (c === 34) quoted = true
+      else if (c === 123 || c === 91) depth++
+      else if ((c === 125 || c === 93) && depth) { if (!--depth) end = at + 1 }
+      else if (c === 93) {
+        flush()
+        if (buffer.slice(0, at).trim()) throw invalid()
+        tail = buffer.slice(at)
+        buffer = ''
+        return
+      }
+    }
+    flush()
+    if (buffer.length > 1 << 20) throw invalid()
+  })
+  let doc
+  try { doc = JSON.parse(envelope === null ? buffer : envelope + tail) } catch { throw invalid() }
+  parseAuctionListings(doc, houseId, commodity)
+  return rows.done()
 }
 
 const readJson = async (response, maxBytes) => JSON.parse(await readAuctionText(response, maxBytes))
@@ -104,8 +176,7 @@ export async function fetchAuctionData(region, access, {houseId = null, modified
     return {status: response.status}
   }
   const modified = Date.parse(response.headers.get('Last-Modified'))
-  const doc = await readJson(response, houseId === null ? 256 << 10 : 24 << 20)
-  return {...(houseId === null ? {doc} : {rows: parseAuctionListings(doc, houseId, commodity)}),
+  return {...(houseId === null ? {doc: await readJson(response, 256 << 10)} : {rows: await readAuctionListings(response, houseId, commodity)}),
     modifiedAt: Number.isFinite(modified) && modified > 0 ? modified : null}
 }
 
@@ -219,7 +290,7 @@ export function matchOwnScan(market, scan) {
 // Players keep asking for a wanted house, so a failure delays it by two hours at most.
 export const AUCTION_RETRY = 2 * AUCTION_HOUR
 // A fixed code says why a refresh failed. Vendor text, headers and tokens are never kept.
-const refreshErrors = new Map([['Blizzard response too large', 'too_large'], ['Invalid Blizzard response', 'invalid_response'],
+const refreshErrors = new Map([['Blizzard response too large', 'too_large'], ['Too many Blizzard auctions', 'too_many_rows'], ['Invalid Blizzard response', 'invalid_response'],
   ['Invalid Blizzard auction snapshot', 'invalid_snapshot'], ['Invalid Blizzard auction row', 'invalid_row'],
   ['Invalid Blizzard auction price', 'invalid_price'], ['Auction row exceeds storage limit', 'row_limit'],
   ['Blizzard authentication failed', 'authentication'], ['Auction index unavailable', 'index']])
@@ -228,13 +299,15 @@ export const auctionFailure = failure => Number.isInteger(failure?.status) ? 'ht
   : failure?.name === 'TimeoutError' ? 'timeout'
   : refreshErrors.get(failure?.message) ?? (/memory/i.test(failure?.message) ? 'memory' : /\breset\b|overloaded/i.test(failure?.message) ? 'object_reset' : 'error')
 
+// Every house in demand is due hourly. At 8 per run, a busy day left houses two to six hours old.
+export const AUCTION_RUN_LIMIT = 16
 export function auctionTargets(rows, now) {
   return rows.filter(row => (row.demandAt > now - AUCTION_MAX_AGE ||
     (row.probeAt > now - AUCTION_STALE && !(Math.abs(row.probeAt - row.observedAt) <= AUCTION_STALE))) &&
     // Rows written before AUCTION_RETRY can hold a wait of up to 12 hours.
     (row.failures ? Math.min(row.retryAt ?? 0, (row.triedAt ?? 0) + AUCTION_RETRY) : row.retryAt ?? 0) <= now && (row.triedAt ?? 0) <= now - AUCTION_HOUR)
     .sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0) ||
-      (b.demandAt ?? b.probeAt) - (a.demandAt ?? a.probeAt) || a.key.localeCompare(b.key)).slice(0, 8)
+      (b.demandAt ?? b.probeAt) - (a.demandAt ?? a.probeAt) || a.key.localeCompare(b.key)).slice(0, AUCTION_RUN_LIMIT)
 }
 
 export function parseAuctionListings(doc, houseId, commodity = false) {
@@ -244,27 +317,38 @@ export function parseAuctionListings(doc, houseId, commodity = false) {
     (matches || (commodity && typeof doc?._links?.self?.href === 'string' &&
       doc._links.self.href.split('?')[0].endsWith('/auctions/' + houseId + '/commodities')))
   if (validHouse && emptyHardcore) return new Float64Array(0)
-  if (!validHouse || !Array.isArray(doc.auctions) || doc.auctions.length > 160_000) {
+  if (!validHouse || !Array.isArray(doc.auctions)) {
     throw Error('Invalid Blizzard auction snapshot')
   }
+  const rows = auctionRows(commodity)
+  for (const row of doc.auctions) rows.add(row)
+  return rows.done()
+}
+
+// Five packed numbers use 40 bytes per listing. The buffer grows as listings arrive.
+function auctionRows(commodity) {
   const seen = new Set()
-  // One feed can be released before parsing the next. Five packed numbers use 40 bytes per listing.
-  const rows = new Float64Array(doc.auctions.length * 5)
-  for (const [i, row] of doc.auctions.entries()) {
+  let rows = new Float64Array(4096 * 5), count = 0
+  return {done: () => rows.slice(0, count * 5), add(row) {
+    if (count >= AUCTION_ROW_LIMIT) throw Error('Too many Blizzard auctions')
     const {id, item, quantity, unit_price, buyout, bid, time_left} = row ?? {}
     if (!validId(id) || seen.has(id) || !validAuctionItem(item?.id) || !validId(quantity) || quantity > 1e9 ||
         !minimumTimeLeft.has(time_left)) throw Error('Invalid Blizzard auction row')
     const unitPrice = validId(unit_price) ? unit_price : !commodity && validId(buyout) ? buyout / quantity : 0
     if (!unitPrice && (commodity || !validId(bid))) throw Error('Invalid Blizzard auction price')
     seen.add(id)
-    const start = i * 5
+    const start = 5 * count++
+    if (start === rows.length) {
+      const grown = new Float64Array(rows.length * 2)
+      grown.set(rows)
+      rows = grown
+    }
     rows[start] = id
     rows[start + 1] = item.id
     rows[start + 2] = quantity
     rows[start + 3] = unitPrice
     rows[start + 4] = minimumTimeLeft.get(time_left)
-  }
-  return rows
+  }}
 }
 
 // The diff cache retains an opaque join key, item, quantity and lower bound on time left.
