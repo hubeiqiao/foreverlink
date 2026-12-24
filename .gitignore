@@ -46,6 +46,7 @@ last-upload*
 !data/gear_facts.json
 !data/exploration.json
 !data/legacy-challenges.json
+!data/statistics.json
 !demo/character.json
 !/plugins/foreverlink/plugin.json
 !/plugins/foreverlink/mcp.json
