@@ -1077,6 +1077,10 @@ for (const html of [en, zh]) {
   // The Statistics tab counts one or two bosses per dungeon, so the page never promises every boss.
   const totals = faq.find(item => /Statistics tab|统计面板/.test(item.acceptedAnswer.text)).acceptedAnswer.text
   assert.match(totals, /one or two bosses per dungeon|每个副本一般只统计一两个首领/)
+  // Storage and signing wording must match the privacy policy and the signing policy.
+  const stored = faq.find(item => /90 days|90 天/.test(item.acceptedAnswer.text)).acceptedAnswer.text
+  assert.match(stored, /activity history|游玩记录/)
+  assert.doesNotMatch(html, /Only your latest snapshot|只保留最新一份|paid-signed|付费签名/)
   // Play records exist only from this addon version on, so the page says when they start.
   const records = faq.find(item => /per hour|by hour|按小时/.test(item.acceptedAnswer.text)).acceptedAnswer.text
   assert.match(records, /start when you install addon 0\.4\.67|从装上 0\.4\.67/)
