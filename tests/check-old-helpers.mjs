@@ -9,7 +9,7 @@ import {contextQuery} from '../server/context-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
-const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
+const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
   'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals', 'boss-health', 'time-ledger', 'loot-ledger']
 const logs = Object.fromEntries(scenarios.map(name => [name,
@@ -190,6 +190,20 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       }
       const bids = raw.recipes?.['!FLK2:auctionBids'.padEnd(121, '_')]
       if (bids && scenario !== 'journals') expected.auctionBids = {bids: [], ...advice(bids.data)}
+      for (const kind of ['bagLayout', 'bankLayout']) {
+        const row = raw.recipes?.[('!FLK2:' + kind).padEnd(121, '_')]
+        if (row) expected[kind] = advice(row.data)
+      }
+      if (scenario === 'bag-layout') {
+        // No released helper has these kinds. Each slot has to arrive in its place.
+        assert.deepEqual(expected.bagLayout, {slots: '0:2589x20,,2589x5,,,,,,,,,,,,,6948;2:;5:,8831x7'})
+        assert.deepEqual(expected.bankLayout, {slots: '6:2589x200,' + ','.repeat(96) + '13463x3;7:,,,77001'})
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        for (const kind of ['bagLayout', 'bankLayout']) {
+          assert.deepEqual(local.sections[kind].data, expected[kind])
+          assert.equal(local.recipes[('!FLK2:' + kind).padEnd(121, '_')], undefined)
+        }
+      }
       if (scenario === 'statistics') {
         expected.statistics = {rows: [[1096, 12], [1095, 0], [328, '1,234g 5s'], [60, 4300000000], [1336, 'Humanoid (45)'], [95, 12.5], [94, 7], [334, '7g 8c']]}
         assert.deepEqual(character.sections.statistics.data, expected.statistics)

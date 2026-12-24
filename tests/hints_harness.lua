@@ -230,7 +230,7 @@ end
 S.mac, S.priest = S.box, S.box
 function S.links()
   assert(SetItemRef == original, "SetItemRef replaced")
-  for _, name in ipairs(hooked) do assert(name == "PostCommodity", "unexpected secure hook: " .. tostring(name)) end
+  for _, name in ipairs(hooked) do assert(name == "PostCommodity" or name == "LoggingCombat", "unexpected secure hook: " .. tostring(name)) end
   assert(#callbacks == 1 and callbacks[1][3], "one owned callback")
   for _, link in ipairs({ "addon:DBM:cancel:wipe", "addon:ForeverLinkOther:wipe", "addon:ForeverLink:unknown", "addon:ForeverLink:title",
     "item:19019", "player:Someone", "garrmission:ForeverLink:wipe" }) do click(link) end

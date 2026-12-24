@@ -6,7 +6,7 @@ import {bindSellPage} from './sell-recommendations.mjs'
 import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
 import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, loadedAddonVersion, MAIL_UNREAD} from './live-tools.mjs'
-import {inventoryLookup, selectedStat} from './compact-reads.mjs'
+import {inventoryLookup, itemSlots, selectedStat} from './compact-reads.mjs'
 import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {bindPreRaid, preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
@@ -29,6 +29,7 @@ import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './pane
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
 import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail} from './histories.mjs'
 import {currenciesDetail, skillsDetail} from './character-panels.mjs'
+import {containerName} from './bag-layout.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -396,8 +397,7 @@ function containerUse(kind, section, names) {
     return {total: size, used, free: size - used}
   }
   const containers = rows.map(([id, size, used, item, family], i) => ({
-    slot: i === 0 ? kind === 'bank' ? 'built-in bank' : 'backpack' : kind === 'bank' ? `bank bag ${rows[0][0] < 0 ? id - 4 : id - rows[0][0]}`
-      : id === 5 ? 'reagent bag' : `bag ${id}`,
+    slot: containerName(kind, id, rows[0][0]),
     type: kind === 'bags' && id === 5 ? 'reagent bag' : family === 0 ? 'ordinary' : family < 0 ? 'unknown' : BAG_FAMILIES[family] ?? 'special bag',
     ...(i === 0 ? {} : {item: item || null, name: item ? names.name(item)?.slice(0, 60) ?? null : null}), size, used, free: size - used}))
   const special = containers.filter(row => row.type !== 'ordinary')
@@ -432,13 +432,14 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   const count = held.size
   const end = Math.min(offset + 24, count)
   const names = inventoryNames(snapshot, cached, liveChar, db, args.lang)
+  const slots = !mail && args.section ? itemSlots(kind, liveChar, held) : null
   const items = [...held.keys()].sort((a, b) => a - b).slice(offset, end).map(id => {
     const name = names.name(id)
     // Keep a full page within the response budget even for long, escaped item names.
     return {id, name: typeof name === 'string' ? Array.from(name.slice(0, 200)).slice(0, 100).join('') : null,
-      ...(mail ? mailItem(held.get(id)) : {count: held.get(id)})}
+      ...(mail ? mailItem(held.get(id)) : {count: held.get(id), ...slots?.of?.(id)})}
   })
-  return {items, count, truncated: end < count,
+  return {items, count, truncated: end < count, ...(slots ? {places: slots.places} : {}),
     ...(items.some(row => names.provenance(row.id).nameSource?.includes('Wowhead')) ?
       {nameNote: 'Wowhead Classic fishing aliases are unverified for Forever.'} : {}), ...(end < count ? {nextOffset: end} : {}),
     ...(mail && capture.money ? {money: capture.money} : {}),

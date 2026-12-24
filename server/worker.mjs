@@ -112,7 +112,11 @@ export function normalizeUpload(path, doc, {hosted = false} = {}) {
   if (!record(doc) || !validGeneration(doc)) return null
   if (path === '/snapshot') {
     if (!validSnapshot(doc)) return null
-    if (!hosted) return {kind: 'snapshot', doc}
+    if (!hosted) {
+      // The addon saves the token of its login beside the equipment, and helpers pass the save on unchanged.
+      for (const {readiness} of doc.characters) if (record(readiness?.equip?.data)) delete readiness.equip.data.login
+      return {kind: 'snapshot', doc}
+    }
     const claim = readSaveClaim(doc.characters[0]), projected = projectSnapshot(doc)
     if (claim && projected.characters?.[0]) projected.characters[0].claim = claim
     return {kind: 'snapshot', doc: projected}
@@ -121,7 +125,7 @@ export function normalizeUpload(path, doc, {hosted = false} = {}) {
   const market = path === '/live/market'
   if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
   const projected = market ? projectMarket(doc) : projectLive(doc)
-  // Only Cloud separates characters that share a helper ID. A self-hosted Worker never stores the token.
+  // Only Cloud separates characters that share a helper ID. A self-hosted Worker stores the token from neither route.
   if (!hosted) for (const row of Object.values(projected.characters ?? {})) delete row.claim
   return {doc: projected, market}
 }

@@ -261,6 +261,23 @@ Released strict helpers drop these fields, so each also has a log supplement wit
 
 Unspent talent points use the native `talents.unspent`, which every helper passes.
 
+## Which slot holds what
+
+No released helper has a field for it, so the standalone records `!FLK2:bagLayout` and `!FLK2:bankLayout` carry it in every
+version from addon 0.4.69. Each holds one text, `slots`: `container:cell,cell;container:cell`, in slot order. A cell is an item
+ID, with `x` and the count above 1. An empty cell is an empty slot, and the empty slots at the end are left out. The text comes
+from the slot reads that already make `bags` and `bank`. When an item has no readable ID, nothing is sent.
+
+Sorting changes the slots and no total, so the text is not part of the `bags` record. The 15-second ticker sends it outside
+combat, only when it changed, 10 seconds after the last change (60 at most) and at most every five minutes for each record.
+Logout sends the last one. The time is that of the read. A full backpack, four 18-slot bags and a 36-slot reagent bag with
+another item in each of the 124 slots take 1,667 log bytes, and nine full 98-slot bank tabs 10,678. Released helpers repeat both in every
+socket reply, at most 12 KiB more in that case. The limits are 4 and 12 KiB. `tests/check-helper-cost.mjs` measures this.
+
+The server drops a record with one bad cell, because every later slot would be wrong. It keeps the last bank slots when a
+restarted helper no longer has them. An item whose total differs from the `bags` or `bank` record gets no place in the answer.
+`tests/check-old-helpers.mjs` replays both records through every pinned helper.
+
 ## Loot origin
 
 Helpers from 0.4.10 keep `origin` on a loot event only as `loot`, `pushed` or `crafted`. Addons before 0.4.67 wrote `push`
@@ -279,7 +296,7 @@ A reserved `!FLK2:owner` record follows every `player` record with the same time
 character, `since` (when this login loaded the addon), `siblings` (tokens of other known characters with the same first
 name in the same realm group) and `open` (an older addon recorded another such name). `open` alone never creates a second
 record, because it can be this character before a rename. In the saved file only, the last equipment record also carries `login` with `token` and
-`since`. Helpers pass it on in the snapshot, and Cloud removes it after filing the save. The record never contains a GUID, name or realm. The addon sends a
+`since`. Helpers pass it on in the snapshot. Cloud removes it after filing the save, and a self-hosted Worker removes it before storing. The record never contains a GUID, name or realm. The addon sends a
 fresh `player` record before each `hello`, because Cloud ignores a token older than the last login line.
 `server/namesakes.mjs` reads it, and `tests/check-namesakes.mjs` replays it through 0.4.38, 0.4.44 and the current helper.
 `tests/check-ordinary-player.mjs` sends random play of one character to the release before this record existed and to the
@@ -394,7 +411,7 @@ the answer names what is missing. An empty journal is sent only after a second r
 carries the newest 40 wipes instead: `file` and `since` (see below) and `rows`, one text with
 `time,encounterID,difficulty` and then `creatureID,percent` for each boss, rows separated by `;`. The values come from the
 sixth value of `ENCOUNTER_END`, only in a dungeon or raid. A pull with a restricted, missing or impossible value is left out
-whole. A living boss is never sent as 0. Creature names stay in the game. The limit is 3,000 bytes and the oldest pulls go first.
+whole, and an `error` line with `kind` `bossHealth` in the local log gives the reason. A living boss is never sent as 0. Creature names stay in the game. The limit is 3,000 bytes and the oldest pulls go first.
 
 The list lives in the character's SavedVariables, which a crashed client never writes. The server therefore merges each
 record with the one it already has (`mergeHistories` in `server/history-schema.mjs`), so a pull that arrived once stays for 14 days.

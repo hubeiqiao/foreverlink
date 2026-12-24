@@ -79,13 +79,29 @@ function withTimers(mode, scenario, minBytes) {
 }
 const ordinary = withTimers('capture', 'craft-cooldowns', 780)
 const near = withTimers('near', 'craft-scale', 16000)
+// Which slot holds what, with another item and a three-digit stack in every slot.
+const layoutLines = capture('full', 'bag-layout').trimEnd().split('\n').filter(line => /^FLK1 /.test(line))
+const layout = [], layoutBytes = {}
+for (const [i, kind] of ['bagLayout', 'bankLayout'].entries()) {
+  const seqs = layoutLines.filter(line => line.includes('!FLK2:' + kind)).map(line => line.split(' ').slice(0, 3).join(' ') + ' ')
+  assert.equal(seqs.length, 1, kind + ' is written once')
+  const rows = layoutLines.filter(line => line.startsWith(seqs[0]))
+  const {recipes} = JSON.parse(rows.map(line => line.split(' ').slice(6).join(' ')).join(''))
+  assert.notEqual(recipes[0].name, 'false', kind + ' did not fit')
+  layoutBytes[kind] = Buffer.byteLength(rows.join('\n') + '\n')
+  layout.push(...rows.map(line => line.replace(seqs[0], full[0][0].split(' ').slice(0, 2).join(' ') + ` ${90002 + i} `)))
+}
+console.log({layoutBytes})
+assert.ok(layoutBytes.bagLayout < 2 * 1024, 'a full set of bags')
+assert.ok(layoutBytes.bankLayout < 12 * 1024, 'nine full bank tabs')
+const places = [[...full[0], ...layout], ...full.slice(1)]
 // Even with every kind at its own limit at once, one upload stays far below the size at which a released helper stops sending.
 const limits = readFileSync('addon/ForeverLink/ForeverLink.lua', 'utf8').match(/local supplementKiB = \{([^}]*)\}/)[1]
 const allLimits = [...limits.matchAll(/= (\d+)/g)].reduce((sum, [, kib]) => sum + Number(kib) * 1024, 0)
 console.log({allLimits, socketLiveLimit})
 assert.ok(allLimits < socketLiveLimit / 2, 'all records at their limits')
 for (const tag of ['v0.4.25', 'v0.4.31']) {
-  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, journalator, ordinary, near}))
+  const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, journalator, ordinary, near, places}))
   console.log(tag, JSON.stringify(cost))
   for (const [i, row] of cost.full.entries()) {
     assert.equal(row.requests, cost.native[i].requests)
@@ -99,6 +115,12 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
     assert.ok(ledger.maxSocket < socketLiveLimit)
     assert.ok(ledger.socket - row.socket < 48 * 1024, 'daily totals across 13 pulls')
     assert.ok(ledger.bytes - row.bytes < 24 * 1024, 'daily totals over HTTP')
+    assert.equal(cost.places[i].requests, row.requests)
+    assert.ok(cost.places[i].maxSocket < socketLiveLimit)
+    const [socketEach, http] = [(cost.places[i].socket - row.socket) / 13, cost.places[i].bytes - row.bytes].map(Math.round)
+    console.log(tag, i ? 'cold' : 'warm', {layoutPerSocketReply: socketEach, layoutHttpFor13Uploads: http})
+    assert.ok(socketEach > 8 * 1024 && socketEach < 14 * 1024, 'slots of full bags and a full bank in every reply')
+    assert.ok(http < (i ? 80 : 64) * 1024, 'slots over HTTP')
     for (const [name, socketKiB, warmKiB, coldKiB] of [['ordinary', 18, 5, 7], ['near', 220, 24, 44]]) {
       const withTimers = cost[name][i]
       const delta = withTimers.socket - row.socket

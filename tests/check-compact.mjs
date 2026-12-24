@@ -138,7 +138,7 @@ const cases = [
     stamp(data.stock.bags)
   }],
   // Bag freshness adds two timestamps and an explanation in both MCP representations.
-  ['Stock + quote', 'economy', inventory, 1550, item => [
+  ['Stock + quote', 'economy', inventory, 1720, item => [
     ...['bags', 'bank', 'mail'].map(section => ['character', {view: 'detail', section}]),
     ['economy', {view: 'history', days: 1, item}],
   ], (data, isDemo) => {

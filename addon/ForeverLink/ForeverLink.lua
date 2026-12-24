@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.68"
+local VERSION = "0.4.69"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -221,7 +221,7 @@ local supplementFields = {
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
-  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"},
+  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
@@ -312,7 +312,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10,
-  bossHealth = 4, ownfights = 16, timeLedger = 8, lootLedger = 8}
+  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -336,7 +336,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "ownfights" or key == "timeLedger" or key == "lootLedger"
+    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -1037,12 +1037,14 @@ local function containerItem(bag, slot, strict)
   return id or itemIDFromLink(link), count, link
 end
 
-local containerUse = {names = {}, bankNames = {}} -- bag and bank item names read so far
+local containerUse = {names = {}, bankNames = {}, layouts = {}} -- bag and bank item names and slots read so far
 
 local function countBags(list, includeGear, previousNames, bankSizes)
   local counts, links, names = {}, {}, {}
+  local layout, readable = {}, true
   for _, bag in ipairs(list) do
     local size, occupied = bankSizes and bankSizes[bag] or containerSlots(bag) or 0, 0
+    local cells, last = {}, 0
     for slot = 1, size do
       local id, count, link, present = containerItem(bag, slot, bankSizes)
       if bankSizes then
@@ -1052,6 +1054,13 @@ local function countBags(list, includeGear, previousNames, bankSizes)
         if id then occupied = occupied + 1 end
       end
       if id then counts[id] = (counts[id] or 0) + (count or 1) end
+      cells[slot] = ""
+      if id or present then
+        local amount = itemNumber(count or 1, 0, 1e9)
+        if itemNumber(id, 0, 1e9) and id % 1 == 0 and amount and amount % 1 == 0 then
+          cells[slot], last = amount > 1 and id .. "x" .. amount or tostring(id), slot
+        else readable = false end
+      end
       if previousNames and id and not names[id] then
         names[id] = previousNames[id]
           or boundedText((api(C_Item and C_Item.GetItemNameByID, id)), 100)
@@ -1063,6 +1072,7 @@ local function countBags(list, includeGear, previousNames, bankSizes)
         if row then row[2] = row[2] + (count or 1) else links[link] = {id, count or 1} end
       end
     end
+    if size > 0 then layout[#layout + 1] = bag .. ":" .. table.concat(cells, ",", 1, last) end
     if bankSizes and size > 0 then
       local free = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
       if free and free(bag) ~= size - occupied then return nil end
@@ -1083,7 +1093,7 @@ local function countBags(list, includeGear, previousNames, bankSizes)
       gear[#gear + 1] = row
     end
   end
-  return out, #gear > 0 and gear or nil, names
+  return out, #gear > 0 and gear or nil, names, readable and layout[1] and table.concat(layout, ";") or nil
 end
 
 -- Container IDs differ by client. Forever puts a reagent bag after the four bags and keeps the bank in
@@ -1155,6 +1165,35 @@ function containerUse.named(key, names, slots)
   return next(out) and out or nil
 end
 
+-- Which slot holds what, as "container:item,itemxcount,,item;container:..." in slot order. An empty cell is an empty
+-- slot, and the empty slots at the end are left out. Sorting changes it without changing any total, so it is not part
+-- of the bags record. The 15-second ticker sends it once the contents have settled, at most every five minutes and out
+-- of combat, and logout sends the last one.
+function containerUse.arranged(kind, text)
+  local row = containerUse.layouts[kind] or {}
+  containerUse.layouts[kind] = row
+  if not text or text == row.text then return end
+  row.text, row.at = text, time()
+  row.since = row.since or row.at
+end
+function frame.sendLayouts(leaving)
+  if api(InCombatLockdown) and not leaving then return end
+  local now = time()
+  for _, kind in ipairs({ "bagLayout", "bankLayout" }) do
+    local row = containerUse.layouts[kind]
+    if row and row.text == row.sent then row.since = nil
+    elseif row then
+      -- A PC clock that was set back must not hold the record.
+      local due = not row.sentAt or now - row.sentAt >= 300 or now < row.sentAt
+      local settled = now - row.at >= 10 or now - row.since >= 60 or now < row.at
+      if leaving or due and settled then
+        row.sent, row.sentAt, row.since = row.text, now, nil
+        supplement(kind, { slots = row.text }, row.at, activeSinks())
+      end
+    end
+  end
+end
+
 local function collectBags()
   if not ((C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots)
     or not ((C_Container and C_Container.GetContainerItemInfo) or GetContainerItemInfo) then
@@ -1163,7 +1202,8 @@ local function collectBags()
   -- An initialized backpack has slots even when every slot is empty.
   if (containerSlots(0) or 0) <= 0 then return nil, "backpack not initialized" end
   local list = containerLists()
-  local items, gear, names = countBags(list, true, containerUse.names)
+  local items, gear, names, layout = countBags(list, true, containerUse.names)
+  containerUse.arranged("bagLayout", layout)
   local slots = containerUse.rows(list, containerUse.worn)
   local itemNames = containerUse.named("names", names, slots)
   local slot = INVSLOT_AMMO or 0
@@ -1231,11 +1271,12 @@ local function collectBank()
   end
   -- Without purchase APIs, a missing container is ambiguous. A smaller equipped bag is still readable.
   if total == 0 or tabbed and not required and loaded < (chardb.bankTabCount or 0) then return end
-  local items, gear, names = countBags(list, true, containerUse.bankNames, sizes)
+  local items, gear, names, layout = countBags(list, true, containerUse.bankNames, sizes)
   if not items then return end
   -- Nil item info alone cannot distinguish a free slot from an item that hasn't loaded.
   if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
   if tabbed then chardb.bankTabCount = loaded end
+  containerUse.arranged("bankLayout", layout)
   local slots = containerUse.rows(list, function(bag)
     if not tabbed then return containerUse.worn(bag) end
     -- Same one-based conversion as vacantBankBag.
@@ -4528,12 +4569,34 @@ function combatLog.read()
   return on -- nil: unknown
 end
 
--- It was on during this visit and somebody switched it off. Leave it off until the player asks, in later
--- sessions too. Look before leaving, reloading or logging out: after that nobody can tell who did it.
-function combatLog.check()
-  if not (combatLog.confirmed and db.combatlog) or combatLog.read() ~= false then return end
+-- Leave it off until the player asks, in later sessions too. The client saves this at logout, disconnect or
+-- /reload. A crash loses everything an addon stored since then, and no addon API writes to disk sooner.
+function combatLog.stop()
+  if not db.combatlog then return end
+  local known = db.combatStopped
   db.combatStopped, combatLog.confirmed, db.combatOwned = true, nil, nil
-  if type(addon) == "table" and addon.notice then addon.notice("logOff") end
+  if not known and type(addon) == "table" and addon.notice then addon.notice("logOff") end
+end
+
+-- It was on during this visit and somebody switched it off. Look before leaving, reloading or logging out:
+-- after that nobody can tell who did it.
+function combatLog.check()
+  if combatLog.confirmed and combatLog.read() == false then combatLog.stop() end
+end
+
+-- /combatlog calls LoggingCombat(true or false), so this sees it anywhere, also in the open world. Our own
+-- switches and those of another addon are not the player's. The nearest addon file on the stack names the caller.
+if type(hooksecurefunc) == "function" and type(LoggingCombat) == "function" and not frame.china then
+  pcall(hooksecurefunc, "LoggingCombat", function(value)
+    if value == nil or combatLog.own or not db then return end
+    for name in (api(debugstack) or ""):gmatch("AddOns[/\\]([^/\\%]]+)") do
+      if name ~= ADDON_NAME then
+        if not name:find("^Blizzard_") then return end
+        break
+      end
+    end
+    if value then db.combatStopped, db.combatOwned, combatLog.settled = nil, nil, nil else combatLog.stop() end
+  end)
 end
 
 function combatLog.update(recheck)
@@ -4549,7 +4612,9 @@ function combatLog.update(recheck)
   if want or db.combatOwned then
     local on = combatLog.read()
     if on ~= nil and (on and true or false) ~= want then
+      combatLog.own = true
       on = api(LoggingCombat, want)
+      combatLog.own = nil
       if on ~= nil and (on and true or false) == want then
         db.combatOwned = want or nil
         if want and combatLog.announce and type(addon) == "table" and addon.notice then addon.notice("logOn") end
@@ -4926,18 +4991,32 @@ function frame.bossHealth(id, difficulty, units)
   local saved = frame.history("bossHealth")
   local rows = saved.rows
   if id then
-    if type(units) ~= "table" or api(issecretvalue, units) or not itemNumber(id, 0, 2^31) or not itemNumber(difficulty, -1, 1000) then return end
+    -- A wipe without a row says why in the local log. Nothing else would tell a hidden value from a missing boss list.
+    local function missed(reason, index)
+      emit("error", { kind = "bossHealth", err = "no_row", id = itemNumber(id, 0, 2^31), reason = reason, unit = index }, true)
+    end
+    local function state(value)
+      if issecretvalue and issecretvalue(value) then return "hidden" end
+      return type(value) == "number" and "out of range" or type(value)
+    end
+    if issecretvalue and issecretvalue(units) then return missed("list hidden") end
+    if type(units) ~= "table" then return missed("list " .. type(units)) end
+    if not itemNumber(id, 0, 2^31) or not itemNumber(difficulty, -1, 1000) then return missed("encounter " .. state(id) .. ", difficulty " .. state(difficulty)) end
     local row = { time(), id, difficulty }
     for i, unit in ipairs(units) do
       local creature = type(unit) == "table" and itemNumber(unit.creatureID, 0, 2^31)
       local left = creature and itemNumber(unit.remainingHealthPercent, -0.001, 100.001)
       -- One unreadable boss would make the pull look better than it was.
-      if not left or i > 8 then return end
+      if not left or i > 8 then
+        if i > 8 then return missed("too many bosses", i) end
+        if type(unit) ~= "table" then return missed("boss " .. state(unit), i) end
+        return missed(creature and "health " .. state(unit.remainingHealthPercent) or "creature " .. state(unit.creatureID), i)
+      end
       left = math.floor(left * 10 + 0.5) / 10
       if left == 0 and unit.remainingHealthPercent > 0 then left = 0.1 end
       row[#row + 1], row[#row + 2] = creature, left
     end
-    if not row[4] then return end
+    if not row[4] then return missed("empty list") end
     rows[#rows + 1] = table.concat(row, ",")
   end
   while #rows > 40 or #table.concat(rows, ";") > 3000 do table.remove(rows, 1) end
@@ -6309,6 +6388,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         pcall(frame.ledgerTick)
         pcall(frame.lootTick)
         if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
+        pcall(frame.sendLayouts)
         pcall(frame.readPanels)
         pcall(frame.readJournals)
       end)
@@ -6484,6 +6564,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.ledgerTick)
       pcall(frame.sendLedger)
       pcall(frame.sendLoot)
+      pcall(frame.sendLayouts, true)
       pcall(frame.readPanels)
     end
   else

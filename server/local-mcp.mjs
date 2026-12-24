@@ -126,6 +126,7 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
     // Preserve a fresh heartbeat when restoring this owner's banks and any saved timers.
     row.sections ??= {}
     if (readableBank(prior.bank)) row.sections.bank = prior.bank
+    if (prior.bankLayout) row.sections.bankLayout = prior.bankLayout
     if (prior.guildbank) row.sections.guildbank = prior.guildbank
     selected.live = {...state, currentCharacter: current, characters: {[current]: row}}
   } else if (!owned && row.sections?.craftCooldowns) {

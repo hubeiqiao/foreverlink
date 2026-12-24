@@ -27,6 +27,26 @@ const fixture = () => ({
   }}}}}},
 })
 
+test('a self-hosted Worker drops the character token of the saved equipment before storing', async () => {
+  const token = 'a1b2c3d4e5f60718293a4b5c', items = [[1, 16465, {cur: 80, max: 100}]]
+  const save = {markets: {}, savedUTC: {}, generation: now, characters: [{id, job: 'HUNTER', level: 59,
+    levelSource: 'SavedVariables:ForeverLink identity', levelAt: at(now - 5),
+    readiness: {equip: {eventTime: now - 10, data: {items, login: {token, since: now - 60}}}}}]}
+  const stored = {}
+  const LIVE = {idFromName: () => '', get: () => ({putDocument(kind, doc) { stored.object = structuredClone(doc) }})}
+  const DATA = {get: async () => null, put: async (key, value) => { stored[key] = JSON.parse(value) }}
+  for (const env of [{LIVE}, {DATA}]) {
+    const result = await worker.fetch(new Request('https://fixture.invalid/snapshot', {
+      method: 'PUT', headers: {Authorization: 'Bearer ' + 'w'.repeat(32)}, body: JSON.stringify(save),
+    }), {...env, WRITE_TOKEN: 'w'.repeat(32)})
+    assert.equal(result.status, 204)
+  }
+  for (const key of ['object', 'latest']) {
+    assert.deepEqual(stored[key].characters[0].readiness.equip, {eventTime: now - 10, data: {items}}, key)
+  }
+  assert.doesNotMatch(JSON.stringify(stored), new RegExp(token))
+})
+
 const detail = {view: 'detail', section: 'bank'}
 const lookup = {view: 'inventory', item: '2589'}
 
@@ -267,6 +287,101 @@ test('bag and bank details list each container with its free slots, or say they 
   bags.data.slots = [[0, 16, 0, 0, 0]]
   bags.data.items = Array.from({length: 40}, (_, i) => [i + 100, 1])
   assert.equal(show('bags', {offset: 24}).slots, undefined, 'only the first page repeats the containers')
+})
+
+const carrier = (kind, text, eventTime) => {
+  const profession = ('!FLK2:' + kind).padEnd(121, '_'), body = JSON.stringify({slots: text}), recipes = []
+  for (let i = 0; i < body.length; i += 500) recipes.push({name: body.slice(i, i + 500)})
+  return {[profession]: {source: 'general.log', eventTime, lineTime: eventTime, observedAt: eventTime, data: {profession, count: recipes.length, recipes}}}
+}
+// An invented character whose addon reports where each item is.
+function placed({bags, bank, layouts = {}, version = '0.4.69'}) {
+  const {snapshot, live} = fixture(), c = live.characters[id]
+  c.client = {source: 'general.log', eventTime: now - 60, data: {version}}
+  c.sections.bags = capture(bags ?? [])
+  if (bank) c.sections.bank = capture(bank)
+  for (const [kind, [text, at = now - 40]] of Object.entries(layouts)) Object.assign(c.recipes, carrier(kind, text, at))
+  return {snapshot, live: projectLive({version: 1, ...live})}
+}
+const section = ({snapshot, live}, kind, extra) => read('character', {view: 'detail', section: kind, lang: 'en', ...extra}, snapshot, live)[kind]
+
+test('bag and bank rows name the bag and slot of each item', () => {
+  const doc = placed({bags: [[2589, 25], [6948, 1], [8831, 7]], bank: [[2589, 200], [77001, 1]], layouts: {
+    bagLayout: ['0:2589x20,,2589x5,,,,,,,,,,,,,6948;2:;5:,8831x7'], bankLayout: ['6:2589x200;8:,,,77001', now - 500]}})
+  const bags = section(doc, 'bags')
+  assert.deepEqual(bags.items.map(row => [row.id, row.count, row.where]), [[2589, 25, 'backpack slot 1 (20), backpack slot 3 (5)'],
+    [6948, 1, 'backpack slot 16 (1)'], [8831, 7, 'reagent bag slot 2 (7)']])
+  assert.equal(bags.items[0].name, 'Linen Cloth')
+  assert.deepEqual([bags.places.status, bags.places.src, bags.places.as_of], ['known', 'general.log/bagLayout', at(now - 40)])
+  const bank = section(doc, 'bank')
+  assert.deepEqual(bank.items.map(row => row.where), ['built-in bank slot 1 (200)', 'bank bag 2 slot 4 (1)'])
+  assert.equal(bank.places.as_of, at(now - 500))
+  // Classic Era numbers the bank from -1 and its bags from 5.
+  const era = section(placed({bank: [[2589, 2]], layouts: {bankLayout: ['-1:2589;5:,2589']}}), 'bank')
+  assert.equal(era.items[0].where, 'built-in bank slot 1 (1), bank bag 1 slot 2 (1)')
+})
+
+test('looking up one item also says which bag and slot holds it', () => {
+  const layouts = {bagLayout: ['0:2589x20,,2589x5;2:,,6948'], bankLayout: ['6:;8:,,,2589x200', now - 500]}
+  const input = {bags: [[2589, 25], [6948, 1]], bank: [[2589, 200]]}
+  const find = (options, item) => { const {snapshot, live} = placed({...input, ...options}); return read('economy', {view: 'inventory', item}, snapshot, live) }
+  const linen = find({layouts}, '2589')
+  assert.deepEqual([linen.bags.where, linen.bags.whereAsOf], ['backpack slot 1 (20), backpack slot 3 (5)', at(now - 40)])
+  assert.deepEqual([linen.bank.where, linen.bank.whereAsOf, linen.places], ['bank bag 2 slot 4 (200)', at(now - 500), undefined])
+  const stone = find({layouts}, '6948')
+  assert.deepEqual([stone.bags.where, stone.bank.where, stone.places], ['bag 2 slot 3 (1)', undefined, undefined])
+  assert.match(find({version: '0.4.68'}, '2589').places.needs, /^ForeverLink addon 0\.4\.69\+/)
+  const moved = find({layouts, bags: [[2589, 30]], bank: []}, '2589')
+  assert.deepEqual([moved.bags.where, moved.places], [undefined, {why: 'The count changed after its slot was read.'}])
+})
+
+test('an item that changed after the slots were read has no place', () => {
+  const bags = section(placed({bags: [[2589, 30], [6948, 1]], layouts: {bagLayout: ['0:2589x20,6948']}}), 'bags')
+  assert.deepEqual(bags.items.map(row => row.where), [undefined, 'backpack slot 2 (1)'])
+  assert.equal(bags.places.status, 'partial')
+  assert.match(bags.places.note, /without where changed after/)
+  assert.equal(section(placed({bags: [[6948, 1]], layouts: {bagLayout: ['0:2589x20,6948']}}), 'bags').places.status, 'partial', 'an item that left')
+})
+
+test('without a slot record the answer says what is needed, never an empty place', () => {
+  for (const [kind, step] of [['bags', /first read/], ['bank', /visit to the bank/]]) {
+    const input = {bags: [[2589, 3]], bank: [[2589, 3]]}
+    const old = section(placed({...input, version: '0.4.68'}), kind)
+    assert.deepEqual([old.items[0].count, old.items[0].where, old.places.status], [3, undefined, 'unknown'])
+    assert.match(old.places.needs, /^ForeverLink addon 0\.4\.69\+/)
+    assert.match(section(placed(input), kind).places.needs, step)
+  }
+  // One bad cell would move every later slot.
+  for (const bad of ['', '0:2589x20,Zedsynth', '0:2589;0:2589', '2589x20', '0:0', '0:2589x0', '0:' + ','.repeat(300), '0:2589;', 'x'.repeat(13000)]) {
+    const doc = placed({bags: [[2589, 3]], layouts: {bagLayout: [bad]}})
+    assert.equal(doc.live.characters[id].sections.bagLayout, undefined, bad.slice(0, 20))
+    assert.equal(section(doc, 'bags').places.status, 'unknown')
+  }
+})
+
+test('the bank slots outlive a helper restart, and an older read never replaces a newer one', () => {
+  const input = {bank: [[2589, 4]], layouts: {bankLayout: ['6:2589x4', now - 500]}}
+  const before = placed(input).live, after = placed({bank: [[2589, 4]]}).live
+  cleanLive(after, before)
+  assert.equal(after.characters[id].sections.bankLayout.eventTime, now - 500)
+  const newer = placed({...input, layouts: {bankLayout: ['6:,2589x4', now - 20]}}).live
+  assert.equal(cleanLive(structuredClone(newer), before).characters[id].sections.bankLayout.data.slots, '6:,2589x4')
+  assert.equal(cleanLive(structuredClone(before), newer).characters[id].sections.bankLayout.data.slots, '6:,2589x4')
+})
+
+test('a full page with long names and many stacks stays inside the response budget and says what is not listed', () => {
+  const ids = Array.from({length: 24}, (_, i) => 990001 + i), cells = Array.from({length: 864}, (_, i) => ids[i % 24] + 'x200')
+  const text = Array.from({length: 9}, (_, i) => 6 + i + ':' + cells.slice(i * 96, i * 96 + 96).join(',')).join(';')
+  const doc = placed({bank: ids.map(item => [item, 36 * 200]), layouts: {bankLayout: [text]}})
+  doc.live.characters[id].sections.bank.data.itemNames = Object.fromEntries(ids.map(item => [item, '长"'.repeat(50)]))
+  const result = compactCallTool(resolveTool('character', detail), detail, assembleState(doc.snapshot, doc.live), now)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 48 * 1024)
+  const bank = section(doc, 'bank')
+  assert.equal(bank.items.length, 24)
+  assert.match(bank.items[0].where, /^(built-in bank slot \d+ \(200\), ){4}.*, and 30 more slots not listed$/)
+  // The whole character view keeps its size: places belong to the bags and bank sections.
+  const all = read('character', {view: 'detail'}, doc.snapshot, doc.live).bank
+  assert.deepEqual([all.places, all.items[0].where], [undefined, undefined])
 })
 
 test('missing bags and bank say that ForeverLink records them and no other addon is needed', () => {

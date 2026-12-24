@@ -126,6 +126,8 @@ It also keeps a record of your play, so you can ask how much experience you gain
 
 From addon 0.4.68 it also reads your own boss fights from the game's built-in damage meter, when the game makes it available: damage, healing, damage taken, casts and deaths, without a combat log. Damage includes your pet's; damage taken is yours alone.
 
+From addon 0.4.69 it can also say which bag and slot an item is in, in your bags and your bank.
+
 ### Addons
 
 | Addon | | Unlocks |

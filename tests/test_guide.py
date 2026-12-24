@@ -547,6 +547,10 @@ class AddonStateTest(unittest.TestCase):
             with self.subTest(args=args):
                 lua(*args)
 
+    def test_a_manual_combat_log_off_is_remembered_everywhere(self):
+        lua('combat-log-hand')
+        lua('combat-log-hand', 'cn')
+
     def test_china_realms_never_log_combat_or_name_the_group(self):
         for client in ('us', 'us-zh', 'unread-en', 'cn', 'cn-region', 'cn-portal', 'cn-locale'):
             for saved in ('fresh', 'old', 'owned'):

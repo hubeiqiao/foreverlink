@@ -917,6 +917,25 @@ if fights then
     owned = { combatlog = true, combatOwned = true } })[arg[4]]
   if arg[4] == "owned" then fights.place, fights.on = "raid", true end
 end
+-- /combatlog as in Blizzard_ChatFrameBase/Shared/SlashCommands.lua. arg[3] is "cn" for a China realm.
+local hand = scenario == "combat-log-hand" and { place = "none", on = false, calls = {}, caller = "Blizzard_ChatFrameBase/Shared/SlashCommands.lua", notices = {} }
+if hand then
+  function GetCurrentRegion() return arg[3] == "cn" and 5 or 1 end
+  function IsInInstance() return hand.place ~= "none", hand.place end
+  function LoggingCombat(v)
+    if v ~= nil then hand.on = v; hand.calls[#hand.calls + 1] = v end
+    return hand.on
+  end
+  function hooksecurefunc(name, hook)
+    local original = assert(_G[name], name)
+    _G[name] = function(...) local out = { original(...) }; hook(...); return unpack(out) end
+  end
+  function debugstack()
+    return "[Interface/AddOns/ForeverLink/ForeverLink.lua]:1: in function <x>\n[C]: in function 'LoggingCombat'\n[Interface/AddOns/" .. hand.caller .. "]:859: in function <y>\n"
+  end
+  hand.client = LoggingCombat
+  function hand.slash() if LoggingCombat() then LoggingCombat(false) else LoggingCombat(true) end end
+end
 local chunk = assert(loadfile(path))
 local secretText, chatWrites, chatSweeps, secretChecks
 if scenario == "secret-chat" then
@@ -2468,6 +2487,16 @@ if scenario == "boss-health" then
   for i, units in ipairs({ { boss(secret) }, { boss(50), boss(secret, 11503) }, { boss(101) }, { boss(-1) }, { boss(0 / 0) }, { boss(5, 0) }, { boss(5, secret) }, {}, { 5 } }) do
     assert(#pull(start + 500, 0, units) == 0, i)
   end
+  -- Each one says why in the local log, without a value the game hides or a creature name.
+  for _, row in ipairs({ { { boss(secret) }, "health hidden" }, { { boss(50), boss(secret, 11503) }, "health hidden" },
+    { { boss(101) }, "health out of range" }, { { boss(5, secret) }, "creature hidden" }, { {}, "empty list" }, { { 5 }, "boss out of range" },
+    { secret, "list hidden" }, { nil, "list nil" } }) do
+    pull(start + 500, 0, row[1])
+    local text = table.concat(lines, "\n")
+    assert(text:find('"err":"no_row"', 1, true) and text:find('"kind":"bossHealth"', 1, true) and text:find('"reason":"' .. row[2] .. '"', 1, true), row[2] .. text)
+    assert(not text:find("Private", 1, true))
+  end
+  pull(start + 500, 1, { boss(0) }); assert(not table.concat(lines, "\n"):find("no_row", 1, true), "a kill is no missing wipe")
   assert(#pull(start + 500, 0, nil) == 0 and #pull(start + 500, 0, secret) == 0 and #pull(start + 500, 1, { boss(0) }) == 0)
   -- Outside a dungeon or raid there is no fight to match.
   local inside = GetInstanceInfo
@@ -4797,6 +4826,126 @@ if fights then
   for _, value in ipairs(fights.switches) do assert(not (value and china), "LoggingCombat(true) in China") end
   assert((ForeverLinkDB.last.player.body:find('"members"', 1, true) == nil) == china, "group members")
   assert(ForeverLinkDB.last.player.body:find('"size":3', 1, true), "group size")
+end
+if scenario == "bag-layout" then
+  Enum = {BagIndex = {ReagentBag = 5, CharacterBankTab_1 = 6, CharacterBankTab_2 = 7}, BankType = {Character = 0}}
+  local bags = {[0] = {[1] = {2589, 20}, [3] = {2589, 5}, [16] = {6948, 1}}, [2] = {}, [5] = {[2] = {8831, 7}},
+    [6] = {[1] = {2589, 200}, [98] = {13463, 3}}, [7] = {[4] = {77001, 1}}}
+  local sizes, combat, slotReads = {[0] = 16, [2] = 14, [5] = 12, [6] = 98, [7] = 98}, false, 0
+  C_Bank = {CanViewBank = function() return true end, FetchPurchasedBankTabIDs = function() return {6, 7} end}
+  C_Container = {
+    GetContainerNumSlots = function(bag) return sizes[bag] or 0 end,
+    GetContainerItemInfo = function(bag, slot)
+      slotReads = slotReads + 1
+      local row = bags[bag] and bags[bag][slot]
+      return row and {itemID = row[1], stackCount = row[2]}
+    end,
+    GetContainerNumFreeSlots = function(bag)
+      local used = 0
+      for _ in pairs(bags[bag] or {}) do used = used + 1 end
+      return (sizes[bag] or 0) - used, 0
+    end,
+  }
+  function InCombatLockdown() return combat end
+  if arg[3] == "full" then
+    -- Every slot holds another item. Backpack, four 18-slot bags, a 36-slot reagent bag and nine 98-slot bank tabs.
+    sizes = {[0] = 16, [5] = 36}
+    for bag = 1, 4 do sizes[bag] = 18 end
+    for i = 1, 9 do Enum.BagIndex["CharacterBankTab_" .. i], sizes[5 + i] = 5 + i, 98 end
+    C_Bank.FetchPurchasedBankTabIDs = function() return {6, 7, 8, 9, 10, 11, 12, 13, 14} end
+    for bag, size in pairs(sizes) do
+      bags[bag] = {}
+      for slot = 1, size do bags[bag][slot] = {184000 + bag * 100 + slot, 200} end
+    end
+  end
+  local s = ledgerSession("bagLayout")
+  s.login()
+  local function tick(seconds) now = now + seconds; s.ticks[1](); drain() end
+  local function moved() fire("BAG_UPDATE_DELAYED"); drain() end
+  tick(15)
+  if arg[3] then fire("BANKFRAME_OPENED"); drain(); tick(15); fire("BANKFRAME_CLOSED"); s.capture(); return end
+  assert(#s.sent() == 1 and s.sent()[1] == '{"slots":"0:2589x20,,2589x5,,,,,,,,,,,,,6948;2:;5:,8831x7"}', tostring(s.sent()[1]))
+  assert(#s.sent("bankLayout") == 0, "a closed bank has no layout")
+  -- Sorting: the totals stay the same, so only the layout can tell. Many events make one record.
+  local native = ForeverLinkDB.last.bags
+  local before = slotReads
+  for slot = 4, 12 do bags[0][slot], bags[0][slot - 1] = bags[0][slot - 1], nil; moved(); tick(15) end
+  assert(#s.sent() == 1, "a new layout within five minutes")
+  assert(ForeverLinkDB.last.bags == native, "sorting is not a new bag total")
+  assert(slotReads - before == 9 * 42, "the layout must not read the slots again")
+  tick(300)
+  assert(#s.sent() == 2 and s.sent()[2]:find('"0:2589x20,,,,,,,,,,,2589x5,,,,6948;', 1, true), tostring(s.sent()[2]))
+  for _ = 1, 40 do moved(); tick(15) end
+  assert(#s.sent() == 2, "sent without a change")
+  -- Looting for an hour: at most one record every five minutes.
+  for i = 1, 240 do bags[2][1] = {2592, i}; moved(); tick(15) end
+  local hour = #s.sent() - 2
+  assert(hour >= 10 and hour <= 13, "records in an hour of looting: " .. hour)
+  -- In combat nothing is written. The last contents go out at logout.
+  tick(300)
+  local count = #s.sent()
+  combat = true
+  bags[2][1] = {2592, 999}; moved(); tick(600)
+  assert(#s.sent() == count, "written in combat")
+  fire("PLAYER_LOGOUT")
+  assert(#s.sent() == count + 1 and s.sent()[count + 1]:find("2592x999", 1, true), "logout lost the last layout")
+  fire("PLAYER_LOGOUT"); assert(#s.sent() == count + 1)
+  -- The bank: read while it is open, also sent when it closes before the next tick.
+  combat = false
+  s.login(); fire("BANKFRAME_OPENED"); drain(); fire("BANKFRAME_CLOSED"); tick(15)
+  local bank = s.sent("bankLayout")
+  assert(#bank == 1 and bank[1] == '{"slots":"6:2589x200,' .. string.rep(",", 96) .. '13463x3;7:,,,77001"}', tostring(bank[1]))
+  -- An item whose ID the client has not loaded makes the layout unknown. The old one stays.
+  local info = C_Container.GetContainerItemInfo
+  C_Container.GetContainerItemInfo = function(bag, slot) if bag == 0 and slot == 2 then return {stackCount = 1} end return info(bag, slot) end
+  bags[2][1] = {2592, 5}; moved(); count = #s.sent(); tick(400)
+  assert(#s.sent() == count, "sent a layout with an unreadable slot")
+  return
+end
+if hand then
+  addon.notice = function(key) hand.notices[#hand.notices + 1] = key end
+  local function visit(place) hand.place = place; fire("PLAYER_ENTERING_WORLD", false, false); drain() end
+  -- A new session has only what the client saved.
+  local function relog()
+    fire("PLAYER_LOGOUT")
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, hand.on, LoggingCombat = {}, false, hand.client
+    assert(loadfile(path))("ForeverLink", addon)
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  end
+  drain()
+  if arg[3] == "cn" then
+    hand.slash(); hand.slash(); visit("raid"); hand.slash(); hand.slash(); visit("none"); relog(); visit("party")
+    assert(#hand.calls == 4 and not hand.on and #hand.notices == 0, "the addon touched combat logging in China")
+    return
+  end
+  visit("raid"); assert(hand.on, "logging is on by default in a raid")
+  visit("none"); assert(not hand.on and not ForeverLinkDB.combatStopped, "the addon's own switch counted as a manual off")
+  -- On and off by hand in the open world, then a dungeon.
+  hand.slash(); hand.slash()
+  assert(not hand.on and ForeverLinkDB.combatStopped, "a manual off outside an instance was not remembered")
+  visit("party"); assert(not hand.on, "a manual off outside was overridden in the next dungeon")
+  visit("none"); relog(); visit("party"); assert(not hand.on, "a manual off outside was forgotten in the next session")
+  assert(#hand.notices == 1 and hand.notices[1] == "logOff", "say once that logging stays off")
+  -- On by hand clears it, and that log belongs to the player until they stop it.
+  hand.slash(); assert(hand.on and not ForeverLinkDB.combatStopped, "turning it on by hand did not clear the manual off")
+  visit("none"); assert(hand.on, "stopped the log that the player started")
+  hand.on = false; visit("raid"); assert(hand.on, "logging did not resume by default")
+  -- Off by hand inside is in the saved table at once, not at the next loading screen.
+  hand.slash(); assert(ForeverLinkDB.combatStopped and not ForeverLinkDB.combatOwned, "a manual off inside waits for the next check")
+  addon.combatLogEnabled(true); drain()
+  assert(hand.on and not ForeverLinkDB.combatStopped, "the setting did not clear the manual off")
+  -- Another addon that stops its own log outside is not the player.
+  visit("none"); hand.caller = "OtherLogger/Core.lua"
+  LoggingCombat(true); LoggingCombat(false)
+  assert(not ForeverLinkDB.combatStopped, "another addon's switch counted as the player's")
+  visit("raid"); assert(hand.on)
+  -- Without the option there is nothing to remember, and no line about it.
+  hand.caller = "Blizzard_ChatFrameBase/Shared/SlashCommands.lua"
+  addon.combatLogEnabled(false); hand.notices = {}
+  LoggingCombat(true); LoggingCombat(false)
+  assert(#hand.notices == 0 and not ForeverLinkDB.combatStopped)
+  return
 end
 if scenario == "combat-log" then
   -- The client allows five calls in ten seconds, over every addon, and answers nil above that.

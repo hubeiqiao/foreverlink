@@ -77,6 +77,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
       const liveSource = (c?.sections?.[kind]?.source || 'ForeverLink') + '/' + kind
       put(capture.src, capture.as_of, capture.src === liveSource ? freshness(kind) : {})
     }
+    if (capture?.places?.src) put(capture.places.src, capture.places.as_of)
   }
   if (sectionOnly && out.hearthstone?.src) put(out.hearthstone.src, out.hearthstone.as_of)
   if (sectionOnly && out.location?.src) put(out.location.src, out.location.as_of)

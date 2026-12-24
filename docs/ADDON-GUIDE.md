@@ -58,7 +58,7 @@ It does not record chat text, macro text, mail text or subjects, other players' 
 ### What the addon changes in your client
 
 - **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
-- **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. On China realms the addon never turns the log on and records nothing about other players.
+- **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. From 0.4.69, turning the log off with `/combatlog` anywhere is remembered as well, until you turn it on with `/combatlog` or in `/flk settings`. The game saves this at logout or `/reload`, so a crash before then loses it. On China realms the addon never turns the log on and records nothing about other players.
 - **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. `/flk pad` changes the count.
 
 ## How the companion gets it

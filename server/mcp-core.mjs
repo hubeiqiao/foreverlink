@@ -6,6 +6,7 @@ import {characterCard} from './character-card.mjs'
 import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
+import {keepBankLayout} from './bag-layout.mjs'
 import {mergeGuildBank} from './guild-bank.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindEnchantPrices, cheapestPerEffect, enchantBudget} from './enchant-options.mjs'
@@ -140,6 +141,7 @@ export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previo
     restoreLocalGearAdvice(c)
     const sections = c?.sections || {}
     mergeBank(sections, previous?.characters?.[id]?.sections?.bank)
+    keepBankLayout(sections, previous?.characters?.[id]?.sections?.bankLayout)
     mergeGuildBank(sections, previous?.characters?.[id]?.sections?.guildbank)
     // Addons up to 0.4.55 could send an empty list from a window that had not loaded. Keep the last good one.
     for (const [name, row] of Object.entries(c?.recipes ?? {})) {

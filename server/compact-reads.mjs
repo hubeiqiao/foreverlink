@@ -1,8 +1,9 @@
-import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, mailboxCapture, nameSuggestionWhy, sectionFreshness} from './live-tools.mjs'
+import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventoryStamp, latestItemQuote, loadedAddonVersion, mailboxCapture, nameSuggestionWhy, sectionFreshness} from './live-tools.mjs'
 import {gearIdentity} from './gear-tools.mjs'
 import {guildBankCount} from './guild-bank.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
-import {statNeeds} from './character-panels.mjs'
+import {statNeeds, unread} from './character-panels.mjs'
+import {itemPlaces, LAYOUT_ADDON, placeText, readLayout} from './bag-layout.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
 const normalized = value => typeof value === 'string' ? value.trim().toLowerCase() : ''
@@ -55,6 +56,25 @@ export function selectedStat(stat, current, saved, snapshot, armory, confirmedAt
     why: 'No observation of this stat.', ...(statNeeds(current, stat) ? {needs: statNeeds(current, stat)} : {})}
 }
 
+// Where each listed item is. The slots have a clock of their own, so an item whose total differs gets no place.
+export function itemSlots(kind, liveChar, held) {
+  const key = kind === 'bank' ? 'bankLayout' : 'bagLayout', section = liveChar?.sections?.[key]
+  const rows = readLayout(section?.data?.slots)
+  if (!rows) {
+    const version = loadedAddonVersion(liveChar)
+    const old = !version || version.localeCompare(LAYOUT_ADDON, 'en', {numeric: true}) < 0
+    return {places: liveChar?.unavailable?.[key] ? {status: 'unknown', why: 'The addon found more here than it can send.'}
+      : unread(old ? `ForeverLink addon ${LAYOUT_ADDON}+ (update the addon, then /reload)`
+        : kind === 'bank' ? 'one visit to the bank' : 'the first read, within a minute of login, outside combat')}
+  }
+  const found = itemPlaces(kind, rows)
+  const moved = [...held].some(([id, count]) => found.get(id)?.count !== count) || [...found.keys()].some(id => !held.has(id))
+  return {of: id => found.get(id)?.count === held.get(id) ? {where: placeText(found.get(id))} : {},
+    places: {status: moved ? 'partial' : 'known', src: (section.source || 'ForeverLink') + '/' + key, as_of: iso(section.eventTime),
+      note: (moved ? 'An item without where changed after its slot was read. ' : '') + (kind === 'bank' ? 'As the bank was when last read.'
+        : 'The addon sends slots at most every 5 minutes, so a newer move can be missing.')}}
+}
+
 export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const char = snapshot?.characters?.find(row => row.id === args.id)
   const current = live?.characters?.[args.id]
@@ -84,6 +104,15 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   if (captureMail?.uncertain) mail.note = 'Reopen mailbox to verify stock.'
   const cod = captureMail?.items.get(item)?.cod
   if (cod) mail.codExcluded = cod
+  // Which slot, for a location that holds the item. What is missing is said once, not for each location.
+  let places
+  for (const [kind, row, capture] of [['bags', bags, captureBags], ['bank', bank, captureBank]]) {
+    if (!(row.count > 0)) continue
+    const slots = itemSlots(kind, current, capture.counts), where = slots.of?.(item).where
+    if (where) Object.assign(row, {where, whereAsOf: slots.places.as_of})
+    else places ??= slots.of ? {why: 'The count changed after its slot was read.'}
+      : slots.places.needs ? {needs: slots.places.needs} : {why: slots.places.why}
+  }
   const owned = [bags.count, bank.count, mail.count].filter(count => count !== null)
   const observedTotal = owned.length ? owned.reduce((total, count) => total + count, 0) : null
   const guildbank = guildBankCount(current?.sections?.guildbank, item, now)
@@ -94,5 +123,5 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
     : own ?? {copper: null, src: null, as_of: null}
   const status = !owned.length ? 'unknown' : owned.length < 3 || captureMail?.uncertain || captureBank?.partial ? 'partial' : 'known'
   return {status, item, ...catalog.provenance(item), name: name(item) ?? (!/^\d+$/.test(term) ? safeName(args.item) : null),
-    ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, ...(guildbank ? {guildbank} : {}), quote}
+    ...gearIdentity(snapshot, char, current, db, item), observedTotal, bags, bank, mail, ...(places ? {places} : {}), ...(guildbank ? {guildbank} : {}), quote}
 }
