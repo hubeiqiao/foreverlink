@@ -316,7 +316,17 @@ test('incompatible new selectors get a correction and cached ignored arguments s
   assert.deepEqual(filled.data.ignoredArguments, ['days', 'offset', 'house'])
   const {ignoredArguments, ...counted} = filled.data
   assert.deepEqual(counted, (await invoke(call, 'economy', inventory('2453'))).data)
-  assert.equal((await (await call('economy', {...cash, days: 7})).json()).error?.code, -32602)
+  // The other compact reads treat filled-in defaults the same way and answer as if they were not sent.
+  for (const [tool, args, extra] of [
+    ['economy', cash, {days: 7, offset: 0}],
+    ['economy', craft('Greater Fire Protection Potion'), {days: 7, offset: 0, house: 'faction'}],
+    ['readiness', {view: 'raid', focus: 'hit'}, {offset: 0}],
+    ['character', stat, {offset: 0}],
+  ]) {
+    const {ignoredArguments, ...answer} = (await invoke(call, tool, {...args, ...extra})).data
+    assert.deepEqual(ignoredArguments, Object.keys(extra), tool + ' ' + args.view)
+    assert.deepEqual(answer, (await invoke(call, tool, args)).data)
+  }
   const cached = await invoke(call, 'economy', {view: 'wealth', item: '2453'})
   assert.deepEqual(cached.data, (await invoke(call, 'economy', {view: 'wealth'})).data)
   const oldCraft = await invoke(call, 'economy', {view: 'craft', item: '13457'})

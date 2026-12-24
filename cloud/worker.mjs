@@ -801,7 +801,7 @@ async function armoryLookup(req, env, url, input, transaction, lang, renderConse
   if (result.status === 'not_found') return renderConsent(NOT_FOUND + ' Check the spelling and region.', 404, undefined, undefined, input)
   if (result.status !== 'known') return renderConsent('The Armory could not be reached. Try again in a few minutes.', 503, undefined, undefined, input)
   const account = random(16)
-  if (!await accountStub(env, account).armoryPending({link, attemptAt: Date.now(), result})) {
+  if (!await accountStub(env, account).armoryPending({link, attemptAt: Date.now(), readAt: Date.now(), result})) {
     return renderConsent('Try again in a few minutes.', 503, undefined, undefined, input)
   }
   const {level, class: job} = result.data

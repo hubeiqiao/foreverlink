@@ -254,6 +254,18 @@ export function migrateArmoryRecord(value) {
 
 const ARMORY_KEEP_MS = 30 * 86400_000
 
+// Blizzard's data is kept 30 days at most. The link stays, so the next question reads the page again.
+// expires is the first millisecond at which the stored page must go. as_of is the day Blizzard last updated the
+// character, so it can be long before the read; records from before readAt have only that date.
+export function expireArmory(value, now) {
+  if (!value?.result) return {value, expires: Infinity}
+  const updated = Date.parse(value.result.as_of)
+  const at = value.readAt ?? (Number.isFinite(updated) ? updated : value.attemptAt)
+  if (!Number.isFinite(at)) return {value, expires: Infinity}
+  const expires = at + ARMORY_KEEP_MS + 1
+  return now < expires ? {value, expires} : {value: {...value, result: null}, expires: Infinity}
+}
+
 // The linked character has a stored result. A separate timestamp limits public lookups of other characters.
 export class ArmoryCache {
   #store
@@ -280,10 +292,7 @@ export class ArmoryCache {
   async #raw() {
     const value = await this.#store.read()
     if (!record(value)) return null
-    const current = migrateArmoryRecord(value)
-    // Blizzard's data is kept 30 days at most. The link stays, so the next question reads the page again.
-    const at = Date.parse(current.result?.as_of)
-    const kept = Number.isFinite(at) && this.#now() - at > ARMORY_KEEP_MS ? {...current, result: null} : current
+    const kept = expireArmory(migrateArmoryRecord(value), this.#now()).value
     if (kept !== value) await this.#store.write(kept)
     return kept
   }
@@ -302,6 +311,9 @@ export class ArmoryCache {
       }
       return result
     }
+    // peek never reads the page, so a deleted copy must not look like a wait that ends by itself.
+    if (!((saved.attemptAt ?? 0) + ARMORY_WINDOW_MS > this.#now())) return {status: 'unavailable',
+      reason: 'No saved copy of the public Armory page. Call character with view armory to read it now.'}
     return {status: 'unavailable', retry_after: new Date((saved.attemptAt ?? 0) + ARMORY_WINDOW_MS).toISOString(),
       reason: 'The Armory is read at most once every 30 minutes per account. Ask again after retry_after.'}
   }
@@ -361,7 +373,7 @@ export class ArmoryCache {
         return this.#view(kept)
       }
       const {error, ...rest} = saved
-      const updated = {...rest, result: fresh}
+      const updated = {...rest, result: fresh, readAt: this.#now()}
       await this.#store.write(updated)
       return this.#view(updated)
     })

@@ -84,6 +84,9 @@ function summary(seen, observed) {
 }
 
 const scanStep = 'Run a full scan in the auction house, then close the auction house window.'
+// The addon reads the game's own full scan list, whichever addon asked for it. Page-by-page scans never fill that list.
+const otherScanner = 'Another auction addon also works if it uses the game\'s full scan, with ForeverLink addon 0.4.32 or later. ' +
+  'If its scans do not arrive, scan with Auctionator.'
 const alternateScan = 'In Auctionator\'s options under Advanced, turn on "Use alternate slower scan mode by default" (默认使用较慢的备用扫描模式)'
 const depthStep = 'The last scan was Auctionator\'s quick scan, which has only the lowest price and total quantity. For the quantity at each price: ' +
   alternateScan + ', run a full scan, then close the auction house window.'
@@ -150,7 +153,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       : `If ${install} is not installed, install it. Enable it, then /reload.`})
     const evidence = addon === 'Auctionator' && auctionatorLoaded(current) === false ? 'It was not loaded at the last login.'
       : char ? 'No data from it was found.' : 'It is not known whether you have it.'
-    return `Needs the ${label} addon, installed and enabled. ${evidence}`
+    return `Needs the ${label} addon, installed and enabled. ${evidence}` + (addon === 'Auctionator' && step ? ' ' + otherScanner : '')
   }
   function needHelper() {
     if (!hints.length) hints.push({addon: 'ForeverLink', action: 'install', url: 'https://wowforeverlink.com', step: helperSetup,

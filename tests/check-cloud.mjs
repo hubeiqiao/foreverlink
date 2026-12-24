@@ -273,6 +273,15 @@ const options = {
           return this.ctx.storage.getAlarm()
         }
         async runRetention() { await this.alarm(); return this.ctx.storage.getAlarm() }
+        async fixtureArmoryRetention(now) {
+          const epoch = Date.now
+          try {
+            Date.now = () => now
+            const next = await this.runRetention()
+            const row = this.ctx.storage.sql.exec("SELECT v FROM live WHERE k GLOB 'a*'").toArray().map(r => r.v).join('')
+            return {next, armory: JSON.parse(row)}
+          } finally { Date.now = epoch }
+        }
         async fixtureRaidRetention(now) {
           const epoch = Date.now
           try {
@@ -4741,7 +4750,10 @@ await test('Armory-only accounts survive onboarding, expire after 90 idle days a
   assert.equal((await (await f.mcp(kept.tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'armory'}})).json())
     .result.structuredContent.status, 'known')
   await keptStub.expire('account', {pairedAt: now - 90 * day - 1})
-  const next = await keptStub.runRetention()
+  const page = await keptStub.runRetention()
+  assert.ok(page >= now + 30 * day - 1000 && page < now + 31 * day, 'wakes to delete the Armory page: ' + new Date(page).toISOString())
+  const {next, armory} = await keptStub.fixtureArmoryRetention(page)
+  assert.deepEqual([armory.result, armory.link?.slug], [null, 'testy-fixturewood'])
   assert.ok(next >= before + 90 * day - 1000, 'a successful tool call extends retention')
 
   const idle = await armorySignIn(f, client, 'Idle Fixturewood')
@@ -6482,6 +6494,23 @@ await test('history keys in the companion\'s own shapes are stored, and a 20-mem
   assert.deepEqual(after.rows, [], 'expired group physically deleted without another upload')
   assert.equal(after.daily, 0)
   assert.ok(after.next > expires + 70 * day, 'account idle deadline survives group expiry')
+}))
+
+await test('a stored Armory page is deleted after 30 days although the player never asks again', () => runtime(async f => {
+  const owner = await f.signUp()
+  await f.link(owner, await (await f.register(callbacks[0])).json())
+  assert.equal((await f.put('/snapshot', owner.upload_token, fixtures.a)).status, 204)
+  const stub = await f.account(owner.account_id)
+  const read = Date.now() - 20 * day
+  const link = {region: 'us', slug: 'testy-fixturewood'}
+  await stub.seedLinkedProfile({link, attemptAt: read, result: {status: 'known', as_of: new Date(read).toISOString()}})
+  const expires = read + 30 * day + 1
+  assert.equal(await stub.runRetention(), expires, 'wake for the Armory page before the idle deadline')
+  const early = await stub.fixtureArmoryRetention(expires - 1)
+  assert.equal(early.armory.result.status, 'known')
+  const after = await stub.fixtureArmoryRetention(expires)
+  assert.deepEqual([after.armory.result, after.armory.link], [null, link])
+  assert.ok(after.next > expires + 30 * day, 'the account itself keeps its idle deadline')
 }))
 
 await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {

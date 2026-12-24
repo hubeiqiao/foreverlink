@@ -179,8 +179,8 @@ const compactArguments = {
 const lower = text => text[0].toLowerCase() + text.slice(1)
 const recipeHelp = 'Put the exact recipe name or recipe ID in a string, for example "recipe":"19795".'
 
-// Clients fill the grouped economy schema with defaults (days, offset, house and so on). An inventory
-// count reads only the item, so those are ignored and reported rather than refused.
+// Clients fill the grouped schemas with defaults (days, offset, house and so on). A compact read uses only
+// its own arguments, so the others are ignored and reported in ignoredArguments rather than refused.
 export function ignoredCompactArguments(name, args) {
   const kind = compactView(name, args)
   if (!kind) return []
@@ -201,7 +201,8 @@ export function compactArgumentError(name, args) {
     return null
   }
   const extra = ignoredCompactArguments(name, args)
-  if (extra.length && kind !== 'inventory') {
+  // An item or another character's name says that the client wanted something else, so no answer replaces it.
+  if (extra.some(key => key === 'item' || key === 'armory')) {
     const allowed = ['view', 'id', 'lang', ...compactArguments[kind]]
     const example = extra.includes('item') ? 'inventory' : kind
     return `Unsupported argument for ${kind}. Allowed arguments: ${allowed.join(', ')}. ` + correction(example)
