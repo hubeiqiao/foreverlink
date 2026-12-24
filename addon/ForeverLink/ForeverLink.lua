@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.66"
+local VERSION = "0.4.67"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -221,6 +221,9 @@ local supplementFields = {
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
+  bossHealth = {"file", "since", "rows"},
+  timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
+  lootLedger = {"file", "since", "rows", "names", "skipped"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
@@ -308,7 +311,8 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   skills = 6, statsSheet = 2, rep = 4, currencies = 10, spellbook = 24, barExtras = 4,
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
-  lockoutDetail = 6, auctionBids = 10}
+  lockoutDetail = 6, auctionBids = 10,
+  bossHealth = 4, timeLedger = 8, lootLedger = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -321,7 +325,7 @@ local function supplement(kind, payload, now, targets)
     packSupplement(key, extra)
     if not next(extra) then return end
   elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice"
-    and key ~= "ledgerDays" and key ~= "guideStep" then
+    and key ~= "ledgerDays" and key ~= "guideStep" and key ~= "lootLedger" then
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
@@ -332,6 +336,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
+    or key == "bossHealth" or key == "timeLedger" or key == "lootLedger"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -4785,6 +4790,424 @@ frame.readStatistics = function()
   supplement("statistics", payload, time(), activeSinks())
 end
 
+-- Small histories in this character's own saved file. A copied folder brings another character's file along, so each one
+-- names its owner. The name stays in the file: supplementFields lists what leaves it. The random file number does leave it:
+-- another computer or a deleted file counts from zero, and the server must add those counts, not compare them.
+function frame.history(key)
+  local saved, who = chardb[key], characterKey()
+  if type(saved) ~= "table" or saved.owner ~= who or type(saved.rows) ~= "table" or type(saved.since) ~= "number"
+    or type(saved.file) ~= "number" then
+    saved = { owner = who, file = math.random(1, 2^31 - 1), since = time(), rows = {} }
+    chardb[key] = saved
+  end
+  return saved
+end
+
+function frame.sendHistory(key, payload)
+  local body = json(payload)
+  if lastHash[key] == body then return end
+  lastHash[key] = body
+  supplement(key, payload, time(), activeSinks())
+end
+
+-- How much health each boss had left at a wipe. The newest 40 pulls travel together, so several wipes
+-- between two uploads all arrive. Without a pull there is no row, never a zero.
+function frame.bossHealth(id, difficulty, units)
+  local saved = frame.history("bossHealth")
+  local rows = saved.rows
+  if id then
+    if type(units) ~= "table" or api(issecretvalue, units) or not itemNumber(id, 0, 2^31) or not itemNumber(difficulty, -1, 1000) then return end
+    local row = { time(), id, difficulty }
+    for i, unit in ipairs(units) do
+      local creature = type(unit) == "table" and itemNumber(unit.creatureID, 0, 2^31)
+      local left = creature and itemNumber(unit.remainingHealthPercent, -0.001, 100.001)
+      -- One unreadable boss would make the pull look better than it was.
+      if not left or i > 8 then return end
+      left = math.floor(left * 10 + 0.5) / 10
+      if left == 0 and unit.remainingHealthPercent > 0 then left = 0.1 end
+      row[#row + 1], row[#row + 2] = creature, left
+    end
+    if not row[4] then return end
+    rows[#rows + 1] = table.concat(row, ",")
+  end
+  while #rows > 40 or #table.concat(rows, ";") > 3000 do table.remove(rows, 1) end
+  if rows[1] then frame.sendHistory("bossHealth", { file = saved.file, since = saved.since, rows = table.concat(rows, ";") }) end
+end
+
+-- Time ledger: online time, experience and gold per hour, zone and level, from the 15-second ticker. The tick only adds up
+-- numbers. Text is built outside combat, at most every ten minutes. What the client does not tell stays nil, never 0.
+frame.goldSources = { "quest", "loot", "vendorIn", "vendorOut", "mailIn", "mailOut", "auction", "net" }
+function frame.ledgerNow()
+  return itemNumber(api(GetServerTime), 1e9, 1e11) or time()
+end
+
+function frame.ledgerGold(source, copper)
+  local day, days = math.floor(frame.ledgerNow() / 86400), frame.history("timeLedger")
+  days.gold = days.gold or {}
+  days = days.gold
+  local row = days[#days]
+  if not row or row.day ~= day then
+    row = nil
+    for _, old in ipairs(days) do if old.day == day then row = old end end
+    if not row then row = { day = day }; days[#days + 1] = row end
+  end
+  row[source] = (row[source] or 0) + copper
+  row.changes = (row.changes or 0) + 1
+end
+
+-- Read at every change, so that a change belongs to the window that is open.
+function frame.ledgerMoney(tick)
+  local state = frame.ledger
+  if not state then return end
+  local money, before = itemNumber(api(GetMoney), -1, 2^53), state.money
+  if money == 0 and frame.leaving then return end
+  if money == 0 and not before then
+    -- After login the purse can read 0 before it is loaded. Two ticks in a row confirm that it is empty.
+    if tick then state.zeroTicks = (state.zeroTicks or 0) + 1 end
+    if (state.zeroTicks or 0) < 2 then return end
+  end
+  state.money = money
+  if not (money and before) or money == before then return end
+  local change, window = money - before, frame.moneyWindow
+  state.gold = state.gold + change
+  frame.ledgerGold("net", change)
+  if window == "auction" then frame.ledgerGold(window, change)
+  elseif window then frame.ledgerGold(window .. (change > 0 and "In" or "Out"), change) end
+end
+
+function frame.ledgerQuest(id, xp, copper)
+  local state = frame.ledger
+  id, xp, copper = itemNumber(id, 0, 2^31), itemNumber(xp, -1, 2^31), itemNumber(copper, -1, 2^31)
+  if not (state and id) then return end
+  local saved = frame.history("timeLedger")
+  saved.quests = saved.quests or {}
+  table.insert(saved.quests, { id = id, at = frame.ledgerNow(), xp = xp, copper = copper })
+  while #saved.quests > 40 do table.remove(saved.quests, 1) end
+  if copper and copper > 0 then frame.ledgerGold("quest", copper) end
+  state.quest, state.questTicks = state.quest + (xp or 0), 0
+end
+
+function frame.ledgerTick()
+  local clock, at = itemNumber(api(GetTime), -1, 2^53), frame.ledgerNow()
+  local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
+  if not (clock and level) then return end
+  local xp, xpMax = itemNumber(api(UnitXP, "player"), -1, 2^31), itemNumber(api(UnitXPMax, "player"), 0, 2^31)
+  if not (xp and xpMax) or level >= 60 then xp, xpMax = nil, nil end
+  -- The client returns nil without a rested bonus, so only a readable answer counts.
+  local rested
+  if type(GetXPExhaustion) == "function" then
+    local ok, bonus = pcall(GetXPExhaustion)
+    if ok and not api(issecretvalue, bonus) then rested = type(bonus) == "number" and bonus > 0 end
+  end
+  local state, saved = frame.ledger, frame.history("timeLedger")
+  if not state then
+    -- Changes while logged out, such as another computer, are not gains of this session.
+    if saved.level ~= level then saved.level, saved.levelTime = level, nil end
+    frame.ledger = { clock = clock, level = level, xp = xp, xpMax = xpMax, rested = rested, gold = 0, quest = 0, questTicks = 0 }
+    frame.ledger.money = itemNumber(api(GetMoney), 0, 2^53)
+    frame.ledgerDue = clock + 600
+    return
+  end
+  frame.ledgerMoney(true)
+  -- A loading screen or a sleeping computer stops the ticker. That gap is not play time.
+  local seconds = math.max(0, math.min(clock - state.clock, 60))
+  state.clock = clock
+  local rowLevel, before, gained, waiting = state.level, state.level, nil, false
+  local patience = (state.waited or 0) >= 2
+  if level == before then
+    if xp and not state.xp then gained = 0
+    elseif xp and xpMax == state.xpMax and xp >= state.xp then gained = xp - state.xp
+    elseif xp and patience then gained = 0
+    elseif xp then waiting = true end
+  elseif level == before + 1 then
+    if xp and state.xp and xpMax == state.xpMax and not patience then waiting = true
+    elseif state.xp and (xp or level >= 60) then gained = math.max(0, state.xpMax - state.xp + (xp or 0)) end
+  end
+  if waiting then
+    -- The client changes level and experience at slightly different moments. Wait until both fit.
+    state.waited = (state.waited or 0) + 1
+    level, xp, xpMax, gained = state.level, state.xp, state.xpMax, 0
+  else state.waited = nil end
+  -- Several levels between two reads: the levels are certain, the experience is not.
+  local levelled = level > before and level - before <= 5
+  local place = lastPos and (lastPos.instanceID and "i" .. lastPos.instanceID or lastPos.mapID and "m" .. lastPos.mapID) or "?"
+  local hour = math.floor(at / 3600)
+  -- Time without a readable value gets its own row, so it cannot make another row look slow.
+  local key = table.concat({ hour, place, rowLevel, gained and "x" or "", state.money and "g" or "" }, ":")
+  local row = saved.rows[#saved.rows]
+  if not row or row.key ~= key then
+    row = nil
+    for _, old in ipairs(saved.rows) do if old.key == key then row = old end end
+    if not row then
+      row = { key = key, hour = hour, place = place, level = rowLevel, active = 0, xp = gained and 0, rested = gained and rested ~= nil and 0 or nil,
+        quest = gained and 0, gold = state.money and 0 or nil }
+      saved.rows[#saved.rows + 1] = row
+    end
+  end
+  saved.places = saved.places or {}
+  local name = place ~= "?" and boundedText(lastPos.instanceID and lastPos.instance or lastPos.map or lastPos.zone, 40)
+  if name then saved.places[place] = name:gsub("[|;,\"\\%c]", " ") end
+  local afk = api(UnitIsAFK, "player")
+  if api(issecretvalue, afk) or type(afk) ~= "boolean" then afk = nil end
+  if afk == nil then row.active = row.active + seconds
+  else
+    row.afk = (row.afk or 0) + (afk and seconds or 0)
+    row.active = row.active + (afk and 0 or seconds)
+  end
+  if gained then
+    row.xp = row.xp + gained
+    -- The rested bonus applies to kills, never to quests.
+    local quest = math.min(gained, state.quest)
+    row.quest, state.quest = row.quest + quest, state.quest - quest
+    if row.rested and state.rested ~= nil then row.rested = row.rested + (state.rested and gained - quest or 0) else row.rested = nil end
+  end
+  -- Experience can arrive a moment after the quest event, not a minute later.
+  if not waiting then state.questTicks = state.questTicks + 1 end
+  if state.questTicks > 2 then state.quest = 0 end
+  if row.gold then row.gold = row.gold + state.gold end
+  if not afk or (gained or 0) > 0 or state.gold ~= 0 then state.dirty = true end
+  state.gold = 0
+  if saved.levelTime then saved.levelTime = saved.levelTime + seconds end
+  if levelled then
+    saved.levels = saved.levels or {}
+    for reached = before + 1, level do
+      table.insert(saved.levels, { level = reached, at = at, time = reached == before + 1 and saved.levelTime or nil })
+    end
+    while #saved.levels > 60 do table.remove(saved.levels, 1) end
+    saved.levelTime = 0
+  elseif level ~= state.level then saved.levelTime = nil end
+  saved.level = level
+  state.level, state.xp, state.xpMax, state.rested = level, xp, xpMax, rested
+  if state.dirty and clock >= frame.ledgerDue and not api(InCombatLockdown) then frame.sendLedger() end
+end
+
+function frame.sendLedger()
+  local saved, now = frame.history("timeLedger"), frame.ledgerNow()
+  -- A clock that ran ahead leaves rows from the future. They stay in the file but are not sent, because the
+  -- clock that is wrong can also be the present one.
+  local function past(rows, field, unit)
+    local out = {}
+    for _, row in ipairs(rows or {}) do if row[field] * unit <= now + 3600 then out[#out + 1] = row end end
+    table.sort(out, function(a, b) return a[field] < b[field] end)
+    return out
+  end
+  while #saved.rows > 400 do table.remove(saved.rows, 1) end
+  while saved.gold and #saved.gold > 40 do table.remove(saved.gold, 1) end
+  for i, row in ipairs(saved.rows) do row.order = row.hour + i / 1000 end
+  local sending = past(saved.rows, "order", 3600)
+  for _, row in ipairs(saved.rows) do row.order = nil end
+  local quests, levels, gold = past(saved.quests, "at", 1), past(saved.levels, "at", 1), past(saved.gold, "day", 86400)
+  while #gold > 31 do table.remove(gold, 1) end
+  for i = #sending, 1, -1 do
+    local row = sending[i]
+    if row.active + (row.afk or 0) + (row.xp or 0) == 0 and (row.gold or 0) == 0 then table.remove(sending, i) end
+  end
+  if not sending[1] then return end
+  local payload
+  repeat
+    local first = sending[1].hour
+    local numbers, places, rows = {}, {}, {}
+    local function cells(...)
+      local out = {}
+      for i = 1, select("#", ...) do
+        local value = select(i, ...)
+        out[i] = value and ("%.0f"):format(value) or ""
+      end
+      return table.concat(out, ",")
+    end
+    for _, row in ipairs(sending) do
+      if not numbers[row.place] then
+        places[#places + 1] = row.place .. " " .. (saved.places and saved.places[row.place] or "")
+        numbers[row.place] = #places
+      end
+      rows[#rows + 1] = cells(row.hour - first, numbers[row.place], row.level, row.active, row.afk, row.xp, row.rested, row.quest, row.gold)
+    end
+    payload = { file = saved.file, since = math.min(saved.since, first * 3600 + 3599), first = first, rows = table.concat(rows, ";"), places = table.concat(places, ";") }
+    local function list(rows, make)
+      local out = {}
+      for _, row in ipairs(rows) do out[#out + 1] = make(row) end
+      return out[1] and table.concat(out, ";") or nil
+    end
+    payload.quests = list(quests, function(q) return cells(q.id, q.at - first * 3600, q.xp, q.copper) end)
+    payload.levels = list(levels, function(l) return cells(l.level, l.at - first * 3600, l.time) end)
+    payload.gold = list(gold, function(g)
+      local out = { g.day - math.floor(first / 24) }
+      for i, source in ipairs(frame.goldSources) do out[i + 1] = g[source] or 0 end
+      out[#out + 1] = g.changes or 0
+      return cells(unpack(out))
+    end)
+    local size = 0
+    for _, text in pairs(payload) do size = size + (type(text) == "string" and #text or 10) end
+    local over = size > 7000 and #sending > 1
+    -- Remove a batch at a time: the server already has the old rows.
+    if over then for _ = 1, math.max(1, math.floor(#sending / 20)) do table.remove(sending, 1).drop = true end end
+  until not over
+  local used = {}
+  for i = #saved.rows, 1, -1 do if saved.rows[i].drop then table.remove(saved.rows, i) end end
+  for _, row in ipairs(saved.rows) do used[row.place] = true end
+  for place in pairs(saved.places or {}) do if not used[place] then saved.places[place] = nil end end
+  frame.sendHistory("timeLedger", payload)
+  if frame.ledger then frame.ledger.dirty, frame.ledgerDue = nil, frame.ledger.clock + 600 end
+end
+
+-- Loot by creature: how many of its corpses this player looted, and what was in them. A window counts only when the client
+-- names the corpse of every slot. Corpse IDs stay in the saved file, so that a window opened twice counts once.
+function frame.castName(id)
+  frame.castNames = frame.castNames or {}
+  if frame.castNames[id] == nil then
+    local info = api(C_Spell and C_Spell.GetSpellInfo, id)
+    local name = type(info) == "table" and info.name or api(GetSpellInfo, id)
+    frame.castNames[id] = isPlainString(name) and name ~= "" and name or false
+  end
+  return frame.castNames[id]
+end
+
+-- Skinning, herbs and ore from a corpse, and picking a pocket, open the same window as looting.
+function frame.gatherCast(id)
+  id = itemNumber(id, 0, 2^31)
+  local name = id and frame.castName(id)
+  if not name then return end
+  local kind
+  for _, spell in ipairs({ 8613, 2366, 2575 }) do if name == frame.castName(spell) then kind = "gather" end end
+  if name == frame.castName(921) then kind = "pocket" end
+  frame.gather = kind and { kind = kind, at = api(GetTime) or 0 } or nil
+end
+
+function frame.lootWindow(opened)
+  local slots = itemNumber(api(GetNumLootItems), 0, 1000)
+  if not slots or type(GetLootSourceInfo) ~= "function" then return end
+  local saved = frame.history("lootLedger")
+  saved.seen = saved.seen or {}
+  local known = {}
+  for _, guid in ipairs(saved.seen) do known[guid] = true end
+  local corpses, order, complete, unnamed = {}, {}, true, false
+  for slot = 1, slots do
+    local kind = itemNumber(api(GetLootSlotType, slot), -1, 100)
+    local link = kind == 1 and api(GetLootSlotLink, slot)
+    local item = kind == 1 and isPlainString(link) and itemIDFromLink(link)
+    local result = { pcall(GetLootSourceInfo, slot) }
+    if not kind or kind == 0 or kind == 1 and not item or not result[1] or result[2] == nil then complete = false end
+    if kind ~= 0 and (not result[1] or result[2] == nil) then unnamed = true end
+    if result[1] then
+      for i = 2, #result, 2 do
+        local guid, quantity = result[i], itemNumber(result[i + 1], 0, 1e6)
+        local plain = isPlainString(guid)
+        local npc = plain and (guid:match("^Creature%-") or guid:match("^Vehicle%-")) and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+        if not plain then unnamed = true end
+        if not plain or npc and not quantity then complete = false end
+        if npc then
+          if not corpses[guid] then corpses[guid] = { npc = npc, items = {} }; order[#order + 1] = guid end
+          if kind == 2 then corpses[guid].coins = true end
+          if item and quantity then corpses[guid].items[item] = (corpses[guid].items[item] or 0) + quantity end
+        end
+      end
+    end
+  end
+  -- LOOT_READY and LOOT_OPENED belong to one window until it closes or shows another corpse.
+  local window = frame.window
+  for _, guid in ipairs(order) do if window and not window.corpses[guid] then window = nil end end
+  if not window then
+    local gather = frame.gather
+    -- A cast explains one window only.
+    frame.gather = nil
+    window = { corpses = corpses, gather = gather and (api(GetTime) or 0) - gather.at <= 3 and gather.kind or nil }
+    frame.window = window
+  end
+  if window.gather then
+    -- LOOT_OPENED can find fewer items than LOOT_READY did.
+    for guid, corpse in pairs(corpses) do
+      for item, quantity in pairs(corpse.items) do window.corpses[guid].items[item] = window.corpses[guid].items[item] or quantity end
+    end
+    -- A picked pocket explains the next few seconds only: the kill comes after it.
+    frame.gathered = { corpses = window.corpses, before = window.gather == "pocket" and (api(GetTime) or 0) + 5 or math.huge }
+  end
+  if window.gather or window.decided then return end
+  -- An item can still be loading at LOOT_READY. LOOT_OPENED follows and decides.
+  if not complete and not opened then return end
+  window.decided = true
+  local gathered = frame.gathered and (api(GetTime) or 0) <= frame.gathered.before and frame.gathered.corpses or {}
+  local fresh = {}
+  for _, guid in ipairs(order) do
+    -- Leather or ore left behind opens again without a cast, and a window can close between its two events.
+    local before, leftover = gathered[guid], not corpses[guid].coins
+    for item in pairs(corpses[guid].items) do if not (before and before.items[item]) then leftover = false end end
+    -- Only a corpse that was counted, or left out below, is done with.
+    if not known[guid] and not (before and leftover) then fresh[#fresh + 1] = guid; saved.seen[#saved.seen + 1] = guid end
+  end
+  while #saved.seen > 200 do table.remove(saved.seen, 1) end
+  if not complete then
+    if fresh[1] or unnamed and not order[1] then saved.skipped = (saved.skipped or 0) + 1; frame.lootDirty = true end
+    return
+  end
+  for _, guid in ipairs(fresh) do
+    local corpse = corpses[guid]
+    local row = saved.rows[corpse.npc]
+    if not row then
+      row = { day = math.floor(frame.ledgerNow() / 86400), corpses = 0, grouped = 0, items = {}, kinds = 0 }
+      saved.rows[corpse.npc] = row
+    end
+    saved.order = (saved.order or 0) + 1
+    -- A creature dropped from this file counts from zero when it returns. A later start tells the server. It is a time,
+    -- because a crash brings back an older file, and a number from that file would be used twice.
+    if not row.start then
+      row.start = math.max(frame.ledgerNow(), (saved.lastStart or 0) + 1)
+      saved.lastStart = row.start
+    end
+    row.last, row.corpses = saved.order, row.corpses + 1
+    if api(IsInGroup) then row.grouped = row.grouped + 1 end
+    for item, quantity in pairs(corpse.items) do
+      local drop = row.items[item]
+      if not drop and row.kinds < 60 then drop = { 0, 0 }; row.items[item], row.kinds = drop, row.kinds + 1 end
+      if drop then drop[1], drop[2] = drop[1] + 1, drop[2] + quantity else row.more = true end
+    end
+    for _, unit in ipairs({ "target", "mouseover" }) do
+      if not row.name and isPlainString(api(UnitGUID, unit)) and api(UnitGUID, unit) == guid then
+        local name = boundedText(api(UnitName, unit), 40)
+        row.name = name and name:gsub("[|;,\"\\%c]", " ") or nil
+      end
+    end
+    frame.lootDirty = true
+  end
+end
+
+function frame.sendLoot()
+  if type(GetLootSourceInfo) ~= "function" or type(GetNumLootItems) ~= "function" then
+    -- Say so once per login. Otherwise the answer would wait for a first corpse for ever.
+    if not frame.lootMissing then supplement("lootLedger.unavailable", {}, time(), activeSinks()) end
+    frame.lootMissing = true
+    return
+  end
+  local saved = frame.history("lootLedger")
+  local order = {}
+  for npc in pairs(saved.rows) do order[#order + 1] = npc end
+  table.sort(order, function(a, b) return saved.rows[a].last > saved.rows[b].last end)
+  while #order > 200 do saved.rows[table.remove(order)] = nil end
+  if not order[1] and not saved.skipped then return end
+  local rows, names, size = {}, {}, 0
+  for _, npc in ipairs(order) do
+    local row, items = saved.rows[npc], {}
+    for item in pairs(row.items) do items[#items + 1] = item end
+    table.sort(items)
+    local cells = { npc, row.start, row.day, row.corpses, row.grouped, row.more and 1 or 0 }
+    for _, item in ipairs(items) do
+      cells[#cells + 1], cells[#cells + 2], cells[#cells + 3] = item, row.items[item][1], row.items[item][2]
+    end
+    local text, name = table.concat(cells, ","), row.name and npc .. " " .. row.name
+    size = size + #text + (name and #name or 0) + 2
+    -- The server already has the creatures looted longer ago.
+    if size > 6500 then break end
+    rows[#rows + 1], names[#names + 1] = text, name
+  end
+  frame.sendHistory("lootLedger", { file = saved.file, since = saved.since, skipped = saved.skipped or 0, rows = table.concat(rows, ";"),
+    names = names[1] and table.concat(names, ";") or nil })
+  frame.lootDirty, frame.lootDue = nil, (api(GetTime) or 0) + 600
+end
+
+function frame.lootTick()
+  frame.lootDue = frame.lootDue or (api(GetTime) or 0) + 600
+  if frame.lootDirty and (api(GetTime) or 0) >= frame.lootDue and not api(InCombatLockdown) then frame.sendLoot() end
+end
+
 -- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
 -- that is missing, restricted or of the wrong type drops the whole record, so a partial list is never sent as complete.
 -- Counts the hunter's pets as they change. The GUID only tells two pets with one name apart here and is never sent.
@@ -5604,7 +6027,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
-      "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
+      "MERCHANT_SHOW", "MERCHANT_CLOSED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE", "CRAFT_CLOSE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
@@ -5644,6 +6067,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
       C_Timer.After(8, function() frame.readGuideStep() end)
+      C_Timer.After(8, function() pcall(frame.bossHealth) end)
+      pcall(frame.ledgerTick)
+      pcall(frame.lootTick)
+      C_Timer.After(8, function() pcall(frame.sendLedger); pcall(frame.sendLoot) end)
       -- Two reads per tick, so a login never does them all at once. Lockouts wait for the game's own answer.
       frame.journalStart = time()
       for i, key in ipairs(frame.journalOrder) do
@@ -5652,6 +6079,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.NewTicker(15, function()
         frame.readGuideStep()
         frame.rereadHidden(0)
+        pcall(frame.ledgerTick)
+        pcall(frame.lootTick)
         if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
         pcall(frame.readPanels)
         pcall(frame.readJournals)
@@ -5677,6 +6106,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 == "player" then
     local _, id = ...
     if not api(issecretvalue, id) and api(crafting.used, id) then schedule("craftCooldowns", 1) end
+    pcall(frame.gatherCast, id)
   elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
     schedule("equip", 1)
     schedule("stats", 1)
@@ -5693,7 +6123,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     ((event == "UNIT_HAPPINESS" or event == "UNIT_LEVEL" or event == "UNIT_MAXHEALTH") and arg1 == "pet") then
     schedule("pet", 1)
     if event == "UNIT_PET" then run("combatIdentity") end
+  elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
+    pcall(frame.lootWindow, event == "LOOT_OPENED")
+  elseif event == "LOOT_CLOSED" then
+    frame.window = nil
+  elseif event == "MERCHANT_CLOSED" then
+    if frame.moneyWindow == "vendor" then frame.moneyWindow = nil end
   elseif event == "MERCHANT_SHOW" then
+    frame.moneyWindow = "vendor"
     run("repair") -- read while the quote is available; never query from a deferred combat retry
   elseif event == "TIME_PLAYED_MSG" then
     local level = ...
@@ -5703,7 +6140,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     pcall(recordDeath)
   elseif event == "CHAT_MSG_MONEY" then
     local copper = ownLootMoney(arg1)
-    if copper then emit("moneyLoot", { copper = copper, at = time() }, true) end
+    if copper then
+      emit("moneyLoot", { copper = copper, at = time() }, true)
+      pcall(frame.ledgerGold, "loot", copper)
+    end
   elseif event == "CHAT_MSG_SYSTEM" then
     pcall(readAuctionSaleNotice, arg1)
   elseif event == "UI_INFO_MESSAGE" then
@@ -5714,8 +6154,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       local msg = arg1
       if not isPlainString(msg) then return false end
       local sources = { { "loot", LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE },
-        { "push", LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE },
-        { "created", LOOT_ITEM_CREATED_SELF, LOOT_ITEM_CREATED_SELF_MULTIPLE } }
+        { "pushed", LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE },
+        { "crafted", LOOT_ITEM_CREATED_SELF, LOOT_ITEM_CREATED_SELF_MULTIPLE } }
       for _, row in ipairs(sources) do
         for i = 2, 3 do
           local prefix = type(row[i]) == "string" and row[i]:match("^(.-)%%")
@@ -5734,7 +6174,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       schedule("bags", 1)
     end
   elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
-    local name, difficulty, size, success = ...
+    local name, difficulty, size, success, units = ...
     local instance, instanceType = GetInstanceInfo()
     emit("encounter", { phase = event == "ENCOUNTER_START" and "start" or "end", id = arg1, name = name,
       difficulty = difficulty, size = size, success = success == 1, at = time(), instance = instance }, true)
@@ -5742,6 +6182,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     -- Carry only the encounter number and the record timestamp, never a roster or combat identity.
     if event == "ENCOUNTER_END" and (instanceType == "raid" or instanceType == "party") and type(arg1) == "number" then
       supplement("encounterEnd", {id = arg1}, time(), activeSinks())
+      if success == 0 then pcall(frame.bossHealth, arg1, difficulty, units) end
     end
     if event == "ENCOUNTER_END" then frame.statisticsDue = time() + 3; schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
@@ -5768,10 +6209,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     local ok, captured = pcall(recordFlights)
     if ok and captured then schedule("travel") end
   elseif event == "AUCTION_HOUSE_SHOW" then
+    frame.moneyWindow = "auction"
     pcall(auctionOpened)
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
     pcall(auctionScan.update)
   elseif event == "AUCTION_HOUSE_CLOSED" then
+    if frame.moneyWindow == "auction" then frame.moneyWindow = nil end
     pcall(auctionClosed)
     schedule("prices", 0.5)
   elseif event == "BIDS_UPDATED" or event == "BID_ADDED" then
@@ -5782,6 +6225,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     pcall(frame.guildBankEvent, event, arg1)
   elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
     mailboxOpen = event == "MAIL_SHOW"
+    if mailboxOpen then frame.moneyWindow = "mail" elseif frame.moneyWindow == "mail" then frame.moneyWindow = nil end
   elseif event == "MAIL_INBOX_UPDATE" then
     pcall(readAuctionMail)
     schedule("mail", 1) -- one inbox read per burst of updates
@@ -5801,11 +6245,17 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.readJournalator, true)
       pcall(frame.readGuideStep)
       pcall(frame.readStatistics)
+      frame.leaving = true
+      pcall(frame.ledgerTick)
+      pcall(frame.sendLedger)
+      pcall(frame.sendLoot)
       pcall(frame.readPanels)
     end
   else
     local kind = events[event]
     if kind then
+      if event == "PLAYER_MONEY" then pcall(frame.ledgerMoney) end
+      if event == "QUEST_TURNED_IN" then pcall(frame.ledgerQuest, arg1, ...) end
       if event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then return end
       if event == "TRADE_SKILL_SHOW" then
         crafting.opening, crafting.craftOpen, crafting.emptyReads = true, nil, nil

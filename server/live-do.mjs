@@ -24,6 +24,7 @@ import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
+import {mergeHistories} from './history-schema.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 
 const checkpointInterval = 2 * 60 * 60_000
@@ -947,6 +948,7 @@ export class LiveState extends DurableObject {
       // cleanLive merged the bank by observation time. Mail still uses the last present section.
       for (const [id, row] of Object.entries(doc.characters)) {
         restoreCraftCooldowns(row, previous?.characters?.[id])
+        if (!mixed) mergeHistories(row, previous?.characters?.[id])
         const prior = previous?.characters?.[id]?.sections
         if (row.sections?.player || prior?.player) {
           this.#observe(id, snapshot, prior?.player, undefined, row.sections?.player?.data)

@@ -313,6 +313,9 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
       .slice(0, limit).map(s => session(s, false)),
     zones: [...zones.values()].map(rows => ({...(prices.zh ? rows[0].place : locationNames(db, rows[0].place)), sessions: rows.length, ...totals(rows)})).sort(bestFirst).slice(0, limit),
     vs_goal: goal(snapshot, c, char, zones, days >= 7 ? measured.filter(s => s.start >= now - 7 * DAY) : []),
+    ...(c?.sections?.timeLedger?.data || c?.sections?.lootLedger?.data ? {more: ['character view detail:',
+      c.sections.timeLedger?.data && 'section progress has experience and gold per active hour by place.',
+      c.sections.lootLedger?.data && 'section loot has drops per creature, loot.<creature or item> one of them.'].filter(Boolean).join(' ')} : {}),
     ledger_as_of: ctx.saved_at?.ledger ?? null,
     notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear. Sessions under 10 minutes count toward totals only. Net values and hourly rates leave out each part listed in missing.',
   }

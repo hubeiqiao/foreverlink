@@ -185,6 +185,8 @@ end
 C_Spell = { GetSpellInfo = function() return { name = "商人好价" } end, GetSpellDescription = function() return "出售给商人的价格提高 2%。" end }
 local dialog = "Creature-0-1465-0-2105-40833-0000ABCD"
 function UnitGUID(unit) if unit == "npc" then return dialog end end
+function GetNumLootItems() return 0 end
+function GetLootSourceInfo() end
 C_GossipInfo = { GetAvailableQuests = function() return { { questID = 93127, title = "x" } } end }
 if scenario == "basic" then C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 3600 end } end
 function GetQuestID() return 92533 end
@@ -2378,6 +2380,494 @@ if scenario == "guide-step" then
   RXPFrame, RXPGuides, LibStub = nil, nil, nil
   login(); assert(#sent() == 1); has(sent()[1], '"state":"absent"')
   login(); assert(#sent() == 0, "repeated that RestedXP is off")
+  return
+end
+-- One login of the addon with its own ticker and the text of each supplement it sent. Used by the ledgers.
+local function ledgerSession(kind)
+  local h, earlier = { ticks = {} }, {}
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then h.ticks[#h.ticks + 1] = fn end end
+  function h.sent(which)
+    local out, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:" .. (which or kind) .. "_", 1, true) then
+          local text = {}
+          for piece in parts[seq]:gmatch('{"name":"(.-[^\\])"}') do text[#text + 1] = piece end
+          out[#out + 1] = table.concat(text):gsub('\\"', '"')
+        end
+      end
+    end
+    return out
+  end
+  function h.login()
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    h.clear()
+    timers, h.ticks = {}, {}
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+    assert(#h.ticks == 1, "exactly one 15-second ticker")
+  end
+  -- Forget what was sent so far, except for the capture that the old helpers read.
+  function h.clear()
+    for _, line in ipairs(lines) do earlier[#earlier + 1] = line end
+    lines = {}
+  end
+  function h.capture() h.clear(); io.write(table.concat(earlier, "\n"), "\n") end
+  return h
+end
+if scenario == "boss-health" then
+  local secret = {}
+  function issecretvalue(v) return v == secret end
+  IsInInstance = function() return true, "raid" end
+  GetInstanceInfo = function() return "Fixture Raid", "raid", 9, "40", 40, 0, false, 409 end
+  local s = ledgerSession("bossHealth")
+  local function pull(at, success, units)
+    now = at; s.clear()
+    fire("ENCOUNTER_END", 700, "Fixture Boss", 9, 40, success, units); drain()
+    return s.sent()
+  end
+  local function boss(pct, id) return { creatureID = id or 11502, creatureName = "PrivatePlayer", remainingHealthPercent = pct } end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  local start = now
+  s.login(); assert(#s.sent() == 0, "nothing is recorded yet")
+  local body = pull(start + 100, 0, { boss(43.26) })
+  assert(#body == 1 and body[1]:gsub('"file":%d+,', "") == '{"rows":"' .. start + 100 .. ',700,9,11502,43.3","since":' .. start .. '}', body[1])
+  -- Several wipes before the next upload all stay. A dead boss is 0, a boss with a sliver of health never is.
+  body = pull(start + 160, 0, { boss(0.01), boss(0, 11503) })
+  if arg[3] == "capture" then pull(start + 400, 0, { boss(12) }); s.capture(); return end
+  assert(body[1]:find(start + 160 .. ',700,9,11502,0.1,11503,0"', 1, true) and body[1]:find("43.3;", 1, true), body[1])
+  assert(not body[1]:find("Private", 1, true))
+  -- A kill, an old client, a secret or impossible value and an empty list add nothing. No partial rows.
+  for i, units in ipairs({ { boss(secret) }, { boss(50), boss(secret, 11503) }, { boss(101) }, { boss(-1) }, { boss(0 / 0) }, { boss(5, 0) }, { boss(5, secret) }, {}, { 5 } }) do
+    assert(#pull(start + 500, 0, units) == 0, i)
+  end
+  assert(#pull(start + 500, 0, nil) == 0 and #pull(start + 500, 0, secret) == 0 and #pull(start + 500, 1, { boss(0) }) == 0)
+  -- Outside a dungeon or raid there is no fight to match.
+  local inside = GetInstanceInfo
+  GetInstanceInfo = function() return "Fixture Vale", "none", 0, "", 5, 0, false, 0 end
+  assert(#pull(start + 510, 0, { boss(9) }) == 0)
+  GetInstanceInfo = inside
+  -- A new login sends the list again for a helper that started later.
+  s.login(); assert(#s.sent() == 1 and s.sent()[1] == body[1])
+  -- A copied folder never brings another character's pulls along.
+  ForeverLinkCharDB.bossHealth.owner = "Elm-Dawnbringer"
+  s.login(); assert(#s.sent() == 0)
+  -- Bounded: the oldest pulls go first.
+  for i = 1, 60 do body = pull(now + 60, 0, { boss(i), boss(99.9, 100003), boss(99.9, 100004), boss(99.9, 100005) }) end
+  local _, rows = body[1]:gsub(";", "")
+  assert(rows == 39 and body[1]:find(",60,100003", 1, true) and not body[1]:find(",20,100003", 1, true), rows)
+  assert(#body[1] < 3 * 1024, #body[1])
+  -- A crash without a save: the next login starts from the last saved file and says since when.
+  ForeverLinkDB, ForeverLinkCharDB = nil, nil
+  now = now + 1000
+  local again = now
+  s.login(); assert(#s.sent() == 0)
+  body = pull(now + 5, 0, { boss(7) }); assert(body[1]:find('"since":' .. again, 1, true), body[1])
+  return
+end
+if scenario == "time-ledger" then
+  local secret = {}
+  function issecretvalue(v) return v == secret end
+  local clock, combat, afk, rested = 5000, false, false, nil
+  local xp, xpMax, level, money, mapID, mapName = 100, 1000, 20, 5000, 1434, "Fixture Vale"
+  GetTime = function() return clock end
+  GetServerTime = function() return now end
+  InCombatLockdown = function() return combat end
+  UnitIsAFK = function() return afk end
+  UnitXP = function() return xp end
+  UnitXPMax = function() return xpMax end
+  UnitLevel = function() return level end
+  GetXPExhaustion = function() return rested end
+  GetMoney = function() return money end
+  C_Map = { GetBestMapForUnit = function() return mapID end, GetMapInfo = function(id) return { mapID = id, name = mapName, mapType = 3 } end,
+    GetPlayerMapPosition = function() end }
+  local s = ledgerSession("timeLedger")
+  local ledgerTicker, poll = C_Timer.NewTicker, nil
+  C_Timer.NewTicker = function(delay, fn) if delay == 10 then poll = fn end return ledgerTicker(delay, fn) end
+  -- Let time pass the way the client does: position every 10 s, everything else every 15 s.
+  local function play(seconds)
+    s.clear()
+    for _ = 1, seconds / 15 do
+      clock, now = clock + 15, now + 15
+      poll(); for _, fn in ipairs(s.ticks) do fn() end
+    end
+    drain()
+    return s.sent()
+  end
+  local function gain(amount) xp = xp + amount; fire("PLAYER_XP_UPDATE", "player") end
+  local function pay(copper) money = money + copper; fire("PLAYER_MONEY") end
+  local function field(body, name) return body:match('"' .. name .. '":"([^"]*)"') or body:match('"' .. name .. '":(%-?%d+)') end
+  local function rows(body)
+    local out = {}
+    for row in field(body, "rows"):gmatch("[^;]+") do out[#out + 1] = row end
+    return out
+  end
+  local function eq(a, b) if a ~= b then error("got " .. tostring(a) .. ", expected " .. tostring(b), 2) end end
+  now = math.floor(now / 86400) * 86400 + 36000
+  local start = now
+  local active, away = 0, 0
+  -- Play until the next record, at most eleven minutes later.
+  local function record()
+    for i = 1, 44 do
+      local sent = play(15)
+      active, away = active + (afk == true and 0 or 15), away + (afk == true and 15 or 0)
+      if #sent > 0 then return sent[#sent] end
+    end
+    error("no record in eleven minutes", 2)
+  end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); eq(#s.sent(), 0)
+  -- Nothing is sent for each event. The first record comes after ten minutes.
+  gain(50); eq(#play(300), 0); active = 300
+  -- A quest: 200 XP and 1s 50c. The rested bonus never applies to quests, so only the 100 from kills is rested XP.
+  rested = 5000; play(15)
+  fire("QUEST_TURNED_IN", 501, 200, 150); gain(200); pay(150)
+  gain(100)
+  rested = nil; play(15)
+  -- The client can also report the experience first.
+  rested = 5000; play(15); active = active + 45
+  gain(60); fire("QUEST_TURNED_IN", 502, 60, 0)
+  rested = nil
+  local body = record()
+  eq(active, 600)
+  eq(field(body, "since"), tostring(start)); eq(field(body, "first"), tostring(start / 3600))
+  eq(field(body, "rows"), "0,1,20,600,0,410,100,260,150")
+  eq(field(body, "places"), "m1434 Fixture Vale")
+  eq(field(body, "quests"), "501,315,200,150;502,345,60,0")
+  -- Away from the keyboard: the time is counted apart, and it alone never causes another record.
+  afk = true; eq(#play(1200), 0); away = 1200
+  afk = false
+  -- Money by window. Coins from loot are counted from the game's own message.
+  fire("MERCHANT_SHOW"); pay(700); pay(-200); fire("MERCHANT_CLOSED")
+  fire("MAIL_SHOW"); pay(1000); pay(-30); fire("MAIL_CLOSED")
+  fire("AUCTION_HOUSE_SHOW"); pay(-45); fire("AUCTION_HOUSE_CLOSED")
+  fire("CHAT_MSG_MONEY", "You loot 2 Silver, 5 Copper."); pay(205)
+  pay(-500) -- a trainer: no source, so it stays in the total only
+  body = record()
+  eq(field(body, "gold"), "0,150,205,700,-200,1000,-30,-45,1280,15")
+  eq(rows(body)[1], "0,1,20,615,1200,410,100,260,1280")
+  -- A level-up. The client can change the level before the experience: nothing is counted twice.
+  level = 21; fire("PLAYER_LEVEL_UP", 21); fire("PLAYER_XP_UPDATE", "player"); play(15)
+  xp, xpMax = 40, 1200; fire("PLAYER_XP_UPDATE", "player"); play(15)
+  local levelledAt = now - start
+  -- Another zone in another hour gets a row of its own.
+  now = start + 3600; play(15)
+  mapID, mapName = 1435, "Fixture | Marsh"
+  gain(500); body = record()
+  local list = rows(body)
+  eq(list[1], "0,1,20,645,1200,940,100,260,1280"); eq(list[2], "1,1,21,15,0,0,0,0,0")
+  eq(list[3]:match("^1,2,21,%d+,0,500,0,0,0$"), list[3])
+  assert(field(body, "places"):find("m1435 Fixture   Marsh", 1, true), field(body, "places"))
+  -- The time at level 20 was not recorded from its start, so its length stays unknown.
+  eq(field(body, "levels"), "21," .. levelledAt .. ",")
+  if arg[3] == "capture" then s.capture(); return end
+  -- Another level: this one is complete.
+  xp, xpMax, level = 10, 1300, 22; body = record()
+  assert(field(body, "levels"):match("^21,%d+,;22,%d+,%d+$"), field(body, "levels"))
+  -- In combat it only counts. The record waits for the end of the fight.
+  combat = true; gain(5); eq(#play(1200), 0); combat = false; eq(#play(15), 1)
+  -- Restricted, missing or failing calls leave an empty cell, never a zero, and never slow another row down.
+  mapID, mapName = 1436, "Fixture Shore"; play(30)
+  xp, money, afk = secret, secret, secret; UnitIsAFK = function() error("restricted") end
+  now = now + 3600; body = record()
+  assert(rows(body)[#rows(body)]:match("^%d+,%d+,22,%d+,,,,,$"), rows(body)[#rows(body)])
+  xp, money, afk = 700, 9000, false; UnitIsAFK = function() return afk end
+  play(15)
+  -- A smaller value than before without a level-up is not a loss of experience.
+  xp = 300; play(60); gain(7); body = record()
+  assert(rows(body)[#rows(body)]:find(",7,0,0,0$"), rows(body)[#rows(body)])
+  -- A long loading screen or a sleeping computer is not play time.
+  local function online(body)
+    local sum = 0
+    for _, row in ipairs(rows(body)) do sum = sum + tonumber(row:match("^%d+,%d+,%d+,(%d+)")) end
+    return sum
+  end
+  local before = online(body)
+  clock = clock + 7200; body = record()
+  eq(online(body) - before, 60)
+  -- Logout saves and sends what is left. The next login goes on from there, and experience between logins is not a gain.
+  gain(3); lines = {}; fire("PLAYER_LOGOUT"); drain(); eq(#s.sent(), 1)
+  local saved = s.sent()[1]
+  xp = 900; s.login(); eq(#s.sent(), 1); eq(s.sent()[1], saved)
+  local function gained(body) return rows(body)[#rows(body)]:match("^%d+,%d+,%d+,%d+,%d*,(%d+)") end
+  body = record(); eq(#rows(body), #rows(saved)); eq(gained(body), gained(saved))
+  -- A purse that is not loaded yet, or already gone, reads as 0. That is no loss and no gain.
+  local purse, golds = money, field(body, "gold")
+  money = 0; fire("PLAYER_LOGOUT"); drain(); money = purse; s.login()
+  body = record(); eq(field(body, "gold"), golds)
+  money = 0; s.login(); money = purse
+  body = record(); eq(field(body, "gold"), golds)
+  -- The wall clock can jump back and ahead. Rows that lie in the future are not sent, and none is lost.
+  local count, real = #rows(body), now
+  now = now - 86400; body = record(); eq(#rows(body), 1)
+  assert(tonumber(field(body, "first")) < start / 3600)
+  now = real + 400 * 86400; eq(#rows(record()), count + 2)
+  now = real; body = record(); eq(#rows(body), count + 1)
+  -- A character folder copied from another character starts a new ledger.
+  ForeverLinkCharDB.timeLedger.owner = "Elm-Dawnbringer"
+  s.login(); eq(#s.sent(), 0)
+  -- A crash without a save: a new start date, no invented past.
+  ForeverLinkDB, ForeverLinkCharDB = nil, nil
+  now = now + 500; local again = now; s.login(); eq(field(record(), "since"), tostring(again))
+  -- The level cap: no experience, but gold and time go on.
+  now = math.ceil(now / 3600) * 3600
+  level, xp, xpMax = 60, 0, 0; s.login(); pay(77); body = record()
+  assert(rows(body)[#rows(body)]:match(",60,%d+,0,,,,77$"), rows(body)[#rows(body)])
+  -- Bounded: many small rows, long names and many quests stay under the limit, and the oldest go first.
+  level, xp, xpMax = 30, 0, 100000000; s.login()
+  for i = 1, 400 do
+    mapID, mapName = 2000 + i % 60, "Fixture Region With A Long Name " .. i % 60
+    now = now + 3600; gain(12345); pay(98765); fire("QUEST_TURNED_IN", 90000 + i, 12345, 98765); play(30)
+  end
+  body = record()
+  assert(#body < 8 * 1024 and #body > 5 * 1024, #body)
+  assert(tonumber(field(body, "first")) > again / 3600 + 100 and field(body, "quests"):find("90400,", 1, true) and not field(body, "quests"):find("90300,", 1, true))
+  if arg[3] == "size" then io.write("full time ledger: ", #body, " bytes, ", #rows(body), " rows\n") end
+  -- An old client without these functions raises nothing and invents nothing.
+  UnitXP, UnitXPMax, GetMoney, GetServerTime, UnitIsAFK, GetXPExhaustion = nil, nil, nil, nil, nil, nil
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); fire("QUEST_TURNED_IN", 1); fire("PLAYER_MONEY"); body = record()
+  assert(rows(body)[1]:match("^0,1,30,600,,,,,$"), rows(body)[1])
+  UnitLevel = nil; ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); eq(#play(1200), 0)
+  return
+end
+if scenario == "loot-ledger" then
+  local secret = {}
+  function issecretvalue(v) return v == secret end
+  local clock, slots, target, combat, grouped = 5000, {}, nil, false, false
+  GetTime = function() return clock end
+  GetServerTime = function() return now end
+  InCombatLockdown = function() return combat end
+  IsInGroup = function() return grouped end
+  C_Spell = { GetSpellInfo = function(id)
+    local names = { [8613] = "Fixture Skinning", [10768] = "Fixture Skinning", [921] = "Fixture Pickpocket", [2366] = "Fixture Herbs", [2575] = "Fixture Mining" }
+    return { name = names[id] or "Fixture Bolt" }
+  end }
+  GetNumLootItems = function() return #slots end
+  GetLootSlotType = function(i) return slots[i].kind or 1 end
+  GetLootSlotLink = function(i) return slots[i].id and (slots[i].id == secret and secret or "|Hitem:" .. slots[i].id .. "::|h[Fixture]|h") or nil end
+  GetLootSourceInfo = function(i) return unpack(slots[i].from or {}) end
+  UnitGUID = function(unit) return unit == "target" and target and target[1] or unit == "player" and "Player-1-ABC" or nil end
+  local unitName = UnitName
+  UnitName = function(unit) if unit == "target" then return target and target[2] end return unitName(unit) end
+  local s = ledgerSession("lootLedger")
+  local function corpse(npc, n) return ("Creature-0-1-0-2-%d-%010d"):format(npc, n) end
+  local function item(id, ...) return { id = id, from = { ... } } end
+  local function coins(...) return { kind = 2, from = { ... } } end
+  local function loot(...)
+    slots = { ... }
+    fire("LOOT_READY", true); fire("LOOT_OPENED", true)
+    fire("LOOT_CLOSED")
+    slots = {}
+  end
+  local function tick(seconds)
+    s.clear()
+    for _ = 1, (seconds or 600) / 15 do clock, now = clock + 15, now + 15; for _, fn in ipairs(s.ticks) do fn() end end
+    drain()
+    local sent = s.sent()
+    return sent[#sent], #sent
+  end
+  local function field(body, name) return body and (body:match('"' .. name .. '":"([^"]*)"') or body:match('"' .. name .. '":(%-?%d+)')) end
+  local function eq(a, b) if a ~= b then error("got " .. tostring(a) .. ", expected " .. tostring(b), 2) end end
+  local start = now
+  local day = math.floor(start / 86400)
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); eq(#s.sent(), 0); eq(tick(1200), nil)
+  -- One corpse. The window opens again because the bags were full: still one corpse.
+  target = { corpse(100, 1), "Fixture | Wolf" }
+  loot(item(2589, corpse(100, 1), 2), coins(corpse(100, 1), 35))
+  loot(item(2589, corpse(100, 1), 2))
+  -- Coins alone are a looted corpse too.
+  loot(coins(corpse(100, 2), 12))
+  -- Area looting: one slot can hold items of several corpses, and each creature gets its own.
+  loot(item(2589, corpse(100, 3), 1, corpse(200, 4), 3), item(4306, corpse(200, 4), 1))
+  local body = tick()
+  eq(field(body, "since"), tostring(start)); eq(field(body, "skipped"), "0")
+  eq(field(body, "rows"):gsub(",%d%d%d%d%d%d%d%d%d%d,", ",START,"), "200,START," .. day .. ",1,0,0,2589,1,3,4306,1,1;100,START," .. day .. ",3,0,0,2589,2,3")
+  eq(field(body, "names"), "100 Fixture   Wolf")
+  assert(not body:find("Creature", 1, true) and not body:find("Player", 1, true))
+  -- A chest, an item container and a player are no corpse of a creature.
+  loot(item(2589, "GameObject-0-1-0-2-500-0000000001", 1)); loot(item(2589, "Item-1-0-4000000000000001", 1)); loot(item(2589, "Player-1-ABC", 1))
+  eq(tick(1200), nil)
+  -- Without a readable source or item the whole window stays out, and the answer can say how many.
+  loot(item(2589, corpse(100, 5), 1), item(4306))
+  loot(item(2589, corpse(100, 5), 1))
+  loot(item(secret, corpse(100, 6), 1)); loot(item(2589, secret, 1)); loot(item(nil, corpse(100, 7), 1)); loot(item(2589, corpse(100, 8), secret))
+  loot({ kind = 0 }, item(2589, corpse(100, 9), 1))
+  body = tick(); eq(field(body, "skipped"), "6")
+  assert(field(body, "rows"):gsub(",%d%d%d%d%d%d%d%d%d%d,", ",START,"):find("100,START," .. day .. ",3,0,0,2589,2,3", 1, true), field(body, "rows"))
+  -- Skinning a corpse that somebody else looted, and picking a pocket, are not looted corpses. The kill after a picked pocket is.
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 10768); loot(item(2318, corpse(100, 10), 1))
+  clock = clock + 60; loot(item(2318, corpse(100, 10), 1))
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 921); loot(item(5374, corpse(100, 11), 1))
+  clock = clock + 60; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 133); loot(item(2592, corpse(100, 11), 1))
+  -- An item that was not ready at LOOT_READY is ready when the window opens.
+  slots = { item(nil, corpse(100, 12), 1) }; fire("LOOT_READY", true); slots = { item(2592, corpse(100, 12), 1) }; fire("LOOT_OPENED", true); fire("LOOT_CLOSED")
+  -- In a group others can take drops, so those corpses are counted apart.
+  grouped = true; loot(item(2592, corpse(100, 13), 1)); grouped = false
+  body = tick()
+  if arg[3] == "capture" then s.capture(); return end
+  eq(field(body, "rows"):match("(100,[^;]*)"):gsub(",%d%d%d%d%d%d%d%d%d%d,", ",START,"), "100,START," .. day .. ",6,1,0,2589,2,3,2592,3,3")
+  -- In combat it only counts.
+  combat = true; loot(coins(corpse(100, 14), 1)); eq(tick(1200), nil); combat = false; assert(tick(15))
+  -- A reload keeps the counts and still knows the corpses.
+  s.login(); body = s.sent()[1]
+  loot(coins(corpse(100, 14), 1)); eq(tick(1200), nil)
+  fire("PLAYER_LOGOUT"); drain(); eq(#s.sent(), 0)
+  -- A copied folder and a crash start again, with a new date.
+  ForeverLinkCharDB.lootLedger.owner = "Elm-Dawnbringer"; s.login(); eq(#s.sent(), 0)
+  ForeverLinkDB, ForeverLinkCharDB = nil, nil
+  now = now + 500; local again = now; s.login(); loot(coins(corpse(100, 14), 1)); eq(field(tick(), "since"), tostring(again))
+  -- Bounded: the newest creatures are sent. A creature with too many kinds of items says that its list is not complete.
+  for i = 1, 90 do loot(item(3000 + i, corpse(900, 100 + i), 1)) end
+  body = tick()
+  local row = field(body, "rows"):match("(900,[^;]*)")
+  assert(row:find("^900,%d+,%d+,90,0,1,"), row); local _, commas = row:gsub(",", ""); eq(commas, 5 + 60 * 3)
+  for i = 1, 400 do loot(item(20000 + i, corpse(100000 + i, 1000 + i), 1), item(30000, corpse(100000 + i, 1000 + i), 20)) end
+  body = tick()
+  assert(#body < 8 * 1024 and #body > 5 * 1024, #body)
+  assert(field(body, "rows"):find("^100400,") and not field(body, "rows"):find("100001,", 1, true))
+  local kept = 0; for _ in pairs(ForeverLinkCharDB.lootLedger.rows) do kept = kept + 1 end
+  assert(kept == 200 and #ForeverLinkCharDB.lootLedger.seen <= 200, kept)
+  if arg[3] == "size" then local _, n = field(body, "rows"):gsub(";", ""); io.write("full loot ledger: ", #body, " bytes, ", n + 1, " creatures\n") end
+  -- An old client without these functions, or one that fails, records nothing.
+  GetLootSourceInfo = function() error("restricted") end; loot(item(1, corpse(5, 1), 1))
+  GetLootSourceInfo = nil; loot(item(1, corpse(5, 2), 1))
+  GetNumLootItems = nil; loot(); body = tick()
+  eq(body, "false")
+  return
+end
+-- Edges of the time and loot ledgers. Every check runs, so one failure does not hide the next.
+if scenario == "ledger-edges" then
+  local failed, clock, slots, dead = {}, 5000, {}, nil
+  local xp, xpMax, level, money = 950, 1000, 20, 5000
+  GetTime = function() return clock end
+  GetServerTime = function() return now end
+  UnitXP = function() return xp end
+  UnitXPMax = function() return xpMax end
+  UnitLevel = function() return level end
+  GetMoney = function() return money end
+  GetXPExhaustion = function() return nil end
+  UnitIsAFK = function() return false end
+  C_Spell = { GetSpellInfo = function(id) return { name = ({ [8613] = "Skinning", [921] = "Pick Pocket" })[id] or "Bolt " .. (id == 133 and "x" or "y") } end }
+  GetNumLootItems = function() return #slots end
+  GetLootSlotType = function(i) return slots[i].kind or 1 end
+  GetLootSlotLink = function(i) return slots[i].id and "|Hitem:" .. slots[i].id .. "::|h[Fixture]|h" or nil end
+  local sourceInfo = function(i) return unpack(slots[i].from or {}) end
+  GetLootSourceInfo = sourceInfo
+  now = math.floor(now / 3600) * 3600
+  local s = ledgerSession("lootLedger")
+  local function eq(name, a, b) if a ~= b then failed[#failed + 1] = name .. ": got " .. tostring(a) .. ", expected " .. tostring(b) end end
+  local function field(body, name) return body and (body:match('"' .. name .. '":"([^"]*)"') or body:match('"' .. name .. '":(%-?%d+)')) end
+  local function step(count) for _ = 1, count or 1 do clock, now = clock + 15, now + 15; for _, fn in ipairs(s.ticks) do fn() end end end
+  local function fresh() ForeverLinkDB, ForeverLinkCharDB = {}, {}; s.login() end
+  local function sent(kind) s.clear(); fire("PLAYER_LOGOUT"); drain(); local out = s.sent(kind); return out[#out] end
+  local function corpse(npc, n) return ("Creature-0-1-0-2-%d-%010d"):format(npc, n) end
+  local function item(id, guid) return { id = id, from = { guid, 1 } } end
+  local function window(...) slots = { ... }; fire("LOOT_READY", true); fire("LOOT_OPENED", true); fire("LOOT_CLOSED"); slots = {} end
+  local function cast(id) fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", id) end
+  local function wolves(body) return (field(body, "rows") or ""):match("^300,%d+,%d+,(%d+),") end
+
+  -- The next corpse right after a gathered one or a picked pocket.
+  fresh(); cast(8613); window(item(2318, corpse(300, 1))); clock = clock + 1.5; window(item(2589, corpse(300, 2)))
+  eq("corpse 1.5 s after skinning", wolves(sent()), "1")
+  fresh(); cast(921); window(item(5374, corpse(300, 1))); clock = clock + 1.5; window(item(2589, corpse(300, 1)))
+  eq("corpse 1.5 s after a picked pocket", wolves(sent()), "1")
+  -- Leather left in the corpse opens again without a cast. That is still not a looted corpse.
+  fresh(); cast(8613); window(item(2318, corpse(300, 1))); clock = clock + 60; window(item(2318, corpse(300, 1)))
+  eq("leftover leather", sent(), nil)
+  -- A skinning cast that opened no window takes no corpse with it for good.
+  fresh(); cast(8613); window(item(2589, corpse(300, 1))); clock = clock + 60; window(item(2589, corpse(300, 1)), { kind = 2, from = { corpse(300, 1), 5 } })
+  eq("corpse reopened after a cast without a window", wolves(sent()), "1")
+  -- Fast auto loot empties the slots between the two events.
+  fresh(); slots = { item(2589, corpse(300, 1)) }; fire("LOOT_READY", true); slots = { { kind = 0 } }; fire("LOOT_OPENED", true); fire("LOOT_CLOSED")
+  local body = sent(); eq("fast auto loot", wolves(body), "1"); eq("fast auto loot left out", field(body, "skipped"), "0")
+  -- The next window counts again, also when the client did not report that the first one closed.
+  fresh(); slots = { item(2589, corpse(300, 1)) }; fire("LOOT_READY", true); slots = { item(2589, corpse(300, 2)) }; fire("LOOT_READY", true); fire("LOOT_OPENED", true); slots = {}
+  eq("window without a close", wolves(sent()), "2")
+
+  -- Counters that start again say so.
+  fresh(); window(item(2589, corpse(300, 1))); body = sent()
+  local file, start = field(body, "file"), (field(body, "rows") or ""):match("^300,(%d+),")
+  for i = 1, 205 do window(item(2589, corpse(1000 + i, i))) end
+  s.clear(); fire("PLAYER_LOGOUT"); drain(); s.login()
+  window(item(2589, corpse(300, 2))); body = sent()
+  eq("the file keeps its number", field(body, "file"), file); eq("a creature dropped at 200 counts from 1", wolves(body), "1")
+  eq("its counter has a later number", (tonumber((field(body, "rows") or ""):match("^300,(%d+),%d+,%d+,%d+,[01],")) or 0) > (tonumber(start) or math.huge), true)
+  fresh(); window(item(2589, corpse(300, 3))); eq("a new file has a new number", field(sent(), "file") ~= file, true)
+
+  -- A crash brings back the file of the last save. A creature first looted after that save starts a counter that is
+  -- later than the lost one, or the server would take it for an old upload.
+  local function copy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do out[k] = copy(v) end
+    return out
+  end
+  fresh(); for i = 1, 5 do window(item(2589, corpse(1000 + i, i))) end; sent()
+  local account, character = copy(ForeverLinkDB), copy(ForeverLinkCharDB)
+  for i = 6, 24 do window(item(2589, corpse(1000 + i, i))) end
+  for i = 1, 10 do window(item(2589, corpse(300, i))) end
+  body = sent(); eq("before the crash", wolves(body), "10")
+  local function begun(body) return tonumber((field(body, "rows") or ""):match("^300,(%d+),")) or 0 end
+  local lost, number = begun(body), field(body, "file")
+  ForeverLinkDB, ForeverLinkCharDB = account, character; clock, now = clock + 60, now + 60; s.login()
+  for i = 11, 15 do window(item(2589, corpse(300, i))) end
+  body = sent(); eq("after the crash", wolves(body), "5"); eq("the same file", field(body, "file"), number)
+  eq("a later counter after the crash", begun(body) > lost, true)
+  -- The clock can stand still or go back. The next counter is still later.
+  now = now - 7200; for i = 1, 205 do window(item(2589, corpse(2000 + i, i))) end; sent(); lost = begun(body)
+  window(item(2589, corpse(300, 16))); eq("a later counter with an earlier clock", begun(sent()) > lost, true); now = now + 7200
+  -- A saved file without a number cannot be told apart, so it starts again.
+  fresh(); window(item(2589, corpse(301, 1))); ForeverLinkCharDB.lootLedger.file = nil; s.login(); window(item(2589, corpse(300, 2)))
+  body = sent(); eq("file without a number", (field(body, "rows") or ""):find("301,") == nil and field(body, "file") ~= nil, true)
+  -- LOOT_CLOSED can come before LOOT_OPENED. What was in the pocket is not what was in the corpse.
+  fresh(); cast(921); slots = { item(5374, corpse(300, 1)) }; fire("LOOT_READY", true); fire("LOOT_CLOSED"); fire("LOOT_OPENED", true); fire("LOOT_CLOSED")
+  eq("pocket opened after its close", sent(), nil)
+  clock = clock + 1.5; window(item(2589, corpse(300, 1))); eq("the corpse after that pocket", wolves(sent()), "1")
+  fresh(); slots = { item(2589, corpse(300, 1)) }; fire("LOOT_READY", true); fire("LOOT_CLOSED"); slots = { { kind = 0 } }; fire("LOOT_OPENED", true); fire("LOOT_CLOSED")
+  eq("empty window after its close", field(sent(), "skipped"), "0")
+
+  -- A client that cannot name the source says so once per login.
+  GetLootSourceInfo = nil; s.clear(); fresh()
+  local said = s.sent(); eq("no loot sources", #said .. tostring(said[1]), "1false")
+  GetLootSourceInfo = sourceInfo
+
+  local function gold(body) return (field(body, "gold") or "0,0,0,0,0,0,0,0,0,0"):match("^%-?%d+,%-?%d+,%-?%d+,%-?%d+,%-?%d+,%-?%d+,%-?%d+,%-?%d+,(%-?%d+)") end
+  -- The purse can still read 0 for a moment after login.
+  money = 0; fresh(); fire("PLAYER_MONEY"); money = 5000; fire("PLAYER_MONEY"); step(2); eq("0 at the first money event", gold(sent("timeLedger")), "0")
+  money = 0; fresh(); step(1); money = 5000; step(2); eq("0 at the first tick", gold(sent("timeLedger")), "0")
+  -- A purse that stays empty is empty, and one emptied by a purchase needs no confirmation.
+  money = 0; fresh(); step(3); money = 70; fire("PLAYER_MONEY"); step(1); eq("first coins", gold(sent("timeLedger")), "70")
+  money = 70; fresh(); step(1); money = 0; fire("PLAYER_MONEY"); money = 30; fire("PLAYER_MONEY"); step(1); eq("spent all", gold(sent("timeLedger")), "-40")
+
+  local function gained(body)
+    local sum = 0
+    for row in (field(body, "rows") or ""):gmatch("[^;]+") do sum = sum + (tonumber(row:match("^%d+,%d+,%d+,%d+,%d*,(%d+)")) or 0) end
+    return sum
+  end
+  -- The experience starts again before the level changes: 50 to the level and 40 after it.
+  money = 5000; level, xp, xpMax = 20, 950, 1000; fresh(); step(1); xp = 40; step(1); level, xpMax = 21, 1200; step(2)
+  body = sent("timeLedger"); eq("experience before the level", gained(body), 90); eq("that level", (field(body, "levels") or ""):match("^%d+"), "21")
+  -- Two levels between two reads: both are recorded, and the experience is unknown.
+  level, xp, xpMax = 20, 950, 1000; fresh(); step(1); level, xp, xpMax = 22, 10, 1300; step(1); xp = 30; step(1)
+  body = sent("timeLedger"); eq("two levels", (field(body, "levels") or ""):gsub(",%d+,%d*", ""), "21;22"); eq("experience after two levels", gained(body), 20)
+  eq("no zero for the unknown part", (field(body, "rows") or ""):find("^0,1,20,15,0,0,0,0,0;0,1,20,15,0,,,,0;") ~= nil, true)
+  for _, text in ipairs(failed) do io.write("FAIL ", text, "\n") end
+  if failed[1] then os.exit(1) end
+  return
+end
+if scenario == "loot-origin" then
+  lines = {}
+  local link = "|cffffffff|Hitem:2589::::::::58:::::|h[Fixture Cloth]|h|r"
+  fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  fire("CHAT_MSG_LOOT", "You receive loot: " .. link .. "x2.")
+  fire("CHAT_MSG_LOOT", "You receive item: " .. link .. ".")
+  fire("CHAT_MSG_LOOT", "You create: " .. link .. ".")
+  drain(); io.write(table.concat(lines, "\n"), "\n")
   return
 end
 if scenario == "journals" then

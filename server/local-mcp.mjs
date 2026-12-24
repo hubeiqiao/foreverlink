@@ -13,6 +13,7 @@ import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsR
 import {assembleState, callTool, cleanLive, instructions, keepRecipes, needsMarket, serverInfo} from './mcp-core.mjs'
 import {mergeSavedBank, readableBank, savedBank} from './bank.mjs'
 import {restoreCraftCooldowns} from './live-schema.mjs'
+import {mergeHistories} from './history-schema.mjs'
 import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
@@ -119,6 +120,7 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   restoreCraftCooldowns(row, previous, row, true)
   if (owned && row.sections) {
     keepRecipes(cleanLive(state, archived?.live), archived?.live)
+    mergeHistories(row, previous)
     if (!row.sections.mail && prior?.mail) row.sections.mail = prior.mail
   } else if (readableBank(prior?.bank) || prior?.guildbank) {
     // Preserve a fresh heartbeat when restoring this owner's banks and any saved timers.

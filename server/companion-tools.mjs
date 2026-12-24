@@ -9,6 +9,7 @@ import {statCaptures} from './compact-reads.mjs'
 import {ownCounts} from './context-tools.mjs'
 import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-review.mjs'
 import {lifetimeBossKills} from './statistics.mjs'
+import {wipeHealth} from './histories.mjs'
 import {raidSupplies} from './raid-supplies.mjs'
 import {placeMatches, textMatches} from './instance-names.mjs'
 import {attacksOf, classHit, hitNeeds, unknownHit, WEAPON_SKILL_NOTE as HIT_BOSS_NOTE} from './class-hit.mjs'
@@ -552,7 +553,7 @@ function uniqueDeaths(list) {
 // a fight cuts its log short, and then the game reports no end: such a fight is known by its start, or by a boss death.
 const HISTORY_SECONDS = 14 * 86400
 const LONGEST_FIGHT = 1800
-function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope}) {
+function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope, health}) {
   const seen = []
   const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) && placedFight(e) &&
     (e.kind === 'encounter' && e.data?.phase === 'end' || e.kind === 'bosskill'))
@@ -595,7 +596,7 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
       return {boss: f.name ? bossName({encounter: f.name}) : bossName(encounters.find(e => e.id === f.id) ?? {encounter: null}),
         ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}),
         ...(f.died ? {diedAt: iso(f.at), bossBasis: 'the source of the killing hit'} : f.cut ? {startedAt: iso(f.at)} : {endedAt: iso(f.at)}),
-        ...(typeof f.success === 'boolean' ? {success: f.success} : {}), newerThanLastMeasured: f.at > newest, reasonCode, reason,
+        ...(typeof f.success === 'boolean' ? {success: f.success} : {}), ...bossesLeft(health, f.id, f.at, f.success), newerThanLastMeasured: f.at > newest, reasonCode, reason,
         src: f.logged ? 'combatlog/encounter' : 'ForeverLink/encounter'}
     })
   return rows.length ? {unrecorded: rows, unrecordedNote: 'Boss fights that were seen but not measured, newest first. ' +
@@ -603,8 +604,13 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
       : 'All are older than the newest measured fight.')} : {}
 }
 
+const bossesLeft = (health, id, at, success) => {
+  const left = success === true ? null : health.of(id, at)
+  return left ? {bossHealthAtWipe: left} : {}
+}
+
 // Kills and wipes per boss in the kept history, so nobody has to page through fights to count them.
-function fightTally(rows, bossName) {
+function fightTally(rows, bossName, health, now) {
   const bosses = new Map()
   for (const r of rows) {
     const row = bosses.get(r.id) ?? bosses.set(r.id, {boss: bossName(r), kills: 0, wipes: 0, lastAt: iso(r.eventTime)}).get(r.id)
@@ -613,7 +619,10 @@ function fightTally(rows, bossName) {
   }
   return {src: 'Combat log/encounters', as_of: iso(rows[0].eventTime), from: iso(rows.at(-1).eventTime),
     note: 'Only fights this connection measured in the last 14 days, not a lifetime count. Use lifetimeBossKills for that.',
-    bosses: [...bosses.values()]}
+    bosses: [...bosses].map(([id, row]) => {
+      const bestWipe = health.best(id, now - HISTORY_SECONDS)
+      return {...row, ...(bestWipe ? {bestWipe} : {})}
+    })}
 }
 function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const spellNames = {}
@@ -653,7 +662,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
     : addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length
-  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName,
+  const health = wipeHealth(c, db, args.lang)
+  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName, health,
     inScope: (name, encounter) => inScope(name, {instance: name, encounter})})
   // Stored rows carry no key. This is how the companion builds it, and what the group view returns.
   const keyOf = r => r.key ?? `${r.id}:${r.difficulty}:${Math.round(r.start * 1000)}`
@@ -667,9 +677,10 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
     ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
     // Totals do not change from page to page.
     ...(args.offset > 0 ? {} : {lifetimeBossKills: lifetimeBossKills(c, args.lang, args.instance),
-      ...(matching.length ? {measuredFights: fightTally(matching, bossName)} : {})}),
+      ...(matching.length ? {measuredFights: fightTally(matching, bossName, health, now)} : {})}),
     ...(term && matching.some(r => scope(r.instance, r) === 'wing') ? {wingNote: 'The game logs both wings of Blackrock Spire under one name, so these fights can be from either wing.'} : {}),
     ...(matching.length > shown ? {olderFights: {count: matching.length - shown, nextOffset: shown}} : {}),
+    ...(health.meta.src || matching.some(r => r.success === false) ? {bossHealth: health.meta} : {}),
     ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
     encounters: rows.map(r => {
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
@@ -678,7 +689,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
         ? {maxPct: pending.maxPct, aggroCount: pending.aggroCount, samples: pending.samples} : null)
       return {...rest, encounter: bossName(r),
         instance: instance(r), endedAt: iso(r.eventTime), dps: dps(r.damage, r.duration), petDps: dps(r.petDamage, r.duration),
-        totalDps: dps(r.damage + (r.petDamage ?? 0), r.duration), ...(uncountedPetDeath(r) ? {petDeathsNote: uncountedPetDeath(r)} : {}),
+        totalDps: dps(r.damage + (r.petDamage ?? 0), r.duration), ...bossesLeft(health, r.id, r.eventTime, r.success), ...(uncountedPetDeath(r) ? {petDeathsNote: uncountedPetDeath(r)} : {}),
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
         abilities: r.abilities.map(named),
         ...(r.casts ? {casts: {...r.casts, abilities: (r.casts.abilities ?? []).map(named)},
@@ -701,7 +712,8 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
     success: r.success ?? null, ...(falseStart(r) ? {falseStart: true} : {})}))
   function bossName(r) { return (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter }
   // Asking for one encounter by key cannot be mistaken for asking about the last one.
-  const missed = args.encounter || args.offset > 0 ? {} : unrecordedFights({c, encounters, measured: raid?.encounters ?? [],
+  const health = wipeHealth(c, db, args.lang)
+  const missed = args.encounter || args.offset > 0 ? {} : unrecordedFights({c, encounters, health, measured: raid?.encounters ?? [],
     latestMeasuredAt: raid?.latestCombatAt ?? 0, args, now, base, db, bossName, inScope: () => true})
   // Older fights may have a personal record that this view did not load.
   if (missed.unrecorded) missed.unrecorded = missed.unrecorded.filter(f => f.newerThanLastMeasured)
@@ -744,7 +756,8 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
     encounter: {key: chosen.key, name: bossName(chosen),
       instance: args.lang === 'en' ? placeName(db, chosen.instance, chosen.instanceID, 'instances') : chosen.instance,
       difficulty: chosen.difficulty, success: chosen.success ?? null,
-      ...(falseStart(chosen) ? {falseStart: true} : {}), endedAt: iso(chosen.eventTime), duration},
+      ...(falseStart(chosen) ? {falseStart: true} : {}), endedAt: iso(chosen.eventTime), duration, ...bossesLeft(health, chosen.id, chosen.eventTime, chosen.success)},
+    ...(health.meta.src || isWipe(chosen) ? {bossHealth: health.meta} : {}),
     ...(isWipe(chosen) ? {} : {lastWipe: wipe ? {key: wipe.key, name: bossName(wipe), endedAt: iso(wipe.eventTime)}
       : {status: 'none', note: 'No boss wipe is in the kept fights. Trash wipes are not recorded.'}}),
     totals: {players: players.length, damage: totals.damage ?? 0, dps: rate(totals.damage), healing, hps: rate(healing),

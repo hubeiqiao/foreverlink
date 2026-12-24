@@ -261,6 +261,12 @@ Released strict helpers drop these fields, so each also has a log supplement wit
 
 Unspent talent points use the native `talents.unspent`, which every helper passes.
 
+## Loot origin
+
+Helpers from 0.4.10 keep `origin` on a loot event only as `loot`, `pushed` or `crafted`. Addons before 0.4.67 wrote `push`
+and `created`, which those helpers drop, so quest rewards and crafted items arrived without an origin. The addon now uses
+the helpers' words and the server accepts both. Deploy the server before the addon.
+
 ## Recipe difficulty
 
 The native recipe rows already carry learned spells, products, yields and reagent counts. The addon adds a General.log-only `!FLK2:recipeColors` record. The prefix is padded with underscores to 121 characters and followed by the profession name so that opening a second window does not replace the first. Each 500-byte recipe-name chunk carries part of a JSON object with rank, an ordered roster checksum and one character per recipe. The codes `o`, `y`, `g`, `t` and `?` mean orange, yellow, green, grey and unknown. A color change refreshes both records even when the native rows are unchanged.
@@ -381,6 +387,56 @@ A list that does not fit has fewer rows than its `total`. A value the client hid
 the answer names what is missing. An empty journal is sent only after a second read a minute later. The Worker ignores
 `completedQuestsNew` with another `base`. No bidder, seller, custom pet name or quest text is sent.
 `tests/check-old-helpers.mjs` replays the records through every pinned helper.
+
+## Boss health at a wipe
+
+`!FLK1:encounterEnd` holds only the latest pull, and helpers from 0.4.35 drop it. The standalone `!FLK2:bossHealth` record
+carries the newest 40 wipes instead: `file` and `since` (see below) and `rows`, one text with
+`time,encounterID,difficulty` and then `creatureID,percent` for each boss, rows separated by `;`. The values come from the
+sixth value of `ENCOUNTER_END`, only in a dungeon or raid. A pull with a restricted, missing or impossible value is left out
+whole. A living boss is never sent as 0. Creature names stay in the game. The limit is 3,000 bytes and the oldest pulls go first.
+
+The list lives in the character's SavedVariables, which a crashed client never writes. The server therefore merges each
+record with the one it already has (`mergeHistories` in `server/history-schema.mjs`), so a pull that arrived once stays for 14 days.
+
+This record and the two below carry `file`, a random number made when the saved history was created, and `since`, that moment.
+Two computers, or a file that was deleted and made again, have different numbers. The server adds their counts. Of two versions
+of one file it keeps the later one, so a repeated or late upload never counts twice. It keeps the 16 files seen last. Each
+file has its own capture time, so `withoutUncertain` can withdraw the file of an unproven login and leave the others.
+A folder copied to a second computer keeps its number: then the larger count of the two stays, which is a lower limit.
+
+## Time ledger
+
+`!FLK2:timeLedger` is a standalone record with text tables, rows separated by `;` and cells by `,`. An empty cell means the
+client did not give the value.
+
+- `first` is the hour (Unix time / 3600) of the first row. Other times are offsets from it.
+- `rows`: hour, place number, level, active seconds, AFK seconds, experience, the part gained while rested, the part from quests, gold change.
+- `places`: `m<map ID> name` or `i<instance ID> name`. `quests`: quest ID, time, experience, copper (newest 40).
+- `levels`: level reached, time, recorded seconds on the level before.
+- `gold`: day, then copper by quest, loot, vendor in and out, mail in and out, auction house, the net change, and how many changes that was (31 days).
+
+The 15-second ticker only adds numbers. The record is written outside combat, at login, at logout and at most every ten
+minutes, and never for AFK time alone. It is at most about 7 KB: the oldest rows go first. The server keeps up to 400 rows and
+merges by file, hour, place and level, taking the version with more seconds (for gold, with more changes), so rows the addon dropped or a crash lost stay.
+
+## Loot by creature
+
+`!FLK2:lootLedger` is a standalone record: `file`, `since`, `skipped` (loot windows left out), `names` (`creatureID name`) and `rows` with
+creature ID, counter start (server time), first day, corpses looted, how many of them in a group, 1 when more than 60 kinds of items dropped, and then
+item ID, corpses with it and count for each item. The newest looted creature comes first.
+
+A corpse counts once, when the client names the source of every slot in the window (`GetLootSourceInfo`). If a slot has no
+readable source or item, the whole window is left out. `LOOT_READY` and `LOOT_OPENED` belong to one window until `LOOT_CLOSED` or
+another corpse. A window that follows a skinning, herb, ore or pickpocket cast within 3 seconds is not counted. The cast explains
+one window only. The IDs of the
+newest 200 corpses stay in SavedVariables and are never sent. The timing rules are those of the time ledger. The record is at most
+about 6.5 KB. The server keeps up to 400 rows of a creature in one file and 18,000 item counts, newest first.
+
+The addon keeps 200 creatures. One that was dropped and is looted again gets a later counter start. The server then closes the
+old counter and adds it to the new one once. An upload with an earlier start changes nothing.
+
+`false` means that the client has no `GetLootSourceInfo` or `GetNumLootItems`. The answer then says that loot sources cannot be read.
 
 ## Current step in RestedXP Guides
 

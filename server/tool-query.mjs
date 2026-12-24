@@ -27,6 +27,7 @@ import {achievementDetail, isAchievementSection} from './achievements.mjs'
 import {eveningPlan} from './evening-plan.mjs'
 import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
+import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail} from './histories.mjs'
 import {currenciesDetail, skillsDetail} from './character-panels.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -496,6 +497,8 @@ function queryTool(name, args, input, now, reference = null) {
     const field = args.section
     if (isExplorationSection(field)) return {id, exploration: explorationDetail(liveChar, field, args.lang)}
     if (isStatisticsSection(field)) return {id, statistics: statisticsDetail(liveChar, field, args.lang)}
+    if (isLootSection(field)) return {id, loot: lootDetail(liveChar, cached, d, db, args.lang, field)}
+    if (isHistorySection(field)) return {id, progress: progressDetail(liveChar, db, args.lang, now)}
     if (['skills', 'skill', 'weaponskills'].includes(field)) return {id, skills: skillsDetail(liveChar, args.lang, db)}
     if (['currencies', 'currency'].includes(field)) return {id, currencies: currenciesDetail(liveChar)}
     if (isPanelSection(field)) return {id, ...panelDetail(liveChar, field,
@@ -609,9 +612,9 @@ function queryTool(name, args, input, now, reference = null) {
         const saved = d?.characters?.find(row => row.id === char.id)
         const [cash, cashAt, cashSource] = characterCashObservation(d, saved, current)
         const currencies = characterCurrencies(current)
-        const experience = characterExperience(current)
+        const experience = characterExperience(current), pace = experience && paceSummary(current)
         const done = completedQuests(saved, current, d, db)
-        return {...char, ...(done?.as_of ? {questCount: done.ids.length, questCountSource: done.src} : {}), ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
+        return {...char, ...(done?.as_of ? {questCount: done.ids.length, questCountSource: done.src} : {}), ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience: {...experience, ...(pace ? {pace} : {})}} : {}),
           ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {}),
           ...(char.id === id && current ? {group: groupObservation(current, now)} : {})}
       })}

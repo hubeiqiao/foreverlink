@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals']
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals', 'boss-health', 'time-ledger', 'loot-ledger']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -193,6 +193,40 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       if (scenario === 'statistics') {
         expected.statistics = {rows: [[1096, 12], [1095, 0], [328, '1,234g 5s'], [60, 4300000000], [1336, 'Humanoid (45)'], [95, 12.5], [94, 7], [334, '7g 8c']]}
         assert.deepEqual(character.sections.statistics.data, expected.statistics)
+      }
+      if (scenario === 'boss-health') {
+        // Three wipes before the first upload. !FLK1:encounterEnd holds one and helpers from 0.4.35 drop it.
+        const {data, eventTime} = character.sections.bossHealth
+        expected.bossHealth = data
+        assert.deepEqual(data.rows.map(row => [row.id, row.difficulty, row.units]),
+          [[700, 9, [[11502, 43.3]]], [700, 9, [[11502, 0.1], [11503, 0]]], [700, 9, [[11502, 12]]]])
+        assert.equal(data.rows.at(-1).at, eventTime)
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.bossHealth.data, data)
+        assert.equal(local.recipes['!FLK2:bossHealth'.padEnd(121, '_')], undefined)
+      }
+      if (scenario === 'time-ledger') {
+        const {data} = character.sections.timeLedger
+        expected.timeLedger = data
+        const hour = data.rows[0][0]
+        assert.deepEqual(data.rows[0], [hour, 'm1434', 20, 645, 1200, 940, 100, 260, 1280, data.files[0][0]])
+        assert.deepEqual([data.rows[2].slice(0, 3), data.places.m1435], [[hour + 1, 'm1435', 21], 'Fixture   Marsh'])
+        assert.deepEqual(data.quests.map(row => row[0]), [501, 502])
+        assert.deepEqual(data.gold[0].slice(1, 9), [150, 205, 700, -200, 1000, -30, -45, 1280])
+        assert.deepEqual([data.levels[0][0], data.levels[0][2]], [21, null])
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.timeLedger.data, data)
+      }
+      if (scenario === 'loot-ledger') {
+        const {data} = character.sections.lootLedger
+        expected.lootLedger = data
+        // The time ledger runs beside it. The time-ledger scenario checks its contents.
+        expected.timeLedger = character.sections.timeLedger.data
+        assert.equal(expected.timeLedger.rows.length, 2)
+        const wolf = data.rows.find(row => row[0] === 100)
+        assert.deepEqual([wolf[3].slice(1), data.names, data.files[0][3]], [[6, 1, 0, [[2589, 2, 3], [2592, 3, 3]]], {100: 'Fixture   Wolf'}, 6])
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.lootLedger.data, data)
       }
       if (scenario === 'hidden-reads') {
         // The game hid stats and buffs after one good read. Every helper keeps that read.

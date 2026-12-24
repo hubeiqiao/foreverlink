@@ -301,6 +301,7 @@ const addonUpdates = [
   ['0.4.66', 'weapon and defense skills, both talent groups, the full character sheet, PvP season limits, currency caps, action bars 6 to 8, ' +
     'stabled pets, pet XP and diet, saved gear sets, titles, Legacy rewards, poisons or oils on your weapons, ' +
     'completed quests, quest rewards, mount, pet and toy lists, undiscovered flight points, bosses left in a lockout and auction bids'],
+  ['0.4.67', 'time played, experience and gold by hour and place, what each creature dropped for you, and the health a boss had left at a wipe'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -308,7 +309,8 @@ const addonUpdates = [
 const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63', statistics: '0.4.65',
   stable: '0.4.66', gearSets: '0.4.66', titles: '0.4.66', legacyTrack: '0.4.66', weaponEnchants: '0.4.66', petCare: '0.4.66',
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
-  lockoutDetail: '0.4.66', auctionBids: '0.4.66'}
+  lockoutDetail: '0.4.66', auctionBids: '0.4.66',
+  bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],

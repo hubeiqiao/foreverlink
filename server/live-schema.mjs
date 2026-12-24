@@ -4,6 +4,7 @@ import {restoreRecipeColors} from './recipe-colors.mjs'
 import {mergeBank} from './bank.mjs'
 import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
 import {readClaim} from './namesakes.mjs'
+import {historySections, unpackHistory} from './history-schema.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const number = value => Number.isFinite(value) ? value : undefined
@@ -276,7 +277,7 @@ const sections = {
   prices, pricesNeutral: prices, pricesSaved: prices,
   // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
   hiddenNow: shape({kinds: list(oneOf('auras', 'stats'))}),
-  equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels,
+  equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels, ...historySections,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
       overkill: number, hp: number}))}))}),
@@ -397,7 +398,8 @@ const client = captured(shape({version: text, build: number, sinks: list(oneOf(.
   caps: dictionary(key => capabilities.has(key), boolean), chatLogging: boolean, combatLogging: boolean}))
 const lootFields = {id: number, count: number, name: text, instance: text, vendor: number, bind: number}
 const eventTypes = {
-  loot: shape({...lootFields, origin: oneOf('loot', 'push', 'created'), at: number}),
+  // Addons before 0.4.67 wrote push and created, which released helpers drop.
+  loot: shape({...lootFields, origin: oneOf('loot', 'pushed', 'crafted', 'push', 'created'), at: number}),
   encounter: shape({phase: oneOf('start', 'end'), id: number, name: text, difficulty: number, size: number,
     success: boolean, at: number, instance: text}),
   bosskill: shape({id: number, name: text, at: number, instance: text}),
@@ -595,6 +597,8 @@ const supplements = {
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
   ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
   guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'], statistics: ['rows'],
+  bossHealth: ['file', 'since', 'rows'], timeLedger: ['file', 'since', 'first', 'rows', 'places', 'quests', 'levels', 'gold'],
+  lootLedger: ['file', 'since', 'rows', 'names', 'skipped'],
   skills: ['other', 'collapsed'], talents: ['specGroups', 'unspentGroups', 'unreadGroups'],
   statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
@@ -607,13 +611,13 @@ const supplements = {
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals)])
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
   'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
   'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals)])
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',
   statsSheet: 'stats', currencies: 'meta', barExtras: 'actionbars'}
@@ -633,7 +637,8 @@ function unpackRows(rows, columns, criteria) {
   })
 }
 function unpackSupplement(kind, data) {
-  if (kind === 'legacyChallenges') {
+  if (unpackHistory[kind]) unpackHistory[kind](data)
+  else if (kind === 'legacyChallenges') {
     data.items = unpackRows(data.items, ['id', 'completed', 'criteriaCount', 'criteria', 'date', 'accountWide', 'wasEarnedByMe'],
       ['i', 'done', 'have', 'need', 'id'])
   } else if (kind === 'achievements') {

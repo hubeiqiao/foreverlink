@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {test} from 'node:test'
 import {reportUploadFailure} from '../server/mcp-core.mjs'
-import {A1, A2, B, B1, T0, X, account, bank, capture, cooldown, craftKey, death, fight, items, mail, recipe, save, section, vault} from './namesake-fixture.mjs'
+import {A1, A2, B, B1, T0, X, account, bank, capture, carrier, cooldown, craftKey, death, fight, items, mail, recipe, save, section, vault} from './namesake-fixture.mjs'
 
 // Everything A observed. The numbers are unique to A, so any of them under B is a leak.
 const storesA = t => ({bank: bank(t, 9001), mail: mail(t, 9002), guildbank: vault(t, 9003, 'Guild Willow'),
@@ -633,3 +633,31 @@ for (const tag of ['v0.4.38', 'v0.4.44', 'current']) {
     assert.equal(status.identityConflict, undefined)
   })
 }
+
+// The addon's small histories, as records of the log.
+const loot = (t, file, creature) => section(t, {file, since: t - 60, skipped: 0, rows: `${creature},1,${Math.floor(t / 86400)},3,0,0`})
+const histories = (t, file, creature) => ({[carrier('lootLedger')[0]]: section(t, carrier('lootLedger', loot(t, file, creature).data)[1])})
+const creatures = row => row.live.sections.lootLedger?.data.rows.map(row => row[0]).sort()
+
+test('histories of two characters that share a record are never joined', async () => {
+  const f = account()
+  const plain = (t, creature, more) => capture({since: t, at: t + 60, recipes: histories(t + 30, creature, creature), ...more})
+  await f.live(plain(T0, 7001))
+  await f.live(plain(T0 + 100, 7002))
+  assert.deepEqual(creatures((await f.read(T0 + 161)).rows[X]), [7001, 7002], 'one character keeps both files')
+  // Another class under the same ID: from here on the record may hold two characters.
+  assert.equal(reason(await f.live(plain(T0 + 200, 7003, {job: 'PRIEST'}))), 'identity_conflict')
+  assert.ok((await f.live(plain(T0 + 300, 7004))).checkpoint)
+  assert.deepEqual(creatures((await f.read(T0 + 361)).rows[X]), [7004])
+})
+
+test('each of two known characters keeps its own histories', async () => {
+  const f = account()
+  await f.live(loginA(T0, {recipes: histories(T0 + 30, 7001, 7001)}))
+  // The helper still holds the other character's record.
+  await f.live(loginB(T0 + 300, T0 + 20, {recipes: histories(T0 + 30, 7001, 7001)}))
+  assert.equal(creatures((await f.read(T0 + 361)).rows[B]), undefined)
+  await f.live(loginB(T0 + 400, T0 + 20, {recipes: histories(T0 + 430, 7002, 7002)}))
+  const {rows} = await f.read(T0 + 461)
+  assert.deepEqual([creatures(rows[X]), creatures(rows[B])], [[7001], [7002]])
+})

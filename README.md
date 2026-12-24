@@ -120,7 +120,9 @@ The ForeverLink addon alone covers everything in the Live, Panel open and Boss p
 
 It also reads everything in the game's own Statistics tab, over your character's whole life: boss kills, deaths, gold earned, quests, professions and PvP. Ask "How many times have I killed General Drakkisath?"
 
-From addon 0.4.66 it reads the rest of your character's panels too: the full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, stabled pets, mounts, companion pets, toys, appearance counts, completed quests and quest rewards, flight points, and dungeon and raid lockouts by boss.
+From addon 0.4.67 it reads the rest of your character's panels too: the full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, stabled pets, mounts, companion pets, toys, appearance counts, completed quests and quest rewards, flight points, and dungeon and raid lockouts by boss.
+
+It also keeps a record of your play, so you can ask how much experience you gain per hour and how long the next level will take, where your gold came from by place and source, what a creature has dropped for you, and how close a boss wipe was.
 
 ### Addons
 

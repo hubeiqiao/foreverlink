@@ -3,6 +3,7 @@ import {englishQuest, englishStanding, factionName, placeName} from './name-cata
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
+import {recordedGold} from './histories.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
 const DAY = 86400
@@ -596,7 +597,8 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   const c = live?.characters?.[id]
   const currencies = toolName === 'net_worth' ? characterCurrencies(c) : undefined
   const balances = currencies ? {currencies} : {}
-  const pending = toolName === 'income' ? {pendingSales: pendingAuctionSales(c, snapshot,
+  const recorded = toolName === 'income' && c ? recordedGold(c, now) : null
+  const pending = toolName === 'income' ? {...(recorded ? {recordedGold: recorded} : {}), pendingSales: pendingAuctionSales(c, snapshot,
     char ?? snapshot?.characters?.find(saved => saved.id === id), args, now, db, live, id)} : {}
   const feed = feedStatus(live, c, now)
   if (!char && toolName === 'attunements') {

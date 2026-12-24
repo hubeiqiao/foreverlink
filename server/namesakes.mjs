@@ -4,6 +4,7 @@
 // own token, or by a time inside a login that a token already proved. Anything else is refused. Until then every
 // upload is accepted as it was before tokens existed.
 import {canonicalClass, identityLabel} from './character-records.mjs'
+import {certainHistory, historySections} from './history-schema.mjs'
 
 const token = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value)
 const time = value => Number.isFinite(value) && value > 0 ? value : 0
@@ -169,7 +170,11 @@ export function uncertainAfter(record, after) {
 export function withoutUncertain(row, uncertain) {
   const next = structuredClone(row)
   for (const [key, entry] of Object.entries(next.sections ?? {})) {
-    if (uncertain(key === 'craftCooldowns' ? entry.lineTime : entry.eventTime)) delete next.sections[key]
+    if (Object.hasOwn(historySections, key)) {
+      const kept = certainHistory(key, entry, uncertain)
+      if (kept) next.sections[key] = kept
+      else delete next.sections[key]
+    } else if (uncertain(key === 'craftCooldowns' ? entry.lineTime : entry.eventTime)) delete next.sections[key]
     else if (key === 'guildbank') {
       entry.data.tabs = entry.data.tabs.filter(tab => !uncertain(tab.at))
       if (!entry.data.tabs.length) delete next.sections[key]

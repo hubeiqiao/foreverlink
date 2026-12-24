@@ -122,6 +122,12 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You log in, or a boss fight ends.** ForeverLink reads everything in the game's own Statistics tab, such as how often your character killed each boss, deaths and gold earned. It reads them again every half hour and at logout, never during combat, and sends them only if they changed. `character` → `detail` → `statistics` shows them, and `combat` → `encounters` shows the boss kills.
 
+**You wipe on a boss.** The game reports how much health each boss had left. ForeverLink keeps the boss's creature ID and the percentage for the newest 40 wipes in dungeons and raids. `combat` → `encounters` shows them beside the matching fight and names the best attempt per boss. Wipes before addon 0.4.67 have no such record.
+
+**You play.** The addon adds up, per hour, place and level, how long you were active or AFK, the experience you gained and how your gold changed. It also keeps level-ups, quests you handed in with their rewards, and daily gold by source (quests, looted coins, vendors, mail, auction house). `character` → `detail` with section `progress` gives experience per hour, a range for the time to the next level and to 60, and the best places so far. `economy` → `income` shows the gold sources. Nothing from before addon 0.4.67 is in it, and the answer names the start date.
+
+**You loot a corpse.** The addon counts, per creature, how many corpses you looted and which items were in them. `character` → `detail` with section `loot` lists the creatures, and `loot.<creature or item>` shows one of them. These are corpses you looted, not kills. Counts from several computers are added up. Whether you were unlucky can be answered only with a drop rate from a cited source.
+
 **You open the stable.** ForeverLink reads your current pet and each stabled pet: name, family, level, loyalty, mood, XP, abilities and food. It also reads your stable slots and the price of the next one. `character` → `detail` → `stable` shows the last read with its date. Until you open the stable once, the answer says so.
 
 **You put poison on a weapon.** Within 15 seconds, and once combat ends, ForeverLink sends the enchant and the time it runs out. `character` → `detail` → `equipment` and `equipment` → `upgrades` show the time left, or the time left when read once you stop playing. The same check sends your saved gear sets (`gearsets`), titles (`titles`) and Legacy rewards (`character` → `talents`) when they change.

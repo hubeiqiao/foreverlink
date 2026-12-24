@@ -14,7 +14,8 @@ const plain = kind => ({kind, at, body: '', data: {meta: {bindLocation: 'Fixture
   legacy: {trees: [], points: {earned: 1, spent: 0, available: 1, max: 16}}, pet: {present: true, name: 'Fixture', level: 20}, stats: {healthMax: 10}, spellbook: {tabs: []}}[kind]})
 const thin = [...bare, ...['meta', 'pvp', 'rep', 'skills', 'talents', 'legacy', 'pet', 'stats', 'spellbook'].map(plain)]
 const states = {
-  'no records': live(bare.slice(0, 1)), 'old addon': live(thin, {version: '0.4.65'}), 'new addon, nothing read': live(thin), everything: live([...start, ...lists]),
+  'no records': live(bare.slice(0, 1)), 'old addon': live(thin, {version: '0.4.65'}), 'new addon, nothing read': live(thin), 'histories not started': live(thin, {version: '0.4.67'}),
+  'loot sources hidden': live([...thin, {kind: 'lootLedger.unavailable', at, data: {reason: 'fixture'}}], {version: '0.4.67'}), everything: live([...start, ...lists]),
 }
 const generic = /^(No recorded source timestamp|Null dates and criteria values|See reason)/
 
@@ -34,7 +35,8 @@ for (const [name, state] of Object.entries(states)) test(`every unknown gives it
     for (const tool of tools.filter(tool => tool.name !== 'character_card')) for (const view of tool.inputSchema.properties.view?.enum ?? []) {
       check(ask(state, tool.name, {view, id, item: '2453', quest: '201', instance: 'Barrow Deeps'}, {snapshot: saved}), `${tool.name}/${view}`)
     }
-    for (const section of ['stable', 'gearsets', 'titles', 'statistics', 'flights', 'collections', 'completedQuests', 'pvp', 'meta', 'skills', 'currencies', 'pet', 'stats', 'spellbook', 'actionbars', 'auras']) {
+    for (const section of ['stable', 'gearsets', 'titles', 'statistics', 'flights', 'collections', 'completedQuests', 'pvp', 'meta', 'skills', 'currencies', 'pet', 'stats', 'spellbook', 'actionbars', 'auras',
+      'progress', 'loot', 'loot.2589']) {
       check(detail(state, section), 'detail/' + section)
     }
   }

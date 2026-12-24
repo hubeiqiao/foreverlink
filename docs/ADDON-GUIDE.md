@@ -46,7 +46,9 @@ Everything is about your own character. Records update when the game reports a c
 | Raid lockouts | The game sends lockout info, and after each boss encounter |
 | Loot and coin | You loot an item or money (your own loot only) |
 | Deaths, played time and repair cost | You die, type `/played`, or open a merchant |
-| Boss encounters | A boss pull starts and ends |
+| Time played, experience and gold by hour and place | Added up every 15 seconds while you play, sent outside combat at most every 10 minutes and at login and logout |
+| What each creature dropped for you | You loot a corpse |
+| Boss encounters | A boss pull starts and ends. A wipe also keeps the health each boss had left |
 | Auction house | You open and close the auction house, your own auctions update, or auction mail arrives. Prices come from scans you ran with Auctionator or DungeonsForeverProf; ForeverLink never searches the auction house itself |
 
 When you enter the world, the addon also sends a full copy of every area above, a status record, and a heartbeat every two minutes so the companion can tell "nothing changed" from "the addon stopped".
