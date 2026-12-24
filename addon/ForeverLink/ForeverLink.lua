@@ -2706,11 +2706,27 @@ end
 local auctionScan = {}
 do
   local visit
+  local busy = {} -- work spread over frames. Logout runs the rest of it at once.
   local function secret(v)
     return issecretvalue and issecretvalue(v)
   end
   local function positive(v)
     return not secret(v) and type(v) == "number" and v > 0 and v < math.huge
+  end
+  -- Calls step once per frame until it returns nothing, then done. With `now` everything runs before this returns.
+  local function sliced(step, done, now)
+    local hurry
+    local function tick()
+      if not busy[hurry] then return end
+      local ok, more = pcall(step)
+      while now and ok and more do ok, more = pcall(step) end
+      if ok and more then C_Timer.After(0, tick); return end
+      busy[hurry] = nil
+      done(now)
+    end
+    function hurry() now = true; tick() end
+    busy[hurry] = true
+    if now then tick() else C_Timer.After(0, tick) end
   end
 
   -- Bound JSON and log work too. Prepare every part before sending the first,
@@ -2729,6 +2745,7 @@ do
     -- Compare by item ID during Auctionator's cooldown, ignoring order and time.
     local same = v.sent and scan.at - v.sent.at < 900 and v.sent.total == total
     local encoded = not v.close and {}
+    local function sent() if scan.listing then v.listedAt = scan.at else v.batchAt = scan.batch and scan.at or v.batchAt end end
     local function step()
       if not record then
         local out = {tail}
@@ -2743,7 +2760,7 @@ do
           index = i + 1
         end
         if index > total then
-          if same then return end
+          if same then sent(); return end
           if #scan.ref == 0 then out[#out + 1] = beginRef end
           out[#out + 1] = scan.unresolved and '],"unresolved":' .. scan.unresolved .. '}' or "]}"
         end
@@ -2762,65 +2779,99 @@ do
       if part <= #parts then return true end
       db.lastAuctionScanAt = math.max(db.lastAuctionScanAt or 0, scan.at)
       v.sent = {at = scan.at, total = total, rows = encoded}
+      sent()
     end
-    local function tick()
-      local ok, more = pcall(step)
-      while now and ok and more do ok, more = pcall(step) end
-      if ok and more then C_Timer.After(0, tick); return end
+    sliced(step, function(hurry)
       local queued = v.queued
       v.writing, v.queued = nil, nil
-      if queued then publish(v, queued, now) end
-    end
-    if now then tick() else C_Timer.After(0, tick) end
+      if queued then publish(v, queued, hurry) end
+    end, now)
   end
 
-  local function fallback(v, at)
+  -- DungeonsForeverProf stores a batch only when its scan is complete. It reads the same list as this file and keeps
+  -- price levels for profession items only, so our own read of a list wins over its batch of that list.
+  local function newestBatch(v, scan)
     local prof = type(DungeonsForeverProfDB) == "table" and DungeonsForeverProfDB.prof
     local scans = type(prof) == "table" and prof.auctionFullScans
-    if type(scans) ~= "table" then return end
-    local best
+    if type(scans) ~= "table" or not db.sinks.clog then return end
+    local last, best = math.max(db.lastAuctionScanAt or 0, v.writing or 0, v.queued and v.queued.at or 0, v.batchAt or 0), nil
+    local listed = math.max(v.listedAt or 0, scan and scan.listing and scan.at or 0)
+    -- Only a list that arrived after our own read can be a newer one.
+    if listed > 0 and (v.changedAt or 0) <= listed then return end
     for _, batch in pairs(scans) do
       if type(batch) == "table" and not secret(batch.c) and (batch.c == true or batch.c == 1)
-          and positive(batch.completedAt) and batch.completedAt >= v.open and batch.completedAt <= v.close
-          and batch.completedAt > at then
-        best, at = batch, batch.completedAt
+          and positive(batch.completedAt) and batch.completedAt >= v.open and batch.completedAt <= (v.close or time())
+          and batch.completedAt > last and (positive(batch.t) and batch.t or batch.completedAt) > listed
+          and (v.tries and v.tries[batch.completedAt] or 0) < 3
+          -- Auctionator's quick scan has no price levels, so it replaces a batch only after 15 minutes.
+          and not (scan and not scan.listing and scan.at - batch.completedAt >= 900) then
+        best, last = batch, batch.completedAt
       end
     end
-    if not best then return end
-    local items, ref, covered = {}, {}, {}
-    for _, field in ipairs({"items", "ref"}) do
-      local rows = best[field]
-      for id, row in pairs(type(rows) == "table" and rows or {}) do
-        if positive(id) and not covered[id] and type(row) == "table" and positive(row.p) and positive(row.q) then
+    return best
+  end
+
+  -- Copies a batch, a few hundred items per frame. Calls done without a scan when the batch changed meanwhile.
+  local function copyBatch(v, batch, done, now)
+    local at, scan, covered = batch.completedAt, {items = {}, ref = {}, batch = true}, {}
+    local fields, field, key = {"items", "ref"}, 1, nil
+    v.tries = v.tries or {}
+    v.tries[at] = (v.tries[at] or 0) + 1
+    v.copying = true
+    sliced(function()
+      for _ = 1, 300 do
+        local rows, row = batch[fields[field]], nil
+        if type(rows) == "table" then key, row = next(rows, key) else key = nil end
+        if key == nil then
+          field = field + 1
+          if not fields[field] then
+            if (batch.c == true or batch.c == 1) and batch.completedAt == at and #scan.items + #scan.ref > 0 then scan.at = at end
+            return
+          end
+        elseif positive(key) and not covered[key] and type(row) == "table" and positive(row.p) and positive(row.q) then
           local depth, levels = {}, type(row.d) == "table" and row.d or {}
           for i = 1, 5 do
             local level = levels[i]
             if type(level) ~= "table" or not positive(level[1]) or not positive(level[2]) then break end
             depth[i] = {level[1], level[2]}
           end
-          if #depth > 0 then items[#items + 1] = {id, depth[1][1], depth[1][2], row.q, row.p, depth}
-          else ref[#ref + 1] = {id, row.p, row.q} end
-          covered[id] = true
+          if #depth > 0 then scan.items[#scan.items + 1] = {key, depth[1][1], depth[1][2], row.q, row.p, depth}
+          else scan.ref[#scan.ref + 1] = {key, row.p, row.q} end
+          covered[key] = true
         end
       end
-    end
-    if #items + #ref > 0 then return {at = at, items = items, ref = ref} end
+      return true
+    end, function(hurry)
+      v.copying = nil
+      done(scan.at and scan, hurry)
+    end, now)
   end
 
-  local function finish(v)
-    if v.reading then return end
+  local function finish(v, now)
+    if v.copying or v.reading and not now then return end
     local scan = v.ready
-    if v.close then
-      if not v.sent and not v.writing then
-        local ok, batch = pcall(fallback, v, scan and scan.at or db.lastAuctionScanAt or 0)
-        if ok and batch then scan = batch end
-      end
-      visit = nil
-    elseif type(DungeonsForeverProfDB) == "table" then
-      return -- a batch for this same list may finish later in the visit
-    end
     v.ready = nil
-    publish(v, scan)
+    if v.close and visit == v then visit = nil end
+    local ok, batch = pcall(newestBatch, v, scan)
+    if not ok or not batch then publish(v, scan, now); return end
+    copyBatch(v, batch, function(copy, hurry)
+      if copy then v.fullAt = math.max(v.fullAt or 0, copy.at) end
+      publish(v, copy or scan, hurry)
+      finish(v, hurry) -- the window may have closed, or another scan ended, during the copy
+    end, now)
+  end
+
+  -- A batch comes without an event, so the timer of an open window looks for one.
+  local function look(v)
+    local reading = v.reading
+    if reading then
+      -- Our own read of the same list is the better one. Give it five more seconds.
+      local batch = newestBatch(v)
+      if not batch or time() - batch.completedAt < 5 then return end
+      v.reading = nil
+      finish(v)
+      if reading.began > batch.completedAt then v.reading = reading end
+    else finish(v) end
   end
 
   -- Slot 4 counts *all* buyout units, including levels discarded from the top five.
@@ -2876,10 +2927,11 @@ do
     if not db.sinks.clog or not (C_Log and C_Log.LogMessage and C_AuctionHouse) then return end
     local n = api(C_AuctionHouse.GetNumReplicateItems)
     local at = time()
+    if visit and positive(n) then visit.changedAt = at end
     if not positive(n) or n % 1 ~= 0 or at <= (db.lastAuctionScanAt or 0) then return end
     local v = visit
     if (v.ready and at <= v.ready.at) or (v.writing and at <= v.writing) then return end
-    local scan = {items = {}, ref = {}, byID = {}, pending = {}}
+    local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at}
     v.reading = scan -- a replacement list invalidates every queued slice of the old one
     local indices, index, limit, retries = nil, 1, n, 0
     local function slice()
@@ -2926,7 +2978,7 @@ do
     if not openAuction or not v or v.reading or type(rows) ~= "table" then return end
     if not db.sinks.clog or not (C_Log and C_Log.LogMessage) then return end
     if v.fullAt and time() - v.fullAt < 900 then return end
-    local scan, byID, index, total = {items = {}, ref = {}}, {}, 1, #rows
+    local scan, byID, index, total = {items = {}, ref = {}, began = time()}, {}, 1, #rows
     v.reading = scan
     local function slice()
       for i = index, math.min(index + 499, total) do
@@ -2979,26 +3031,32 @@ do
     pcall(listen)
     if visit then -- a new visit cannot safely resume an earlier visit's buffer
       visit.reading = nil
+      if visit.ticker then visit.ticker:Cancel() end
       finish(visit)
     end
-    visit = {open = v.open, market = v.market}
+    local mine = {open = v.open, market = v.market}
+    visit = mine
+    if type(DungeonsForeverProfDB) == "table" and C_Timer.NewTicker then
+      mine.ticker = C_Timer.NewTicker(5, function() if visit == mine and not mine.close then pcall(look, mine) end end)
+    end
   end
 
   function auctionScan.close(at)
+    if visit.ticker then visit.ticker:Cancel() end
     visit.close = at
     finish(visit)
   end
 
-  -- With DungeonsForeverProf loaded, a finished scan waits for the window to close. A /reload or logout
-  -- at the open auction house never closes it, so write the waiting scan before the UI goes away.
+  -- A /reload or logout at the open auction house never closes it, and no timer runs again. Finish what is under way
+  -- and write a complete scan that was not sent yet.
   function auctionScan.logout()
-    local v = visit
-    if not v or v.close or v.writing or not v.ready then return end
-    local scan = v.ready
-    v.ready = nil
-    publish(v, scan, true)
+    local before = db.lastAuctionScanAt
+    local rest = {}
+    for hurry in pairs(busy) do rest[#rest + 1] = hurry end
+    for _, hurry in ipairs(rest) do hurry() end
+    if visit then finish(visit, true) end
     -- The padding timer would never run: push the client's log buffer to disk now.
-    if v.sent and v.sent.at == scan.at then flushPad() end
+    if db.lastAuctionScanAt ~= before then flushPad() end
   end
 end
 

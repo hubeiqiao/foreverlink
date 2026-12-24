@@ -3908,7 +3908,7 @@ if scenario == "summary" then
   io.write(table.concat(lines, "\n"), "\n")
   return
 end
-if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" or scenario == "replicate-logout" then
+if scenario == "replicate" or scenario == "replicate-size" or scenario == "replicate-coverage" or scenario == "replicate-logout" or scenario == "replicate-batch" then
   local event = "REPLICATE_ITEM_LIST_UPDATE"
   local rows, reads, requests, count, largest, callbacks = {}, 0, 0, 0, 0, 0
   local secret = 987654321
@@ -3985,25 +3985,133 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
   end
   assert(createdFrames[1].events[event], "replicate event not registered")
   if scenario == "replicate-logout" then
-    -- With DungeonsForeverProf loaded a finished scan waits for the window to close. /reload at the open
-    -- auction house never closes it: the waiting scan is written during PLAYER_LOGOUT, without timers.
+    -- /reload at the open auction house never closes it. A batch that DungeonsForeverProf completed a moment ago is
+    -- written during PLAYER_LOGOUT, without timers.
     DungeonsForeverProfDB = {prof = {auctionFullScans = {}}}
     open(false)
     now = now + 1
-    rows = {{204, 2, 400}}
-    update(); finish()
-    assert(#records() == 0, "a scan was published before the window closed")
+    local scans = DungeonsForeverProfDB.prof.auctionFullScans
+    scans.half = {c = false, t = now, completedAt = now, items = {[205] = {p = 5, q = 5}}}
+    scans.done = {c = true, t = now, completedAt = now, items = {[204] = {p = 200, q = 2, d = {{200, 2}}}}, ref = {}}
+    assert(#records() == 0)
     local log, pads = C_Log.LogMessage, 0
     C_Log.LogMessage = function(text) if text:sub(1, 4) == "FLKP" then pads = pads + 1 end log(text) end
     fire("PLAYER_LOGOUT") -- no timer runs after this: every part and the padding are already written
     C_Log.LogMessage = log
     assert(pads == 25, "logout scan was not flushed to disk")
-    local scans = records()
-    assert(#scans == 1 and scans[1]:find('[204,200,2,2,200,', 1, true) and scans[1]:find('"market":"faction"', 1, true),
+    local sent = records()
+    assert(#sent == 1 and sent[1]:find('[204,200,2,2,200,', 1, true) and sent[1]:find('"market":"faction"', 1, true),
       "scan waiting at logout was lost")
     assert(ForeverLinkDB.lastAuctionScanAt == now, "logout scan did not advance the timestamp")
     fire("PLAYER_LOGOUT")
     assert(#records() == 1, "logout repeated a written scan")
+  elseif scenario == "replicate-batch" then
+    -- DungeonsForeverProf completes a scan while the auction house stays open.
+    local tickers = {}
+    C_Timer.NewTicker = function(delay, fn)
+      local ticker = {delay = delay, fn = fn, Cancel = function(self) self.cancelled = true end}
+      tickers[#tickers + 1] = ticker
+      return ticker
+    end
+    local function running()
+      local out = {}
+      for _, t in ipairs(tickers) do if not t.cancelled then out[#out + 1] = t end end
+      return out
+    end
+    -- Time passes in the open window. Only five-second steps, as in the game.
+    local function wait(seconds)
+      for _ = 5, seconds, 5 do now = now + 5; for _, t in ipairs(running()) do t.fn() end; finish() end
+    end
+    local function batch(id, more)
+      local out = {c = true, t = now, completedAt = now, items = {[id] = {p = 130, q = 9, d = {{120, 4}, {140, 5}}}}, ref = {[id + 1] = {p = 7, q = 3}}}
+      for key, value in pairs(more or {}) do out[key] = value end
+      DungeonsForeverProfDB.prof.auctionFullScans.house = out
+      return out
+    end
+    open(false)
+    assert(#running() == 0, "a timer without DungeonsForeverProf")
+    close()
+    DungeonsForeverProfDB = {prof = {auctionFullScans = {}}}
+    now = now + 10
+    batch(290) -- before the visit
+    open(false)
+    assert(#running() == 1, "one timer while the window is open")
+    wait(20)
+    assert(#records() == 0, "a batch of an earlier visit was sent")
+    -- A batch that is still being written is never read.
+    local half = batch(300, {c = false}); wait(20)
+    half.c = secret; wait(20)
+    assert(#records() == 0, "a half-written batch was sent")
+    half.c, half.completedAt = true, now
+    wait(10)
+    local sent = records()
+    assert(#sent == 1, "a completed batch must go out within ten seconds, not at close")
+    assert(sent[1] == '{"at":' .. (now - 10) .. ',"items":[[300,120,4,9,130,[[120,4],[140,5]]]],"market":"faction","ref":[[301,7,3]]}', sent[1])
+    wait(60); assert(#records() == 1, "sent the same batch twice")
+    -- A second scan of the same visit.
+    now = now + 900; batch(310); wait(10)
+    assert(#records() == 2 and records()[2]:find("[310,", 1, true), "lost a later scan of the visit")
+    close(); assert(#records() == 2 and #running() == 0, "sent again at close, or the timer went on")
+    -- Our own read of the list goes out at once. The batch of that list has fewer price levels and is not sent.
+    open(true)
+    rows = {{320, 2, 200}, {321, 1, 50}}
+    now = now + 1; update()
+    batch(320); finish()
+    assert(#records() == 3 and records()[3]:find("[321,50,1,1,50,[[50,1]]]", 1, true), "our own read must not wait for the close")
+    now = now + 3; DungeonsForeverProfDB.prof.auctionFullScans.house.completedAt = now
+    wait(30); assert(#records() == 3, "the batch of a list that was already sent")
+    close(); assert(#records() == 3, "a poorer batch replaced our own read at close")
+    -- The next list of the visit: our own read of it fails, so its batch is used.
+    open(true); now = now + 1; rows = {{330, 1, 10}}; update(); finish()
+    assert(#records() == 4)
+    now = now + 900; rows = {}
+    for i = 1, 100 do rows[i] = {340, 1, 10, wait = i > 80 and 100 or 0} end
+    update(); finish(); batch(340); wait(10)
+    assert(#records() == 5 and records()[5]:find("[340,120,", 1, true), "lost the batch of a newer list")
+    close(); assert(#records() == 5)
+    -- Our own read is slow: the batch does not wait for it for long, and the read does not repeat it.
+    open(false); now = now + 1; rows = {}
+    for i = 1, 5000 do rows[i] = {350, 1, 10} end
+    count = #rows; fire(event); step(); batch(350)
+    now = now + 4; running()[1].fn(); assert(#records() == 5)
+    now = now + 5; running()[1].fn(); finish()
+    assert(#records() == 6 and records()[6]:find("[350,120,", 1, true), "waited too long for our own read")
+    close(); assert(#records() == 6, "one list sent twice")
+    -- Auctionator's quick scan has no price levels. It never replaces a batch, and a batch follows it.
+    Auctionator = {IncrementalScan = {Events = {ScanComplete = "done"}}, EventBus = {Register = function(self, l) self.l = l end}}
+    local function quick(id) Auctionator.EventBus.l:ReceiveEvent("done", {{itemKey = {itemID = id}, minPrice = 5, totalQuantity = 1}}); finish() end
+    open(false); now = now + 1; batch(360); now = now + 2; quick(361)
+    assert(#records() == 7 and records()[7]:find("[360,", 1, true), "a quick scan replaced a batch")
+    now = now + 1000; quick(362)
+    assert(#records() == 8 and records()[8]:find("[362,", 1, true), "a quick scan must not wait for the close")
+    now = now + 5; batch(363); wait(10)
+    assert(#records() == 9 and records()[9]:find("[363,", 1, true), "a batch after a quick scan was lost")
+    -- The window closes, or the player logs out, while a large batch is being copied.
+    for _, how in ipairs({"close", "logout"}) do
+      local before = #records()
+      now = now + 1000
+      close(); open(false)
+      now = now + 1
+      local large = {}
+      for i = 1, 7400 do large[400000 + i] = {p = i, q = 2} end
+      batch(370, {items = {[370] = {p = 130, q = 9, d = {{120, 9}}}}, ref = large})
+      now = now + 5; running()[1].fn()
+      local ids, begin = 0, #timers
+      assert(begin == 1 and #records() == before, "the copy must start in a later frame")
+      for _ = 1, 3 do table.remove(timers, 1)() end
+      assert(#records() == before, "a large batch in three frames")
+      if how == "close" then close() else fire("PLAYER_LOGOUT") end
+      local text = records()[before + 1]
+      for _ in text:gmatch("%[4%d%d%d%d%d,") do ids = ids + 1 end
+      assert(#records() == before + 1 and ids == 7400, how .. " lost part of the batch: " .. ids)
+      finish(); assert(#records() == before + 1, how .. " sent the batch twice")
+    end
+    -- The other addon drops a batch while it is copied: nothing of it is sent.
+    close(); now = now + 1000; open(false); now = now + 1
+    local gone = batch(380, {ref = (function() local out = {}; for i = 1, 900 do out[i] = {p = 1, q = 1} end return out end)()})
+    local before = #records()
+    now = now + 5; running()[#running()].fn(); table.remove(timers, 1)(); gone.c = false; finish()
+    assert(#records() == before, "sent a batch that was withdrawn")
   elseif scenario == "replicate-coverage" then
     for _, resolved in ipairs({95, 94}) do
       open(false)
@@ -4102,11 +4210,11 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
     update(); finish(); close()
     scans = records()
     assert(#scans == 4 and scans[4]:find('[203,100,5,5,100,', 1, true), "older batch beat replicate")
-    open(false); update(); finish()
+    open(false); now = now + 1; update(); finish()
+    assert(#records() == 5, "a finished scan waited for the window to close")
     now = now + 2
     batch(now); close()
-    scans = records()
-    assert(#scans == 5 and scans[5]:find('[201,120,', 1, true), "newer completed batch lost or emitted twice")
+    assert(#records() == 5, "the batch of the same list replaced our own read")
     open(false); batch(now); update(); count = 0; close()
     scans = records()
     assert(#scans == 6 and scans[6]:find('[201,120,', 1, true), "lost fallback after failed read")

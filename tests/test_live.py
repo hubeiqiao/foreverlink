@@ -1057,7 +1057,7 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
 
     def test_scan_written_at_logout_reaches_market_history(self):
-        # /reload at an open auction house with DungeonsForeverProf loaded: the addon writes the waiting scan at logout.
+        # /reload at an open auction house with a batch that DungeonsForeverProf has just completed: the addon writes it at logout.
         st = self.state_from(as_general_log(addon_lines('replicate-logout')), chunks=5, now=lambda: 1796401200)
         market = st.market_snapshot()
         self.assertEqual(market['scans']['id-Hunterx']['ahScan']['data']['items'], [[204, 200, 2, 2, 200, [[200, 2]]]])
@@ -1070,7 +1070,7 @@ class LiveTest(unittest.TestCase):
         history = market['priceHistory']['id-Hunterx']['faction']
         self.assertEqual(history[101][0][1:], [10, 10, 14])
         self.assertEqual(history[102][0][1:], [7.5, 7.5, 2])
-        self.assertEqual({item for item in history if item < 3000}, {101, 102, 108, 109, 201})
+        self.assertEqual({item for item in history if item < 3000}, {101, 102, 108, 109, 201, 203})
         self.assertEqual(market['scans']['id-Hunterx']['ahScanNeutral']['data']['items'],
                          [[203, 100, 5, 5, 100, [[100, 5]]]])
 
